@@ -680,7 +680,7 @@ or first/last baseline."
   ("aspect-ratio" nil :auto #'p-aspect-ratio)
   ;; text and fonts
   ("color" t +black+ #'p-color :color)
-  ("font-family" t '(:serif) #'p-font-family)
+  ("font-family" t '(:standard) #'p-font-family)
   ("font-size" t 16d0 #'p-font-size :font-size)
   ("font-weight" t 400 #'p-font-weight :font-weight)
   ("font-style" t :normal (p-kw :normal :italic :oblique))
@@ -842,7 +842,10 @@ or first/last baseline."
   ("stroke-opacity" t 1 #'p-opacity)
   ("fill-rule" t :nonzero (p-kw :nonzero :evenodd))
   ("stroke-linecap" t :butt (p-kw :butt :round :square))
-  ("stroke-linejoin" t :miter (p-kw :miter :round :bevel :arcs :miter-clip)))
+  ("stroke-linejoin" t :miter (p-kw :miter :round :bevel :arcs :miter-clip))
+  ;; internal: bit 1 / 2 set when margin-top / margin-bottom is a default of
+  ;; the user-agent style sheet (for the margin quirks of quirks mode)
+  ("-clairn-quirky-margins" nil 0 (constantly nil)))
 
 ;;; ---- aliases: logical properties (horizontal-tb, ltr) and prefixes
 

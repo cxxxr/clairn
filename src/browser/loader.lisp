@@ -7,7 +7,8 @@
            #:page-encoding #:page-width #:page-height #:page-scripting #:page-data
            #:load-page #:load-page-from-string #:document-base-url #:resolve-url
            #:fetch-resource #:clear-resource-cache #:restyle-page #:collect-stylesheets
-           #:*log-fetches*))
+           #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
+           #:page-display-list #:paint-page #:element-image-url))
 
 (in-package :clairn.browser)
 
@@ -226,3 +227,106 @@ fetched (several at a time)."
         (setf (clairn.dom:document-url document) final
               (clairn.dom:document-encoding document) encoding)
         (finish-page page)))))
+
+;;; ---- layout
+
+(defun page-boxes (page)
+  "The :viewport box of PAGE's box tree (after LAYOUT-PAGE)."
+  (getf (page-data page) :boxes))
+
+(defun layout-page (page)
+  "Lay out PAGE for its viewport.  Returns the :viewport box."
+  (let ((clairn.layout:*image-source* (lambda (element) (page-image page element))))
+    (setf (getf (page-data page) :boxes)
+          (clairn.layout:layout-document (page-document page) (page-engine page)
+                                         :width (page-width page)
+                                         :height (page-height page)))))
+
+;;; ---- images
+
+(defvar *image-cache* (make-hash-table :test 'equal)
+  "URL string -> decoded image, or :failed.")
+
+(defun fetch-image (url-string)
+  "The decoded image at URL-STRING (cached), or NIL."
+  (let ((cached (gethash url-string *image-cache*)))
+    (cond ((eq cached :failed) nil)
+          (cached cached)
+          (t
+           (let* ((response (fetch-resource url-string))
+                  (image (and response
+                              (< (clairn.net:response-status response) 400)
+                              (ignore-errors
+                               (clairn.platform:decode-image
+                                (clairn.net:response-body response))))))
+             (setf (gethash url-string *image-cache*) (or image :failed))
+             image)))))
+
+(defun best-srcset-candidate (srcset)
+  "The URL of the 1x (or first) candidate of a srcset attribute."
+  (let ((best nil))
+    (dolist (candidate (split-string srcset #\,) best)
+      (let ((parts (split-ascii-whitespace candidate)))
+        (when parts
+          (when (or (null best) (equal (second parts) "1x"))
+            (setf best (first parts))))))))
+
+(defun element-image-url (document element)
+  "The URL string of the image that ELEMENT (img, input type=image) shows."
+  (let* ((src (or (clairn.dom:get-attribute element "src")
+                  (let ((srcset (clairn.dom:get-attribute element "srcset")))
+                    (and srcset (best-srcset-candidate srcset)))))
+         (url (and src (plusp (length (strip-ascii-whitespace src)))
+                   (resolve-url document src))))
+    (and url (clairn.url:url-string url))))
+
+(defun style-image-urls (style)
+  "The URLs of the images that the computed STYLE refers to."
+  (let ((urls '()))
+    (dolist (image (svref style clairn.css:+background-image+))
+      (when (clairn.css:css-url-p image)
+        (push (clairn.css:css-url-string image) urls)))
+    (let ((marker (svref style clairn.css:+list-style-image+)))
+      (when (clairn.css:css-url-p marker)
+        (push (clairn.css:css-url-string marker) urls)))
+    urls))
+
+(defun load-images (page)
+  "Fetch and decode the images of PAGE (several at a time), so that
+layout knows their sizes."
+  (let* ((document (page-document page))
+         (urls '()))
+    (clairn.dom:do-descendants (node document)
+      (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
+        (when (and (eq (clairn.dom:element-namespace node) :html)
+                   (member (clairn.dom:element-local-name node) '("img" "input")
+                           :test #'string=))
+          (let ((url (element-image-url document node)))
+            (when url (pushnew url urls :test #'string=))))
+        (dolist (url (style-image-urls (clairn.dom:element-style node)))
+          (pushnew url urls :test #'string=))))
+    (clairn.platform:pmap #'fetch-image
+                          (remove-if (lambda (url) (gethash url *image-cache*)) urls))
+    page))
+
+(defun page-image (page element)
+  "The decoded image of ELEMENT, when it is loaded."
+  (let ((url (element-image-url (page-document page) element)))
+    (and url
+         (let ((image (gethash url *image-cache*)))
+           (and image (not (eq image :failed)) image)))))
+
+(defun cached-image (url-string)
+  (let ((image (gethash url-string *image-cache*)))
+    (and image (not (eq image :failed)) image)))
+
+;;; ---- paint
+
+(defun page-display-list (page) (getf (page-data page) :display-list))
+
+(defun paint-page (page)
+  "Lay out PAGE if needed and make its display list."
+  (unless (page-boxes page) (layout-page page))
+  (let ((clairn.paint:*image-for-url* #'cached-image))
+    (setf (getf (page-data page) :display-list)
+          (clairn.paint:paint-document (page-boxes page)))))

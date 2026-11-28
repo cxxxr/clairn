@@ -1,0 +1,1005 @@
+;;;; Inline layout: the inline content of a block container is cut into
+;;;; segments (unbreakable units), the segments are put on lines, and each
+;;;; line is aligned.
+
+(in-package :clairn.layout)
+
+;;; A SEGMENT is something that is not broken across lines; a PART is a
+;;; piece of it: a run of text of one text box, the start or end edge of an
+;;; inline box, or an atomic inline box.
+
+(defstruct (part (:constructor make-part (kind box &optional (start 0) (end 0) (width 0d0))))
+  (kind :text :type keyword) ; :text :open :close :atomic
+  box
+  (start 0 :type fixnum)
+  (end 0 :type fixnum)
+  (width 0d0 :type double-float))
+
+(defstruct (segment (:conc-name seg-))
+  (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
+  (parts '())
+  (width 0d0 :type double-float)
+  (box nil)                  ; of :float :positioned :block
+  (breakable t)              ; a line may end before this segment
+  (wrap t)                   ; NIL in white-space: nowrap / pre
+  (preserve nil)             ; a space that is kept at the ends of lines
+  (splittable nil))          ; may be split anywhere when it does not fit
+
+;;; ---- characters
+
+(declaim (inline cjk-char-p))
+(defun cjk-char-p (code)
+  "Characters between which lines may break (ideographs, kana, fullwidth forms)."
+  (declare (fixnum code))
+  (and (>= code #x2E80)
+       (or (<= #x2E80 code #x9FFF)       ; radicals, kana, CJK symbols, ideographs
+           (<= #xA960 code #xA97F)
+           (<= #xAC00 code #xD7FF)       ; hangul
+           (<= #xF900 code #xFAFF)
+           (<= #xFE30 code #xFE4F)
+           (<= #xFF00 code #xFFEF)
+           (<= #x1F000 code #x1FAFF)     ; emoji
+           (<= #x20000 code #x3FFFF))))
+
+(defparameter *no-break-before*
+  "、。，．・：；？！゛゜ヽヾゝゞ々ー」』）〕］｝〉》】〙〗〟’”»ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ…‥〜～)]}!?,.:;%‰℃"
+  "A line does not start with these.")
+
+(defparameter *no-break-after* "「『（〔［｛〈《【〘〖〝‘“«([{$¥£＄￥"
+  "A line does not end with these.")
+
+(defun break-between-p (previous next word-break)
+  "True when a line may break between the characters PREVIOUS and NEXT
+(neither is a space)."
+  (let ((p (char-code previous)) (n (char-code next)))
+    (cond ((= p #x200B) t)                        ; zero width space
+          ((or (= p #xA0) (= n #xA0) (= n #x200B) (= p #x2060) (= n #x2060)) nil)
+          ((find next *no-break-before*) nil)
+          ((find previous *no-break-after*) nil)
+          ((eq word-break :break-all) t)
+          ((or (cjk-char-p p) (cjk-char-p n))
+           (not (and (eq word-break :keep-all) (cjk-char-p p) (cjk-char-p n))))
+          ((and (char= previous #\-) (ascii-alpha-p next)) t)
+          ((and (char= previous #\/) (ascii-alphanumeric-p next)) t)
+          ((and (= p #x2010)) t)
+          ((or (= p #x2014) (= n #x2014)) t)      ; em dash
+          ((= p #xAD) t)                          ; soft hyphen
+          ((and (char= previous #\?) (ascii-alpha-p next)) t)
+          (t nil))))
+
+(defun transform-text (string transform)
+  (case transform
+    (:uppercase (string-upcase string))
+    (:lowercase (string-downcase string))
+    (:capitalize
+     (let ((result (copy-seq string)) (start t))
+       (dotimes (i (length result) result)
+         (let ((c (char result i)))
+           (cond ((alpha-char-p c)
+                  (when start (setf (char result i) (char-upcase c)))
+                  (setf start nil))
+                 ((or (ascii-whitespace-p c) (char= c (code-char #xA0))) (setf start t))
+                 (t nil))))))
+    (t string)))
+
+;;; ---- collecting the segments
+
+(defvar *segments* nil "The segments collected so far, newest first.")
+(defvar *word-parts* nil "Parts of the word being collected, newest first.")
+(defvar *word-has-text* nil)
+(defvar *last-char* nil "The last text character collected, for break rules.")
+(defvar *after-space* nil
+  "True when the last thing collected was a collapsible space (or nothing).")
+(defvar *word-wrap* t)
+(defvar *word-splittable* nil)
+(defvar *word-breakable* t)
+
+(defun flush-word ()
+  (when *word-parts*
+    (let ((parts (nreverse *word-parts*)) (width 0d0))
+      (dolist (p parts) (incf width (part-width p)))
+      (push (make-segment :kind :word :parts parts :width width
+                          :breakable *word-breakable* :wrap *word-wrap*
+                          :splittable *word-splittable*)
+            *segments*))
+    (setf *word-parts* nil *word-has-text* nil *word-breakable* t)))
+
+(defun inline-edge-widths (box cb-width)
+  "Resolve the edges of the inline BOX; returns the widths of its start
+and end edges (margin + border + padding)."
+  (resolve-edges box cb-width)
+  (values (+ (box-margin-left box) (box-border-left box) (box-padding-left box))
+          (+ (box-margin-right box) (box-border-right box) (box-padding-right box))))
+
+(defun collect-text (box)
+  "Cut the text of the text BOX into parts and segments, collapsing
+white space as its white-space property says."
+  (let* ((style (box-style box))
+         (white-space (sref style +white-space+))
+         (collapse (member white-space '(:normal :nowrap :pre-line)))
+         (preserve-newlines (member white-space '(:pre :pre-wrap :pre-line :break-spaces)))
+         (wrap (and (not (member white-space '(:nowrap :pre)))
+                    (not (eq (sref style +text-wrap-mode+) :nowrap))))
+         (word-break (sref style +word-break+))
+         (anywhere (or (member (sref style +overflow-wrap+) '(:break-word :anywhere))
+                       (member word-break '(:break-word :break-all))
+                       (eq (sref style +line-break+) :anywhere)))
+         (raw (let ((node (box-node box)))
+                (transform-text (if (and node (text-p node) (null (box-pseudo box)))
+                                    (clairn.dom:text-data node)
+                                    (or (box-text box) ""))
+                                (sref style +text-transform+))))
+         (font (style-font style))
+         (letter-spacing (px (sref style +letter-spacing+) 0d0))
+         (word-spacing (px (sref style +word-spacing+) 0d0))
+         (out (make-array (length raw) :element-type 'character :fill-pointer 0))
+         (part-start 0)
+         (n (length raw)))
+    (declare (string raw) (fixnum n part-start))
+    (setf (box-font box) font
+          (box-fragments box) '())
+    (labels ((end-part ()
+               ;; the characters of OUT from PART-START are one text part
+               (let ((end (length out)))
+                 (when (> end part-start)
+                   (let ((width (+ (clairn.platform:text-width font out part-start end)
+                                   (* letter-spacing (- end part-start)))))
+                     (push (make-part :text box part-start end width) *word-parts*)
+                     (setf *word-has-text* t
+                           *word-wrap* wrap
+                           *word-splittable* anywhere))
+                   (setf part-start end))))
+             (emit-space (preserved)
+               (end-part)
+               (flush-word)
+               (vector-push-extend #\Space out)
+               (let ((end (length out)))
+                 (push (make-segment
+                        :kind :space
+                        :parts (list (make-part :text box (1- end) end
+                                                (+ (clairn.platform:font-space-width font)
+                                                   letter-spacing word-spacing)))
+                        :width (+ (clairn.platform:font-space-width font)
+                                  letter-spacing word-spacing)
+                        :wrap wrap :preserve preserved)
+                       *segments*)
+                 (setf part-start end)))
+             (emit-break ()
+               (end-part)
+               (flush-word)
+               (push (make-segment :kind :break :box box) *segments*)
+               (setf *after-space* t *last-char* nil))
+             (emit-tab ()
+               (end-part)
+               (flush-word)
+               (vector-push-extend #\Space out)
+               (let ((end (length out)))
+                 (push (make-segment
+                        :kind :tab
+                        :parts (list (make-part :text box (1- end) end 0d0))
+                        :width (* 8 (clairn.platform:font-space-width font))
+                        :wrap wrap :preserve t)
+                       *segments*)
+                 (setf part-start end))))
+      (dotimes (i n)
+        (let* ((c (char raw i)) (code (char-code c)))
+          (cond
+            ((and (= code 13) (< (1+ i) n) (char= (char raw (1+ i)) #\Newline)))
+            ((or (= code 10) (= code 13))
+             (cond (preserve-newlines (emit-break))
+                   (collapse
+                    (unless *after-space*
+                      (emit-space nil)
+                      (setf *after-space* t *last-char* nil)))
+                   (t (emit-break))))
+            ((or (= code 32) (= code 9) (= code 12))
+             (cond (collapse
+                    (unless *after-space*
+                      (emit-space nil)
+                      (setf *after-space* t *last-char* nil)))
+                   ((= code 9) (emit-tab) (setf *last-char* nil *after-space* nil))
+                   (t (emit-space t) (setf *last-char* nil *after-space* nil))))
+            (t
+             ;; a break opportunity between the previous character and this one
+             (when (and *last-char* (break-between-p *last-char* c word-break))
+               (end-part)
+               (flush-word))
+             (vector-push-extend c out)
+             (setf *last-char* c *after-space* nil)))))
+      (end-part))
+    (setf (box-text box) (coerce out 'simple-string))))
+
+(defun collect-inline (box cb-width)
+  "Collect the segments of the inline-level BOX and its descendants."
+  (ecase (box-kind box)
+    (:text (collect-text box))
+    (:br
+     (flush-word)
+     (setf (box-font box) (style-font (box-style box)))
+     (push (make-segment :kind :break :box box) *segments*)
+     (setf *after-space* t *last-char* nil))
+    (:marker
+     ;; an inside marker is text at the start of the line
+     (when (getf (box-plist box) :inside)
+       (let* ((font (style-font (box-style box)))
+              (width (clairn.platform:text-width font (box-text box))))
+         (setf (box-font box) font)
+         (push (make-part :text box 0 (length (box-text box)) width) *word-parts*)
+         (setf *word-has-text* t *last-char* #\Space *after-space* t))))
+    (:inline
+     (cond
+       ((out-of-flow-p box) (collect-out-of-flow box))
+       (t
+        (setf (box-fragments box) '())
+        (multiple-value-bind (start-width end-width) (inline-edge-widths box cb-width)
+          (push (make-part :open box 0 0 start-width) *word-parts*)
+          (when (html-element-named (box-node box) "wbr")
+            (flush-word))
+          (dolist (child (box-children box))
+            (collect-inline-child child cb-width))
+          (push (make-part :close box 0 0 end-width) *word-parts*)))))
+    ((:inline-block :inline-replaced :inline-table :inline-flex :inline-grid :ruby)
+     (cond
+       ((out-of-flow-p box) (collect-out-of-flow box))
+       (t
+        ;; an atomic inline: break opportunities before and after it
+        (when (and *last-char* (not (char= *last-char* (code-char #xA0))))
+          (flush-word))
+        (push (make-part :atomic box) *word-parts*)
+        (setf *word-has-text* t
+              *word-wrap* (not (member (sref (box-style box) +white-space+)
+                                       '(:nowrap :pre)))
+              *last-char* (code-char #x3042)   ; behaves like an ideograph
+              *after-space* nil))))
+    (:ruby-text nil)))
+
+(defun collect-out-of-flow (box)
+  (flush-word)
+  (push (make-segment :kind (if (eq (sref (box-style box) +float+) :none)
+                                :positioned
+                                :float)
+                      :box box)
+        *segments*))
+
+(defun collect-inline-child (child cb-width)
+  (cond ((out-of-flow-p child) (collect-out-of-flow child))
+        ((inline-level-p child) (collect-inline child cb-width))
+        ((eq (box-kind child) :marker) (collect-inline child cb-width))
+        (t
+         ;; a block inside an inline box
+         (flush-word)
+         (push (make-segment :kind :block :box child) *segments*)
+         (setf *after-space* t *last-char* nil))))
+
+(defun collect-segments (box cb-width)
+  "The segments of the inline content of the block container BOX."
+  (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
+        (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t))
+    (dolist (child (box-children box))
+      (collect-inline-child child cb-width))
+    (flush-word)
+    (nreverse *segments*)))
+
+;;; ---- atomic inlines
+
+(defun layout-atomic (box cb-width cb-height)
+  "Lay out the atomic inline BOX (not its position)."
+  (case (box-kind box)
+    (:ruby (layout-ruby box cb-width))
+    (t (layout-independent box cb-width cb-height)))
+  box)
+
+(defun atomic-baseline (box)
+  "Distance from the top margin edge of the atomic inline BOX to its baseline."
+  (let ((margin-top (box-margin-top box)))
+    (cond
+      ((eq (box-kind box) :ruby)
+       (+ margin-top (or (box-baseline box) (box-height box))))
+      ((and (member (box-kind box) '(:inline-block))
+            (eq (sref (box-style box) +overflow-x+) :visible)
+            (last-baseline-of box))
+       (+ margin-top (last-baseline-of box)))
+      ((and (member (box-kind box) '(:inline-table :inline-flex :inline-grid))
+            (box-baseline box))
+       (+ margin-top (box-baseline box)))
+      (t (+ margin-top (box-height box) (box-margin-bottom box))))))
+
+(defun last-baseline-of (box)
+  "The y of the last line's baseline inside BOX, in BOX's coordinates, or NIL."
+  (cond ((box-lines box)
+         (line-baseline (lastcar (box-lines box))))
+        (t
+         (dolist (child (reverse (box-children box)) nil)
+           (when (and (in-flow-block-p child) (member (box-kind child) '(:block)))
+             (let ((inner (last-baseline-of child)))
+               (when inner (return (+ (box-y child) inner)))))))))
+
+;;; ---- ruby
+
+(defun single-line-content (box)
+  "Lay the inline content of BOX on one line starting at x 0; returns the
+line (or NIL when it is empty)."
+  (let* ((segments (remove-if (lambda (s) (member (seg-kind s) '(:float :positioned :block)))
+                              (collect-segments box 0d0)))
+         (lines (build-lines box segments 1d9 nil nil 0d0 0d0 :nowrap t)))
+    (first lines)))
+
+(defun layout-ruby (box cb-width)
+  "A ruby box: the base on one line, the annotation centered above it."
+  (declare (ignorable cb-width))
+  (clear-edges box)
+  (unless (getf (box-plist box) :ruby-siblings)
+    ;; what is before and after this ruby in its parent: (:ruby . :ruby), ...
+    (let* ((siblings (and (box-parent box) (box-children (box-parent box))))
+           (position (position box siblings))
+           (before (and position (plusp position) (nth (1- position) siblings)))
+           (after (and position (nth (1+ position) siblings))))
+      (setf (getf (box-plist box) :ruby-siblings)
+            (cons (if before (box-kind before) :ruby)
+                  (if after (box-kind after) :ruby)))))
+  (let* ((children (if (getf (box-plist box) :base)
+                       (append (box-children (getf (box-plist box) :base))
+                               (rest (box-children box)))
+                       (box-children box)))
+         (annotations (remove-if-not (lambda (c) (eq (box-kind c) :ruby-text)) children))
+         (base-children (remove-if (lambda (c) (member (box-kind c) '(:ruby-text))) children))
+         (style (box-style box))
+         (font (style-font style))
+         ;; the base: an anonymous block holding the base content
+         (base (or (getf (box-plist box) :base)
+                   (setf (getf (box-plist box) :base)
+                         (make-box :block nil (anonymous-style style)))))
+         (base-line nil) (width 0d0)
+         (ascent (clairn.platform:font-ascent font))
+         (descent (clairn.platform:font-descent font)))
+    (setf (box-children base) base-children
+          (box-parent base) box)
+    (dolist (c base-children) (setf (box-parent c) base))
+    (setf base-line (single-line-content base))
+    (let ((base-width (if base-line (line-width base-line) 0d0))
+          (annotation-height 0d0)
+          (annotation-lines '()))
+      (setf width base-width)
+      (dolist (rt annotations)
+        (clear-edges rt)
+        (let ((line (single-line-content rt)))
+          (push (cons rt line) annotation-lines)
+          (when line
+            (setf width (max width (line-width line)))
+            (setf annotation-height (max annotation-height (line-height line))))))
+      ;; Geometry (as Chrome does it): the box is as tall as the base's
+      ;; glyphs plus the annotation's line-height, centered on the glyphs;
+      ;; the annotation's glyphs end one px below the top of the base's.
+      (let* ((annotation-lh 0d0)
+             (glyphs (+ ascent descent))
+             (center (/ (- ascent descent) 2)))
+        (dolist (entry annotation-lines)
+          (let ((rt (car entry)))
+            (setf annotation-lh
+                  (max annotation-lh (font-line-height (box-style rt)
+                                                       (style-font (box-style rt)))))))
+        (let* ((height (+ glyphs annotation-lh))
+               (above (+ center (/ height 2))))
+          (setf (box-width box) width
+                (box-height box) height
+                (box-baseline box) above)
+          (setf (box-lines base) (and base-line (list base-line))
+                (box-width base) base-width
+                (box-height base) (if base-line (line-height base-line) glyphs)
+                (box-x base) (/ (- width base-width) 2)
+                (box-y base) (- above (if base-line (line-baseline base-line) ascent)))
+          (dolist (entry annotation-lines)
+            (let* ((rt (car entry)) (line (cdr entry))
+                   (rt-font (style-font (box-style rt)))
+                   (rt-descent (clairn.platform:font-descent rt-font)))
+              (setf (box-lines rt) (and line (list line))
+                    (box-width rt) (if line (line-width line) 0d0)
+                    (box-height rt) (if line (line-height line) 0d0)
+                    (box-x rt) (/ (- width (if line (line-width line) 0d0)) 2)
+                    ;; the annotation's baseline: glyph top of the base + 1 - descent
+                    (box-y rt) (- (+ (- above ascent) 1d0 (- rt-descent))
+                                  (if line (line-baseline line) 0d0)))))))
+      ;; A wide annotation may hang over the neighbouring text (not over
+      ;; another ruby): negative margins let the neighbours come closer.
+      (let* ((excess (/ (- width base-width) 2))
+             (rt (first annotations))
+             (limit (if rt
+                        (- (/ (clairn.platform:font-size (style-font (box-style rt))) 2) 0.5d0)
+                        0d0))
+             (overhang (max 0d0 (min excess limit)))
+             (siblings (getf (box-plist box) :ruby-siblings)))
+        (when (plusp overhang)
+          (unless (eq (car siblings) :ruby) (setf (box-margin-left box) (- overhang)))
+          (unless (eq (cdr siblings) :ruby) (setf (box-margin-right box) (- overhang)))))
+      ;; keep the base box reachable for painting
+      (setf (box-children box) (cons base annotations))))
+  box)
+
+;;; ---- building lines
+
+(defstruct (pending-line (:conc-name pl-))
+  (segments '())             ; newest first
+  (width 0d0 :type double-float))
+
+(defun trailing-space-width (segments)
+  "Width of the collapsible spaces at the end of SEGMENTS (newest first)."
+  (let ((width 0d0))
+    (dolist (s segments width)
+      (if (and (eq (seg-kind s) :space) (not (seg-preserve s)))
+          (incf width (seg-width s))
+          (return width)))))
+
+(defun split-segment (segment available)
+  "Split the word SEGMENT so that its first piece fits in AVAILABLE px.
+Returns the two pieces, or NIL when not even one character fits."
+  (let ((used 0d0) (head '()) (rest (seg-parts segment)))
+    (loop
+      (let ((part (first rest)))
+        (when (null part) (return))
+        (cond
+          ((and (eq (part-kind part) :text) (> (+ used (part-width part)) available))
+           ;; cut this text part
+           (let* ((box (part-box part))
+                  (font (box-font box))
+                  (text (box-text box))
+                  (letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
+                  (cut (part-start part))
+                  (w 0d0))
+             (loop for i from (part-start part) below (part-end part)
+                   do (let ((cw (+ (clairn.platform:char-width font (char text i))
+                                   letter-spacing)))
+                        (when (> (+ used w cw) available) (return))
+                        (incf w cw)
+                        (setf cut (1+ i))))
+             (when (and (= cut (part-start part)) (null (remove :open head :key #'part-kind)))
+               ;; nothing fits: take one character anyway
+               (setf cut (1+ (part-start part))
+                     w (+ (clairn.platform:char-width font (char text (part-start part)))
+                          letter-spacing)))
+             (when (= cut (part-start part))
+               (return))
+             (let ((first-piece (make-part :text box (part-start part) cut w))
+                   (second-piece (make-part :text box cut (part-end part)
+                                            (- (part-width part) w))))
+               (push first-piece head)
+               (setf rest (if (< cut (part-end part))
+                              (cons second-piece (rest rest))
+                              (rest rest)))
+               (return))))
+          (t
+           (incf used (part-width part))
+           (push part head)
+           (pop rest)))))
+    (if (or (null head) (null rest))
+        nil
+        (flet ((piece (parts)
+                 (let ((w 0d0))
+                   (dolist (p parts) (incf w (part-width p)))
+                   (make-segment :kind :word :parts parts :width w
+                                 :wrap (seg-wrap segment)
+                                 :splittable (seg-splittable segment)))))
+          (values (piece (nreverse head)) (piece rest))))))
+
+(defun build-lines (box segments content-width fctx definite-height cx cy
+                    &key nowrap ruby)
+  "Put SEGMENTS on lines for the block container BOX, whose content box
+is CONTENT-WIDTH wide and starts at CX, CY in the coordinates of FCTX.
+Returns the lines; their coordinates are relative to the content box."
+  (declare (ignorable definite-height ruby))
+  (let* ((style (box-style box))
+         (strut-font (style-font style))
+         (strut-height (font-line-height style strut-font))
+         (text-indent (px (sref style +text-indent+) content-width))
+         (lines '())
+         (y 0d0)
+         (current (make-pending-line))
+         (first-line t)
+         (queue segments)
+         (content-x (box-content-x box))
+         (content-y (box-content-y box)))
+    (labels ((available-edges ()
+               ;; left and right edge of the line at Y, relative to the content box
+               (if fctx
+                   (multiple-value-bind (l r)
+                       (float-edges fctx (+ cy y) strut-height cx (+ cx content-width))
+                     (values (- l cx) (- r cx)))
+                   (values 0d0 content-width)))
+             (available-width ()
+               (multiple-value-bind (l r) (available-edges)
+                 (- r l (if first-line text-indent 0d0))))
+             (line-empty-p ()
+               (every (lambda (s) (and (eq (seg-kind s) :space) (not (seg-preserve s))))
+                      (pl-segments current)))
+             (finish-line (forced)
+               (multiple-value-bind (left right) (available-edges)
+                 (let ((line (make-line-from-segments
+                              box (reverse (pl-segments current))
+                              (+ left (if first-line text-indent 0d0))
+                              y (- right left (if first-line text-indent 0d0))
+                              strut-font strut-height
+                              (and (not forced) (not (null queue))))))
+                   (push line lines)
+                   (setf y (+ (line-y line) (line-height line)))))
+               (setf current (make-pending-line) first-line nil))
+             (add (segment)
+               (push segment (pl-segments current))
+               (incf (pl-width current) (seg-width segment))))
+      (loop
+        (when (null queue) (return))
+        (let ((segment (pop queue)))
+          (ecase (seg-kind segment)
+            (:break
+             (when (and (null (pl-segments current)) (seg-box segment)
+                        (eq (box-kind (seg-box segment)) :br))
+               ;; an empty line still has the height of its font
+               nil)
+             (push segment (pl-segments current))
+             (finish-line t))
+            ((:space :tab)
+             (cond ((and (line-empty-p) (not (seg-preserve segment)))
+                    ;; collapsible space at the start of a line is dropped
+                    nil)
+                   (t
+                    (when (eq (seg-kind segment) :tab)
+                      ;; advance to the next tab stop
+                      (let* ((stop (seg-width segment))
+                             (position (pl-width current)))
+                        (setf segment (copy-segment segment))
+                        (setf (seg-width segment)
+                              (if (plusp stop)
+                                  (- (* stop (1+ (ffloor position stop))) position)
+                                  0d0))
+                        (setf (part-width (first (seg-parts segment))) (seg-width segment))))
+                    (add segment))))
+            (:word
+             (let ((available (available-width)))
+               (cond
+                 ((or nowrap (not (seg-wrap segment))
+                      (<= (+ (pl-width current) (seg-width segment)) (+ available 0.01d0)))
+                  (add segment))
+                 ((not (line-empty-p))
+                  ;; does not fit: end the line and try again
+                  (cond ((and (seg-splittable segment)
+                              (> (seg-width segment) available))
+                         ;; a word longer than a whole line: fill this line first
+                         (multiple-value-bind (head tail)
+                             (split-segment segment (- available (pl-width current)))
+                           (cond (head (add head) (push tail queue) (finish-line nil))
+                                 (t (push segment queue) (finish-line nil)))))
+                        (t (push segment queue) (finish-line nil))))
+                 ;; the line is empty
+                 ((and fctx
+                       (multiple-value-bind (l r) (available-edges)
+                         (or (> l 0.01d0) (< r (- content-width 0.01d0))))
+                       (let ((next (next-float-bottom fctx (+ cy y))))
+                         (and next (> next (+ cy y))
+                              (progn (setf y (- next cy)) t))))
+                  ;; too wide beside a float: move below it and try again
+                  (push segment queue))
+                 ((seg-splittable segment)
+                  (multiple-value-bind (head tail) (split-segment segment available)
+                    (cond (head (add head) (push tail queue) (finish-line nil))
+                          (t (add segment)))))
+                 (t (add segment)))))
+            (:float
+             (let ((float (seg-box segment)))
+               (layout-float float content-width definite-height)
+               (cond
+                 ((null fctx)
+                  (setf (box-x float) (+ content-x (box-margin-left float))
+                        (box-y float) (+ content-y y (box-margin-top float))))
+                 (t
+                  (let* ((outer (+ (box-width float) (box-margin-left float)
+                                   (box-margin-right float)))
+                         (fits (or (line-empty-p)
+                                   (<= (+ (pl-width current) outer)
+                                       (+ (available-width) 0.01d0)))))
+                    (place-float float fctx
+                                 (+ cy y (if fits 0d0 strut-height))
+                                 cx (+ cx content-width)
+                                 (- cx content-x) (- cy content-y)))))))
+            (:positioned
+             (multiple-value-bind (left right) (available-edges)
+               (declare (ignore right))
+               (note-positioned (seg-box segment)
+                                (+ content-x left (pl-width current))
+                                (+ content-y y))))
+            (:block
+             ;; a block-level box inside inline content takes its own lines
+             (unless (line-empty-p) (finish-line t))
+             (setf current (make-pending-line))
+             (let* ((child (seg-box segment))
+                    (shift (layout-block-level child content-width definite-height fctx
+                                               cx (+ cy y (box-margin-top-of child
+                                                                             content-width)))))
+               (setf (box-x child) (+ content-x (box-x child))
+                     (box-y child) (+ content-y y shift (box-margin-top child)))
+               (push (make-line :x 0d0 :y y :width (box-width child)
+                                :height (+ (box-height child) (box-margin-top child)
+                                           (box-margin-bottom child) shift)
+                                :baseline (+ y (box-height child)))
+                     lines)
+               (setf y (+ y shift (box-margin-top child) (box-height child)
+                          (box-margin-bottom child))))))))
+      (when (pl-segments current)
+        (unless (and (line-empty-p) lines)
+          (finish-line t))))
+    (nreverse lines)))
+
+(defun box-margin-top-of (box cb-width)
+  (px (sref (box-style box) +margin-top+) cb-width))
+
+;;; ---- one line
+
+(defun vertical-align-shift (style font parent-font parent-style)
+  "How far the baseline of an inline box with STYLE is raised above its
+parent's baseline; or :top / :bottom."
+  (let ((value (sref style +vertical-align+)))
+    (cond ((eq value :baseline) 0d0)
+          ((eq value :sub) (- (* 0.2d0 (sref parent-style +font-size+))))
+          ((eq value :super) (* 0.34d0 (sref parent-style +font-size+)))
+          ((eq value :top) :top)
+          ((eq value :bottom) :bottom)
+          ((eq value :middle)
+           ;; midpoint of the box at the parent's baseline + half its x-height
+           (+ (/ (clairn.platform:font-x-height parent-font) 2)
+              (- (/ (- (clairn.platform:font-ascent font) (clairn.platform:font-descent font))
+                    2))))
+          ((eq value :text-top)
+           (- (clairn.platform:font-ascent parent-font) (clairn.platform:font-ascent font)))
+          ((eq value :text-bottom)
+           (- (clairn.platform:font-descent font) (clairn.platform:font-descent parent-font)))
+          ((pct-p value) (* (pct-value value) 0.01d0 (font-line-height style font)))
+          ((realp value) (coerce value 'double-float))
+          (t 0d0))))
+
+(defun make-line-from-segments (container segments x y available strut-font strut-height
+                                more-lines)
+  "Make the LINE holding SEGMENTS at X, Y (relative to the content box of
+CONTAINER): positions the fragments and aligns them."
+  (let* ((style (box-style container))
+         (content-x (box-content-x container))
+         (content-y (box-content-y container))
+         (pen 0d0)
+         (frags '())               ; newest first; x relative to the line start, y to baseline
+         (open '())                ; open inline boxes: (box start-x shift font . first-p)
+         ;; extents above and below the baseline
+         (strut-ascent (clairn.platform:font-ascent strut-font))
+         (strut-descent (clairn.platform:font-descent strut-font))
+         (half-leading (/ (- strut-height strut-ascent strut-descent) 2))
+         (above (+ strut-ascent half-leading))
+         (below (+ strut-descent half-leading))
+         (top-aligned '()) (bottom-aligned '())
+         (has-content nil))
+    ;; drop collapsible spaces at the end of the line
+    (let ((reversed (reverse segments)))
+      (loop while (and reversed (eq (seg-kind (first reversed)) :space)
+                       (not (seg-preserve (first reversed))))
+            do (pop reversed))
+      (setf segments (nreverse reversed)))
+    (labels ((current-shift ()
+               (let ((shift 0d0))
+                 (dolist (o open shift)
+                   (when (realp (third o)) (incf shift (third o))))))
+             (note-extent (ascent descent shift)
+               ;; an inline box with half-leading, raised by SHIFT
+               (setf above (max above (+ ascent shift))
+                     below (max below (- descent shift))))
+             (text-frag (part)
+               (let* ((box (part-box part))
+                      (font (box-font box))
+                      (bstyle (box-style box))
+                      (ascent (clairn.platform:font-ascent font))
+                      (descent (clairn.platform:font-descent font))
+                      (lh (font-line-height bstyle font))
+                      (half (/ (- lh ascent descent) 2))
+                      (shift (current-shift))
+                      (previous (first frags)))
+                 (setf has-content t)
+                 (note-extent (+ ascent half) (+ descent half) shift)
+                 (if (and previous (eq (frag-kind previous) :text)
+                          (eq (frag-box previous) box)
+                          (= (frag-end previous) (part-start part))
+                          (= (+ (frag-x previous) (frag-width previous)) pen))
+                     ;; continue the previous fragment
+                     (setf (frag-end previous) (part-end part)
+                           (frag-width previous) (+ (frag-width previous) (part-width part)))
+                     (push (make-frag :kind :text :box box :x pen
+                                      :y (- (- shift) ascent)
+                                      :width (part-width part) :height (+ ascent descent)
+                                      :baseline (- shift)
+                                      :start (part-start part) :end (part-end part)
+                                      :font font)
+                           frags))
+                 (incf pen (part-width part))))
+             (open-box (box first-p)
+               (let* ((bstyle (box-style box))
+                      (font (style-font bstyle))
+                      (parent-entry (first open))
+                      (parent-font (if parent-entry (fourth parent-entry) strut-font))
+                      (parent-style (if parent-entry (box-style (first parent-entry)) style))
+                      (shift (vertical-align-shift bstyle font parent-font parent-style)))
+                 (setf (box-font box) font)
+                 (when first-p
+                   (incf pen (box-margin-left box)))
+                 (push (list* box pen shift font first-p) open)
+                 (when first-p
+                   (incf pen (+ (box-border-left box) (box-padding-left box))))
+                 ;; an inline box contributes its strut even when empty
+                 (let* ((ascent (clairn.platform:font-ascent font))
+                        (descent (clairn.platform:font-descent font))
+                        (lh (font-line-height bstyle font))
+                        (half (/ (- lh ascent descent) 2)))
+                   (when (realp shift)
+                     (note-extent (+ ascent half) (+ descent half) (current-shift))))))
+             (close-box (box last-p)
+               (let ((entry (find box open :key #'first)))
+                 (when entry
+                   (when last-p
+                     (incf pen (+ (box-padding-right box) (box-border-right box))))
+                   (destructuring-bind (b start shift font . first-p) entry
+                     (declare (ignore b) (ignorable shift))
+                     (let* ((ascent (clairn.platform:font-ascent font))
+                            (descent (clairn.platform:font-descent font))
+                            (total-shift (progn
+                                           ;; shift of this box: sum over itself and outer ones
+                                           (current-shift))))
+                       (push (make-frag :kind :inline :box box :x start
+                                        :y (- (- total-shift) ascent (box-padding-top box)
+                                              (box-border-top box))
+                                        :width (- pen start)
+                                        :height (+ ascent descent (box-padding-top box)
+                                                   (box-border-top box) (box-padding-bottom box)
+                                                   (box-border-bottom box))
+                                        :baseline (- total-shift)
+                                        :first-p first-p :last-p last-p :font font)
+                             frags)))
+                   (setf open (remove entry open))
+                   (when last-p
+                     (incf pen (box-margin-right box))))))
+             (atomic (part)
+               (let* ((box (part-box part))
+                      (outer-width (+ (box-width box) (box-margin-left box)
+                                      (box-margin-right box)))
+                      (outer-height (+ (box-height box) (box-margin-top box)
+                                       (box-margin-bottom box)))
+                      (baseline (atomic-baseline box))
+                      (bstyle (box-style box))
+                      (parent-entry (first open))
+                      (parent-font (if parent-entry (fourth parent-entry) strut-font))
+                      (parent-style (if parent-entry (box-style (first parent-entry)) style))
+                      (align (sref bstyle +vertical-align+))
+                      (shift (current-shift))
+                      (top nil))
+                 (setf has-content t)
+                 (cond ((eq align :top) (push box top-aligned))
+                       ((eq align :bottom) (push box bottom-aligned))
+                       ((eq align :middle)
+                        (setf top (- (- shift) (/ (clairn.platform:font-x-height parent-font) 2)
+                                     (/ outer-height 2))))
+                       ((eq align :text-top)
+                        (setf top (- (- shift) (clairn.platform:font-ascent parent-font))))
+                       ((eq align :text-bottom)
+                        (setf top (- (+ (- shift) (clairn.platform:font-descent parent-font))
+                                     outer-height)))
+                       ((eq align :sub)
+                        (setf top (- (+ (- shift) (* 0.2d0 (sref parent-style +font-size+)))
+                                     baseline)))
+                       ((eq align :super)
+                        (setf top (- (- (- shift) (* 0.34d0 (sref parent-style +font-size+)))
+                                     baseline)))
+                       ((realp align) (setf top (- (- shift) align baseline)))
+                       ((pct-p align)
+                        (setf top (- (- shift)
+                                     (* (pct-value align) 0.01d0
+                                        (font-line-height parent-style parent-font))
+                                     baseline)))
+                       (t (setf top (- (- shift) baseline))))
+                 (when top
+                   (setf above (max above (- top))
+                         below (max below (+ top outer-height))))
+                 (push (make-frag :kind :atomic :box box :x pen :y (or top 0d0)
+                                  :width outer-width :height outer-height
+                                  :baseline 0d0)
+                       frags)
+                 (incf pen outer-width))))
+      ;; inline boxes that were opened on an earlier line continue here
+      (dolist (box (reverse (getf (box-plist container) :open-inlines)))
+        (open-box box nil))
+      (dolist (segment segments)
+        (ecase (seg-kind segment)
+          (:break
+           (setf has-content t)
+           (let ((box (seg-box segment)))
+             (when (and box (eq (box-kind box) :br))
+               ;; a fragment without text marks where the <br> is
+               (let* ((font (or (box-font box) strut-font))
+                      (ascent (clairn.platform:font-ascent font))
+                      (descent (clairn.platform:font-descent font)))
+                 (setf (box-fragments box) '())
+                 (push (make-frag :kind :text :box box :x pen :y (- ascent)
+                                  :width 0d0 :height (+ ascent descent) :baseline 0d0
+                                  :font font)
+                       frags)))))
+          ((:word :space :tab)
+           (dolist (part (seg-parts segment))
+             (ecase (part-kind part)
+               (:text (if (and (eq (seg-kind segment) :tab))
+                          (progn (setf has-content t) (incf pen (part-width part)))
+                          (text-frag part)))
+               (:open (open-box (part-box part) t))
+               (:close (close-box (part-box part) t))
+               (:atomic (atomic part)))))))
+      ;; inline boxes still open continue on the next line
+      (let ((still-open (mapcar #'first open)))
+        (dolist (box still-open) (close-box box nil))
+        (setf (getf (box-plist container) :open-inlines)
+              (and more-lines still-open))))
+    ;; boxes aligned to the top or bottom of the line may make it taller
+    (let ((height (+ above below)))
+      (dolist (box (append top-aligned bottom-aligned))
+        (setf height (max height (+ (box-height box) (box-margin-top box)
+                                    (box-margin-bottom box)))))
+      (when (> height (+ above below))
+        (setf below (- height above)))
+      (unless has-content
+        ;; a line with nothing in it (only edges of empty inline boxes)
+        (when (null frags) (setf height 0d0 above 0d0 below 0d0)))
+      ;; horizontal alignment
+      (let* ((align (sref style +text-align+))
+             (free (max 0d0 (- available pen)))
+             (offset (case align
+                       ((:center :-webkit-center) (/ free 2))
+                       ((:right :end :-webkit-right) free)
+                       (t 0d0)))
+             (line-x (+ x offset))
+             (baseline-y (+ y above))
+             (line (make-line :x line-x :y y :width pen :height height
+                              :baseline (+ content-y baseline-y))))
+        (when (and (eq align :justify) more-lines (> free 0) (< free (* 0.4d0 available)))
+          (justify-fragments frags segments free)
+          (setf (line-width line) (+ pen free)))
+        ;; make the fragments absolute (relative to the container's border box)
+        (dolist (f frags)
+          (setf (frag-x f) (+ content-x line-x (frag-x f)))
+          (case (frag-kind f)
+            (:atomic
+             (let* ((box (frag-box f))
+                    (outer-height (+ (box-height box) (box-margin-top box)
+                                     (box-margin-bottom box)))
+                    (top (cond ((member box top-aligned) (+ content-y y))
+                               ((member box bottom-aligned)
+                                (+ content-y y (- height outer-height)))
+                               (t (+ content-y baseline-y (frag-y f))))))
+               (setf (frag-y f) top
+                     (frag-baseline f) (+ content-y baseline-y))
+               (setf (box-x box) (+ (frag-x f) (box-margin-left box))
+                     (box-y box) (+ top (box-margin-top box)))))
+            (t
+             (setf (frag-y f) (+ content-y baseline-y (frag-y f))
+                   (frag-baseline f) (+ content-y baseline-y (frag-baseline f)))
+             (push f (box-fragments (frag-box f))))))
+        ;; LINE-X and LINE-BASELINE are relative to the container's border
+        ;; box; LINE-Y stays relative to its content box until all the lines
+        ;; are made (LAYOUT-INLINE-CONTENT converts it)
+        (setf (line-fragments line) (nreverse frags)
+              (line-x line) (+ content-x line-x)
+              (line-y line) y)
+        line))))
+
+(defun justify-fragments (frags segments free)
+  "Spread FREE px over the spaces of the line (FRAGS newest first)."
+  (let ((spaces (count :space segments :key #'seg-kind)))
+    (when (plusp spaces)
+      (let* ((extra (/ free spaces))
+             (ordered (reverse frags))
+             (shift 0d0))
+        ;; a fragment moves right by the space added before it
+        (dolist (f ordered)
+          (incf (frag-x f) shift)
+          (when (eq (frag-kind f) :text)
+            (let* ((text (box-text (frag-box f)))
+                   (n (count #\Space text :start (frag-start f) :end (frag-end f))))
+              (when (plusp n)
+                (incf (frag-width f) (* n extra))
+                (setf (getf (box-plist (frag-box f)) :justified) t)
+                (incf shift (* n extra))))))))))
+
+;;; ---- the inline formatting context of a block container
+
+(defun layout-inline-content (box content-width definite-height fctx cx cy)
+  "Lay out the inline-level children of BOX.  Returns the content height."
+  ;; atomic inlines are laid out first: the lines need their sizes
+  (setf (getf (box-plist box) :open-inlines) nil)
+  (let ((segments (collect-segments box content-width)))
+    (dolist (segment segments)
+      (dolist (part (seg-parts segment))
+        (when (eq (part-kind part) :atomic)
+          (let ((atomic (part-box part)))
+            (layout-atomic atomic content-width definite-height)
+            (setf (part-width part)
+                  (+ (box-width atomic) (box-margin-left atomic) (box-margin-right atomic))))))
+      (when (eq (seg-kind segment) :word)
+        (let ((w 0d0))
+          (dolist (part (seg-parts segment)) (incf w (part-width part)))
+          (setf (seg-width segment) w))))
+    (let* ((lines (build-lines box segments content-width fctx definite-height cx cy))
+           (height 0d0)
+           (content-y (box-content-y box)))
+      (dolist (line lines)
+        (setf height (max height (+ (line-y line) (line-height line))))
+        ;; to border-box coordinates
+        (incf (line-y line) content-y))
+      ;; fragments were collected newest first
+      (labels ((fix (b)
+                 (when (box-fragments b)
+                   (setf (box-fragments b) (nreverse (box-fragments b))))
+                 (when (member (box-kind b) '(:inline))
+                   (dolist (c (box-children b)) (fix c)))))
+        (dolist (child (box-children box)) (fix child)))
+      (setf (box-lines box) lines)
+      (setf (box-baseline box) (and lines (line-baseline (first lines))))
+      (setf (getf (box-plist box) :bottom-margin) nil)
+      height)))
+
+;;; ---- intrinsic widths
+
+(defun inline-intrinsic-widths (box)
+  "Min-content and max-content widths of the inline content of BOX."
+  (let ((segments (collect-segments box 0d0))
+        (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0))
+    ;; RUN: the unbreakable run in progress (no-wrap segments stick together)
+    (flet ((end-run () (setf min (max min run) run 0d0))
+           (end-line () (setf max (max max (- line trailing)) line 0d0 trailing 0d0)))
+      (dolist (segment segments)
+        (ecase (seg-kind segment)
+          (:break (end-run) (end-line))
+          ((:space :tab)
+           (cond ((seg-wrap segment) (end-run))
+                 (t (incf run (seg-width segment))))
+           (unless (and (zerop line) (not (seg-preserve segment)))
+             (incf line (seg-width segment))
+             (setf trailing (if (seg-preserve segment) 0d0 (seg-width segment)))))
+          (:word
+           (let ((width 0d0))
+             (dolist (part (seg-parts segment))
+               (when (eq (part-kind part) :atomic)
+                 (let ((atomic (part-box part)))
+                   (setf (part-width part) (atomic-intrinsic-width atomic))))
+               (incf width (part-width part)))
+             (cond ((seg-wrap segment)
+                    (end-run)
+                    (setf run width)
+                    (when (seg-splittable segment)
+                      ;; may break anywhere: the widest character counts
+                      (setf run (min run (widest-char-width segment)))))
+                   (t (incf run width)))
+             (incf line width)
+             (setf trailing 0d0)))
+          (:float
+           (let ((w (outer-intrinsic-width (seg-box segment) :max)))
+             (setf min (max min (outer-intrinsic-width (seg-box segment) :min)))
+             (incf line w)))
+          (:positioned nil)
+          (:block
+           (end-run) (end-line)
+           (setf min (max min (outer-intrinsic-width (seg-box segment) :min))
+                 max (max max (outer-intrinsic-width (seg-box segment) :max))))))
+      (end-run) (end-line))
+    (values min max)))
+
+(defun widest-char-width (segment)
+  (let ((widest 0d0))
+    (dolist (part (seg-parts segment) widest)
+      (case (part-kind part)
+        (:text
+         (let* ((box (part-box part)) (font (box-font box)) (text (box-text box)))
+           (loop for i from (part-start part) below (part-end part)
+                 do (setf widest (max widest (clairn.platform:char-width font (char text i)))))))
+        (:atomic (setf widest (max widest (part-width part))))))))
+
+(defun atomic-intrinsic-width (box)
+  "The outer max-content width of the atomic inline BOX."
+  (if (eq (box-kind box) :ruby)
+      (progn (layout-ruby box 0d0) (box-width box))
+      (outer-intrinsic-width box :max)))

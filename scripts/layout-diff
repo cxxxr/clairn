@@ -1,0 +1,26 @@
+#!/bin/sh
+# Compare Clairn's layout with Chrome's for a URL or a local HTML file:
+#   scripts/layout-diff URL-OR-FILE [WIDTH HEIGHT] [-v] [--clysm] [--js]
+here=$(cd "$(dirname "$0")" && pwd)
+target=$1; shift
+impl=sbcl; verbose=; nojs=--nojs; width=1280; height=720; n=0
+for a in "$@"; do
+  case "$a" in
+    -v) verbose=-v ;;
+    --clysm) impl=clysm ;;
+    --js) nojs= ;;
+    *) n=$((n+1)); if [ $n = 1 ]; then width=$a; else height=$a; fi ;;
+  esac
+done
+case "$target" in
+  *://*) url=$target ;;
+  *) url="file://$(realpath "$target")" ;;
+esac
+tmp=$(mktemp -d)
+node "$here/chrome-ref.mjs" rects "$url" "$width" "$height" $nojs > "$tmp/chrome.jsonl"
+"$here/clairn-$impl" rects "$url" "$width" "$height" > "$tmp/ours.jsonl" 2> "$tmp/err"
+grep -v '^;' "$tmp/err" | head -5
+python3 "$here/compare-rects.py" "$tmp/ours.jsonl" "$tmp/chrome.jsonl" 2 $verbose
+status=$?
+rm -rf "$tmp"
+exit $status

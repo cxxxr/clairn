@@ -81,6 +81,48 @@
           (format t "}~%"))
         (incf index)))))
 
+(defun round-2 (x)
+  "X rounded to two decimals, as a string without trailing zeros."
+  (clairn.css:format-px (/ (fround (* x 100d0)) 100d0)))
+
+(define-command "rects" (url &optional (width "1280") (height "720"))
+  "rects URL [WIDTH HEIGHT]: print the border box of every element as JSON lines"
+  (let* ((page (clairn.browser:load-page url :width (parse-integer width)
+                                             :height (parse-integer height)))
+         (index 0))
+    (clairn.browser:load-images page)
+    (clairn.browser:layout-page page)
+    (clairn.dom:do-descendants (node (clairn.browser:page-document page))
+      (when (clairn.dom:element-p node)
+        (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+          (format t "{\"i\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
+                  index (clairn.json:json-string (element-label node))
+                  (round-2 x) (round-2 y) (round-2 w) (round-2 h)))
+        (incf index)))))
+
+(define-command "boxes" (url &optional (width "1280") (height "720"))
+  "boxes URL [WIDTH HEIGHT]: print the box tree after layout"
+  (let ((page (clairn.browser:load-page url :width (parse-integer width)
+                                            :height (parse-integer height))))
+    (clairn.layout:dump-boxes (clairn.browser:layout-page page))))
+
+(define-command "screenshot" (url file &optional (width "1280") (height "720") (full ""))
+  "screenshot URL FILE.png [WIDTH HEIGHT [full]]: draw the page into a PNG file"
+  (let* ((width (parse-integer width)) (height (parse-integer height))
+         (page (clairn.browser:load-page url :width width :height height)))
+    (clairn.browser:load-images page)
+    (let* ((viewport (clairn.browser:layout-page page))
+           (items (clairn.browser:paint-page page))
+           (canvas-height (if (string= full "full")
+                              (min 20000 (ceiling (clairn.layout:box-scroll-height viewport)))
+                              height))
+           (canvas (clairn.platform:make-canvas width canvas-height)))
+      (clairn.paint:render-display-list items canvas)
+      (clairn.platform:canvas-save-png canvas file)
+      (format *error-output* "~&; ~A: ~D x ~D, ~D display items, page height ~D~%"
+              file width canvas-height (length items)
+              (round (clairn.layout:box-scroll-height viewport))))))
+
 (defun run-command (name &rest args)
   (let ((command (gethash name *commands*)))
     (unless command

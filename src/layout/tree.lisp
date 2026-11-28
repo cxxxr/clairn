@@ -1,0 +1,450 @@
+;;;; Building the box tree from the styled DOM.
+
+(in-package :clairn.layout)
+
+(defvar *engine* nil "The style engine of the document being laid out.")
+
+(defvar *image-source* nil
+  "A function of an element (img, input type=image ...) that returns its
+decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
+
+(defvar *anonymous-styles* nil "Cache: parent style -> style of its anonymous boxes.")
+
+(defun anonymous-style (parent-style)
+  "The style of an anonymous box inside a box with PARENT-STYLE."
+  (or (gethash parent-style *anonymous-styles*)
+      (setf (gethash parent-style *anonymous-styles*)
+            (clairn.css::inherit-style parent-style))))
+
+(defun make-box (kind node style &optional pseudo)
+  (%make-box :kind kind :node node :style style :pseudo pseudo))
+
+(defun add-child (parent child)
+  (setf (box-parent child) parent)
+  (push child (box-children parent))
+  child)
+
+(defun html-element-named (node &rest names)
+  (and (element-p node)
+       (eq (clairn.dom:element-namespace node) :html)
+       (member (element-local-name node) names :test #'string=)))
+
+(defun replaced-element-p (element)
+  (or (html-element-named element "img" "video" "canvas" "iframe" "embed" "object" "audio")
+      (and (eq (clairn.dom:element-namespace element) :svg)
+           (string= (element-local-name element) "svg"))
+      (and (html-element-named element "input")
+           (ascii-equal (or (get-attribute element "type") "") "image"))))
+
+(defun form-control-text (element)
+  "The text shown in a form control, or NIL when it shows its children."
+  (cond
+    ((html-element-named element "input")
+     (let ((type (ascii-downcase (or (get-attribute element "type") "text"))))
+       (cond ((member type '("checkbox" "radio" "range" "color" "file" "hidden" "image")
+                      :test #'string=)
+              "")
+             ((member type '("submit" "reset" "button") :test #'string=)
+              (or (get-attribute element "value")
+                  (cond ((string= type "submit") "送信") ((string= type "reset") "リセット")
+                        (t ""))))
+             (t (let ((value (get-attribute element "value")))
+                  (if (and value (plusp (length value)))
+                      (if (string= type "password")
+                          (make-string (length value) :initial-element (code-char #x2022))
+                          value)
+                      (or (get-attribute element "placeholder") "")))))))
+    ((html-element-named element "textarea")
+     (let ((text (clairn.dom:text-content element)))
+       (if (plusp (length text)) text (or (get-attribute element "placeholder") ""))))
+    ((html-element-named element "select")
+     (let ((selected nil) (first nil))
+       (clairn.dom:do-descendants (d element)
+         (when (html-element-named d "option")
+           (unless first (setf first d))
+           (when (and (null selected) (clairn.dom:has-attribute d "selected"))
+             (setf selected d))))
+       (let ((option (or selected first)))
+         (if option
+             (collapse-ascii-whitespace
+              (or (get-attribute option "label") (clairn.dom:text-content option)))
+             ""))))
+    (t nil)))
+
+(defun display-kind (display)
+  (ecase display
+    ((:block :flow-root :list-item) :block)
+    (:inline :inline)
+    (:inline-block :inline-block)
+    (:flex :flex) (:inline-flex :inline-flex)
+    (:grid :grid) (:inline-grid :inline-grid)
+    (:table :table) (:inline-table :inline-table)
+    ((:table-row-group :table-header-group :table-footer-group) :table-row-group)
+    (:table-row :table-row)
+    (:table-cell :table-cell)
+    (:table-caption :table-caption)
+    (:table-column :table-column)
+    (:table-column-group :table-column-group)
+    (:ruby :ruby)
+    (:ruby-text :ruby-text)
+    ((:ruby-base :ruby-text-container :ruby-base-container) :inline)
+    (:contents :contents)))
+
+;;; ---- list markers
+
+(defun roman-numeral (n upper)
+  (if (or (< n 1) (> n 3999))
+      (format nil "~D" n)
+      (let ((s (format nil "~@R" n)))
+        (if upper s (string-downcase s)))))
+
+(defun alphabetic-numeral (n first-char)
+  (if (< n 1)
+      (format nil "~D" n)
+      (let ((chars '()))
+        (loop while (> n 0)
+              do (decf n)
+                 (push (code-char (+ (char-code first-char) (mod n 26))) chars)
+                 (setf n (floor n 26)))
+        (coerce chars 'string))))
+
+(defun cjk-numeral (n)
+  (let ((digits "〇一二三四五六七八九"))
+    (cond ((< n 0) (format nil "~D" n))
+          ((< n 10) (string (char digits n)))
+          ((< n 100)
+           (concat (if (>= n 20) (string (char digits (floor n 10))) "")
+                   "十"
+                   (if (zerop (mod n 10)) "" (string (char digits (mod n 10))))))
+          (t (format nil "~D" n)))))
+
+(defun counter-text (value type)
+  (case type
+    (:decimal (format nil "~D" value))
+    (:decimal-leading-zero (format nil "~2,'0D" value))
+    (:lower-roman (roman-numeral value nil))
+    (:upper-roman (roman-numeral value t))
+    ((:lower-alpha :lower-latin) (alphabetic-numeral value #\a))
+    ((:upper-alpha :upper-latin) (alphabetic-numeral value #\A))
+    (:lower-greek (if (<= 1 value 24)
+                      (string (code-char (+ #x3B0 value (if (> value 17) 1 0))))
+                      (format nil "~D" value)))
+    ((:cjk-decimal :cjk-ideographic :japanese-informal :japanese-formal
+      :trad-chinese-informal :simp-chinese-informal)
+     (cjk-numeral value))
+    (:hiragana (if (<= 1 value 46)
+                   (string (char "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん" (1- value)))
+                   (format nil "~D" value)))
+    (:katakana (if (<= 1 value 46)
+                   (string (char "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン" (1- value)))
+                   (format nil "~D" value)))
+    (:disc "•") (:circle "◦") (:square "▪")
+    (:disclosure-closed "▸") (:disclosure-open "▾")
+    (:none "")
+    (t (format nil "~D" value))))
+
+(defun marker-text (type ordinal)
+  "The text of a list marker, with its suffix; NIL for no marker."
+  (cond ((stringp type) type)
+        ((eq type :none) nil)
+        ((member type '(:disc :circle :square :disclosure-closed :disclosure-open))
+         (concat (counter-text ordinal type) " "))
+        ((member type '(:cjk-decimal :cjk-ideographic :japanese-informal :japanese-formal
+                        :hiragana :katakana :trad-chinese-informal :simp-chinese-informal))
+         (concat (counter-text ordinal type) "、"))
+        (t (concat (counter-text ordinal type) ". "))))
+
+(defun list-item-ordinal (element)
+  "The number of the list item ELEMENT in its list."
+  (let* ((list (node-parent element))
+         (reversed (and (html-element-named list "ol")
+                        (clairn.dom:has-attribute list "reversed")))
+         (items (and (element-p list)
+                     (remove-if-not
+                      (lambda (c)
+                        (and (element-style c)
+                             (eq (sref (element-style c) +display+) :list-item)))
+                      (clairn.dom:child-elements list))))
+         (start (let ((v (and (html-element-named list "ol") (get-attribute list "start"))))
+                  (or (and v (parse-integer v :junk-allowed t))
+                      (if reversed (length items) 1))))
+         (value start))
+    (dolist (item items value)
+      (let ((explicit (and (html-element-named item "li")
+                           (let ((v (get-attribute item "value")))
+                             (and v (parse-integer v :junk-allowed t))))))
+        (when explicit (setf value explicit))
+        (when (eq item element) (return value))
+        (if reversed (decf value) (incf value))))))
+
+;;; ---- generated content
+
+(defvar *quote-depth* 0)
+
+(defun content-text (items element)
+  "The string for the items of a content property (images are skipped)."
+  (with-output-to-string (out)
+    (dolist (item items)
+      (cond ((stringp item) (write-string item out))
+            ((eq item :open-quote)
+             (write-string (if (evenp *quote-depth*) "“" "‘") out)
+             (incf *quote-depth*))
+            ((eq item :close-quote)
+             (setf *quote-depth* (max 0 (1- *quote-depth*)))
+             (write-string (if (evenp *quote-depth*) "”" "’") out))
+            ((and (consp item) (eq (car item) :attr))
+             (write-string (or (get-attribute element (second item)) "") out))
+            ((and (consp item) (eq (car item) :counter))
+             (write-string (counter-text (counter-value (second item) element) (third item))
+                           out))
+            ((and (consp item) (eq (car item) :counters))
+             (write-string (counter-text (counter-value (second item) element) (fourth item))
+                           out))))))
+
+(defun counter-value (name element)
+  "The value of the counter NAME at ELEMENT (counter-reset and
+counter-increment of the elements before it, in tree order)."
+  (if (string= name "list-item")
+      (list-item-ordinal element)
+      (let ((value 0)
+            (document (clairn.dom:node-document element)))
+        ;; a simple scan from the start of the document
+        (clairn.dom:do-descendants (d document)
+          (when (and (element-p d) (element-style d))
+            (let ((style (element-style d)))
+              (let ((reset (sref style +counter-reset+)))
+                (when (consp reset)
+                  (let ((pair (assoc name reset :test #'string=)))
+                    (when pair (setf value (cdr pair))))))
+              (let ((increment (sref style +counter-increment+)))
+                (when (consp increment)
+                  (let ((pair (assoc name increment :test #'string=)))
+                    (when pair (incf value (cdr pair))))))))
+          (when (eq d element) (return)))
+        value)))
+
+(defun make-text-box (string style &optional node)
+  (let ((box (make-box :text node style)))
+    (setf (box-text box) string)
+    box))
+
+(defun make-pseudo-box (element pseudo)
+  "The box of the ::before or ::after pseudo-element of ELEMENT, or NIL."
+  (let ((style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+                    (pseudo-style *engine* element pseudo))))
+    (when style
+      (let ((content (sref style +content+))
+            (display (sref style +display+)))
+        (when (and (consp content) (not (eq display :none)))
+          (let* ((kind (display-kind (if (eq display :contents) :inline display)))
+                 (box (make-box kind element style pseudo))
+                 (text (content-text content element)))
+            (dolist (item content)
+              (when (css-url-p item)
+                (let ((image-box (make-box :inline-replaced element (anonymous-style style)
+                                           pseudo)))
+                  (setf (getf (box-plist image-box) :content-url) (css-url-string item))
+                  (add-child box image-box))))
+            (when (plusp (length text))
+              (add-child box (make-text-box text (if (eq kind :inline)
+                                                     style
+                                                     (anonymous-style style)))))
+            (setf (box-children box) (nreverse (box-children box)))
+            box))))))
+
+;;; ---- the tree
+
+(defun whitespace-only-p (string)
+  (every #'ascii-whitespace-p string))
+
+(defun collapsible-white-space-p (style)
+  (member (sref style +white-space+) '(:normal :nowrap :pre-line)))
+
+(defun out-of-flow-p (box)
+  (let ((style (box-style box)))
+    (and style
+         (not (member (box-kind box) '(:text :br)))
+         (or (not (eq (sref style +float+) :none))
+             (member (sref style +position+) '(:absolute :fixed))))))
+
+(defun box-block-level-p (box)
+  (not (inline-level-p box)))
+
+(defun wrap-inline-runs (parent children)
+  "CHILDREN (in order) of a block container: when block-level and
+inline-level boxes are mixed, wrap each run of inline-level boxes in an
+anonymous block.  Returns the new list of children."
+  (let ((has-block (some (lambda (c) (and (box-block-level-p c) (not (out-of-flow-p c))
+                                          (not (eq (box-kind c) :marker))))
+                         children))
+        (has-inline (some (lambda (c)
+                            (and (inline-level-p c)
+                                 (not (and (eq (box-kind c) :text)
+                                           (whitespace-only-p (box-text c))
+                                           (collapsible-white-space-p (box-style c))))))
+                          children)))
+    (cond
+      ((not has-block) children)
+      ((not has-inline)
+       ;; only whitespace between the blocks: drop it
+       (remove-if #'inline-level-p children))
+      (t
+       (let ((result '()) (run '()))
+         (flet ((flush ()
+                  (when run
+                    (let ((run (nreverse run)))
+                      ;; a run of nothing but collapsible whitespace makes no box
+                      (unless (every (lambda (c)
+                                       (or (out-of-flow-p c)
+                                           (and (eq (box-kind c) :text)
+                                                (whitespace-only-p (box-text c))
+                                                (collapsible-white-space-p (box-style c)))))
+                                     run)
+                        (let ((anonymous (make-box :block nil
+                                                   (anonymous-style (box-style parent)))))
+                          (setf (box-parent anonymous) parent)
+                          (dolist (c run) (setf (box-parent c) anonymous))
+                          (setf (box-children anonymous) run)
+                          (push anonymous result)))
+                      (when (every #'out-of-flow-p run)
+                        (dolist (c run) (push c result))))
+                    (setf run '()))))
+           (dolist (child children)
+             (cond ((eq (box-kind child) :marker) (push child result))
+                   ((and (out-of-flow-p child) (null run)) (push child result))
+                   ((or (inline-level-p child) (out-of-flow-p child)) (push child run))
+                   (t (flush) (push child result))))
+           (flush))
+         (nreverse result))))))
+
+(defun wrap-flex-items (parent children)
+  "The children of a flex or grid container: runs of inline-level boxes
+become anonymous block items; whitespace is dropped."
+  (let ((result '()) (run '()))
+    (flet ((flush ()
+             (when run
+               (let ((run (nreverse run)))
+                 (unless (every (lambda (c) (and (eq (box-kind c) :text)
+                                                 (whitespace-only-p (box-text c))))
+                                run)
+                   (let ((anonymous (make-box :block nil (anonymous-style (box-style parent)))))
+                     (setf (box-parent anonymous) parent)
+                     (dolist (c run) (setf (box-parent c) anonymous))
+                     (setf (box-children anonymous) run)
+                     (push anonymous result))))
+               (setf run '()))))
+      (dolist (child children)
+        (if (and (inline-level-p child) (not (out-of-flow-p child)))
+            (push child run)
+            (progn (flush) (push child result))))
+      (flush))
+    (nreverse result)))
+
+(defun build-children (box node)
+  "Make the boxes of NODE's children and add them to BOX (in reverse)."
+  (let ((source (or (and (element-p node) (clairn.dom:element-template-content node)
+                         nil)
+                    node)))
+    (clairn.dom:do-children (child source)
+      (cond
+        ((text-p child)
+         (let ((data (clairn.dom:text-data child)))
+           (when (plusp (length data))
+             (add-child box (make-text-box data
+                                           (if (eq (box-kind box) :inline)
+                                               (box-style box)
+                                               (anonymous-style (box-style box)))
+                                           child)))))
+        ((element-p child)
+         (build-element box child))))))
+
+(defun build-element (parent element)
+  "Make the box of ELEMENT (if it has one) with its descendants and add it
+to PARENT."
+  (let ((style (element-style element)))
+    (setf (element-box element) nil)
+    (when (and style (not (eq (sref style +display+) :none)))
+      (let ((display (sref style +display+)))
+        (cond
+          ((eq display :contents)
+           (let ((before (make-pseudo-box element :before)))
+             (when before (add-child parent before)))
+           (build-children parent element)
+           (let ((after (make-pseudo-box element :after)))
+             (when after (add-child parent after))))
+          ((html-element-named element "br")
+           (let ((box (make-box :br element style)))
+             (setf (element-box element) box)
+             (add-child parent box)))
+          ((replaced-element-p element)
+           (let ((box (make-box (if (member display '(:inline :inline-block :inline-flex
+                                                      :inline-grid :inline-table :ruby))
+                                    :inline-replaced
+                                    :replaced)
+                                element style)))
+             (when *image-source*
+               (setf (box-image box) (funcall *image-source* element)))
+             (setf (element-box element) box)
+             (add-child parent box)))
+          (t
+           (let* ((kind (display-kind display))
+                  (box (make-box kind element style))
+                  (control-text (form-control-text element)))
+             (setf (element-box element) box)
+             (add-child parent box)
+             ;; the marker of a list item
+             (when (eq display :list-item)
+               (let* ((marker-style (or (and (getf (clairn.dom:node-plist element)
+                                                   :pseudo-entries)
+                                             (pseudo-style *engine* element :marker))
+                                        (anonymous-style style)))
+                      (image (sref style +list-style-image+))
+                      (text (marker-text (sref style +list-style-type+)
+                                         (list-item-ordinal element))))
+                 (declare (ignorable image))
+                 (when (and text (plusp (length text)))
+                   (let ((marker (make-box :marker element marker-style :marker)))
+                     (setf (box-text marker) text)
+                     (setf (getf (box-plist marker) :inside)
+                           (eq (sref style +list-style-position+) :inside))
+                     (add-child box marker)))))
+             (cond
+               (control-text
+                (when (plusp (length control-text))
+                  (add-child box (make-text-box control-text (anonymous-style style)))))
+               (t
+                (let ((before (make-pseudo-box element :before)))
+                  (when before (add-child box before)))
+                (build-children box element)
+                (let ((after (make-pseudo-box element :after)))
+                  (when after (add-child box after)))))
+             (finish-children box))))))))
+
+(defun finish-children (box)
+  "Put the children of BOX in order and add the anonymous boxes it needs."
+  (let ((children (nreverse (box-children box))))
+    (setf (box-children box)
+          (case (box-kind box)
+            ((:block :inline-block :table-cell :table-caption)
+             (wrap-inline-runs box children))
+            ((:flex :inline-flex :grid :inline-grid)
+             (wrap-flex-items box children))
+            ((:table :inline-table :table-row-group :table-row)
+             (remove-if (lambda (c) (and (eq (box-kind c) :text)
+                                         (whitespace-only-p (box-text c))))
+                        children))
+            (t children)))
+    box))
+
+(defun build-box-tree (document)
+  "The box tree of DOCUMENT: a :viewport box whose child is the box of the
+root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
+  (let* ((root (clairn.dom:document-element document))
+         (viewport (make-box :viewport nil
+                             (if (and root (element-style root))
+                                 (anonymous-style (element-style root))
+                                 (initial-style)))))
+    (when (and root (element-style root))
+      (build-element viewport root)
+      (setf (box-children viewport) (nreverse (box-children viewport))))
+    viewport))

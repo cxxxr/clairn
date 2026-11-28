@@ -1,0 +1,842 @@
+;;;; Block layout: widths, heights, margins, floats, block formatting.
+
+(in-package :clairn.layout)
+
+;;; ---- edges
+
+(declaim (inline px))
+(defun px (value basis)
+  "Used px of a computed length-percentage; 0 for auto and the like."
+  (if (floatp value)
+      value
+      (resolve-lp value basis 0d0)))
+
+(defun resolve-edges (box cb-width)
+  "Set the padding, border and margins of BOX from its style (auto
+margins are 0 for now).  Percentages refer to CB-WIDTH."
+  (let ((style (box-style box)))
+    (declare (simple-vector style))
+    (setf (box-padding-top box) (max 0d0 (px (sref style +padding-top+) cb-width))
+          (box-padding-right box) (max 0d0 (px (sref style +padding-right+) cb-width))
+          (box-padding-bottom box) (max 0d0 (px (sref style +padding-bottom+) cb-width))
+          (box-padding-left box) (max 0d0 (px (sref style +padding-left+) cb-width))
+          (box-border-top box) (px (sref style +border-top-width+) 0d0)
+          (box-border-right box) (px (sref style +border-right-width+) 0d0)
+          (box-border-bottom box) (px (sref style +border-bottom-width+) 0d0)
+          (box-border-left box) (px (sref style +border-left-width+) 0d0)
+          (box-margin-top box) (px (sref style +margin-top+) cb-width)
+          (box-margin-right box) (px (sref style +margin-right+) cb-width)
+          (box-margin-bottom box) (px (sref style +margin-bottom+) cb-width)
+          (box-margin-left box) (px (sref style +margin-left+) cb-width))
+    box))
+
+(defun clear-edges (box)
+  (setf (box-padding-top box) 0d0 (box-padding-right box) 0d0
+        (box-padding-bottom box) 0d0 (box-padding-left box) 0d0
+        (box-border-top box) 0d0 (box-border-right box) 0d0
+        (box-border-bottom box) 0d0 (box-border-left box) 0d0
+        (box-margin-top box) 0d0 (box-margin-right box) 0d0
+        (box-margin-bottom box) 0d0 (box-margin-left box) 0d0))
+
+(declaim (inline horizontal-edges vertical-edges))
+(defun horizontal-edges (box)
+  "Padding and border of BOX on the left and right."
+  (+ (box-padding-left box) (box-padding-right box)
+     (box-border-left box) (box-border-right box)))
+
+(defun vertical-edges (box)
+  (+ (box-padding-top box) (box-padding-bottom box)
+     (box-border-top box) (box-border-bottom box)))
+
+(defun border-box-p (style) (eq (sref style +box-sizing+) :border-box))
+
+(defun content-size (value basis extra style)
+  "The content-box size for the computed size VALUE (a length-percentage)
+of STYLE; EXTRA is the padding and border in that axis.  NIL when VALUE
+is not a definite length."
+  (let ((v (if (floatp value) value (resolve-lp value basis nil))))
+    (and v
+         (max 0d0 (if (border-box-p style) (- v extra) v)))))
+
+(defun clamp-width (box width cb-width)
+  "WIDTH (content box) clamped by min-width and max-width of BOX."
+  (let* ((style (box-style box))
+         (extra (horizontal-edges box))
+         (max (let ((v (sref style +max-width+)))
+                (cond ((eq v :none) nil)
+                      ((keywordp v) (intrinsic-keyword-width box v cb-width))
+                      (t (content-size v cb-width extra style)))))
+         (min (let ((v (sref style +min-width+)))
+                (cond ((eq v :auto) 0d0)
+                      ((keywordp v) (or (intrinsic-keyword-width box v cb-width) 0d0))
+                      (t (or (content-size v cb-width extra style) 0d0))))))
+    (when (and max (> width max)) (setf width max))
+    (when (< width min) (setf width min))
+    width))
+
+(defun clamp-height (box height cb-height)
+  (let* ((style (box-style box))
+         (extra (vertical-edges box))
+         (max (let ((v (sref style +max-height+)))
+                (and (not (keywordp v)) (content-size v cb-height extra style))))
+         (min (let ((v (sref style +min-height+)))
+                (or (and (not (keywordp v)) (content-size v cb-height extra style)) 0d0))))
+    (when (and max (> height max)) (setf height max))
+    (when (< height min) (setf height min))
+    height))
+
+(defun specified-height (box cb-height)
+  "The content height that BOX's height property gives, or NIL for auto
+(and for percentages of an indefinite height)."
+  (let* ((style (box-style box))
+         (v (sref style +height+)))
+    (and (not (keywordp v))
+         (content-size v cb-height (vertical-edges box) style))))
+
+(defun intrinsic-keyword-width (box keyword cb-width)
+  "Content width for min-content, max-content, fit-content and stretch."
+  (case keyword
+    (:min-content (min-content-width box))
+    (:max-content (max-content-width box))
+    (:fit-content
+     (let ((available (- cb-width (horizontal-edges box) (box-margin-left box)
+                         (box-margin-right box))))
+       (max (min-content-width box) (min available (max-content-width box)))))
+    (:stretch (max 0d0 (- cb-width (horizontal-edges box) (box-margin-left box)
+                          (box-margin-right box))))
+    (t nil)))
+
+;;; ---- floats
+
+(defstruct (float-context (:conc-name fc-))
+  (left '())                 ; lists of (x0 y0 x1 y1) margin boxes, in BFC coordinates
+  (right '())
+  (last-y 0d0 :type double-float))   ; floats are never placed above an earlier one
+
+(defun float-edges (fctx y height left right)
+  "The left and right edges free of floats in the band [Y, Y+HEIGHT) of a
+block whose content box spans LEFT..RIGHT (BFC coordinates)."
+  (declare (double-float y height left right))
+  (when fctx
+    (let ((y1 (+ y (max height 0.01d0))))
+      (dolist (f (fc-left fctx))
+        (when (and (< (second f) y1) (> (fourth f) y) (> (third f) left))
+          (setf left (third f))))
+      (dolist (f (fc-right fctx))
+        (when (and (< (second f) y1) (> (fourth f) y) (< (first f) right))
+          (setf right (first f))))))
+  (values left right))
+
+(defun next-float-bottom (fctx y)
+  "The smallest bottom edge below Y among the floats, or NIL."
+  (let ((best nil))
+    (when fctx
+      (flet ((scan (list)
+               (dolist (f list)
+                 (when (and (> (fourth f) y) (or (null best) (< (fourth f) best)))
+                   (setf best (fourth f))))))
+        (scan (fc-left fctx))
+        (scan (fc-right fctx))))
+    best))
+
+(defun clear-y (fctx clear y)
+  "Y moved below the floats that CLEAR names."
+  (when (and fctx (not (eq clear :none)))
+    (flet ((below (list)
+             (dolist (f list)
+               (when (> (fourth f) y) (setf y (fourth f))))))
+      (when (member clear '(:left :both :inline-start)) (below (fc-left fctx)))
+      (when (member clear '(:right :both :inline-end)) (below (fc-right fctx)))))
+  y)
+
+(defun floats-bottom (fctx)
+  (let ((bottom 0d0))
+    (when fctx
+      (dolist (f (fc-left fctx)) (setf bottom (max bottom (fourth f))))
+      (dolist (f (fc-right fctx)) (setf bottom (max bottom (fourth f)))))
+    bottom))
+
+(defun fit-beside-floats (fctx y width height left right)
+  "The first y >= Y where a box WIDTH wide and HEIGHT tall fits between
+the floats; returns that y and the free left and right edges there."
+  (loop
+    (multiple-value-bind (l r) (float-edges fctx y height left right)
+      (when (or (<= width (+ (- r l) 0.01d0))
+                (and (= l left) (= r right)))
+        (return (values y l r)))
+      (let ((next (next-float-bottom fctx y)))
+        (if (and next (> next y))
+            (setf y next)
+            (return (values y l r)))))))
+
+(defun place-float (box fctx y bfc-left bfc-right container-bfc-x container-bfc-y)
+  "Position the laid-out float BOX at or below Y (BFC coordinates) in the
+band BFC-LEFT..BFC-RIGHT and record it in FCTX.  The box's position is set
+relative to its container, whose content box origin is at
+CONTAINER-BFC-X, CONTAINER-BFC-Y."
+  (let* ((style (box-style box))
+         (side (if (member (sref style +float+) '(:right :inline-end)) :right :left))
+         (width (+ (box-width box) (box-margin-left box) (box-margin-right box)))
+         (height (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))
+         (y (max y (fc-last-y fctx)))
+         (y (clear-y fctx (sref style +clear+) y)))
+    (multiple-value-bind (fy left right)
+        (fit-beside-floats fctx y width (max height 0.01d0) bfc-left bfc-right)
+      (let ((x (if (eq side :left) left (- right width))))
+        (setf (fc-last-y fctx) fy)
+        (when (and (plusp width) (plusp height))
+          (if (eq side :left)
+              (push (list x fy (+ x width) (+ fy height)) (fc-left fctx))
+              (push (list x fy (+ x width) (+ fy height)) (fc-right fctx))))
+        (setf (box-x box) (+ (- x container-bfc-x) (box-margin-left box))
+              (box-y box) (+ (- fy container-bfc-y) (box-margin-top box)))))
+    box))
+
+;;; ---- margins
+
+(defstruct (margin (:constructor make-margin (&optional (positive 0d0) (negative 0d0))))
+  (positive 0d0 :type double-float)
+  (negative 0d0 :type double-float))
+
+(defun margin-add (margin value)
+  "A new MARGIN: MARGIN collapsed with the length VALUE."
+  (if (>= value 0)
+      (make-margin (max (margin-positive margin) value) (margin-negative margin))
+      (make-margin (margin-positive margin) (min (margin-negative margin) value))))
+
+(defun margin-merge (a b)
+  (make-margin (max (margin-positive a) (margin-positive b))
+               (min (margin-negative a) (margin-negative b))))
+
+(declaim (inline margin-value))
+(defun margin-value (margin)
+  (+ (margin-positive margin) (margin-negative margin)))
+
+(defun establishes-bfc-p (box)
+  "True when BOX starts a new block formatting context."
+  (let ((style (box-style box)))
+    (or (not (eq (box-kind box) :block))
+        (null (box-parent box))
+        (eq (box-kind (box-parent box)) :viewport)
+        (not (eq (sref style +float+) :none))
+        (member (sref style +position+) '(:absolute :fixed))
+        (not (member (sref style +overflow-x+) '(:visible)))
+        (not (member (sref style +overflow-y+) '(:visible)))
+        (eq (sref style +display+) :flow-root)
+        (member (box-kind (box-parent box)) '(:flex :inline-flex :grid :inline-grid))
+        (not (eq (sref style +column-count+) :auto)))))
+
+(defun in-flow-block-p (box)
+  (and (not (inline-level-p box)) (not (out-of-flow-p box))
+       (not (eq (box-kind box) :marker))))
+
+(defun has-inline-content-p (box)
+  (let ((first (find-if-not (lambda (c) (or (out-of-flow-p c) (eq (box-kind c) :marker)))
+                            (box-children box))))
+    (and first (inline-level-p first))))
+
+(defun top-margin-collapses-with-child-p (box)
+  "True when the top margin of BOX collapses with its first in-flow child's."
+  (and (eq (box-kind box) :block)
+       (not (establishes-bfc-p box))
+       (zerop (px (sref (box-style box) +border-top-width+) 0d0))
+       (let ((padding (sref (box-style box) +padding-top+)))
+         (and (realp padding) (zerop padding)))))
+
+(defun statically-empty-p (box)
+  "True when it is known before layout that the margins of BOX collapse
+through it: no content, no height, no border or padding."
+  (let ((style (box-style box)))
+    (and (eq (box-kind box) :block)
+         (not (out-of-flow-p box))
+         (not (establishes-bfc-p box))
+         (let ((h (sref style +height+)))
+           (or (eq h :auto) (and (realp h) (zerop h))))
+         (let ((min (sref style +min-height+)))
+           (or (keywordp min) (and (realp min) (zerop min))))
+         (zerop (px (sref style +border-top-width+) 0d0))
+         (zerop (px (sref style +border-bottom-width+) 0d0))
+         (let ((p (sref style +padding-top+))) (and (realp p) (zerop p)))
+         (let ((p (sref style +padding-bottom+))) (and (realp p) (zerop p)))
+         (every (lambda (c)
+                  (or (out-of-flow-p c)
+                      (and (eq (box-kind c) :text)
+                           (whitespace-only-p (or (box-text c) ""))
+                           (collapsible-white-space-p (box-style c)))
+                      (and (eq (box-kind c) :block) (statically-empty-p c))))
+                (box-children box)))))
+
+(defvar *quirks* nil "True when the document being laid out is in quirks mode.")
+
+(defun quirky-container-p (box)
+  "In quirks mode the default margins of the first and last child of
+body and of table cells are ignored."
+  (and *quirks*
+       (let ((node (box-node box)))
+         (and (element-p node) (null (box-pseudo box))
+              (html-element-named node "body" "td" "th")))))
+
+(defun quirky-margin-p (box bit)
+  "True when the margin of BOX (BIT 1: top, 2: bottom) is a default of the
+user-agent style sheet."
+  (logtest bit (sref (box-style box) +-clairn-quirky-margins+)))
+
+(defun collapsed-top-margin (box cb-width &optional ignore-quirky)
+  "The top margin of BOX collapsed with those of the in-flow descendants
+that adjoin it: a MARGIN.  IGNORE-QUIRKY: BOX is at the top of a quirky
+container, where a default margin counts as 0."
+  (let ((margin (if (and ignore-quirky (quirky-margin-p box 1))
+                    (make-margin)
+                    (margin-add (make-margin)
+                                (px (sref (box-style box) +margin-top+) cb-width))))
+        (quirky (quirky-container-p box)))
+    (when (top-margin-collapses-with-child-p box)
+      (dolist (child (box-children box))
+        (cond ((or (out-of-flow-p child) (eq (box-kind child) :marker)))
+              ((not (and (in-flow-block-p child)
+                         (eq (sref (box-style child) +clear+) :none)))
+               (return))
+              (t
+               (setf margin (margin-merge margin
+                                          (collapsed-top-margin child cb-width quirky)))
+               (if (statically-empty-p child)
+                   ;; its margins collapse through: go on with the next sibling
+                   (setf margin (margin-add margin
+                                            (px (sref (box-style child) +margin-bottom+)
+                                                cb-width)))
+                   (return))))))
+    margin))
+
+;;; ---- block-level boxes
+
+(defun block-auto-width-p (box)
+  (eq (sref (box-style box) +width+) :auto))
+
+(defun layout-block-width (box cb-width)
+  "Set the width and horizontal margins of the block-level BOX in normal
+flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
+  (let* ((style (box-style box))
+         (width-value (sref style +width+))
+         (edges (horizontal-edges box))
+         (margin-left-auto (eq (sref style +margin-left+) :auto))
+         (margin-right-auto (eq (sref style +margin-right+) :auto))
+         (width (cond ((eq width-value :auto) nil)
+                      ((keywordp width-value)
+                       (intrinsic-keyword-width box width-value cb-width))
+                      (t (content-size width-value cb-width edges style)))))
+    (cond
+      ((null width)
+       (setf width (max 0d0 (- cb-width edges (box-margin-left box) (box-margin-right box))))
+       (let ((clamped (clamp-width box width cb-width)))
+         (unless (= clamped width)
+           (setf width clamped)
+           (distribute-auto-margins box width cb-width margin-left-auto margin-right-auto))))
+      (t
+       (setf width (clamp-width box width cb-width))
+       (distribute-auto-margins box width cb-width margin-left-auto margin-right-auto)))
+    (setf (box-width box) (+ width edges))
+    box))
+
+(defun distribute-auto-margins (box width cb-width left-auto right-auto)
+  (let ((free (- cb-width width (horizontal-edges box)
+                 (box-margin-left box) (box-margin-right box))))
+    (cond ((and left-auto right-auto)
+           (let ((half (max 0d0 (/ free 2))))
+             (setf (box-margin-left box) half (box-margin-right box) half)))
+          (left-auto (setf (box-margin-left box) (max 0d0 free)))
+          (right-auto (setf (box-margin-right box) (max 0d0 free)))
+          (t
+           ;; over-constrained: text-align of the parent may move the box
+           ;; (-webkit-center and <center>)
+           (let* ((parent (box-parent box))
+                  (align (and parent (box-style parent)
+                              (sref (box-style parent) +text-align+))))
+             (when (> free 0)
+               (case align
+                 (:-webkit-center (setf (box-margin-left box)
+                                        (+ (box-margin-left box) (/ free 2))))
+                 (:-webkit-right (setf (box-margin-left box)
+                                       (+ (box-margin-left box) free))))))))))
+
+(defun layout-block-level (box cb-width cb-height fctx bfc-x bfc-y)
+  "Lay out the block-level BOX, whose border box's top is at BFC-Y and
+whose containing block's content box starts at BFC-X (BFC coordinates of
+FCTX).  Sets the box's size, margins and x (relative to the containing
+block's content box); the caller sets y.  Returns how far the box has to
+move down (clearance beside floats)."
+  (ecase (box-kind box)
+    (:block (layout-block box cb-width cb-height fctx bfc-x bfc-y))
+    (:replaced (layout-replaced-block box cb-width cb-height) 0d0)
+    ((:table) (layout-table-box box cb-width cb-height fctx bfc-x bfc-y))
+    ((:flex) (layout-flex-box box cb-width cb-height fctx bfc-x bfc-y))
+    ((:grid) (layout-grid-box box cb-width cb-height fctx bfc-x bfc-y))
+    ((:table-row-group :table-row :table-cell :table-caption :table-column
+      :table-column-group)
+     ;; a table part outside a table: lay it out as a block
+     (layout-block box cb-width cb-height fctx bfc-x bfc-y))))
+
+(defun avoid-floats (box cb-width fctx bfc-x bfc-y)
+  "For a box that may not overlap floats (a BFC root, a table): find where
+it fits.  Returns the y shift; narrows an auto-width block and moves it
+right of left floats by setting its x."
+  (if (or (null fctx) (and (null (fc-left fctx)) (null (fc-right fctx))))
+      0d0
+      (let* ((left bfc-x) (right (+ bfc-x cb-width))
+             (outer (+ (box-width box) (box-margin-left box) (box-margin-right box))))
+        (cond
+          ((and (eq (box-kind box) :block) (block-auto-width-p box))
+           ;; shrink to the space beside the floats, if it is not too narrow
+           (let ((y bfc-y))
+             (loop
+               (multiple-value-bind (l r) (float-edges fctx y 1d0 left right)
+                 (let ((available (- r l)))
+                   (when (or (and (= l left) (= r right))
+                             (>= available (+ (min-content-width box) (horizontal-edges box)
+                                              (box-margin-left box) (box-margin-right box))))
+                     (unless (and (= l left) (= r right))
+                       (setf (box-width box)
+                             (max 0d0 (- available (box-margin-left box) (box-margin-right box))))
+                       (setf (getf (box-plist box) :float-shift) (- l left)))
+                     (return (- y bfc-y)))
+                   (let ((next (next-float-bottom fctx y)))
+                     (if (and next (> next y)) (setf y next) (return (- y bfc-y)))))))))
+          (t
+           (multiple-value-bind (y l r)
+               (fit-beside-floats fctx bfc-y outer 1d0 left right)
+             (declare (ignore r))
+             (setf (getf (box-plist box) :float-shift) (- l left))
+             (- y bfc-y)))))))
+
+(defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
+  (let* ((style (box-style box))
+         (new-bfc (establishes-bfc-p box))
+         (shift 0d0))
+    (resolve-edges box cb-width)
+    (layout-block-width box cb-width)
+    (setf (getf (box-plist box) :float-shift) nil)
+    (when (and new-bfc fctx)
+      (setf shift (avoid-floats box cb-width fctx bfc-x bfc-y)))
+    (setf (box-x box) (+ (box-margin-left box)
+                         (or (getf (box-plist box) :float-shift) 0d0)))
+    (let* ((own-fctx (if new-bfc (make-float-context) fctx))
+           (content-width (box-content-width box))
+           (height (specified-height box cb-height))
+           ;; BFC coordinates of this box's content box
+           (cx (if new-bfc
+                   (box-content-x box)
+                   (+ bfc-x (box-x box) (box-content-x box))))
+           (cy (if new-bfc
+                   (box-content-y box)
+                   (+ bfc-y shift (box-content-y box))))
+           (content-height
+             (layout-block-contents box content-width
+                                    (and height (clamp-height box height cb-height))
+                                    own-fctx cx cy)))
+      (when new-bfc
+        ;; a BFC root grows to contain its floats
+        (setf content-height (max content-height (- (floats-bottom own-fctx)
+                                                    (box-content-y box)))))
+      (let ((final (clamp-height box (or height content-height) cb-height)))
+        (setf (box-height box) (+ final (vertical-edges box))
+              (box-scroll-height box) (max content-height final)))
+      (when (eq (sref style +display+) :list-item)
+        (place-outside-marker box)))
+    shift))
+
+(defun layout-block-contents (box content-width definite-height fctx cx cy)
+  "Lay out the children of the block container BOX, whose content box is
+CONTENT-WIDTH wide and starts at CX, CY in the coordinates of FCTX.
+Returns the height of the content."
+  (setf (box-lines box) '())
+  (cond
+    ((null (box-children box)) 0d0)
+    ((has-inline-content-p box)
+     (layout-inline-content box content-width definite-height fctx cx cy))
+    (t
+     (layout-block-children box content-width definite-height fctx cx cy))))
+
+(defun layout-block-children (box content-width definite-height fctx cx cy)
+  (let* ((y 0d0)
+         (pending (make-margin))
+         (collapse-top (top-margin-collapses-with-child-p box))
+         (quirky (quirky-container-p box))
+         (last-in-flow (and quirky
+                            (find-if #'in-flow-block-p (box-children box) :from-end t)))
+         (at-top t)
+         (content-x (box-content-x box))
+         (content-y (box-content-y box)))
+    (dolist (child (box-children box))
+      (cond
+        ((eq (box-kind child) :marker))
+        ((member (sref (box-style child) +position+) '(:absolute :fixed))
+         (note-positioned child (+ content-x 0d0)
+                          (+ content-y y (margin-value pending))))
+        ((not (eq (sref (box-style child) +float+) :none))
+         (layout-float child content-width definite-height)
+         (place-float child fctx (+ cy y (if at-top 0d0 (margin-value pending)))
+                      cx (+ cx content-width)
+                      (- cx content-x) (- cy content-y)))
+        (t
+         (let* ((style (box-style child))
+                (clear (sref style +clear+))
+                (top (collapsed-top-margin child content-width (and at-top quirky)))
+                (offset (if (and at-top collapse-top)
+                            0d0
+                            (margin-value (margin-merge pending top))))
+                (child-y (+ y offset)))
+           ;; clearance
+           (unless (eq clear :none)
+             (let ((cleared (- (clear-y fctx clear (+ cy child-y)) cy)))
+               (when (> cleared child-y)
+                 (setf child-y cleared))))
+           (let ((shift (layout-block-level child content-width definite-height fctx
+                                            cx (+ cy child-y))))
+             (incf child-y shift)
+             (setf (box-x child) (+ content-x (box-x child))
+                   (box-y child) (+ content-y child-y))
+             (cond
+               ((empty-block-p child)
+                ;; its margins collapse through it
+                (setf pending (margin-merge (margin-merge pending top)
+                                            (margin-add (make-margin)
+                                                        (box-margin-bottom child)))))
+               (t
+                (setf y (+ child-y (box-height child))
+                      pending (if (and (eq child last-in-flow) (quirky-margin-p child 2))
+                                  (make-margin)
+                                  (collapsed-bottom-margin child))
+                      at-top nil))))))))
+    ;; the bottom margin of the last child
+    (setf (getf (box-plist box) :bottom-margin) nil)
+    (cond ((bottom-margin-collapses-with-child-p box)
+           (setf (getf (box-plist box) :bottom-margin) pending)
+           y)
+          ((and at-top collapse-top)
+           ;; only empty children: their margins collapse through the box
+           (setf (getf (box-plist box) :bottom-margin) pending)
+           y)
+          (t (+ y (margin-value pending))))))
+
+(defun empty-block-p (box)
+  "True when the margins of the laid-out BOX collapse through it."
+  (and (eq (box-kind box) :block)
+       (zerop (box-height box))
+       (null (box-lines box))
+       (not (establishes-bfc-p box))
+       (let ((min (sref (box-style box) +min-height+)))
+         (or (keywordp min) (and (realp min) (zerop min))))
+       (every (lambda (c) (or (inline-level-p c) (out-of-flow-p c) (empty-block-p c)
+                              (eq (box-kind c) :marker)))
+              (box-children box))))
+
+(defun bottom-margin-collapses-with-child-p (box)
+  (and (eq (box-kind box) :block)
+       (not (establishes-bfc-p box))
+       (zerop (box-border-bottom box))
+       (zerop (box-padding-bottom box))
+       (eq (sref (box-style box) +height+) :auto)
+       (let ((min (sref (box-style box) +min-height+)))
+         (or (keywordp min) (and (realp min) (zerop min))))))
+
+(defun collapsed-bottom-margin (box)
+  "The bottom margin of the laid-out BOX collapsed with its last child's."
+  (let ((own (margin-add (make-margin) (box-margin-bottom box)))
+        (inner (getf (box-plist box) :bottom-margin)))
+    (if inner (margin-merge own inner) own)))
+
+;;; ---- floats, inline-blocks and other shrink-to-fit boxes
+
+(defun shrink-to-fit-width (box available)
+  "The content width of BOX when its width is auto and it shrinks to fit
+AVAILABLE (the space for its content box)."
+  (let ((min (min-content-width box))
+        (max (max-content-width box)))
+    (max min (min available max))))
+
+(defun layout-independent (box cb-width cb-height &optional available-width)
+  "Lay out BOX as an independent formatting context (a float, an
+inline-block, an absolutely positioned box, a table cell): its width
+shrinks to fit when auto.  Sets its size and margins; not its position."
+  (let ((available (or available-width cb-width)))
+    (ecase (box-kind box)
+      ((:block :inline-block :table-cell :table-caption :table-row-group :table-row
+        :list-item)
+       (let ((style (box-style box)))
+         (resolve-edges box cb-width)
+         (let* ((edges (horizontal-edges box))
+                (width-value (sref style +width+))
+                (width (cond ((eq width-value :auto)
+                              (shrink-to-fit-width
+                               box (max 0d0 (- available edges (box-margin-left box)
+                                               (box-margin-right box)))))
+                             ((keywordp width-value)
+                              (intrinsic-keyword-width box width-value available))
+                             (t (or (content-size width-value cb-width edges style)
+                                    (shrink-to-fit-width
+                                     box (max 0d0 (- available edges (box-margin-left box)
+                                                     (box-margin-right box)))))))))
+           (setf width (clamp-width box width cb-width))
+           (setf (box-width box) (+ width edges))
+           (finish-independent-block box width cb-height))))
+      ((:replaced :inline-replaced)
+       (layout-replaced-block box cb-width cb-height))
+      ((:table :inline-table)
+       (layout-table-box box available cb-height nil 0d0 0d0))
+      ((:flex :inline-flex)
+       (layout-flex-box box available cb-height nil 0d0 0d0 t))
+      ((:grid :inline-grid)
+       (layout-grid-box box available cb-height nil 0d0 0d0 t)))
+    box))
+
+(defun finish-independent-block (box content-width cb-height)
+  "Lay out the contents of BOX (a BFC root whose width is set) and set
+its height."
+  (let* ((fctx (make-float-context))
+         (height (specified-height box cb-height))
+         (content-height
+           (layout-block-contents box content-width
+                                  (and height (clamp-height box height cb-height))
+                                  fctx (box-content-x box) (box-content-y box))))
+    (setf content-height (max content-height (- (floats-bottom fctx) (box-content-y box))))
+    (let ((final (clamp-height box (or height content-height) cb-height)))
+      (setf (box-height box) (+ final (vertical-edges box))
+            (box-scroll-height box) (max content-height final)))
+    (when (and (box-style box) (eq (sref (box-style box) +display+) :list-item))
+      (place-outside-marker box))
+    box))
+
+(defun layout-float (box cb-width cb-height)
+  (layout-independent box cb-width cb-height))
+
+;;; ---- list markers
+
+(defun place-outside-marker (box)
+  "Position the outside marker of the list item BOX left of its first line."
+  (let ((marker (find :marker (box-children box) :key #'box-kind)))
+    (when (and marker (not (getf (box-plist marker) :inside)))
+      (let* ((style (box-style marker))
+             (font (style-font style))
+             (text (box-text marker))
+             (width (clairn.platform:text-width font text))
+             (first-line (first-line-of box))
+             (baseline (if first-line
+                           (car first-line)
+                           (+ (box-content-y box) (clairn.platform:font-ascent font)))))
+        (setf (box-font marker) font
+              (box-width marker) width
+              (box-height marker) (+ (clairn.platform:font-ascent font)
+                                     (clairn.platform:font-descent font))
+              (box-x marker) (- (box-content-x box) width)
+              (box-y marker) (- baseline (clairn.platform:font-ascent font))
+              (box-baseline marker) (clairn.platform:font-ascent font))))))
+
+(defun first-line-of (box)
+  "The first line box inside BOX: (baseline-y . line) in BOX's
+coordinates, or NIL."
+  (cond ((box-lines box)
+         (let ((line (first (box-lines box))))
+           (cons (line-baseline line) line)))
+        (t
+         (dolist (child (box-children box) nil)
+           (when (and (in-flow-block-p child) (member (box-kind child) '(:block)))
+             (let ((inner (first-line-of child)))
+               (when inner
+                 (return (cons (+ (box-y child) (car inner)) (cdr inner))))))))))
+
+;;; ---- absolutely positioned boxes
+
+(defvar *positioned* nil
+  "The absolutely positioned boxes met during layout, with their static
+positions: a list of (box static-x static-y), newest first.")
+
+(defun note-positioned (box static-x static-y)
+  "Remember the out-of-flow BOX; STATIC-X, STATIC-Y is where it would be
+in its container's coordinates."
+  (setf (getf (box-plist box) :static-x) static-x
+        (getf (box-plist box) :static-y) static-y)
+  (push box *positioned*))
+
+(defun containing-block-of-positioned (box)
+  "The box whose padding box is the containing block of the absolutely
+positioned BOX."
+  (if (eq (sref (box-style box) +position+) :fixed)
+      (do ((b box (box-parent b)))
+          ((null (box-parent b)) b))
+      (do ((b (box-parent box) (box-parent b)))
+          ((null b) nil)
+        (when (or (null (box-parent b))
+                  (and (box-style b)
+                       (or (not (eq (sref (box-style b) +position+) :static))
+                           (not (eq (sref (box-style b) +transform+) :none)))
+                       (not (member (box-kind b) '(:inline :text)))))
+          (return b)))))
+
+(defun offset-between (inner outer)
+  "The position of the origin of INNER's border box in OUTER's coordinates
+(OUTER is INNER or one of its containers)."
+  (let ((x 0d0) (y 0d0))
+    (do ((b inner (box-container b)))
+        ((or (null b) (eq b outer)) (values x y))
+      (incf x (box-x b))
+      (incf y (box-y b)))))
+
+(defun layout-positioned (box)
+  "Lay out the absolutely positioned BOX and set its position."
+  (let* ((style (box-style box))
+         (cb (containing-block-of-positioned box))
+         (viewport (null (box-parent cb)))
+         (cb-width (if viewport
+                       *viewport-width*
+                       (- (box-width cb) (box-border-left cb) (box-border-right cb))))
+         (cb-height (if viewport
+                        (if (eq (sref style +position+) :fixed)
+                            *viewport-height*
+                            (max *viewport-height* 0d0))
+                        (- (box-height cb) (box-border-top cb) (box-border-bottom cb))))
+         (left (resolve-lp (sref style +left+) cb-width nil))
+         (right (resolve-lp (sref style +right+) cb-width nil))
+         (top (resolve-lp (sref style +top+) cb-height nil))
+         (bottom (resolve-lp (sref style +bottom+) cb-height nil))
+         (container (box-container box)))
+    (resolve-edges box cb-width)
+    (let* ((edges (horizontal-edges box))
+           (margins (+ (box-margin-left box) (box-margin-right box)))
+           (width-value (sref style +width+))
+           (stretch (and left right (eq width-value :auto)
+                         (not (member (box-kind box) '(:replaced :inline-replaced :table
+                                                       :inline-table)))))
+           (available (max 0d0 (- cb-width (or left 0d0) (or right 0d0)))))
+      (cond
+        (stretch
+         ;; left and right given: the width fills the space between them
+         (let ((width (clamp-width box (max 0d0 (- available edges margins)) cb-width)))
+           (setf (box-width box) (+ width edges))
+           (case (box-kind box)
+             ((:flex :inline-flex)
+              (layout-flex-box box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
+                               (box-width box)))
+             ((:grid :inline-grid)
+              (layout-grid-box box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
+                               (box-width box)))
+             (t (finish-independent-block box width cb-height)))))
+        (t (layout-independent box cb-width cb-height available)))
+      ;; top and bottom given with auto height: stretch vertically
+      (when (and top bottom (eq (sref style +height+) :auto)
+                 (not (member (box-kind box) '(:replaced :inline-replaced))))
+        (let ((height (- cb-height top bottom (box-margin-top box) (box-margin-bottom box))))
+          (when (> height (box-height box))
+            (setf (box-height box)
+                  (+ (clamp-height box (max 0d0 (- height (vertical-edges box))) cb-height)
+                     (vertical-edges box))))))
+      ;; auto margins center the box
+      (when (and left right (not (eq width-value :auto)))
+        (let ((free (- cb-width left right (box-width box)))
+              (ml-auto (eq (sref style +margin-left+) :auto))
+              (mr-auto (eq (sref style +margin-right+) :auto)))
+          (cond ((and ml-auto mr-auto)
+                 (setf (box-margin-left box) (max 0d0 (/ free 2))))
+                (ml-auto (setf (box-margin-left box) (- free (box-margin-right box)))))))
+      (when (and top bottom (not (eq (sref style +height+) :auto)))
+        (let ((free (- cb-height top bottom (box-height box)))
+              (mt-auto (eq (sref style +margin-top+) :auto))
+              (mb-auto (eq (sref style +margin-bottom+) :auto)))
+          (cond ((and mt-auto mb-auto) (setf (box-margin-top box) (max 0d0 (/ free 2))))
+                (mt-auto (setf (box-margin-top box) (- free (box-margin-bottom box)))))))
+      ;; the position, first in the coordinates of CB's border box
+      (multiple-value-bind (ox oy)
+          (if (or viewport (null container) (eq container cb))
+              (values 0d0 0d0)
+              (offset-between container cb))
+        (let ((x (cond (left (+ (if viewport 0d0 (box-border-left cb)) left
+                                (box-margin-left box)))
+                       (right (- (+ (if viewport 0d0 (box-border-left cb)) cb-width)
+                                 right (box-margin-right box) (box-width box)))
+                       (t (+ ox (getf (box-plist box) :static-x 0d0)
+                             (box-margin-left box)))))
+              (y (cond (top (+ (if viewport 0d0 (box-border-top cb)) top
+                               (box-margin-top box)))
+                       (bottom (- (+ (if viewport 0d0 (box-border-top cb)) cb-height)
+                                  bottom (box-margin-bottom box) (box-height box)))
+                       (t (+ oy (getf (box-plist box) :static-y 0d0)
+                             (box-margin-top box))))))
+          (setf (box-x box) (- x ox)
+                (box-y box) (- y oy)))))
+    box))
+
+(defun apply-relative-positions (root)
+  "Shift the relatively positioned boxes under ROOT by their offsets."
+  (do-boxes (box root)
+    (let ((style (box-style box)))
+      (when (and style (box-node box) (not (box-pseudo box))
+                 (eq (sref style +position+) :relative)
+                 (not (member (box-kind box) '(:text :marker))))
+        (let* ((container (box-container box))
+               (cb-width (if container (box-content-width container) *viewport-width*))
+               (cb-height (if container (box-content-height container) *viewport-height*))
+               (left (resolve-lp (sref style +left+) cb-width nil))
+               (right (resolve-lp (sref style +right+) cb-width nil))
+               (top (resolve-lp (sref style +top+) cb-height nil))
+               (bottom (resolve-lp (sref style +bottom+) cb-height nil))
+               (dx (cond (left left) (right (- right)) (t 0d0)))
+               (dy (cond (top top) (bottom (- bottom)) (t 0d0))))
+          (unless (and (zerop dx) (zerop dy))
+            (if (eq (box-kind box) :inline)
+                (shift-inline-box box dx dy)
+                (progn (incf (box-x box) dx) (incf (box-y box) dy)))))))))
+
+(defun shift-inline-box (box dx dy)
+  "Move the fragments of the inline BOX and of the boxes inside it."
+  (labels ((walk (b)
+             (dolist (f (box-fragments b))
+               (incf (frag-x f) dx) (incf (frag-y f) dy) (incf (frag-baseline f) dy))
+             (dolist (c (box-children b))
+               (if (member (box-kind c) '(:inline :text))
+                   (walk c)
+                   (progn (incf (box-x c) dx) (incf (box-y c) dy))))))
+    (walk box)))
+
+;;; ---- the document
+
+(defun layout-document (document engine &key (width 1280) (height 720))
+  "Build the box tree of the styled DOCUMENT and lay it out for a viewport
+WIDTH x HEIGHT px.  Returns the :viewport box; its height is the height of
+the page."
+  (let* ((*viewport-width* (coerce width 'double-float))
+         (*viewport-height* (coerce height 'double-float))
+         (*positioned* '())
+         (*engine* engine)
+         (*anonymous-styles* (make-hash-table :test 'eq))
+         (*quote-depth* 0)
+         (*quirks* (eq (clairn.dom:document-mode document) :quirks))
+         (viewport (build-box-tree document))
+         (root (first (box-children viewport))))
+    (setf (box-width viewport) *viewport-width*
+          (box-height viewport) *viewport-height*)
+    (when root
+      (let ((fctx (make-float-context)))
+        (layout-block-level root *viewport-width* *viewport-height* fctx 0d0
+                            (margin-value (collapsed-top-margin root *viewport-width*)))
+        (setf (box-y root) (margin-value (collapsed-top-margin root *viewport-width*))))
+      ;; out-of-flow boxes, outermost first; laying one out may find more
+      (loop while *positioned*
+            do (let ((batch (reverse *positioned*)))
+                 (setf *positioned* '())
+                 (dolist (box batch)
+                   (layout-positioned box))))
+      (apply-relative-positions viewport)
+      (setf (box-scroll-width viewport) *viewport-width*
+            (box-scroll-height viewport) *viewport-height*)
+      (let ((bottom (+ (box-y root) (box-height root)
+                       (margin-value (collapsed-bottom-margin root))))
+            (right (+ (box-x root) (box-width root))))
+        (do-boxes (box viewport)
+          (when (and (box-style box)
+                     (not (member (box-kind box) '(:inline :text :viewport)))
+                     (member (sref (box-style box) +position+) '(:absolute :fixed)))
+            (multiple-value-bind (x y w h) (box-absolute-rect box)
+              (unless (eq (sref (box-style box) +position+) :fixed)
+                (setf bottom (max bottom (+ y h))
+                      right (max right (+ x w)))))))
+        (setf (box-scroll-height viewport) (max *viewport-height* bottom)
+              (box-scroll-width viewport) (max *viewport-width* right))))
+    viewport))

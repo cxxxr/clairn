@@ -9,6 +9,7 @@
   :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
   :depends-on ("chipz"
                (:feature :sbcl "cl+ssl")
+               (:feature :sbcl "cffi")
                (:feature :sbcl "sb-bsd-sockets"))
   :pathname "src/"
   :serial t
@@ -26,6 +27,8 @@
                 :serial t
                 :components ((:file "package")
                              (:file "sbcl" :if-feature :sbcl)
+                             (:file "sbcl-font" :if-feature :sbcl)
+                             (:file "sbcl-canvas" :if-feature :sbcl)
                              (:file "clysm" :if-feature :clysm)))
                (:module "net"
                 :serial t
@@ -118,12 +121,36 @@
   :serial t
   :components ((:file "syntax")))
 
+;;; ---- layout
+
+(defsystem "clairn/layout"
+  :description "The box tree and layout"
+  :depends-on ("clairn/core" "clairn/css")
+  :pathname "src/layout/"
+  :serial t
+  :components ((:file "box")
+               (:file "tree")
+               (:file "block")
+               (:file "inline")
+               (:file "intrinsic")
+               (:file "stubs")
+               (:file "dump")))
+
+;;; ---- paint
+
+(defsystem "clairn/paint"
+  :description "Display lists"
+  :depends-on ("clairn/core" "clairn/css" "clairn/layout")
+  :pathname "src/paint/"
+  :serial t
+  :components ((:file "paint")))
+
 ;;; ---- the browser
 
 (defsystem "clairn"
   :description "A web browser written from scratch in Common Lisp"
   :license "MIT"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css")
+  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/layout" "clairn/paint")
   :pathname "src/"
   :serial t
   :components ((:module "browser"

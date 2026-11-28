@@ -364,6 +364,10 @@ no fallback."
   (let ((style (make-array +prop-count+ :initial-element nil)))
     (loop for i from 2 below +prop-count+
           do (setf (svref style i) (prop-initial (svref *props* i))))
+    ;; widths of borders whose style is none compute to 0
+    (dolist (i (list +border-top-width+ +border-right-width+ +border-bottom-width+
+                     +border-left-width+ +outline-width+))
+      (setf (svref style i) 0d0))
     style))
 
 (defun initial-style () (copy-seq *initial-style*))
@@ -616,6 +620,15 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
           (dolist (i touched)
             (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+))
               (compute i)))))
+      (when *quirks-mode*
+        (let ((bits 0))
+          (when (and (svref cascaded +margin-top+)
+                     (eq (svref cascaded +margin-top+) (svref cascaded-ua +margin-top+)))
+            (setf bits 1))
+          (when (and (svref cascaded +margin-bottom+)
+                     (eq (svref cascaded +margin-bottom+) (svref cascaded-ua +margin-bottom+)))
+            (setf bits (logior bits 2)))
+          (setf (svref style +-clairn-quirky-margins+) bits)))
       ;; reset the scratch vectors
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
@@ -765,7 +778,9 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
       ((string= name "font-family")
        (join-strings (mapcar (lambda (f)
                                (if (keywordp f)
-                                   (string-downcase (symbol-name f))
+                                   (if (eq f :standard)
+                                       (format nil "\"~A\"" (clairn.platform:default-font-family))
+                                       (string-downcase (symbol-name f)))
                                    (if (every (lambda (c) (or (ascii-alphanumeric-p c)
                                                               (char= c #\-)))
                                               f)

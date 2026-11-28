@@ -6,7 +6,20 @@
   (:use :cl :clairn.util)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments
            #:read-file-octets #:write-file-octets #:current-time-ms #:pmap
-           #:network-error #:network-error-message))
+           #:network-error #:network-error-message
+           ;; fonts and text
+           #:font #:font-p #:font-key #:font-size #:font-ascent #:font-descent #:font-line-gap
+           #:font-x-height #:font-underline-offset #:font-underline-thickness #:font-data
+           #:font-families #:font-weight #:font-italic #:font-space-width
+           #:open-font #:text-width #:char-width #:default-font-family
+           ;; images
+           #:image #:image-p #:image-width #:image-height #:image-data #:decode-image
+           #:make-image
+           ;; canvases
+           #:canvas #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:canvas-clear
+           #:canvas-fill-rect #:canvas-draw-text #:canvas-draw-image #:canvas-push-clip
+           #:canvas-pop-clip #:canvas-save-png #:canvas-fill-gradient
+           #:run-shell-command))
 
 (in-package :clairn.platform)
 
@@ -14,3 +27,32 @@
   ((message :initarg :message :reader network-error-message))
   (:report (lambda (c stream)
              (format stream "Network error: ~A" (network-error-message c)))))
+
+;;; ---- fonts
+;;;
+;;; (open-font families size weight italic) gives a FONT: FAMILIES is the
+;;; computed font-family (strings and generic keywords), SIZE is in px.  The
+;;; platform chooses the faces (with fallbacks for characters the first
+;;; face lacks) and measures text with them.
+
+(defstruct font
+  key                        ; (families size weight italic), EQUAL-comparable
+  families
+  (size 16d0 :type double-float)
+  (weight 400)
+  (italic nil)
+  (ascent 0d0 :type double-float)    ; px above the baseline (rounded)
+  (descent 0d0 :type double-float)   ; px below the baseline (rounded)
+  (line-gap 0d0 :type double-float)
+  (x-height 0d0 :type double-float)
+  (space-width 0d0 :type double-float)
+  (underline-offset 0d0 :type double-float)      ; px below the baseline
+  (underline-thickness 1d0 :type double-float)
+  data)                      ; what the platform needs
+
+;;; ---- images
+
+(defstruct image
+  (width 0 :type fixnum)
+  (height 0 :type fixnum)
+  data)                      ; platform data: pixels, or a host object

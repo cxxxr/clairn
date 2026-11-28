@@ -28,8 +28,6 @@ def comparable(prop, o, c):
             return False
     if prop in ('min-width', 'min-height', 'max-width', 'max-height', 'vertical-align') and ('%' in o or 'calc' in o):
         return o == c or False
-    if prop == 'font-family' and o in ('serif',) and c.startswith('"'):
-        return False
     return True
 
 if len(ours) != len(chrome):

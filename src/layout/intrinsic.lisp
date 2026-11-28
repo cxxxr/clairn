@@ -1,0 +1,211 @@
+;;;; Intrinsic sizes (min-content and max-content widths) and replaced
+;;;; elements.
+
+(in-package :clairn.layout)
+
+(defun fixed-length (value)
+  "The px of a computed length that is not a percentage; else NIL."
+  (and (floatp value) value))
+
+(defun edge-sum (style &rest indices)
+  "Sum of the non-percentage lengths of the properties INDICES in STYLE."
+  (let ((sum 0d0))
+    (dolist (i indices sum)
+      (let ((v (sref style i)))
+        (when (floatp v) (incf sum v))))))
+
+(defun horizontal-padding-border (style)
+  (edge-sum style +padding-left+ +padding-right+ +border-left-width+ +border-right-width+))
+
+(defun horizontal-margins (style)
+  (edge-sum style +margin-left+ +margin-right+))
+
+(defun outer-intrinsic-width (box which)
+  "The WHICH (:min or :max) content contribution of BOX: its intrinsic
+width with padding, border and margins, or its fixed width."
+  (let* ((style (box-style box))
+         (padding-border (horizontal-padding-border style))
+         (width-value (sref style +width+))
+         (specified (and (floatp width-value)
+                         (if (border-box-p style)
+                             (max 0d0 (- width-value padding-border))
+                             width-value)))
+         (content (or specified
+                      (if (eq which :min) (min-content-width box) (max-content-width box))))
+         (min-value (sref style +min-width+))
+         (max-value (sref style +max-width+)))
+    (when (floatp max-value)
+      (setf content (min content (if (border-box-p style)
+                                     (max 0d0 (- max-value padding-border))
+                                     max-value))))
+    (when (floatp min-value)
+      (setf content (max content (if (border-box-p style)
+                                     (max 0d0 (- min-value padding-border))
+                                     min-value))))
+    (+ content padding-border (horizontal-margins style))))
+
+(defun block-children-intrinsic (box which)
+  (let ((widest 0d0) (float-run 0d0))
+    (dolist (child (box-children box))
+      (cond ((eq (box-kind child) :marker))
+            ((member (sref (box-style child) +position+) '(:absolute :fixed)))
+            ((not (eq (sref (box-style child) +float+) :none))
+             ;; floats sit side by side when there is room
+             (let ((w (outer-intrinsic-width child which)))
+               (if (eq which :max)
+                   (progn (incf float-run w) (setf widest (max widest float-run)))
+                   (setf widest (max widest w)))))
+            (t
+             (setf float-run 0d0)
+             (setf widest (max widest (outer-intrinsic-width child which))))))
+    widest))
+
+(defun compute-intrinsic-widths (box)
+  "Min-content and max-content widths of the content box of BOX."
+  (case (box-kind box)
+    ((:replaced :inline-replaced)
+     (let ((w (replaced-intrinsic-width box)))
+       (values (if (pct-p (sref (box-style box) +max-width+)) 0d0 w) w)))
+    ((:table :inline-table) (table-intrinsic-widths box))
+    ((:flex :inline-flex) (flex-intrinsic-widths box))
+    ((:grid :inline-grid) (grid-intrinsic-widths box))
+    (:ruby (layout-ruby box 0d0) (values (box-width box) (box-width box)))
+    (t
+     (cond ((null (box-children box)) (values 0d0 0d0))
+           ((has-inline-content-p box) (inline-intrinsic-widths box))
+           (t (values (block-children-intrinsic box :min)
+                      (block-children-intrinsic box :max)))))))
+
+(defun ensure-intrinsic (box)
+  (unless (box-min-content box)
+    (multiple-value-bind (min max) (compute-intrinsic-widths box)
+      (setf (box-min-content box) min
+            (box-max-content box) (max min max)))))
+
+(defun min-content-width (box)
+  (ensure-intrinsic box)
+  (box-min-content box))
+
+(defun max-content-width (box)
+  (ensure-intrinsic box)
+  (box-max-content box))
+
+;;; ---- replaced elements
+
+(defun attribute-pixels (element name)
+  (let ((v (and (element-p element) (get-attribute element name))))
+    (and v
+         (let ((n (parse-integer v :junk-allowed t)))
+           (and n (>= n 0) (not (find #\% v)) (coerce n 'double-float))))))
+
+(defun replaced-natural-size (box)
+  "The natural width, height and aspect ratio of the replaced BOX; each
+may be NIL."
+  (let* ((node (box-node box))
+         (image (box-image box)))
+    (cond
+      (image
+       (let ((w (coerce (clairn.platform:image-width image) 'double-float))
+             (h (coerce (clairn.platform:image-height image) 'double-float)))
+         (values w h (if (plusp h) (/ w h) nil))))
+      ((and (element-p node) (eq (clairn.dom:element-namespace node) :svg))
+       (let ((w (attribute-pixels node "width")) (h (attribute-pixels node "height"))
+             (view-box (get-attribute node "viewBox")))
+         (let ((ratio (cond ((and w h (plusp h)) (/ w h))
+                            (view-box
+                             (let ((numbers (mapcar (lambda (s) (ignore-errors
+                                                                 (parse-css-number s)))
+                                                    (split-ascii-whitespace
+                                                     (substitute #\Space #\, view-box)))))
+                               (and (= (length numbers) 4) (every #'realp numbers)
+                                    (plusp (fourth numbers))
+                                    (/ (third numbers) (fourth numbers)))))
+                            (t nil))))
+           (values (or w (and (null ratio) 300d0)) (or h (and (null ratio) 150d0)) ratio))))
+      ((html-element-named node "iframe" "embed" "object" "video" "canvas")
+       (let ((w (or (attribute-pixels node "width") 300d0))
+             (h (or (attribute-pixels node "height") 150d0)))
+         (values w h (/ w h))))
+      ((html-element-named node "audio") (values 300d0 54d0 nil))
+      ((html-element-named node "img" "input")
+       ;; an image that is not loaded: the size of its alt text, or nothing
+       (let ((alt (get-attribute node "alt")))
+         (if (and alt (plusp (length alt)) (not (getf (box-plist box) :loading)))
+             (let ((font (style-font (box-style box))))
+               (values (min 400d0 (clairn.platform:text-width font alt))
+                       (font-line-height (box-style box) font)
+                       nil))
+             (values 0d0 0d0 nil))))
+      (t (values 0d0 0d0 nil)))))
+
+(defun parse-css-number (string)
+  (let ((tokens (tokenize string)))
+    (and (= (length tokens) 1) (token-number-p (svref tokens 0))
+         (coerce (cdr (svref tokens 0)) 'double-float))))
+
+(defun replaced-intrinsic-width (box)
+  (let* ((style (box-style box))
+         (width (sref style +width+))
+         (height (sref style +height+))
+         (ratio-value (sref style +aspect-ratio+)))
+    (multiple-value-bind (nw nh ratio) (replaced-natural-size box)
+      (let ((ratio (or ratio (and (realp ratio-value) ratio-value))))
+        (cond ((floatp width)
+               (if (border-box-p style)
+                   (max 0d0 (- width (horizontal-padding-border style)))
+                   width))
+              ((and (floatp height) ratio) (* height ratio))
+              (t (or nw (and nh ratio (* nh ratio)) 300d0)))))))
+
+(defun layout-replaced-block (box cb-width cb-height)
+  "Size the replaced BOX (CSS 2.1, 10.3.2 and 10.6.2)."
+  (resolve-edges box cb-width)
+  (let* ((style (box-style box))
+         (h-edges (horizontal-edges box))
+         (v-edges (vertical-edges box))
+         (width-value (sref style +width+))
+         (height-value (sref style +height+))
+         (ratio-value (sref style +aspect-ratio+)))
+    (multiple-value-bind (nw nh ratio) (replaced-natural-size box)
+      (let* ((ratio (or ratio (and (realp ratio-value) ratio-value)))
+             (width (and (not (keywordp width-value))
+                         (content-size width-value cb-width h-edges style)))
+             (height (and (not (keywordp height-value))
+                          (content-size height-value cb-height v-edges style))))
+        (when (and (eq width-value :stretch) (null width))
+          (setf width (max 0d0 (- cb-width h-edges (box-margin-left box)
+                                  (box-margin-right box)))))
+        (cond ((and width height))
+              (width (setf height (cond (ratio (/ width ratio))
+                                        (nh nh)
+                                        (t 150d0))))
+              (height (setf width (cond (ratio (* height ratio))
+                                        (nw nw)
+                                        (t 300d0))))
+              (t
+               (setf width (or nw (and nh ratio (* nh ratio))
+                               (and ratio (min 300d0 cb-width)) 300d0)
+                     height (or nh (and ratio (/ width ratio)) 150d0))
+               ;; a natural size with only a ratio fills the available width
+               (when (and (null nw) (null nh) ratio)
+                 (setf width (max 0d0 (- cb-width h-edges (box-margin-left box)
+                                         (box-margin-right box)))
+                       height (/ width ratio)))))
+        ;; min and max sizes, keeping the ratio when the size was automatic
+        (let ((clamped-width (clamp-width box width cb-width)))
+          (when (and (/= clamped-width width) ratio (keywordp height-value))
+            (setf height (/ clamped-width ratio)))
+          (setf width clamped-width))
+        (let ((clamped-height (clamp-height box height cb-height)))
+          (when (and (/= clamped-height height) ratio (keywordp width-value))
+            (setf width (clamp-width box (* clamped-height ratio) cb-width)))
+          (setf height clamped-height))
+        (setf (box-width box) (+ width h-edges)
+              (box-height box) (+ height v-edges))
+        ;; a block-level replaced box is centered by auto margins
+        (when (eq (box-kind box) :replaced)
+          (distribute-auto-margins box width cb-width
+                                   (eq (sref style +margin-left+) :auto)
+                                   (eq (sref style +margin-right+) :auto))
+          (setf (box-x box) (box-margin-left box))))))
+  box)

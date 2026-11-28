@@ -1,0 +1,367 @@
+;;;; Fonts on SBCL: fontconfig chooses the files (through fc-match),
+;;;; FreeType measures and rasterizes the glyphs.
+
+(in-package :clairn.platform)
+
+(cffi:define-foreign-library libfreetype
+  (t (:or "libfreetype.so.6" "libfreetype.so")))
+(cffi:use-foreign-library libfreetype)
+
+(cffi:defcfun ("FT_Init_FreeType" %ft-init) :int (library :pointer))
+(cffi:defcfun ("FT_New_Face" %ft-new-face) :int
+  (library :pointer) (path :string) (index :long) (face :pointer))
+(cffi:defcfun ("FT_Set_Char_Size" %ft-set-char-size) :int
+  (face :pointer) (width :long) (height :long) (hres :uint) (vres :uint))
+(cffi:defcfun ("FT_Select_Size" %ft-select-size) :int (face :pointer) (index :int))
+(cffi:defcfun ("FT_Get_Char_Index" %ft-get-char-index) :uint (face :pointer) (code :ulong))
+(cffi:defcfun ("FT_Load_Glyph" %ft-load-glyph) :int (face :pointer) (index :uint) (flags :int32))
+(cffi:defcfun ("FT_Render_Glyph" %ft-render-glyph) :int (slot :pointer) (mode :int))
+(cffi:defcfun ("FT_Get_Sfnt_Table" %ft-get-sfnt-table) :pointer (face :pointer) (tag :int))
+
+(defconstant +ft-load-no-hinting+ 2)
+(defconstant +ft-load-color+ #x100000)
+
+(defvar *ft-library* nil)
+
+(defun ft-library ()
+  (or *ft-library*
+      (cffi:with-foreign-object (lib :pointer)
+        (unless (zerop (%ft-init lib)) (error "FT_Init_FreeType failed"))
+        (setf *ft-library* (cffi:mem-ref lib :pointer)))))
+
+;;; ---- choosing files with fontconfig
+
+(defun run-shell-command (program &rest args)
+  "Run PROGRAM with ARGS; its standard output as a string."
+  (with-output-to-string (out)
+    (sb-ext:run-program program args :search t :output out :error nil)))
+
+(defvar *fc-cache* (make-hash-table :test 'equal))
+
+(defun fc-weight (weight)
+  (cond ((< weight 150) 0) ((< weight 250) 40) ((< weight 350) 50) ((< weight 450) 80)
+        ((< weight 550) 100) ((< weight 650) 180) ((< weight 750) 200) ((< weight 850) 205)
+        (t 210)))
+
+(defun fc-match (pattern)
+  "The best match of fontconfig for PATTERN: (family file index), cached."
+  (or (gethash pattern *fc-cache*)
+      (setf (gethash pattern *fc-cache*)
+            (let* ((text (run-shell-command "fc-match" "-f" "%{family[0]}|%{file}|%{index}"
+                                            pattern))
+                   (parts (split-string text #\|)))
+              (if (= (length parts) 3)
+                  (list (first parts) (second parts)
+                        (or (parse-integer (third parts) :junk-allowed t) 0))
+                  (list "" "" 0))))))
+
+(defun fc-pattern (family weight italic)
+  (format nil "~A:weight=~D:slant=~D"
+          (remove-if (lambda (c) (find c ":,-")) family)   ; pattern syntax characters
+          (fc-weight weight) (if italic 100 0)))
+
+(defun default-family ()
+  "The family that fontconfig gives for a name it does not know."
+  (first (fc-match "clairn nonexistent font")))
+
+(defun default-font-family ()
+  "The name of the family used when a style names no installed font."
+  (default-family))
+
+(defparameter *family-aliases*
+  '(("helvetica" . "Arial") ("times" . "Times New Roman") ("courier" . "Courier New"))
+  "Names that stand for another family, as in Chrome.")
+
+(defparameter *metric-compatible*
+  '(("arial" "liberation sans" "arimo")
+    ("times new roman" "liberation serif" "tinos")
+    ("courier new" "liberation mono" "cousine"))
+  "Families that may be replaced by a font with the same metrics.")
+
+(defun match-with-style (name weight italic)
+  "fc-match for the family NAME; when the italic match is another family
+(the family has no italic), the upright face is used instead."
+  (let ((match (fc-match (fc-pattern name weight italic))))
+    (if italic
+        (let ((upright (fc-match (fc-pattern name weight nil))))
+          (if (string= (first match) (first upright)) match upright))
+        match)))
+
+(defun resolve-family (family weight italic)
+  "The font file for the CSS FAMILY (a string or a generic keyword):
+(family file index), or NIL when no such font is installed."
+  (cond
+    ((keywordp family)
+     (match-with-style (case family
+                         (:serif "serif")
+                         ((:sans-serif :system-ui :ui-sans-serif) "sans-serif")
+                         ((:monospace) "monospace")
+                         (:emoji "emoji")
+                         (t (default-family)))
+                       weight italic))
+    (t
+     (let* ((lower (ascii-downcase family))
+            (name (or (cdr (assoc lower *family-aliases* :test #'string=)) family))
+            (match (match-with-style name weight italic))
+            (found (ascii-downcase (first match)))
+            (wanted (ascii-downcase name)))
+       (and (or (string= found wanted)
+                (member found (cdr (assoc wanted *metric-compatible* :test #'string=))
+                        :test #'string=))
+            match)))))
+
+;;; ---- faces and glyphs
+
+(defstruct face
+  pointer                    ; FT_Face
+  file
+  (units-per-em 1000)
+  (scalable t)
+  (glyph-cache (make-hash-table)))    ; (glyph-index . size-key) is packed in the key
+
+(defvar *faces* (make-hash-table :test 'equal) "(file . index) -> FACE")
+
+(defun open-face (file index)
+  (let ((key (cons file index)))
+    (or (gethash key *faces*)
+        (setf (gethash key *faces*)
+              (cffi:with-foreign-object (face :pointer)
+                (if (zerop (%ft-new-face (ft-library) file index face))
+                    (let* ((pointer (cffi:mem-ref face :pointer))
+                           (flags (cffi:mem-ref pointer :long 16)))
+                      (make-face :pointer pointer :file file
+                                 :units-per-em (max 1 (cffi:mem-ref pointer :uint16 136))
+                                 :scalable (logtest flags 1)))
+                    :missing))))))
+
+(defstruct glyph
+  (advance 0d0 :type double-float)
+  ;; the bitmap, rendered on demand
+  (rendered nil)
+  (width 0 :type fixnum) (rows 0 :type fixnum)
+  (left 0 :type fixnum) (top 0 :type fixnum)
+  (coverage nil)             ; (simple-array (unsigned-byte 8)): width*rows alpha values
+  (color nil))               ; true: COVERAGE holds BGRA pixels (color emoji)
+
+(defstruct sized-face
+  face
+  (size 16d0 :type double-float)
+  (scale 1d0 :type double-float)      ; for bitmap strikes: wanted size / strike size
+  (glyphs (make-hash-table)))         ; glyph index -> GLYPH
+
+(defun set-face-size (sized)
+  (let* ((face (sized-face-face sized)) (pointer (face-pointer face)))
+    (if (face-scalable face)
+        (%ft-set-char-size pointer 0 (round (* (sized-face-size sized) 64)) 72 72)
+        (%ft-select-size pointer 0))))
+
+(defun make-sized (face size)
+  (let ((sized (make-sized-face :face face :size size)))
+    (unless (face-scalable face)
+      ;; a bitmap font (color emoji): one strike, scaled when drawn
+      (let* ((pointer (face-pointer face))
+             (sizes (cffi:mem-ref pointer :pointer 64))
+             (strike (if (cffi:null-pointer-p sizes) 0 (cffi:mem-ref sizes :int16 0))))
+        (setf (sized-face-scale sized) (if (plusp strike) (/ size strike) 1d0))))
+    sized))
+
+(defun sized-glyph (sized index)
+  "The GLYPH (advance only, until it is rendered) for glyph INDEX."
+  (or (gethash index (sized-face-glyphs sized))
+      (setf (gethash index (sized-face-glyphs sized))
+            (let* ((face (sized-face-face sized)) (pointer (face-pointer face)))
+              (set-face-size sized)
+              (if (zerop (%ft-load-glyph pointer index
+                                         (if (face-scalable face)
+                                             +ft-load-no-hinting+
+                                             +ft-load-color+)))
+                  (let ((slot (cffi:mem-ref pointer :pointer 152)))
+                    (make-glyph :advance (* (sized-face-scale sized)
+                                            (/ (cffi:mem-ref slot :long 128) 64d0))))
+                  (make-glyph))))))
+
+(defun render-glyph (sized index)
+  "The GLYPH for INDEX with its bitmap."
+  (let ((glyph (sized-glyph sized index)))
+    (unless (glyph-rendered glyph)
+      (setf (glyph-rendered glyph) t)
+      (let* ((face (sized-face-face sized)) (pointer (face-pointer face)))
+        (set-face-size sized)
+        (when (and (zerop (%ft-load-glyph pointer index
+                                          (if (face-scalable face)
+                                              +ft-load-no-hinting+
+                                              +ft-load-color+)))
+                   (let ((slot (cffi:mem-ref pointer :pointer 152)))
+                     (zerop (%ft-render-glyph slot 0))))
+          (let* ((slot (cffi:mem-ref pointer :pointer 152))
+                 (rows (cffi:mem-ref slot :uint 152))
+                 (width (cffi:mem-ref slot :uint 156))
+                 (pitch (cffi:mem-ref slot :int 160))
+                 (buffer (cffi:mem-ref slot :pointer 168))
+                 (mode (cffi:mem-ref slot :uint8 178)))
+            (setf (glyph-width glyph) width
+                  (glyph-rows glyph) rows
+                  (glyph-left glyph) (cffi:mem-ref slot :int 192)
+                  (glyph-top glyph) (cffi:mem-ref slot :int 196))
+            (when (and (plusp rows) (plusp width) (not (cffi:null-pointer-p buffer)))
+              (case mode
+                (2                    ; FT_PIXEL_MODE_GRAY
+                 (let ((coverage (make-octets (* width rows))))
+                   (dotimes (y rows)
+                     (dotimes (x width)
+                       (setf (aref coverage (+ (* y width) x))
+                             (cffi:mem-aref buffer :uint8 (+ (* y pitch) x)))))
+                   (setf (glyph-coverage glyph) coverage)))
+                (1                    ; FT_PIXEL_MODE_MONO
+                 (let ((coverage (make-octets (* width rows))))
+                   (dotimes (y rows)
+                     (dotimes (x width)
+                       (setf (aref coverage (+ (* y width) x))
+                             (if (logbitp (- 7 (mod x 8))
+                                          (cffi:mem-aref buffer :uint8 (+ (* y pitch) (floor x 8))))
+                                 255 0))))
+                   (setf (glyph-coverage glyph) coverage)))
+                (7                    ; FT_PIXEL_MODE_BGRA
+                 (let ((pixels (make-octets (* 4 width rows))))
+                   (dotimes (y rows)
+                     (dotimes (x (* 4 width))
+                       (setf (aref pixels (+ (* y 4 width) x))
+                             (cffi:mem-aref buffer :uint8 (+ (* y pitch) x)))))
+                   (setf (glyph-coverage glyph) pixels
+                         (glyph-color glyph) t)))))))))
+    glyph))
+
+;;; ---- fonts
+
+(defstruct font-data
+  (faces '())                ; list of SIZED-FACE: the first matching family, then fallbacks
+  (chars (make-hash-table))  ; char code -> (sized-face . glyph-index), or :missing
+  weight italic)
+
+(defvar *fonts* (make-hash-table :test 'equal))
+
+(defun table-short (table offset)
+  (cffi:mem-ref table :int16 offset))
+
+(defun face-vertical-metrics (face size)
+  "Ascent, descent and line gap of FACE at SIZE px, unrounded."
+  (let* ((pointer (face-pointer face))
+         (upm (face-units-per-em face)))
+    (if (not (face-scalable face))
+        (values (* size 0.95d0) (* size 0.25d0) 0d0)
+        (let ((os2 (%ft-get-sfnt-table pointer 2))
+              (hhea (%ft-get-sfnt-table pointer 3))
+              (scale (/ size upm)))
+          (cond
+            ((and (not (cffi:null-pointer-p os2))
+                  (logbitp 7 (cffi:mem-ref os2 :uint16 84)))      ; USE_TYPO_METRICS
+             (values (* scale (table-short os2 90)) (* scale (- (table-short os2 92)))
+                     (* scale (table-short os2 94))))
+            ((and (not (cffi:null-pointer-p hhea))
+                  (or (/= 0 (table-short hhea 8)) (/= 0 (table-short hhea 10))))
+             (values (* scale (table-short hhea 8)) (* scale (- (table-short hhea 10)))
+                     (* scale (table-short hhea 12))))
+            (t
+             (values (* scale (cffi:mem-ref pointer :int16 138))
+                     (* scale (- (cffi:mem-ref pointer :int16 140)))
+                     0d0)))))))
+
+(defun open-font (families size weight italic)
+  "The FONT for the computed font-family FAMILIES at SIZE px."
+  (let* ((size (coerce size 'double-float))
+         (key (list families size weight italic)))
+    (or (gethash key *fonts*)
+        (setf (gethash key *fonts*)
+              (let* ((match (or (dolist (family families nil)
+                                  (let ((m (resolve-family family weight italic)))
+                                    (when m
+                                      (let ((face (open-face (second m) (third m))))
+                                        (unless (eq face :missing) (return face))))))
+                                (let ((m (match-with-style (default-family) weight italic)))
+                                  (open-face (second m) (third m)))))
+                     (sized (make-sized match size))
+                     (data (make-font-data :faces (list sized) :weight weight :italic italic))
+                     (font (make-font :key key :families families :size size :weight weight
+                                      :italic italic :data data)))
+                (multiple-value-bind (ascent descent gap) (face-vertical-metrics match size)
+                  (setf (font-ascent font) (fround ascent)
+                        (font-descent font) (fround descent)
+                        (font-line-gap font) (fround gap)))
+                (let* ((pointer (face-pointer match))
+                       (os2 (%ft-get-sfnt-table pointer 2))
+                       (scale (/ size (face-units-per-em match))))
+                  (setf (font-x-height font)
+                        (if (and (not (cffi:null-pointer-p os2))
+                                 (>= (cffi:mem-ref os2 :uint16 0) 2)
+                                 (plusp (table-short os2 120)))
+                            (* scale (table-short os2 120))
+                            (* size 0.5d0)))
+                  (setf (font-underline-offset font)
+                        (max 1d0 (fround (* scale (- (cffi:mem-ref pointer :int16 148)))))
+                        (font-underline-thickness font)
+                        (max 1d0 (fround (* scale (cffi:mem-ref pointer :int16 150))))))
+                (setf (font-space-width font) (char-width font #\Space))
+                font)))))
+
+(defun fallback-face-for (font code)
+  "A SIZED-FACE with a glyph for the character CODE that is not among the
+faces of FONT yet; NIL when fontconfig knows none."
+  (let* ((data (font-data font))
+         (match (fc-match (format nil ":charset=~X:weight=~D:slant=~D" code
+                                  (fc-weight (font-data-weight data))
+                                  (if (font-data-italic data) 100 0))))
+         (face (and (plusp (length (second match)))
+                    (open-face (second match) (third match)))))
+    (and face (not (eq face :missing))
+         (plusp (%ft-get-char-index (face-pointer face) code))
+         (or (find face (font-data-faces data) :key #'sized-face-face)
+             (let ((sized (make-sized face (font-size font))))
+               (setf (font-data-faces data) (append (font-data-faces data) (list sized)))
+               sized)))))
+
+(defun font-char (font code)
+  "The (sized-face . glyph-index) that draws the character CODE in FONT."
+  (let* ((data (font-data font))
+         (entry (gethash code (font-data-chars data))))
+    (cond ((null entry)
+           (setf entry
+                 (or (dolist (sized (font-data-faces data) nil)
+                       (let ((index (%ft-get-char-index (face-pointer (sized-face-face sized))
+                                                        code)))
+                         (when (plusp index) (return (cons sized index)))))
+                     (and (>= code 32)
+                          (let ((sized (fallback-face-for font code)))
+                            (and sized
+                                 (cons sized
+                                       (%ft-get-char-index
+                                        (face-pointer (sized-face-face sized)) code)))))
+                     ;; no font has it: the first face's glyph 0 (missing glyph)
+                     (cons (first (font-data-faces data)) 0)))
+           (setf (gethash code (font-data-chars data)) entry)))
+    entry))
+
+(declaim (inline zero-width-code-p))
+(defun zero-width-code-p (code)
+  (or (< code 32) (= code #x200B) (= code #x200C) (= code #x200D) (= code #x2060)
+      (= code #xFEFF) (= code #xAD) (<= #xFE00 code #xFE0F) (<= #x200E code #x200F)
+      (<= #x202A code #x202E) (<= #x2066 code #x2069)))
+
+(defun char-width (font char)
+  (let ((code (char-code char)))
+    (if (zero-width-code-p code)
+        0d0
+        (let ((entry (font-char font code)))
+          (glyph-advance (sized-glyph (car entry) (cdr entry)))))))
+
+(defun text-width (font string &optional (start 0) (end (length string)))
+  "The advance width in px of STRING[START,END) set in FONT."
+  (declare (string string) (fixnum start end))
+  (let ((width 0d0)
+        (chars (font-data-chars (font-data font))))
+    (declare (double-float width))
+    (loop for i from start below end
+          do (let ((code (char-code (char string i))))
+               (unless (zero-width-code-p code)
+                 (let ((entry (or (gethash code chars) (font-char font code))))
+                   (incf width (glyph-advance (sized-glyph (car entry) (cdr entry))))))))
+    width))
