@@ -60,7 +60,6 @@
           ((or (cjk-char-p p) (cjk-char-p n))
            (not (and (eq word-break :keep-all) (cjk-char-p p) (cjk-char-p n))))
           ((and (char= previous #\-) (ascii-alpha-p next)) t)
-          ((and (char= previous #\/) (ascii-alphanumeric-p next)) t)
           ((and (= p #x2010)) t)
           ((or (= p #x2014) (= n #x2014)) t)      ; em dash
           ((= p #xAD) t)                          ; soft hyphen
@@ -321,7 +320,9 @@ white space as its white-space property says."
 line (or NIL when it is empty)."
   (let* ((segments (remove-if (lambda (s) (member (seg-kind s) '(:float :positioned :block)))
                               (collect-segments box 0d0)))
-         (lines (build-lines box segments 1d9 nil nil 0d0 0d0 :nowrap t)))
+         (lines (progn
+                  (layout-atomics segments 0d0 nil)
+                  (build-lines box segments 1d9 nil nil 0d0 0d0 :nowrap t))))
     (first lines)))
 
 (defun layout-ruby (box cb-width)
@@ -368,8 +369,7 @@ line (or NIL when it is empty)."
             (setf width (max width (line-width line)))
             (setf annotation-height (max annotation-height (line-height line))))))
       ;; Geometry (as Chrome does it): the box is as tall as the base's
-      ;; glyphs plus the annotation's line-height, centered on the glyphs;
-      ;; the annotation's glyphs end one px below the top of the base's.
+      ;; glyphs plus the annotation's line-height, centered on the glyphs.
       (let* ((annotation-lh 0d0)
              (glyphs (+ ascent descent))
              (center (/ (- ascent descent) 2)))
@@ -396,8 +396,9 @@ line (or NIL when it is empty)."
                     (box-width rt) (if line (line-width line) 0d0)
                     (box-height rt) (if line (line-height line) 0d0)
                     (box-x rt) (/ (- width (if line (line-width line) 0d0)) 2)
-                    ;; the annotation's baseline: glyph top of the base + 1 - descent
-                    (box-y rt) (- (+ (- above ascent) 1d0 (- rt-descent))
+                    ;; the annotation's glyphs end 5 px below the top of the
+                    ;; base's glyph box (where CJK glyphs have no ink), as in Chrome
+                    (box-y rt) (- (+ (- above ascent) 5d0 (- rt-descent))
                                   (if line (line-baseline line) 0d0)))))))
       ;; A wide annotation may hang over the neighbouring text (not over
       ;; another ruby): negative margins let the neighbours come closer.
@@ -844,7 +845,7 @@ CONTAINER): positions the fragments and aligns them."
         (setf below (- height above)))
       (unless has-content
         ;; a line with nothing in it (only edges of empty inline boxes)
-        (when (null frags) (setf height 0d0 above 0d0 below 0d0)))
+        (when (or (null frags) (zerop pen)) (setf height 0d0 above 0d0 below 0d0)))
       ;; horizontal alignment
       (let* ((align (sref style +text-align+))
              (free (max 0d0 (- available pen)))
@@ -907,22 +908,27 @@ CONTAINER): positions the fragments and aligns them."
 
 ;;; ---- the inline formatting context of a block container
 
+(defun layout-atomics (segments content-width definite-height)
+  "Lay out the atomic inline boxes of SEGMENTS and set the widths that
+depend on them."
+  (dolist (segment segments)
+    (dolist (part (seg-parts segment))
+      (when (eq (part-kind part) :atomic)
+        (let ((atomic (part-box part)))
+          (layout-atomic atomic content-width definite-height)
+          (setf (part-width part)
+                (+ (box-width atomic) (box-margin-left atomic) (box-margin-right atomic))))))
+    (when (eq (seg-kind segment) :word)
+      (let ((w 0d0))
+        (dolist (part (seg-parts segment)) (incf w (part-width part)))
+        (setf (seg-width segment) w)))))
+
 (defun layout-inline-content (box content-width definite-height fctx cx cy)
   "Lay out the inline-level children of BOX.  Returns the content height."
   ;; atomic inlines are laid out first: the lines need their sizes
   (setf (getf (box-plist box) :open-inlines) nil)
   (let ((segments (collect-segments box content-width)))
-    (dolist (segment segments)
-      (dolist (part (seg-parts segment))
-        (when (eq (part-kind part) :atomic)
-          (let ((atomic (part-box part)))
-            (layout-atomic atomic content-width definite-height)
-            (setf (part-width part)
-                  (+ (box-width atomic) (box-margin-left atomic) (box-margin-right atomic))))))
-      (when (eq (seg-kind segment) :word)
-        (let ((w 0d0))
-          (dolist (part (seg-parts segment)) (incf w (part-width part)))
-          (setf (seg-width segment) w))))
+    (layout-atomics segments content-width definite-height)
     (let* ((lines (build-lines box segments content-width fctx definite-height cx cy))
            (height 0d0)
            (content-y (box-content-y box)))

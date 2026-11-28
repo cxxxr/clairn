@@ -201,7 +201,8 @@
                 :serial t
                 :components ((:file "loader")
                              (:file "window")))
-               (:file "main")))
+               (:file "main")
+               (:file "check")))
 
 (defsystem "clairn/tests"
   :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"))

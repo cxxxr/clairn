@@ -1,0 +1,16 @@
+#!/bin/sh
+# M4: the target pages are shown in a window and are readable (text, images
+# and links all shown, nothing overlapping or cut off), on SBCL and clysm.
+#   scripts/check-m4 [sbcl|clysm]...
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# = 0 ] && set -- sbcl clysm
+status=0
+for impl in "$@"; do
+  for url in https://example.com/ https://text.npr.org/ \
+             https://www.lispworks.com/documentation/HyperSpec/Body/f_mapc_.htm \
+             https://www.aozora.gr.jp/cards/000879/files/127_15260.html; do
+    echo "== $impl $url"
+    python3 "$here/check-readable.py" "$url" "$impl" || status=1
+  done
+done
+exit $status

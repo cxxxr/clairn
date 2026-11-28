@@ -170,6 +170,30 @@
               (setf body (decompress body (strip-ascii-whitespace coding)))))
           (make-response :status status :reason reason :headers headers :body body))))))
 
+;;; ---- a cache on disk, for development and tests
+;;;
+;;; With the environment variable CLAIRN_CACHE naming a directory, the
+;;; octets of each successful GET are kept there and used again: pages can be
+;;; examined repeatedly without the network (and without bothering servers).
+
+(defvar *cache-directory* :unknown)
+
+(defun cache-directory ()
+  (when (eq *cache-directory* :unknown)
+    (setf *cache-directory*
+          (let ((dir (clairn.platform:getenv "CLAIRN_CACHE")))
+            (and dir (plusp (length dir))
+                 (if (char= (char dir (1- (length dir))) #\/) dir (concat dir "/"))))))
+  *cache-directory*)
+
+(defun cache-file-name (url-string)
+  "A file name for URL-STRING: two 28-bit hashes in hexadecimal."
+  (let ((a 5381) (b 261))
+    (loop for c across url-string
+          do (setf a (logand (+ (* a 33) (char-code c)) #xFFFFFFF)
+                   b (logand (+ (* b 31) (char-code c) (ash a -7)) #xFFFFFFF)))
+    (format nil "~A~7,'0X~7,'0X" (cache-directory) a b)))
+
 ;;; ---- one request
 
 (defun http-request (url &key (method "GET") headers body)
@@ -184,10 +208,21 @@
            (request (serialize-request method url :headers headers :body body))
            (response
              (flet ((attempt ()
-                      (parse-response
-                       (clairn.platform:exchange host (url-effective-port url)
-                                                 (string= scheme "https") request)
-                       :head-only (string= method "HEAD"))))
+                      (let* ((cache (and (cache-directory) (string= method "GET") (null body)
+                                         (cache-file-name (url-string url :fragment nil))))
+                             (cached (and cache (probe-file cache)
+                                          (ignore-errors
+                                           (clairn.platform:read-file-octets cache))))
+                             (octets (or cached
+                                         (clairn.platform:exchange
+                                          host (url-effective-port url)
+                                          (string= scheme "https") request)))
+                             (response (parse-response octets
+                                                       :head-only (string= method "HEAD"))))
+                        (when (and cache (null cached)
+                                   (member (response-status response) '(200 301 302 303 307 308)))
+                          (ignore-errors (clairn.platform:write-file-octets cache octets)))
+                        response)))
                ;; a connection that fails at once or is cut short is tried once
                ;; more (not one that timed out)
                (if (string= method "GET")
