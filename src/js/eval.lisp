@@ -76,6 +76,14 @@ completion value, and the prologue (lambda (env)) that prepares ENV."
   "GlobalDeclarationInstantiation for the script whose scope is SCOPE."
   (let ((global (realm-global realm))
         (lexicals (realm-lexicals realm)))
+    ;; Annex B: a function in a block makes a var only when it could be declared
+    (dolist (key (scope-annexb-names scope))
+      (when (and (member key (scope-global-vars scope))
+                 (not (var-declared-in-body-p (scope-node scope) key))
+                 (or (gethash key lexicals)
+                     (not (can-declare-global-function global key))))
+        (push key (scope-annexb-skipped scope))
+        (setf (scope-global-vars scope) (remove key (scope-global-vars scope)))))
     ;; checks
     (dolist (v (scope-vars scope))
       (when (eq (var-kind v) :global-lexical)
@@ -178,12 +186,58 @@ scope is SCOPE: the nearest that is not itself a sloppy eval."
                        (not (and (eq (scope-kind s) :eval) (not (scope-strict s)))))
                   (return s)))))
 
+(defun var-declared-in-body-p (program key)
+  "True when the program declares KEY with a var statement or a top-level
+function (and not only through a function in a block)."
+  (let ((found nil))
+    (labels ((walk (s top)
+               (case (car s)
+                 (:var (when (eq (second s) :var)
+                         (dolist (d (third s))
+                           (dolist (id (pattern-names (first d)))
+                             (when (eq (name-key (second id)) key) (setf found t))))))
+                 (:function-declaration
+                  (when (and top (eq (name-key (second (second s))) key)) (setf found t)))
+                 (:block (dolist (x (second s)) (walk x nil)))
+                 (:if (walk (third s) nil) (when (fourth s) (walk (fourth s) nil)))
+                 (:for (when (and (second s) (eq (car (second s)) :var)) (walk (second s) nil))
+                  (walk (fifth s) nil))
+                 ((:for-in :for-of) (when (eq (car (second s)) :var) (walk (second s) nil))
+                  (walk (fourth s) nil))
+                 (:while (walk (third s) nil))
+                 (:do-while (walk (second s) nil))
+                 (:try (dolist (x (second s)) (walk x nil))
+                  (when (third s) (dolist (x (cdr (third s))) (walk x nil)))
+                  (when (fourth s) (dolist (x (cdr (fourth s))) (walk x nil))))
+                 (:switch (dolist (c (third s)) (dolist (x (cdr c)) (walk x nil))))
+                 ((:labeled :with) (walk (third s) nil)))))
+      (dolist (s (second program)) (walk s t)))
+    found))
+
 (defun eval-declaration-instantiation (realm scope env parent-env)
   "EvalDeclarationInstantiation for the sloppy eval code of SCOPE."
   (let* ((var-scope (eval-var-scope scope))
          (global (realm-global realm))
          (names (scope-global-vars scope))
          (functions (scope-global-functions scope)))
+    ;; Annex B: a function in a block makes a var only when that var
+    ;; could be declared
+    (dolist (key (scope-annexb-names scope))
+      (when (and (member key names)
+                 (not (var-declared-in-body-p (scope-node scope) key))
+                 (or (loop for s = (scope-parent scope) then (scope-parent s)
+                           until (or (null s) (eq s var-scope))
+                           thereis (let ((v (scope-find s key)))
+                                     (and v (member (var-kind v) '(:let :const :class :block-function
+                                                                   :catch-pattern)))))
+                     (and var-scope
+                          (let ((v (scope-find var-scope key)))
+                            (and v (member (var-kind v) '(:let :const :class :global-lexical)))))
+                     (and (or (null var-scope) (not (eq (scope-kind var-scope) :function)))
+                          (or (gethash key (realm-lexicals realm))
+                              (not (can-declare-global-function global key))))))
+        (push key (scope-annexb-skipped scope))
+        (setf names (remove key names))))
     ;; a var may not hop over a lexical declaration of the same name
     (dolist (key (append names (mapcar #'car functions)))
       (loop for s = (scope-parent scope) then (scope-parent s)

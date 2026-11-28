@@ -328,7 +328,7 @@ length of an array."
              (cond ((not (typep index 'fixnum))
                     (setf (gethash index (elements-to-sparse object)) value))
                    ((< index n) (setf (svref e index) value))
-                   ((<= index (+ n n 64))
+                   ((<= index (+ n (ash n -3) 16)) ; near the end: stay dense
                     (let ((new (make-holes (max (1+ index) (+ n (ash n -1) 4)))))
                       (replace new e)
                       (setf (svref new index) value)

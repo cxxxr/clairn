@@ -159,10 +159,13 @@
   (uses-new-target nil)
   (data nil))
 
-(defstruct (source (:constructor make-source (text name)))
+(defvar *realm* nil "The current realm.")
+
+(defstruct (source (:constructor make-source (text name &optional (realm *realm*))))
   (text "")
   (name "")
-  (line-starts nil))
+  (line-starts nil)
+  (realm nil))                  ; the realm whose code this is
 
 (defstruct (js-closure (:include js-function) (:conc-name clo-))
   (code nil)
@@ -225,8 +228,11 @@
   (map nil))                    ; and a vector: argument index -> frame slot or NIL
 
 (defstruct (js-arraybuffer (:include js-object) (:conc-name arraybuffer-))
-  (data nil)                    ; (simple-array (unsigned-byte 8) (*)), or NIL when detached
-  (max-length nil)              ; resizable buffers
+  ;; DATA is always a (simple-array (unsigned-byte 8) (*)) whose length is the
+  ;; byte length of the buffer; a detached buffer has an empty one (and
+  ;; DETACHED true).  Resizing replaces the vector, so never keep it.
+  (data nil)
+  (max-length nil)              ; resizable buffers: the maximum byte length (an integer)
   (shared nil)
   (detached nil))
 
@@ -234,12 +240,16 @@
   (kind :uint8)                 ; :int8 :uint8 :uint8c :int16 :uint16 :int32 :uint32
                                 ; :float32 :float64 :bigint64 :biguint64
   (buffer nil)
-  (offset 0)
+  (offset 0)                    ; in bytes
   (length 0)                    ; in elements; NIL when it tracks the length of the buffer
-  (byte-length nil))
+  (byte-length nil)             ; in bytes; NIL when it tracks the length of the buffer
+  (shift 0 :type fixnum)        ; log2 of the element size
+  (simple nil))                 ; true: fixed length on a buffer that is not resizable (an
+                                ; element I exists iff I < LENGTH and its bytes are in DATA)
 
 (defstruct (js-dataview (:include js-object) (:conc-name dataview-))
-  buffer (offset 0) (length 0))
+  buffer (offset 0)
+  (length 0))                   ; in bytes; NIL when it tracks the length of the buffer
 
 (defstruct (js-generator (:include js-object) (:conc-name generator-))
   (state :suspended-start)      ; :suspended-start :suspended-yield :executing :completed
@@ -255,7 +265,8 @@
 (defstruct (js-module-namespace (:include js-object) (:conc-name namespace-))
   module (exports nil))
 
-(defstruct (host-object (:include js-object) (:conc-name host-object-))
+(defstruct (host-object (:include js-object) (:conc-name host-object-)
+                        (:constructor make-host-object-raw))
   "An object of the embedder.  DATA is whatever the embedder wants."
   (data nil)
   (class nil))
@@ -330,8 +341,6 @@
   (time-zone-offset-hook nil)
   (data nil))
 
-(defvar *realm* nil "The current realm.")
-
 (defmacro intrinsic (name &optional (realm '*realm*))
   `(gethash ,name (realm-intrinsics ,realm)))
 
@@ -374,14 +383,18 @@
 (defconstant +max-depth-default+ 1200)
 
 (defstruct (vm (:constructor %make-vm))
-  (depth 0 :type fixnum)                ; the number of active calls of JavaScript functions
-  (max-depth +max-depth-default+ :type fixnum)
+  ;; The slots that change at every call are untyped: clysm checks the type
+  ;; of a typed slot at every write.
+  (depth 0)                             ; the number of active calls of JavaScript functions
+  (max-depth +max-depth-default+)
   (stack (make-array 8192 :initial-element nil) :type simple-vector) ; the active functions, by depth
-  (budget 536870911 :type fixnum)       ; steps left before the interrupt hook runs
+  (budget 536870911)                    ; steps left before the interrupt hook runs
   (exception nil)                       ; the value being thrown (see JS-THROW)
   (new-target :undefined)               ; from a construct to the entry of the function
-  (proto-epoch 0 :type fixnum)          ; see BUMP-PROTO-EPOCH
+  (proto-epoch 0)                       ; see BUMP-PROTO-EPOCH
   (coroutine nil)                       ; the running generator or async function
+  (multi-realm nil)                     ; more than one realm has been made
+  (realm-count 0)
   (interrupt-hook nil))                 ; called when the budget runs out
 
 (defvar *vm* (%make-vm))

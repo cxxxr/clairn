@@ -433,7 +433,7 @@ statement with let declarations (already the compile scope) or NIL."
                        (loop
                          (when (null keys) (return nil))
                          (let ((key (pop keys)))
-                           (when (js-has-property object key)
+                           (when (for-in-key-present-p object key)
                              (with-iteration-env (e env scope size actions)
                                (funcall bind e (key-to-value key))
                                (let ((r (rcall body-fn body-r e #'after-body)))

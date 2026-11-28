@@ -52,6 +52,8 @@
   (imports nil) (exports nil) (star-exports nil) (indirect-exports nil)
   (temps nil)
   (module nil)
+  (annexb-names nil)    ; scripts, evals: the vars that exist only for Annex B block functions
+  (annexb-skipped nil)  ; and those of them that could not be declared
   (body-scope nil)      ; functions with parameter expressions: the scope of the body
   (body-copies nil)     ; and its vars named like a parameter: list of (var . parameter)
   (code nil))
@@ -182,6 +184,13 @@
           (:class-declaration (when (second (second s)) (push (second (second s)) names)))
           (:function-declaration (push (second (second s)) names)))))))
 
+(defun head-lexical-names (head)
+  "The names that the head of a for statement declares with let or const."
+  (if (and head (eq (car head) :var) (not (eq (second head) :var)))
+      (loop for d in (third head)
+            append (mapcar #'second (pattern-names (first d))))
+      '()))
+
 (defun collect-var-declarations (stmts fscope top-level)
   "Declare in the function-like FSCOPE the names of the var declarations
 in STMTS and in the statements nested in them, and the Annex B functions."
@@ -213,6 +222,10 @@ in STMTS and in the statements nested in them, and the Annex B functions."
                            (name (second fn))
                            (plist (cddddr fn)))
                       (when (and (not (getf plist :generator)) (not (getf plist :async))
+                                 (progn
+                                   (when (member (scope-kind fscope) '(:eval :script))
+                                     (pushnew (name-key name) (scope-annexb-names fscope)))
+                                   t)
                                  ;; ENCLOSING holds the names of the block itself too:
                                  ;; one occurrence is this function
                                  (<= (count name enclosing :test #'string=) 1)
@@ -224,12 +237,12 @@ in STMTS and in the statements nested in them, and the Annex B functions."
                  (:block (walk-list (second s) enclosing nil))
                  (:if (walk-sub (third s) enclosing) (when (fourth s) (walk-sub (fourth s) enclosing)))
                  (:for (let ((init (second s)))
-                         (when (and init (eq (car init) :var)) (walk init enclosing nil)))
-                  (walk-sub (fifth s) enclosing))
+                         (when (and init (eq (car init) :var)) (walk init enclosing nil))
+                         (walk-sub (fifth s) (append (head-lexical-names init) enclosing))))
                  ((:for-in :for-of)
                   (let ((left (second s)))
-                    (when (eq (car left) :var) (walk left enclosing nil)))
-                  (walk-sub (fourth s) enclosing))
+                    (when (eq (car left) :var) (walk left enclosing nil))
+                    (walk-sub (fourth s) (append (head-lexical-names left) enclosing))))
                  (:while (walk-sub (third s) enclosing))
                  (:do-while (walk-sub (second s) enclosing))
                  (:try (walk-list (second s) enclosing nil)
@@ -247,7 +260,17 @@ in STMTS and in the statements nested in them, and the Annex B functions."
                (if (eq (car s) :function-declaration)
                    (walk-list (list s) enclosing nil)
                    (walk s enclosing nil))))
-      (walk-list stmts (if top-level (direct-lexical-names stmts) '()) t))))
+      ;; at the top level of a function or script, function declarations
+      ;; are not lexical
+      (walk-list stmts
+                 (if top-level
+                     (direct-lexical-names
+                      (remove-if (lambda (s)
+                                   (eq (car (if (eq (car s) :export-declaration) (second s) s))
+                                       :function-declaration))
+                                 stmts))
+                     '())
+                 t))))
 
 (defun declare-lexicals (stmts scope top-level)
   "Declare the let, const, class and (block-level) function declarations
@@ -420,7 +443,8 @@ and the scopes on the way whose run-time contents must be asked first."
 
 (defun walk-expr (node)
   (case (car node)
-    ((:num :str :bigint :true :false :null :hole :new-target :import-meta :%undefined) nil)
+    ((:num :str :bigint :true :false :null :hole :import-meta :%undefined) nil)
+    (:new-target (special-var :new-target))
     (:regex (unless (cdddr node)
               (setf (cdddr node)
                     (list (regex-compile-or-syntax-error (second node) (third node))))))

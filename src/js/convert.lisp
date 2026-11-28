@@ -353,9 +353,8 @@ methods like slice; DEFAULT when VALUE is undefined."
     (js-symbol value)
     (rope (string-to-key (flatten-rope value)))
     (double-float
-     (if (and (<= 0d0 value 4294967294d0) (= value (ffloor value))
-              (not (minus-zero-p value)))
-         (truncate value)
+     (if (and (<= 0d0 value 4294967294d0) (= value (ffloor value)))
+         (truncate value)               ; -0 too: its string is "0"
          (intern-key (number-to-js-string value))))
     (fixnum (intern-key (integer-to-js-string value)))
     (js-object (let ((p (to-primitive value :string)))

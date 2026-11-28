@@ -65,13 +65,40 @@
          (:object-pattern (compile-object-pattern pattern mode))
          (t (compile-target-set pattern)))))
 
+(defun compile-pattern-element (element mode)
+  "A (lambda (env value)) that binds VALUE to ELEMENT of a pattern, and,
+when ELEMENT is a property reference being assigned (whose object and key
+must be evaluated before the value is fetched), a (lambda (env)) to call
+first: the binder then is a (lambda (env place value))."
+  (let* ((default (and (eq (car element) :default) (third element)))
+         (target (if default (second element) element)))
+    (if (and (eq mode :assign)
+             (member (car target) '(:member :index :private-member :super-member :super-index)))
+        (multiple-value-bind (place get set) (compile-reference target)
+          (declare (ignore get) (function set))
+          (let ((default-fn (and default (compile-expr default))))
+            (values (lambda (env place-value value)
+                      (funcall set env place-value
+                               (if (and default-fn (eq value :undefined))
+                                   (funcall (the function default-fn) env)
+                                   value)))
+                    place)))
+        (values (compile-binding-pattern element mode) nil))))
+
 (defun compile-array-pattern (pattern mode)
   (let* ((elements (second pattern))
          (steps (mapcar (lambda (e)
                           (case (car e)
                             (:hole (cons :hole nil))
-                            (:rest (cons :rest (compile-binding-pattern (second e) mode)))
-                            (t (cons :element (compile-binding-pattern e mode)))))
+                            (:rest (multiple-value-bind (bind place)
+                                       (compile-pattern-element (second e) mode)
+                                     (if place
+                                         (list :rest-ref bind place)
+                                         (cons :rest bind))))
+                            (t (multiple-value-bind (bind place) (compile-pattern-element e mode)
+                                 (if place
+                                     (list :element-ref bind place)
+                                     (cons :element bind))))))
                         elements))
          (realm (ctx-realm *ctx*)))
     (declare (ignorable realm))
@@ -89,13 +116,24 @@
                               (index-load value i)
                               :undefined))
                  (incf i))
-                (:rest
-                 (let* ((n (js-array-length value))
+                (:element-ref
+                 (let ((place (funcall (the function (third s)) env)))
+                   (funcall (the function (second s)) env place
+                            (if (< i (js-array-length value))
+                                (index-load value i)
+                                :undefined)))
+                 (incf i))
+                ((:rest :rest-ref)
+                 (let* ((place (and (eq (car s) :rest-ref) (funcall (the function (third s)) env)))
+                        (n (js-array-length value))
                         (out (make-array (max 0 (- n i)))))
                    (loop for j from i below n
                          do (setf (svref out (- j i)) (index-load value j)))
-                   (funcall (the function (cdr s)) env
-                            (make-array-object (length out) out)))))))
+                   (if (eq (car s) :rest-ref)
+                       (funcall (the function (second s)) env place
+                                (make-array-object (length out) out))
+                       (funcall (the function (cdr s)) env
+                                (make-array-object (length out) out))))))))
           (multiple-value-bind (iterator next) (get-iterator value)
             (let ((done nil))
               (flet ((next-value ()
@@ -116,14 +154,22 @@
                                 (:hole (next-value))
                                 (:element
                                  (funcall (the function (cdr s)) env (next-value)))
-                                (:rest
-                                 (let ((out (make-array 4 :adjustable t :fill-pointer 0)))
+                                (:element-ref
+                                 (let ((place (funcall (the function (third s)) env)))
+                                   (funcall (the function (second s)) env place (next-value))))
+                                ((:rest :rest-ref)
+                                 (let ((place (and (eq (car s) :rest-ref)
+                                                   (funcall (the function (third s)) env)))
+                                       (out (make-array 4 :adjustable t :fill-pointer 0)))
                                    (loop
                                      (let ((v (next-value)))
                                        (when done (return))
                                        (vector-push-extend v out)))
-                                   (funcall (the function (cdr s)) env
-                                            (make-array-from-vector (coerce out 'simple-vector))))))))))
+                                   (let ((array (make-array-from-vector
+                                                 (coerce out 'simple-vector))))
+                                     (if (eq (car s) :rest-ref)
+                                         (funcall (the function (second s)) env place array)
+                                         (funcall (the function (cdr s)) env array))))))))))
                   (cond ((eq r '%thrown)
                          (let ((e *exception*))
                            (setf *depth* depth)
@@ -141,12 +187,12 @@
             (lambda (p)
               (if (eq (car p) :rest)
                   (cons :rest (compile-binding-pattern (second p) mode))
-                  (let ((key (second p))
-                        (bind (compile-binding-pattern (third p) mode)))
-                    (if (consp key)
-                        (list :computed (compile-expr (second key)) bind)
-                        (let ((k (string-to-key key)))
-                          (list :static k (make-ic k) bind))))))
+                  (let ((key (second p)))
+                    (multiple-value-bind (bind place) (compile-pattern-element (third p) mode)
+                      (if (consp key)
+                          (list :computed (compile-expr (second key)) bind place)
+                          (let ((k (string-to-key key)))
+                            (list :static k (make-ic k) bind place)))))))
             props))
          (realm (ctx-realm *ctx*)))
     (lambda (env value)
@@ -157,17 +203,26 @@
         (dolist (s steps)
           (ecase (car s)
             (:static
-             (destructuring-bind (key ic bind) (cdr s)
+             (destructuring-bind (key ic bind place) (cdr s)
                (when has-rest (push key seen))
-               (funcall (the function bind) env
-                        (if (integerp key)
-                            (get-value value key)
-                            (ic-load ic value vm)))))
+               (if place
+                   (let ((p (funcall (the function place) env)))
+                     (funcall (the function bind) env p
+                              (if (integerp key)
+                                  (get-value value key)
+                                  (ic-load ic value vm))))
+                   (funcall (the function bind) env
+                            (if (integerp key)
+                                (get-value value key)
+                                (ic-load ic value vm))))))
             (:computed
-             (destructuring-bind (key-fn bind) (cdr s)
+             (destructuring-bind (key-fn bind place) (cdr s)
                (let ((key (to-property-key (funcall (the function key-fn) env))))
                  (when has-rest (push key seen))
-                 (funcall (the function bind) env (get-value value key)))))
+                 (if place
+                     (let ((p (funcall (the function place) env)))
+                       (funcall (the function bind) env p (get-value value key)))
+                     (funcall (the function bind) env (get-value value key))))))
             (:rest
              (funcall (the function (cdr s)) env
                       (copy-data-properties

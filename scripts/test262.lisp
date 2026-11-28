@@ -19,17 +19,17 @@
 ;;; Features that the engine does not aim at (proposals after ES2023 that
 ;;; are not implemented, and the parts excluded from the goals).
 (defvar *excluded-features*
-  '("Temporal" "Atomics" "SharedArrayBuffer" "ShadowRealm" "decorators"
-    "import-defer" "source-phase-imports" "explicit-resource-management"
+  '(;; excluded from the goals of the engine
+    "Temporal" "Atomics" "SharedArrayBuffer" "Atomics.waitAsync" "Atomics.pause"
+    "ShadowRealm" "IsHTMLDDA" "tail-call-optimization" "host-gc-required"
+    ;; proposals after ES2023 that are not implemented
+    "decorators" "explicit-resource-management"
+    "import-defer" "source-phase-imports" "source-phase-imports-module-source"
     "import-assertions" "import-attributes" "json-modules" "import-text" "import-bytes"
-    "Atomics.waitAsync" "Atomics.pause" "regexp-duplicate-named-groups-XXX"
-    "IsHTMLDDA" "cross-realm-XXX" "tail-call-optimization"
-    "Intl.DurationFormat" "Intl-enumeration" "Intl.Locale" "Intl.NumberFormat-v3"
-    "uint8array-base64" "Float16Array" "Math.sumPrecise" "Error.isError"
-    "json-parse-with-source" "RegExp.escape" "upsert" "immutable-arraybuffer"
-    "nonextensible-applies-to-private" "await-dictionary" "canonical-tz"
-    "iterator-sequencing" "joint-iteration" "symbols-as-weakmap-keys-XXX"
-    "legacy-regexp-XXX" "host-gc-required"))
+    "uint8array-base64" "Math.sumPrecise" "Error.isError" "json-parse-with-source"
+    "immutable-arraybuffer" "nonextensible-applies-to-private" "await-dictionary"
+    "joint-iteration" "iterator-chunking" "iterator-includes" "Iterator.prototype.join"
+    "Intl.Era-monthcode"))
 
 (defun read-file-text (path)
   "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."
@@ -214,12 +214,14 @@ why it fails."
           (clairn.js::vm-budget vm) *step-budget*
           (clairn.js::vm-interrupt-hook vm) (lambda () (error 'test-timeout)))
     (install-host realm)
+    (setf (clairn.js::realm-module-loader realm) #'module-file-loader)
     (handler-case
         (clairn.js::with-realm (realm)
           (flet ((run (text name)
                    (if (and module (string= name "test"))
                        (run-module-test text path realm)
-                       (clairn.js::run-script text :name name :realm realm))))
+                       (clairn.js::run-script text :name (if (string= name "test") path name)
+                                                   :realm realm))))
             ;; the harness
             (unless raw
               (dolist (name (append '("assert.js" "sta.js")

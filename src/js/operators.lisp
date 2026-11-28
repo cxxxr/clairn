@@ -206,7 +206,8 @@ Lisp integers (and returns a Lisp integer)."
 
 (defun js-expt (a b)
   (cond ((and (numberp a) (numberp b))
-         (norm-number (double-expt (float a 1d0) (float b 1d0))))
+         ;; MATH-POW (builtins-math.lisp) is the same function as Math.pow
+         (norm-number (math-pow (float a 1d0) (float b 1d0))))
         (t (js-expt-slow a b))))
 
 ;;; ---- unary

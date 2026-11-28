@@ -249,11 +249,15 @@ undefined (compound statements start that way)."
 script or a sloppy eval assigns."
   (ecase (scope-kind fscope)
     (:script (let ((realm (ctx-realm *ctx*)))
+               (when (member key (scope-annexb-skipped fscope))
+                 (return-from annexb-outer-setter nil))
                (lambda (env value) (declare (ignore env))
                  (let ((global (realm-global realm)))
                    (js-set global key value global))
                  value)))
     (:eval
+     (when (member key (scope-annexb-skipped fscope))
+       (return-from annexb-outer-setter nil))
      (let ((node (list :id (pkey-name key))))
        (let ((*scope* fscope)) (annotate-id node))
        (let ((*cscope* *cscope*))
@@ -375,8 +379,21 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
   (if (or (eq value :undefined) (eq value :null))
       '()
       (let ((object (to-object value))
-            (seen (make-hash-table :test 'eql))
+            (seen nil)
             (result '()))
+        ;; the common case: only the object itself has enumerable properties
+        (when (and (null (shape-vtable (obj-shape object)))
+                   (let ((p (obj-proto object))
+                         (realm *realm*))
+                     (and (eq p (realm-object-prototype realm))
+                          (null (obj-elements p))
+                          (or (eql (intrinsic :object-prototype-plain-epoch realm)
+                                   (vm-proto-epoch *vm*))
+                              (and (null (own-enumerable-string-keys p))
+                                   (setf (intrinsic :object-prototype-plain-epoch realm)
+                                         (vm-proto-epoch *vm*)))))))
+          (return-from for-in-keys (own-enumerable-string-keys object)))
+        (setf seen (make-hash-table :test 'eql))
         (loop
           (dolist (k (js-own-keys object))
             (unless (js-symbol-p k)
@@ -390,6 +407,15 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
             (when (eq p :null) (return))
             (setf object p)))
         (nreverse result))))
+
+(defun for-in-key-present-p (object key)
+  "True when OBJECT or one of its prototypes still has the property KEY
+ (a for-in loop skips the properties deleted during the iteration)."
+  (let ((o object))
+    (loop
+      (when (nth-value 1 (own-property o key)) (return t))
+      (setf o (js-get-prototype-of o))
+      (when (eq o :null) (return nil)))))
 
 (defun compile-for-head (left scope)
   "For for-in and for-of.  A (lambda (env value)) that assigns VALUE to the
@@ -430,7 +456,7 @@ left-hand side LEFT, compiled in SCOPE."
                (keys (for-in-keys value))
                (object (if keys (to-object value) nil)))
           (dolist (k keys nil)
-            (when (js-has-property object k)
+            (when (for-in-key-present-p object k)
               (with-iteration-env (e env scope size actions)
                 (funcall bind e (key-to-value k))
                 (let ((c (funcall body-fn e)))
