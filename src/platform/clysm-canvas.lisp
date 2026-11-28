@@ -170,6 +170,14 @@
       return this.rasterize(image, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
     } catch (e) { return null; }
   },
+  async addFont(family, bytes, weight, style) {
+    try {
+      const face = new FontFace(family, bytes, { weight, style });
+      await face.load();
+      document.fonts.add(face);
+      return true;
+    } catch (e) { return false; }
+  },
   async decode(bytes) {
     const head = new TextDecoder('latin1').decode(bytes.subarray(0, 512));
     const svg = /<svg[\\s>]/i.test(head) || /^\\s*<\\?xml/.test(head);
@@ -249,6 +257,19 @@
                            :underline-offset (max 1d0 (fround (* size 0.1d0)))
                            :underline-thickness (max 1d0 (fround (/ size 16d0)))
                            :data (make-font-data :css css)))))))
+
+(defun register-web-font (family octets weight-min weight-max italic)
+  "Make the font file in OCTETS the font of FAMILY for the weights
+WEIGHT-MIN..WEIGHT-MAX.  True when the file could be used."
+  (let ((ok (js:await (js:call (gfx) "addFont" family (js:from-octets octets)
+                               (if (= weight-min weight-max)
+                                   (format nil "~D" weight-min)
+                                   (format nil "~D ~D" weight-min weight-max))
+                               (if italic "italic" "normal")))))
+    (when ok
+      ;; what was measured before may have used another font for this family
+      (clrhash *fonts*))
+    ok))
 
 (declaim (inline zero-width-code-p))
 (defun zero-width-code-p (code)

@@ -304,6 +304,7 @@ fetched (several at a time)."
 (defun load-images (page)
   "Fetch and decode the images of PAGE (several at a time), so that
 layout knows their sizes."
+  (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
   (let* ((document (page-document page))
          (urls '()))
     (clairn.dom:do-descendants (node document)

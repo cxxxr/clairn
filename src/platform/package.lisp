@@ -12,6 +12,7 @@
            #:font-x-height #:font-underline-offset #:font-underline-thickness #:font-data
            #:font-families #:font-weight #:font-italic #:font-space-width
            #:open-font #:text-width #:char-width #:default-font-family
+           #:register-web-font
            ;; images
            #:image #:image-p #:image-width #:image-height #:image-data #:decode-image
            #:make-image

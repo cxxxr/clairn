@@ -331,6 +331,49 @@
                      (* scale (- (cffi:mem-ref pointer :int16 140)))
                      0d0)))))))
 
+;;; Web fonts: faces made from font files that pages bring (@font-face).
+
+(defvar *web-fonts* (make-hash-table :test 'equal)
+  "Lowercase family -> list of (weight-min weight-max italic face).")
+
+(cffi:defcfun ("FT_New_Memory_Face" %ft-new-memory-face) :int
+  (library :pointer) (base :pointer) (size :long) (index :long) (face :pointer))
+
+(defun register-web-font (family octets weight-min weight-max italic)
+  "Make the font file in OCTETS (TrueType, OpenType, WOFF, WOFF2) the
+font of FAMILY for the weights WEIGHT-MIN..WEIGHT-MAX.  True when the file
+could be used."
+  (let ((memory (cffi:foreign-alloc :uint8 :count (length octets))))   ; kept: the face uses it
+    (dotimes (i (length octets))
+      (setf (cffi:mem-aref memory :uint8 i) (aref octets i)))
+    (cffi:with-foreign-object (face :pointer)
+      (cond
+        ((zerop (%ft-new-memory-face (ft-library) memory (length octets) 0 face))
+         (let* ((pointer (cffi:mem-ref face :pointer))
+                (flags (cffi:mem-ref pointer :long 16))
+                (made (make-face :pointer pointer :file (concat "web font " family)
+                                 :units-per-em (max 1 (cffi:mem-ref pointer :uint16 136))
+                                 :scalable (logtest flags 1))))
+           (push (list weight-min weight-max (and italic t) made)
+                 (gethash (ascii-downcase family) *web-fonts*))
+           ;; fonts opened before may have used another face for this family
+           (clrhash *fonts*)
+           t))
+        (t (cffi:foreign-free memory) nil)))))
+
+(defun web-font-face (family weight italic)
+  "The registered face for the family (a string), or NIL."
+  (let ((entries (gethash (ascii-downcase family) *web-fonts*))
+        (best nil) (best-score nil))
+    (dolist (entry entries best)
+      (destructuring-bind (min max face-italic face) entry
+        (let ((score (+ (cond ((<= min weight max) 0)
+                              ((< weight min) (- min weight))
+                              (t (- weight max)))
+                        (if (eq face-italic (and italic t)) 0 2000))))
+          (when (or (null best-score) (< score best-score))
+            (setf best face best-score score)))))))
+
 (defun open-font (families size weight italic)
   "The FONT for the computed font-family FAMILIES at SIZE px."
   (let* ((size (coerce size 'double-float))
@@ -338,6 +381,9 @@
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
               (let* ((match (or (dolist (family families nil)
+                                  (let ((web (and (stringp family)
+                                                  (web-font-face family weight italic))))
+                                    (when web (return web)))
                                   (let ((m (resolve-family family weight italic)))
                                     (when m
                                       (let ((face (open-face (second m) (third m))))

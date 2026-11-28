@@ -184,7 +184,8 @@
                (:file "properties")
                (:file "media")
                (:file "ua")
-               (:file "cascade")))
+               (:file "cascade")
+               (:file "fontface")))
 
 (defsystem "clairn/css-tests"
   :depends-on ("clairn/css" "clairn/html")
@@ -229,7 +230,8 @@
   :components ((:module "browser"
                 :serial t
                 :components ((:file "loader")
-                             (:file "window")))
+                             (:file "window")
+                             (:file "fonts")))
                (:file "main")
                (:file "check")))
 

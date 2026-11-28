@@ -8,6 +8,7 @@
 ;;;;   (:hash . "name")         (:id . "name")   a hash that is an identifier
 ;;;;   (:string . "text")       (:url . "text")
 ;;;;   (:number . n)            (:percentage . n)        (:dimension n . "unit")
+;;;;   (:urange . "0000-00FF")  a unicode-range
 ;;;; Numbers are integers when written as integers, else double-floats.
 ;;;;
 ;;;; Component values (what PARSE-COMPONENT-VALUES returns, a list): the
@@ -260,6 +261,20 @@
                     (if (valid-escape-p 0)
                         (consume-ident-like)
                         (progn (incf i) (emit c))))
+                   ((and (or (char= c #\u) (char= c #\U))
+                         (char= (peek 1) #\+)
+                         (or (hex-digit-value (peek 2)) (char= (peek 2) #\?)))
+                    ;; a unicode-range: U+0000-00FF, U+4??
+                    (let ((start (+ i 2)))
+                      (incf i 2)
+                      (loop while (and (< i n)
+                                       (or (hex-digit-value (schar s i))
+                                           (char= (schar s i) #\?)
+                                           (and (char= (schar s i) #\-)
+                                                (< (1+ i) n)
+                                                (hex-digit-value (schar s (1+ i))))))
+                            do (incf i))
+                      (emit (cons :urange (subseq s start i)))))
                    ((name-start-char-p c) (consume-ident-like))
                    (t (incf i) (emit c))))))
     (coerce tokens 'simple-vector)))
@@ -420,6 +435,7 @@
                  (:number (serialize-number (cdr v) out))
                  (:percentage (serialize-number (cdr v) out) (write-char #\% out))
                  (:dimension (serialize-number (cadr v) out) (write-string (cddr v) out))
+                 (:urange (write-string "U+" out) (write-string (cdr v) out))
                  (:block
                   (write-char (cadr v) out)
                   (serialize-component-values (cddr v) out)
