@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Clairn</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+  canvas { display: block; }
+</style>
+<canvas id="screen"></canvas>
+<script>
+  // (classic script: require is available with nodeIntegration)
+  const { ipcRenderer } = require('electron');
+  const fs = require('node:fs');
+  const { pathToFileURL } = require('node:url');
+  const info = ipcRenderer.sendSync('clairn-args');
+  process.chdir(info.cwd);
+
+  // output is sent to the terminal a line (or a tick) at a time
+  const buffers = { 1: '', 2: '' };
+  const flush = (fd) => {
+    if (buffers[fd]) { ipcRenderer.sendSync('clairn-output', fd, buffers[fd]); buffers[fd] = ''; }
+  };
+  let scheduled = false;
+  const write = (text, fd) => {
+    fd = fd === 2 ? 2 : 1;
+    buffers[fd] += text;
+    if (buffers[fd].length > 65536) flush(fd);
+    else if (!scheduled) { scheduled = true; setTimeout(() => { scheduled = false; flush(1); flush(2); }, 0); }
+  };
+
+  // what src/platform/clysm.lisp calls
+  globalThis.clairnHost = {
+    exit(code) { flush(1); flush(2); ipcRenderer.sendSync('clairn-exit', code); },
+    setTitle(title) { ipcRenderer.send('clairn-title', title); },
+    screen: document.getElementById('screen'),
+  };
+  window.addEventListener('error', (e) => { write(`error: ${e.message}\n`, 2); });
+  window.addEventListener('unhandledrejection', (e) => {
+    write(`error: ${e.reason && e.reason.stack || e.reason}\n`, 2);
+    if (info.args[0] !== 'open') globalThis.clairnHost.exit(1);
+  });
+
+  (async () => {
+    try {
+      const { loadClysm } = await import(pathToFileURL(info.clysmRoot + '/host/web/clysm.mjs').href);
+      const bytes = fs.readFileSync(info.wasm);
+      await loadClysm(bytes, write, { fs, root: info.clysmRoot + '/', args: info.args });
+    } catch (e) {
+      write(`error: ${e && e.stack || e}\n`, 2);
+      globalThis.clairnHost.exit(1);
+    }
+  })();
+</script>

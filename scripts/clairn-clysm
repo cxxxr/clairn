@@ -1,7 +1,19 @@
 #!/bin/sh
 # Run a Clairn command on clysm:  scripts/clairn-clysm fetch https://example.com/
+#
+# Commands that measure or draw text (rects, boxes, screenshot, open) run in
+# the Electron shell (electron/), where the host has a canvas; the others
+# run on Node.js.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
 [ -f "$root/build/clairn.wasm" ] || "$here/clysm-build" || exit 1
-exec "$CLYSM" exec "$root/build/clairn.wasm" "$@"
+case "$1" in
+  rects|boxes|screenshot|open)
+    [ -d "$root/electron/node_modules/electron" ] ||
+      (cd "$root/electron" && npm install --no-audit --no-fund >/dev/null) || exit 1
+    CLAIRN_WASM="$root/build/clairn.wasm" CLYSM_ROOT="$(dirname "$(dirname "$CLYSM")")" \
+      exec "$root/electron/node_modules/.bin/electron" "$root/electron" -- "$@" ;;
+  *)
+    exec "$CLYSM" exec "$root/build/clairn.wasm" "$@" ;;
+esac

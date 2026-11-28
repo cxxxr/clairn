@@ -29,7 +29,8 @@
                              (:file "sbcl" :if-feature :sbcl)
                              (:file "sbcl-font" :if-feature :sbcl)
                              (:file "sbcl-canvas" :if-feature :sbcl)
-                             (:file "clysm" :if-feature :clysm)))
+                             (:file "clysm" :if-feature :clysm)
+                             (:file "clysm-canvas" :if-feature :clysm)))
                (:module "net"
                 :serial t
                 :components ((:file "http")

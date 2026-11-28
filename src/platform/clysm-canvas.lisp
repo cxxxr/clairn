@@ -1,0 +1,273 @@
+;;;; Fonts, drawing and images on clysm: Canvas 2D of the host (the page of
+;;;; the Electron shell).  Text is measured and rasterized by the host;
+;;;; what is drawn where is decided by Clairn.
+
+(in-package :clairn.platform)
+
+(defvar *gfx* nil "The JavaScript object with the drawing helpers.")
+
+(defun gfx ()
+  (or *gfx*
+      (setf *gfx*
+            (js:eval "({
+  mc: null, current: '',
+  measuring() {
+    if (!this.mc) {
+      if (typeof OffscreenCanvas === 'undefined')
+        throw new Error('no canvas: run this command in the Electron shell (scripts/clairn-clysm)');
+      this.mc = new OffscreenCanvas(8, 8).getContext('2d');
+    }
+    return this.mc;
+  },
+  metrics(font) {
+    const mc = this.measuring();
+    mc.font = font; this.current = font;
+    const m = mc.measureText('x');
+    return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.actualBoundingBoxAscent,
+            mc.measureText(' ').width];
+  },
+  measure(font, text) {
+    const mc = this.measuring();
+    if (font !== this.current) { mc.font = font; this.current = font; }
+    return mc.measureText(text).width;
+  },
+  makeCanvas(w, h) {
+    const ctx = new OffscreenCanvas(w, h).getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+    ctx.textBaseline = 'alphabetic';
+    ctx.clairnFont = ''; ctx.clairnFill = '';
+    return ctx;
+  },
+  screenCanvas(canvas, w, h, scale) {
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
+    const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.textBaseline = 'alphabetic';
+    ctx.clairnFont = ''; ctx.clairnFill = '';
+    return ctx;
+  },
+  fill(ctx, r, g, b, a) {
+    const style = a >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a})`;
+    if (style !== ctx.clairnFill) { ctx.fillStyle = style; ctx.clairnFill = style; }
+  },
+  clear(ctx, w, h, r, g, b) {
+    ctx.clairnFill = '';
+    ctx.fillStyle = `rgb(${r},${g},${b})`; ctx.fillRect(0, 0, w, h);
+  },
+  fillRect(ctx, x, y, w, h, r, g, b, a) {
+    this.fill(ctx, r, g, b, a);
+    const x0 = Math.round(x), y0 = Math.round(y);
+    let x1 = Math.round(x + w), y1 = Math.round(y + h);
+    if (x1 <= x0 && w > 0.3) x1 = x0 + 1;
+    if (y1 <= y0 && h > 0.3) y1 = y0 + 1;
+    if (x1 > x0 && y1 > y0) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  },
+  drawText(ctx, font, text, x, y, r, g, b, a) {
+    if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
+    this.fill(ctx, r, g, b, a);
+    ctx.fillText(text, x, Math.round(y));
+  },
+  drawImage(ctx, image, x, y, w, h) {
+    const x0 = Math.round(x), y0 = Math.round(y);
+    ctx.drawImage(image, x0, y0, Math.max(1, Math.round(x + w) - x0), Math.max(1, Math.round(y + h) - y0));
+  },
+  clip(ctx, x, y, w, h) {
+    ctx.save(); ctx.beginPath();
+    const x0 = Math.round(x), y0 = Math.round(y);
+    ctx.rect(x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0); ctx.clip();
+  },
+  unclip(ctx) {
+    ctx.restore(); ctx.clairnFont = ''; ctx.clairnFill = '';
+  },
+  gradient(ctx, x, y, w, h, angle, stops) {
+    const rad = angle * Math.PI / 180, dx = Math.sin(rad), dy = -Math.cos(rad);
+    const len = Math.abs(w * dx) + Math.abs(h * dy), cx = x + w / 2, cy = y + h / 2;
+    const g = ctx.createLinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2);
+    for (let i = 0; i < stops.length; i += 5)
+      g.addColorStop(Math.min(1, Math.max(0, stops[i])), `rgba(${stops[i + 1]},${stops[i + 2]},${stops[i + 3]},${stops[i + 4]})`);
+    ctx.fillStyle = g; ctx.clairnFill = '';
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+  },
+  async decode(bytes) {
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, 512));
+    const svg = /<svg[\\s>]/i.test(head) || /^\\s*<\\?xml/.test(head);
+    try {
+      if (svg) {
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
+        const image = new Image();
+        await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+        const w = image.naturalWidth || 300, h = image.naturalHeight || 150;
+        const bitmap = await createImageBitmap(image, { resizeWidth: w, resizeHeight: h });
+        URL.revokeObjectURL(url);
+        return bitmap;
+      }
+      return await createImageBitmap(new Blob([bytes]));
+    } catch (e) { return null; }
+  },
+  async savePng(ctx, path, height) {
+    let canvas = ctx.canvas;
+    if (height < canvas.height) {
+      const cut = new OffscreenCanvas(canvas.width, height);
+      cut.getContext('2d').drawImage(canvas, 0, 0);
+      canvas = cut;
+    }
+    const blob = await canvas.convertToBlob({ type: 'image/png' });
+    require('node:fs').writeFileSync(path, new Uint8Array(await blob.arrayBuffer()));
+    return true;
+  },
+})"))))
+
+;;; ---- fonts
+
+(defstruct font-data
+  css                        ; the CSS font shorthand, a JavaScript-ready string
+  (chars (make-hash-table))  ; char code -> width
+  (strings (make-hash-table :test 'equal)))
+
+(defvar *fonts* (make-hash-table :test 'equal))
+
+(defun default-font-family ()
+  "The name of the family used when a style names no installed font."
+  "sans-serif")
+
+(defun css-font-string (families size weight italic)
+  (with-output-to-string (out)
+    (when italic (write-string "italic " out))
+    (format out "~D " (round weight))
+    ;; the size with up to three decimals
+    (multiple-value-bind (whole fraction) (floor (round (* size 1000)) 1000)
+      (if (zerop fraction)
+          (format out "~Dpx " whole)
+          (format out "~D.~3,'0Dpx " whole fraction)))
+    (let ((first t))
+      (dolist (family (or families '(:standard)))
+        (if first (setf first nil) (write-string ", " out))
+        (cond ((eq family :standard) (write-string "\"clairn standard font\"" out))
+              ((keywordp family) (write-string (string-downcase (symbol-name family)) out))
+              (t (write-char #\" out)
+                 (loop for c across family
+                       do (unless (or (char= c #\") (char= c #\\)) (write-char c out)))
+                 (write-char #\" out)))))))
+
+(defun open-font (families size weight italic)
+  "The FONT for the computed font-family FAMILIES at SIZE px."
+  (let* ((size (coerce size 'double-float))
+         (key (list families size weight italic)))
+    (or (gethash key *fonts*)
+        (setf (gethash key *fonts*)
+              (let* ((css (css-font-string families size weight italic))
+                     (metrics (js:call (gfx) "metrics" css))
+                     (number (lambda (i) (coerce (js:get metrics i) 'double-float))))
+                (make-font :key key :families families :size size :weight weight
+                           :italic italic
+                           :ascent (fround (funcall number 0))
+                           :descent (fround (funcall number 1))
+                           :line-gap 0d0
+                           :x-height (funcall number 2)
+                           :space-width (funcall number 3)
+                           :underline-offset (max 1d0 (fround (* size 0.1d0)))
+                           :underline-thickness (max 1d0 (fround (/ size 16d0)))
+                           :data (make-font-data :css css)))))))
+
+(declaim (inline zero-width-code-p))
+(defun zero-width-code-p (code)
+  (or (< code 32) (= code #x200B) (= code #x200C) (= code #x200D) (= code #x2060)
+      (= code #xFEFF) (= code #xAD) (<= #xFE00 code #xFE0F) (<= #x200E code #x200F)
+      (<= #x202A code #x202E) (<= #x2066 code #x2069)))
+
+(defun char-width (font char)
+  (let ((code (char-code char))
+        (data (font-data font)))
+    (cond ((zero-width-code-p code) 0d0)
+          ((gethash code (font-data-chars data)))
+          (t (setf (gethash code (font-data-chars data))
+                   (coerce (js:call (gfx) "measure" (font-data-css data) (string char))
+                           'double-float))))))
+
+(defun text-width (font string &optional (start 0) (end (length string)))
+  "The advance width in px of STRING[START,END) set in FONT."
+  (declare (string string) (fixnum start end))
+  (cond ((>= start end) 0d0)
+        ((= (- end start) 1) (char-width font (char string start)))
+        (t
+         (let* ((data (font-data font))
+                (text (subseq string start end))
+                (table (font-data-strings data)))
+           (or (gethash text table)
+               (progn
+                 (when (> (hash-table-count table) 20000) (clrhash table))
+                 (setf (gethash text table)
+                       (coerce (js:call (gfx) "measure" (font-data-css data) text)
+                               'double-float))))))))
+
+;;; ---- canvases
+
+(defstruct (canvas (:constructor %make-canvas))
+  (width 0 :type fixnum)
+  (height 0 :type fixnum)
+  context)                   ; the CanvasRenderingContext2D
+
+(defun make-canvas (width height)
+  (let ((width (max 1 width)) (height (max 1 height)))
+    (%make-canvas :width width :height height
+                  :context (js:call (gfx) "makeCanvas" width height))))
+
+(defun canvas-pixels (canvas)
+  (declare (ignore canvas))
+  nil)
+
+(defun canvas-clear (canvas r g b)
+  (js:call (gfx) "clear" (canvas-context canvas) (canvas-width canvas) (canvas-height canvas)
+           r g b)
+  canvas)
+
+(defun canvas-push-clip (canvas x y w h)
+  (js:call (gfx) "clip" (canvas-context canvas) x y w h))
+
+(defun canvas-pop-clip (canvas)
+  (js:call (gfx) "unclip" (canvas-context canvas)))
+
+(defun canvas-fill-rect (canvas x y w h r g b &optional (a 1))
+  (js:call (gfx) "fillRect" (canvas-context canvas) x y w h r g b a)
+  canvas)
+
+(defun canvas-fill-gradient (canvas x y w h angle stops)
+  "STOPS: a list of (position r g b a)."
+  (let ((flat '()))
+    (dolist (stop stops)
+      (dolist (v stop) (push (if (integerp v) v (coerce v 'double-float)) flat)))
+    (js:call (gfx) "gradient" (canvas-context canvas) x y w h angle
+             (coerce (nreverse flat) 'vector)))
+  canvas)
+
+(defun canvas-draw-text (canvas font string start end x baseline r g b &optional (a 1))
+  (js:call (gfx) "drawText" (canvas-context canvas) (font-data-css (font-data font))
+           (if (and (= start 0) (= end (length string))) string (subseq string start end))
+           x baseline r g b a)
+  canvas)
+
+(defun canvas-draw-image (canvas image x y w h)
+  (js:call (gfx) "drawImage" (canvas-context canvas) (image-data image) x y w h)
+  canvas)
+
+(defun canvas-save-png (canvas path &optional (height (canvas-height canvas)))
+  (js:await (js:call (gfx) "savePng" (canvas-context canvas) (namestring path)
+                     (min height (canvas-height canvas))))
+  path)
+
+;;; ---- images
+
+(defun decode-image (octets)
+  "Decode the image file in OCTETS.  An IMAGE whose data is an ImageBitmap
+of the host, or NIL when it cannot be decoded."
+  (when (plusp (length octets))
+    (let ((bitmap (ignore-errors
+                   (js:await (js:call (gfx) "decode" (js:from-octets octets))))))
+      (and bitmap (js:js-value-p bitmap)
+           (make-image :width (js:get bitmap "width") :height (js:get bitmap "height")
+                       :data bitmap)))))
+
+(defun run-shell-command (program &rest args)
+  (declare (ignore program args))
+  "")

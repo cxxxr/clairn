@@ -2,6 +2,20 @@
 
 (in-package :clairn.platform)
 
+(defun host ()
+  "The object of electron/index.html when Clairn runs in the Electron
+shell; NIL on plain Node.js."
+  (let ((host (js:get (js:global) "clairnHost")))
+    (and host (js:js-value-p host) host)))
+
+(defun node-module (name)
+  "The Node.js module NAME (js:require on Node.js; the page's require in
+the Electron shell)."
+  (let ((require (js:get (js:global) "require")))
+    (if (and require (js:js-value-p require))
+        (js:funcall require name)
+        (js:require name))))
+
 (defvar *exchange-function* nil)
 
 (defun exchange-function ()
@@ -25,7 +39,7 @@ return every octet the server sends until it closes the connection."
   (handler-case
       (js:to-octets
        (js:await (js:funcall (exchange-function)
-                             (js:require (if tls "node:tls" "node:net"))
+                             (node-module (if tls "node:tls" "node:net"))
                              host port (if tls t nil)
                              (js:from-octets request))))
     (js:js-error (e)
@@ -40,7 +54,11 @@ return every octet the server sends until it closes the connection."
 
 (defun exit (&optional (code 0))
   (finish-output)
-  (js:call (js:global "process") "exit" code))
+  (finish-output *error-output*)
+  (let ((host (host)))
+    (if host
+        (js:call host "exit" code)
+        (js:call (js:global "process") "exit" code))))
 
 (defun getenv (name)
   (let ((value (js:get (js:get (js:global "process") "env") name)))
@@ -50,10 +68,10 @@ return every octet the server sends until it closes the connection."
   (sys::%command-line-arguments))
 
 (defun read-file-octets (path)
-  (js:to-octets (js:call (js:require "node:fs") "readFileSync" (namestring path))))
+  (js:to-octets (js:call (node-module "node:fs") "readFileSync" (namestring path))))
 
 (defun write-file-octets (path octets)
-  (js:call (js:require "node:fs") "writeFileSync" (namestring path) (js:from-octets octets))
+  (js:call (node-module "node:fs") "writeFileSync" (namestring path) (js:from-octets octets))
   path)
 
 (defun current-time-ms ()

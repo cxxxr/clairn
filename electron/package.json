@@ -1,0 +1,14 @@
+{
+  "name": "clairn",
+  "productName": "Clairn",
+  "version": "0.1.0",
+  "description": "Clairn on clysm: the browser compiled to WebAssembly, in an Electron window",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.3.1"
+  }
+}
