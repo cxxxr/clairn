@@ -231,7 +231,9 @@ undefined (compound statements start that way)."
         (when block-var
           (let* ((get (compile-var-get block-var (var-depth block-var *cscope*) nil))
                  (fscope (scope-function *cscope*))
-                 (target (scope-find fscope key))
+                 (target (or (and (scope-body-scope fscope)
+                                  (scope-find (scope-body-scope fscope) key))
+                             (scope-find fscope key)))
                  (set (cond ((and target (not (eq target block-var)))
                              (compile-var-set target (var-depth target *cscope*) nil nil))
                             (target nil)

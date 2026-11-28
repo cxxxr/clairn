@@ -631,7 +631,19 @@ the frame of a call, or NIL when there is nothing to do."
           (add (lambda (env fn this argc a0 a1 a2 a3 rest)
                  (declare (ignore fn this argc a0 a1 a2 a3 rest))
                  (dolist (f functions)
-                   (setf (svref env (car f)) (make-closure (cdr f) env realm))))))))
+                   (setf (svref env (car f)) (make-closure (cdr f) env realm)))))))
+      ;; the scope of the body of a function with parameter expressions
+      (let ((bscope (scope-body-scope scope)))
+        (when bscope
+          (let ((copies (loop for (v . param) in (scope-body-copies scope)
+                              collect (cons (var-index v) (var-index param))))
+                (actions (let ((*cscope* bscope)) (scope-entry-actions bscope))))
+            (when (or copies actions)
+              (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                     (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                     (dolist (c copies)
+                       (setf (svref env (car c)) (svref env (cdr c))))
+                     (when actions (funcall (the function actions) env)))))))))
     (setf steps (nreverse steps))
     (case (length steps)
       (0 nil)
@@ -736,7 +748,8 @@ the function."
          (prologue (compile-prologue code scope))
          (size (scope-size scope))
          (nparams (scope-param-count scope)))
-    (cond ((or (code-generator code) (code-async code))
-           (compile-resumable-entry code scope prologue body))
-          (t
-           (make-plain-entry size nparams prologue (compile-function-body code body))))))
+    (let ((*cscope* (or (scope-body-scope scope) scope)))
+      (cond ((or (code-generator code) (code-async code))
+             (compile-resumable-entry code scope prologue body))
+            (t
+             (make-plain-entry size nparams prologue (compile-function-body code body)))))))

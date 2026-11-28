@@ -50,7 +50,10 @@
   (let* ((proto (realm-function-prototype realm))
          (ctor (make-native-constructor
                 "Function" 1
-                (native (new-target &args args) (create-dynamic-function :normal args new-target))
+                (native (new-target &args args)
+                  (if (eq realm *realm*)
+                      (create-dynamic-function :normal args new-target)
+                      (let ((*realm* realm)) (create-dynamic-function :normal args new-target))))
                 proto)))
     (setf (intrinsic :function realm) ctor)
     (defglobal "Function" ctor)
@@ -109,7 +112,10 @@
              (let ((c (make-native-constructor
                        name 1
                        (native (new-target &args args)
-                         (create-dynamic-function kind args new-target))
+                         (if (eq realm *realm*)
+                             (create-dynamic-function kind args new-target)
+                             (let ((*realm* realm))
+                               (create-dynamic-function kind args new-target))))
                        nil :proto ctor)))
                (put c "prototype" proto-object +attr-none+)
                (put proto-object "constructor" c +attr-configurable+)

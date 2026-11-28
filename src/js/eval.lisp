@@ -193,17 +193,34 @@ scope is SCOPE: the nearest that is not itself a sloppy eval."
                                                      :catch-pattern)))
                    (throw-syntax-error "Identifier '~A' has already been declared"
                                        (pkey-name key)))))
-      (when (and var-scope (not (eq (scope-kind var-scope) :function)))
+      (when var-scope
         (let ((v (scope-find var-scope key)))
-          (when (and v (lexical-kind-p (var-kind v)))
+          (when (and v (member (var-kind v) '(:let :const :class :global-lexical)))
             (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name key))))))
     (cond
       ((and var-scope (eq (scope-kind var-scope) :function))
        ;; into the table of the function
        (let* ((frame (env-up parent-env (scope-depth var-scope (scope-parent scope))))
               (slot (scope-dynamic-slot var-scope)))
+         ;; an eval in a parameter initializer may not declare a var named
+         ;; like a parameter
+         (when (and (scope-body-scope var-scope)
+                    (loop for s = (scope-parent scope) then (scope-parent s)
+                          until (or (null s) (eq s var-scope))
+                          never (eq (scope-kind s) :body)))
+           (dolist (key (append names (mapcar #'car functions)))
+             (let ((v (scope-find var-scope key)))
+               (when (or (and v (member (var-kind v) '(:param :arguments)))
+                         (and (eq key (key "arguments")) (not (scope-arrow var-scope))))
+                 (throw-syntax-error "Identifier '~A' has already been declared"
+                                     (pkey-name key))))))
          (flet ((declare-name (key value function-p)
-                  (let ((static (scope-find var-scope key)))
+                  (let ((static (or (and (scope-body-scope var-scope)
+                                         (loop for s = (scope-parent scope) then (scope-parent s)
+                                               until (or (null s) (eq s var-scope))
+                                               thereis (eq (scope-kind s) :body))
+                                         (scope-find (scope-body-scope var-scope) key))
+                                    (scope-find var-scope key))))
                     (cond ((and static (not (lexical-kind-p (var-kind static))))
                            (when function-p
                              (setf (svref frame (var-index static)) value)))

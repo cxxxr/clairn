@@ -52,6 +52,8 @@
   (imports nil) (exports nil) (star-exports nil) (indirect-exports nil)
   (temps nil)
   (module nil)
+  (body-scope nil)      ; functions with parameter expressions: the scope of the body
+  (body-copies nil)     ; and its vars named like a parameter: list of (var . parameter)
   (code nil))
 
 (defstruct (var (:constructor %make-var (name kind scope)))
@@ -186,7 +188,7 @@ in STMTS and in the statements nested in them, and the Annex B functions."
   (let ((sloppy (not (scope-strict fscope))))
     (labels ((declare-name (name)
                (ecase (scope-kind fscope)
-                 ((:function :module) (declare-var fscope name :var))
+                 ((:function :module :body) (declare-var fscope name :var))
                  (:script (pushnew (name-key name) (scope-global-vars fscope))
                   (let ((existing (scope-find fscope (name-key name))))
                     (when (and existing (lexical-kind-p (var-kind existing)))
@@ -268,7 +270,7 @@ that are directly in STMTS."
            (when name
              (if top-level
                  (case (scope-kind scope)
-                   ((:function :module)
+                   ((:function :module :body)
                     (when (and (eq (scope-kind scope) :module)
                                (scope-find scope (name-key name)))
                       (analysis-error "Identifier '~A' has already been declared" name))
@@ -734,16 +736,36 @@ NAME lexically."
             (declare (ignorable v))))
         (dolist (temp (scope-temps scope))
           (scope-add scope temp :temp))
-        (collect-var-declarations body scope t)
-        (declare-lexicals body scope t)
-        (when (getf plist :eval)
-          (special-var :this) (special-var :new-target) (special-var :fn)
-          (special-var :arguments))
-        (dolist (p params)
-          (walk-target p)
-          (mark-initialized p))
-        (walk-statements body)
-        (dolist (f (scope-functions scope)) (declare (ignorable f))))
+        ;; With parameter expressions, the vars and functions of the body
+        ;; are in a scope of their own: a closure made by a parameter
+        ;; initializer does not see them.
+        (let ((bscope (if (every (lambda (p) (eq (car p) :id)) params)
+                          scope
+                          (setf (scope-body-scope scope) (make-scope :body scope :strict strict)))))
+          (collect-var-declarations body bscope t)
+          (declare-lexicals body bscope t)
+          (unless (eq bscope scope)
+            (dolist (v (scope-vars bscope))
+              (let ((outer (scope-find scope (var-name v))))
+                (cond ((and outer (lexical-kind-p (var-kind v)))
+                       (when (eq (var-kind outer) :param)
+                         (analysis-error "Identifier '~A' has already been declared"
+                                         (pkey-name (var-name v)))))
+                      ((and (eq (var-kind v) :var)
+                            (or outer
+                                (and (eq (var-name v) (key "arguments"))
+                                     (not (scope-arrow scope))
+                                     (setf outer (special-var :arguments)))))
+                       ;; starts with the value of the parameter of the same name
+                       (push (cons v outer) (scope-body-copies scope)))))))
+          (when (getf plist :eval)
+            (special-var :this) (special-var :new-target) (special-var :fn)
+            (special-var :arguments))
+          (dolist (p params)
+            (walk-target p)
+            (mark-initialized p))
+          (with-scope (bscope)
+            (walk-statements body))))
       (layout-function scope)
       (let ((code (%make-code :name (or name (if (getf plist :default-name) "default" ""))
                               :node node :scope scope :kind kind

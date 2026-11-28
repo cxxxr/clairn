@@ -413,8 +413,11 @@
             (declare (function fn this key))
             (lambda (env)
               (let* ((this (funcall this env))
-                     (k (to-property-key (funcall key env))))
-                (super-get (funcall fn env) this k)))))
+                     (k (funcall key env))
+                     (base (super-base (funcall fn env))))
+                (if (js-object-p base)
+                    (js-get base (to-property-key k) this)
+                    (throw-not-coercible base (to-property-key k)))))))
          (:super-call (compile-super-call node))
          (:seq (let ((fns (compile-exprs (second node))))
                  (if (= (length fns) 2)
@@ -972,6 +975,12 @@ operands, specialized for operands that are local variables or constants."
        (compile-logical-assign op target value-node))
       (t (compile-compound-assign (subseq op 0 (1- (length op))) target value-node)))))
 
+(defun put-with-object (object key value strict)
+  "PutValue on a reference into a with-object resolved earlier."
+  (when (and strict (not (js-has-property object key)))
+    (throw-not-defined key))
+  (put-value object key value strict))
+
 (defun compile-invalid-target (target)
   "A call as the target of an assignment (web compatibility): evaluate it,
 then throw a ReferenceError."
@@ -1001,7 +1010,7 @@ then throw a ReferenceError."
                 (let* ((object (funcall reference env))
                        (v (funcall value env)))
                   (if object
-                      (progn (put-value object key v strict) v)
+                      (progn (put-with-object object key v strict) v)
                       (funcall set env v))))))
            ((and var (null (id-dynamics target)) (not (id-check target))
                  (member (var-kind var) '(:var :param :let :function :catch :temp :class
@@ -1081,11 +1090,22 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
     (ecase (car target)
       (:id
        (let ((get (compile-id-get target))
-             (set (compile-id-set target)))
+             (set (compile-id-set target))
+             (reference (compile-id-reference target))
+             (key (name-key (second target))))
          (declare (function get set))
-         (values (lambda (env) (declare (ignore env)) nil)
-                 (lambda (env place) (declare (ignore place)) (funcall get env))
-                 (lambda (env place value) (declare (ignore place)) (funcall set env value)))))
+         (if reference
+             ;; the with-object that has the variable now keeps being the target
+             (values (lambda (env) (funcall (the function reference) env))
+                     (lambda (env place)
+                       (if place (js-get place key place) (funcall get env)))
+                     (lambda (env place value)
+                       (if place
+                           (progn (put-with-object place key value strict) value)
+                           (funcall set env value))))
+             (values (lambda (env) (declare (ignore env)) nil)
+                     (lambda (env place) (declare (ignore place)) (funcall get env))
+                     (lambda (env place value) (declare (ignore place)) (funcall set env value))))))
       (:member
        (let ((object (compile-expr (second target)))
              (key (name-key (third target))))
@@ -1413,6 +1433,16 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                     (f (super-get (funcall fn env) o
                                                   (to-property-key (funcall key env)))))
                               invoke))))
+          (:optional-chain
+           (let ((ref (compile-chain-reference (second callee))))
+             (declare (function ref))
+             (macrolet ((invoke (argc a0 a1 a2 a3 rest)
+                          `(%call (car fo) (cdr fo) ,argc ,a0 ,a1 ,a2 ,a3 ,rest)))
+               (call-variants args ((fo (multiple-value-bind (f o) (funcall ref env)
+                                          (if (eq f '%short)
+                                              (cons :undefined :undefined)
+                                              (cons f o)))))
+                              invoke))))
           (:id
            (if (id-dynamics callee)
                (let ((ref (compile-id-get-with-this callee)))
@@ -1594,6 +1624,15 @@ the chain is cut short."
          (lambda (env)
            (let ((o (funcall this env)))
              (values (super-get (funcall fn env) o key) o)))))
+      (:optional-chain
+       ;; a parenthesized chain as callee keeps its this value
+       (let ((ref (compile-chain-reference (second node))))
+         (declare (function ref))
+         (lambda (env)
+           (multiple-value-bind (f this) (funcall ref env)
+             (if (eq f '%short)
+                 (values :undefined :undefined)
+                 (values f this))))))
       (t (let ((f (compile-chain node)))
            (declare (function f))
            (lambda (env) (values (funcall f env) :undefined)))))))

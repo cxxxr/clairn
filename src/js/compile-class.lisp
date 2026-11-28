@@ -196,11 +196,16 @@
                    (cond
                      ((not private)
                       (ecase kind
-                        (:method (ordinary-define-own-property
+                        (:method (js-define-own-property
                                   target k (make-descriptor :value f :writable t :enumerable nil
-                                                            :configurable t)))
-                        (:get (define-accessor-property target k f nil nil))
-                        (:set (define-accessor-property target k nil f nil))))
+                                                            :configurable t)
+                                  t))
+                        (:get (js-define-own-property
+                               target k (make-descriptor :getter f :enumerable nil :configurable t)
+                               t))
+                        (:set (js-define-own-property
+                               target k (make-descriptor :setter f :enumerable nil :configurable t)
+                               t))))
                      ((eq kind :method)
                       (if static
                           (private-add constructor k f +attr-none+)

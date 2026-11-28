@@ -1,0 +1,130 @@
+;;;; Tests of the embedding API and of modules.
+
+(in-package :clairn.js.tests)
+
+(defmacro with-fresh-realm ((realm) &body body)
+  `(let ((,realm (make-realm)))
+     (with-realm (,realm) ,@body)))
+
+(deftest api-evaluate-and-values
+  (with-fresh-realm (realm)
+    (is-equal 3 (evaluate "1 + 2"))
+    (is-equal "aé😀" (lisp-string (evaluate "'a' + 'é' + '\\u{1F600}'")))
+    (is-equal 2 (length (js-string (string (code-char #x1F600)))))
+    (is (eq :undefined (evaluate "void 0")))
+    (is (eq :null (evaluate "null")))
+    (is (eq t (evaluate "1 < 2")))
+    (is (eq nil (evaluate "1 > 2")))
+    (is-equal 1.5d0 (evaluate "3 / 2"))
+    (is-equal :function (type-of-value (evaluate "(function(){})")))))
+
+(deftest api-properties-and-calls
+  (with-fresh-realm (realm)
+    (let ((o (evaluate "({a: 1, add(x, y) { return x + y + this.a }})")))
+      (is-equal 1 (property o "a"))
+      (setf (property o "b") (js-string "hi"))
+      (is-equal "hi" (lisp-string (evaluate "globalThis.o = 0, 'hi'")))
+      (is (has-property-p o "b"))
+      (is-equal '("a" "add" "b") (own-property-names o))
+      (is-equal 6 (invoke-method o "add" 2 3))
+      ;; this.a is undefined there: 2 + 3 + undefined is NaN
+      (is (clairn.js::nan-p (call-function (property o "add") (make-js-object) 2 3)))
+      (is (delete-property o "b"))
+      (is (not (has-property-p o "b"))))
+    (is-equal '(1 2 3) (js-array-to-list (evaluate "[1, 2, 3]")))
+    (setf (property (global-object realm) "xs") (make-js-array '(4 5 6)))
+    (is-equal 15 (evaluate "xs.reduce(function (a, b) { return a + b }, 0)"))
+    (is-equal 2 (property (construct (evaluate "(function (n) { this.n = n })") 2) "n"))))
+
+(deftest api-native-functions-and-errors
+  (with-fresh-realm (realm)
+    (let ((global (global-object realm)))
+      (define-method global "twice" 1
+        (lambda (this args) (declare (ignore this)) (* 2 (value-to-number (svref args 0)))))
+      (define-method global "fail" 0
+        (lambda (this args) (declare (ignore this args)) (throw-js-error :range-error "bad ~D" 7)))
+      (is-equal 42 (evaluate "twice(21)"))
+      (is-equal "RangeError: bad 7"
+                (lisp-string (evaluate "try { fail() } catch (e) { e.name + ': ' + e.message }")))
+      (is-equal "caught 5"
+                (catching-js-exceptions ((evaluate "throw 5"))
+                  (lambda (v) (format nil "caught ~A" v))))))
+  (let ((realm (make-realm)))
+    (is-equal "TypeError: x is not a function"
+              (handler-case (with-realm (realm) (evaluate "var x = 1; x()"))
+                (js-condition (c) (js-condition-message c))))))
+
+(deftest api-host-objects
+  (with-fresh-realm (realm)
+    (let* ((node (define-host-class realm "Node"))
+           (table (make-hash-table :test 'equal))
+           (element (define-host-class
+                        realm "Element" :parent node
+                        :get (lambda (object key)
+                               (declare (ignore object))
+                               (cond ((integerp key) (if (< key 3) (* key 10) :absent))
+                                     (t (multiple-value-bind (v found) (gethash key table)
+                                          (if found v :absent)))))
+                        :set (lambda (object key value)
+                               (declare (ignore object))
+                               (when (and (stringp key) (> (length key) 0)
+                                          (char= (char key 0) #\d))
+                                 (setf (gethash key table) value)
+                                 t))
+                        :own-keys (lambda (object) (declare (ignore object)) (list 0 1 2))))
+           (o (make-host-object element (list :my-data))))
+      (define-accessor (host-class-prototype node) "nodeName"
+        (lambda (this) (js-string (format nil "~A" (first (host-object-data this))))))
+      (define-method (host-class-prototype node) "hello" 0
+        (lambda (this args) (declare (ignore this args)) (js-string "hello")))
+      (setf (property (global-object realm) "Node") (host-class-constructor node))
+      (setf (property (global-object realm) "Element") (host-class-constructor element))
+      (setf (property (global-object realm) "el") o)
+      (is-equal "MY-DATA" (lisp-string (evaluate "el.nodeName")))
+      (is-equal "hello" (lisp-string (evaluate "el.hello()")))
+      (is-equal 20 (evaluate "el[2]"))
+      (is (eq :undefined (evaluate "el[3]")))
+      (is (eq t (evaluate "el instanceof Element && el instanceof Node")))
+      (is-equal "[object Element]" (lisp-string (evaluate "Object.prototype.toString.call(el)")))
+      (is-equal 7 (evaluate "el.dx = 7; el.dx"))
+      (is-equal 7 (gethash "dx" table))
+      (is-equal 8 (evaluate "el.other = 8; el.other"))
+      (is-equal "0,1,2,other" (lisp-string (evaluate "Object.keys(el).join()")))
+      (is (host-instance-p o node))
+      (is-equal "TypeError" (lisp-string (evaluate "try { new Element() } catch (e) { e.name }"))))))
+
+(deftest api-budget
+  (with-fresh-realm (realm)
+    (let ((old-hook (interrupt-hook)))
+      (setf (interrupt-hook) (lambda () (throw-js-error :error "Script terminated")))
+      (setf (step-budget) 100000)
+      (is-equal "Script terminated"
+                (lisp-string (evaluate "try { for (;;) {} } catch (e) { e.message }")))
+      (setf (step-budget) 536870911)
+      (setf (interrupt-hook) old-hook))))
+
+(deftest api-modules
+  (with-fresh-realm (realm)
+    (setf (module-loader realm)
+          (lambda (specifier referrer)
+            (declare (ignore referrer))
+            (cond ((string= specifier "./a.js")
+                   (values "export let count = 1; export function inc() { count++ } export default 'A';"
+                           "a.js"))
+                  ((string= specifier "./b.js")
+                   (values "export * from './a.js'; export const b = await Promise.resolve(5);" "b.js"))
+                  (t (error "no module ~A" specifier)))))
+    (multiple-value-bind (ns promise)
+        (evaluate-module "import d, {count, inc} from './a.js'; import * as all from './a.js';
+                          inc(); export const result = d + count + all.count;"
+                         :name "main.js")
+      (is (null promise))
+      (is-equal "A22" (lisp-string (property ns "result"))))
+    (multiple-value-bind (ns promise)
+        (evaluate-module "import {b, count} from './b.js'; export const r = b + count;" :name "m2.js")
+      (is (not (null promise)))
+      (run-jobs)
+      (is-equal 7 (property ns "r")))
+    (is-equal 5 (progn (evaluate "var got; import('./b.js').then(function (ns) { got = ns.b })")
+                       (run-jobs)
+                       (evaluate "got")))))
