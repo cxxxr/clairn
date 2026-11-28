@@ -1,222 +1,152 @@
 # Clairn 技術スタック
 
-**Clairn** は、Common Lisp でフルスクラッチ実装する Web ブラウザである。この文書は、使う技術と設計の基本方針をまとめたものである。
+**Clairn** は、Common Lisp でフルスクラッチ実装する Web ブラウザである。この文書は、ゴールと、動かせない前提だけを定める。設計(ディレクトリの構成、層の分け方、使うライブラリ、コーディング規約など)は定めない。実装するときに、その時点でいちばん良い方法を選ぶ。
 
 名前は CL(Common Lisp)と Cairn(石を一つずつ積み上げた道標)を合わせたもの。
 
 - 作成日: 2026-11-29
-- 更新日: 2026-11-29(clysm の位置づけを見直し、clysm 向けの platform 実装を追加)
-- 状態: ドラフト(未確定の事項は末尾の「未決事項」を参照)
+- 更新日: 2026-11-29(ゴールと前提だけに絞り、ゴールを実際のサイトで定めた)
 
-## 1. 基本方針
+## 1. ゴール
 
-### 1.1 自作する範囲
+**実際のサイトが見られること。** 学習のための習作ではない。
 
-ブラウザの「本体」は自作する。OS やセキュリティに近い層はライブラリに任せる。
+ゴールは、機能の一覧ではなく、**見られるようになったサイト**で測る。最終のゴールは、次の4つのサイトが clysm と SBCL の両方で見られることである(選んだ理由は 3.3 節)。
 
-| 区分 | 対象 | 理由 |
-|---|---|---|
-| **自作する** | URL、HTTP、文字コード、HTML、CSS、DOM、スタイル計算、レイアウト、ペイント、JavaScript | ブラウザの中核であり、このプロジェクトの目的そのものだから |
-| **ライブラリを使う** | TLS | 自作すると安全性を保てない |
-| **ライブラリを使う** | ウィンドウと入力 | OS ごとの事情に振り回されるのを避ける |
-| **ライブラリを使う** | フォントのラスタライズとシェーピング | 作業量に比べて学べることが少ない |
-
-### 1.2 処理系非依存
-
-開発は SBCL で行う。ただし、コードは **SBCL に依存させない**。
-
-- 中核部分(core)は純粋な ANSI Common Lisp だけで書く。clysm(Common Lisp → WebAssembly GC)を含む、どの処理系でも動くことを目指す。
-- 処理系やネイティブライブラリに依存するコードは platform 層に隔離する。
-- clysm 向けには、ネイティブライブラリの代わりにホスト(JavaScript)の機能を使う platform 実装を別に用意する(3.5 節)。
-
-## 2. 開発環境
-
-| 項目 | 選択 | 備考 |
-|---|---|---|
-| 主な処理系 | **SBCL**(2.6.0) | 開発と性能評価に使う |
-| 互換性を確認する処理系 | **CCL**、**ECL**、**clysm**([cxxxr/clysm](https://github.com/cxxxr/clysm)) | CI で core のテストを実行する。clysm は初期から加える(3.4 節) |
-| サブターゲット | **clysm** | ブラウザ版(`<canvas>` に描画)と、Electron によるデスクトップ版(3.5 節) |
-| ビルド | **ASDF** | |
-| 依存管理 | **qlot** | |
-| テスト | **Rove** または **FiveAM** | どちらにするかは未決 |
-
-## 3. アーキテクチャ
-
-### 3.1 レイヤ構成
-
-```
-experimental-browser/
-├── core/       純 ANSI CL のみ。I/O、FFI、スレッドを使わない
-│   ├── url/        WHATWG URL Standard
-│   ├── encoding/   UTF-8、Shift_JIS などのデコーダ
-│   ├── html/       トークナイザ、tree construction
-│   ├── css/        CSS Syntax Level 3 のパーサ、セレクタ
-│   ├── dom/        DOM ツリー(CLOS)
-│   ├── style/      カスケード、計算済みスタイル
-│   ├── layout/     block、inline、float、flexbox
-│   ├── paint/      ディスプレイリスト、ソフトウェアラスタライザ
-│   └── js/         JavaScript エンジン(後半フェーズ)
-├── platform/   互換ライブラリ経由で OS の機能を使う(SBCL、CCL、ECL で動く)
-│   ├── net/        TCP、HTTP クライアントの I/O 部分
-│   ├── tls/        TLS
-│   ├── font/       フォントの読み込み、グリフのラスタライズ
-│   └── window/     ウィンドウ、入力、イベントループ
-├── platform-js/ clysm 向け。JavaScript ホストの機能を js パッケージ経由で使う
-│   ├── net/        Node.js のソケットと TLS、またはブラウザの fetch
-│   ├── font/       Canvas 2D によるグリフの計測と描画
-│   └── window/     <canvas> への表示と入力(デスクトップ版は Electron)
-└── backend/    処理系固有のコード(必要な場合のみ)
-```
-
-| 層 | 許可するもの | 目標 |
-|---|---|---|
-| **core/** | ANSI CL のみ。外部ライブラリも原則として使わない | clysm を含むどの処理系でも動く |
-| **platform/** | usocket、cl+ssl、cffi、bordeaux-threads などの互換ライブラリ | SBCL、CCL、ECL で動く |
-| **platform-js/** | clysm の `js` パッケージ(`js:call`、`js:require`、`js:await` など) | clysm で動く |
-| **backend/** | `#+sbcl` などの処理系固有コード | 最適化や Wasm ホストとの接続に使う |
-
-### 3.2 core と platform の境界
-
-- core は I/O を一切しない。「バイト列を受け取り、ピクセルバッファを返す」純粋な部分だけを持つ。
-- core と platform のやり取りは、core 側で定義する**総称関数のプロトコル**越しに行う。platform 側でメソッドを実装する。
-
-プロトコルの例:
-
-| 総称関数 | 役割 |
+| サイト | URL |
 |---|---|
-| `fetch-resource` | URL を受け取り、レスポンス(ヘッダとバイト列)を返す |
-| `glyph-metrics` | グリフの寸法(advance、ascent、descent)を返す |
-| `rasterize-glyph` | グリフのビットマップを返す |
-| `present-surface` | ピクセルバッファを画面に表示する |
+| Wikipedia 日本語版の記事 | `https://ja.wikipedia.org/wiki/Common_Lisp` |
+| GitHub のリポジトリのページ | `https://github.com/cxxxr/clysm` |
+| Yahoo! JAPAN のトップページ | `https://www.yahoo.co.jp/` |
+| Zenn のトップページと記事 | `https://zenn.dev/` |
 
-フォントはここで特に注意が必要である。FreeType を直接呼ぶと core が純 Lisp でなくなるので、グリフの情報は必ずプロトコル越しに取得する。
+「見られる」とは、次の3つを満たすことを指す。
 
-### 3.3 描画の流れ
+1. **読める。** 本文のテキスト、画像、リンクがすべて表示され、重なったり、はみ出して隠れたりしていない。
+2. **配置が同じである。** 同じ幅のウィンドウで既存のブラウザ(Chrome)と見比べて、段組み、並び順、大きさの関係が同じである。ピクセル単位の一致は求めない(フォントの違いによる折り返し位置の差は許す)。
+3. **たどれる。** リンクのクリックで遷移でき、スクロール、戻る、進むができる。
 
-```
-バイト列 → デコード → HTML パース → DOM
-                                   ↓
-CSS パース → カスケード → 計算済みスタイル → レイアウトツリー
-                                             ↓
-                ディスプレイリスト → ソフトウェアラスタライズ → ピクセルバッファ
-                                                               ↓
-                                         platform: SDL2 のテクスチャとして表示
-```
+## 2. 前提
 
-### 3.4 clysm の位置づけ
+次の4つは動かさない。変えるときは、この文書を先に更新する。
 
-clysm は Lem の作者による Common Lisp → WebAssembly GC コンパイラである。README によると、ANSI テストスイートを 21932 件中 21931 件パスし、Node.js、ブラウザ、Electron の上で動く(この数値は README の記載で、検証はしていない)。ライセンスは MIT である。
+### 2.1 ブラウザの中核は自作する
 
-**メインの処理系には採用しない。** 開発と性能評価は SBCL で行う。clysm は出力先が WebAssembly GC に固定されたコンパイラで、ネイティブコードなど別のバックエンドに切り替える仕組みはない。CFFI によるネイティブライブラリ(OpenSSL、FreeType、SDL2)の呼び出しもできない。
+次のものは、既存の実装を使わずに Common Lisp で書く。
 
-**サブターゲットとして初期から扱う。** 見送る理由として挙げていた点は、次のように解消できる。
+URL、HTTP、文字コード、HTML のパース、CSS、DOM、スタイル計算、レイアウト、ペイント、JavaScript エンジン
 
-- ネイティブライブラリの代わりに、ホストである JavaScript の機能を `js` パッケージ経由で呼べる。platform 層を JavaScript 向けに実装すればよい(3.5 節)。
-- ソケット、サブプロセス、スレッド(グリーンスレッド、Bordeaux Threads)は Node.js 上で動く。
-- ASDF と Quicklisp が動き、Alexandria、cl-ppcre、Babel、str は変更なしに読み込める。
-- `*features*` に `:clysm` と `:wasm` が入っており、backend/ で `#+clysm` による切り替えができる。
+ホストや既存のブラウザエンジンが持つ HTML パーサ、CSS、レイアウト、JavaScript エンジンを、ページの表示に使うことはしない。
 
-規約(第5章)に合わない書き方を早く見つけるため、clysm は「安定してから」ではなく初期から CI に加える。
+### 2.2 中核でない部分は既存の実装を使ってよい
 
-### 3.5 clysm 向けの platform 実装
+次のものは自作しなくてよい。品質の高い既存の実装を積極的に使う。
 
-core のプロトコル(3.2 節)はそのままにして、platform-js/ でメソッドを実装する。core のコードは SBCL 版と共通である。
+- TLS(自作しない。安全性を保てないため)
+- ウィンドウと入力
+- フォントのラスタライズとシェーピング
+- 圧縮の解凍、画像のデコード
 
-| プロトコル | platform/(SBCL など) | platform-js/(clysm) |
+何を使うかは、実装するときに決める。
+
+### 2.3 開発は clysm で行う
+
+日々の開発、テスト、性能評価は clysm([cxxxr/clysm](https://github.com/cxxxr/clysm)、Common Lisp → WebAssembly GC)で行う。
+
+### 2.4 SBCL でも動く
+
+clysm だけでなく、SBCL でもブラウザが動くことを前提とする。あとから対応するのではなく、各マイルストーンを clysm と SBCL の両方で達成する。
+
+clysm ではネイティブライブラリを呼べず、SBCL では JavaScript ホストの機能を使えない。したがって、中核のコードは両方で動く書き方にし、処理系やホストに依存する部分は切り替えられるようにする。その方法は定めない。
+
+## 3. マイルストーン
+
+### 3.1 対象サイト
+
+上から順に進める。各マイルストーンは、**対象サイトのすべてが、clysm と SBCL の両方で**完了の条件を満たしたときに完了とする。どの機能を実装するかは定めない。対象サイトを見るのに必要なものを実装する。
+
+| | 完了の条件 | 対象サイト |
 |---|---|---|
-| `fetch-resource`(TCP) | usocket | Node.js のソケット(clysm の `socket-stream`) |
-| `fetch-resource`(TLS) | cl+ssl | `(js:require "node:tls")`。ブラウザ上では `fetch` |
-| `glyph-metrics` | FreeType | Canvas 2D の `measureText` |
-| `rasterize-glyph` | FreeType | Canvas 2D の `fillText` と `getImageData` |
-| `present-surface` | SDL2 | `<canvas>` の `putImageData`。デスクトップ版は clysm の GUI フレームワーク(Electron) |
+| M1 取得 | URL を与えると、ページの HTML を正しい文字列として得られる | `https://example.com/`(gzip と chunked)<br>`https://wikipedia.org/`(301 のリダイレクト)<br>`https://news.ycombinator.com/`(gzip と chunked)<br>`https://www.aozora.gr.jp/cards/000879/files/127_15260.html`(Shift_JIS。青空文庫の「羅生門」) |
+| M2 パース | M1 の4ページから DOM ツリーを作り、ダンプできる。html5lib-tests のトークナイザと tree construction のテストを、スクリプトの実行が要るものを除いて全部パスする | M1 と同じ |
+| M3 スタイル | 各要素の計算済みスタイルを出せ、Chrome の開発者ツールが示す値と一致する | `https://example.com/`<br>`https://text.npr.org/`<br>`https://www.sbcl.org/` |
+| M4 表示 | ウィンドウに表示され、「読める」を満たす | `https://example.com/`<br>`https://text.npr.org/`<br>`https://www.lispworks.com/documentation/HyperSpec/Body/f_mapc_.htm`(CSS なしの HTML)<br>青空文庫の「羅生門」(日本語、ルビ) |
+| M5 閲覧 | 「読める」と「たどれる」を満たす。画像が表示される | Common Lisp HyperSpec(`https://www.lispworks.com/documentation/HyperSpec/Front/index.htm` から関数のページへ行き、戻る)<br>`https://text.npr.org/`(トップから記事へ行き、戻る)<br>`https://www.sbcl.org/` |
+| M6 レイアウト | 「見られる」の3つをすべて満たす | `https://gigamonkeys.com/book/`、`https://www.gnu.org/software/emacs/`(float)<br>`https://news.ycombinator.com/`、`https://www.paulgraham.com/avg.html`(table)<br>`https://lisp-lang.org/`、`https://lem-project.github.io/`、`https://common-lisp.net/`(flexbox)<br>`https://ja.wikipedia.org/wiki/Common_Lisp`(最終のゴールの1つめ) |
+| M7 JavaScript | 「見られる」の3つをすべて満たす。TodoMVC では、項目の追加、完了、削除ができる | `https://todomvc.com/examples/javascript-es6/dist/`、`https://todomvc.com/examples/react/dist/`(内容を JavaScript で組み立てる)<br>`https://www.nhk.or.jp/`(JavaScript がないと何も表示されない)<br>`https://github.com/cxxxr/clysm`、`https://www.yahoo.co.jp/`、`https://zenn.dev/`(最終のゴールの残り) |
 
-呼び出しの例:
+M6 までのサイトは、JavaScript を実行しなくても本文が HTML に入っている。M6 では、JavaScript を実行しない状態の Chrome と見比べる。
 
-```lisp
-(js:call (js:require "node:tls") "connect" (js:object "host" host "port" 443))
-(js:await (js:call (js:global) "fetch" url))   ; js:async-function の中で
-```
+### 3.2 対象サイトの調査結果
 
-注意点:
+2026-11-29 に、各ページを HTTP/1.1 で取得して調べた。すべて HTTP/1.1 で 200 を返した。数は、ページの HTML と、そこから読み込まれる CSS の中に出てくる回数である。
 
-- ブラウザ上では、HTTP と TLS を自作の実装に通せない(`fetch` がまとめて行う)。core の HTTP パーサを動かしたいときは、Node.js または Electron で動かす。
-- Canvas 2D のグリフは FreeType のものと一致しないので、レイアウトの結果は platform ごとに少し変わりうる。揃える必要が出たら、Wasm にコンパイルした FreeType を JavaScript 経由で呼ぶ案もある。
+| サイト | HTML | CSS | float | flex | grid | table | JavaScript なしで読めるテキスト |
+|---|---|---|---|---|---|---|---|
+| example.com | 0.6 KB | 0.2 KB | 0 | 0 | 0 | 0 | ある |
+| text.npr.org | 6 KB | 2 KB | 0 | 0 | 0 | 0 | ある |
+| HyperSpec(mapc のページ) | 10 KB | なし | 0 | 0 | 0 | 0 | ある(画像11個) |
+| 青空文庫「羅生門」(Shift_JIS) | 21 KB | 5 KB | 0 | 0 | 0 | 0 | ある(ルビ129個) |
+| www.sbcl.org | 3 KB | 4 KB | 2 | 0 | 0 | 0 | ある |
+| gigamonkeys.com/book | 8 KB | 3 KB | 4 | 0 | 0 | 0 | ある |
+| www.gnu.org/software/emacs | 13 KB | 24 KB | 15 | 0 | 0 | 0 | ある |
+| news.ycombinator.com | 33 KB | 7 KB | 0 | 0 | 0 | 4 | ある |
+| paulgraham.com/avg.html | 39 KB | なし | 0 | 0 | 0 | 6 | ある(`<font>` を使う古い HTML) |
+| lisp-lang.org | 15 KB | 47 KB | 0 | 14 | 0 | 0 | ある |
+| lem-project.github.io | 31 KB | 61 KB | 0 | 12 | 0 | 0 | ある |
+| common-lisp.net | 48 KB | 55 KB | 2 | 9 | 1 | 0 | ある |
+| ja.wikipedia.org の記事 | 368 KB | 243 KB | 37 | 36 | 4 | 7 | ある(約2万字) |
+| TodoMVC(2種) | 1 KB | 7 KB | 3 | 1 | 0 | 0 | 外枠だけ |
+| www.nhk.or.jp | 6 KB | 241 KB | 12 | 65 | 4 | 0 | ない(27字) |
+| github.com/cxxxr/clysm | 359 KB | 3.8 MB | 115 | 872 | 112 | 5 | ある(約2万字) |
+| www.yahoo.co.jp | 33 KB | 1.8 MB | 1 | 117 | 3 | 0 | 一部(約800字) |
+| zenn.dev | 241 KB | 219 KB | 0 | 432 | 15 | 0 | 一部(約1000字) |
 
-## 4. 各層の技術選定
+調べたのは、取得できることと、HTML と CSS の中身だけである。それぞれのサイトが実際にどの機能を必要とするかは、表示してみないとわからない。
 
-| 層 | 選択 | 区分 | 備考 |
-|---|---|---|---|
-| TCP | **usocket** | ライブラリ | ソケットより上は自作する |
-| TLS | **cl+ssl**(OpenSSL) | ライブラリ | ここだけは自作しない |
-| URL | WHATWG URL Standard 準拠 | 自作 | |
-| HTTP | HTTP/1.1(chunked、gzip を含む) | 自作 | 解凍には最初 **chipz** を使う |
-| 文字コード | UTF-8、Shift_JIS ほか | 自作 | **babel** で始める案もあったが、処理系非依存の方針に合わせて core で自作する |
-| HTML パーサ | WHATWG のトークナイザと tree construction | 自作 | **html5lib-tests** で検証する |
-| CSS | CSS Syntax Level 3、セレクタマッチ、カスケード | 自作 | |
-| DOM | CLOS で実装 | 自作 | 総称関数とメソッドが DOM と相性が良い |
-| レイアウト | block → inline → float → flexbox の順に実装 | 自作 | 単位は 1/64 px の固定小数点整数 |
-| ペイント | ディスプレイリストとソフトウェアラスタライザ | 自作 | 出力はピクセルバッファ |
-| フォント | **FreeType**(CFFI 経由)、のちに **HarfBuzz** を追加 | ライブラリ | 純 Lisp の zpb-ttf は CFF 形式の OTF を読めず、Noto CJK などの日本語フォントが使えない |
-| ウィンドウと入力 | **SDL2**(cl-sdl2) | ライブラリ | ピクセルバッファをテクスチャとして表示するだけに使う |
-| 画像 | **pngload**、**cl-jpeg** | ライブラリ | どちらも純 Lisp。あとで自作に置き換えることもできる |
-| JavaScript | tree-walking インタプリタから始める | 自作 | 後半フェーズで着手する |
+### 3.3 選んだ理由
 
-### 4.1 必要なシステムパッケージ
+- **段階を踏める。** CSS のないページ(HyperSpec)から、float だけ、table だけ、flexbox だけのページを経て、全部を使う Wikipedia に進む。1つ進むごとに、足りないものが1種類に絞られる。
+- **内容が変わりにくい。** M6 までの対象には、HyperSpec、青空文庫、Practical Common Lisp(gigamonkeys.com)、Paul Graham のエッセイなど、何年も変わっていないページを多く選んだ。ニュースのサイト(text.npr.org、Hacker News)は内容が毎日変わるが、ページの作りは変わらない。
+- **開発中に自分で使う。** HyperSpec、SBCL、Lem、clysm のリポジトリ、Wikipedia は、Clairn を作りながら実際に開くページである。
+- **日本語を早い段階で扱う。** 青空文庫の作品は Shift_JIS で、ルビがある。M1 と M4 で扱う。
+- **最終のゴールは、日常で使う現在のサイトにした。** GitHub、Yahoo! JAPAN、Zenn は、CSS が大きく(最大 3.8 MB)、JavaScript に強く依存する。これらが見られれば、実用になったと言える。
 
-開発マシンでは、`pkg-config` で次の開発パッケージが見つからなかった(2026-11-29 時点)。GUI のフェーズに入る前にインストールが必要になる。
+対象サイトは入れ替えてよい。サイトが大きく作り変えられたり、なくなったりしたら、同じ性質の別のサイトに替えて、この文書を更新する。
 
-```sh
-sudo apt install libsdl2-dev libfreetype-dev libssl-dev
-# HarfBuzz を導入する段階で
-sudo apt install libharfbuzz-dev
-```
+## 4. 当面のゴールに含めないもの
 
-## 5. 処理系非依存のためのコーディング規約
+次のものは、上のマイルストーンには含めない。実際のサイトを見るうえで必要になったら、この文書に加えてから着手する。
 
-ANSI の範囲内で書いても、処理系ごとに挙動が違う箇所がある。core では以下を守る。
+- HTTP/2、HTTP/3
+- GPU による描画
+- タブごとのプロセス分離、サンドボックス
+- 動画と音声、WebGL、WebAssembly の実行、拡張機能
+- JavaScript の JIT コンパイラ
+- clysm 版をブラウザのページとして動かすこと
 
-1. **fixnum の幅を仮定しない。** SBCL では 62 ビットだが、clysm の fixnum は 31 ビット(`i31ref`、範囲は [-2^29, 2^29))である。ピクセルは `(unsigned-byte 32)`、座標は明示的な整数型として扱う。2^29 以上のピクセル値は clysm では bignum になるので、ピクセルバッファは `(unsigned-byte 32)` の特殊化配列(`(make-array n :element-type '(unsigned-byte 32))`)に持つ。clysm でもこの配列は 32 ビット整数の配列として効率よく表現される。
-2. **レイアウトの単位は固定小数点の整数にする。** Chromium の LayoutUnit と同じく 1/64 px を単位とする。float の既定の型や丸めの差を避け、テスト結果を処理系間で揃えるためである。clysm の fixnum でも約 838 万 px まで表せる。
-3. **文字の大小変換を自作する。** `char-downcase` や `string-equal` は非 ASCII 文字への挙動が処理系ごとに違う。HTML や CSS の仕様が要求するのは「ASCII だけの大文字小文字無視」なので、`ascii-downcase` などを自作する。
-4. **バイトと文字を分ける。** ストリームの external-format に頼らず、入力は `(unsigned-byte 8)` のベクタで受け取る。デコードは core の encoding モジュールで行う。
-5. **深い再帰を避ける。** 末尾呼び出しの最適化は保証されておらず、スタックの深さも処理系ごとに違う。DOM の走査やパーサは、ループと明示的なスタックで書く。
-6. **型宣言で検査しない。** 型宣言をチェックするかどうかは処理系次第である。検査が必要な箇所には `check-type` や `assert` を使う。
-7. **数値の出力を自作する。** `format` による float の出力は処理系ごとに違う。CSS の値などのシリアライズには自前の関数を使う。
-8. **core で使わないもの:** スレッド、weak ハッシュテーブル、MOP(closer-mop を含む)、リーダ条件式(`#+` / `#-`)。いずれも ANSI の範囲外であるか、処理系に依存する。
+## 5. 確かめてある事実
 
-### 5.1 規約が守られているかの確認
+設計の判断ではなく、実装するときに知っておくとよい事実である。clysm 0.1.902(コミット 24606fb)と開発マシンで、2026-11-29 に確かめた。
 
-- **複数の処理系で CI を回す。** core のテストを SBCL、CCL、ECL、clysm の4つで実行する。clysm では `bin/clysm test` を使う。
-- **簡易 lint を用意する。** core/ 以下で `#+`、`#-`、`sb-`、`ccl:` などが使われていたら CI を失敗させる。
-
-## 6. 開発の順序
-
-| フェーズ | 内容 | 主な成果物 |
-|---|---|---|
-| 1 | URL と HTTP/HTTPS で HTML を取得する | url、encoding、net、tls |
-| 2 | HTML をパースし、DOM ツリーをターミナルにダンプする | html、dom |
-| 3 | CSS をパースしてカスケードし、計算済みスタイルを出す | css、style |
-| 4 | block と inline のレイアウトを実装し、SDL2 のウィンドウにテキストと矩形を描画する | layout、paint、font、window |
-| 5 | リンク遷移、スクロール、画像を追加する | |
-| 6 | JavaScript を実装する | js |
-
-各段階で REPL から部分ごとに動かして確かめる。
-
-## 7. 未決事項
-
-- **目的**: 学習目的で、仕様を理解しながら作るのか。それとも実際のサイトを見られる実用性を重視するのか。後者なら、FreeType や HarfBuzz を使うことにもっと積極的になる。
-- **自作の範囲**: 第1章の線引き(TLS、フォント、ウィンドウはライブラリ)で確定してよいか。
-- **JavaScript の位置づけ**: 最初から設計に組み込むか、静的な HTML と CSS が表示できてから着手するか。
-- **テストフレームワーク**: Rove と FiveAM のどちらを使うか。
-- **clysm 版の形**: ブラウザ版(`fetch` と `<canvas>`。TLS もフォントもブラウザに任せられる)と、Electron 版(Node.js の TLS を使い、自作の HTTP を通せる)のどちらから作るか。
-- **core が外部ライブラリを使ってよいか**: 純 ANSI CL で書かれたユーティリティ(alexandria など)を例外として認めるか。
+- clysm の fixnum は 31 ビットである(`most-positive-fixnum` は 536870911)。SBCL は 62 ビットである。
+- clysm で `(upgraded-array-element-type '(unsigned-byte 32))` は `(unsigned-byte 32)` を返す。
+- clysm の `*features*` には `:clysm` と `:wasm` が入っている。
+- clysm で、Quicklisp から Rove、FiveAM、chipz、pngload、cl-jpeg を読み込める。Rove のテストも実行できる。
+- clysm は CFFI でネイティブライブラリを呼べない。代わりに `js` パッケージで JavaScript ホスト(Node.js、Electron、ブラウザ)の機能を呼べる。
+- ブラウザのページの中では、`fetch` が CORS の制限を受けるので、任意のサイトを取得できない。Node.js と Electron にはこの制限がない。
+- 開発マシンには、SBCL 2.6.0、Node.js 24.21.0、SDL2 と FreeType の開発パッケージがある。OpenSSL と HarfBuzz は共有ライブラリだけがあり、開発パッケージはない。CCL と ECL は入っていない。
 
 ## 参考
 
 - [cxxxr/clysm](https://github.com/cxxxr/clysm)
 - [clysm の実装の詳細(JavaScript との連携など)](https://github.com/cxxxr/clysm/blob/main/docs/INTERNALS.md)
 - [WHATWG HTML Living Standard](https://html.spec.whatwg.org/)
+- [WHATWG DOM Standard](https://dom.spec.whatwg.org/)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [WHATWG Encoding Standard](https://encoding.spec.whatwg.org/)
+- [RFC 9112: HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112)
 - [CSS Syntax Module Level 3](https://www.w3.org/TR/css-syntax-3/)
+- [CSS 2.2(ボックスモデルとレイアウトの基礎)](https://www.w3.org/TR/CSS22/)
 - [html5lib-tests](https://github.com/html5lib/html5lib-tests)
+- [web-platform-tests](https://github.com/web-platform-tests/wpt)
