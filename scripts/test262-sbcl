@@ -1,0 +1,103 @@
+#!/bin/sh
+# Run test262 tests with the JavaScript engine on SBCL.
+#
+#   scripts/test262-sbcl [options] PATH...
+#
+# PATH is a directory or a file below $TEST262_DIR/test, e.g.
+#   scripts/test262-sbcl built-ins/Array language/expressions/class
+#
+# Options:
+#   -j N          number of worker processes (default: 8)
+#   --mine LIST   load only these builtins-* files besides the core ones
+#                 (comma separated, e.g. builtins-array,builtins-string);
+#                 default: all
+#   --no-build    do not recompile the engine (use the fasls as they are)
+#   --out FILE    where the RESULT lines go (default: build/test262-results.txt)
+#   --show N      print the first N failures (default: 40; 0: none)
+#   --by-dir      print the pass rate of each directory (two levels)
+#
+# Environment: TEST262_DIR (the checkout of tc39/test262), JS_FASL_DIR (the
+# private directory of compiled files; default build/js-fasl).
+# When several people work on the engine at once, give each run its own
+# JS_FASL_DIR and --out, and name with --mine the builtins-* files that are
+# known to compile, e.g.
+#   JS_FASL_DIR=/tmp/me/fasl scripts/test262-sbcl --mine builtins-array \
+#       --out /tmp/me/results.txt built-ins/Array
+# Each file runs in sloppy and strict mode unless its flags say otherwise;
+# a "pass" in the summary is one run.  Files with excluded features (see
+# *excluded-features* in scripts/test262.lisp) are skipped.
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cd "$root" || exit 1
+TEST262_DIR=${TEST262_DIR:-/tmp/claude-1000/-home-user-src-clairn/bf8b5009-1a0c-40ca-b048-ab7b37296f0e/scratchpad/js/test262}
+jobs=8; mine=all; build=1; out=build/test262-results.txt; show=40; bydir=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j) jobs=$2; shift 2;;
+    --mine) mine=$2; shift 2;;
+    --no-build) build=0; shift;;
+    --out) out=$2; shift 2;;
+    --show) show=$2; shift 2;;
+    --by-dir) bydir=1; shift;;
+    *) break;;
+  esac
+done
+[ $# -gt 0 ] || { sed -n '2,30p' "$0"; exit 2; }
+mkdir -p build "$(dirname "$out")"
+if [ "$mine" = all ]; then mineform=":all"; else mineform="(quote ($(echo "$mine" | sed 's/[^,][^,]*/"&"/g; s/,/ /g')))"; fi
+SBCL="sbcl --noinform --dynamic-space-size 2048 --control-stack-size 8 --non-interactive --no-userinit"
+if [ $build = 1 ]; then
+  $SBCL --eval '(setf sb-impl::*default-external-format* :utf-8)' --load "$here/js-build.lisp" \
+    --eval "(unless (build-js :mine $mineform) (sb-ext:exit :code 1 :abort t))" 2>&1 | grep -v '^$' | head -60
+  [ ${PIPESTATUS:-0} = 0 ] || true
+fi
+list=$(mktemp)
+for p in "$@"; do
+  if [ -d "$TEST262_DIR/test/$p" ]; then find "$TEST262_DIR/test/$p" -name '*.js' ! -name '*_FIXTURE*'
+  elif [ -f "$TEST262_DIR/test/$p" ]; then echo "$TEST262_DIR/test/$p"
+  elif [ -e "$p" ]; then find "$p" -name '*.js' ! -name '*_FIXTURE*'
+  else echo "no such test: $p" >&2; fi
+done | sort > "$list"
+total=$(wc -l < "$list")
+[ "$total" -gt 0 ] || { echo "no tests"; exit 2; }
+[ "$total" -lt "$jobs" ] && jobs=$total
+tmp=$(mktemp -d)
+split -n "l/$jobs" "$list" "$tmp/part."
+for part in "$tmp"/part.*; do
+  ( $SBCL --eval '(setf sb-impl::*default-external-format* :utf-8)' --load "$here/js-build.lisp" \
+      --eval "(build-js :mine $mineform :compile nil)" --load "$here/test262.lisp" \
+      --eval "(setf clairn.js.test262:*test262-root* \"$TEST262_DIR/\")" \
+      --eval '(clairn.js.test262::main)' < "$part" > "$part.out" 2> "$part.err" ) &
+done
+wait
+cat "$tmp"/part.*.out | grep '^RESULT ' | sort -k3 > "$out"
+grep -h -v '^RESULT ' "$tmp"/part.*.out | head -5
+for e in "$tmp"/part.*.err; do [ -s "$e" ] && { echo "--- worker stderr:"; tail -5 "$e"; }; done
+python3 - "$out" "$show" "$bydir" "$total" <<'PY'
+import sys, collections
+out, show, bydir, total = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+stats = collections.defaultdict(lambda: [0, 0, 0])
+fails = []; files = set()
+for line in open(out, encoding='utf-8', errors='replace'):
+    parts = line.rstrip('\n').split(' ', 4)
+    kind, path = parts[1], parts[2]
+    files.add(path)
+    segs = path.split('/')
+    group = '/'.join(segs[:min(2, max(1, len(segs) - 1))])
+    i = {'pass': 0, 'fail': 1, 'skip': 2}[kind]
+    stats[group][i] += 1; stats['TOTAL'][i] += 1
+    if kind == 'fail': fails.append(line.rstrip('\n')[12:])
+if show:
+    for f in fails[:show]: print('FAIL', f[:260])
+    if len(fails) > show: print('... and %d more failures (see %s)' % (len(fails) - show, out))
+if bydir:
+    for g in sorted(stats):
+        if g == 'TOTAL': continue
+        p, f, s = stats[g]
+        print('%-45s %6d / %6d  %5.1f%%  (skipped %d)' % (g, p, p + f, 100.0 * p / max(1, p + f), s))
+p, f, s = stats['TOTAL']
+missing = total - len(files)
+print('TOTAL: %d passed, %d failed (%.1f%%), %d skipped%s' % (p, f, 100.0 * p / max(1, p + f), s,
+      ', %d files gave no result (a worker died?)' % missing if missing else ''))
+PY
+rm -rf "$tmp" "$list"

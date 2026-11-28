@@ -1,0 +1,299 @@
+;;;; The test262 runner of the JavaScript engine.  Loaded after the engine
+;;;; (scripts/js-build.lisp); see scripts/test262-sbcl for the command line.
+;;;;
+;;;; Each test file runs in a fresh realm, in sloppy and in strict mode
+;;;; (unless its flags say otherwise), after the harness files it includes.
+;;;; A step budget (and, on SBCL, a timer) stops the tests that hang.
+
+(defpackage :clairn.js.test262
+  (:use :cl)
+  (:export #:run-paths #:run-file #:*test262-root* #:*verbose*))
+
+(in-package :clairn.js.test262)
+
+(defvar *test262-root* "/tmp/claude-1000/-home-user-src-clairn/bf8b5009-1a0c-40ca-b048-ab7b37296f0e/scratchpad/js/test262/")
+(defvar *verbose* nil)
+(defvar *step-budget* 30000000 "steps (calls and loop iterations) allowed per test run")
+(defvar *timeout-seconds* 20)
+
+;;; Features that the engine does not aim at (proposals after ES2023 that
+;;; are not implemented, and the parts excluded from the goals).
+(defvar *excluded-features*
+  '("Temporal" "Atomics" "SharedArrayBuffer" "ShadowRealm" "decorators"
+    "import-defer" "source-phase-imports" "explicit-resource-management"
+    "import-assertions" "import-attributes" "json-modules" "import-text" "import-bytes"
+    "Atomics.waitAsync" "Atomics.pause" "regexp-duplicate-named-groups-XXX"
+    "IsHTMLDDA" "cross-realm-XXX" "tail-call-optimization"
+    "Intl.DurationFormat" "Intl-enumeration" "Intl.Locale" "Intl.NumberFormat-v3"
+    "uint8array-base64" "Float16Array" "Math.sumPrecise" "Error.isError"
+    "json-parse-with-source" "RegExp.escape" "upsert" "immutable-arraybuffer"
+    "nonextensible-applies-to-private" "await-dictionary" "canonical-tz"
+    "iterator-sequencing" "joint-iteration" "symbols-as-weakmap-keys-XXX"
+    "legacy-regexp-XXX" "host-gc-required"))
+
+(defun read-file-text (path)
+  "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."
+  (with-open-file (in path :element-type '(unsigned-byte 8))
+    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+      (read-sequence octets in)
+      (clairn.js::utf8-decode-to-utf16-lenient octets))))
+
+;;; ---- the front matter
+
+(defstruct meta
+  (flags '()) (includes '()) (features '())
+  (negative-phase nil) (negative-type nil))
+
+(defun trim (s) (string-trim '(#\Space #\Tab #\Return #\Newline) s))
+
+(defun parse-list-value (text)
+  "The items of a YAML flow list like [a, b]."
+  (let ((open (position #\[ text)) (close (position #\] text :from-end t)))
+    (if (and open close)
+        (remove "" (mapcar #'trim (uiop:split-string (subseq text (1+ open) close)
+                                                     :separator '(#\,)))
+                :test #'string=)
+        '())))
+
+(defun parse-meta (source)
+  (let* ((meta (make-meta))
+         (start (search "/*---" source))
+         (end (and start (search "---*/" source :start2 start))))
+    (when (and start end)
+      (let ((lines (uiop:split-string (subseq source (+ start 5) end) :separator '(#\Newline)))
+            (current nil))
+        (dolist (raw lines)
+          (let* ((line (string-right-trim '(#\Return #\Space) raw))
+                 (stripped (trim line)))
+            (cond ((zerop (length stripped)))
+                  ((and (> (length line) 0) (not (member (char line 0) '(#\Space #\Tab #\-))))
+                   ;; a top-level key
+                   (let* ((colon (position #\: line))
+                          (key (and colon (subseq line 0 colon)))
+                          (value (and colon (trim (subseq line (1+ colon))))))
+                     (setf current key)
+                     (cond ((equal key "flags") (setf (meta-flags meta) (parse-list-value value)))
+                           ((equal key "includes")
+                            (setf (meta-includes meta) (parse-list-value value)))
+                           ((equal key "features")
+                            (setf (meta-features meta) (parse-list-value value))))))
+                  ((and (> (length stripped) 1) (char= (char stripped 0) #\-))
+                   ;; an item of a block list
+                   (let ((item (trim (subseq stripped 1))))
+                     (cond ((equal current "includes")
+                            (setf (meta-includes meta) (append (meta-includes meta) (list item))))
+                           ((equal current "features")
+                            (setf (meta-features meta) (append (meta-features meta) (list item))))
+                           ((equal current "flags")
+                            (setf (meta-flags meta) (append (meta-flags meta) (list item)))))))
+                  ((equal current "negative")
+                   (let* ((colon (position #\: stripped))
+                          (key (and colon (subseq stripped 0 colon)))
+                          (value (and colon (trim (subseq stripped (1+ colon))))))
+                     (cond ((equal key "phase") (setf (meta-negative-phase meta) value))
+                           ((equal key "type") (setf (meta-negative-type meta) value)))))))))
+      meta)
+    meta))
+
+;;; ---- the host object $262
+
+(defvar *prints* nil)
+(defvar *harness-cache* (make-hash-table :test 'equal))
+
+(defun harness-text (name)
+  (or (gethash name *harness-cache*)
+      (setf (gethash name *harness-cache*)
+            (read-file-text (concatenate 'string *test262-root* "harness/" name)))))
+
+(defun js-string (s) (clairn.js::lisp-string-to-utf16 s))
+
+(defun install-host (realm)
+  (let* ((clairn.js::*realm* realm)
+         (global (clairn.js::realm-global realm))
+         (host (clairn.js::make-object)))
+    (clairn.js::put global "print"
+                    (clairn.js::make-native-function
+                     "print" 1
+                     (clairn.js::native (this x)
+                       (push (clairn.js::utf16-to-lisp-string
+                              (clairn.js::js-try (clairn.js::to-string x)
+                                                 (e) (declare (ignore e)) "?"))
+                             *prints*)
+                       :undefined)))
+    (clairn.js::put global "$262" host)
+    (clairn.js::put host "global" global)
+    (clairn.js::put host "evalScript"
+                    (clairn.js::make-native-function
+                     "evalScript" 1
+                     (clairn.js::native (this code)
+                       (clairn.js::run-script (clairn.js::to-string code) :realm realm))))
+    (clairn.js::put host "createRealm"
+                    (clairn.js::make-native-function
+                     "createRealm" 0
+                     (clairn.js::native (this)
+                       (let ((new (clairn.js::make-realm)))
+                         (install-host new)))))
+    (clairn.js::put host "detachArrayBuffer"
+                    (clairn.js::make-native-function
+                     "detachArrayBuffer" 1
+                     (clairn.js::native (this buffer)
+                       (if (fboundp 'clairn.js::detach-array-buffer)
+                           (progn (funcall 'clairn.js::detach-array-buffer buffer) :null)
+                           (clairn.js::throw-type-error "detachArrayBuffer is not available")))))
+    (clairn.js::put host "gc"
+                    (clairn.js::make-native-function "gc" 0 (clairn.js::native (this) :undefined)))
+    (let ((agent (clairn.js::make-object)))
+      (clairn.js::put host "agent" agent))
+    host))
+
+;;; ---- running one test
+
+(define-condition test-timeout (error) ())
+
+(defun exception-type-name (value)
+  (clairn.js::js-try
+   (if (clairn.js::js-object-p value)
+       (let ((ctor (clairn.js::js-get value (clairn.js::key "constructor"))))
+         (if (clairn.js::js-object-p ctor)
+             (clairn.js::utf16-to-lisp-string
+              (clairn.js::to-string (clairn.js::js-get ctor (clairn.js::key "name"))))
+             "?"))
+       "?")
+   (e) (declare (ignore e)) "?"))
+
+(defun describe-thrown (value)
+  (multiple-value-bind (message stack) (clairn.js::describe-exception value)
+    (declare (ignore stack))
+    message))
+
+(defun run-once (source meta strict path)
+  "Run the test SOURCE once.  Returns NIL when it passes, or a string saying
+why it fails."
+  (let* ((realm (clairn.js::make-realm))
+         (vm clairn.js::*vm*)
+         (*prints* '())
+         (flags (meta-flags meta))
+         (raw (member "raw" flags :test #'string=))
+         (async (member "async" flags :test #'string=))
+         (module (member "module" flags :test #'string=))
+         (negative (meta-negative-type meta))
+         (thrown nil) (threw nil))
+    (setf (clairn.js::vm-depth vm) 0
+          (clairn.js::vm-coroutine vm) nil
+          (clairn.js::vm-budget vm) *step-budget*
+          (clairn.js::vm-interrupt-hook vm) (lambda () (error 'test-timeout)))
+    (install-host realm)
+    (handler-case
+        (clairn.js::with-realm (realm)
+          (flet ((run (text name)
+                   (if (and module (string= name "test"))
+                       (if (fboundp 'clairn.js::run-module-for-test)
+                           (funcall 'clairn.js::run-module-for-test text path realm)
+                           (error "modules are not available"))
+                       (clairn.js::run-script text :name name :realm realm))))
+            ;; the harness
+            (unless raw
+              (dolist (name (append '("assert.js" "sta.js")
+                                    (if async '("doneprintHandle.js") '())
+                                    (meta-includes meta)))
+                (run (harness-text name) name)))
+            (let ((depth (clairn.js::vm-depth vm))
+                  (r (catch 'clairn.js::%js-throw
+                       (run (if (and strict (not raw))
+                                (concatenate 'string (js-string (format nil "\"use strict\";~%")) source)
+                                source)
+                            "test")
+                       (clairn.js::run-microtasks realm)
+                       nil)))
+              (when (eq r 'clairn.js::%thrown)
+                (setf (clairn.js::vm-depth vm) depth)
+                (setf threw t thrown (clairn.js::vm-exception vm))))
+            (cond
+              (negative
+               (cond ((not threw) (format nil "expected ~A, but nothing was thrown" negative))
+                     ((string= (exception-type-name thrown) negative) nil)
+                     (t (format nil "expected ~A, got ~A" negative (describe-thrown thrown)))))
+              (threw (format nil "~A" (describe-thrown thrown)))
+              (async
+               (let ((line (find-if (lambda (p) (search "Test262:Async" p)) *prints*)))
+                 (cond ((null line) "async test did not call $DONE")
+                       ((search "Test262:AsyncTestComplete" line) nil)
+                       (t line))))
+              (t nil))))
+      (clairn.js::js-condition (c)
+        (format nil "harness: ~A" (clairn.js::js-condition-message c)))
+      (test-timeout () "TIMEOUT (step budget)")
+      #+sbcl (sb-ext:timeout () "TIMEOUT")
+      #+sbcl (sb-sys:interactive-interrupt () (error "interrupted"))
+      (storage-condition (c) (format nil "LISP STORAGE: ~A" (type-of c)))
+      (error (c)
+        (let ((text (handler-case (princ-to-string c) (error () "?"))))
+          (format nil "LISP ERROR: ~A"
+                  (substitute #\Space #\Newline (subseq text 0 (min 200 (length text))))))))))
+
+(defun excluded-feature (meta)
+  (find-if (lambda (f) (member f *excluded-features* :test #'string=)) (meta-features meta)))
+
+(defun run-file (path)
+  "Run the test file PATH.  Returns a list of results: (mode . NIL-or-reason),
+or (:skip . reason)."
+  (let* ((source (read-file-text path))
+         (meta (parse-meta source))
+         (flags (meta-flags meta)))
+    (cond
+      ((excluded-feature meta) (list (cons :skip (excluded-feature meta))))
+      ((member "CanBlockIsFalse" flags :test #'string=) (list (cons :skip "flag")))
+      ((member "CanBlockIsTrue" flags :test #'string=) (list (cons :skip "flag")))
+      (t
+       (let ((modes (cond ((member "raw" flags :test #'string=) '(:sloppy))
+                          ((member "module" flags :test #'string=) '(:strict))
+                          ((member "onlyStrict" flags :test #'string=) '(:strict))
+                          ((member "noStrict" flags :test #'string=) '(:sloppy))
+                          (t '(:sloppy :strict)))))
+         (mapcar (lambda (mode)
+                   (cons mode
+                         #+sbcl
+                         (handler-case
+                             (sb-ext:with-timeout *timeout-seconds*
+                               (run-once source meta (eq mode :strict) path))
+                           (sb-ext:timeout () "TIMEOUT"))
+                         #-sbcl
+                         (run-once source meta (eq mode :strict) path)))
+                 modes))))))
+
+;;; ---- running many
+
+(defun relative-name (path)
+  (let ((p (search "/test/" path)))
+    (if p (subseq path (+ p 6)) path)))
+
+(defun group-of (path)
+  "The directory of PATH two levels below test/."
+  (let* ((rel (relative-name path))
+         (parts (uiop:split-string rel :separator '(#\/))))
+    (format nil "~{~A~^/~}" (subseq parts 0 (min 2 (max 1 (1- (length parts))))))))
+
+(defun run-paths (files &key (stream *standard-output*))
+  "Run the test FILES (a list of path strings); print a line for each
+failure and a line RESULT for each file run:
+  RESULT pass|fail|skip <relative path> <mode> [reason]"
+  (dolist (file files)
+    (unless (or (search "_FIXTURE" file) (not (uiop:string-suffix-p file ".js")))
+      (dolist (result (run-file file))
+        (destructuring-bind (mode . reason) result
+          (cond ((eq mode :skip)
+                 (format stream "RESULT skip ~A - ~A~%" (relative-name file) reason))
+                ((null reason)
+                 (format stream "RESULT pass ~A ~(~A~)~%" (relative-name file) mode))
+                (t
+                 (format stream "RESULT fail ~A ~(~A~) ~A~%" (relative-name file) mode
+                         (substitute #\Space #\Newline
+                                     (subseq reason 0 (min 300 (length reason)))))))))
+      (finish-output stream))))
+
+(defun main ()
+  "The entry of a worker: the files come one per line on standard input."
+  (let ((files (loop for line = (read-line *standard-input* nil)
+                     while line
+                     when (> (length line) 0) collect line)))
+    (run-paths files)))
