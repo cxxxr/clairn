@@ -232,6 +232,10 @@ without whitespace)."
     (and v
          (cond ((eq (value-keyword v) :normal) :normal)
                ((token-number-p v) (and (>= (cdr v) 0) (cons :multiplier (cdr v))))
+               ;; calc() of numbers: a multiplier, not a length
+               ((and (fn-p v) (calc-p (parse-number-value v)))
+                (let ((n (eval-calc-tree (calc-tree (parse-number-value v)) nil)))
+                  (and n (>= n 0) (cons :multiplier n))))
                (t (parse-length-percentage v nil))))))
 
 (defun p-vertical-align (values)

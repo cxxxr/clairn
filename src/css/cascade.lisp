@@ -308,7 +308,16 @@ no fallback."
         (vars nil)
         (resolving '()))
     (dolist (pair declared)
-      (setf (gethash (car pair) table) (cons :raw (cdr pair))))
+      (let* ((value (strip-ws (cdr pair)))
+             (keyword (and value (null (cdr value)) (ident-p (first value))
+                           (first value))))
+        ;; the CSS-wide keywords: initial is the guaranteed-invalid value,
+        ;; inherit and unset take the value of the parent
+        (cond ((and keyword (ident-is keyword "initial"))
+               (setf (gethash (car pair) table) :invalid))
+              ((and keyword (or (ident-is keyword "inherit") (ident-is keyword "unset")))
+               (remhash (car pair) table))
+              (t (setf (gethash (car pair) table) (cons :raw (cdr pair)))))))
     (setf vars (make-vars table parent-vars))
     (labels ((resolve (name)
                (multiple-value-bind (value found) (gethash name table)
