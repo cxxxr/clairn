@@ -71,14 +71,12 @@ Lisp integers (and returns a Lisp integer)."
 
 (declaim (inline js-mul))
 (defun js-mul (a b)
-  (cond ((and (smi-p a) (smi-p b)
-              (< -23170 a 23170) (< -23170 b 23170)
-              (not (eql a 0)) (not (eql b 0)))
-         (* a b))
-        ((and (smi-p a) (smi-p b) (not (eql a 0)) (not (eql b 0)))
-         ;; the product may leave the smi range
+  (cond ((and (smi-p a) (smi-p b))
          (let ((r (* a b)))
-           (if (smi-p r) r (f64* (float a 1d0) (float b 1d0)))))
+           (cond ((eql r 0) (if (or (< a 0) (< b 0)) -0d0 0))
+                 ((smi-p r) r)
+                 ;; the product left the smi range
+                 (t (f64* (float a 1d0) (float b 1d0))))))
         ((and (typep a 'double-float) (typep b 'double-float)) (f64* a b))
         (t (js-mul-generic a b))))
 

@@ -132,7 +132,7 @@ DEPTH levels up, specialized for the small depths."
               (if (eq v '%tdz) (throw-tdz key) v))
             (let ((shape (obj-shape global)))
               (if (and (eq shape (global-site-shape site))
-                       (eq (aref (the vector (shape-keys shape)) (global-site-index site)) key))
+                       (eq (svref (shape-keys shape) (global-site-index site)) key))
                   (svref (obj-slots global) (global-site-index site))
                   (global-get-slow site typeof))))))))
 
@@ -397,13 +397,14 @@ marks the uninitialized bindings and makes the functions; or NIL."
         (functions (loop for (var . node) in (scope-functions scope)
                          collect (cons (var-index var) (function-node-code node)))))
     ;; the variables of SCOPE live in the environment of its env-scope
-    (let ((depth (scope-depth (scope-env-scope scope) *cscope*)))
+    (let ((depth (scope-depth (scope-env-scope scope) *cscope*))
+          (realm (ctx-realm *ctx*)))
       (cond ((and (null tdz) (null functions)) nil)
             (t (lambda (env)
                  (let ((e (env-up env depth)))
                    (dolist (i tdz) (setf (svref e i) '%tdz))
                    (dolist (f functions)
-                     (setf (svref e (car f)) (make-closure (cdr f) env))))))))))
+                     (setf (svref e (car f)) (make-closure (cdr f) env realm))))))))))
 
 (defmacro with-compile-scope ((scope) &body body)
   `(let ((*cscope* (or ,scope *cscope*))) ,@body))
@@ -443,9 +444,8 @@ compiled contents (compiled inside SCOPE) are BODY-FN."
   (let ((code (function-node-code node)))
     (when (and name-hint (equal (code-name code) "") (null (second node)))
       (setf (code-name code) name-hint))
-    (if (eq (code-kind code) :arrow)
-        (lambda (env) (make-closure code env))
-        (lambda (env) (make-closure code env)))))
+    (let ((realm (ctx-realm *ctx*)))
+      (lambda (env) (make-closure code env realm)))))
 
 (defun anonymous-function-definition-p (node)
   (or (and (eq (car node) :function) (null (second node)))
@@ -462,23 +462,42 @@ NAME (a string) becomes its name."
 
 ;;; ---- the entry of a function
 
+(defun arguments-object-shape (realm mapped strict)
+  "The shape of arguments objects: the properties length, @@iterator, callee."
+  (let ((name (if mapped :mapped-arguments-shape
+                  (if strict :strict-arguments-shape :sloppy-arguments-shape))))
+    (or (intrinsic name realm)
+        (setf (intrinsic name realm)
+              (let ((s (root-shape (realm-object-prototype realm)
+                                   (if mapped *arguments-vtable* nil))))
+                (setf s (shape-transition s (key "length") +attr-hidden+))
+                (setf s (shape-transition s *symbol-iterator* +attr-hidden+))
+                (shape-transition s (key "callee")
+                                  (if strict +attr-accessor+ +attr-hidden+)))))))
+
 (defun make-arguments-object (realm args env mapped-count callee strict)
-  "The arguments object for the argument vector ARGS."
+  "The arguments object for the argument vector ARGS (owned by the object
+from now on)."
+  (declare (simple-vector args) (fixnum mapped-count))
   (let* ((n (length args))
-         (object (if (and env (> mapped-count 0))
-                     (make-js-arguments :shape (mapped-arguments-shape realm) :slots +no-slots+
-                                        :env env
-                                        :map (let ((map (make-array (min n mapped-count))))
-                                               (dotimes (i (length map) map)
-                                                 (setf (svref map i) (1+ i)))))
-                     (make-js-arguments :shape (realm-object-shape realm) :slots +no-slots+))))
-    (setf (obj-elements object) (if (= n 0) nil (copy-seq args)))
-    (add-property object (key "length") n +attr-hidden+)
-    (add-property object *symbol-iterator* (intrinsic :array-values realm) +attr-hidden+)
-    (if strict
-        (let ((thrower (intrinsic :throw-type-error realm)))
-          (add-property object (key "callee") (make-accessor thrower thrower) +attr-accessor+))
-        (add-property object (key "callee") callee +attr-hidden+))
+         (mapped (and env (> mapped-count 0) (> n 0)))
+         (object (make-js-arguments
+                  :shape (arguments-object-shape realm mapped strict)
+                  :slots (vector n
+                                 (intrinsic :array-values realm)
+                                 (if strict
+                                     (or (intrinsic :arguments-callee-thrower realm)
+                                         (setf (intrinsic :arguments-callee-thrower realm)
+                                               (let ((thrower (intrinsic :throw-type-error realm)))
+                                                 (make-accessor thrower thrower))))
+                                     callee)))))
+    (when mapped
+      (setf (arguments-env object) env
+            (arguments-map object)
+            (let ((map (make-array (min n mapped-count))))
+              (dotimes (i (length map) map)
+                (setf (svref map i) (1+ i))))))
+    (setf (obj-elements object) (if (= n 0) nil args))
     object))
 
 (defun coerce-this-sloppy (this realm)
@@ -602,7 +621,7 @@ the frame of a call, or NIL when there is nothing to do."
           (add (lambda (env fn this argc a0 a1 a2 a3 rest)
                  (declare (ignore fn this argc a0 a1 a2 a3 rest))
                  (dolist (f functions)
-                   (setf (svref env (car f)) (make-closure (cdr f) env))))))))
+                   (setf (svref env (car f)) (make-closure (cdr f) env realm))))))))
     (setf steps (nreverse steps))
     (case (length steps)
       (0 nil)
@@ -696,7 +715,9 @@ the function."
   (let* ((node (code-node code))
          (scope (code-scope code))
          (*ctx* (%make-ctx :code code :fscope scope :strict (code-strict code)
-                           :realm *realm* :ret (list nil)
+                           :realm (or (and (code-source code) (source-realm (code-source code)))
+                                      *realm*)
+                           :ret (list nil)
                            :resumable (or (code-generator code) (code-async code))
                            :source (code-source code)))
          (*cscope* scope)

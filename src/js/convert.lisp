@@ -565,7 +565,9 @@ methods like slice; DEFAULT when VALUE is undefined."
     (throw-type-error "Right-hand side of 'instanceof' is not callable"))
   (let ((method (get-method constructor *symbol-has-instance*)))
     (if (not (eq method :undefined))
-        (truthy (call1 method constructor value))
+        (if (eq method (intrinsic :function-has-instance))
+            (ordinary-has-instance constructor value)
+            (truthy (call1 method constructor value)))
         (progn
           (unless (callable-p constructor)
             (throw-type-error "Right-hand side of 'instanceof' is not callable"))

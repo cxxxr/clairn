@@ -1,0 +1,59 @@
+#!/bin/sh
+# Run test262 tests with the JavaScript engine on clysm (in one process:
+# meant for samples, e.g. a directory or a list of files).
+#
+#   scripts/test262-clysm [--no-build] [--out FILE] [--show N] PATH...
+#
+# PATH is a directory or a file below $TEST262_DIR/test, or @FILE naming a
+# file with one absolute test path per line.  Builds build/test262.wasm
+# from the whole clairn/js system first (unless --no-build).
+# The output has the format of scripts/test262-sbcl.
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cd "$root" || exit 1
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+TEST262_DIR=${TEST262_DIR:-/tmp/claude-1000/-home-user-src-clairn/bf8b5009-1a0c-40ca-b048-ab7b37296f0e/scratchpad/js/test262}
+build=1; out=build/test262-clysm-results.txt; show=40
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-build) build=0; shift;;
+    --out) out=$2; shift 2;;
+    --show) show=$2; shift 2;;
+    *) break;;
+  esac
+done
+[ $# -gt 0 ] || { sed -n '2,11p' "$0"; exit 2; }
+mkdir -p build
+if [ $build = 1 ]; then
+  cat > build/test262-clysm.asd <<ASD
+(defsystem "test262-clysm"
+  :depends-on ("clairn/js")
+  :pathname #p"$here/"
+  :components ((:file "test262")))
+ASD
+  "$CLYSM" build --asd "$root/build/test262-clysm.asd" --asd "$root/clairn.asd" --system test262-clysm \
+    --eval '(clairn.platform:run-main (function clairn.js.test262::main-from-list-file))' \
+    -o build/test262.wasm 2>&1 | grep -v '^;' | head -20
+fi
+list=$root/build/test262-clysm-list.txt
+for p in "$@"; do
+  case "$p" in
+    @*) cat "${p#@}";;
+    *) if [ -d "$TEST262_DIR/test/$p" ]; then find "$TEST262_DIR/test/$p" -name '*.js' ! -name '*_FIXTURE*'
+       else echo "$TEST262_DIR/test/$p"; fi;;
+  esac
+done | sort > "$list"
+"$CLYSM" exec build/test262.wasm "$TEST262_DIR/" "$list" | grep '^RESULT ' > "$out"
+python3 - "$out" "$show" <<'PY'
+import sys
+out, show = sys.argv[1], int(sys.argv[2])
+p = f = s = 0; fails = []
+for line in open(out, encoding='utf-8', errors='replace'):
+    kind = line.split(' ', 2)[1]
+    if kind == 'pass': p += 1
+    elif kind == 'fail': f += 1; fails.append(line.rstrip('\n')[12:])
+    else: s += 1
+for x in fails[:show]: print('FAIL', x[:260])
+if len(fails) > show: print('... and %d more failures (see %s)' % (len(fails) - show, out))
+print('TOTAL: %d passed, %d failed (%.1f%%), %d skipped' % (p, f, 100.0 * p / max(1, p + f), s))
+PY

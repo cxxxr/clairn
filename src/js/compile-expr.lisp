@@ -123,10 +123,18 @@
                  (let ((p (shape-proto shape)) (plain t))
                    (loop
                      (when (eq p :null) (return))
-                     (let ((ps (obj-shape p)))
-                       (when (or (shape-vtable ps) (>= (shape-lookup ps key) 0)
+                     (let* ((ps (obj-shape p))
+                            (pinfo (if (shape-vtable ps) 0 (shape-lookup ps key))))
+                       (declare (fixnum pinfo))
+                       (when (or (shape-vtable ps)
                                  (and (js-array-p p) (eq key (key "length"))))
                          (setf plain nil)
+                         (return))
+                       (when (>= pinfo 0)
+                         ;; a writable data property of a prototype is just shadowed
+                         (when (or (logtest pinfo +attr-accessor+)
+                                   (not (logtest pinfo +attr-writable+)))
+                           (setf plain nil))
                          (return))
                        (setf p (shape-proto ps))))
                    (if plain
@@ -355,7 +363,15 @@
          (:call-eval (compile-call-eval node))
          (:%call-this (compile-call-this node))
          (:new (compile-new node))
-         (:member (compile-member-get (compile-expr (second node)) (name-key (third node))))
+         (:member
+          (let ((slot (local-slot (second node)))
+                (key (name-key (third node))))
+            (if (and slot (not (eq key (key "length"))))
+                (let ((ic (make-ic key))
+                      (vm *vm*))
+                  (declare (fixnum slot))
+                  (lambda (env) (ic-load ic (svref env slot) vm)))
+                (compile-member-get (compile-expr (second node)) key))))
          (:index (compile-index-get (compile-expr (second node)) (compile-expr (third node))))
          (:private-member
           (let ((object (compile-expr (second node)))
@@ -825,19 +841,62 @@ closure computing the key or NIL."
         ((string= op "^") (lambda (a b) (js-bitxor a b)))
         (t (error "unknown binary operator ~A" op))))
 
+(defun local-slot (node)
+  "The slot of NODE in the current environment when NODE is a plain local
+variable read (no check, no dynamic scope), else NIL."
+  (and (eq (car node) :id)
+       (let ((var (id-var node)))
+         (and var
+              (not (id-check node))
+              (null (id-dynamics node))
+              (member (var-kind var) '(:var :param :let :const :function :catch :temp :class
+                                       :block-function :catch-pattern :fname :arguments))
+              (not (and (eq (var-kind var) :param) (eq (var-data var) :tdz)))
+              (= (var-depth var *cscope*) 0)
+              (var-index var)))))
+
 (defmacro binary-closures (left right left-node right-node (a b) form)
   "A closure computing FORM with A and B bound to the values of the
-operands, specialized for a constant right operand."
-  (declare (ignore left-node))
-  `(if (member (car ,right-node) '(:num :str))
-       (let ((,b (second ,right-node)))
-         (lambda (env)
-           (let ((,a (funcall ,left env)))
-             ,form)))
-       (lambda (env)
-         (let* ((,a (funcall ,left env))
-                (,b (funcall ,right env)))
-           ,form))))
+operands, specialized for operands that are local variables or constants."
+  `(let ((%ls (local-slot ,left-node))
+         (%rs (local-slot ,right-node)))
+     (cond ((member (car ,right-node) '(:num :str))
+            (let ((,b (second ,right-node)))
+              (if %ls
+                  (let ((%i %ls))
+                    (declare (fixnum %i))
+                    (lambda (env)
+                      (let ((,a (svref env %i)))
+                        ,form)))
+                  (lambda (env)
+                    (let ((,a (funcall ,left env)))
+                      ,form)))))
+           ((and %ls %rs)
+            (let ((%i %ls) (%j %rs))
+              (declare (fixnum %i %j))
+              (lambda (env)
+                (let* ((,a (svref env %i))
+                       (,b (svref env %j)))
+                  ,form))))
+           (%ls
+            (let ((%i %ls))
+              (declare (fixnum %i))
+              (lambda (env)
+                (let* ((,a (svref env %i))
+                       (,b (funcall ,right env)))
+                  ,form))))
+           (%rs
+            (let ((%j %rs))
+              (declare (fixnum %j))
+              (lambda (env)
+                (let* ((,a (funcall ,left env))
+                       (,b (svref env %j)))
+                  ,form))))
+           (t
+            (lambda (env)
+              (let* ((,a (funcall ,left env))
+                     (,b (funcall ,right env)))
+                ,form))))))
 
 (defmacro strict-equal-inline (a b)
   `(let ((%a ,a) (%b ,b))

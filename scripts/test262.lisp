@@ -33,10 +33,19 @@
 
 (defun read-file-text (path)
   "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."
-  (with-open-file (in path :element-type '(unsigned-byte 8))
-    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
-      (read-sequence octets in)
-      (clairn.js::utf8-decode-to-utf16-lenient octets))))
+  (clairn.js::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path)))
+
+(defun split-string (string separator)
+  (let ((result '()) (start 0))
+    (loop
+      (let ((pos (position separator string :start start)))
+        (push (subseq string start (or pos (length string))) result)
+        (if pos (setf start (1+ pos)) (return))))
+    (nreverse result)))
+
+(defun string-suffix-p (string suffix)
+  (let ((start (- (length string) (length suffix))))
+    (and (>= start 0) (string= suffix string :start2 start))))
 
 ;;; ---- the front matter
 
@@ -50,8 +59,7 @@
   "The items of a YAML flow list like [a, b]."
   (let ((open (position #\[ text)) (close (position #\] text :from-end t)))
     (if (and open close)
-        (remove "" (mapcar #'trim (uiop:split-string (subseq text (1+ open) close)
-                                                     :separator '(#\,)))
+        (remove "" (mapcar #'trim (split-string (subseq text (1+ open) close) #\,))
                 :test #'string=)
         '())))
 
@@ -60,7 +68,7 @@
          (start (search "/*---" source))
          (end (and start (search "---*/" source :start2 start))))
     (when (and start end)
-      (let ((lines (uiop:split-string (subseq source (+ start 5) end) :separator '(#\Newline)))
+      (let ((lines (split-string (subseq source (+ start 5) end) #\Newline))
             (current nil))
         (dolist (raw lines)
           (let* ((line (string-right-trim '(#\Return #\Space) raw))
@@ -150,16 +158,20 @@
 
 (defun module-file-loader (specifier referrer)
   "Load the module SPECIFIER relative to the file REFERRER."
-  (let* ((dir (directory-namestring referrer))
-         (path (namestring (merge-pathnames specifier dir)))
-         (true (probe-file path)))
-    (unless true (error "no such file: ~A" path))
-    (values (read-file-text true) (namestring true))))
+  (let* ((slash (position #\/ referrer :from-end t))
+         (parts (split-string (concatenate 'string (subseq referrer 0 (1+ slash)) specifier) #\/))
+         (out '()))
+    (dolist (p parts)
+      (cond ((string= p "."))
+            ((string= p "..") (pop out))
+            (t (push p out))))
+    (let ((path (format nil "~{~A~^/~}" (reverse out))))
+      (values (read-file-text path) path))))
 
 (defun run-module-test (text path realm)
   (setf (clairn.js::realm-module-loader realm) #'module-file-loader)
   (multiple-value-bind (m result)
-      (clairn.js::run-module text :name (namestring (truename path)) :realm realm)
+      (clairn.js::run-module text :name path :realm realm)
     (declare (ignore m))
     (clairn.js::run-microtasks realm)
     (when (and (clairn.js::js-promise-p result)
@@ -287,7 +299,7 @@ or (:skip . reason)."
 (defun group-of (path)
   "The directory of PATH two levels below test/."
   (let* ((rel (relative-name path))
-         (parts (uiop:split-string rel :separator '(#\/))))
+         (parts (split-string rel #\/)))
     (format nil "~{~A~^/~}" (subseq parts 0 (min 2 (max 1 (1- (length parts))))))))
 
 (defun run-paths (files &key (stream *standard-output*))
@@ -295,7 +307,7 @@ or (:skip . reason)."
 failure and a line RESULT for each file run:
   RESULT pass|fail|skip <relative path> <mode> [reason]"
   (dolist (file files)
-    (unless (or (search "_FIXTURE" file) (not (uiop:string-suffix-p file ".js")))
+    (unless (or (search "_FIXTURE" file) (not (string-suffix-p file ".js")))
       (dolist (result (run-file file))
         (destructuring-bind (mode . reason) result
           (cond ((eq mode :skip)
@@ -314,3 +326,13 @@ failure and a line RESULT for each file run:
                      while line
                      when (> (length line) 0) collect line)))
     (run-paths files)))
+
+(defun main-from-list-file ()
+  "The entry on clysm: the last command line argument names a file with
+the test files, one per line; the one before it is the root of test262."
+  (let* ((args (clairn.platform:command-line-arguments))
+         (list-file (first (last args)))
+         (root (first (last args 2)))
+         (text (clairn.js::utf16-to-lisp-string (read-file-text list-file))))
+    (setf *test262-root* root)
+    (run-paths (remove "" (split-string text #\Newline) :test #'string=))))

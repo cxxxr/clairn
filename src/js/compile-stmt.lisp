@@ -26,12 +26,25 @@ undefined (compound statements start that way)."
                (declare (function make))
                (lambda (env) (funcall make env) nil)))))
       (:expr
-       (let ((f (compile-expr (second node)))
-             (cell (ctx-completion *ctx*)))
-         (declare (function f))
-         (if cell
-             (lambda (env) (setf (car cell) (funcall f env)) nil)
-             (lambda (env) (funcall f env) nil))))
+       (let* ((e (second node))
+              (cell (ctx-completion *ctx*))
+              (slot (and (null cell) (eq (car e) :assign) (equal (second e) "=")
+                         (not (anonymous-function-definition-p (fourth e)))
+                         (let ((target (third e)))
+                           (and (eq (car target) :id)
+                                (let ((var (id-var target)))
+                                  (and var (member (var-kind var) '(:var :param :let :temp))))
+                                (local-slot target))))))
+         (if slot
+             ;; local = value;
+             (let ((value (compile-expr (fourth e))))
+               (declare (function value) (fixnum slot))
+               (lambda (env) (setf (svref env slot) (funcall value env)) nil))
+             (let ((f (compile-expr e)))
+               (declare (function f))
+               (if cell
+                   (lambda (env) (setf (car cell) (funcall f env)) nil)
+                   (lambda (env) (funcall f env) nil))))))
       (:block (compile-block (second node) (third node)))
       (:%stmts (compile-statements (second node)))
       ((:empty :debugger :%declare) nil)

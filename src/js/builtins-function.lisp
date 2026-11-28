@@ -89,8 +89,9 @@
         f))
     (defnative proto "toString" 0 (this) (function-source-text this))
     (put proto *symbol-has-instance*
-         (make-native-function "[Symbol.hasInstance]" 1
-                               (native (this v) (ordinary-has-instance this v)))
+         (setf (intrinsic :function-has-instance realm)
+               (make-native-function "[Symbol.hasInstance]" 1
+                                     (native (this v) (ordinary-has-instance this v))))
          +attr-none+)
     ;; %ThrowTypeError%
     (let ((thrower (make-native-function

@@ -105,8 +105,3 @@
        (and (ordinary-delete object key)
             (progn (when slot (setf (svref (arguments-map object) key) nil))
                    t))))))
-
-(defun mapped-arguments-shape (realm)
-  (or (realm-arguments-shape realm)
-      (setf (realm-arguments-shape realm)
-            (root-shape (realm-object-prototype realm) *arguments-vtable*))))

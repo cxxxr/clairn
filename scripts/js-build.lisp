@@ -16,7 +16,7 @@
                                               (directory-namestring *load-truename*))))))
     (ensure-directories-exist (if (char= (char dir (1- (length dir))) #\/) dir (format nil "~A/" dir)))))
 (defvar *ok* t)
-(defvar *recompile-rest* nil "a file was recompiled: the later ones too (macros, structures)")
+(defvar *newest-source* 0 "the newest write date of the sources seen so far")
 (defvar *core-builtins* '("builtins-object" "builtins-function" "builtins-error" "builtins-iterator" "builtins-global"))
 (defun build-js (&key (system "clairn/js") (mine :all) (compile t))
   "MINE: :all, or a list of the builtins-* file names to load besides the core ones."
@@ -30,11 +30,11 @@
       (let* ((src (asdf:component-pathname c))
              (fasl (merge-pathnames (format nil "~A.fasl" (pathname-name src)) *fasl-dir*))
              (failed nil))
+        ;; a fasl is stale when its source or any source before it is newer
+        (setf *newest-source* (max *newest-source* (file-write-date src)))
         (when (and compile
                    (or (not (probe-file fasl))
-                       (>= (file-write-date src) (file-write-date fasl))
-                       *recompile-rest*))
-          (setf *recompile-rest* t)
+                       (>= *newest-source* (file-write-date fasl))))
           (let ((out (make-string-output-stream)))
             (multiple-value-bind (f warn fail)
                 (let ((real *standard-output*))

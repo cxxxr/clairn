@@ -358,11 +358,10 @@ generator; 4: constructor; 5: class."
                            fn object argc a0 a1 a2 a3 rest)))
       (if (js-object-p result) result object))))
 
-(defun make-closure (code env)
+(defun make-closure (code env &optional (realm *realm*))
   "The function object of the function literal CODE closed over ENV."
   (declare (optimize speed))
-  (let* ((realm *realm*)
-         (index (closure-kind-index code))
+  (let* ((index (closure-kind-index code))
          (shape (closure-shape realm index)))
     (make-js-closure :shape shape
                      :slots (if (>= index 2)
