@@ -1,0 +1,713 @@
+;;;; The compiler, part 1: the context, variables, the entries of functions.
+;;;;
+;;;; The compiler turns the analyzed tree into Lisp closures.  An expression
+;;;; becomes (lambda (env) ...) returning its value; a statement becomes
+;;;; (lambda (env) ...) returning its completion: NIL when it completed
+;;;; normally, or
+;;;;     %BREAK %CONTINUE          an unlabelled break / continue
+;;;;     a LABEL structure         break to that label
+;;;;     (:continue . LABEL)       continue that label (the cons is unique per label)
+;;;;     %RETURN                   return; the value is in the return cell of the function
+;;;; ENV is the current environment: a simple vector whose element 0 is the
+;;;; enclosing environment.
+
+(in-package :clairn.js)
+
+(defstruct (ctx (:constructor %make-ctx))
+  code                  ; the CODE being compiled (NIL for a script)
+  fscope                ; its function-like scope
+  strict
+  realm
+  ret                   ; the return cell: a cons whose car receives the value of `return`
+  (completion nil)      ; scripts and evals: a cons whose car is the completion value
+  (resumable nil)       ; a generator or async function
+  (source nil))
+
+(defvar *ctx* nil)
+(defvar *cscope* nil "The scope of the code being compiled.")
+
+(defstruct (label (:constructor make-label (name)))
+  name
+  (continue-marker nil))
+
+(defvar *labels* nil "The labels around the statement being compiled: alist name -> LABEL.")
+(defvar *pending-labels* nil "The labels directly on the statement being compiled.")
+
+(defmacro strict-p () `(ctx-strict *ctx*))
+
+;;; ---- environments
+
+(declaim (inline env-up))
+(defun env-up (env depth)
+  (declare (fixnum depth))
+  (loop repeat depth do (setf env (svref env 0)))
+  env)
+
+(defmacro depth-lambda ((depth env-var) &body body)
+  "A (lambda (env) ...) whose BODY sees ENV-VAR bound to the environment
+DEPTH levels up, specialized for the small depths."
+  `(case ,depth
+     (0 (lambda (env) (let ((,env-var env)) ,@body)))
+     (1 (lambda (env) (let ((,env-var (svref env 0))) ,@body)))
+     (2 (lambda (env) (let ((,env-var (svref (svref env 0) 0))) ,@body)))
+     (t (let ((%depth ,depth))
+          (lambda (env) (let ((,env-var (env-up env %depth))) ,@body))))))
+
+(defmacro depth-lambda2 ((depth env-var arg) &body body)
+  "Like DEPTH-LAMBDA for a (lambda (env ARG) ...)."
+  `(case ,depth
+     (0 (lambda (env ,arg) (let ((,env-var env)) ,@body)))
+     (1 (lambda (env ,arg) (let ((,env-var (svref env 0))) ,@body)))
+     (t (let ((%depth ,depth))
+          (lambda (env ,arg) (let ((,env-var (env-up env %depth))) ,@body))))))
+
+(defun throw-tdz (name)
+  (throw-reference-error "Cannot access '~A' before initialization"
+                         (if (pkey-p name) (pkey-name name) name)))
+
+(defun throw-not-defined (key)
+  (throw-reference-error "~A is not defined" (pkey-name key)))
+
+(defun throw-const-assign (name)
+  (throw-type-error "Assignment to constant variable '~A'."
+                    (if (pkey-p name) (pkey-name name) name)))
+
+;;; ---- global variables
+
+(defstruct (global-site (:constructor make-global-site (key realm)))
+  key realm
+  (cell nil)            ; the BINDING of a global lexical, once found
+  (shape nil)           ; the shape of the global object when the property was found
+  (index 0 :type fixnum))
+
+(defun global-site-lookup (site)
+  "Find where the global variable of SITE is.  Returns :cell, :property or NIL."
+  (let* ((realm (global-site-realm site))
+         (key (global-site-key site))
+         (cell (gethash key (realm-lexicals realm))))
+    (cond (cell (setf (global-site-cell site) cell) :cell)
+          (t
+           (let* ((global (realm-global realm))
+                  (shape (obj-shape global)))
+             (cond ((and (null (shape-vtable shape)) (shape-dict shape))
+                    (let ((info (shape-lookup shape key)))
+                      (cond ((and (>= info 0) (not (logtest info +attr-accessor+)))
+                             (setf (global-site-shape site) shape
+                                   (global-site-index site) (info-index info))
+                             :property)
+                            ((js-has-property global key) :slow)
+                            (t nil))))
+                   ((js-has-property global key) :slow)
+                   (t nil)))))))
+
+(defun global-missing (site)
+  "The value of a global variable that does not exist, from the embedder, or %ABSENT."
+  (let ((hook (getf (realm-hooks (global-site-realm site)) :global-missing)))
+    (if hook
+        (funcall hook (pkey-name (global-site-key site)))
+        '%absent)))
+
+(defun global-get-slow (site typeof)
+  (let ((where (global-site-lookup site)))
+    (case where
+      (:cell (let ((v (binding-value (global-site-cell site))))
+               (if (eq v '%tdz) (throw-tdz (global-site-key site)) v)))
+      ((:property :slow)
+       (let ((global (realm-global (global-site-realm site))))
+         (js-get global (global-site-key site) global)))
+      (t (let ((v (global-missing site)))
+           (cond ((not (eq v '%absent)) v)
+                 (typeof :undefined)
+                 (t (throw-not-defined (global-site-key site)))))))))
+
+(defun compile-global-get (key &optional typeof)
+  (let* ((realm (ctx-realm *ctx*))
+         (site (make-global-site key realm))
+         (global (realm-global realm)))
+    (lambda (env)
+      (declare (ignore env))
+      (let ((cell (global-site-cell site)))
+        (if cell
+            (let ((v (binding-value cell)))
+              (if (eq v '%tdz) (throw-tdz key) v))
+            (let ((shape (obj-shape global)))
+              (if (and (eq shape (global-site-shape site))
+                       (eq (aref (the vector (shape-keys shape)) (global-site-index site)) key))
+                  (svref (obj-slots global) (global-site-index site))
+                  (global-get-slow site typeof))))))))
+
+(defun global-set (site value strict)
+  (let ((where (or (and (global-site-cell site) :cell) (global-site-lookup site)))
+        (key (global-site-key site))
+        (global (realm-global (global-site-realm site))))
+    (case where
+      (:cell (let ((cell (global-site-cell site)))
+               (cond ((eq (binding-value cell) '%tdz) (throw-tdz key))
+                     ((not (binding-mutable cell)) (throw-const-assign key))
+                     (t (setf (binding-value cell) value)))))
+      ((:property :slow)
+       (unless (js-set global key value global)
+         (when strict
+           (throw-type-error "Cannot assign to read only property '~A' of object"
+                             (pkey-name key)))))
+      (t (if strict
+             (throw-not-defined key)
+             (js-set global key value global))))
+    value))
+
+(defun compile-global-set (key)
+  (let* ((site (make-global-site key (ctx-realm *ctx*)))
+         (strict (strict-p)))
+    (lambda (env value)
+      (declare (ignore env))
+      (global-set site value strict))))
+
+;;; ---- lookups that pass `with` scopes and functions with a sloppy eval
+
+(defun with-object-has (object key)
+  "True when the with-object OBJECT provides the variable KEY."
+  (and (js-has-property object key)
+       (let ((unscopables (js-get object *symbol-unscopables*)))
+         (not (and (js-object-p unscopables)
+                   (truthy (js-get unscopables key)))))))
+
+(defun dynamic-steps (dynamics)
+  "For each scope of DYNAMICS: (depth . slot), slot NIL for a with scope."
+  (mapcar (lambda (s)
+            (cons (scope-depth s *cscope*)
+                  (if (eq (scope-kind s) :with) nil (scope-dynamic-slot s))))
+          dynamics))
+
+(defmacro do-dynamic-steps ((steps env key &key object binding) &body fallback)
+  "Look for KEY in the scopes of STEPS; evaluate OBJECT (with OBJ bound to
+the with-object that has it) or BINDING (with B bound to the eval-made
+BINDING); when none has it, FALLBACK."
+  `(dolist (step ,steps (progn ,@fallback))
+     (let ((e (env-up ,env (the fixnum (car step)))))
+       (if (cdr step)
+           (let ((table (svref e (cdr step))))
+             (when table
+               (let ((b (gethash ,key table)))
+                 (when b (return ,binding)))))
+           (let ((obj (svref e 1)))
+             (when (with-object-has obj ,key)
+               (return ,object)))))))
+
+;;; ---- reading a variable
+
+(defun compile-var-get (var depth check)
+  (let ((i (var-index var))
+        (name (var-name var)))
+    (declare (type (or null fixnum) i))
+    (ecase (var-kind var)
+      (:global-lexical
+       (let ((cell (var-cell var)))
+         (if cell
+             (lambda (env)
+               (declare (ignore env))
+               (let ((v (binding-value cell)))
+                 (if (eq v '%tdz) (throw-tdz name) v)))
+             (compile-global-get name))))
+      (:import
+       (multiple-value-bind (menv index) (resolve-import-var var)
+         (if (eq menv :namespace)
+             (lambda (env) (declare (ignore env)) index)
+             (lambda (env)
+               (declare (ignore env))
+               (let ((v (svref menv index)))
+                 (if (eq v '%tdz) (throw-tdz name) v))))))
+      ((:var :param :let :const :class :function :block-function :catch :catch-pattern :fname
+        :arguments :this :this-derived :new-target :fn :temp :private)
+       (if check
+           (depth-lambda (depth e)
+             (let ((v (svref e i)))
+               (if (eq v '%tdz) (throw-tdz name) v)))
+           (depth-lambda (depth e) (svref e i)))))))
+
+(defun compile-id-get (node &optional typeof)
+  (let ((var (id-var node))
+        (dynamics (id-dynamics node))
+        (key (name-key (second node))))
+    (let ((static (if var
+                      (compile-var-get var (var-depth var *cscope*) (id-check node))
+                      (compile-global-get key typeof))))
+      (if dynamics
+          (let ((steps (dynamic-steps dynamics)))
+            (lambda (env)
+              (do-dynamic-steps (steps env key
+                                 :object (js-get obj key obj)
+                                 :binding (binding-value b))
+                (funcall (the function static) env))))
+          static))))
+
+(defun compile-id-get-with-this (node)
+  "For a call f(...): a closure returning two values, the function and the
+this value (the with-object when F comes from one)."
+  (let ((dynamics (id-dynamics node))
+        (key (name-key (second node)))
+        (static (compile-id-get (list* :id (second node)
+                                       (let ((var (id-var node)))
+                                         (if (id-check node) (list var t nil) var))))))
+    (let ((steps (dynamic-steps dynamics)))
+      (lambda (env)
+        (do-dynamic-steps (steps env key
+                           :object (values (js-get obj key obj) obj)
+                           :binding (values (binding-value b) :undefined))
+          (values (funcall (the function static) env) :undefined))))))
+
+;;; ---- writing a variable
+
+(defun compile-var-set (var depth check init)
+  "A (lambda (env value)) that stores into VAR and returns the value.
+INIT: this is the initialization of the binding (no checks)."
+  (let ((i (var-index var))
+        (name (var-name var))
+        (strict (strict-p)))
+    (ecase (var-kind var)
+      (:global-lexical
+       (let ((cell (var-cell var)))
+         (cond ((null cell) (compile-global-set name))
+               (init (lambda (env value) (declare (ignore env))
+                       (setf (binding-value cell) value)))
+               (t (lambda (env value)
+                    (declare (ignore env))
+                    (cond ((eq (binding-value cell) '%tdz) (throw-tdz name))
+                          ((not (binding-mutable cell)) (throw-const-assign name))
+                          (t (setf (binding-value cell) value))))))))
+      (:import
+       (if init
+           (multiple-value-bind (menv index) (resolve-import-var var)
+             (lambda (env value) (declare (ignore env)) (setf (svref menv index) value)))
+           (lambda (env value) (declare (ignore env value)) (throw-const-assign name))))
+      ((:const)
+       (cond (init (depth-lambda2 (depth e value) (setf (svref e i) value)))
+             (check (depth-lambda2 (depth e value)
+                      (if (eq (svref e i) '%tdz) (throw-tdz name) (throw-const-assign name))
+                      value))
+             (t (lambda (env value) (declare (ignore env value)) (throw-const-assign name)))))
+      (:fname
+       (cond (init (depth-lambda2 (depth e value) (setf (svref e i) value)))
+             (strict (lambda (env value) (declare (ignore env value)) (throw-const-assign name)))
+             (t (lambda (env value) (declare (ignore env)) value))))
+      ((:var :param :let :class :function :block-function :catch :catch-pattern :arguments :temp
+        :this :this-derived :new-target :fn :private)
+       (if (and check (not init))
+           (depth-lambda2 (depth e value)
+             (if (eq (svref e i) '%tdz)
+                 (throw-tdz name)
+                 (setf (svref e i) value)))
+           (depth-lambda2 (depth e value) (setf (svref e i) value)))))))
+
+(defun compile-id-set (node &optional init)
+  "A (lambda (env value)) that assigns to the identifier NODE."
+  (let ((var (id-var node))
+        (dynamics (id-dynamics node))
+        (key (name-key (second node)))
+        (strict (strict-p)))
+    (let ((static (if var
+                      (compile-var-set var (var-depth var *cscope*) (id-check node) init)
+                      (compile-global-set key))))
+      (if (and dynamics (not init))
+          (let ((steps (dynamic-steps dynamics)))
+            (lambda (env value)
+              (do-dynamic-steps (steps env key
+                                 :object (progn (put-value obj key value strict) value)
+                                 :binding (setf (binding-value b) value))
+                (funcall (the function static) env value))))
+          static))))
+
+(defun compile-id-reference (node)
+  "For assignments that must resolve the identifier before the right-hand
+side is evaluated (`with` scopes): a (lambda (env)) returning the
+with-object that holds the variable now, or NIL."
+  (let ((dynamics (id-dynamics node))
+        (key (name-key (second node))))
+    (and (some (lambda (s) (eq (scope-kind s) :with)) dynamics)
+         (let ((steps (dynamic-steps dynamics)))
+           (lambda (env)
+             (do-dynamic-steps (steps env key :object obj :binding nil)
+               nil))))))
+
+;;; ---- this, new.target, the active function
+
+(defun compile-special-get (which)
+  (let ((var (special-var which *cscope* nil)))
+    (cond ((null var)
+           (ecase which
+             (:this (let ((this (if (eq (scope-kind (scope-function (outermost-scope *cscope*))) :module)
+                                    :undefined
+                                    (realm-global-this (ctx-realm *ctx*)))))
+                      (if (in-module-p *cscope*)
+                          (lambda (env) (declare (ignore env)) :undefined)
+                          (lambda (env) (declare (ignore env)) this))))
+             (:new-target (lambda (env) (declare (ignore env)) :undefined))
+             (:fn (lambda (env) (declare (ignore env)) :undefined))))
+          ((eq (var-kind var) :this-derived)
+           (let ((i (var-index var)))
+             (depth-lambda ((var-depth var *cscope*) e)
+               (let ((v (svref e i)))
+                 (if (eq v '%tdz)
+                     (throw-reference-error "Must call super constructor in derived class before accessing 'this' or returning from derived constructor")
+                     v)))))
+          (t (compile-var-get var (var-depth var *cscope*) nil)))))
+
+(defun outermost-scope (scope)
+  (loop while (scope-parent scope) do (setf scope (scope-parent scope)))
+  scope)
+
+(defun in-module-p (scope)
+  (loop for s = scope then (scope-parent s)
+        while s
+        do (when (eq (scope-kind s) :module) (return t))
+           (when (eq (scope-kind s) :script) (return nil))))
+
+;;; ---- sequences of statements
+
+(defun compile-statements (stmts)
+  "A statement closure running the statements STMTS in order."
+  (let ((fns (remove nil (mapcar #'compile-stmt stmts))))
+    (sequence-closure fns)))
+
+(defun sequence-closure (fns)
+  (case (length fns)
+    (0 (lambda (env) (declare (ignore env)) nil))
+    (1 (first fns))
+    (2 (let ((a (first fns)) (b (second fns)))
+         (declare (function a b))
+         (lambda (env) (or (funcall a env) (funcall b env)))))
+    (3 (let ((a (first fns)) (b (second fns)) (c (third fns)))
+         (declare (function a b c))
+         (lambda (env) (or (funcall a env) (funcall b env) (funcall c env)))))
+    (4 (let ((a (first fns)) (b (second fns)) (c (third fns)) (d (fourth fns)))
+         (declare (function a b c d))
+         (lambda (env) (or (funcall a env) (funcall b env) (funcall c env) (funcall d env)))))
+    (t (let ((v (coerce fns 'simple-vector)))
+         (lambda (env)
+           (let ((n (length v)))
+             (dotimes (i n nil)
+               (let ((c (funcall (the function (svref v i)) env)))
+                 (when c (return c))))))))))
+
+;;; ---- entering a scope
+
+(defun scope-entry-actions (scope)
+  "A (lambda (env)) that prepares the environment of SCOPE (already made):
+marks the uninitialized bindings and makes the functions; or NIL."
+  (let ((tdz (remove-duplicates (scope-tdz-slots scope)))
+        (functions (loop for (var . node) in (scope-functions scope)
+                         collect (cons (var-index var) (function-node-code node)))))
+    ;; the variables of SCOPE live in the environment of its env-scope
+    (let ((depth (scope-depth (scope-env-scope scope) *cscope*)))
+      (cond ((and (null tdz) (null functions)) nil)
+            (t (lambda (env)
+                 (let ((e (env-up env depth)))
+                   (dolist (i tdz) (setf (svref e i) '%tdz))
+                   (dolist (f functions)
+                     (setf (svref e (car f)) (make-closure (cdr f) env))))))))))
+
+(defmacro with-compile-scope ((scope) &body body)
+  `(let ((*cscope* (or ,scope *cscope*))) ,@body))
+
+(defun wrap-scope (scope body-fn &optional copy-from-parent)
+  "The statement closure for a block whose scope is SCOPE and whose
+compiled contents (compiled inside SCOPE) are BODY-FN."
+  (declare (ignore copy-from-parent))
+  (cond ((null scope) body-fn)
+        (t
+         (let ((actions (let ((*cscope* scope)) (scope-entry-actions scope)))
+               (size (scope-size scope)))
+           (cond ((scope-has-env scope)
+                  (if actions
+                      (lambda (env)
+                        (let ((new (make-array size :initial-element :undefined)))
+                          (setf (svref new 0) env)
+                          (funcall (the function actions) new)
+                          (funcall (the function body-fn) new)))
+                      (lambda (env)
+                        (let ((new (make-array size :initial-element :undefined)))
+                          (setf (svref new 0) env)
+                          (funcall (the function body-fn) new)))))
+                 (actions
+                  (lambda (env)
+                    (funcall (the function actions) env)
+                    (funcall (the function body-fn) env)))
+                 (t body-fn))))))
+
+(defun compile-block (stmts scope)
+  (wrap-scope scope (with-compile-scope (scope) (compile-statements stmts))))
+
+;;; ---- function literals
+
+(defun compile-function-expression (node &optional name-hint)
+  "The closure that makes the function object of the :function NODE."
+  (let ((code (function-node-code node)))
+    (when (and name-hint (equal (code-name code) "") (null (second node)))
+      (setf (code-name code) name-hint))
+    (if (eq (code-kind code) :arrow)
+        (lambda (env) (make-closure code env))
+        (lambda (env) (make-closure code env)))))
+
+(defun anonymous-function-definition-p (node)
+  (or (and (eq (car node) :function) (null (second node)))
+      (and (eq (car node) :class) (null (second node)))))
+
+(defun compile-named-expr (node name)
+  "Compile the expression NODE; when it is an anonymous function or class,
+NAME (a string) becomes its name."
+  (cond ((and (eq (car node) :function) (null (second node)))
+         (compile-function-expression node name))
+        ((and (eq (car node) :class) (null (second node)))
+         (compile-class node name))
+        (t (compile-expr node))))
+
+;;; ---- the entry of a function
+
+(defun make-arguments-object (realm args env mapped-count callee strict)
+  "The arguments object for the argument vector ARGS."
+  (let* ((n (length args))
+         (object (if (and env (> mapped-count 0))
+                     (make-js-arguments :shape (mapped-arguments-shape realm) :slots +no-slots+
+                                        :env env
+                                        :map (let ((map (make-array (min n mapped-count))))
+                                               (dotimes (i (length map) map)
+                                                 (setf (svref map i) (1+ i)))))
+                     (make-js-arguments :shape (realm-object-shape realm) :slots +no-slots+))))
+    (setf (obj-elements object) (if (= n 0) nil (copy-seq args)))
+    (add-property object (key "length") n +attr-hidden+)
+    (add-property object *symbol-iterator* (intrinsic :array-values realm) +attr-hidden+)
+    (if strict
+        (let ((thrower (intrinsic :throw-type-error realm)))
+          (add-property object (key "callee") (make-accessor thrower thrower) +attr-accessor+))
+        (add-property object (key "callee") callee +attr-hidden+))
+    object))
+
+(defun coerce-this-sloppy (this realm)
+  (cond ((js-object-p this) this)
+        ((or (eq this :undefined) (eq this :null)) (realm-global-this realm))
+        (t (to-object this))))
+
+(defun compile-prologue (code scope)
+  "A (lambda (env fn this argc a0 a1 a2 a3 rest)) that finishes setting up
+the frame of a call, or NIL when there is nothing to do."
+  (let* ((node (code-node code))
+         (params (third node))
+         (plist (cddddr node))
+         (strict (code-strict code))
+         (realm (ctx-realm *ctx*))
+         (kind (code-kind code))
+         (steps '())
+         (nparams (scope-param-count scope))
+         (simple (every (lambda (p) (eq (car p) :id)) params)))
+    (declare (ignorable plist))
+    (flet ((add (f) (push f steps)))
+      ;; this
+      (let ((this-var (scope-find scope (key "%this"))))
+        (when (and this-var (not (eq kind :arrow)))
+          (let ((i (var-index this-var)))
+            (cond ((eq (var-kind this-var) :this-derived)
+                   (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                          (declare (ignore fn argc a0 a1 a2 a3 rest))
+                          ;; THIS is %TDZ, or the object when called through Reflect.construct
+                          (setf (svref env i) this))))
+                  (strict
+                   (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                          (declare (ignore fn argc a0 a1 a2 a3 rest))
+                          (setf (svref env i) this))))
+                  (t
+                   (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                          (declare (ignore fn argc a0 a1 a2 a3 rest))
+                          (setf (svref env i) (coerce-this-sloppy this realm)))))))))
+      (let ((nt-var (scope-find scope (key "%new.target"))))
+        (when nt-var
+          (let ((i (var-index nt-var)) (vm *vm*))
+            (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                   (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                   (setf (svref env i) (vm-new-target vm))
+                   (setf (vm-new-target vm) :undefined))))))
+      (when (and (null (scope-find scope (key "%new.target")))
+                 (code-uses-new-target code))
+        (let ((vm *vm*))
+          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                 (declare (ignore env fn this argc a0 a1 a2 a3 rest))
+                 (setf (vm-new-target vm) :undefined)))))
+      (let ((fn-var (scope-find scope (key "%fn"))))
+        (when fn-var
+          (let ((i (var-index fn-var)))
+            (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                   (declare (ignore this argc a0 a1 a2 a3 rest))
+                   (setf (svref env i) fn))))))
+      (let ((fname (and (scope-fname scope) (scope-find scope (scope-fname scope)))))
+        (when (and fname (eq (var-kind fname) :fname))
+          (let ((i (var-index fname)))
+            (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                   (declare (ignore this argc a0 a1 a2 a3 rest))
+                   (setf (svref env i) fn))))))
+      ;; uninitialized lexical bindings
+      (let ((tdz (remove-duplicates
+                  (remove-if (lambda (i)
+                               (let ((v (scope-find scope (key "%this"))))
+                                 (and v (eql (var-index v) i))))
+                             (scope-tdz-slots scope)))))
+        (when tdz
+          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                 (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                 (dolist (i tdz) (setf (svref env i) '%tdz))))))
+      ;; the arguments object
+      (let ((args-var (scope-find scope (key "arguments"))))
+        (when (and args-var (eq (var-kind args-var) :arguments))
+          (let ((i (var-index args-var))
+                (mapped (if (and simple (not strict)) nparams 0)))
+            (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                   (declare (ignore this))
+                   (setf (svref env i)
+                         (make-arguments-object realm (collect-args argc a0 a1 a2 a3 rest)
+                                                env mapped fn strict)))))))
+      ;; parameters beyond the fourth
+      (when (> nparams 4)
+        (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+               (declare (ignore fn this a0 a1 a2 a3) (fixnum argc))
+               (loop for j from 4 below (min argc nparams)
+                     do (setf (svref env (1+ j)) (svref rest (- j 4)))))))
+      ;; parameters that are not plain names
+      (unless simple
+        (let ((j 0))
+          (dolist (p params)
+            (let ((slot (1+ j)) (index j))
+              (case (car p)
+                (:id)
+                (:rest
+                 (let ((bind (compile-binding-pattern (second p) :init)))
+                   (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                          (declare (ignore fn this) (fixnum argc))
+                          (let ((all (collect-args argc a0 a1 a2 a3 rest)))
+                            (funcall (the function bind) env
+                                     (if (> argc index)
+                                         (make-array-from-vector all index argc)
+                                         (make-array-object 0 nil))))))))
+                (t
+                 (let ((bind (compile-binding-pattern p :init)))
+                   (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                          (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                          (funcall (the function bind) env (svref env slot))))))))
+            (incf j))))
+      ;; a sloppy function with a direct eval: the table of the vars it makes
+      (when (scope-dynamic-slot scope)
+        (let ((i (scope-dynamic-slot scope)))
+          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                 (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                 (setf (svref env i) nil)))))
+      ;; hoisted function declarations
+      (let ((functions (loop for (var . fnode) in (scope-functions scope)
+                             collect (cons (var-index var) (function-node-code fnode)))))
+        (when functions
+          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                 (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                 (dolist (f functions)
+                   (setf (svref env (car f)) (make-closure (cdr f) env))))))))
+    (setf steps (nreverse steps))
+    (case (length steps)
+      (0 nil)
+      (1 (first steps))
+      (t (lambda (env fn this argc a0 a1 a2 a3 rest)
+           (dolist (s steps)
+             (funcall (the function s) env fn this argc a0 a1 a2 a3 rest)))))))
+
+(defun compile-function-body (code body)
+  "A (lambda (env)) that runs the statements BODY and returns the value of
+the function."
+  (let ((ret (ctx-ret *ctx*))
+        (kind (code-kind code)))
+    (cond
+      ((eq kind :derived-constructor)
+       (let ((stmts (compile-statements body))
+             (this-get (compile-special-get :this)))
+         (lambda (env)
+           (let ((c (funcall (the function stmts) env)))
+             (if (eq c '%return)
+                 (let ((v (car ret)))
+                   (cond ((js-object-p v) v)
+                         ((eq v :undefined) (funcall (the function this-get) env))
+                         (t (throw-type-error "Derived constructors may only return object or undefined"))))
+                 (funcall (the function this-get) env))))))
+      ((and (= (length body) 1) (eq (car (first body)) :return))
+       (cond ((null (second (first body)))
+              (lambda (env) (declare (ignore env)) :undefined))
+             ((eq kind :field-init)
+              (compile-named-expr (second (first body)) (or (code-data code) "")))
+             (t (compile-expr (second (first body))))))
+      (t
+       (let ((stmts (compile-statements body)))
+         (lambda (env)
+           (if (eq (funcall (the function stmts) env) '%return)
+               (car ret)
+               :undefined)))))))
+
+(defmacro define-plain-entry (name stores)
+  `(defun ,name (size prologue body vm)
+     (declare (fixnum size) (function body))
+     (if prologue
+         (lambda (fn this argc a0 a1 a2 a3 rest)
+           (declare (ignorable this argc a0 a1 a2 a3 rest) (optimize speed))
+           (let ((env (make-array size :initial-element :undefined))
+                 (d (vm-depth vm)))
+             (declare (fixnum d))
+             (setf (svref env 0) (clo-env fn))
+             ,@stores
+             (when (>= d (vm-max-depth vm)) (throw-stack-overflow))
+             (setf (vm-depth vm) (1+ d))
+             (setf (svref (vm-stack vm) (1+ d)) fn)
+             (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))
+             (funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)
+             (let ((result (funcall body env)))
+               (setf (vm-depth vm) d)
+               result)))
+         (lambda (fn this argc a0 a1 a2 a3 rest)
+           (declare (ignorable this argc a0 a1 a2 a3 rest) (optimize speed))
+           (let ((env (make-array size :initial-element :undefined))
+                 (d (vm-depth vm)))
+             (declare (fixnum d))
+             (setf (svref env 0) (clo-env fn))
+             ,@stores
+             (when (>= d (vm-max-depth vm)) (throw-stack-overflow))
+             (setf (vm-depth vm) (1+ d))
+             (setf (svref (vm-stack vm) (1+ d)) fn)
+             (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))
+             (let ((result (funcall body env)))
+               (setf (vm-depth vm) d)
+               result))))))
+
+(define-plain-entry make-entry-0 ())
+(define-plain-entry make-entry-1 ((setf (svref env 1) a0)))
+(define-plain-entry make-entry-2 ((setf (svref env 1) a0 (svref env 2) a1)))
+(define-plain-entry make-entry-3 ((setf (svref env 1) a0 (svref env 2) a1 (svref env 3) a2)))
+(define-plain-entry make-entry-4 ((setf (svref env 1) a0 (svref env 2) a1 (svref env 3) a2
+                                        (svref env 4) a3)))
+
+(defun make-plain-entry (size nparams prologue body)
+  (let ((vm *vm*))
+    (case nparams
+      (0 (make-entry-0 size prologue body vm))
+      (1 (make-entry-1 size prologue body vm))
+      (2 (make-entry-2 size prologue body vm))
+      (3 (make-entry-3 size prologue body vm))
+      (t (make-entry-4 size prologue body vm)))))
+
+(defun compile-code-entry (code)
+  "Compile the function CODE: its CALL function."
+  (let* ((node (code-node code))
+         (scope (code-scope code))
+         (*ctx* (%make-ctx :code code :fscope scope :strict (code-strict code)
+                           :realm *realm* :ret (list nil)
+                           :resumable (or (code-generator code) (code-async code))
+                           :source (code-source code)))
+         (*cscope* scope)
+         (*labels* nil)
+         (*pending-labels* nil)
+         (body (fourth node))
+         (prologue (compile-prologue code scope))
+         (size (scope-size scope))
+         (nparams (scope-param-count scope)))
+    (cond ((or (code-generator code) (code-async code))
+           (compile-resumable-entry code scope prologue body))
+          (t
+           (make-plain-entry size nparams prologue (compile-function-body code body))))))

@@ -1,0 +1,112 @@
+;;;; The iteration protocol, used by the compiler and the built-ins.
+
+(in-package :clairn.js)
+
+(defun make-iter-result (value done)
+  "CreateIterResultObject."
+  (let* ((realm *realm*)
+         (shape (or (intrinsic :iter-result-shape realm)
+                    (setf (intrinsic :iter-result-shape realm)
+                          (shape-transition
+                           (shape-transition (realm-object-shape realm) (key "value") +attr-default+)
+                           (key "done") +attr-default+)))))
+    (%make-object shape (vector value (and done t)))))
+
+(defun get-iterator (value &optional async)
+  "GetIterator: two values, the iterator object and its next method."
+  (let ((method (if async
+                    (let ((m (get-method-of value *symbol-async-iterator*)))
+                      (if (eq m :undefined)
+                          (let ((sync (get-method-of value *symbol-iterator*)))
+                            (when (eq sync :undefined)
+                              (throw-type-error "~A is not async iterable" (display value)))
+                            (return-from get-iterator
+                              (multiple-value-bind (iterator next)
+                                  (get-iterator-from-method value sync)
+                                (let ((wrapped (make-async-from-sync-iterator iterator next)))
+                                  (values wrapped (js-get wrapped (key "next")))))))
+                          m))
+                    (get-method-of value *symbol-iterator*))))
+    (when (eq method :undefined)
+      (throw-type-error "~A is not iterable" (display value)))
+    (get-iterator-from-method value method)))
+
+(defun get-method-of (value key)
+  (if (or (eq value :undefined) (eq value :null))
+      :undefined
+      (get-method value key)))
+
+(defun get-iterator-from-method (value method)
+  (let ((iterator (call0 method value)))
+    (unless (js-object-p iterator)
+      (throw-type-error "Result of the Symbol.iterator method is not an object"))
+    (values iterator (js-get iterator (key "next")))))
+
+(defun iterator-step (iterator next)
+  "Two values: the next value and whether the iterator is done."
+  (let ((result (call0 next iterator)))
+    (unless (js-object-p result)
+      (throw-type-error "Iterator result ~A is not an object" (display result)))
+    (if (truthy (js-get result (key "done")))
+        (values :undefined t)
+        (values (js-get result (key "value")) nil))))
+
+(defun iterator-close (iterator)
+  "IteratorClose for a normal completion: errors of return() propagate."
+  (let ((return-method (get-method iterator (key "return"))))
+    (unless (eq return-method :undefined)
+      (let ((result (call0 return-method iterator)))
+        (unless (js-object-p result)
+          (throw-type-error "Iterator result ~A is not an object" (display result)))))
+    nil))
+
+(defun iterator-close-quietly (iterator)
+  "IteratorClose for a throw completion: errors of return() are dropped."
+  (js-try (let ((return-method (js-get iterator (key "return"))))
+            (when (callable-p return-method)
+              (call0 return-method iterator))
+            nil)
+          (e) (declare (ignore e)) nil))
+
+(defmacro do-iterator ((var iterable) &body body)
+  "Evaluate BODY for each value of ITERABLE.  The iterator is closed when
+BODY throws; BODY may also leave with (RETURN) after closing it itself, or
+call (iterator-close %iterator)."
+  `(multiple-value-bind (%iterator %next) (get-iterator ,iterable)
+     (loop
+       (multiple-value-bind (,var %done) (iterator-step %iterator %next)
+         (when %done (return nil))
+         (let ((%depth *depth*)
+               (%r (catch '%js-throw (progn ,@body nil))))
+           (when (eq %r '%thrown)
+             (let ((%e *exception*))
+               (setf *depth* %depth)
+               (iterator-close-quietly %iterator)
+               (js-throw %e))))))))
+
+(defun array-iteration-pristine-p (array)
+  "True when iterating ARRAY with the iteration protocol would just visit
+its elements in order: nobody replaced the iterator methods."
+  (let ((realm *realm*))
+    (and (eq (get-named array *symbol-iterator* array) (intrinsic :array-values realm))
+         (eq (get-slot-value (realm-array-iterator-prototype realm) (key "next"))
+             (intrinsic :array-iterator-next realm)))))
+
+(defun iterable-to-list (iterable)
+  "The values of ITERABLE as a fresh list."
+  (let ((out (make-array 8 :adjustable t :fill-pointer 0)))
+    (iterate-to-vector iterable out)
+    (coerce out 'list)))
+
+(defun array-to-vector (array)
+  "The elements of the Array-like object ARRAY as a fresh simple vector
+ (CreateListFromArrayLike)."
+  (unless (js-object-p array)
+    (throw-type-error "CreateListFromArrayLike called on non-object"))
+  (if (and (js-array-p array) (array-dense-p array))
+      (let ((n (js-array-length array)))
+        (if (eql n 0) (vector) (subseq (obj-elements array) 0 n)))
+      (let* ((n (length-of array))
+             (v (make-array n)))
+        (dotimes (i n v)
+          (setf (svref v i) (js-get array i array))))))

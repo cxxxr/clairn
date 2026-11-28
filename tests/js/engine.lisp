@@ -1,0 +1,54 @@
+;;;; Tests of the engine as a whole: scripts and their results.
+
+(in-package :clairn.js.tests)
+
+(defvar *test-realm* nil)
+
+(defun js (text)
+  "The value of the script TEXT, shown as a Lisp string."
+  (let ((realm (or *test-realm* (setf *test-realm* (clairn.js::make-realm)))))
+    (handler-case
+        (clairn.js::with-realm (realm)
+          (let ((v (clairn.js::run-script (clairn.js::lisp-string-to-utf16 text))))
+            (clairn.js::run-microtasks)
+            (clairn.js::inspect-value v 1)))
+      (clairn.js::js-condition (c)
+        (format nil "THROW ~A" (clairn.js::js-condition-message c))))))
+
+(deftest engine-basics
+  (is-equal "3" (js "1+2"))
+  (is-equal "25" (js "var x = 10; x * 2.5"))
+  (is-equal "7" (js "function f(a,b){return a+b} f(3,4)"))
+  (is-equal "499500" (js "let s = 0; for (let i = 0; i < 1000; i++) s += i; s"))
+  (is-equal "3" (js "var o = {a:1, b:{c:[1,2,3]}}; o.b.c[1] + o.a"))
+  (is-equal "'boom true'"
+            (js "(function(){ try { throw new TypeError('boom') } catch (e) { return e.message + ' ' + (e instanceof Error) } })()"))
+  (is-equal "'a2bx'" (js "`a${1+1}b${'x'}`"))
+  (is-equal "'undefined object 0.30000000000000004'"
+            (js "typeof undefinedVar + ' ' + typeof null + ' ' + (0.1+0.2)"))
+  (is-equal "6765" (js "var fib = function(n){ return n < 2 ? n : fib(n-1) + fib(n-2) }; fib(20)"))
+  (is-equal "'2,0'"
+            (js "label: for (var i = 0; i < 3; i++) { for (var j = 0; j < 3; j++) { if (j == 1) continue label; if (i == 2) break label; } } i + ',' + j"))
+  (is-equal "5" (js "(function(){ return arguments.length + arguments[1] })(1, 2, 3)"))
+  (is-equal "THROW ReferenceError: nope is not defined" (js "nope.x")))
+
+(deftest engine-classes
+  (is-equal "20"
+            (js "class A { constructor(x){this.x=x} get y(){return this.x*2} static s(){return 7} } class B extends A { #p = 5; constructor(){ super(4) } m(){ return this.y + this.#p + B.s() } } new B().m()"))
+  (is-equal "true" (js "var o2 = {m(){ return super.toString === Object.prototype.toString }}; o2.m()")))
+
+(deftest engine-generators
+  (is-equal "[ 1, 42, 99, true ]"
+            (js "function* g(){ let x = yield 1; try { yield x * 2 } finally { yield 99 } } var it = g(); [it.next().value, it.next(21).value, it.return(5).value, it.next().done]")))
+
+(deftest engine-destructuring
+  (is-equal "[ 1, 3, 4, { e: 5, f: 6 } ]"
+            (js "var {a, b: [c, d = 4], ...rest} = {a: 1, b: [3], e: 5, f: 6}; [a, c, d, rest]")))
+
+(deftest engine-eval
+  (is-equal "6" (js "eval('var q = 5; q + 1')"))
+  (is-equal "3" (js "(function(){ eval('var zz = 3'); return zz })()")))
+
+(deftest engine-stack-overflow
+  (is-equal "'RangeError: Maximum call stack size exceeded'"
+            (js "function deep(n){ return deep(n+1) } try { deep(0) } catch (e) { e.constructor.name + ': ' + e.message }")))

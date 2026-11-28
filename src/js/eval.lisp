@@ -1,0 +1,310 @@
+;;;; Running scripts; direct and indirect eval; the Function constructor.
+
+(in-package :clairn.js)
+
+(defun syntax-error-to-js (condition)
+  "Throw the SyntaxError object for a JS-SYNTAX-ERROR condition."
+  (let ((line (js-syntax-error-line condition)))
+    (throw-syntax-error "~A~A" (js-syntax-error-message condition)
+                        (if (and line (> line 0))
+                            (format nil " (line ~D)" line)
+                            ""))))
+
+(defmacro with-syntax-errors (&body body)
+  "Evaluate BODY; a syntax error of the parser or of the analysis is thrown
+as a JavaScript SyntaxError."
+  `(handler-case (progn ,@body)
+     (js-syntax-error (c) (syntax-error-to-js c))))
+
+(defun compile-top-level (scope body kind)
+  "Compile the statements BODY of a script, eval or module whose scope is
+SCOPE.  Two values: a (lambda (env)) that runs them and returns the
+completion value, and the prologue (lambda (env)) that prepares ENV."
+  (let* ((cell (if (eq kind :module) nil (list :undefined)))
+         (*ctx* (%make-ctx :fscope scope :strict (scope-strict scope) :realm *realm*
+                           :ret (list nil) :completion cell
+                           :source *current-source*))
+         (*cscope* scope)
+         (*labels* nil)
+         (*pending-labels* nil)
+         (tdz (remove-duplicates (scope-tdz-slots scope)))
+         (functions (loop for (var . node) in (scope-functions scope)
+                          collect (cons (var-index var) (function-node-code node))))
+         (stmts (compile-statements body)))
+    (declare (function stmts))
+    (values
+     (lambda (env)
+       (when cell (setf (car cell) :undefined))
+       (funcall stmts env)
+       (if cell (car cell) :undefined))
+     (lambda (env)
+       (dolist (i tdz) (setf (svref env i) '%tdz))
+       (dolist (f functions)
+         (setf (svref env (car f)) (make-closure (cdr f) env)))))))
+
+;;; ---- scripts
+
+(defun can-declare-global-function (global key)
+  (multiple-value-bind (value attrs) (own-property global key)
+    (declare (ignore value))
+    (cond ((null attrs) (js-is-extensible global))
+          ((logtest attrs +attr-configurable+) t)
+          ((and (not (logtest attrs +attr-accessor+))
+                (logtest attrs +attr-writable+) (logtest attrs +attr-enumerable+))
+           t)
+          (t nil))))
+
+(defun create-global-function-binding (global key function deletable)
+  (multiple-value-bind (value attrs) (own-property global key)
+    (declare (ignore value))
+    (if (or (null attrs) (logtest attrs +attr-configurable+))
+        (js-define-own-property
+         global key
+         (make-descriptor :value function :writable t :enumerable t :configurable deletable)
+         t)
+        (js-define-own-property global key (make-descriptor :value function) t))
+    (js-put global key function)))
+
+(defun create-global-var-binding (global key deletable)
+  (when (and (not (has-own-property global key)) (js-is-extensible global))
+    (js-define-own-property
+     global key
+     (make-descriptor :value :undefined :writable t :enumerable t :configurable deletable)
+     t)))
+
+(defun global-declaration-instantiation (realm scope env)
+  "GlobalDeclarationInstantiation for the script whose scope is SCOPE."
+  (let ((global (realm-global realm))
+        (lexicals (realm-lexicals realm)))
+    ;; checks
+    (dolist (v (scope-vars scope))
+      (when (eq (var-kind v) :global-lexical)
+        (let ((key (var-name v)))
+          (when (gethash key lexicals)
+            (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name key)))
+          (multiple-value-bind (value attrs) (own-property global key)
+            (declare (ignore value))
+            (when (and attrs (not (logtest attrs +attr-configurable+)))
+              (throw-syntax-error "Identifier '~A' has already been declared"
+                                  (pkey-name key)))))))
+    (dolist (key (scope-global-vars scope))
+      (when (gethash key lexicals)
+        (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name key))))
+    (dolist (f (scope-global-functions scope))
+      (when (gethash (car f) lexicals)
+        (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name (car f))))
+      (unless (can-declare-global-function global (car f))
+        (throw-type-error "Cannot declare global function '~A'" (pkey-name (car f)))))
+    (dolist (key (scope-global-vars scope))
+      (unless (or (has-own-property global key) (js-is-extensible global))
+        (throw-type-error "Cannot declare global variable '~A'" (pkey-name key))))
+    ;; bindings
+    (let ((new-lexical nil))
+      (dolist (v (scope-vars scope))
+        (when (eq (var-kind v) :global-lexical)
+          (let ((cell (make-binding '%tdz (not (eq (var-data v) :const)))))
+            (setf (var-cell v) cell)
+            (setf (gethash (var-name v) lexicals) cell)
+            (setf new-lexical t))))
+      (when new-lexical
+        ;; the inline caches of global variables must look again
+        (replace-dictionary-shape global)))
+    (dolist (f (scope-global-functions scope))
+      (create-global-function-binding
+       global (car f) (make-closure (function-node-code (cdr f)) env) nil))
+    (dolist (key (reverse (scope-global-vars scope)))
+      (create-global-var-binding global key nil))))
+
+(defun mark-const-lexicals (scope body)
+  "Remember which global lexical bindings of SCOPE are constants."
+  (dolist (s body)
+    (when (and (eq (car s) :var) (eq (second s) :const))
+      (dolist (d (third s))
+        (dolist (id (pattern-names (first d)))
+          (let ((v (scope-find scope (name-key (second id)))))
+            (when v (setf (var-data v) :const))))))))
+
+(defun run-script (text &key (name "script") (realm *realm*))
+  "Evaluate the script TEXT (a UTF-16 string) in REALM; returns its
+completion value.  Throws JavaScript exceptions (also for syntax errors)."
+  (let* ((*realm* realm)
+         (source (make-source text name))
+         (*current-source* source))
+    (multiple-value-bind (scope body)
+        (with-syntax-errors
+          (let* ((program (parse-script text))
+                 (scope (analyze-program program :script :source source)))
+            (values scope (second program))))
+      (mark-const-lexicals scope body)
+      (let ((env (make-array (scope-size scope) :initial-element :undefined)))
+        (setf (svref env 0) nil)
+        (global-declaration-instantiation realm scope env)
+        (multiple-value-bind (run prepare) (compile-top-level scope body :script)
+          (funcall (the function prepare) env)
+          (funcall (the function run) env))))))
+
+;;; ---- eval
+
+(defun eval-context-options (scope)
+  "The parser options for an eval whose call is in SCOPE."
+  (let ((in-function nil) (in-method nil) (in-derived nil) (in-field nil)
+        (private-names '()))
+    (loop for s = scope then (scope-parent s)
+          while s
+          do (when (eq (scope-kind s) :class)
+               (dolist (v (scope-vars s))
+                 (when (eq (var-kind v) :private)
+                   (push (subseq (pkey-name (var-name v)) 1) private-names))))
+             (when (and (eq (scope-kind s) :function) (not (scope-arrow s)))
+               (let* ((node (scope-node s))
+                      (kind (getf (cddddr node) :kind :normal)))
+                 (unless in-function
+                   (setf in-function t)
+                   (when (member kind '(:method :getter :setter :constructor
+                                        :derived-constructor :field-init))
+                     (setf in-method t))
+                   (when (eq kind :derived-constructor) (setf in-derived t))
+                   (when (eq kind :field-init) (setf in-field t))))))
+    (list :in-function in-function :in-method in-method
+          :in-derived-constructor in-derived :in-class-field-init in-field
+          :private-names private-names)))
+
+(defun eval-var-scope (scope)
+  "The function-like scope that receives the vars of a sloppy eval whose
+scope is SCOPE: the nearest that is not itself a sloppy eval."
+  (loop for s = (scope-parent scope) then (scope-parent s)
+        do (cond ((null s) (return nil))
+                 ((and (function-like-p s)
+                       (not (and (eq (scope-kind s) :eval) (not (scope-strict s)))))
+                  (return s)))))
+
+(defun eval-declaration-instantiation (realm scope env parent-env)
+  "EvalDeclarationInstantiation for the sloppy eval code of SCOPE."
+  (let* ((var-scope (eval-var-scope scope))
+         (global (realm-global realm))
+         (names (scope-global-vars scope))
+         (functions (scope-global-functions scope)))
+    ;; a var may not hop over a lexical declaration of the same name
+    (dolist (key (append names (mapcar #'car functions)))
+      (loop for s = (scope-parent scope) then (scope-parent s)
+            until (or (null s) (eq s var-scope))
+            do (let ((v (scope-find s key)))
+                 (when (and v (member (var-kind v) '(:let :const :class :block-function
+                                                     :catch-pattern)))
+                   (throw-syntax-error "Identifier '~A' has already been declared"
+                                       (pkey-name key)))))
+      (when (and var-scope (not (eq (scope-kind var-scope) :function)))
+        (let ((v (scope-find var-scope key)))
+          (when (and v (lexical-kind-p (var-kind v)))
+            (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name key))))))
+    (cond
+      ((and var-scope (eq (scope-kind var-scope) :function))
+       ;; into the table of the function
+       (let* ((frame (env-up parent-env (scope-depth var-scope (scope-parent scope))))
+              (slot (scope-dynamic-slot var-scope)))
+         (flet ((declare-name (key value function-p)
+                  (let ((static (scope-find var-scope key)))
+                    (cond ((and static (not (lexical-kind-p (var-kind static))))
+                           (when function-p
+                             (setf (svref frame (var-index static)) value)))
+                          ((null slot)
+                           (error "eval: the function has no table for new variables"))
+                          (t
+                           (let ((table (or (svref frame slot)
+                                            (setf (svref frame slot)
+                                                  (make-hash-table :test 'eq)))))
+                             (let ((b (gethash key table)))
+                               (cond ((null b)
+                                      (setf (gethash key table) (make-binding value)))
+                                     (function-p (setf (binding-value b) value))))))))))
+           (dolist (f functions)
+             (declare-name (car f) (make-closure (function-node-code (cdr f)) env) t))
+           (dolist (key (reverse names))
+             (declare-name key :undefined nil)))))
+      (t
+       ;; global code
+       (let ((lexicals (realm-lexicals realm)))
+         (dolist (key (append names (mapcar #'car functions)))
+           (when (gethash key lexicals)
+             (throw-syntax-error "Identifier '~A' has already been declared" (pkey-name key))))
+         (dolist (f functions)
+           (unless (can-declare-global-function global (car f))
+             (throw-type-error "Cannot declare global function '~A'" (pkey-name (car f)))))
+         (dolist (key names)
+           (unless (or (has-own-property global key) (js-is-extensible global))
+             (throw-type-error "Cannot declare global variable '~A'" (pkey-name key))))
+         (dolist (f functions)
+           (create-global-function-binding
+            global (car f) (make-closure (function-node-code (cdr f)) env) t))
+         (dolist (key (reverse names))
+           (create-global-var-binding global key t)))))))
+
+(defun perform-eval (text parent-scope parent-env strict)
+  (let* ((source (make-source text "eval"))
+         (*current-source* source)
+         (realm *realm*))
+    (multiple-value-bind (scope body)
+        (with-syntax-errors
+          (let* ((program (apply #'parse-script text :strict strict :eval-p t
+                                 (if parent-scope (eval-context-options parent-scope) nil)))
+                 (scope (analyze-program program :eval :parent parent-scope :source source)))
+            (values scope (second program))))
+      (let ((env (make-array (scope-size scope) :initial-element :undefined)))
+        (setf (svref env 0) parent-env)
+        (when (scope-dynamic-slot scope)
+          (setf (svref env (scope-dynamic-slot scope)) nil))
+        (unless (scope-strict scope)
+          (eval-declaration-instantiation realm scope env parent-env))
+        (multiple-value-bind (run prepare) (compile-top-level scope body :eval)
+          (funcall (the function prepare) env)
+          (funcall (the function run) env))))))
+
+(defun direct-eval (argument scope env strict)
+  "eval(ARGUMENT) called directly in SCOPE with the environment ENV."
+  (if (js-string-p argument)
+      (perform-eval (flat argument) scope env strict)
+      argument))
+
+(defun indirect-eval (argument)
+  (if (js-string-p argument)
+      (perform-eval (flat argument) nil nil nil)
+      argument))
+
+;;; ---- the Function constructor
+
+(defun create-dynamic-function (kind args new-target)
+  "CreateDynamicFunction.  KIND: :normal :generator :async :async-generator.
+ARGS: a simple vector of the arguments of the constructor."
+  (let* ((n (length args))
+         (params (if (<= n 1)
+                     ""
+                     (let ((parts '()))
+                       (dotimes (i (1- n))
+                         (when (> i 0) (push "," parts))
+                         (push (to-string (svref args i)) parts))
+                       (concat-strings (nreverse parts)))))
+         (body (if (= n 0) "" (to-string (svref args (1- n)))))
+         (realm *realm*))
+    (multiple-value-bind (node text)
+        (with-syntax-errors (parse-function-constructor kind params body))
+      (let* ((source (make-source text "anonymous"))
+             (*current-source* source)
+             (scope (%make-scope :script nil)))
+        (setf (scope-function scope) scope)
+        (let ((code (with-syntax-errors
+                      (let ((*scope* scope) (*loop-depth* 0))
+                        (prog1 (analyze-function node)
+                          (layout-function scope))))))
+          (let ((f (make-closure code (vector nil))))
+            (unless (or (eq new-target :undefined) (null new-target))
+              (let ((proto (get-prototype-from-constructor
+                            new-target
+                            (ecase kind
+                              (:normal :function)
+                              (:generator :generator-function-prototype)
+                              (:async :async-function-prototype)
+                              (:async-generator :async-generator-function-prototype)))))
+                (unless (eq proto (shape-proto (obj-shape f)))
+                  (set-object-shape-proto f proto))))
+            (setf (fn-realm f) realm)
+            f))))))
