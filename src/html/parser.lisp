@@ -1,0 +1,181 @@
+;;;; The state shared by the tokenizer and the tree builder.
+;;;;
+;;;; One PARSER holds both: the tokenizer reads PARSER-INPUT from PARSER-POS
+;;;; and hands each token to PARSER-HANDLER (the tree builder, or a function
+;;;; of the caller when the tokenizer runs alone).
+
+(in-package :clairn.html)
+
+(deftype chars () '(simple-array character (*)))
+
+(defun to-chars (string)
+  "STRING as a (SIMPLE-ARRAY CHARACTER (*)); STRING itself if it is one."
+  (if (typep string 'chars)
+      string
+      (let ((new (make-string (length string))))
+        (replace new string)
+        new)))
+
+;;; ---- a growable string
+
+(defstruct (sbuf (:constructor make-sbuf ()) (:copier nil))
+  (str (make-string 64) :type chars)
+  (len 0 :type fixnum))
+
+(defun sbuf-grow (b min)
+  (declare (type sbuf b) (fixnum min))
+  (let* ((old (sbuf-str b))
+         (new (make-string (max min (* 2 (length old))))))
+    (replace new old :end2 (sbuf-len b))
+    (setf (sbuf-str b) new)))
+
+(declaim (inline sbuf-push sbuf-clear))
+
+(defun sbuf-push (b c)
+  (declare (type sbuf b) (character c))
+  (let ((len (sbuf-len b)) (str (sbuf-str b)))
+    (declare (fixnum len))
+    (when (= len (length str))
+      (setf str (sbuf-grow b (1+ len))))
+    (setf (schar str len) c
+          (sbuf-len b) (1+ len))
+    c))
+
+(defun sbuf-clear (b)
+  (setf (sbuf-len b) 0))
+
+(defun sbuf-append (b string start end)
+  "Append the characters of STRING from START to END."
+  (declare (type sbuf b) (simple-string string) (fixnum start end))
+  (let* ((len (sbuf-len b))
+         (new-len (+ len (- end start)))
+         (str (sbuf-str b)))
+    (declare (fixnum len new-len))
+    (when (> new-len (length str))
+      (setf str (sbuf-grow b new-len)))
+    (if (typep string 'chars)
+        (replace str (the chars string) :start1 len :start2 start :end2 end)
+        (replace str string :start1 len :start2 start :end2 end))
+    (setf (sbuf-len b) new-len)
+    b))
+
+(defun sbuf-string (b)
+  (declare (type sbuf b))
+  (if (zerop (sbuf-len b))
+      ""
+      (subseq (sbuf-str b) 0 (sbuf-len b))))
+
+(defun sbuf-equal (b string)
+  (declare (type sbuf b) (simple-string string))
+  (and (= (sbuf-len b) (length string))
+       (let ((str (sbuf-str b)))
+         (dotimes (i (length string) t)
+           (unless (char= (schar str i) (schar string i)) (return nil))))))
+
+;;; ---- tokens
+
+(defstruct (token (:constructor make-token ()) (:copier nil))
+  ;; :characters (a run without U+0000), :null (one U+0000), :start-tag,
+  ;; :end-tag, :comment, :doctype or :eof
+  (type :eof)
+  (name nil)                   ; tag name (interned) or DOCTYPE name (or NIL)
+  (attributes '())             ; list of CLAIRN.DOM:ATTR, in source order
+  (self-closing nil)
+  ;; :characters -- the run is DATA from START to END (DATA is only valid
+  ;; during the call of the handler); :comment -- DATA is the text
+  (data "" :type simple-string)
+  (start 0 :type fixnum)
+  (end 0 :type fixnum)
+  (public-id nil)              ; DOCTYPE: a string, or NIL when missing
+  (system-id nil)
+  (force-quirks nil))
+
+(defun token-text (token)
+  "The characters of a :characters or :null token as a fresh string."
+  (if (eq (token-type token) :null)
+      (string (code-char 0))
+      (subseq (token-data token) (token-start token) (token-end token))))
+
+;;; ---- the parser
+
+(defstruct (parser (:constructor %make-parser) (:copier nil))
+  ;; -- tokenizer
+  (input "" :type chars)
+  (pos 0 :type fixnum)
+  (end 0 :type fixnum)
+  (state 0 :type fixnum)
+  (handler nil)                ; function (parser token)
+  (token (make-token) :type token)
+  (last-start-tag nil)         ; name of the last start tag emitted (interned)
+  (name-buf (make-sbuf) :type sbuf)
+  (value-buf (make-sbuf) :type sbuf)
+  (temp-buf (make-sbuf) :type sbuf)
+  (ref1 (make-string 1) :type chars)   ; scratch for character references
+  (ref2 (make-string 2) :type chars)
+  (tag-end-p nil)              ; the tag being read is an end tag
+  (tag-name nil)
+  (tag-attributes '())         ; newest first
+  (tag-self-closing nil)
+  (attr-pending nil)           ; an attribute is in NAME-BUF and VALUE-BUF
+  (doctype-named nil)
+  (doctype-public nil)
+  (doctype-system nil)
+  (doctype-quirks nil)
+  (stopped nil)
+  ;; -- tree builder
+  (document nil)
+  (scripting nil)
+  (script-hook nil)            ; function (script-element parser), or NIL
+  (mode :initial)
+  (original-mode nil)
+  (template-modes '())
+  (open '())                   ; the stack of open elements, current node first
+  (formatting '())             ; active formatting elements, newest first
+  (head nil)
+  (form nil)
+  (context nil)                ; the context element (fragment case)
+  (frameset-ok t)
+  (foster-parenting nil)
+  (ignore-lf nil)              ; drop a newline that comes next (pre, textarea)
+  (table-text (make-sbuf) :type sbuf)
+  (aux-token (make-token) :type token)
+  ;; the text node being filled: its data is in TEXT-BUF when TEXT-LOADED
+  (text-node nil)
+  (text-buf (make-sbuf) :type sbuf)
+  (text-loaded nil))
+
+(defmethod print-object ((p parser) stream)
+  (print-unreadable-object (p stream :type t :identity t)))
+
+(defun preprocess-input (string)
+  "The input stream of STRING: CR LF and lone CR become LF."
+  (declare (string string))
+  (if (find #\Return string)
+      (let* ((n (length string))
+             (out (make-string n))
+             (j 0))
+        (declare (fixnum n j))
+        (dotimes (i n)
+          (let ((c (char string i)))
+            (cond ((char= c #\Return)
+                   (unless (and (< (1+ i) n) (char= (char string (1+ i)) #\Newline))
+                     (setf (schar out j) #\Newline)
+                     (incf j)))
+                  (t (setf (schar out j) c)
+                     (incf j)))))
+        (subseq out 0 j))
+      (to-chars string)))
+
+(defun insert-input (parser string)
+  "Insert STRING into the input of PARSER at the current position: the
+tokenizer reads it next (document.write)."
+  (let* ((new (preprocess-input string))
+         (rest (- (parser-end parser) (parser-pos parser)))
+         (input (make-string (+ (length new) rest))))
+    (replace input new)
+    (replace input (parser-input parser) :start1 (length new)
+                                         :start2 (parser-pos parser) :end2 (parser-end parser))
+    (setf (parser-input parser) input
+          (parser-pos parser) 0
+          (parser-end parser) (length input))
+    parser))

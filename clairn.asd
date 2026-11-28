@@ -48,13 +48,18 @@
   :depends-on ("clairn/core")
   :pathname "src/html/"
   :serial t
-  :components ((:file "package")))
+  :components ((:file "package")
+               (:file "entities")
+               (:file "parser")
+               (:file "tokenizer")
+               (:file "tree")))
 
 (defsystem "clairn/html-tests"
   :depends-on ("clairn/html")
   :pathname "tests/html/"
   :serial t
-  :components ())
+  :components ((:file "tokenizer")
+               (:file "tree-construction")))
 
 ;;; ---- regular expressions of ECMAScript
 
