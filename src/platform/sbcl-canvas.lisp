@@ -361,3 +361,206 @@ NIL when it cannot be decoded."
               (chunk "IDAT" compressed)
               (chunk "IEND" (make-octets 0))))))))
   path)
+
+;;; ---- rounded rectangles, layers, masks
+
+(declaim (inline rrect-distance))
+(defun rrect-distance (px py cx cy hw hh rtl rtr rbr rbl)
+  "Signed distance (negative inside) from the point PX,PY to the rounded
+rectangle centered at CX,CY with half sizes HW,HH and the corner radii."
+  (declare (double-float px py cx cy hw hh rtl rtr rbr rbl))
+  (let* ((dx (- px cx)) (dy (- py cy))
+         (r (if (< dx 0d0) (if (< dy 0d0) rtl rbl) (if (< dy 0d0) rtr rbr)))
+         (qx (- (abs dx) (- hw r)))
+         (qy (- (abs dy) (- hh r))))
+    (declare (double-float dx dy r qx qy))
+    (- (+ (min (max qx qy) 0d0)
+          (let ((mx (max qx 0d0)) (my (max qy 0d0)))
+            (sqrt (+ (* mx mx) (* my my)))))
+       r)))
+
+(defun clamp-radii (w h radii)
+  "The four radii (top-left, top-right, bottom-right, bottom-left) as
+double-floats, reduced so that they fit in a W x H rectangle."
+  (let* ((limit (/ (min w h) 2d0))
+         (list (mapcar (lambda (r) (max 0d0 (min (coerce r 'double-float) limit))) radii)))
+    (values (first list) (second list) (third list) (fourth list))))
+
+(defun canvas-fill-rounded-rect (canvas x y w h radii r g b &optional (a 1) (blur 0d0)
+                                                             inner)
+  "Fill the rounded rectangle X,Y,W,H (RADII: top-left, top-right,
+bottom-right, bottom-left).  BLUR > 0 makes the edge soft over that many
+px (for shadows).  INNER: (x y w h radii) of a rounded rectangle that is
+left out (a border ring, or the box that casts a shadow)."
+  (let* ((x (coerce x 'double-float)) (y (coerce y 'double-float))
+         (w (coerce w 'double-float)) (h (coerce h 'double-float))
+         (blur (coerce blur 'double-float))
+         (pixels (canvas-pixels canvas))
+         (width (canvas-width canvas))
+         (pad (if (plusp blur) (ceiling blur) 1))
+         (x0 (max (canvas-clip-x0 canvas) (- (floor x) pad)))
+         (y0 (max (canvas-clip-y0 canvas) (- (floor y) pad)))
+         (x1 (min (canvas-clip-x1 canvas) (+ (ceiling (+ x w)) pad)))
+         (y1 (min (canvas-clip-y1 canvas) (+ (ceiling (+ y h)) pad)))
+         (opacity (* 255d0 (max 0 (min 1 a))))
+         (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
+         (soft (max 1d0 blur)))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels)
+             (fixnum width x0 y0 x1 y1) (double-float x y w h cx cy hw hh soft opacity))
+    (when (and (> w 0) (> h 0) (< x0 x1) (< y0 y1))
+      (multiple-value-bind (rtl rtr rbr rbl) (clamp-radii w h radii)
+        (let* ((ix 0d0) (iy 0d0) (ihw 0d0) (ihh 0d0)
+               (itl 0d0) (itr 0d0) (ibr 0d0) (ibl 0d0)
+               (has-inner nil))
+          (declare (double-float ix iy ihw ihh itl itr ibr ibl))
+          (when inner
+            (destructuring-bind (jx jy jw jh jradii) inner
+              (when (and (> jw 0) (> jh 0))
+                (setf has-inner t
+                      ix (+ jx (/ jw 2d0)) iy (+ jy (/ jh 2d0))
+                      ihw (/ jw 2d0) ihh (/ jh 2d0))
+                (multiple-value-setq (itl itr ibr ibl) (clamp-radii jw jh jradii)))))
+          (loop for py from y0 below y1
+                do (let ((fy (+ py 0.5d0)))
+                     (loop for px from x0 below x1
+                           do (let* ((fx (+ px 0.5d0))
+                                     (d (rrect-distance fx fy cx cy hw hh rtl rtr rbr rbl))
+                                     (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft))))))
+                                (declare (double-float fx d coverage))
+                                (when (and has-inner (plusp coverage))
+                                  (let ((di (rrect-distance fx fy ix iy ihw ihh
+                                                            itl itr ibr ibl)))
+                                    (setf coverage
+                                          (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di)))))))
+                                (when (plusp coverage)
+                                  (let ((index (+ (* py width) px))
+                                        (alpha (round (* coverage opacity))))
+                                    (when (plusp alpha)
+                                      (setf (aref pixels index)
+                                            (if (>= alpha 255)
+                                                (logior (ash r 16) (ash g 8) b)
+                                                (blend-pixel (aref pixels index)
+                                                             r g b alpha)))))))))))))
+    canvas))
+
+;;; A layer saves the pixels of a region; when it ends, what was drawn in
+;;; the region is kept only where the rounded rectangle covers it, and with
+;;; the layer's opacity.  This gives rounded clips and group opacity.
+
+(defun canvas-push-layer (canvas x y w h radii opacity)
+  (canvas-push-clip canvas x y w h)
+  (let* ((x0 (canvas-clip-x0 canvas)) (y0 (canvas-clip-y0 canvas))
+         (x1 (canvas-clip-x1 canvas)) (y1 (canvas-clip-y1 canvas))
+         (lw (max 0 (- x1 x0))) (lh (max 0 (- y1 y0)))
+         (saved (make-array (* lw lh) :element-type '(unsigned-byte 32)))
+         (pixels (canvas-pixels canvas))
+         (width (canvas-width canvas)))
+    (dotimes (row lh)
+      (replace saved pixels :start1 (* row lw)
+                            :start2 (+ (* (+ y0 row) width) x0)
+                            :end2 (+ (* (+ y0 row) width) x1)))
+    ;; mark the clip entry as a layer
+    (setf (first (canvas-clips canvas))
+          (append (first (canvas-clips canvas))
+                  (list (list saved x0 y0 lw lh
+                              (coerce x 'double-float) (coerce y 'double-float)
+                              (coerce w 'double-float) (coerce h 'double-float)
+                              radii opacity))))
+    canvas))
+
+(defun canvas-pop-layer (canvas)
+  (let* ((entry (first (canvas-clips canvas)))
+         (layer (fifth entry)))
+    (when layer
+      (destructuring-bind (saved x0 y0 lw lh x y w h radii opacity) layer
+        (declare (type (simple-array (unsigned-byte 32) (*)) saved)
+                 (fixnum x0 y0 lw lh) (double-float x y w h))
+        (let* ((pixels (canvas-pixels canvas))
+               (width (canvas-width canvas))
+               (rounded (and radii (some #'plusp radii)))
+               (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
+               (alpha (coerce (max 0 (min 1 opacity)) 'double-float)))
+          (multiple-value-bind (rtl rtr rbr rbl)
+              (if rounded (clamp-radii w h radii) (values 0d0 0d0 0d0 0d0))
+            (dotimes (row lh)
+              (dotimes (col lw)
+                (let* ((px (+ x0 col)) (py (+ y0 row))
+                       (coverage
+                         (* alpha
+                            (if rounded
+                                (max 0d0 (min 1d0
+                                              (- 0.5d0 (rrect-distance
+                                                        (+ px 0.5d0) (+ py 0.5d0)
+                                                        cx cy hw hh rtl rtr rbr rbl))))
+                                1d0))))
+                  (when (< coverage 1d0)
+                    (let* ((index (+ (* py width) px))
+                           (old (aref saved (+ (* row lw) col)))
+                           (new (aref pixels index)))
+                      (setf (aref pixels index)
+                            (if (<= coverage 0d0)
+                                old
+                                (blend-pixel old (ldb (byte 8 16) new) (ldb (byte 8 8) new)
+                                             (ldb (byte 8 0) new)
+                                             (round (* 255 coverage))))))))))))))
+    (canvas-pop-clip canvas)))
+
+(defun canvas-fill-mask (canvas image x y w h r g b &optional (a 1))
+  "Fill the rectangle with the color where IMAGE (scaled to it) is opaque."
+  (let* ((pixels (canvas-pixels canvas))
+         (width (canvas-width canvas))
+         (source (image-data image))
+         (iw (image-width image)) (ih (image-height image))
+         (x0 (round x)) (y0 (round y))
+         (dw (max 1 (- (round (+ x w)) x0))) (dh (max 1 (- (round (+ y h)) y0)))
+         (px0 (max (canvas-clip-x0 canvas) x0)) (py0 (max (canvas-clip-y0 canvas) y0))
+         (px1 (min (canvas-clip-x1 canvas) (+ x0 dw)))
+         (py1 (min (canvas-clip-y1 canvas) (+ y0 dh)))
+         (opacity (max 0 (min 1 a))))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels source))
+    (when (and (plusp iw) (plusp ih))
+      (loop for py from py0 below py1
+            do (let ((sy (min (1- ih) (floor (* (- py y0) ih) dh))))
+                 (loop for px from px0 below px1
+                       do (let* ((sx (min (1- iw) (floor (* (- px x0) iw) dw)))
+                                 (alpha (round (* opacity (ldb (byte 8 24)
+                                                              (aref source (+ (* sy iw) sx)))))))
+                            (when (plusp alpha)
+                              (let ((index (+ (* py width) px)))
+                                (setf (aref pixels index)
+                                      (blend-pixel (aref pixels index) r g b
+                                                   (min 255 alpha))))))))))
+    canvas))
+
+(defun decode-svg (octets width height)
+  "Rasterize the SVG document in OCTETS at WIDTH x HEIGHT px."
+  (ensure-sdl-image)
+  (handler-case
+      (cffi:with-foreign-object (buffer :uint8 (length octets))
+        (dotimes (i (length octets))
+          (setf (cffi:mem-aref buffer :uint8 i) (aref octets i)))
+        (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem" :pointer buffer
+                                                              :int (length octets) :pointer))
+               (surface (cffi:foreign-funcall "IMG_LoadSizedSVG_RW" :pointer rw
+                                                                    :int (max 1 (round width))
+                                                                    :int (max 1 (round height))
+                                                                    :pointer)))
+          (cffi:foreign-funcall "SDL_RWclose" :pointer rw :int)
+          (unless (cffi:null-pointer-p surface)
+            (let ((converted (cffi:foreign-funcall "SDL_ConvertSurfaceFormat"
+                                                   :pointer surface :uint32 #x16362004
+                                                   :uint32 0 :pointer)))
+              (cffi:foreign-funcall "SDL_FreeSurface" :pointer surface :void)
+              (unless (cffi:null-pointer-p converted)
+                (let* ((w (cffi:mem-ref converted :int 16))
+                       (h (cffi:mem-ref converted :int 20))
+                       (pitch (cffi:mem-ref converted :int 24))
+                       (source (cffi:mem-ref converted :pointer 32))
+                       (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
+                  (dotimes (py h)
+                    (dotimes (px w)
+                      (setf (aref pixels (+ (* py w) px))
+                            (cffi:mem-ref source :uint32 (+ (* py pitch) (* 4 px))))))
+                  (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
+                  (make-image :width w :height h :data pixels)))))))
+    (error () nil)))

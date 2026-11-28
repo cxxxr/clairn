@@ -813,7 +813,10 @@ or first/last baseline."
   ("filter" nil :none #'p-raw)
   ("clip-path" nil :none #'p-raw)
   ("clip" nil :auto #'p-raw)
-  ("mask-image" nil :none #'p-raw)
+  ("mask-image" nil '(:none) (p-comma-list #'p-image))
+  ("mask-position" nil (list (cons (make-pct 0) (make-pct 0))) (p-comma-list #'p-position))
+  ("mask-size" nil '((:auto . :auto)) (p-comma-list #'p-bg-size))
+  ("mask-repeat" nil '((:repeat . :repeat)) (p-comma-list #'p-bg-repeat))
   ("will-change" nil :auto #'p-raw)
   ("contain" nil :none #'p-raw)
   ("isolation" nil :auto (p-kw :auto :isolate))
@@ -906,7 +909,9 @@ or first/last baseline."
         "-webkit-background-size" "background-size" "-webkit-background-clip" "background-clip"
         "-webkit-opacity" "opacity" "-moz-opacity" "opacity"
         "-webkit-filter" "filter" "-webkit-clip-path" "clip-path"
-        "-webkit-mask-image" "mask-image" "-webkit-columns" "columns"
+        "-webkit-mask-image" "mask-image" "-webkit-mask" "mask"
+        "-webkit-mask-size" "mask-size" "-webkit-mask-position" "mask-position"
+        "-webkit-mask-repeat" "mask-repeat" "-webkit-columns" "columns"
         "-webkit-column-count" "column-count" "-moz-column-count" "column-count"
         "-webkit-text-decoration" "text-decoration"
         "-webkit-hyphens" "hyphens" "-ms-hyphens" "hyphens" "-moz-hyphens" "hyphens"
@@ -1145,6 +1150,22 @@ or first/last baseline."
           (cons "background-attachment" (nreverse attachments))
           (cons "background-origin" (nreverse origins))
           (cons "background-clip" (nreverse clips)))))
+
+(defshorthand "mask" ("mask-image" "mask-position" "mask-size" "mask-repeat") (values)
+  ;; the same grammar as background, without a color
+  (let ((parsed (funcall (car (gethash "background" *shorthands*))
+                         (remove-if (lambda (v)
+                                      (member (value-keyword v)
+                                              '(:alpha :luminance :match-source :add :subtract
+                                                :intersect :exclude :no-clip :view-box
+                                                :fill-box :stroke-box)))
+                                    values))))
+    (and parsed
+         (flet ((value (name) (cdr (assoc name parsed :test #'string=))))
+           (list (cons "mask-image" (value "background-image"))
+                 (cons "mask-position" (value "background-position"))
+                 (cons "mask-size" (value "background-size"))
+                 (cons "mask-repeat" (value "background-repeat")))))))
 
 (defshorthand "font" ("font-style" "font-variant-caps" "font-weight" "font-stretch"
                       "font-size" "line-height" "font-family")

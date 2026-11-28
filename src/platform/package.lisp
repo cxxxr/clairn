@@ -19,6 +19,8 @@
            #:canvas #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:canvas-clear
            #:canvas-fill-rect #:canvas-draw-text #:canvas-draw-image #:canvas-push-clip
            #:canvas-pop-clip #:canvas-save-png #:canvas-fill-gradient
+           #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
+           #:decode-svg
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
            #:run-shell-command))

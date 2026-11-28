@@ -293,6 +293,9 @@ fetched (several at a time)."
     (dolist (image (svref style clairn.css:+background-image+))
       (when (clairn.css:css-url-p image)
         (push (clairn.css:css-url-string image) urls)))
+    (dolist (image (svref style clairn.css:+mask-image+))
+      (when (clairn.css:css-url-p image)
+        (push (clairn.css:css-url-string image) urls)))
     (let ((marker (svref style clairn.css:+list-style-image+)))
       (when (clairn.css:css-url-p marker)
         (push (clairn.css:css-url-string marker) urls)))
@@ -333,9 +336,49 @@ layout knows their sizes."
 
 (defun page-display-list (page) (getf (page-data page) :display-list))
 
+(defvar *svg-cache* (make-hash-table :test 'equal)
+  "SVG text and size -> image.")
+
+(defun svg-element-image (element style width height)
+  "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached)."
+  (let* ((color (clairn.css:color-string (svref style clairn.css:+color+)))
+         (fill (svref style clairn.css:+fill+))
+         (text (clairn.dom:outer-html element))
+         ;; the root needs the namespace, and its size; colors come from CSS
+         (close (position #\> text))
+         (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                       (if (search "xmlns:xlink" text) ""
+                           " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+                       (if (and (clairn.css:color-p fill)
+                                (not (clairn.dom:get-attribute element "fill")))
+                           (format nil " fill=\"~A\"" (clairn.css:color-string fill))
+                           "")
+                       (format nil " color=\"~A\"" color)
+                       (subseq text 4 close)
+                       (subseq text close)))
+         (text (let ((out (make-string-output-stream)) (start 0))
+                 ;; currentColor is not known to every rasterizer
+                 (loop
+                   (let ((pos (search "currentColor" text :start2 start :test #'char-equal)))
+                     (write-string text out :start start :end (or pos (length text)))
+                     (if pos
+                         (progn (write-string color out) (setf start (+ pos 12)))
+                         (return))))
+                 (get-output-stream-string out)))
+         (key (list text (round width) (round height))))
+    (multiple-value-bind (cached found) (gethash key *svg-cache*)
+      (if found
+          cached
+          (progn
+            (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
+            (setf (gethash key *svg-cache*)
+                  (ignore-errors
+                   (clairn.platform:decode-svg (string-to-utf8 text) width height))))))))
+
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
   (unless (page-boxes page) (layout-page page))
-  (let ((clairn.paint:*image-for-url* #'cached-image))
+  (let ((clairn.paint:*image-for-url* #'cached-image)
+        (clairn.paint:*svg-image* #'svg-element-image))
     (setf (getf (page-data page) :display-list)
           (clairn.paint:paint-document (page-boxes page)))))

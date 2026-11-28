@@ -9,6 +9,12 @@
 ;;;;   #(:text x y w h string start end font color baseline-y)
 ;;;;   #(:image x y w h image)
 ;;;;   #(:gradient x y w h gradient)
+;;;;   #(:rrect x y w h color radii)               radii: top-left, top-right,
+;;;;                                               bottom-right, bottom-left
+;;;;   #(:ring x y w h color radii inner)          a border: INNER is (x y w h radii)
+;;;;   #(:shadow x y w h color radii blur inner)   x y w h: the shadow's shape
+;;;;   #(:mask x y w h image color)                the color where the image is opaque
+;;;;   #(:layer x y w h radii opacity) ... #(:unlayer)   a rounded clip and/or opacity
 ;;;;   #(:clip x y w h)  ...  #(:unclip)           what is between is clipped
 ;;;;   #(:fixed)  ...  #(:unfixed)                 does not move when the page scrolls
 ;;;;
@@ -17,7 +23,7 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url*))
+           #:*image-for-url* #:*svg-image*))
 
 (in-package :clairn.paint)
 
@@ -25,6 +31,10 @@
 
 (defvar *image-for-url* nil
   "A function of a URL string that returns the decoded image, or NIL.")
+
+(defvar *svg-image* nil
+  "A function of an <svg> element, its style and the size in px that
+returns the element rasterized to an image, or NIL.")
 
 (defmacro sref (style index) `(svref ,style ,index))
 
@@ -59,14 +69,56 @@
 (defun nth-or-last (n list)
   (or (nth n list) (lastcar list)))
 
-(defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h))
+(defun style-radii (style w h)
+  "The corner radii of a W x H box with STYLE (top-left, top-right,
+bottom-right, bottom-left), or NIL when all are 0."
+  (flet ((radius (index)
+           (let ((value (sref style index)))
+             (if (consp value)
+                 (max 0d0 (resolve-lp (car value) w 0d0))
+                 0d0))))
+    (let ((tl (radius +border-top-left-radius+)) (tr (radius +border-top-right-radius+))
+          (br (radius +border-bottom-right-radius+)) (bl (radius +border-bottom-left-radius+)))
+      (and (or (plusp tl) (plusp tr) (plusp br) (plusp bl))
+           ;; radii that overlap are scaled down together
+           (let ((f (min 1d0
+                         (if (plusp (+ tl tr)) (/ w (+ tl tr)) 1d0)
+                         (if (plusp (+ bl br)) (/ w (+ bl br)) 1d0)
+                         (if (plusp (+ tl bl)) (/ h (+ tl bl)) 1d0)
+                         (if (plusp (+ tr br)) (/ h (+ tr br)) 1d0))))
+             (list (* f tl) (* f tr) (* f br) (* f bl)))))))
+
+(defun mask-image-of (style)
+  "The decoded image of STYLE's mask, when it has one."
+  (let ((mask (first (sref style +mask-image+))))
+    (and (css-url-p mask) *image-for-url*
+         (funcall *image-for-url* (css-url-string mask)))))
+
+(defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii)
   "Paint the background of STYLE in the border box X,Y,W,H.  BX..BH is the
 positioning area (the padding box), when it differs."
-  (let ((color (used-color style +background-color+)))
-    (unless (transparent-p color)
-      (emit :rect x y w h color)))
+  (let ((color (used-color style +background-color+))
+        (mask (and (css-url-p (first (sref style +mask-image+))) (mask-image-of style))))
+    (cond
+      ((css-url-p (first (sref style +mask-image+)))
+       ;; an icon: the background shows through the mask image
+       (when (and mask (not (transparent-p color)))
+         (let ((iw (coerce (clairn.platform:image-width mask) 'double-float))
+               (ih (coerce (clairn.platform:image-height mask) 'double-float)))
+           (multiple-value-bind (dw dh)
+               (background-image-size iw ih (first (sref style +mask-size+)) w h)
+             (let ((position (first (sref style +mask-position+))))
+               (emit :mask
+                     (+ x (resolve-lp (car position) (- w dw) 0d0))
+                     (+ y (resolve-lp (cdr position) (- h dh) 0d0))
+                     dw dh mask color)))))
+       (return-from paint-background nil))
+      ((transparent-p color))
+      (radii (emit :rrect x y w h color radii))
+      (t (emit :rect x y w h color))))
   (let ((images (sref style +background-image+)))
     (unless (and (null (cdr images)) (eq (car images) :none))
+      (when radii (emit :layer x y w h radii 1))
       ;; layers are painted last to first
       (loop for i from (1- (length images)) downto 0
             do (let ((image (nth i images)))
@@ -81,7 +133,8 @@ positioning area (the padding box), when it differs."
                          decoded x y w h bx by bw bh
                          (nth-or-last i (sref style +background-position+))
                          (nth-or-last i (sref style +background-size+))
-                         (nth-or-last i (sref style +background-repeat+))))))))))))
+                         (nth-or-last i (sref style +background-repeat+)))))))))
+      (when radii (emit :unlayer)))))
 
 (defun paint-background-image (image x y w h bx by bw bh position size repeat)
   (let ((iw (coerce (clairn.platform:image-width image) 'double-float))
@@ -109,29 +162,63 @@ positioning area (the padding box), when it differs."
                      (when (> count 4000) (return)))
             (emit :unclip)))))))
 
-(defun paint-border (box style x y w h)
+(defun paint-border (box style x y w h &optional radii)
   (let ((top (box-border-top box)) (right (box-border-right box))
         (bottom (box-border-bottom box)) (left (box-border-left box)))
     (when (or (plusp top) (plusp right) (plusp bottom) (plusp left))
-      (emit :border x y w h
-            (list top right bottom left)
-            (list (used-color style +border-top-color+) (used-color style +border-right-color+)
-                  (used-color style +border-bottom-color+) (used-color style +border-left-color+))
-            (list (sref style +border-top-style+) (sref style +border-right-style+)
-                  (sref style +border-bottom-style+) (sref style +border-left-style+))))))
+      (let ((colors (list (used-color style +border-top-color+)
+                          (used-color style +border-right-color+)
+                          (used-color style +border-bottom-color+)
+                          (used-color style +border-left-color+)))
+            (styles (list (sref style +border-top-style+) (sref style +border-right-style+)
+                          (sref style +border-bottom-style+) (sref style +border-left-style+))))
+        (if (and radii
+                 (every (lambda (c) (color-equal c (first colors))) colors)
+                 (every (lambda (s) (member s '(:solid :none :hidden))) styles))
+            ;; a rounded border of one color: the ring between two rounded rectangles
+            (emit :ring x y w h (first colors) radii
+                  (list (+ x left) (+ y top) (- w left right) (- h top bottom)
+                        (destructuring-bind (tl tr br bl) radii
+                          (list (max 0d0 (- tl (max left top))) (max 0d0 (- tr (max right top)))
+                                (max 0d0 (- br (max right bottom)))
+                                (max 0d0 (- bl (max left bottom)))))))
+            (emit :border x y w h (list top right bottom left) colors styles))))))
+
+(defun paint-shadows (style x y w h radii inset-phase)
+  "The box shadows of STYLE: the outer ones, or the inset ones."
+  (let ((shadows (sref style +box-shadow+)))
+    (when (consp shadows)
+      (dolist (shadow (reverse shadows))
+        (destructuring-bind (inset dx dy blur spread color) shadow
+          (let ((color (if (color-p color) color (sref style +color+)))
+                (dx (resolve-lp dx 0d0 0d0)) (dy (resolve-lp dy 0d0 0d0))
+                (blur (max 0d0 (resolve-lp blur 0d0 0d0)))
+                (spread (resolve-lp spread 0d0 0d0))
+                (radii (or radii (list 0d0 0d0 0d0 0d0))))
+            (when (and (eq (and inset t) inset-phase) (not inset)
+                       (plusp (color-a color)))
+              (emit :shadow (- (+ x dx) spread) (- (+ y dy) spread)
+                    (+ w (* 2 spread)) (+ h (* 2 spread))
+                    color
+                    (mapcar (lambda (r) (if (plusp r) (max 0d0 (+ r spread)) 0d0)) radii)
+                    blur (list x y w h radii)))))))))
 
 (defun paint-box-decorations (box x y)
   "Background and border of BOX, whose border box is at X, Y."
   (let ((style (box-style box)))
     (when (and style (visible-p style) (box-node box)
                (not (member (box-kind box) '(:text :marker :br :viewport))))
-      (let ((w (box-width box)) (h (box-height box)))
+      (let* ((w (box-width box)) (h (box-height box))
+             (radii (style-radii style w h)))
+        (unless (eq (sref style +box-shadow+) :none)
+          (paint-shadows style x y w h radii nil))
         (unless (root-or-body-background-propagated-p box)
           (paint-background style x y w h
                             (+ x (box-border-left box)) (+ y (box-border-top box))
                             (- w (box-border-left box) (box-border-right box))
-                            (- h (box-border-top box) (box-border-bottom box))))
-        (paint-border box style x y w h)))))
+                            (- h (box-border-top box) (box-border-bottom box))
+                            radii))
+        (paint-border box style x y w h radii)))))
 
 (defvar *propagated* nil "The box whose background was painted on the canvas.")
 
@@ -201,6 +288,11 @@ positioning area (the padding box), when it differs."
          (cw (box-content-width box))
          (ch (box-content-height box))
          (image (box-image box)))
+    (when (and (null image) *svg-image* (> cw 0) (> ch 0)
+               (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
+               (eq (clairn.dom:element-namespace (box-node box)) :svg))
+      ;; inline SVG is rasterized at the size of the box
+      (setf image (funcall *svg-image* (box-node box) style cw ch)))
     (when (visible-p style)
       (cond
         (image
@@ -288,28 +380,42 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
          (others (stable-sort (remove-if (lambda (b) (minusp (z-index-of b))) positioned)
                               #'< :key #'z-index-of))
          (fixed (and style (eq (sref style +position+) :fixed)))
-         (opacity (and style (sref style +opacity+))))
+         (opacity (and style (sref style +opacity+)))
+         (translucent nil))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
     (flet ((paint-positioned (list)
              (dolist (child list)
                (multiple-value-bind (cx cy) (container-origin child box x y)
                  (paint-atomic child (+ cx (box-x child)) (+ cy (box-y child)))))))
+      (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
+        ;; the box and everything in it are drawn with the opacity
+        (setf translucent t)
+        (emit :layer x y (max (box-width box) 1d0)
+              (max (box-height box) (box-scroll-height box) 1d0) nil opacity))
       (paint-positioned (stable-sort negative #'< :key #'z-index-of))
       (paint-box-decorations box x y)
-      (let ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport)))))
+      (let* ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport))))
+             (clip-radii (and clip (style-radii style (box-width box) (box-height box))))
+             (cx (+ x (box-border-left box))) (cy (+ y (box-border-top box)))
+             (cw (- (box-width box) (box-border-left box) (box-border-right box)))
+             (ch (- (box-height box) (box-border-top box) (box-border-bottom box))))
         (when clip
-          (emit :clip (+ x (box-border-left box)) (+ y (box-border-top box))
-                (- (box-width box) (box-border-left box) (box-border-right box))
-                (- (box-height box) (box-border-top box) (box-border-bottom box))))
+          (if clip-radii
+              (emit :layer cx cy cw ch
+                    (let ((inset (max (box-border-left box) (box-border-top box))))
+                      (mapcar (lambda (r) (max 0d0 (- r inset))) clip-radii))
+                    1)
+              (emit :clip cx cy cw ch)))
         (cond ((member (box-kind box) '(:replaced :inline-replaced))
                (paint-replaced box x y))
               (t
                (paint-contents box x y :backgrounds)
                (paint-contents box x y :floats)
                (paint-contents box x y :inline)))
-        (when clip (emit :unclip)))
-      (paint-positioned others))
+        (when clip (emit (if clip-radii :unlayer :unclip))))
+      (paint-positioned others)
+      (when translucent (emit :unlayer)))
     (when fixed (emit :unfixed))))
 
 (defun paint-contents (box x y phase)
@@ -471,13 +577,19 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
                   (when (zerop fixed-depth)
                     (setf dx (- origin-x scroll-x) dy (- origin-y scroll-y))))
                  (:unclip (clairn.platform:canvas-pop-clip canvas))
+                 (:unlayer (clairn.platform:canvas-pop-layer canvas))
                  (t
                   (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))
                         (w (svref item 3)) (h (svref item 4)))
                     (cond
                       ((eq kind :clip) (clairn.platform:canvas-push-clip canvas x y w h))
+                      ((eq kind :layer)
+                       (clairn.platform:canvas-push-layer canvas x y w h (svref item 5)
+                                                          (svref item 6)))
                       ;; nothing to draw outside the canvas
-                      ((or (> y height) (< (+ y h) 0) (> x width) (< (+ x w) 0)))
+                      ((let ((margin (if (eq kind :shadow) (* 2 (svref item 7)) 0d0)))
+                         (or (> (- y margin) height) (< (+ y h margin) 0)
+                             (> (- x margin) width) (< (+ x w margin) 0))))
                       (t
                        (ecase kind
                          (:rect
@@ -493,6 +605,33 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
                                (color-r c) (color-g c) (color-b c) (color-a c)))))
                          (:image
                           (clairn.platform:canvas-draw-image canvas (svref item 5) x y w h))
+                         (:rrect
+                          (let ((c (svref item 5)))
+                            (clairn.platform:canvas-fill-rounded-rect
+                             canvas x y w h (svref item 6)
+                             (color-r c) (color-g c) (color-b c) (color-a c))))
+                         (:ring
+                          (let ((c (svref item 5)) (inner (svref item 7)))
+                            (when (plusp (color-a c))
+                              (clairn.platform:canvas-fill-rounded-rect
+                               canvas x y w h (svref item 6)
+                               (color-r c) (color-g c) (color-b c) (color-a c) 0d0
+                               (list (+ dx (first inner)) (+ dy (second inner))
+                                     (third inner) (fourth inner) (fifth inner))))))
+                         (:shadow
+                          (let ((c (svref item 5)) (inner (svref item 8))
+                                (blur (svref item 7)))
+                            (clairn.platform:canvas-fill-rounded-rect
+                             canvas x y w h (svref item 6)
+                             (color-r c) (color-g c) (color-b c) (color-a c)
+                             (max blur 0.01d0)
+                             (list (+ dx (first inner)) (+ dy (second inner))
+                                   (third inner) (fourth inner) (fifth inner)))))
+                         (:mask
+                          (let ((c (svref item 6)))
+                            (clairn.platform:canvas-fill-mask
+                             canvas (svref item 5) x y w h
+                             (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:gradient
                           (let ((gradient (svref item 5)))
                             (when (eq (gradient-kind gradient) :linear)

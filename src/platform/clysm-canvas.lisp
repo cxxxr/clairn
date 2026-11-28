@@ -89,6 +89,72 @@
     ctx.fillStyle = g; ctx.clairnFill = '';
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
   },
+  rrectPath(ctx, x, y, w, h, radii) {
+    const m = Math.min(w, h) / 2;
+    ctx.roundRect(x, y, w, h, radii.map((r) => Math.max(0, Math.min(r, m))));
+  },
+  fillRRect(ctx, x, y, w, h, radii, r, g, b, a, blur, inner) {
+    ctx.save();
+    ctx.beginPath();
+    if (blur > 0) {
+      // only the soft edge is wanted: the shape is drawn far away and its
+      // shadow falls where the shape should be
+      const far = 100000;
+      if (inner) {
+        // leave out the box that casts the shadow
+        ctx.rect(x - 2 * blur - 4, y - 2 * blur - 4, w + 4 * blur + 8, h + 4 * blur + 8);
+        this.rrectPath(ctx, inner[0], inner[1], inner[2], inner[3], inner[4]);
+        ctx.clip('evenodd');
+        ctx.beginPath();
+      }
+      ctx.shadowColor = `rgba(${r},${g},${b},${a})`;
+      ctx.shadowBlur = blur * 1.0;
+      ctx.shadowOffsetX = far * (ctx.getTransform().a || 1); ctx.shadowOffsetY = 0;
+      this.rrectPath(ctx, x - far, y, w, h, radii);
+      ctx.fillStyle = '#000';
+      ctx.fill();
+    } else {
+      this.rrectPath(ctx, x, y, w, h, radii);
+      if (inner) this.rrectPath(ctx, inner[0], inner[1], inner[2], inner[3], inner[4]);
+      ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
+      ctx.fill(inner ? 'evenodd' : 'nonzero');
+    }
+    ctx.restore();
+    ctx.clairnFill = '';
+  },
+  pushLayer(ctx, x, y, w, h, radii, opacity) {
+    ctx.save();
+    ctx.beginPath();
+    if (radii) this.rrectPath(ctx, x, y, w, h, radii); else ctx.rect(x, y, w, h);
+    ctx.clip();
+    if (opacity < 1) ctx.globalAlpha = ctx.globalAlpha * opacity;
+  },
+  fillMask(ctx, image, x, y, w, h, r, g, b, a) { 
+    const scale = ctx.getTransform().a || 1;
+    const pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
+    const layer = new OffscreenCanvas(pw, ph);
+    const lc = layer.getContext('2d');
+    lc.drawImage(image, 0, 0, pw, ph);
+    lc.globalCompositeOperation = 'source-in';
+    lc.fillStyle = `rgba(${r},${g},${b},${a})`;
+    lc.fillRect(0, 0, pw, ph);
+    ctx.drawImage(layer, x, y, w, h);
+  },
+  rasterize(image, w, h) {
+    // (createImageBitmap of an SVG image without a size of its own is empty)
+    const canvas = new OffscreenCanvas(w, h);
+    canvas.getContext('2d').drawImage(image, 0, 0, w, h);
+    return canvas.transferToImageBitmap();
+  },
+  async decodeSvg(bytes, w, h) {
+    try {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/svg+xml' }));
+      const image = new Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+      URL.revokeObjectURL(url);
+      return this.rasterize(image, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+    } catch (e) { return null; }
+  },
   async decode(bytes) {
     const head = new TextDecoder('latin1').decode(bytes.subarray(0, 512));
     const svg = /<svg[\\s>]/i.test(head) || /^\\s*<\\?xml/.test(head);
@@ -98,9 +164,8 @@
         const image = new Image();
         await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
         const w = image.naturalWidth || 300, h = image.naturalHeight || 150;
-        const bitmap = await createImageBitmap(image, { resizeWidth: w, resizeHeight: h });
         URL.revokeObjectURL(url);
-        return bitmap;
+        return this.rasterize(image, w, h);
       }
       return await createImageBitmap(new Blob([bytes]));
     } catch (e) { return null; }
@@ -250,6 +315,40 @@
 (defun canvas-draw-image (canvas image x y w h)
   (js:call (gfx) "drawImage" (canvas-context canvas) (image-data image) x y w h)
   canvas)
+
+(defun canvas-fill-rounded-rect (canvas x y w h radii r g b &optional (a 1) (blur 0d0)
+                                                             inner)
+  "Fill the rounded rectangle X,Y,W,H (RADII: top-left, top-right,
+bottom-right, bottom-left).  BLUR > 0 makes the edge soft (for shadows).
+INNER: (x y w h radii) of a rounded rectangle that is left out."
+  (js:call (gfx) "fillRRect" (canvas-context canvas) x y w h
+           (coerce radii 'vector) r g b a blur
+           (and inner (vector (first inner) (second inner) (third inner) (fourth inner)
+                              (coerce (fifth inner) 'vector))))
+  canvas)
+
+(defun canvas-push-layer (canvas x y w h radii opacity)
+  "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
+rectangle and drawn with OPACITY."
+  (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
+           (and radii (some #'plusp radii) (coerce radii 'vector)) opacity)
+  canvas)
+
+(defun canvas-pop-layer (canvas)
+  (js:call (gfx) "unclip" (canvas-context canvas)))
+
+(defun canvas-fill-mask (canvas image x y w h r g b &optional (a 1))
+  "Fill the rectangle with the color where IMAGE (scaled to it) is opaque."
+  (js:call (gfx) "fillMask" (canvas-context canvas) (image-data image) x y w h r g b a)
+  canvas)
+
+(defun decode-svg (octets width height)
+  "Rasterize the SVG document in OCTETS at WIDTH x HEIGHT px."
+  (let ((bitmap (ignore-errors
+                 (js:await (js:call (gfx) "decodeSvg" (js:from-octets octets) width height)))))
+    (and bitmap (js:js-value-p bitmap)
+         (make-image :width (js:get bitmap "width") :height (js:get bitmap "height")
+                     :data bitmap))))
 
 (defun canvas-save-png (canvas path &optional (height (canvas-height canvas)))
   (js:await (js:call (gfx) "savePng" (canvas-context canvas) (namestring path)

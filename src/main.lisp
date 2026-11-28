@@ -131,6 +131,41 @@ print-url ...; see RUN-BROWSER-SCRIPT)"
       (clairn.browser:run-browser-script url script)
       (clairn.browser:run-browser url)))
 
+(define-command "time" (url &optional (width "1280") (height "720"))
+  "time URL: load the page and print how long each stage takes"
+  (let ((width (parse-integer width)) (height (parse-integer height))
+        (last (clairn.platform:current-time-ms)))
+    (flet ((lap (name &optional detail)
+             (let ((now (clairn.platform:current-time-ms)))
+               (format t "~10A ~6D ms~@[  ~A~]~%" name (- now last) detail)
+               (setf last now))))
+      (let* ((response (clairn.net:fetch url))
+             (final (clairn.net:response-url response)))
+        (lap "fetch" (format nil "~D bytes" (length (clairn.net:response-body response))))
+        (multiple-value-bind (text encoding) (clairn.net:decode-document response)
+          (lap "decode" (format nil "~D chars, ~A" (length text) encoding))
+          (let ((document (clairn.html:parse-html text :url final)))
+            (setf (clairn.dom:document-url document) final)
+            (lap "parse")
+            (let ((sheets (clairn.browser:collect-stylesheets document)))
+              (lap "css" (format nil "~D sheets" (length sheets)))
+              (let ((engine (clairn.css:make-style-engine document :author-sheets sheets
+                                                                   :width width :height height)))
+                (clairn.css:style-document engine)
+                (lap "style")
+                (let ((page (clairn.browser::make-page :url final :document document
+                                                       :engine engine :width width
+                                                       :height height)))
+                  (clairn.browser:load-images page)
+                  (lap "images")
+                  (clairn.browser:layout-page page)
+                  (lap "layout")
+                  (let ((items (clairn.browser:paint-page page)))
+                    (lap "paint" (format nil "~D items" (length items)))
+                    (let ((canvas (clairn.platform:make-canvas width height)))
+                      (clairn.paint:render-display-list items canvas)
+                      (lap "render"))))))))))))
+
 (defun run-command (name &rest args)
   (let ((command (gethash name *commands*)))
     (unless command
