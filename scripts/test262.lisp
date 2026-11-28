@@ -29,7 +29,7 @@
     "uint8array-base64" "Math.sumPrecise" "Error.isError" "json-parse-with-source"
     "immutable-arraybuffer" "nonextensible-applies-to-private" "await-dictionary"
     "joint-iteration" "iterator-chunking" "iterator-includes" "Iterator.prototype.join"
-    "Intl.Era-monthcode"))
+    "Intl.Era-monthcode" "error-stack-accessor"))
 
 (defun read-file-text (path)
   "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."

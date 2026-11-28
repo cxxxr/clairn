@@ -119,7 +119,11 @@
                                (multiple-value-bind (pre value) (lift-to-temp-always init)
                                  (append pre
                                          (if (eq kind :var)
-                                             (lift-destructure pattern value :assign)
+                                             (cons (list :var :var
+                                                         (mapcar (lambda (id)
+                                                                   (list (list :id (second id)) nil))
+                                                                 (pattern-names pattern)))
+                                                   (lift-destructure pattern value :assign))
                                              (cons (list :%declare kind
                                                          (mapcar #'second (pattern-names pattern)))
                                                    (lift-destructure pattern value :init))))))
@@ -638,10 +642,20 @@ expression; it is evaluated several times) into PATTERN.  MODE: :assign or :init
                   (setf body (append body (list assign)
                                      (lift-destructure (second element) value mode)))))
                (t
-                (multiple-value-bind (value assign)
-                    (fresh (list :%iter-step (copy-tree-shallow record)))
-                  (setf body (append body (list assign)
-                                     (lift-destructure element value mode)))))))
+                ;; a property reference as target is evaluated before the step
+                (let* ((default (and (eq (car element) :default) (third element)))
+                       (target (if default (second element) element))
+                       (pre '()))
+                  (when (and (eq mode :assign)
+                             (member (car target) '(:member :index :private-member
+                                                    :super-member :super-index)))
+                    (multiple-value-bind (p target2) (lift-reference target)
+                      (setf pre p
+                            element (if default (list :default target2 default) target2))))
+                  (multiple-value-bind (value assign)
+                      (fresh (list :%iter-step (copy-tree-shallow record)))
+                    (setf body (append body pre (list assign)
+                                       (lift-destructure element value mode))))))))
            (list open
                  (list :try body
                        (list (temp-ref e)

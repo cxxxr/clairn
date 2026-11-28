@@ -100,7 +100,17 @@
     (let ((thrower (make-native-function
                     "" 0
                     (native (this)
-                      (throw-type-error "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")))))
+                      ;; As the accessor of Function.prototype.caller and
+                      ;; .arguments it gives null for a sloppy function, which
+                      ;; old code expects to be able to read.
+                      (if (and (js-closure-p this)
+                               (clo-code this)
+                               (not (code-strict (clo-code this)))
+                               (eq (code-kind (clo-code this)) :normal)
+                               (not (code-generator (clo-code this)))
+                               (not (code-async (clo-code this))))
+                          :null
+                          (throw-type-error "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"))))))
       (put thrower "length" 0 +attr-none+)
       (put thrower "name" "" +attr-none+)
       (js-prevent-extensions thrower)

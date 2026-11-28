@@ -19,7 +19,6 @@
 
 (deftype smi () '(integer -536870912 536870911))
 (deftype js-number () '(or smi double-float))
-(deftype index () '(integer 0 536870911))
 
 (defmacro smi-p (x) `(typep ,x 'smi))
 

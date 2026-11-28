@@ -1905,3 +1905,11 @@ which more bytes could complete."
               (setf (schar out o) (code-char (logand (ash buffer (- bits)) #xFF)))
               (incf o))))
         out))))
+
+;;; Math.f16round lives here because the half-precision conversions do.
+(define-realm-initializer init-math-f16round (realm)
+  (let ((math (intrinsic :math realm)))
+    (when (js-object-p math)
+      (defnative math "f16round" 1 (this x)
+        (let ((n (to-double x)))
+          (norm-number (float16-bits-to-double (double-to-float16-bits n))))))))
