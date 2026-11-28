@@ -1,0 +1,16 @@
+#!/bin/sh
+# M3: computed styles of the target sites agree with Chrome, on SBCL and clysm.
+#   scripts/check-m3
+here=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+status=0
+for url in https://example.com/ https://text.npr.org/ https://www.sbcl.org/; do
+  node "$here/chrome-ref.mjs" styles "$url" --nojs > "$tmp/chrome.jsonl" || status=1
+  for impl in sbcl clysm; do
+    "$here/clairn-$impl" style "$url" > "$tmp/$impl.jsonl" 2>/dev/null
+    printf '%s %s: ' "$url" "$impl"
+    python3 "$here/compare-styles.py" "$tmp/$impl.jsonl" "$tmp/chrome.jsonl" | tail -1 || status=1
+  done
+done
+rm -rf "$tmp"
+exit $status

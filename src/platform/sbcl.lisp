@@ -73,3 +73,28 @@ return every octet the server sends until it closes the connection."
 
 (defun current-time-ms ()
   (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second))
+
+(defun pmap (function list &key (limit 8))
+  "Call FUNCTION on each element of LIST, several at a time (they wait for
+the network); the results in order.  An error in a call gives NIL."
+  (if (or (null list) (null (cdr list)))
+      (mapcar (lambda (x) (ignore-errors (funcall function x))) list)
+      (let* ((items (coerce list 'vector))
+             (results (make-array (length items) :initial-element nil))
+             (next 0)
+             (lock (sb-thread:make-mutex))
+             (bindings (list (cons '*standard-output* *standard-output*)
+                             (cons '*error-output* *error-output*)))
+             (threads
+               (loop repeat (min limit (length items))
+                     collect (sb-thread:make-thread
+                              (lambda ()
+                                (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
+                                  (loop
+                                    (let ((i (sb-thread:with-mutex (lock)
+                                               (prog1 next (incf next)))))
+                                      (when (>= i (length items)) (return))
+                                      (setf (aref results i)
+                                            (ignore-errors (funcall function (aref items i))))))))))))
+        (mapc #'sb-thread:join-thread threads)
+        (coerce results 'list))))

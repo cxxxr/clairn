@@ -428,6 +428,19 @@ no fallback."
          (t (if (calc-p specified)
                 (or (eval-calc-tree (calc-tree specified) nil) 400)
                 specified)))))
+    (:text-align
+     (case specified
+       ((:match-parent :-webkit-match-parent)
+        (if parent (svref parent +text-align+) :start))
+       (:-moz-center :-webkit-center)
+       (t specified)))
+    (:line-width
+     ;; widths are snapped to whole device pixels (at least one)
+     (let ((v (compute-length specified)))
+       (cond ((not (realp v)) 0d0)
+             ((<= v 0) 0d0)
+             ((< v 1) 1d0)
+             (t (ffloor (coerce v 'double-float))))))
     (:line-height
      (cond ((pct-p specified) (* (pct-value specified) 0.01d0 *em*))
            ((and (consp specified) (eq (car specified) :multiplier)) specified)
@@ -743,8 +756,9 @@ the element has none, e.g. inside display:none."
   (let ((value (svref style index)))
     (if (color-p value) value (svref style +color+))))
 
-(defun computed-value-string (style prop)
-  "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints it."
+(defun computed-value-string (style prop &optional parent-style)
+  "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints
+it.  PARENT-STYLE decides what an automatic minimum size resolves to."
   (let ((value (svref style (prop-index prop)))
         (name (prop-name prop)))
     (cond
@@ -764,6 +778,11 @@ the element has none, e.g. inside display:none."
              ((consp value) (concat (format-px (* (cdr value) (svref style +font-size+))) "px"))
              (t (serialize-value value))))
       ((string= name "font-weight") (format nil "~D" (round value)))
+      ((and (eq value :auto) (member name '("min-width" "min-height") :test #'string=)
+            (not (and parent-style
+                      (member (svref parent-style +display+)
+                              '(:flex :inline-flex :grid :inline-grid)))))
+       "0px")
       ((string= name "text-decoration-line")
        (if (eq value :none) "none" (format nil "~{~(~A~)~^ ~}" value)))
       ((and (string= name "opacity") (realp value)) (format-px value))
@@ -796,11 +815,11 @@ the element has none, e.g. inside display:none."
        (join-strings (mapcar #'serialize-value value) ", "))
       (t (serialize-value value)))))
 
-(defun property-value-string (style name)
+(defun property-value-string (style name &optional parent-style)
   "The computed value of the property NAME (a string) in STYLE, or NIL
 when the property is not known."
   (let ((prop (find-prop (or (gethash name *aliases*) name))))
-    (cond (prop (computed-value-string style prop))
+    (cond (prop (computed-value-string style prop parent-style))
           ((string-prefix-p "--" name)
            (let ((value (style-custom-property style name)))
              (and value (serialize-component-values value))))

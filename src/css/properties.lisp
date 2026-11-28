@@ -204,8 +204,7 @@ without whitespace)."
                (push (let ((k (and (null (cdr part)) (keyword-of name))))
                        (if (member k '(:serif :sans-serif :monospace :cursive :fantasy
                                        :system-ui :ui-serif :ui-sans-serif :ui-monospace
-                                       :ui-rounded :math :emoji :fangsong
-                                       :-apple-system :blinkmacsystemfont))
+                                       :ui-rounded :math :emoji :fangsong))
                            k
                            name))
                      result)))
@@ -658,10 +657,10 @@ or first/last baseline."
   ("padding-right" nil 0d0 #'p-lp-nn)
   ("padding-bottom" nil 0d0 #'p-lp-nn)
   ("padding-left" nil 0d0 #'p-lp-nn)
-  ("border-top-width" nil 3d0 #'p-line-width)
-  ("border-right-width" nil 3d0 #'p-line-width)
-  ("border-bottom-width" nil 3d0 #'p-line-width)
-  ("border-left-width" nil 3d0 #'p-line-width)
+  ("border-top-width" nil 3d0 #'p-line-width :line-width)
+  ("border-right-width" nil 3d0 #'p-line-width :line-width)
+  ("border-bottom-width" nil 3d0 #'p-line-width :line-width)
+  ("border-left-width" nil 3d0 #'p-line-width :line-width)
   ("border-top-style" nil :none #'p-line-style)
   ("border-right-style" nil :none #'p-line-style)
   ("border-bottom-style" nil :none #'p-line-style)
@@ -694,7 +693,8 @@ or first/last baseline."
   ("line-height" t :normal #'p-line-height :line-height)
   ("text-align" t :start (p-kw :start :end :left :right :center :justify :match-parent
                                :-webkit-center :-webkit-left :-webkit-right :-moz-center
-                               :-webkit-match-parent :justify-all))
+                               :-webkit-match-parent :justify-all)
+                :text-align)
   ("text-align-last" t :auto (p-kw :auto :start :end :left :right :center :justify))
   ("text-indent" t 0d0 #'p-text-indent)
   ("text-transform" t :none (p-kw :none :capitalize :uppercase :lowercase :full-width
@@ -785,7 +785,7 @@ or first/last baseline."
   ("grid-column-end" nil :auto #'p-grid-line)
   ;; others
   ("cursor" t :auto #'p-cursor)
-  ("outline-width" nil 3d0 #'p-line-width)
+  ("outline-width" nil 3d0 #'p-line-width :line-width)
   ("outline-style" nil :none (p-any (p-kw :auto) #'p-line-style))
   ("outline-color" nil :currentcolor (p-any (p-kw :invert) #'p-color))
   ("outline-offset" nil 0d0 #'p-length)

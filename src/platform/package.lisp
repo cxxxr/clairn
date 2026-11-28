@@ -5,7 +5,7 @@
 (defpackage :clairn.platform
   (:use :cl :clairn.util)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments
-           #:read-file-octets #:write-file-octets #:current-time-ms
+           #:read-file-octets #:write-file-octets #:current-time-ms #:pmap
            #:network-error #:network-error-message))
 
 (in-package :clairn.platform)

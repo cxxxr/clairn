@@ -117,10 +117,13 @@
 (defsystem "clairn"
   :description "A web browser written from scratch in Common Lisp"
   :license "MIT"
-  :depends-on ("clairn/core" "clairn/html")
+  :depends-on ("clairn/core" "clairn/html" "clairn/css")
   :pathname "src/"
   :serial t
-  :components ((:file "main")))
+  :components ((:module "browser"
+                :serial t
+                :components ((:file "loader")))
+               (:file "main")))
 
 (defsystem "clairn/tests"
-  :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests"))
+  :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"))

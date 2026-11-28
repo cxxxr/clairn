@@ -58,3 +58,20 @@ return every octet the server sends until it closes the connection."
 
 (defun current-time-ms ()
   (values (floor (js:call (js:global "Date") "now"))))
+
+(defun pmap (function list &key (limit 8))
+  "Call FUNCTION on each element of LIST, several at a time (they wait for
+the network); the results in order.  An error in a call gives NIL."
+  (declare (ignore limit))
+  (if (or (null list) (null (cdr list)) (not (js:can-await-p)))
+      (mapcar (lambda (x) (ignore-errors (funcall function x))) list)
+      (let ((results (make-array (length list) :initial-element nil)))
+        (js:await-all
+         (loop for x in list
+               for i from 0
+               collect (let ((x x) (i i))
+                         (js:async (lambda ()
+                                     (setf (aref results i)
+                                           (ignore-errors (funcall function x)))
+                                     nil)))))
+        (coerce results 'list))))
