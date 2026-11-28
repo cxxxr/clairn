@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>align-items</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; background: #eee; height: 100px; width: 400px; margin-bottom: 6px; } .h1 { width: 50px; height: 20px; } .h2 { width: 50px; height: 60px; } .h3 { width: 50px; }
+</style></head><body>
+<div class="f" style="align-items:flex-start"><div class="a h1"></div><div class="b h2"></div><div class="c h3">x</div></div><div class="f" style="align-items:flex-end"><div class="a h1"></div><div class="b h2"></div><div class="c h3">x</div></div><div class="f" style="align-items:center"><div class="a h1"></div><div class="b h2"></div><div class="c h3">x</div></div><div class="f" style="align-items:stretch"><div class="a h1"></div><div class="b h2"></div><div class="c h3">x</div></div><div class="f" style="align-items:center"><div class="a h1" style="align-self:flex-end"></div><div class="b h2" style="align-self: flex-start"></div><div class="c h3" style="align-self:stretch">x</div></div>
+</body></html>

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>holy-grail</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+body { margin: 0; } .g { min-height: 500px; grid-template-columns: 200px 1fr 200px; grid-template-rows: auto 1fr auto; } header, footer { grid-column: 1 / -1; background: #e66; padding: 10px; } nav { background: #6c6; } main { background: #66e; padding: 10px; } aside { background: #cc5; }
+</style></head><body>
+<div class="g"><header>Header</header><nav>Nav</nav><main>Main content with text</main><aside>Aside</aside><footer>Footer</footer></div>
+</body></html>

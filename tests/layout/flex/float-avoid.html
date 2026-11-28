@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>float-avoid</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.fl { float: left; width: 100px; height: 80px; background: #999; margin-right: 10px; } .f { display: flex; background: #eee; } .f > div { flex: 1; height: 30px; }
+</style></head><body>
+<div style="width: 400px"><div class="fl"></div><div class="f"><div class="a"></div><div class="b"></div></div><div class="f" style="width: 350px"><div class="a"></div><div class="b"></div></div></div>
+</body></html>

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>inline-grid</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.ig { display: inline-grid; grid-template-columns: auto auto; gap: 4px; background: #eee; vertical-align: top; }
+</style></head><body>
+<p>before <span class="ig"><span class="a">one</span><span class="b">two words</span><span class="c">three</span><span class="d">4</span></span> after</p><div class="ig" style="grid-template-columns: 1fr 1fr"><div class="a">equal</div><div class="b">columns here</div></div>
+</body></html>

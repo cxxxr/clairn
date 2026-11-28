@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>align-items</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: repeat(3, 100px); grid-template-rows: 80px 80px; gap: 5px; margin-bottom: 5px; } .g > div { }
+</style></head><body>
+<div class="g" style="align-items: start; justify-items: start"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="align-items: center; justify-items: center"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="align-items: end; justify-items: end"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="place-items: center stretch"><div class="a" style="align-self: stretch">1</div><div class="b" style="justify-self: end">2</div><div class="c" style="place-self: start center">3</div><div class="d" style="width: 50px; height: 30px">4</div><div class="e" style="margin: auto">5</div></div>
+</body></html>

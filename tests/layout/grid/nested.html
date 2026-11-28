@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>nested</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: 1fr 1fr; gap: 10px; width: 500px; } .in { display: grid; grid-template-columns: auto 1fr; gap: 4px; } .fx { display: flex; gap: 4px; } .fx > div { flex: 1; }
+</style></head><body>
+<div class="g"><div class="in a"><div class="d">label</div><div class="e">value text</div><div class="d">x</div><div class="e">y</div></div><div class="fx b"><div class="d">f1</div><div class="e">f2<br>two</div></div><div class="fx c" style="flex-direction: column"><div class="d">c1</div><div class="e">c2</div></div><div class="in"><div class="a">deep</div><div class="in b"><div class="c">a</div><div class="d">b</div></div></div></div>
+</body></html>

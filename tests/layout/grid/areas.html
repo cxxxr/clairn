@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>areas</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: 150px 1fr 100px; grid-template-rows: auto 1fr auto; grid-template-areas: "header header header" "nav main aside" "footer footer footer"; min-height: 300px; gap: 6px; } header { grid-area: header; } nav { grid-area: nav; } main { grid-area: main; } aside { grid-area: aside; } footer { grid-area: footer; }
+</style></head><body>
+<div class="g"><header class="a">Header</header><nav class="b">Nav</nav><main class="c">Main content</main><aside class="d">Aside</aside><footer class="e">Footer</footer></div>
+</body></html>

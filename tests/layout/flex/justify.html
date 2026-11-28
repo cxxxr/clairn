@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>justify</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; background: #eee; width: 500px; margin-bottom: 6px; }
+</style></head><body>
+<div class="f" style="justify-content:flex-start"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:flex-end"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:center"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:space-between"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:space-around"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:space-evenly"><div class="box a"></div><div class="box b"></div><div class="box c"></div></div><div class="f" style="justify-content:space-between"><div class="box a"></div></div><div class="f" style="justify-content:space-around; width: 100px"><div class="box a" style="flex:none"></div><div class="box b" style="flex:none"></div><div class="box c" style="flex:none"></div></div><div class="f" style="justify-content:end; flex-direction: row-reverse"><div class="box a"></div><div class="box b"></div></div>
+</body></html>

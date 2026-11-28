@@ -85,13 +85,20 @@ is not a definite length."
     (when (< height min) (setf height min))
     height))
 
+(defvar *imposed-height* nil
+  "(box . height): the content height of that box is set by its flex or
+grid container instead of its height property; :AUTO for an automatic height.")
+
 (defun specified-height (box cb-height)
   "The content height that BOX's height property gives, or NIL for auto
 (and for percentages of an indefinite height)."
-  (let* ((style (box-style box))
-         (v (sref style +height+)))
-    (and (not (keywordp v))
-         (content-size v cb-height (vertical-edges box) style))))
+  (if (and *imposed-height* (eq (car *imposed-height*) box))
+      (let ((h (cdr *imposed-height*)))
+        (if (eq h :auto) nil h))
+      (let* ((style (box-style box))
+             (v (sref style +height+)))
+        (and (not (keywordp v))
+             (content-size v cb-height (vertical-edges box) style)))))
 
 (defun intrinsic-keyword-width (box keyword cb-width)
   "Content width for min-content, max-content, fit-content and stretch."
@@ -384,7 +391,7 @@ right of left floats by setting its x."
       (let* ((left bfc-x) (right (+ bfc-x cb-width))
              (outer (+ (box-width box) (box-margin-left box) (box-margin-right box))))
         (cond
-          ((and (eq (box-kind box) :block) (block-auto-width-p box))
+          ((and (member (box-kind box) '(:block :flex :grid)) (block-auto-width-p box))
            ;; shrink to the space beside the floats, if it is not too narrow
            (let ((y bfc-y))
              (loop
@@ -744,7 +751,7 @@ positioned BOX."
                 (mt-auto (setf (box-margin-top box) (- free (box-margin-bottom box)))))))
       ;; the position, first in the coordinates of CB's border box
       (multiple-value-bind (ox oy)
-          (if (or viewport (null container) (eq container cb))
+          (if (or (null container) (eq container cb))
               (values 0d0 0d0)
               (offset-between container cb))
         (let ((x (cond (left (+ (if viewport 0d0 (box-border-left cb)) left

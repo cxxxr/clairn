@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>justify-column</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; flex-direction: column; background: #eee; width: 100px; height: 200px; float: left; margin-right: 6px; }
+</style></head><body>
+<div class="f" style="justify-content:flex-end"><div class="box a"></div><div class="box b"></div></div><div class="f" style="justify-content:center"><div class="box a"></div><div class="box b"></div></div><div class="f" style="justify-content:space-between"><div class="box a"></div><div class="box b"></div></div><div class="f" style="justify-content:space-around"><div class="box a"></div><div class="box b"></div></div><div class="f" style="justify-content:space-evenly"><div class="box a"></div><div class="box b"></div></div>
+</body></html>

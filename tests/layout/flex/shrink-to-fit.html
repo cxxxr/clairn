@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>shrink-to-fit</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; background: #eee; float: left; clear: left; margin-bottom: 5px; padding: 3px; } .abs { position: absolute; top: 300px; left: 20px; display: flex; background: #ddd; }
+</style></head><body>
+<div class="f"><div class="a">one</div><div class="b">two three</div></div><div class="f" style="flex-direction: column"><div class="a">one</div><div class="b">two three</div></div><div class="f"><div class="a" style="flex: 0 0 150px">basis</div><div class="b" style="width: 50px">w</div></div><div class="f" style="gap: 10px; flex-wrap: wrap"><div class="a">one</div><div class="b">two three</div></div><div class="abs"><div class="a">abs one</div><div class="b" style="flex:1">two</div></div>
+</body></html>

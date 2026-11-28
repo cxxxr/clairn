@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>shrink</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; background: #eee; width: 300px; } .f > div { width: 200px; height: 30px; } .s0 { flex-shrink: 0; } .s3 { flex-shrink: 3; }
+</style></head><body>
+<div class="f"><div class="a s0"></div><div class="b"></div><div class="c s3"></div></div>
+</body></html>

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>spanning-auto</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: auto auto auto; justify-content: start; gap: 5px; }
+</style></head><body>
+<div class="g"><div class="a" style="grid-column: span 2">A long spanning item across two columns here</div><div class="b">b</div><div class="c">c1</div><div class="d">d</div><div class="e">e</div><div class="a" style="grid-column: 2 / span 2">another long spanning item here in the grid</div></div>
+</body></html>

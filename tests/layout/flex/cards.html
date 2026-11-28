@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>cards</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.cards { display: flex; flex-wrap: wrap; gap: 16px; } .card { flex: 1 1 200px; border: 1px solid #999; padding: 12px; display: flex; flex-direction: column; } .card h3 { margin: 0 0 8px; } .card p { margin: 0 0 8px; flex: 1; } .card a { align-self: flex-start; background: #66e; color: #fff; padding: 4px 8px; }
+</style></head><body>
+<div class="cards"><div class="card"><h3>Card one</h3><p>Some description text for card one which is rather long and wraps.</p><a>More</a></div><div class="card"><h3>Card two</h3><p>Short.</p><a>More</a></div><div class="card"><h3>Card three</h3><p>Medium length description here.</p><a>More</a></div><div class="card"><h3>Card four</h3><p>Another.</p><a>More</a></div><div class="card"><h3>Card five</h3><p>Last one.</p><a>More</a></div></div>
+</body></html>

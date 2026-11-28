@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>areas-shorthand</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template: "head head" 50px "side main" 1fr "foot foot" 30px / 120px 1fr; height: 300px; } .h { grid-area: head; } .s { grid-area: side; } .m { grid-area: main; } .f { grid-area: foot; } .x { grid-row: side-start / foot-end; grid-column: main; opacity: .5 }
+</style></head><body>
+<div class="g"><div class="a h">Head</div><div class="b s">Side</div><div class="c m">Main</div><div class="d f">Foot</div><div class="e x">x</div></div>
+</body></html>

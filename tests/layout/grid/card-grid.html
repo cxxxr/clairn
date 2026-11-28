@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>card-grid</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; background: none; } .card { border: 1px solid #999; padding: 12px; } .card h3 { margin: 0 0 8px; } .card p { margin: 0; }
+</style></head><body>
+<div class="g"><div class="card"><h3>One</h3><p>Some description text for card one which is rather long and wraps.</p></div><div class="card"><h3>Two</h3><p>Short.</p></div><div class="card"><h3>Three</h3><p>Medium length description here.</p></div><div class="card"><h3>Four</h3><p>Another.</p></div><div class="card"><h3>Five</h3><p>Last one with some more text to wrap around.</p></div><div class="card"><h3>Six</h3><p>x</p></div><div class="card"><h3>Seven</h3><p>y</p></div></div>
+</body></html>

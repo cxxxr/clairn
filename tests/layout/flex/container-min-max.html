@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-min-max</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: flex; background: #eee; margin-bottom: 5px; }
+</style></head><body>
+<div class="f" style="max-width: 200px"><div class="box a" style="flex:1"></div><div class="box b" style="flex:1"></div></div><div class="f" style="min-height: 100px; width: 200px"><div class="a" style="width:50px"></div><div class="b" style="width:50px; align-self: center">c</div></div><div class="f" style="max-height: 50px; width: 200px"><div class="a" style="width:50px; height: 80px"></div><div class="b" style="width:50px"></div></div><div class="f" style="height: 60px; width: 200px; flex-wrap: wrap"><div class="a" style="width:150px; height: 20px"></div><div class="b" style="width:150px;"></div></div>
+</body></html>

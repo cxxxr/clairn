@@ -1,12 +1,875 @@
-;;;; Grid layout.  Not written yet: a grid container is laid out as a block.
+;;;; Grid layout (CSS Grid Layout Module Level 1): the explicit and
+;;;; implicit grid, placement, the track sizing algorithm, alignment.
 
 (in-package :clairn.layout)
+
+(defstruct (grid-track (:conc-name gt-))
+  (min :auto)                ; min track sizing function: px, :auto, :min-content, :max-content
+  (max :auto)                ; max: px, :auto, :min-content, :max-content, :fr
+  (factor 0d0)               ; of a flexible track
+  (fit nil)                  ; the limit of fit-content()
+  (base 0d0)
+  (limit nil)                ; growth limit; NIL: infinite
+  (growable nil)             ; infinitely growable
+  (collapsed nil)            ; an empty auto-fit track
+  (pos 0d0))
+
+(defstruct (grid-item (:conc-name gi-))
+  box style
+  (col nil) (col-span 1)     ; first track and number of tracks; COL NIL: auto
+  (row nil) (row-span 1)
+  (ml 0d0) (mr 0d0) (mt 0d0) (mb 0d0)
+  (width 0d0)                ; of the border box, once the columns are sized
+  (area-width 0d0))
+
+(defstruct grid
+  (items '())
+  (cols #()) (rows #())
+  (col-gap 0d0) (row-gap 0d0))
+
+;;; ---- the explicit grid
+
+(defun track-names-p (entry) (and (consp entry) (eq (car entry) :names)))
+(defun track-repeat-p (entry) (and (consp entry) (eq (car entry) :repeat)))
+
+(defun track-length (value available)
+  "The px of a track size that is a length or a percentage of AVAILABLE; else NIL."
+  (cond ((keywordp value) nil)
+        ((consp value) nil)
+        (t (resolve-lp value available nil))))
+
+(defun track-fixed-size (spec available)
+  "The definite size of the track SPEC for counting repetitions, or NIL."
+  (cond ((and (consp spec) (eq (car spec) :minmax))
+         (let ((a (track-length (second spec) available))
+               (b (track-length (third spec) available)))
+           (cond ((and a b) (max a b)) (b b) (a a) (t nil))))
+        (t (track-length spec available))))
+
+(defun grid-expand-template (template available gap)
+  "The tracks of a grid-template-columns/rows value with repeat(auto-fill)
+expanded for AVAILABLE space.  Returns the list of track sizes, an alist
+of line names to line indices (0 is the first line), and the range of
+auto-fit tracks (start and end index, or NIL)."
+  (if (not (consp template))
+      (values '() '() nil nil)
+      (let ((fixed-sum 0d0) (fixed-count 0) (repeat nil) (reps 1))
+        (dolist (entry template)
+          (cond ((track-names-p entry))
+                ((track-repeat-p entry) (setf repeat entry))
+                (t (incf fixed-count)
+                   (incf fixed-sum (or (track-fixed-size entry available) 0d0)))))
+        (when (and repeat available)
+          (let* ((tracks (remove-if #'track-names-p (cddr repeat)))
+                 (k (length tracks))
+                 (size (let ((s 0d0))
+                         (dolist (tr tracks s)
+                           (incf s (or (track-fixed-size tr available) 0d0)))))
+                 (per (+ size (* k gap)))
+                 (space (- (+ available gap) fixed-sum (* fixed-count gap))))
+            (when (and (plusp k) (plusp per))
+              (setf reps (max 1 (min 500 (floor (+ space 0.01d0) per)))))))
+        (let ((specs '()) (names '()) (n 0) (fit-start nil) (fit-end nil))
+          (dolist (entry template)
+            (cond ((track-names-p entry)
+                   (dolist (name (cdr entry)) (push (cons name n) names)))
+                  ((track-repeat-p entry)
+                   (when (eq (second entry) :auto-fit) (setf fit-start n))
+                   (dotimes (i reps)
+                     (dolist (sub (cddr entry))
+                       (cond ((track-names-p sub)
+                              (dolist (name (cdr sub)) (push (cons name n) names)))
+                             (t (push sub specs) (incf n)))))
+                   (when (eq (second entry) :auto-fit) (setf fit-end n)))
+                  (t (push entry specs) (incf n))))
+          (values (nreverse specs) (nreverse names) fit-start fit-end)))))
+
+(defun grid-areas (style)
+  "The named areas of STYLE: a list of (name row col row-end col-end), and
+the numbers of rows and columns of the template."
+  (let ((rows (sref style +grid-template-areas+))
+        (areas '()) (ncols 0) (r 0))
+    (when (consp rows)
+      (dolist (row rows)
+        (let ((c 0))
+          (dolist (name row)
+            (unless (char= (char name 0) #\.)
+              (let ((area (assoc name areas :test #'string=)))
+                (cond (area
+                       (let ((rect (cdr area)))
+                         (setf (first rect) (min (first rect) r)
+                               (second rect) (min (second rect) c)
+                               (third rect) (max (third rect) (1+ r))
+                               (fourth rect) (max (fourth rect) (1+ c)))))
+                      (t (push (list name r c (1+ r) (1+ c)) areas)))))
+            (incf c))
+          (setf ncols (max ncols c)))
+        (incf r)))
+    (values areas r ncols)))
+
+(defun string-suffix-p (suffix string)
+  (let ((n (length suffix)) (m (length string)))
+    (and (> m n) (string= suffix string :start2 (- m n)))))
+
+(defun grid-named-line (name side names areas column)
+  "The index of the line called NAME (SIDE: :start or :end) among the
+line NAMES and the edges of AREAS; COLUMN: of the column axis.  Or NIL."
+  (flet ((area-edge (area-name which)
+           (let ((area (assoc area-name areas :test #'string=)))
+             (and area
+                  (if (eq which :start)
+                      (if column (third area) (second area))
+                      (if column (fifth area) (fourth area)))))))
+    (or (area-edge name side)
+        (cdr (assoc (concat name (if (eq side :start) "-start" "-end")) names
+                    :test #'string=))
+        (cdr (assoc name names :test #'string=))
+        (and (string-suffix-p "-start" name)
+             (area-edge (subseq name 0 (- (length name) 6)) :start))
+        (and (string-suffix-p "-end" name)
+             (area-edge (subseq name 0 (- (length name) 4)) :end)))))
+
+(defun grid-resolve-line (start end explicit-count names areas column)
+  "The placement that the grid-*-start and grid-*-end values START and END
+give in one axis: the index of the first track (NIL: automatic) and the
+span.  Indices are relative to the explicit grid and may be negative."
+  (flet ((line (v side)
+           (cond ((integerp v)
+                  (max -1000 (min 1000 (if (plusp v) (1- v) (+ explicit-count 1 v)))))
+                 ((and (consp v) (eq (car v) :name))
+                  (grid-named-line (second v) side names areas column))
+                 (t nil)))
+         (span (v)
+           (and (consp v) (eq (car v) :span) (realp (second v))
+                (max 1 (min 1000 (round (second v)))))))
+    (let ((s (line start :start)) (e (line end :end))
+          (ss (span start)) (es (span end)))
+      (cond ((and s e)
+             (cond ((< s e) (values s (- e s)))
+                   ((> s e) (values e (- s e)))
+                   (t (values s 1))))
+            (s (values s (or es 1)))
+            (e (let ((n (or ss 1))) (values (- e n) n)))
+            (t (values nil (or ss es 1)))))))
+
+;;; ---- placement
+
+(defun grid-auto-place (items min-columns dense)
+  "Section 8.5 for grid-auto-flow: row.  The items of ITEMS that have no
+row or column get one; returns the number of columns."
+  (let ((occupied (make-hash-table))
+        (ncols min-columns))
+    (labels ((key (r c) (+ (* r 1024) (min c 1023)))
+             (free-p (r c row-span col-span)
+               (loop for i from r below (+ r row-span)
+                     always (loop for j from c below (+ c col-span)
+                                  never (gethash (key i j) occupied))))
+             (mark (gi)
+               (loop for i from (gi-row gi) below (+ (gi-row gi) (gi-row-span gi))
+                     do (loop for j from (gi-col gi) below (+ (gi-col gi) (gi-col-span gi))
+                              do (setf (gethash (key i j) occupied) t)))))
+      (dolist (gi items)
+        (when (and (gi-row gi) (gi-col gi)) (mark gi)))
+      ;; items locked to a row
+      (let ((cursors (make-hash-table)))
+        (dolist (gi items)
+          (when (and (gi-row gi) (null (gi-col gi)))
+            (let ((c (if dense 0 (gethash (gi-row gi) cursors 0))))
+              (loop until (or (free-p (gi-row gi) c (gi-row-span gi) (gi-col-span gi))
+                              (> c 1000))
+                    do (incf c))
+              (setf (gi-col gi) c)
+              (mark gi)
+              (setf (gethash (gi-row gi) cursors) (+ c (gi-col-span gi)))))))
+      (dolist (gi items)
+        (setf ncols (max ncols (gi-col-span gi)
+                         (if (gi-col gi) (+ (gi-col gi) (gi-col-span gi)) 0))))
+      ;; the others, with a cursor
+      (let ((r 0) (c 0))
+        (dolist (gi items)
+          (unless (gi-row gi)
+            (when dense (setf r 0 c 0))
+            (cond ((gi-col gi)
+                   (when (and (not dense) (< (gi-col gi) c)) (incf r))
+                   (setf c (gi-col gi))
+                   (loop until (free-p r c (gi-row-span gi) (gi-col-span gi))
+                         do (incf r))
+                   (setf (gi-row gi) r))
+                  (t
+                   (loop
+                     (cond ((> (+ c (gi-col-span gi)) ncols) (incf r) (setf c 0))
+                           ((free-p r c (gi-row-span gi) (gi-col-span gi)) (return))
+                           (t (incf c))))
+                   (setf (gi-row gi) r (gi-col gi) c)))
+            (mark gi))))
+      ncols)))
+
+(defun grid-make-track (spec available)
+  (flet ((size (v min-p)
+           (cond ((member v '(:auto :min-content :max-content)) v)
+                 ((and (consp v) (eq (car v) :fr)) (if min-p :auto :fr))
+                 (t (or (track-length v available) :auto)))))
+    (cond ((and (consp spec) (eq (car spec) :fr))
+           (make-grid-track :min :auto :max :fr
+                            :factor (coerce (max 0 (second spec)) 'double-float)))
+          ((and (consp spec) (eq (car spec) :minmax))
+           (let ((max (size (third spec) nil)))
+             (make-grid-track :min (size (second spec) t) :max max
+                              :factor (if (eq max :fr)
+                                          (coerce (max 0 (second (third spec))) 'double-float)
+                                          0d0))))
+          ((and (consp spec) (eq (car spec) :fit-content))
+           (make-grid-track :min :auto :max :max-content
+                            :fit (or (track-length (second spec) available) 1d12)))
+          (t (let ((s (size spec nil)))
+               (make-grid-track :min s :max s))))))
+
+(defun grid-make-tracks (count explicit offset auto-specs available)
+  "A vector of COUNT tracks: those of the list EXPLICIT start at index
+OFFSET; the others are implicit and take their sizes from AUTO-SPECS."
+  (let* ((tracks (make-array count))
+         (auto (if (consp auto-specs) (remove-if #'track-names-p auto-specs) '(:auto)))
+         (auto (or auto '(:auto)))
+         (n-auto (length auto))
+         (n-explicit (length explicit)))
+    (dotimes (i count tracks)
+      (setf (svref tracks i)
+            (grid-make-track
+             (cond ((< i offset)
+                    (nth (- n-auto 1 (mod (- offset 1 i) n-auto)) auto))
+                   ((< i (+ offset n-explicit)) (nth (- i offset) explicit))
+                   (t (nth (mod (- i offset n-explicit) n-auto) auto)))
+             available)))))
+
+(defun build-grid (box content-width definite-height &optional (note t))
+  "The grid of the grid container BOX with its items placed; the tracks
+are not sized yet.  CONTENT-WIDTH and DEFINITE-HEIGHT may be NIL.  NOTE:
+the absolutely positioned children are noted for layout."
+  (let* ((style (box-style box))
+         (col-gap (gap-px (sref style +column-gap+) content-width))
+         (row-gap (gap-px (sref style +row-gap+) definite-height))
+         (flow (sref style +grid-auto-flow+))
+         (column-flow (member flow '(:column :column-dense)))
+         (dense (member flow '(:row-dense :column-dense)))
+         (items '()))
+    (multiple-value-bind (areas area-rows area-cols) (grid-areas style)
+      (multiple-value-bind (col-specs col-names col-fit-start col-fit-end)
+          (grid-expand-template (sref style +grid-template-columns+) content-width col-gap)
+        (multiple-value-bind (row-specs row-names row-fit-start row-fit-end)
+            (grid-expand-template (sref style +grid-template-rows+) definite-height row-gap)
+          (let ((explicit-cols (max (length col-specs) area-cols))
+                (explicit-rows (max (length row-specs) area-rows))
+                (col-offset 0) (row-offset 0))
+            ;; the items and what their styles say about their places
+            (dolist (child (box-children box))
+              (cond
+                ((eq (box-kind child) :marker))
+                ((absolutely-positioned-p child)
+                 ;; the static position: the padding edge of the container
+                 (when note
+                   (note-positioned child (box-border-left box) (box-border-top box))))
+                (t
+                 (let* ((s (box-style child))
+                        (gi (make-grid-item :box child :style s)))
+                   (multiple-value-bind (col span)
+                       (grid-resolve-line (sref s +grid-column-start+) (sref s +grid-column-end+)
+                                          explicit-cols col-names areas t)
+                     (setf (gi-col gi) col (gi-col-span gi) span))
+                   (multiple-value-bind (row span)
+                       (grid-resolve-line (sref s +grid-row-start+) (sref s +grid-row-end+)
+                                          explicit-rows row-names areas nil)
+                     (setf (gi-row gi) row (gi-row-span gi) span))
+                   (when (gi-col gi) (setf col-offset (max col-offset (- (gi-col gi)))))
+                   (when (gi-row gi) (setf row-offset (max row-offset (- (gi-row gi)))))
+                   (push gi items)))))
+            (setf items (nreverse items))
+            (unless (every (lambda (gi) (eql 0 (sref (gi-style gi) +order+))) items)
+              (setf items (stable-sort items #'<
+                                       :key (lambda (gi) (sref (gi-style gi) +order+)))))
+            ;; lines before the explicit grid make implicit tracks there
+            (dolist (gi items)
+              (when (gi-col gi) (incf (gi-col gi) col-offset))
+              (when (gi-row gi) (incf (gi-row gi) row-offset)))
+            (flet ((swap ()
+                     (dolist (gi items)
+                       (rotatef (gi-col gi) (gi-row gi))
+                       (rotatef (gi-col-span gi) (gi-row-span gi)))))
+              (cond (column-flow
+                     (swap)
+                     (grid-auto-place items (+ explicit-rows row-offset) dense)
+                     (swap))
+                    (t (grid-auto-place items (+ explicit-cols col-offset) dense))))
+            (let ((ncols (+ explicit-cols col-offset))
+                  (nrows (+ explicit-rows row-offset)))
+              (dolist (gi items)
+                (setf ncols (max ncols (+ (gi-col gi) (gi-col-span gi)))
+                      nrows (max nrows (+ (gi-row gi) (gi-row-span gi)))))
+              (let ((cols (grid-make-tracks ncols col-specs col-offset
+                                            (sref style +grid-auto-columns+) content-width))
+                    (rows (grid-make-tracks nrows row-specs row-offset
+                                            (sref style +grid-auto-rows+) definite-height)))
+                ;; empty auto-fit tracks collapse
+                (flet ((collapse (tracks start end offset column)
+                         (when start
+                           (loop for i from (+ start offset) below (min (+ end offset)
+                                                                        (length tracks))
+                                 do (unless (some (lambda (gi)
+                                                    (if column
+                                                        (< (1- (gi-col gi)) i
+                                                           (+ (gi-col gi) (gi-col-span gi)))
+                                                        (< (1- (gi-row gi)) i
+                                                           (+ (gi-row gi) (gi-row-span gi)))))
+                                                  items)
+                                      (let ((tr (svref tracks i)))
+                                        (setf (gt-min tr) 0d0 (gt-max tr) 0d0
+                                              (gt-collapsed tr) t)))))))
+                  (collapse cols col-fit-start col-fit-end col-offset t)
+                  (collapse rows row-fit-start row-fit-end row-offset nil))
+                (make-grid :items items :cols cols :rows rows
+                           :col-gap col-gap :row-gap row-gap)))))))))
+
+;;; ---- track sizing (section 11)
+
+(declaim (inline gt-flexible-p gt-intrinsic-max-p))
+(defun gt-flexible-p (track) (eq (gt-max track) :fr))
+(defun gt-intrinsic-max-p (track)
+  (member (gt-max track) '(:auto :min-content :max-content)))
+
+(defun tracks-gaps (tracks first span gap)
+  "The gaps between the tracks FIRST .. FIRST+SPAN-1 (collapsed tracks have none)."
+  (let ((n 0))
+    (loop for i from first below (+ first span)
+          do (unless (gt-collapsed (svref tracks i)) (incf n)))
+    (* gap (max 0 (1- n)))))
+
+(defun tracks-total (tracks gap)
+  (let ((sum (tracks-gaps tracks 0 (length tracks) gap)))
+    (loop for tr across tracks do (incf sum (gt-base tr)))
+    sum))
+
+(defun grid-distribute (tracks first span space affected target beyond planned weighted)
+  "Distribute SPACE to the tracks among FIRST .. FIRST+SPAN-1 that satisfy
+AFFECTED: equally up to their limits, the rest to those that satisfy
+BEYOND.  TARGET: :base or :limit.  The increases are maximized into the
+vector PLANNED."
+  (let ((indices (loop for i from first below (+ first span)
+                       when (funcall affected (svref tracks i)) collect i)))
+    (when (and indices (> space 1d-9))
+      (let ((inc (make-array span :initial-element 0d0))
+            (active indices))
+        (flet ((weight (tr) (if weighted (gt-factor tr) 1d0)))
+          (loop while (and active (> space 1d-9))
+                do (let ((weights 0d0) (remaining space) (next '()))
+                     (dolist (i active) (incf weights (weight (svref tracks i))))
+                     (when (<= weights 0d0) (return))
+                     (dolist (i active)
+                       (let* ((tr (svref tracks i))
+                              (share (* remaining (/ (weight tr) weights)))
+                              (current (+ (if (eq target :base)
+                                              (gt-base tr)
+                                              (or (gt-limit tr) (gt-base tr)))
+                                          (aref inc (- i first))))
+                              (limit (if (eq target :base)
+                                         (gt-limit tr)
+                                         (cond ((and (gt-limit tr) (not (gt-growable tr)))
+                                                (gt-limit tr))
+                                               ((gt-fit tr) (gt-fit tr))
+                                               (t nil))))
+                              (room (and limit (max 0d0 (- limit current)))))
+                         (cond ((and room (< room share))
+                                (incf (aref inc (- i first)) room)
+                                (decf space room))
+                               (t
+                                (incf (aref inc (- i first)) share)
+                                (decf space share)
+                                (push i next)))))
+                     (when (= (length next) (length active)) (return))
+                     (setf active (nreverse next)))))
+        (when (> space 1d-9)
+          (let* ((targets (or (remove-if-not (lambda (i) (funcall beyond (svref tracks i)))
+                                             indices)
+                              indices))
+                 (share (/ space (length targets))))
+            (dolist (i targets)
+              (let ((tr (svref tracks i)))
+                (if (and (eq target :limit) (gt-fit tr))
+                    (let ((current (+ (or (gt-limit tr) (gt-base tr)) (aref inc (- i first)))))
+                      (incf (aref inc (- i first))
+                            (max 0d0 (min share (- (max (gt-fit tr) (gt-base tr)) current)))))
+                    (incf (aref inc (- i first)) share))))))
+        (dolist (i indices)
+          (setf (aref planned i) (max (aref planned i) (aref inc (- i first)))))))))
+
+(defun find-fr-size (tracks first span space gap)
+  "Section 11.7.1: the size of 1fr for the tracks FIRST .. FIRST+SPAN-1
+filling SPACE."
+  (let ((inflexible '())
+        (space (- space (tracks-gaps tracks first span gap))))
+    (loop
+      (let ((leftover space) (flex 0d0))
+        (loop for i from first below (+ first span)
+              do (let ((tr (svref tracks i)))
+                   (if (and (gt-flexible-p tr) (not (member i inflexible)))
+                       (incf flex (gt-factor tr))
+                       (decf leftover (gt-base tr)))))
+        (let ((size (/ (max 0d0 leftover) (max flex 1d0)))
+              (again nil))
+          (loop for i from first below (+ first span)
+                do (let ((tr (svref tracks i)))
+                     (when (and (gt-flexible-p tr) (not (member i inflexible))
+                                (< (* size (gt-factor tr)) (- (gt-base tr) 1d-9)))
+                       (push i inflexible)
+                       (setf again t))))
+          (unless again (return size)))))))
+
+(defun size-grid-tracks (tracks items start-of span-of contribution available gap constraint
+                         stretch)
+  "The track sizing algorithm for one axis.  START-OF and SPAN-OF give the
+tracks of an item in this axis; CONTRIBUTION is a function of an item and
+:min-content, :max-content, :minimum or :minimum-zero that returns the
+size of the item's margin box.  AVAILABLE is the space when CONSTRAINT is
+:definite; else CONSTRAINT is :min-content or :max-content.  STRETCH: auto
+tracks take the free space."
+  (let* ((n (length tracks))
+         (planned (make-array n :initial-element 0d0))
+         (touched (make-array n :initial-element nil))
+         (intrinsic-constraint (not (eq constraint :definite))))
+    ;; initialize
+    (loop for tr across tracks
+          do (setf (gt-base tr) (if (realp (gt-min tr)) (gt-min tr) 0d0)
+                   (gt-limit tr) (cond ((realp (gt-max tr)) (gt-max tr))
+                                       ((gt-flexible-p tr) (gt-base tr))
+                                       (t nil))
+                   (gt-growable tr) nil)
+             (when (and (gt-limit tr) (< (gt-limit tr) (gt-base tr)))
+               (setf (gt-limit tr) (gt-base tr))))
+    ;; intrinsic sizes
+    (labels ((spans-flexible-p (gi)
+               (loop for i from (funcall start-of gi)
+                       below (+ (funcall start-of gi) (funcall span-of gi))
+                     thereis (gt-flexible-p (svref tracks i))))
+             (spans-intrinsic-p (gi)
+               (loop for i from (funcall start-of gi)
+                       below (+ (funcall start-of gi) (funcall span-of gi))
+                     thereis (let ((tr (svref tracks i)))
+                               (or (keywordp (gt-min tr)) (keywordp (gt-max tr))))))
+             (minimum-kind (gi)
+               ;; the automatic minimum size is content-based when the item
+               ;; spans an auto track and, with a span of more than one
+               ;; track, no flexible track
+               (let ((first (funcall start-of gi)) (span (funcall span-of gi)))
+                 (cond (intrinsic-constraint :min-content)
+                       ((and (loop for i from first below (+ first span)
+                                   thereis (eq (gt-min (svref tracks i)) :auto))
+                             (or (= span 1) (not (spans-flexible-p gi))))
+                        :minimum)
+                       (t :minimum-zero))))
+             (run-phase (group target affected kind beyond flexible-only)
+               (fill planned 0d0)
+               (fill touched nil)
+               (dolist (gi group)
+                 (let* ((first (funcall start-of gi)) (span (funcall span-of gi))
+                        (used (tracks-gaps tracks first span gap))
+                        (weights 0d0))
+                   (loop for i from first below (+ first span)
+                         do (let ((tr (svref tracks i)))
+                              (when (funcall affected tr) (setf (aref touched i) t))
+                              (incf used (if (eq target :base)
+                                             (gt-base tr)
+                                             (or (gt-limit tr) (gt-base tr))))
+                              (when (gt-flexible-p tr) (incf weights (gt-factor tr)))))
+                   (grid-distribute tracks first span
+                                    (- (funcall contribution gi
+                                                (if (functionp kind) (funcall kind gi) kind))
+                                       used)
+                                    (if flexible-only
+                                        (lambda (tr) (and (gt-flexible-p tr)
+                                                          (funcall affected tr)))
+                                        affected)
+                                    target beyond planned
+                                    (and flexible-only (>= weights 1d0)))))
+               (dotimes (i n)
+                 (let ((tr (svref tracks i)) (p (aref planned i)))
+                   (when (or (plusp p) (and (aref touched i) (eq target :limit)))
+                     (cond ((eq target :base) (incf (gt-base tr) p))
+                           ((gt-limit tr) (incf (gt-limit tr) p))
+                           (t (setf (gt-limit tr) (+ (gt-base tr) p)
+                                    (gt-growable tr) :new)))))))
+             (fix-limits ()
+               (loop for tr across tracks
+                     do (when (and (gt-limit tr) (< (gt-limit tr) (gt-base tr)))
+                          (setf (gt-limit tr) (gt-base tr)))))
+             (base-phases (group flexible-only)
+               (run-phase group :base (lambda (tr) (keywordp (gt-min tr)))
+                      #'minimum-kind #'gt-intrinsic-max-p flexible-only)
+               (run-phase group :base (lambda (tr) (member (gt-min tr) '(:min-content :max-content)))
+                      :min-content #'gt-intrinsic-max-p flexible-only)
+               (run-phase group :base
+                      (lambda (tr) (or (eq (gt-min tr) :max-content)
+                                       (and (eq constraint :max-content)
+                                            (eq (gt-min tr) :auto))))
+                      :max-content
+                      (lambda (tr) (member (gt-max tr) '(:max-content :auto))) flexible-only)
+               (fix-limits)))
+      (let ((plain '()) (flexible '()))
+        (dolist (gi items)
+          (cond ((not (spans-intrinsic-p gi)))
+                ((spans-flexible-p gi) (push gi flexible))
+                (t (push gi plain))))
+        (setf plain (stable-sort (nreverse plain) #'< :key span-of)
+              flexible (nreverse flexible))
+        ;; items that span no flexible track, by increasing span
+        (loop while plain
+              do (let* ((span (funcall span-of (first plain)))
+                        (group (loop while (and plain (= (funcall span-of (first plain)) span))
+                                     collect (pop plain))))
+                   (base-phases group nil)
+                   (run-phase group :limit #'gt-intrinsic-max-p :min-content
+                          (constantly t) nil)
+                   (loop for tr across tracks
+                         do (when (gt-growable tr)
+                              (setf (gt-growable tr) (eq (gt-growable tr) :new))))
+                   (run-phase group :limit
+                          (lambda (tr) (member (gt-max tr) '(:max-content :auto)))
+                          :max-content (constantly t) nil)
+                   (loop for tr across tracks do (setf (gt-growable tr) nil))))
+        ;; items that span a flexible track
+        (when flexible
+          (base-phases flexible t))
+        ;; fit-content() limits and tracks without items
+        (loop for tr across tracks
+              do (when (and (gt-fit tr) (gt-limit tr))
+                   (setf (gt-limit tr) (max (gt-base tr) (min (gt-limit tr) (gt-fit tr)))))
+                 (when (gt-flexible-p tr) (setf (gt-limit tr) (gt-base tr))))
+        (fix-limits)
+        ;; maximize the tracks
+        (case constraint
+          (:definite
+           (let ((free (- available (tracks-total tracks gap))))
+             (loop while (> free 1d-9)
+                   do (let ((open (loop for tr across tracks
+                                        when (and (not (gt-flexible-p tr))
+                                                  (not (gt-collapsed tr))
+                                                  (or (null (gt-limit tr))
+                                                      (< (gt-base tr) (- (gt-limit tr) 1d-9))))
+                                          collect tr))
+                            (done t))
+                        (when (null open) (return))
+                        (let ((share (/ free (length open))))
+                          (dolist (tr open)
+                            (let ((room (and (gt-limit tr) (- (gt-limit tr) (gt-base tr)))))
+                              (cond ((and room (< room share))
+                                     (incf (gt-base tr) room)
+                                     (decf free room)
+                                     (setf done nil))
+                                    (t (incf (gt-base tr) share)
+                                       (decf free share))))))
+                        (when done (return))))))
+          (:max-content
+           (loop for tr across tracks
+                 do (when (and (gt-limit tr) (not (gt-flexible-p tr)))
+                      (setf (gt-base tr) (max (gt-base tr) (gt-limit tr)))))))
+        ;; expand the flexible tracks
+        (when (some #'gt-flexible-p tracks)
+          (let ((fr (case constraint
+                      (:min-content 0d0)
+                      (:definite (find-fr-size tracks 0 n available gap))
+                      (t
+                       (let ((fr 0d0))
+                         (loop for tr across tracks
+                               do (when (gt-flexible-p tr)
+                                    (setf fr (max fr (/ (gt-base tr) (max 1d0 (gt-factor tr)))))))
+                         (dolist (gi flexible)
+                           (setf fr (max fr (find-fr-size tracks (funcall start-of gi)
+                                                          (funcall span-of gi)
+                                                          (funcall contribution gi :max-content)
+                                                          gap))))
+                         (dolist (gi items)
+                           (when (and (not (member gi flexible)) (spans-flexible-p gi))
+                             (setf fr (max fr (find-fr-size tracks (funcall start-of gi)
+                                                            (funcall span-of gi)
+                                                            (funcall contribution gi
+                                                                     :max-content)
+                                                            gap)))))
+                         fr)))))
+            (loop for tr across tracks
+                  do (when (and (gt-flexible-p tr) (> (* fr (gt-factor tr)) (gt-base tr)))
+                       (setf (gt-base tr) (* fr (gt-factor tr)))))))
+        ;; stretch the auto tracks
+        (when (and stretch (eq constraint :definite))
+          (let ((free (- available (tracks-total tracks gap)))
+                (autos (loop for tr across tracks
+                             when (and (eq (gt-max tr) :auto) (not (gt-collapsed tr)))
+                               collect tr)))
+            (when (and autos (> free 1d-9))
+              (dolist (tr autos) (incf (gt-base tr) (/ free (length autos)))))))))
+    tracks))
+
+(defun position-grid-tracks (tracks gap free mode)
+  "Set the positions of TRACKS for the content distribution MODE."
+  (let ((count (count-if-not #'gt-collapsed tracks)))
+    (multiple-value-bind (start between) (distribute-space mode free count)
+      (let ((pos start))
+        (loop for tr across tracks
+              do (setf (gt-pos tr) pos)
+                 (unless (gt-collapsed tr)
+                   (incf pos (+ (gt-base tr) gap between))))))))
+
+(defun tracks-extent (tracks first span)
+  "The position and size of the area of the tracks FIRST .. FIRST+SPAN-1
+(after POSITION-GRID-TRACKS)."
+  (let* ((start (gt-pos (svref tracks first)))
+         (last (svref tracks (+ first span -1)))
+         (end (+ (gt-pos last) (gt-base last))))
+    ;; a collapsed track at the end has the position after the last gap
+    (loop for i from (+ first span -1) downto first
+          do (let ((tr (svref tracks i)))
+               (unless (gt-collapsed tr)
+                 (setf end (+ (gt-pos tr) (gt-base tr)))
+                 (return))))
+    (values start (max 0d0 (- end start)))))
+
+(defun tracks-span-size (tracks first span gap)
+  "The size of the area of the tracks FIRST .. FIRST+SPAN-1 before the
+tracks are positioned."
+  (let ((sum (tracks-gaps tracks first span gap)))
+    (loop for i from first below (+ first span)
+          do (incf sum (gt-base (svref tracks i))))
+    sum))
+
+;;; ---- items
+
+(defun grid-item-alignment (gi container-style justify)
+  "The used justify-self (JUSTIFY true) or align-self of the item GI:
+:stretch, :start, :center or :end."
+  (let* ((style (gi-style gi))
+         (v (sref style (if justify +justify-self+ +align-self+))))
+    (when (eq v :auto)
+      (setf v (sref container-style (if justify +justify-items+ +align-items+))))
+    (case v
+      ((:normal :legacy)
+       (if (replaced-box-p (gi-box gi)) :start :stretch))
+      (:stretch :stretch)
+      (:center :center)
+      ((:end :flex-end) :end)
+      (t :start))))
+
+(defun grid-column-contribution (gi kind)
+  "The contribution of the item GI to the size of its columns."
+  (let* ((box (gi-box gi)) (style (gi-style gi))
+         (extra (+ (horizontal-padding-border style) (horizontal-margins style)))
+         (width (sref style +width+))
+         (min-width (sref style +min-width+)))
+    (flet ((content-box (v)
+             (if (border-box-p style)
+                 (max 0d0 (- v (horizontal-padding-border style)))
+                 v)))
+      (ecase kind
+        (:min-content (outer-intrinsic-width box :min))
+        (:max-content (outer-intrinsic-width box :max))
+        (:minimum
+         (cond ((floatp width) (outer-intrinsic-width box :min))
+               ((floatp min-width) (+ extra (content-box min-width)))
+               ((scroll-container-p style) extra)
+               (t (outer-intrinsic-width box :min))))
+        (:minimum-zero
+         (if (floatp min-width) (+ extra (content-box min-width)) extra))))))
+
+(defun grid-item-width (gi area-width container-style)
+  "Resolve the edges of the item GI in an area AREA-WIDTH wide and set the
+width of its border box."
+  (let* ((box (gi-box gi)) (style (gi-style gi)))
+    (resolve-edges box area-width)
+    (setf (gi-ml gi) (box-margin-left box) (gi-mr gi) (box-margin-right box)
+          (gi-mt gi) (box-margin-top box) (gi-mb gi) (box-margin-bottom box)
+          (gi-area-width gi) area-width)
+    (let* ((edges (horizontal-edges box))
+           (available (max 0d0 (- area-width edges (gi-ml gi) (gi-mr gi))))
+           (width-value (sref style +width+))
+           (stretch (and (eq (grid-item-alignment gi container-style t) :stretch)
+                         (not (auto-margin-p style +margin-left+))
+                         (not (auto-margin-p style +margin-right+))))
+           (width (cond ((eq width-value :auto)
+                         (cond ((replaced-box-p box)
+                                (layout-replaced-block box area-width nil)
+                                (if (and stretch
+                                         (eq (sref style +justify-self+) :stretch))
+                                    available
+                                    (- (box-width box) edges)))
+                               (stretch available)
+                               (t (shrink-to-fit-width box available))))
+                        ((keywordp width-value)
+                         (or (intrinsic-keyword-width box width-value area-width)
+                             (shrink-to-fit-width box available)))
+                        (t (or (content-size width-value area-width edges style)
+                               (shrink-to-fit-width box available))))))
+      (setf (gi-width gi) (+ (clamp-width box width area-width) edges)))))
+
+(defun grid-row-contribution (gi kind cb-height)
+  "The contribution of the item GI to the size of its rows; its width is set."
+  (let* ((box (gi-box gi)) (style (gi-style gi))
+         (margins (+ (gi-mt gi) (gi-mb gi))))
+    (if (and (member kind '(:minimum :minimum-zero))
+             (keywordp (sref style +height+))
+             (or (eq kind :minimum-zero)
+                 (not (member (sref style +overflow-y+) '(:visible :clip)))))
+        (+ margins (vertical-edges box)
+           (let ((min (sref style +min-height+)))
+             (if (floatp min)
+                 (if (border-box-p style) (max 0d0 (- min (vertical-edges box))) min)
+                 0d0)))
+        (+ margins (measure-item box (gi-width gi) nil (gi-area-width gi) cb-height)))))
+
+(defun rows-fixed-height (rows first span gap)
+  "The height of the area of the rows FIRST .. FIRST+SPAN-1 when all of
+them have a fixed size; else NIL."
+  (let ((sum (* gap (1- span))))
+    (loop for i from first below (+ first span)
+          do (let ((tr (svref rows i)))
+               (if (and (realp (gt-min tr)) (realp (gt-max tr)))
+                   (incf sum (max (gt-min tr) (gt-max tr)))
+                   (return-from rows-fixed-height nil))))
+    sum))
+
+(defun content-distribution (value)
+  (if (member value '(:normal :stretch)) :start value))
+
+(defun layout-grid-contents (box content-width definite-height min-height max-height)
+  "Lay out the items of the grid container BOX; the arguments and the
+result are those of LAYOUT-FLEX-CONTENTS."
+  (let* ((style (box-style box))
+         (grid (build-grid box content-width definite-height))
+         (items (grid-items grid))
+         (cols (grid-cols grid)) (rows (grid-rows grid))
+         (col-gap (grid-col-gap grid)) (row-gap (grid-row-gap grid))
+         (justify-content (sref style +justify-content+))
+         (align-content (sref style +align-content+)))
+    (setf (box-lines box) '()
+          (box-baseline box) nil)
+    ;; columns
+    (size-grid-tracks cols items #'gi-col #'gi-col-span #'grid-column-contribution
+                      content-width col-gap :definite
+                      (member justify-content '(:normal :stretch)))
+    (dolist (gi items)
+      (grid-item-width gi (tracks-span-size cols (gi-col gi) (gi-col-span gi) col-gap)
+                       style))
+    ;; rows
+    (let ((contribution
+            (lambda (gi kind)
+              (grid-row-contribution gi kind
+                                     (rows-fixed-height rows (gi-row gi) (gi-row-span gi)
+                                                        row-gap))))
+          (stretch (member align-content '(:normal :stretch))))
+      (cond (definite-height
+             (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+                               definite-height row-gap :definite stretch))
+            (t
+             (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+                               nil row-gap :max-content nil)
+             (let* ((total (tracks-total rows row-gap))
+                    (clamped (clamp-range total min-height max-height)))
+               (when (and (> (abs (- clamped total)) 0.005d0)
+                          (or (> clamped total) (some #'gt-flexible-p rows)))
+                 (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+                                   clamped row-gap :definite stretch))))))
+    (let* ((total-height (tracks-total rows row-gap))
+           (container-height (or definite-height
+                                 (clamp-range total-height min-height max-height))))
+      (position-grid-tracks cols col-gap (- content-width (tracks-total cols col-gap))
+                            (content-distribution justify-content))
+      ;; a percentage row gap of an automatic height refers to the height
+      ;; found without the gap
+      (when (and (null definite-height) (percentish-p (sref style +row-gap+)))
+        (setf row-gap (gap-px (sref style +row-gap+) container-height)))
+      (position-grid-tracks rows row-gap (- container-height
+                                            (tracks-total rows row-gap))
+                            (content-distribution align-content))
+      ;; the items
+      (dolist (gi items)
+        (let* ((child (gi-box gi)) (child-style (gi-style gi)))
+          (multiple-value-bind (area-x area-width)
+              (tracks-extent cols (gi-col gi) (gi-col-span gi))
+            (multiple-value-bind (area-y area-height)
+                (tracks-extent rows (gi-row gi) (gi-row-span gi))
+              ;; content distribution may have widened the area
+              (unless (same-size-p area-width (gi-area-width gi))
+                (grid-item-width gi area-width style))
+              (let* ((justify (grid-item-alignment gi style t))
+                     (align (grid-item-alignment gi style nil))
+                     (ml-auto (auto-margin-p child-style +margin-left+))
+                     (mr-auto (auto-margin-p child-style +margin-right+))
+                     (mt-auto (auto-margin-p child-style +margin-top+))
+                     (mb-auto (auto-margin-p child-style +margin-bottom+))
+                     (edges (vertical-edges child))
+                     (ratio (sref child-style +aspect-ratio+))
+                     (stretch (and (eq align :stretch) (not mt-auto) (not mb-auto)
+                                   (not (replaced-box-p child))
+                                   (not (realp ratio))
+                                   (let ((v (sref child-style +height+)))
+                                     (eq v :auto))))
+                     (height (and stretch
+                                  (+ (clamp-height child
+                                                   (max 0d0 (- area-height (gi-mt gi) (gi-mb gi)
+                                                               edges))
+                                                   area-height)
+                                     edges))))
+                (layout-item child (gi-width gi) height area-width area-height)
+                ;; alignment in the area
+                (let ((free-x (- area-width (box-width child) (gi-ml gi) (gi-mr gi)))
+                      (free-y (- area-height (box-height child) (gi-mt gi) (gi-mb gi)))
+                      (dx 0d0) (dy 0d0))
+                  (cond ((or ml-auto mr-auto)
+                         (when (> free-x 0)
+                           (cond ((and ml-auto mr-auto)
+                                  (setf (gi-ml gi) (/ free-x 2) (gi-mr gi) (/ free-x 2)))
+                                 (ml-auto (setf (gi-ml gi) free-x))
+                                 (t (setf (gi-mr gi) free-x)))))
+                        (t (setf dx (case justify
+                                      (:center (/ free-x 2))
+                                      (:end free-x)
+                                      (t 0d0)))))
+                  (cond ((or mt-auto mb-auto)
+                         (when (> free-y 0)
+                           (cond ((and mt-auto mb-auto)
+                                  (setf (gi-mt gi) (/ free-y 2) (gi-mb gi) (/ free-y 2)))
+                                 (mt-auto (setf (gi-mt gi) free-y))
+                                 (t (setf (gi-mb gi) free-y)))))
+                        (t (setf dy (case align
+                                      (:center (/ free-y 2))
+                                      (:end free-y)
+                                      (t 0d0)))))
+                  (setf (box-margin-left child) (gi-ml gi) (box-margin-right child) (gi-mr gi)
+                        (box-margin-top child) (gi-mt gi) (box-margin-bottom child) (gi-mb gi)
+                        (box-x child) (+ (box-content-x box) area-x dx (gi-ml gi))
+                        (box-y child) (+ (box-content-y box) area-y dy (gi-mt gi)))))))))
+      ;; the baseline: that of the first item of the first row
+      (let ((first nil))
+        (dolist (gi items)
+          (when (or (null first)
+                    (< (gi-row gi) (gi-row first))
+                    (and (= (gi-row gi) (gi-row first)) (< (gi-col gi) (gi-col first))))
+            (setf first gi)))
+        (when first
+          (let ((child (gi-box first)))
+            (setf (box-baseline box)
+                  (+ (box-y child) (or (box-first-baseline child) (box-height child)))))))
+      total-height)))
 
 (defun layout-grid-box (box cb-width cb-height fctx bfc-x bfc-y &optional shrink border-width)
   "Lay out the grid container BOX (kind :grid or :inline-grid); the
 arguments are those of LAYOUT-FLEX-BOX."
-  (layout-as-block box cb-width cb-height fctx bfc-x bfc-y shrink border-width))
+  (layout-container-box box cb-width cb-height fctx bfc-x bfc-y shrink border-width
+                        #'layout-grid-contents))
 
 (defun grid-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of the grid container BOX."
-  (values (block-children-intrinsic box :min) (block-children-intrinsic box :max)))
+  (let* ((grid (build-grid box nil nil nil))
+         (cols (grid-cols grid))
+         (gap (grid-col-gap grid)))
+    (flet ((size (constraint)
+             (size-grid-tracks cols (grid-items grid) #'gi-col #'gi-col-span
+                               #'grid-column-contribution nil gap constraint nil)
+             (tracks-total cols gap)))
+      (let* ((min (size :min-content))
+             (max (size :max-content)))
+        (values min max)))))

@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>align-content</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: repeat(2, 60px); grid-auto-rows: 30px; width: 250px; height: 150px; float: left; margin: 0 6px 6px 0; }
+</style></head><body>
+<div class="g" style="justify-content: center; align-content: center"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="justify-content: end; align-content: end"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="justify-content: space-between; align-content: space-between"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="justify-content: space-around; align-content: space-around"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="justify-content: space-evenly; align-content: space-evenly; gap: 5px"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="g" style="grid-template-columns: auto auto; grid-auto-rows: auto"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div>
+</body></html>

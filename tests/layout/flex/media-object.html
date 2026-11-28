@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>media-object</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.m { display: flex; gap: 12px; align-items: flex-start; width: 400px; margin-bottom: 10px; } .pic { width: 64px; height: 64px; flex-shrink: 0; background: #999; } .body { flex: 1; min-width: 0; } .body h4 { margin: 0; } .body p { margin: 4px 0 0; } .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style></head><body>
+<div class="m"><div class="pic"></div><div class="body"><h4>Title of the media object</h4><p>Body text of the media object that wraps onto a couple of lines for sure.</p></div></div><div class="m"><div class="pic"></div><div class="body"><h4 class="trunc">A very long title that should be truncated with an ellipsis because it does not fit</h4><p>Body.</p></div></div>
+</body></html>

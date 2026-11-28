@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>nested-deep</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.r { display: flex; padding: 3px; background: rgba(0,0,0,.08); } .c { display: flex; flex-direction: column; padding: 3px; background: rgba(0,0,200,.08); flex: 1; }
+</style></head><body>
+<div class="r"><div class="c"><div class="r"><div class="c"><div class="r"><div class="c"><div class="r"><div class="c"><div class="r"><div class="c">deep text here that is fairly long and wraps perhaps</div><div class="c">sibling</div></div></div></div></div><div class="c">side<br>two</div></div></div><div class="c">x</div></div></div><div class="c">right column</div></div>
+</body></html>

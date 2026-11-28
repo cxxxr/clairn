@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>inline-flex</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.f { display: inline-flex; background: #eee; padding: 4px; gap: 4px; vertical-align: middle; } 
+</style></head><body>
+<p>Text before <span class="f"><span class="a">one</span><span class="b">two</span></span> text between <span class="f" style="flex-direction:column"><span class="a">top</span><span class="b">bottom one</span></span> and after.</p><p>Baseline <span class="f" style="vertical-align: baseline"><span class="a" style="font-size:30px">Big</span><span class="b">small</span></span> text</p>
+</body></html>
