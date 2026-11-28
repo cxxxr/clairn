@@ -107,10 +107,6 @@ the numbers of rows and columns of the template."
         (incf r)))
     (values areas r ncols)))
 
-(defun string-suffix-p (suffix string)
-  (let ((n (length suffix)) (m (length string)))
-    (and (> m n) (string= suffix string :start2 (- m n)))))
-
 (defun grid-named-line (name side names areas column)
   "The index of the line called NAME (SIDE: :start or :end) among the
 line NAMES and the edges of AREAS; COLUMN: of the column axis.  Or NIL."
