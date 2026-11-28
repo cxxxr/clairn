@@ -36,7 +36,8 @@
                 :serial t
                 :components ((:file "http")
                              (:file "fetch")))
-               (:file "dom")))
+               (:file "dom")
+               (:file "loop")))
 
 (defsystem "clairn/core-tests"
   :depends-on ("clairn/core")

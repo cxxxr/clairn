@@ -373,6 +373,12 @@ of the host, or NIL when it cannot be decoded."
 
 ;;; ---- the window: the page of the Electron shell with its <canvas>
 
+(defvar *tick-function* nil "Called with a delay in ms to deliver a (:tick) later.")
+
+(defun schedule-tick (delay-ms)
+  "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
+  (when *tick-function* (funcall *tick-function* delay-ms)))
+
 (defun set-window-title (title)
   (let ((host (host)))
     (when host (js:call host "setTitle" title))))
@@ -467,6 +473,12 @@ when the window is closed."
                          (dispatch (list :key name (and ctrl t) (and alt t)
                                          (and (js:get e "shiftKey") t))))))
                 nil))
-      (dispatch '(:init))
-      (js:await close)
+      ;; (set globally: listeners run as computations of their own)
+      (let* ((tick (js:async-function (lambda () (dispatch '(:tick)) nil)))
+             (set-timeout (js:global "setTimeout")))
+        (setf *tick-function* (lambda (ms) (js:funcall set-timeout tick (max 0 ms)))
+              *wake-window* (lambda () (js:funcall set-timeout tick 0)))
+        (dispatch '(:init))
+        (js:await close)
+        (setf *tick-function* nil *wake-window* nil))
       nil)))

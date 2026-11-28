@@ -98,3 +98,47 @@ the network); the results in order.  An error in a call gives NIL."
   "Run BODY while no other thread of PMAP runs a WITH-GLOBAL-LOCK body
 (computations on clysm take turns: nothing to do)."
   `(progn ,@body))
+
+;;; ---- things that happen later
+;;;
+;;; RUN-ASYNC runs a function as another computation (it may wait for the
+;;; network); its callback is POSTed and runs in the main flow, which
+;;; collects what was posted with TAKE-POSTED.
+
+(defvar *posted* '())
+(defvar *waiting* nil "The function that ends a WAIT-FOR-POSTED, while one waits.")
+(defvar *wake-window* nil "A function that wakes the window's handler, if a window runs.")
+
+(defun post (function)
+  "Have FUNCTION called by the main flow (see TAKE-POSTED)."
+  (push function *posted*)
+  (when *waiting* (js:funcall *waiting* nil))
+  (when *wake-window* (funcall *wake-window*))
+  nil)
+
+(defun take-posted ()
+  "The functions posted since the last call, oldest first."
+  (prog1 (reverse *posted*) (setf *posted* '())))
+
+(defvar *make-wait* nil)
+
+(defun wait-for-posted (timeout-ms)
+  "Wait until something is posted, at most TIMEOUT-MS."
+  (unless *posted*
+    (let* ((maker (or *make-wait*
+                      (setf *make-wait*
+                            (js:eval "(ms) => { let wake; const p = new Promise((r) => { wake = r; setTimeout(r, ms); }); p.wake = wake; return p; }"))))
+           (promise (js:funcall maker (max 0 timeout-ms))))
+      (setf *waiting* (js:get promise "wake"))
+      (unwind-protect (js:await promise)
+        (setf *waiting* nil))))
+  nil)
+
+(defun run-async (function callback)
+  "Call FUNCTION as another computation; then have CALLBACK called in the
+main flow with its values (with NIL when it signalled an error)."
+  (js:async (lambda ()
+              (let ((values (multiple-value-list (ignore-errors (funcall function)))))
+                (post (lambda () (apply callback values))))
+              nil))
+  nil)

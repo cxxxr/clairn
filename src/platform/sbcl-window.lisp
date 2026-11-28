@@ -4,6 +4,15 @@
 
 (defvar *window* nil "The SDL_Window, while RUN-WINDOW runs.")
 
+(defvar *tick-at* nil "Internal real time at which the handler wants a (:tick) event.")
+
+(defun schedule-tick (delay-ms)
+  "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
+  (let ((at (+ (get-internal-real-time)
+               (floor (* (max 0 delay-ms) internal-time-units-per-second) 1000))))
+    (when (or (null *tick-at*) (< at *tick-at*))
+      (setf *tick-at* at))))
+
 (defun set-window-title (title)
   (when *window*
     (cffi:foreign-funcall "SDL_SetWindowTitle" :pointer *window* :string title :void)))
@@ -122,6 +131,10 @@ closes.  Returns when the window is closed."
                                        :pointer))
          (canvas (make-canvas width height))
          (*window* window)
+         (*tick-at* nil)
+         ;; another thread wakes the loop with a user event
+         (*wake-window* (lambda ()
+                          (push-sdl-event (lambda (e) (setf (cffi:mem-ref e :uint32 0) #x8000)))))
          (hand (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 11 :pointer))
          (arrow (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 0 :pointer))
          (pointer-over-link nil)
@@ -145,9 +158,20 @@ closes.  Returns when the window is closed."
                  ;; the queue is empty: the next step of the test
                  (when (eq (run-test-step (pop test-steps) window) :quit)
                    (return)))
-               (when (plusp (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event
-                                                                         :int (if test-steps 1 100)
-                                                                         :int))
+               ;; a tick is due: what was posted by other threads, or a timer
+               (when (or (and *tick-at* (>= (get-internal-real-time) *tick-at*))
+                         *posted*)
+                 (setf *tick-at* nil)
+                 (dispatch '(:tick)))
+               (when (plusp (cffi:foreign-funcall
+                             "SDL_WaitEventTimeout" :pointer event
+                             :int (cond (test-steps 1)
+                                        (*tick-at*
+                                         (max 1 (min 100 (floor (* 1000 (- *tick-at*
+                                                                          (get-internal-real-time)))
+                                                                internal-time-units-per-second))))
+                                        (t 100))
+                             :int))
                  (let ((type (cffi:mem-ref event :uint32 0)))
                    (case type
                      (#x100 (return))                      ; SDL_QUIT

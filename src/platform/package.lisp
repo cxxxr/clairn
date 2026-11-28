@@ -23,6 +23,8 @@
            #:decode-svg
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
+           ;; things that happen later
+           #:run-async #:post #:take-posted #:wait-for-posted #:schedule-tick
            #:run-shell-command))
 
 (in-package :clairn.platform)

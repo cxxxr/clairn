@@ -112,3 +112,48 @@ the network); the results in order.  An error in a call gives NIL."
 (defmacro with-global-lock (&body body)
   "Run BODY while no other thread of PMAP runs a WITH-GLOBAL-LOCK body."
   `(sb-thread:with-recursive-lock (*global-lock*) ,@body))
+
+;;; ---- things that happen later
+;;;
+;;; RUN-ASYNC runs a function in another thread (it may only compute and
+;;; use the network); its callback is POSTed and runs in the main thread,
+;;; which collects what was posted with TAKE-POSTED.
+
+(defvar *posted* '())
+(defvar *posted-lock* (sb-thread:make-mutex :name "clairn posted"))
+(defvar *posted-queue* (sb-thread:make-waitqueue))
+(defvar *wake-window* nil "A function that wakes the window's event loop, if one runs.")
+
+(defun post (function)
+  "Have FUNCTION called by the main thread (see TAKE-POSTED)."
+  (sb-thread:with-mutex (*posted-lock*)
+    (push function *posted*)
+    (sb-thread:condition-broadcast *posted-queue*))
+  (when *wake-window* (funcall *wake-window*))
+  nil)
+
+(defun take-posted ()
+  "The functions posted since the last call, oldest first."
+  (sb-thread:with-mutex (*posted-lock*)
+    (prog1 (reverse *posted*) (setf *posted* '()))))
+
+(defun wait-for-posted (timeout-ms)
+  "Wait until something is posted, at most TIMEOUT-MS."
+  (sb-thread:with-mutex (*posted-lock*)
+    (unless *posted*
+      (sb-thread:condition-wait *posted-queue* *posted-lock*
+                                :timeout (/ (max 0 timeout-ms) 1000d0))))
+  nil)
+
+(defun run-async (function callback)
+  "Call FUNCTION in another thread; then have CALLBACK called in the main
+thread with its values (with NIL when it signalled an error)."
+  (let ((bindings (list (cons '*standard-output* *standard-output*)
+                        (cons '*error-output* *error-output*))))
+    (sb-thread:make-thread
+     (lambda ()
+       (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
+         (let ((values (multiple-value-list (ignore-errors (funcall function)))))
+           (post (lambda () (apply callback values))))))
+     :name "clairn async"))
+  nil)

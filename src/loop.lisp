@@ -1,0 +1,130 @@
+;;;; The event loop of a page: timers and work that finishes later
+;;;; (network requests of scripts, images).
+;;;;
+;;;; Everything that touches the page runs in the main flow.  Work started
+;;;; with START-ASYNC runs elsewhere (a thread on SBCL, a computation on
+;;;; clysm) and only its callback comes back to the main flow, through
+;;;; RUN-READY.  The window calls RUN-READY on each (:tick) event; without a
+;;;; window RUN-UNTIL-IDLE drives the loop.
+
+(defpackage :clairn.loop
+  (:use :cl :clairn.util)
+  (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
+           #:start-async #:post-task #:run-ready #:run-until-idle #:loop-busy-p
+           #:next-delay #:loop-in-flight #:loop-after-task))
+
+(in-package :clairn.loop)
+
+(defstruct (timer (:constructor make-timer (id due function interval)))
+  id due function interval)
+
+(defstruct event-loop
+  (timers '())               ; sorted by due time
+  (tasks '())                ; functions to run at the next RUN-READY, oldest first
+  (next-id 1)
+  (in-flight 0)              ; asynchronous works not finished yet
+  (after-task nil))          ; called after each task (the microtask checkpoint)
+
+(defvar *loop* nil "The event loop of the page whose code runs.")
+
+(defun now () (clairn.platform:current-time-ms))
+
+(defun set-timer (loop function delay-ms &optional interval)
+  "Call FUNCTION in DELAY-MS; with INTERVAL (ms), again every INTERVAL.
+Returns the timer's id."
+  (let* ((id (event-loop-next-id loop))
+         (timer (make-timer id (+ (now) (max 0 delay-ms)) function interval)))
+    (incf (event-loop-next-id loop))
+    (setf (event-loop-timers loop)
+          (merge 'list (event-loop-timers loop) (list timer) #'< :key #'timer-due))
+    (clairn.platform:schedule-tick (max 0 delay-ms))
+    id))
+
+(defun clear-timer (loop id)
+  (setf (event-loop-timers loop)
+        (delete id (event-loop-timers loop) :key #'timer-id))
+  nil)
+
+(defun post-task (loop function)
+  "Run FUNCTION at the next turn of the loop."
+  (setf (event-loop-tasks loop) (append (event-loop-tasks loop) (list function)))
+  (clairn.platform:schedule-tick 0)
+  nil)
+
+(defun start-async (loop function callback)
+  "Call FUNCTION away from the main flow (it may use the network, not the
+page); then CALLBACK is called with its values in the main flow."
+  (incf (event-loop-in-flight loop))
+  (clairn.platform:run-async
+   function
+   (lambda (&rest values)
+     ;; (posted: RUN-READY of whatever loop is current calls this)
+     (decf (event-loop-in-flight loop))
+     (let ((*loop* loop))
+       (apply callback values)
+       (when (event-loop-after-task loop) (funcall (event-loop-after-task loop))))))
+  nil)
+
+(defun run-task (loop function)
+  (let ((*loop* loop))
+    (funcall function)
+    (when (event-loop-after-task loop) (funcall (event-loop-after-task loop)))))
+
+(defun run-ready (loop &key (budget-ms 50))
+  "Run what is ready: finished asynchronous work, posted tasks and due
+timers, for at most about BUDGET-MS.  True when anything ran."
+  (let ((ran nil) (start (now)))
+    (dolist (function (clairn.platform:take-posted))
+      (setf ran t)
+      (funcall function))
+    (loop
+      (let ((task (pop (event-loop-tasks loop))))
+        (unless task (return))
+        (setf ran t)
+        (run-task loop task))
+      (when (> (- (now) start) budget-ms) (return)))
+    (loop
+      (let ((timer (first (event-loop-timers loop))))
+        (unless (and timer (<= (timer-due timer) (now))) (return))
+        (pop (event-loop-timers loop))
+        (when (timer-interval timer)
+          (setf (timer-due timer) (+ (now) (max 4 (timer-interval timer))))
+          (setf (event-loop-timers loop)
+                (merge 'list (event-loop-timers loop) (list timer) #'< :key #'timer-due)))
+        (setf ran t)
+        (run-task loop (timer-function timer)))
+      (when (> (- (now) start) budget-ms) (return)))
+    (let ((delay (next-delay loop)))
+      (when delay (clairn.platform:schedule-tick delay)))
+    ran))
+
+(defun next-delay (loop)
+  "ms until the loop has something to do, 0 when it has now, NIL when it
+only waits for asynchronous work (or for nothing)."
+  (cond ((event-loop-tasks loop) 0)
+        ((event-loop-timers loop)
+         (max 0 (- (timer-due (first (event-loop-timers loop))) (now))))
+        (t nil)))
+
+(defun loop-busy-p (loop)
+  "True when the loop has tasks, timers or unfinished asynchronous work."
+  (or (event-loop-tasks loop) (event-loop-timers loop)
+      (plusp (event-loop-in-flight loop))))
+
+(defun run-until-idle (loop &key (max-ms 5000) (ignore-timers-after 1000))
+  "Drive LOOP without a window until it has nothing left to do, for at
+most MAX-MS.  Timers due later than IGNORE-TIMERS-AFTER ms from now (and
+repeating ones, after that time) do not keep it running."
+  (let ((start (now)))
+    (loop
+      (run-ready loop)
+      (let* ((elapsed (- (now) start))
+             (delay (next-delay loop))
+             (waiting (plusp (event-loop-in-flight loop))))
+        (when (>= elapsed max-ms) (return))
+        (cond ((and delay (<= (+ elapsed delay) ignore-timers-after))
+               (clairn.platform:wait-for-posted (min delay (- max-ms elapsed))))
+              (waiting
+               (clairn.platform:wait-for-posted (min 50 (- max-ms elapsed))))
+              (t (return)))))
+    loop))
