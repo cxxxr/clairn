@@ -206,19 +206,63 @@ positioning area (the padding box), when it differs."
 (defun paint-box-decorations (box x y)
   "Background and border of BOX, whose border box is at X, Y."
   (let ((style (box-style box)))
+    (when (eq (box-kind box) :table-cell)
+      (paint-row-backgrounds box x y))
     (when (and style (visible-p style) (box-node box)
-               (not (member (box-kind box) '(:text :marker :br :viewport))))
+               (not (member (box-kind box) '(:text :marker :br :viewport
+                                             ;; painted behind each of their cells
+                                             :table-row-group :table-row
+                                             :table-column :table-column-group)))
+               (not (hidden-empty-cell-p box)))
       (let* ((w (box-width box)) (h (box-height box))
-             (radii (style-radii style w h)))
-        (unless (eq (sref style +box-shadow+) :none)
-          (paint-shadows style x y w h radii nil))
-        (unless (root-or-body-background-propagated-p box)
-          (paint-background style x y w h
-                            (+ x (box-border-left box)) (+ y (box-border-top box))
-                            (- w (box-border-left box) (box-border-right box))
-                            (- h (box-border-top box) (box-border-bottom box))
-                            radii))
-        (paint-border box style x y w h radii)))))
+             (grid-top (getf (box-plist box) :grid-top)))
+        ;; a table with captions: the box of the table is around the grid
+        (when grid-top
+          (setf y (+ y grid-top)
+                h (getf (box-plist box) :grid-height)))
+        (let ((radii (style-radii style w h)))
+          (unless (eq (sref style +box-shadow+) :none)
+            (paint-shadows style x y w h radii nil))
+          (unless (root-or-body-background-propagated-p box)
+            (paint-background style x y w h
+                              (+ x (box-border-left box)) (+ y (box-border-top box))
+                              (- w (box-border-left box) (box-border-right box))
+                              (- h (box-border-top box) (box-border-bottom box))
+                              radii))
+          ;; collapsed borders are painted after the cells
+          (unless (or (getf (box-plist box) :collapsed-border)
+                      (and (member (box-kind box) '(:table :inline-table))
+                           (eq (sref style +border-collapse+) :collapse)))
+            (paint-border box style x y w h radii)))))))
+
+(defun hidden-empty-cell-p (box)
+  "True for a table cell without content whose empty-cells is hide."
+  (and (eq (box-kind box) :table-cell)
+       (null (box-children box))
+       (eq (sref (box-style box) +empty-cells+) :hide)
+       (not (getf (box-plist box) :collapsed-border))))
+
+(defun paint-row-backgrounds (cell x y)
+  "The backgrounds of the row group and the row of CELL (border box at
+X, Y) are painted behind each cell."
+  (let* ((row (box-parent cell))
+         (group (and row (box-parent row))))
+    (dolist (box (list group row))
+      (when (and box (box-node box)
+                 (member (box-kind box) '(:table-row-group :table-row)))
+        (let ((style (box-style box)))
+          (when (and style (visible-p style))
+            (paint-background style x y (box-width cell) (box-height cell))))))))
+
+(defun paint-collapsed-borders (box x y)
+  "The borders of a table in the collapsing border model (the border box
+of the table BOX is at X, Y)."
+  (dolist (segment (getf (box-plist box) :collapsed-borders))
+    (destructuring-bind (sx sy w h color style side) segment
+      (emit :border (+ x sx) (+ y sy) w h
+            (if (eq side :top) (list h 0d0 0d0 0d0) (list 0d0 0d0 0d0 w))
+            (list color color color color)
+            (list style style style style)))))
 
 (defvar *propagated* nil "The box whose background was painted on the canvas.")
 
@@ -251,14 +295,19 @@ positioning area (the padding box), when it differs."
 (defun paint-text-fragment (frag ox oy)
   (let* ((box (frag-box frag))
          (style (box-style box)))
-    (when (and (visible-p style) (> (frag-end frag) (frag-start frag)))
+    (when (and (visible-p style)
+               (or (frag-text frag) (> (frag-end frag) (frag-start frag))))
       (let* ((font (frag-font frag))
              (x (+ ox (frag-x frag)))
              (y (+ oy (frag-y frag)))
              (baseline (+ oy (frag-baseline frag)))
              (color (sref style +color+)))
-        (emit :text x y (frag-width frag) (frag-height frag)
-              (box-text box) (frag-start frag) (frag-end frag) font color baseline)
+        (if (frag-text frag)
+            ;; (an ellipsis: its own string)
+            (emit :text x y (frag-width frag) (frag-height frag)
+                  (frag-text frag) 0 (length (frag-text frag)) font color baseline)
+            (emit :text x y (frag-width frag) (frag-height frag)
+                  (box-text box) (frag-start frag) (frag-end frag) font color baseline))
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))
@@ -411,6 +460,8 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
                (paint-replaced box x y))
               (t
                (paint-contents box x y :backgrounds)
+               (when (getf (box-plist box) :collapsed-borders)
+                 (paint-collapsed-borders box x y))
                (paint-contents box x y :floats)
                (paint-contents box x y :inline)))
         (when clip (emit (if clip-radii :unlayer :unclip))))
@@ -452,7 +503,9 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
      (let ((cx (+ x (box-x child))) (cy (+ y (box-y child))))
        (when (eq phase :backgrounds)
          (paint-box-decorations child cx cy))
-       (paint-contents child cx cy phase)))))
+       (paint-contents child cx cy phase)
+       (when (and (eq phase :backgrounds) (getf (box-plist child) :collapsed-borders))
+         (paint-collapsed-borders child cx cy))))))
 
 (defun paint-lines (box x y)
   (dolist (line (box-lines box))

@@ -668,9 +668,12 @@ CONTAINER): positions the fragments and aligns them."
          (strut-ascent (clairn.platform:font-ascent strut-font))
          (strut-descent (clairn.platform:font-descent strut-font))
          (half-leading (/ (- strut-height strut-ascent strut-descent) 2))
-         (above (+ strut-ascent half-leading))
-         (below (+ strut-descent half-leading))
+         ;; the line-height quirk: in quirks mode the strut and the inline
+         ;; boxes count only when they have text of their own
+         (above (if *quirks* 0d0 (+ strut-ascent half-leading)))
+         (below (if *quirks* 0d0 (+ strut-descent half-leading)))
          (top-aligned '()) (bottom-aligned '())
+         (has-text nil) (root-text nil)
          (has-content nil))
     ;; drop collapsible spaces at the end of the line
     (let ((reversed (reverse segments)))
@@ -696,7 +699,9 @@ CONTAINER): positions the fragments and aligns them."
                       (half (/ (- lh ascent descent) 2))
                       (shift (current-shift))
                       (previous (first frags)))
-                 (setf has-content t)
+                 (setf has-content t has-text t)
+                 (unless (and (box-parent box) (eq (box-kind (box-parent box)) :inline))
+                   (setf root-text t))
                  (note-extent (+ ascent half) (+ descent half) shift)
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
@@ -731,7 +736,10 @@ CONTAINER): positions the fragments and aligns them."
                         (descent (clairn.platform:font-descent font))
                         (lh (font-line-height bstyle font))
                         (half (/ (- lh ascent descent) 2)))
-                   (when (realp shift)
+                   (when (and (realp shift)
+                              (or (not *quirks*)
+                                  (plusp (+ (box-border-top box) (box-border-bottom box)
+                                            (box-padding-top box) (box-padding-bottom box)))))
                      (note-extent (+ ascent half) (+ descent half) (current-shift))))))
              (close-box (box last-p)
                (let ((entry (find box open :key #'first)))
@@ -810,13 +818,16 @@ CONTAINER): positions the fragments and aligns them."
       (dolist (segment segments)
         (ecase (seg-kind segment)
           (:break
-           (setf has-content t)
-           (let ((box (seg-box segment)))
+           (let ((box (seg-box segment))
+                 ;; quirk: a break after content without text has no height
+                 (flat (and *quirks* has-content (not has-text))))
+             (unless flat (setf root-text t))
+             (setf has-content t)
              (when (and box (eq (box-kind box) :br))
                ;; a fragment without text marks where the <br> is
                (let* ((font (or (box-font box) strut-font))
-                      (ascent (clairn.platform:font-ascent font))
-                      (descent (clairn.platform:font-descent font)))
+                      (ascent (if flat 0d0 (clairn.platform:font-ascent font)))
+                      (descent (if flat 0d0 (clairn.platform:font-descent font))))
                  (setf (box-fragments box) '())
                  (push (make-frag :kind :text :box box :x pen :y (- ascent)
                                   :width 0d0 :height (+ ascent descent) :baseline 0d0
@@ -826,7 +837,8 @@ CONTAINER): positions the fragments and aligns them."
            (dolist (part (seg-parts segment))
              (ecase (part-kind part)
                (:text (if (and (eq (seg-kind segment) :tab))
-                          (progn (setf has-content t) (incf pen (part-width part)))
+                          (progn (setf has-content t root-text t)
+                                 (incf pen (part-width part)))
                           (text-frag part)))
                (:open (open-box (part-box part) t))
                (:close (close-box (part-box part) t))
@@ -836,6 +848,9 @@ CONTAINER): positions the fragments and aligns them."
         (dolist (box still-open) (close-box box nil))
         (setf (getf (box-plist container) :open-inlines)
               (and more-lines still-open))))
+    (when (and *quirks* root-text)
+      (setf above (max above (+ strut-ascent half-leading))
+            below (max below (+ strut-descent half-leading))))
     ;; boxes aligned to the top or bottom of the line may make it taller
     (let ((height (+ above below)))
       (dolist (box (append top-aligned bottom-aligned))
@@ -906,6 +921,58 @@ CONTAINER): positions the fragments and aligns them."
                 (setf (getf (box-plist (frag-box f)) :justified) t)
                 (incf shift (* n extra))))))))))
 
+;;; ---- ellipsis
+
+(defun ellipsize-line (line right always)
+  "Cut the text of LINE so that it ends at RIGHT (a x in the container's
+coordinates) with an ellipsis.  ALWAYS: add the ellipsis even when the line
+fits (the line is the last one shown of a clamped block)."
+  (let* ((frags (line-fragments line))
+         (last-text (find :text frags :key #'frag-kind :from-end t)))
+    (when last-text
+      (let* ((font (frag-font last-text))
+             (ellipsis (string (code-char #x2026)))
+             (ellipsis-width (clairn.platform:text-width font ellipsis))
+             (limit (- right ellipsis-width)))
+        (when (or always (> (+ (line-x line) (line-width line)) (+ right 0.5d0)))
+          ;; drop the fragments that start beyond the limit, cut the one that crosses it
+          (let ((kept '()) (end-x (line-x line)) (owner last-text))
+            (dolist (f frags)
+              (cond
+                ((not (eq (frag-kind f) :text))
+                 (when (<= (+ (frag-x f) (frag-width f)) limit)
+                   (push f kept)
+                   (setf end-x (max end-x (+ (frag-x f) (frag-width f))))))
+                ((<= (+ (frag-x f) (frag-width f)) limit)
+                 (push f kept)
+                 (setf end-x (max end-x (+ (frag-x f) (frag-width f))) owner f))
+                ((< (frag-x f) limit)
+                 ;; cut: as many characters as fit
+                 (let* ((box (frag-box f))
+                        (text (box-text box))
+                        (ffont (or (frag-font f) font))
+                        (cut (frag-start f)) (width 0d0))
+                   (when text
+                     (loop for i from (frag-start f) below (frag-end f)
+                           do (let ((w (clairn.platform:text-width ffont text (frag-start f)
+                                                                   (1+ i))))
+                                (when (> (+ (frag-x f) w) limit) (return))
+                                (setf cut (1+ i) width w))))
+                   (setf (frag-end f) cut (frag-width f) width)
+                   (push f kept)
+                   (setf end-x (max end-x (+ (frag-x f) width)) owner f)))
+                (t
+                 (setf (box-fragments (frag-box f))
+                       (remove f (box-fragments (frag-box f)))))))
+            (let ((dots (make-frag :kind :text :box (frag-box owner) :x end-x
+                                   :y (frag-y owner) :width ellipsis-width
+                                   :height (frag-height owner)
+                                   :baseline (frag-baseline owner)
+                                   :text ellipsis :font (frag-font owner))))
+              (push dots kept)
+              (setf (line-fragments line) (nreverse kept)
+                    (line-width line) (- (+ end-x ellipsis-width) (line-x line))))))))))
+
 ;;; ---- the inline formatting context of a block container
 
 (defun layout-atomics (segments content-width definite-height)
@@ -943,6 +1010,23 @@ depend on them."
                  (when (member (box-kind b) '(:inline))
                    (dolist (c (box-children b)) (fix c)))))
         (dolist (child (box-children box)) (fix child)))
+      ;; -webkit-line-clamp: only the first lines, the last one ending in "…"
+      (let ((clamp (sref (box-style box) +-webkit-line-clamp+)))
+        (when (and (integerp clamp) (plusp clamp) (> (length lines) clamp))
+          (dolist (line (nthcdr clamp lines))
+            (dolist (f (line-fragments line))
+              (setf (box-fragments (frag-box f)) (remove f (box-fragments (frag-box f))))))
+          (setf lines (subseq lines 0 clamp))
+          (let ((last (lastcar lines)))
+            (ellipsize-line last (+ (box-content-x box) content-width) t)
+            (setf height (- (+ (line-y last) (line-height last)) content-y)))))
+      ;; text-overflow: ellipsis on lines that are cut off
+      (when (and (eq (sref (box-style box) +text-overflow+) :ellipsis)
+                 (not (eq (sref (box-style box) +overflow-x+) :visible)))
+        (dolist (line lines)
+          (when (> (+ (line-x line) (line-width line))
+                   (+ (box-content-x box) content-width 0.5d0))
+            (ellipsize-line line (+ (box-content-x box) content-width) nil))))
       (setf (box-lines box) lines)
       (setf (box-baseline box) (and lines (line-baseline (first lines))))
       (setf (getf (box-plist box) :bottom-margin) nil)

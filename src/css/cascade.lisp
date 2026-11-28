@@ -670,6 +670,12 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
                 (and parent
                      (member (svref parent +display+) '(:flex :inline-flex :grid :inline-grid))))
         (setf (svref style +display+) (blockify display)))))
+  ;; display: -webkit-box with -webkit-line-clamp is a block whose lines are clamped
+  (when (and (integerp (svref style +-webkit-line-clamp+))
+             (member (svref style +display+) '(:flex :inline-flex))
+             (eq (svref style +-webkit-box-orient+) :vertical))
+    (setf (svref style +display+)
+          (if (eq (svref style +display+) :flex) :flow-root :inline-block)))
   ;; overflow: visible with a scrolling value on the other axis computes to auto
   (let ((x (svref style +overflow-x+)) (y (svref style +overflow-y+)))
     (when (eq x :overlay) (setf x :auto (svref style +overflow-x+) :auto))
