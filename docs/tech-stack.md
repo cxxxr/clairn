@@ -5,6 +5,7 @@
 名前は CL(Common Lisp)と Cairn(石を一つずつ積み上げた道標)を合わせたもの。
 
 - 作成日: 2026-11-29
+- 更新日: 2026-11-29(clysm の位置づけを見直し、clysm 向けの platform 実装を追加)
 - 状態: ドラフト(未確定の事項は末尾の「未決事項」を参照)
 
 ## 1. 基本方針
@@ -26,14 +27,15 @@
 
 - 中核部分(core)は純粋な ANSI Common Lisp だけで書く。clysm(Common Lisp → WebAssembly GC)を含む、どの処理系でも動くことを目指す。
 - 処理系やネイティブライブラリに依存するコードは platform 層に隔離する。
+- clysm 向けには、ネイティブライブラリの代わりにホスト(JavaScript)の機能を使う platform 実装を別に用意する(3.5 節)。
 
 ## 2. 開発環境
 
 | 項目 | 選択 | 備考 |
 |---|---|---|
 | 主な処理系 | **SBCL**(2.6.0) | 開発と性能評価に使う |
-| 互換性を確認する処理系 | **CCL**、**ECL** | CI で core のテストを実行する |
-| 将来のターゲット | **clysm**([cxxxr/clysm](https://github.com/cxxxr/clysm)) | 安定してから検討する(3.4 節) |
+| 互換性を確認する処理系 | **CCL**、**ECL**、**clysm**([cxxxr/clysm](https://github.com/cxxxr/clysm)) | CI で core のテストを実行する。clysm は初期から加える(3.4 節) |
+| サブターゲット | **clysm** | ブラウザ版(`<canvas>` に描画)と、Electron によるデスクトップ版(3.5 節) |
 | ビルド | **ASDF** | |
 | 依存管理 | **qlot** | |
 | テスト | **Rove** または **FiveAM** | どちらにするかは未決 |
@@ -59,6 +61,10 @@ experimental-browser/
 │   ├── tls/        TLS
 │   ├── font/       フォントの読み込み、グリフのラスタライズ
 │   └── window/     ウィンドウ、入力、イベントループ
+├── platform-js/ clysm 向け。JavaScript ホストの機能を js パッケージ経由で使う
+│   ├── net/        Node.js のソケットと TLS、またはブラウザの fetch
+│   ├── font/       Canvas 2D によるグリフの計測と描画
+│   └── window/     <canvas> への表示と入力(デスクトップ版は Electron)
 └── backend/    処理系固有のコード(必要な場合のみ)
 ```
 
@@ -66,6 +72,7 @@ experimental-browser/
 |---|---|---|
 | **core/** | ANSI CL のみ。外部ライブラリも原則として使わない | clysm を含むどの処理系でも動く |
 | **platform/** | usocket、cl+ssl、cffi、bordeaux-threads などの互換ライブラリ | SBCL、CCL、ECL で動く |
+| **platform-js/** | clysm の `js` パッケージ(`js:call`、`js:require`、`js:await` など) | clysm で動く |
 | **backend/** | `#+sbcl` などの処理系固有コード | 最適化や Wasm ホストとの接続に使う |
 
 ### 3.2 core と platform の境界
@@ -98,15 +105,42 @@ CSS パース → カスケード → 計算済みスタイル → レイアウ�
 
 ### 3.4 clysm の位置づけ
 
-clysm は Lem の作者による Common Lisp → WebAssembly GC コンパイラである。README によると、ANSI テストスイートを 21940 件中 21939 件パスし、Node.js やブラウザ上で動く(この数値は README の記載で、検証はしていない)。
+clysm は Lem の作者による Common Lisp → WebAssembly GC コンパイラである。README によると、ANSI テストスイートを 21932 件中 21931 件パスし、Node.js、ブラウザ、Electron の上で動く(この数値は README の記載で、検証はしていない)。ライセンスは MIT である。
 
-**メインの処理系には採用しない。** 理由は次のとおり。
+**メインの処理系には採用しない。** 開発と性能評価は SBCL で行う。clysm は出力先が WebAssembly GC に固定されたコンパイラで、ネイティブコードなど別のバックエンドに切り替える仕組みはない。CFFI によるネイティブライブラリ(OpenSSL、FreeType、SDL2)の呼び出しもできない。
 
-- CFFI によるネイティブライブラリ(OpenSSL、FreeType、SDL2)の呼び出しができない。ソケット通信にもホスト側のグルーが必要になる。
-- 2026年11月に出てきたばかりの若いプロジェクトで、Quicklisp のライブラリとの互換性が分からない。
-- リポジトリにライセンスが設定されていない(2026-11-29 時点)。
+**サブターゲットとして初期から扱う。** 見送る理由として挙げていた点は、次のように解消できる。
 
-**将来のサブターゲットとして残す。** core を純 ANSI CL に保っておけば、レンダリングエンジンを Wasm にコンパイルし、`<canvas>` に描画する Web 版のプレイグラウンドを作れる。
+- ネイティブライブラリの代わりに、ホストである JavaScript の機能を `js` パッケージ経由で呼べる。platform 層を JavaScript 向けに実装すればよい(3.5 節)。
+- ソケット、サブプロセス、スレッド(グリーンスレッド、Bordeaux Threads)は Node.js 上で動く。
+- ASDF と Quicklisp が動き、Alexandria、cl-ppcre、Babel、str は変更なしに読み込める。
+- `*features*` に `:clysm` と `:wasm` が入っており、backend/ で `#+clysm` による切り替えができる。
+
+規約(第5章)に合わない書き方を早く見つけるため、clysm は「安定してから」ではなく初期から CI に加える。
+
+### 3.5 clysm 向けの platform 実装
+
+core のプロトコル(3.2 節)はそのままにして、platform-js/ でメソッドを実装する。core のコードは SBCL 版と共通である。
+
+| プロトコル | platform/(SBCL など) | platform-js/(clysm) |
+|---|---|---|
+| `fetch-resource`(TCP) | usocket | Node.js のソケット(clysm の `socket-stream`) |
+| `fetch-resource`(TLS) | cl+ssl | `(js:require "node:tls")`。ブラウザ上では `fetch` |
+| `glyph-metrics` | FreeType | Canvas 2D の `measureText` |
+| `rasterize-glyph` | FreeType | Canvas 2D の `fillText` と `getImageData` |
+| `present-surface` | SDL2 | `<canvas>` の `putImageData`。デスクトップ版は clysm の GUI フレームワーク(Electron) |
+
+呼び出しの例:
+
+```lisp
+(js:call (js:require "node:tls") "connect" (js:object "host" host "port" 443))
+(js:await (js:call (js:global) "fetch" url))   ; js:async-function の中で
+```
+
+注意点:
+
+- ブラウザ上では、HTTP と TLS を自作の実装に通せない(`fetch` がまとめて行う)。core の HTTP パーサを動かしたいときは、Node.js または Electron で動かす。
+- Canvas 2D のグリフは FreeType のものと一致しないので、レイアウトの結果は platform ごとに少し変わりうる。揃える必要が出たら、Wasm にコンパイルした FreeType を JavaScript 経由で呼ぶ案もある。
 
 ## 4. 各層の技術選定
 
@@ -141,8 +175,8 @@ sudo apt install libharfbuzz-dev
 
 ANSI の範囲内で書いても、処理系ごとに挙動が違う箇所がある。core では以下を守る。
 
-1. **fixnum の幅を仮定しない。** SBCL では 62 ビットだが、Wasm 系の処理系ではもっと狭いかもしれない。ピクセルは `(unsigned-byte 32)`、座標は明示的な整数型として扱う。
-2. **レイアウトの単位は固定小数点の整数にする。** Chromium の LayoutUnit と同じく 1/64 px を単位とする。float の既定の型や丸めの差を避け、テスト結果を処理系間で揃えるためである。
+1. **fixnum の幅を仮定しない。** SBCL では 62 ビットだが、clysm の fixnum は 31 ビット(`i31ref`、範囲は [-2^29, 2^29))である。ピクセルは `(unsigned-byte 32)`、座標は明示的な整数型として扱う。2^29 以上のピクセル値は clysm では bignum になるので、ピクセルバッファは `(unsigned-byte 32)` の特殊化配列(`(make-array n :element-type '(unsigned-byte 32))`)に持つ。clysm でもこの配列は 32 ビット整数の配列として効率よく表現される。
+2. **レイアウトの単位は固定小数点の整数にする。** Chromium の LayoutUnit と同じく 1/64 px を単位とする。float の既定の型や丸めの差を避け、テスト結果を処理系間で揃えるためである。clysm の fixnum でも約 838 万 px まで表せる。
 3. **文字の大小変換を自作する。** `char-downcase` や `string-equal` は非 ASCII 文字への挙動が処理系ごとに違う。HTML や CSS の仕様が要求するのは「ASCII だけの大文字小文字無視」なので、`ascii-downcase` などを自作する。
 4. **バイトと文字を分ける。** ストリームの external-format に頼らず、入力は `(unsigned-byte 8)` のベクタで受け取る。デコードは core の encoding モジュールで行う。
 5. **深い再帰を避ける。** 末尾呼び出しの最適化は保証されておらず、スタックの深さも処理系ごとに違う。DOM の走査やパーサは、ループと明示的なスタックで書く。
@@ -152,7 +186,7 @@ ANSI の範囲内で書いても、処理系ごとに挙動が違う箇所があ
 
 ### 5.1 規約が守られているかの確認
 
-- **複数の処理系で CI を回す。** core のテストを SBCL、CCL、ECL の3つで実行する。clysm は安定してから追加する。
+- **複数の処理系で CI を回す。** core のテストを SBCL、CCL、ECL、clysm の4つで実行する。clysm では `bin/clysm test` を使う。
 - **簡易 lint を用意する。** core/ 以下で `#+`、`#-`、`sb-`、`ccl:` などが使われていたら CI を失敗させる。
 
 ## 6. 開発の順序
@@ -174,11 +208,13 @@ ANSI の範囲内で書いても、処理系ごとに挙動が違う箇所があ
 - **自作の範囲**: 第1章の線引き(TLS、フォント、ウィンドウはライブラリ)で確定してよいか。
 - **JavaScript の位置づけ**: 最初から設計に組み込むか、静的な HTML と CSS が表示できてから着手するか。
 - **テストフレームワーク**: Rove と FiveAM のどちらを使うか。
+- **clysm 版の形**: ブラウザ版(`fetch` と `<canvas>`。TLS もフォントもブラウザに任せられる)と、Electron 版(Node.js の TLS を使い、自作の HTTP を通せる)のどちらから作るか。
 - **core が外部ライブラリを使ってよいか**: 純 ANSI CL で書かれたユーティリティ(alexandria など)を例外として認めるか。
 
 ## 参考
 
 - [cxxxr/clysm](https://github.com/cxxxr/clysm)
+- [clysm の実装の詳細(JavaScript との連携など)](https://github.com/cxxxr/clysm/blob/main/docs/INTERNALS.md)
 - [WHATWG HTML Living Standard](https://html.spec.whatwg.org/)
 - [WHATWG URL Standard](https://url.spec.whatwg.org/)
 - [WHATWG Encoding Standard](https://encoding.spec.whatwg.org/)
