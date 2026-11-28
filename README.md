@@ -1,0 +1,77 @@
+# Clairn
+
+Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は [docs/tech-stack.md](docs/tech-stack.md) にある。
+
+URL、HTTP、文字コード、HTML のパース、CSS、DOM、スタイル計算、レイアウト、ペイント、JavaScript エンジンは、このリポジトリの Common Lisp のコードである。同じコードが **clysm**(Common Lisp → WebAssembly GC)と **SBCL** の両方で動く。TLS、ウィンドウと入力、フォントのラスタライズとシェーピング、解凍、画像のデコードだけは既存の実装を使う。
+
+| | clysm | SBCL |
+|---|---|---|
+| TLS とソケット | Node.js の `node:tls` / `node:net` | OpenSSL(cl+ssl)、sb-bsd-sockets |
+| ウィンドウと入力 | Electron のウィンドウ(`<canvas>` を1つ置くだけ) | SDL2 |
+| フォント | Canvas 2D(`measureText`、`fillText`) | fontconfig、FreeType、HarfBuzz |
+| 描画 | Canvas 2D | 自前のソフトウェアラスタライザ |
+| 画像のデコード | `createImageBitmap` | SDL2_image |
+| 解凍 | chipz | chipz |
+
+## 動かす
+
+必要なもの: SBCL と Quicklisp、Node.js 24、clysm のチェックアウト(`~/src/clysm`、または環境変数 `CLYSM` に `bin/clysm` のパス)。SBCL 側は共有ライブラリ libssl、libSDL2、libSDL2_image、libfreetype、libharfbuzz、libz と `fc-match` を使う。clysm 側は初回に `electron/` で Electron を npm からインストールする。
+
+```sh
+# ウィンドウを開く
+scripts/clairn-sbcl open https://ja.wikipedia.org/wiki/Common_Lisp
+scripts/clysm-build && scripts/clairn-clysm open https://ja.wikipedia.org/wiki/Common_Lisp
+```
+
+ウィンドウでは、リンクのクリック、ホイールや矢印キーでのスクロール、戻る(Alt+←、Backspace、ツールバーの ◀)、進む(Alt+→)、再読み込み(F5)、URL の入力(Ctrl+L)ができる。
+
+ウィンドウなしのコマンド(`scripts/clairn-sbcl` と `scripts/clairn-clysm` で同じ):
+
+| コマンド | 内容 |
+|---|---|
+| `fetch URL` | 取得してデコードした HTML |
+| `dump-dom URL` | DOM ツリー(html5lib-tests の形式) |
+| `style URL` | 要素ごとの計算済みスタイル(JSON Lines) |
+| `rects URL [幅 高さ]` | 要素ごとのボーダーボックス(JSON Lines) |
+| `boxes URL` | レイアウト後のボックスツリー |
+| `shown URL` | 表示されるテキスト、画像、リンク |
+| `screenshot URL FILE.png [幅 高さ [full]]` | PNG に描画 |
+| `time URL` | 取得から描画までの各段階の時間 |
+| `open URL コマンド...` | ウィンドウなしでブラウザを操作する(`click X Y`、`scroll DY`、`back`、`forward`、`screenshot FILE`、`print-url` など) |
+
+## 確かめる
+
+```sh
+scripts/test-sbcl            # テスト(SBCL)。部品だけなら scripts/test-sbcl clairn/html-tests など
+scripts/test-clysm           # テスト(clysm)
+```
+
+マイルストーン(docs/tech-stack.md の 3.1 節)ごとの確認。Chrome(`google-chrome`)を基準にする。どれも clysm と SBCL の両方で実行する。
+
+| | スクリプト | 内容 |
+|---|---|---|
+| M1 取得 | `scripts/clairn-* fetch URL` | 4ページの HTML が curl の結果と一致する |
+| M2 パース | `scripts/test-* clairn/html-tests`、`dump-dom` | html5lib-tests のトークナイザ 7032 件と tree construction 1784 件 |
+| M3 スタイル | `scripts/check-m3` | 計算済みスタイルを Chrome の `getComputedStyle` と比べる |
+| M4 表示 | `scripts/check-m4`、`scripts/check-window` | テキスト、画像、リンクがすべて表示され、重なりや隠れがないことを Chrome と比べる。ウィンドウは実際の入力イベントで操作する |
+| M5 閲覧 | `scripts/check-m5`、`scripts/check-window` | リンクの遷移、スクロール、戻る、進む |
+| M6 レイアウト | `scripts/layout-diff URL` | 全要素の矩形を Chrome の `getBoundingClientRect` と比べる |
+| M7 JavaScript | `scripts/check-m7` | TodoMVC の追加、完了、削除 |
+
+`scripts/chrome-ref.mjs` は、Chrome の計算済みスタイル、矩形、スクリーンショットを DevTools プロトコルで取る。環境変数 `CLAIRN_CACHE` にディレクトリを指定すると、取得した応答をそこに置いて使い回す(開発用)。
+
+## ソース
+
+| パス | 内容 |
+|---|---|
+| `src/url.lisp`、`src/encoding/`、`src/net/` | URL(WHATWG)、文字コード(WHATWG Encoding)、HTTP/1.1 と取得 |
+| `src/dom.lisp`、`src/html/` | DOM、HTML のトークナイザと tree construction |
+| `src/css/` | CSS の構文、セレクタ、値、プロパティ、カスケード、計算済みスタイル |
+| `src/layout/` | ボックス生成、ブロック、インライン、float、配置、テーブル、flex、grid |
+| `src/paint/` | ディスプレイリスト |
+| `src/regex/`、`src/js/` | ECMAScript の正規表現、JavaScript エンジン |
+| `src/script/` | DOM と Web API のバインディング |
+| `src/browser/`、`src/main.lisp` | ページの読み込み、ウィンドウの制御、コマンド |
+| `src/platform/` | 処理系とホストに依存する部分(`sbcl*.lisp` と `clysm*.lisp` が同じ関数を定義する) |
+| `electron/` | clysm 版のウィンドウを開くだけの Electron シェル |
+| `tests/`、`scripts/` | テストと、Chrome との比較 |
