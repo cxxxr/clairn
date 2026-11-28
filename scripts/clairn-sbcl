@@ -3,6 +3,6 @@
 here=$(cd "$(dirname "$0")" && pwd)
 exec sbcl --noinform --non-interactive --no-userinit \
   --eval '(setf sb-impl::*default-external-format* :utf-8)' \
-  --load "$here/sbcl-load.lisp" \
+  --load "$here/sbcl-load.lisp" --eval "(ql:quickload :clairn :silent t)" \
   --eval '(clairn:main (rest (member "--" sb-ext:*posix-argv* :test (function string=))))' \
   -- "$@"

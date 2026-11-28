@@ -3,4 +3,4 @@
 (push (truename (merge-pathnames "../" (directory-namestring *load-truename*)))
       asdf:*central-registry*)
 (let ((*standard-output* (make-broadcast-stream)))
-  (ql:quickload :clairn :silent t))
+  (ql:quickload "clairn/core" :silent t))

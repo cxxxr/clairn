@@ -1,0 +1,37 @@
+# Clairn
+
+Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`。
+
+## 動かし方
+
+```sh
+scripts/test-sbcl                 # テスト(SBCL)
+scripts/test-clysm                # テスト(clysm。~/src/clysm/bin/clysm を使う)
+scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
+scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
+```
+
+テストはリポジトリのルートで実行する(`tests/data/` を相対パスで読む)。
+
+## 決まり
+
+- **clysm と SBCL の両方で動くこと。** 中核のコードは ANSI Common Lisp だけで書く。処理系やホストに依存するものは `src/platform/` に置く(`sbcl.lisp` と `clysm.lisp` が同じ関数を定義する)。
+- clysm の fixnum は 31 ビット。ビット演算や乗算で 2^29 を超えうる値を fixnum と宣言しない。
+- 文字の大小変換は ASCII だけを対象にする(`clairn.util` の `ascii-downcase` など)。`string-equal` や `char-downcase` を HTML/CSS の名前に使わない。
+- 深い再帰を避ける。DOM の走査はループで書く(`do-descendants`)。Wasm のスタックは浅い。
+- 入力は `(unsigned-byte 8)` のベクタで受け、`clairn.encoding` でデコードする。ストリームの external-format に頼らない。
+- 依存ライブラリは増やさない(今は chipz と、SBCL だけ cl+ssl)。
+- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests` に加える。
+- 名前の衝突に注意: テスト名は関数として定義されるので、CL のシンボル名(`labels` など)を使わない。
+- 区切りごとに main にコミットして push する。コミットメッセージは日本語。
+
+## システムの構成
+
+`clairn.asd` は部品ごとにシステムを分けている(`clairn/core`、`clairn/html`、`clairn/regex`、`clairn/js` と、それぞれの `-tests`)。部品のテストだけを実行できる。
+
+```sh
+scripts/test-sbcl clairn/html-tests
+scripts/test-clysm clairn/html-tests
+```
+
+`third_party/html5lib-tests` は submodule(tree-construction が残っている最後のコミット 9329e64 に固定)。

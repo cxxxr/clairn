@@ -1,9 +1,12 @@
 ;;;; Clairn: a web browser written from scratch in Common Lisp.
 ;;;; The core runs on both clysm and SBCL; src/platform/ holds what differs.
+;;;;
+;;;; Each part is a system of its own (clairn/core, clairn/html, ...), with
+;;;; its tests (clairn/core-tests, ...); "clairn" is the whole browser and
+;;;; "clairn/tests" every test.
 
-(defsystem "clairn"
-  :description "A web browser written from scratch in Common Lisp"
-  :license "MIT"
+(defsystem "clairn/core"
+  :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
   :depends-on ("chipz"
                (:feature :sbcl "cl+ssl")
                (:feature :sbcl "sb-bsd-sockets"))
@@ -28,12 +31,70 @@
                 :serial t
                 :components ((:file "http")
                              (:file "fetch")))
-               (:file "main")))
+               (:file "dom")))
 
-(defsystem "clairn/tests"
-  :depends-on ("clairn")
+(defsystem "clairn/core-tests"
+  :depends-on ("clairn/core")
   :pathname "tests/"
   :serial t
   :components ((:file "url")
                (:file "encoding")
                (:file "http")))
+
+;;; ---- HTML parser
+
+(defsystem "clairn/html"
+  :description "The HTML tokenizer and tree construction"
+  :depends-on ("clairn/core")
+  :pathname "src/html/"
+  :serial t
+  :components ((:file "package")))
+
+(defsystem "clairn/html-tests"
+  :depends-on ("clairn/html")
+  :pathname "tests/html/"
+  :serial t
+  :components ())
+
+;;; ---- regular expressions of ECMAScript
+
+(defsystem "clairn/regex"
+  :description "ECMAScript regular expressions"
+  :depends-on ("clairn/core")
+  :pathname "src/regex/"
+  :serial t
+  :components ((:file "package")))
+
+(defsystem "clairn/regex-tests"
+  :depends-on ("clairn/regex")
+  :pathname "tests/regex/"
+  :serial t
+  :components ())
+
+;;; ---- JavaScript engine
+
+(defsystem "clairn/js"
+  :description "The JavaScript engine"
+  :depends-on ("clairn/core" "clairn/regex")
+  :pathname "src/js/"
+  :serial t
+  :components ((:file "package")))
+
+(defsystem "clairn/js-tests"
+  :depends-on ("clairn/js")
+  :pathname "tests/js/"
+  :serial t
+  :components ())
+
+;;; ---- the browser
+
+(defsystem "clairn"
+  :description "A web browser written from scratch in Common Lisp"
+  :license "MIT"
+  :depends-on ("clairn/core" "clairn/html")
+  :pathname "src/"
+  :serial t
+  :components ((:file "main")))
+
+(defsystem "clairn/tests"
+  :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests"))
