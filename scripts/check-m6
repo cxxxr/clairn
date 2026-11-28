@@ -1,0 +1,30 @@
+#!/bin/sh
+# M6: the target sites are readable and laid out as in Chrome (JavaScript off
+# on both sides), on SBCL and clysm.
+#   scripts/check-m6 [sbcl|clysm]...
+# For each site: scripts/check-readable.py (text, images and links shown, no
+# overlap) and scripts/layout-diff (border boxes of all elements against
+# Chrome's getBoundingClientRect).  A site passes the layout check when at
+# least 90 % of its boxes agree; line breaks may differ where fonts differ.
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# = 0 ] && set -- sbcl clysm
+status=0
+for impl in "$@"; do
+  flag=; [ "$impl" = clysm ] && flag=--clysm
+  for url in https://gigamonkeys.com/book/ https://www.gnu.org/software/emacs/ \
+             https://news.ycombinator.com/ https://www.paulgraham.com/avg.html \
+             https://lisp-lang.org/ https://lem-project.github.io/ https://common-lisp.net/ \
+             https://ja.wikipedia.org/wiki/Common_Lisp; do
+    echo "== $impl $url"
+    python3 "$here/check-readable.py" "$url" "$impl" | grep -v 'ok  ' && status=1
+    result=$("$here/layout-diff" "$url" $flag | tail -1)
+    percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
+    if [ -n "$percent" ] && [ "${percent%.*}" -ge 90 ]; then
+      echo "layout   ok    $result"
+    else
+      echo "layout   FAIL  $result"
+      status=1
+    fi
+  done
+done
+exit $status
