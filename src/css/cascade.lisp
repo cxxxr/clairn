@@ -1,0 +1,807 @@
+;;;; The cascade: which declarations apply to an element, and the computed
+;;;; style that results.
+;;;;
+;;;; A STYLE-ENGINE holds the style sheets of a document and an index of
+;;;; their rules.  STYLE-DOCUMENT computes the style of every element and
+;;;; stores it in (clairn.dom:element-style element): a simple-vector
+;;;; indexed by property, e.g. (style-ref style +display+).
+
+(in-package :clairn.css)
+
+(export '(style-engine make-style-engine style-engine-p engine-document engine-sheets
+          engine-width engine-height engine-scripting engine-author-sheets
+          engine-set-author-sheets engine-set-viewport engine-invalidate
+          style-document compute-element-style element-computed-style
+          pseudo-style style-custom-property initial-style
+          computed-value-string property-value-string
+          stylesheet-import-rules font-face-rules keyframes-rules
+          style-display style-none-p used-color))
+
+;;; ---- the index of rules
+
+(defstruct (entry (:constructor make-entry (csel rule origin layer position)))
+  csel
+  rule
+  (origin 0 :type fixnum)    ; 0 user agent, 1 user, 2 presentational hints, 3 author
+  (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
+  (position 0 :type fixnum)) ; order of appearance
+
+(defconstant +unlayered+ 1000000)
+
+(defstruct (rule-index (:conc-name index-))
+  (ids (make-hash-table :test 'equal))
+  (classes (make-hash-table :test 'eq))
+  (tags (make-hash-table :test 'eq))
+  (universal '())
+  (count 0 :type fixnum)
+  (layers (make-hash-table :test 'equal))   ; layer name -> rank
+  (font-faces '())
+  (keyframes '()))
+
+(defstruct (style-engine (:conc-name engine-) (:constructor %make-style-engine))
+  document
+  (ua-sheets '())
+  (author-sheets '())
+  (index nil)
+  (width 1280d0)
+  (height 720d0)
+  (scripting nil)
+  (root-font-size 16d0)
+  (generation 0 :type fixnum))
+
+(defvar *ua-sheet* nil)
+(defvar *quirks-sheet* nil)
+(defvar *noscript-sheet* nil)
+
+(defun ua-sheets (quirks scripting)
+  (unless *ua-sheet*
+    (setf *ua-sheet* (parse-stylesheet *ua-stylesheet-source* :origin :user-agent)
+          *quirks-sheet* (parse-stylesheet *quirks-stylesheet-source* :origin :user-agent)
+          *noscript-sheet* (parse-stylesheet *noscript-source* :origin :user-agent)))
+  (append (list *ua-sheet*)
+          (and quirks (list *quirks-sheet*))
+          (and (not scripting) (list *noscript-sheet*))))
+
+(defun make-style-engine (document &key (author-sheets '()) (width 1280d0) (height 720d0)
+                                     scripting)
+  (%make-style-engine
+   :document document
+   :ua-sheets (ua-sheets (eq (clairn.dom:document-mode document) :quirks) scripting)
+   :author-sheets author-sheets
+   :width (coerce width 'double-float)
+   :height (coerce height 'double-float)
+   :scripting scripting))
+
+(defun engine-sheets (engine)
+  (append (engine-ua-sheets engine) (engine-author-sheets engine)))
+
+(defun engine-invalidate (engine)
+  "Forget the rule index (after sheets or the viewport changed)."
+  (setf (engine-index engine) nil)
+  (incf (engine-generation engine)))
+
+(defun engine-set-author-sheets (engine sheets)
+  (setf (engine-author-sheets engine) sheets)
+  (engine-invalidate engine))
+
+(defun engine-set-viewport (engine width height)
+  (setf (engine-width engine) (coerce width 'double-float)
+        (engine-height engine) (coerce height 'double-float))
+  (engine-invalidate engine))
+
+(defun layer-rank (index name)
+  "The rank of the cascade layer NAME (declared now if it is new)."
+  (let ((table (index-layers index)))
+    (or (gethash name table)
+        (setf (gethash name table) (hash-table-count table)))))
+
+(defun layer-names-of (prelude)
+  "The dotted layer names in an @layer prelude: a list of strings."
+  (mapcar (lambda (part)
+            (remove #\Space (serialize-component-values part)))
+          (split-on-comma prelude)))
+
+(defun add-entry (index entry)
+  (let ((key (csel-key (entry-csel entry))))
+    (cond ((eq key :universal) (push entry (index-universal index)))
+          (t (ecase (car key)
+               (:id (push entry (gethash (cdr key) (index-ids index))))
+               (:class (push entry (gethash (cdr key) (index-classes index))))
+               (:tag (push entry (gethash (cdr key) (index-tags index)))))))))
+
+(defun index-rules (index rules origin layer layer-name)
+  (dolist (rule rules)
+    (cond
+      ((style-rule-p rule)
+       (dolist (csel (rule-selectors rule))
+         (add-entry index (make-entry csel rule origin layer (incf (index-count index)))))
+       (when (style-rule-has-nested rule)
+         (index-rules index (style-rule-children rule) origin layer layer-name)))
+      ((at-rule-p rule)
+       (let ((name (at-rule-name rule)))
+         (cond
+           ((string= name "media")
+            (when (media-matches-p (at-rule-prelude rule))
+              (index-rules index (at-rule-rules rule) origin layer layer-name)))
+           ((string= name "supports")
+            (when (supports-condition-p (at-rule-prelude rule))
+              (index-rules index (at-rule-rules rule) origin layer layer-name)))
+           ((string= name "layer")
+            (let ((names (layer-names-of (at-rule-prelude rule))))
+              (flet ((full (n) (if layer-name (concat layer-name "." n) n)))
+                (cond ((at-rule-has-block rule)
+                       (let* ((n (full (if (and names (plusp (length (first names))))
+                                           (first names)
+                                           (format nil "<anonymous ~D>"
+                                                   (incf (index-count index))))))
+                              (rank (layer-rank index n)))
+                         (index-rules index (at-rule-rules rule) origin rank n)))
+                      (t (dolist (n names) (layer-rank index (full n))))))))
+           ((string= name "import")
+            ;; the imported sheet's rules were put in AT-RULE-RULES by the loader
+            (when (at-rule-rules rule)
+              (multiple-value-bind (media import-layer) (import-conditions rule)
+                (when (media-matches-p media)
+                  (if import-layer
+                      (let ((rank (layer-rank index import-layer)))
+                        (index-rules index (at-rule-rules rule) origin rank import-layer))
+                      (index-rules index (at-rule-rules rule) origin layer layer-name))))))
+           ((member name '("container" "scope" "starting-style" "document") :test #'string=)
+            (when (member name '("scope") :test #'string=)
+              (index-rules index (at-rule-rules rule) origin layer layer-name)))
+           ((string= name "font-face") (push rule (index-font-faces index)))
+           ((or (string= name "keyframes") (string= name "-webkit-keyframes"))
+            (push rule (index-keyframes index)))))))))
+
+(defun import-conditions (rule)
+  "For an @import rule: the media query list after the URL, and the layer
+name if it has layer() (\"\" for an anonymous layer)."
+  (let ((values (rest (strip-ws (at-rule-prelude rule)))) (layer nil))
+    (setf values (strip-ws values))
+    (cond ((ident-is (first values) "layer")
+           (setf layer (format nil "<import ~D>" (rule-order rule)))
+           (pop values))
+          ((and (fn-p (first values)) (string= (fn-name (first values)) "layer"))
+           (setf layer (remove #\Space (serialize-component-values (fn-args (first values)))))
+           (pop values)))
+    (setf values (strip-ws values))
+    (when (and (fn-p (first values)) (string= (fn-name (first values)) "supports"))
+      (pop values))
+    (values (strip-ws values) layer)))
+
+(defun stylesheet-import-rules (sheet)
+  "The @import rules of SHEET with their URLs: a list of (rule . url-string)."
+  (let ((result '()))
+    (dolist (rule (stylesheet-rules sheet) (nreverse result))
+      (cond ((and (at-rule-p rule) (string= (at-rule-name rule) "import"))
+             (let* ((first (first (at-rule-prelude rule)))
+                    (url (cond ((and (consp first) (member (car first) '(:string :url)))
+                                (cdr first))
+                               ((and (fn-p first) (string= (fn-name first) "url"))
+                                (let ((arg (first (strip-ws (fn-args first)))))
+                                  (and (consp arg) (eq (car arg) :string) (cdr arg))))
+                               (t nil))))
+               (when url (push (cons rule url) result))))
+            ((and (at-rule-p rule)
+                  (member (at-rule-name rule) '("charset" "layer") :test #'string=)))
+            (t (return (nreverse result)))))))
+
+(defun ensure-index (engine)
+  (or (engine-index engine)
+      (let ((index (make-rule-index))
+            (*media-width* (engine-width engine))
+            (*media-height* (engine-height engine)))
+        (dolist (sheet (engine-sheets engine))
+          (unless (or (stylesheet-disabled sheet)
+                      (not (media-matches-p (stylesheet-media sheet))))
+            (index-rules index (stylesheet-rules sheet)
+                         (ecase (stylesheet-origin sheet)
+                           (:user-agent 0) (:user 1) (:author 3))
+                         +unlayered+ nil)))
+        (setf (index-font-faces index) (nreverse (index-font-faces index)))
+        (setf (engine-index engine) index))))
+
+(defun font-face-rules (engine) (index-font-faces (ensure-index engine)))
+(defun keyframes-rules (engine) (index-keyframes (ensure-index engine)))
+
+;;; ---- matching
+
+(defun matching-entries (index element)
+  "The entries whose selector matches ELEMENT (any pseudo-element), unsorted."
+  (let ((result '()))
+    (flet ((try (entries)
+             (dolist (entry entries)
+               (when (matches-csel-p (entry-csel entry) element)
+                 (push entry result)))))
+      (declare (inline try))
+      (let ((id (clairn.dom:element-id element)))
+        (when id
+          (if *quirks-mode*
+              (maphash (lambda (k v) (when (ascii-equal k id) (try v))) (index-ids index))
+              (try (gethash id (index-ids index))))))
+      (dolist (class (clairn.dom:element-class-list element))
+        (if *quirks-mode*
+            (maphash (lambda (k v) (when (ascii-equal k class) (try v))) (index-classes index))
+            (try (gethash class (index-classes index)))))
+      (try (gethash (clairn.dom:element-local-name element) (index-tags index)))
+      (unless (eq (clairn.dom:element-namespace element) :html)
+        ;; foreign element names keep their case; tag keys are lowercase
+        (let ((lower (ascii-downcase (clairn.dom:element-local-name element))))
+          (unless (eq lower (clairn.dom:element-local-name element))
+            (try (gethash (clairn.dom:intern-name lower) (index-tags index))))))
+      (try (index-universal index)))
+    result))
+
+(defun entry< (a b)
+  (let ((oa (entry-origin a)) (ob (entry-origin b)))
+    (cond ((/= oa ob) (< oa ob))
+          ((/= (entry-layer a) (entry-layer b)) (< (entry-layer a) (entry-layer b)))
+          (t
+           (let ((sa (csel-specificity (entry-csel a))) (sb (csel-specificity (entry-csel b))))
+             (if (/= sa sb)
+                 (< sa sb)
+                 (< (entry-position a) (entry-position b))))))))
+
+(defun entry-important< (a b)
+  ;; for !important declarations origins and layers apply in reverse
+  (let ((oa (entry-origin a)) (ob (entry-origin b)))
+    (cond ((/= oa ob) (> oa ob))
+          ((/= (entry-layer a) (entry-layer b)) (> (entry-layer a) (entry-layer b)))
+          (t
+           (let ((sa (csel-specificity (entry-csel a))) (sb (csel-specificity (entry-csel b))))
+             (if (/= sa sb)
+                 (< sa sb)
+                 (< (entry-position a) (entry-position b))))))))
+
+;;; ---- custom properties and var()
+
+(defstruct (vars (:constructor make-vars (table parent)))
+  table                      ; name -> component values, or :invalid
+  parent)
+
+(defun lookup-var (vars name)
+  (loop while vars
+        do (multiple-value-bind (value found) (gethash name (vars-table vars))
+             (when found (return (if (eq value :invalid) nil value))))
+           (setf vars (vars-parent vars))))
+
+(defun substitute-vars (values vars &optional (depth 0))
+  "VALUES with var() replaced; :INVALID when a variable is missing and has
+no fallback."
+  (when (> depth 40) (return-from substitute-vars :invalid))
+  (let ((result '()))
+    (dolist (v values (nreverse result))
+      (cond
+        ((and (fn-p v) (string= (fn-name v) "var"))
+         (let* ((args (strip-ws (fn-args v)))
+                (name (first args))
+                (comma (position #\, args))
+                (value (and (ident-p name) (lookup-var vars (ident-name name)))))
+           (cond (value
+                  (dolist (x value) (push x result)))
+                 (comma
+                  (let ((fallback (substitute-vars (strip-ws (nthcdr (1+ comma) args))
+                                                   vars (1+ depth))))
+                    (when (eq fallback :invalid) (return :invalid))
+                    (dolist (x fallback) (push x result))))
+                 (t (return :invalid)))))
+        ((and (fn-p v) (string= (fn-name v) "env"))
+         (let* ((args (strip-ws (fn-args v)))
+                (comma (position #\, args)))
+           (if comma
+               (let ((fallback (substitute-vars (strip-ws (nthcdr (1+ comma) args))
+                                                vars (1+ depth))))
+                 (when (eq fallback :invalid) (return :invalid))
+                 (dolist (x fallback) (push x result)))
+               (push (cons :dimension (cons 0 "px")) result))))
+        ((and (consp v) (member (car v) '(:fn :block))
+              (contains-var-p (cddr v)))
+         (let ((inner (substitute-vars (cddr v) vars (1+ depth))))
+           (when (eq inner :invalid) (return :invalid))
+           (push (list* (car v) (cadr v) inner) result)))
+        (t (push v result))))))
+
+(defun make-element-vars (declared parent-vars)
+  "The custom properties of an element that declares DECLARED, an alist of
+(name . component values) in cascade order (later wins)."
+  (let ((table (make-hash-table :test 'equal))
+        (vars nil)
+        (resolving '()))
+    (dolist (pair declared)
+      (setf (gethash (car pair) table) (cons :raw (cdr pair))))
+    (setf vars (make-vars table parent-vars))
+    (labels ((resolve (name)
+               (multiple-value-bind (value found) (gethash name table)
+                 (cond ((not found) (lookup-var parent-vars name))
+                       ((eq value :invalid) nil)
+                       ((and (consp value) (eq (car value) :raw))
+                        (cond ((member name resolving :test #'string=)
+                               (setf (gethash name table) :invalid)
+                               nil)
+                              ((not (contains-var-p (cdr value)))
+                               (setf (gethash name table) (cdr value)))
+                              (t
+                               (push name resolving)
+                               (let ((result (substitute-own (cdr value))))
+                                 (pop resolving)
+                                 (setf (gethash name table) result)
+                                 (if (eq result :invalid) nil result)))))
+                       (t value))))
+             (substitute-own (values)
+               ;; like SUBSTITUTE-VARS, resolving names of this element first
+               (let ((result '()))
+                 (dolist (v values (nreverse result))
+                   (cond
+                     ((and (fn-p v) (string= (fn-name v) "var"))
+                      (let* ((args (strip-ws (fn-args v)))
+                             (name (first args))
+                             (comma (position #\, args))
+                             (value (and (ident-p name) (resolve (ident-name name)))))
+                        (cond (value (dolist (x value) (push x result)))
+                              (comma
+                               (let ((fallback (substitute-own
+                                                (strip-ws (nthcdr (1+ comma) args)))))
+                                 (when (eq fallback :invalid) (return :invalid))
+                                 (dolist (x fallback) (push x result))))
+                              (t (return :invalid)))))
+                     ((and (consp v) (member (car v) '(:fn :block))
+                           (contains-var-p (cddr v)))
+                      (let ((inner (substitute-own (cddr v))))
+                        (when (eq inner :invalid) (return :invalid))
+                        (push (list* (car v) (cadr v) inner) result)))
+                     (t (push v result)))))))
+      (dolist (pair declared)
+        (resolve (car pair))))
+    vars))
+
+(defun style-custom-property (style name)
+  "The value (component values) of the custom property NAME, or NIL."
+  (lookup-var (style-ref style +custom-properties+) name))
+
+;;; ---- initial and inherited styles
+
+(defvar *initial-style*
+  (let ((style (make-array +prop-count+ :initial-element nil)))
+    (loop for i from 2 below +prop-count+
+          do (setf (svref style i) (prop-initial (svref *props* i))))
+    style))
+
+(defun initial-style () (copy-seq *initial-style*))
+
+(defvar *inherited-indices*
+  (loop for i from 2 below +prop-count+
+        when (prop-inherited (svref *props* i)) collect i))
+
+(defun inherit-style (parent)
+  (let ((style (copy-seq *initial-style*)))
+    (declare (simple-vector style parent))
+    (dolist (i *inherited-indices*)
+      (setf (svref style i) (svref parent i)))
+    (setf (svref style +custom-properties+) (svref parent +custom-properties+)
+          (svref style +style-flags+) (svref parent +style-flags+))
+    style))
+
+;;; ---- computing one property
+
+(defparameter *font-size-keywords*
+  '((:xx-small . 0.5625d0) (:x-small . 0.625d0) (:small . 0.8125d0) (:medium . 1d0)
+    (:large . 1.125d0) (:x-large . 1.5d0) (:xx-large . 2d0) (:xxx-large . 3d0)
+    (:-webkit-xxx-large . 3d0)))
+
+(defun monospace-only-p (family)
+  (and family (null (cdr family)) (eq (car family) :monospace)))
+
+(defun keyword-font-size (keyword family)
+  (* (cdr (assoc keyword *font-size-keywords*))
+     (if (monospace-only-p family) 13d0 16d0)))
+
+(defun compute-font-size (specified style parent-size)
+  "The computed font size; also records in STYLE whether it came from a keyword."
+  (cond ((assoc specified *font-size-keywords*)
+         (setf (svref style +style-flags+) specified)
+         (keyword-font-size specified (svref style +font-family+)))
+        (t
+         (setf (svref style +style-flags+) nil)
+         (cond ((eq specified :larger) (* parent-size 1.2d0))
+               ((eq specified :smaller) (/ parent-size 1.2d0))
+               ((pct-p specified) (* parent-size (pct-value specified) 0.01d0))
+               (t
+                (let ((*em* parent-size))
+                  (let ((v (compute-length specified)))
+                    (cond ((realp v) (max 0d0 (coerce v 'double-float)))
+                          ((calc-p v) (or (resolve-lp v parent-size) parent-size))
+                          (t parent-size)))))))))
+
+(defun compute-special (prop specified style parent)
+  (ecase (prop-compute prop)
+    (:color
+     (if (eq specified :currentcolor)
+         (if parent (svref parent +color+) +black+)
+         specified))
+    (:font-size
+     (compute-font-size specified style (if parent (svref parent +font-size+) 16d0)))
+    (:font-weight
+     (let ((parent-weight (if parent (svref parent +font-weight+) 400)))
+       (case specified
+         (:bolder (cond ((< parent-weight 350) 400) ((< parent-weight 550) 700) (t 900)))
+         (:lighter (cond ((< parent-weight 550) 100) ((< parent-weight 750) 400) (t 700)))
+         (t (if (calc-p specified)
+                (or (eval-calc-tree (calc-tree specified) nil) 400)
+                specified)))))
+    (:line-height
+     (cond ((pct-p specified) (* (pct-value specified) 0.01d0 *em*))
+           ((and (consp specified) (eq (car specified) :multiplier)) specified)
+           (t (let ((v (compute-length specified)))
+                (if (calc-p v) (or (resolve-lp v *em*) :normal) v)))))))
+
+;;; ---- the cascade for one element
+
+(defvar *cascaded* (make-array +prop-count+ :initial-element nil))
+(defvar *cascaded-ua* (make-array +prop-count+ :initial-element nil))
+
+(defun style-attribute-declarations (element)
+  "The declarations of ELEMENT's style attribute (cached on the element)."
+  (let ((text (clairn.dom:get-attribute element "style")))
+    (and text
+         (let ((cache (getf (clairn.dom:node-plist element) :style-attribute)))
+           (if (and cache (eq (car cache) text))
+               (cdr cache)
+               (let ((decls (let ((*base-url* (let ((doc (clairn.dom:node-document element)))
+                                               (and doc (clairn.dom:document-url doc)))))
+                              (parse-declaration-list text))))
+                 (setf (getf (clairn.dom:node-plist element) :style-attribute)
+                       (cons text decls))
+                 decls))))))
+
+(defun rule-base-url (rule)
+  (let ((sheet (rule-sheet rule)))
+    (and sheet (stylesheet-url sheet))))
+
+(defun cascade-and-compute (engine element parent entries pseudo)
+  "Compute a style from the matched ENTRIES (sorted for normal
+declarations).  PSEUDO: the style is for a pseudo-element (no style
+attribute or hints).  PARENT is the parent's computed style, or NIL."
+  (declare (ignorable engine))
+  (let ((cascaded *cascaded*) (cascaded-ua *cascaded-ua*)
+        (touched '())
+        (custom '())
+        (any-important nil)
+        (document (clairn.dom:node-document element)))
+    (declare (simple-vector cascaded cascaded-ua))
+    (labels ((set-value (prop value ua)
+               (let ((i (prop-index prop)))
+                 (unless (svref cascaded i) (push i touched))
+                 (setf (svref cascaded i) value)
+                 (when ua (setf (svref cascaded-ua i) value))))
+             (apply-declarations (decls important ua base-url)
+               (dolist (decl decls)
+                 (if (decl-important decl)
+                     (setf any-important t))
+                 (when (eq (and (decl-important decl) t) important)
+                   (if (and (> (length (decl-name decl)) 2)
+                            (char= (char (decl-name decl) 0) #\-)
+                            (char= (char (decl-name decl) 1) #\-))
+                       (push (cons (decl-name decl) (decl-value decl)) custom)
+                       (let ((expanded (if (eq (decl-parsed decl) :unparsed)
+                                           (let ((*base-url* base-url))
+                                             (expand-declaration decl))
+                                           (decl-parsed decl))))
+                         (dolist (pair expanded)
+                           (set-value (car pair) (cdr pair) ua))))))))
+      ;; normal declarations: user agent, user, hints, author, style attribute
+      (let ((hints-done pseudo))
+        (flet ((do-hints ()
+                 (unless hints-done
+                   (setf hints-done t)
+                   (dolist (pair (let ((*base-url* (and document
+                                                        (clairn.dom:document-url document))))
+                                   (presentational-hints element)))
+                     (set-value (car pair) (cdr pair) nil)))))
+          (dolist (entry entries)
+            (when (>= (entry-origin entry) 3) (do-hints))
+            (let ((rule (entry-rule entry)))
+              (apply-declarations (style-rule-declarations rule) nil
+                                  (< (entry-origin entry) 2)
+                                  (rule-base-url rule))))
+          (do-hints)))
+      (let ((style-decls (and (not pseudo) (style-attribute-declarations element))))
+        (when style-decls
+          (apply-declarations style-decls nil nil
+                              (and document (clairn.dom:document-url document))))
+        ;; important declarations
+        (when any-important
+          (dolist (entry (sort (copy-list entries) #'entry-important<))
+            (when (= (entry-origin entry) 3)
+              (apply-declarations (style-rule-declarations (entry-rule entry)) t nil
+                                  (rule-base-url (entry-rule entry)))))
+          (when style-decls (apply-declarations style-decls t nil nil))
+          (dolist (entry (sort (copy-list entries) #'entry-important<))
+            (when (< (entry-origin entry) 3)
+              (apply-declarations (style-rule-declarations (entry-rule entry)) t t
+                                  (rule-base-url (entry-rule entry))))))))
+    ;; ---- compute
+    (let ((style (if parent (inherit-style parent) (copy-seq *initial-style*)))
+          (root (and (not pseudo)
+                     (clairn.dom:document-p (clairn.dom:node-parent element))))
+          (pending-cache '()))
+      (declare (simple-vector style))
+      (when custom
+        (setf (svref style +custom-properties+)
+              (make-element-vars (nreverse custom) (svref style +custom-properties+))))
+      (let ((*em* (if parent (svref parent +font-size+) 16d0))
+            (*rem* (engine-root-font-size engine))
+            (*vw* (engine-width engine))
+            (*vh* (engine-height engine))
+            (*line-height-px* 19.2d0))
+        (labels ((resolve-pending (pending prop)
+                   ;; substitute var() and parse; the value for PROP or :unset
+                   (let* ((name (or (pending-shorthand pending) (pending-longhand pending)))
+                          (cached (assoc pending pending-cache))
+                          (expanded
+                            (if cached
+                                (cdr cached)
+                                (let* ((values (substitute-vars (pending-values pending)
+                                                                (svref style +custom-properties+)))
+                                       (result (if (eq values :invalid)
+                                                   nil
+                                                   (let ((*base-url*
+                                                           (and document
+                                                                (clairn.dom:document-url
+                                                                 document))))
+                                                     (parse-property-value name values)))))
+                                  (push (cons pending result) pending-cache)
+                                  result)))
+                          (pair (assoc prop expanded)))
+                     (if pair (cdr pair) :unset)))
+                 (compute (i)
+                   (let* ((prop (svref *props* i))
+                          (specified (svref cascaded i)))
+                     (when (pending-p specified)
+                       (setf specified (resolve-pending specified prop)))
+                     (when (member specified '(:revert :revert-layer))
+                       (setf specified (or (svref cascaded-ua i) :unset))
+                       (when (pending-p specified)
+                         (setf specified (resolve-pending specified prop))))
+                     (setf (svref style i)
+                           (case specified
+                             (:inherit (if parent (svref parent i) (prop-initial prop)))
+                             (:initial (prop-initial prop))
+                             ((:unset :revert :revert-layer)
+                              (if (and parent (prop-inherited prop))
+                                  (svref parent i)
+                                  (prop-initial prop)))
+                             (t (if (prop-compute prop)
+                                    (compute-special prop specified style parent)
+                                    (compute-value specified)))))
+                     (when (and (= i +font-size+)
+                                (member specified '(:inherit :unset)))
+                       (setf (svref style +style-flags+)
+                             (and parent (svref parent +style-flags+)))))))
+          ;; fonts first: em and lh units depend on them
+          (when (svref cascaded +font-family+) (compute +font-family+))
+          (cond ((svref cascaded +font-size+) (compute +font-size+))
+                ((and (svref style +style-flags+)
+                      (svref cascaded +font-family+))
+                 ;; the size came from a keyword: the family decides its base
+                 (setf (svref style +font-size+)
+                       (keyword-font-size (svref style +style-flags+)
+                                          (svref style +font-family+))))
+                ((and (null parent) (null (svref style +style-flags+)))
+                 (setf (svref style +style-flags+) :medium)))
+          (when (and (null parent) (null (svref cascaded +font-size+)))
+            (setf (svref style +style-flags+) :medium))
+          (setf *em* (svref style +font-size+))
+          (when root
+            (setf (engine-root-font-size engine) *em*
+                  *rem* *em*))
+          (when (svref cascaded +line-height+) (compute +line-height+))
+          (let ((lh (svref style +line-height+)))
+            (setf *line-height-px*
+                  (cond ((realp lh) (coerce lh 'double-float))
+                        ((consp lh) (* (cdr lh) *em*))
+                        (t (* 1.2d0 *em*)))))
+          (dolist (i touched)
+            (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+))
+              (compute i)))))
+      ;; reset the scratch vectors
+      (dolist (i touched)
+        (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
+      (fix-up-style style parent root pseudo)
+      style)))
+
+(defun blockify (display)
+  (case display
+    ((:inline :inline-block :table-row-group :table-column :table-column-group
+      :table-header-group :table-footer-group :table-row :table-cell :table-caption
+      :ruby :ruby-text :ruby-base)
+     :block)
+    (:inline-table :table)
+    (:inline-flex :flex)
+    (:inline-grid :grid)
+    (t display)))
+
+(defun fix-up-style (style parent root pseudo)
+  "Adjustments that depend on several properties."
+  (declare (simple-vector style) (ignorable pseudo))
+  ;; border and outline widths are 0 when the style is none or hidden
+  (macrolet ((zero-width (width-index style-index)
+               `(when (member (svref style ,style-index) '(:none :hidden))
+                  (setf (svref style ,width-index) 0d0))))
+    (zero-width +border-top-width+ +border-top-style+)
+    (zero-width +border-right-width+ +border-right-style+)
+    (zero-width +border-bottom-width+ +border-bottom-style+)
+    (zero-width +border-left-width+ +border-left-style+)
+    (zero-width +outline-width+ +outline-style+))
+  (let ((display (svref style +display+))
+        (position (svref style +position+)))
+    (unless (eq display :none)
+      (when (member position '(:absolute :fixed))
+        (setf (svref style +float+) :none))
+      (when (eq position :-webkit-sticky) (setf (svref style +position+) :sticky))
+      (when (or root
+                (member position '(:absolute :fixed))
+                (not (eq (svref style +float+) :none))
+                (and parent
+                     (member (svref parent +display+) '(:flex :inline-flex :grid :inline-grid))))
+        (setf (svref style +display+) (blockify display)))))
+  ;; overflow: visible with a scrolling value on the other axis computes to auto
+  (let ((x (svref style +overflow-x+)) (y (svref style +overflow-y+)))
+    (when (eq x :overlay) (setf x :auto (svref style +overflow-x+) :auto))
+    (when (eq y :overlay) (setf y :auto (svref style +overflow-y+) :auto))
+    (cond ((and (member x '(:visible :clip)) (not (member y '(:visible :clip))))
+           (setf (svref style +overflow-x+) (if (eq x :visible) :auto :hidden)))
+          ((and (member y '(:visible :clip)) (not (member x '(:visible :clip))))
+           (setf (svref style +overflow-y+) (if (eq y :visible) :auto :hidden)))))
+  ;; white-space set through the legacy property implies the wrap mode
+  style)
+
+;;; ---- elements
+
+(defun compute-element-style (engine element parent-style)
+  "Compute and store the style of ELEMENT.  Returns the style."
+  (let* ((index (ensure-index engine))
+         (*quirks-mode* (eq (clairn.dom:document-mode (engine-document engine)) :quirks))
+         (entries (matching-entries index element))
+         (own '()) (pseudo-entries '()))
+    (dolist (entry entries)
+      (if (csel-pseudo-element (entry-csel entry))
+          (push entry pseudo-entries)
+          (push entry own)))
+    (let ((style (cascade-and-compute engine element parent-style
+                                      (sort own #'entry<) nil)))
+      (setf (clairn.dom:element-style element) style)
+      ;; the entries of pseudo-elements, kept for PSEUDO-STYLE
+      (if pseudo-entries
+          (setf (getf (clairn.dom:node-plist element) :pseudo-entries) pseudo-entries)
+          (when (getf (clairn.dom:node-plist element) :pseudo-entries)
+            (setf (getf (clairn.dom:node-plist element) :pseudo-entries) nil)))
+      (when (getf (clairn.dom:node-plist element) :pseudo-styles)
+        (setf (getf (clairn.dom:node-plist element) :pseudo-styles) nil))
+      style)))
+
+(defun pseudo-style (engine element pseudo)
+  "The computed style of the pseudo-element PSEUDO (:before, :after,
+:marker ...) of ELEMENT, or NIL when no rule mentions it."
+  (let ((cached (assoc pseudo (getf (clairn.dom:node-plist element) :pseudo-styles))))
+    (if cached
+        (cdr cached)
+        (let* ((entries (remove-if-not
+                         (lambda (entry) (eq (csel-pseudo-element (entry-csel entry)) pseudo))
+                         (getf (clairn.dom:node-plist element) :pseudo-entries)))
+               (style (and entries
+                           (clairn.dom:element-style element)
+                           (cascade-and-compute engine element
+                                                (clairn.dom:element-style element)
+                                                (sort (copy-list entries) #'entry<) t))))
+          (push (cons pseudo style) (getf (clairn.dom:node-plist element) :pseudo-styles))
+          style))))
+
+(defun style-document (engine)
+  "Compute the style of every element of the engine's document.  The
+descendants of display:none elements get no style."
+  (let* ((document (engine-document engine))
+         (root (clairn.dom:document-element document)))
+    (when root
+      (let ((node root))
+        (loop while node
+              do (let ((skip nil))
+                   (when (clairn.dom:element-p node)
+                     (let* ((parent (clairn.dom:node-parent node))
+                            (parent-style (and (clairn.dom:element-p parent)
+                                               (clairn.dom:element-style parent)))
+                            (style (compute-element-style engine node parent-style)))
+                       (when (eq (svref style +display+) :none)
+                         (setf skip t)
+                         (clear-descendant-styles node))))
+                   (setf node (if skip
+                                  (clairn.dom:next-skipping-children node root)
+                                  (clairn.dom:next-in-tree node root)))))))
+    engine))
+
+(defun clear-descendant-styles (element)
+  (clairn.dom:do-descendants (d element)
+    (when (clairn.dom:element-p d)
+      (setf (clairn.dom:element-style d) nil))))
+
+(defun element-computed-style (engine element)
+  "The computed style of ELEMENT, computing it (and its ancestors') when
+the element has none, e.g. inside display:none."
+  (or (clairn.dom:element-style element)
+      (let* ((parent (clairn.dom:node-parent element))
+             (parent-style (and (clairn.dom:element-p parent)
+                                (element-computed-style engine parent))))
+        (compute-element-style engine element parent-style))))
+
+;;; ---- reading computed values
+
+(declaim (inline style-display style-none-p))
+(defun style-display (style) (svref style +display+))
+(defun style-none-p (style) (eq (svref style +display+) :none))
+
+(defun used-color (style index)
+  "The color of property INDEX with currentcolor resolved."
+  (let ((value (svref style index)))
+    (if (color-p value) value (svref style +color+))))
+
+(defun computed-value-string (style prop)
+  "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints it."
+  (let ((value (svref style (prop-index prop)))
+        (name (prop-name prop)))
+    (cond
+      ((string= name "font-family")
+       (join-strings (mapcar (lambda (f)
+                               (if (keywordp f)
+                                   (string-downcase (symbol-name f))
+                                   (if (every (lambda (c) (or (ascii-alphanumeric-p c)
+                                                              (char= c #\-)))
+                                              f)
+                                       f
+                                       (format nil "\"~A\"" f))))
+                             value)
+                     ", "))
+      ((string= name "line-height")
+       (cond ((eq value :normal) "normal")
+             ((consp value) (concat (format-px (* (cdr value) (svref style +font-size+))) "px"))
+             (t (serialize-value value))))
+      ((string= name "font-weight") (format nil "~D" (round value)))
+      ((string= name "text-decoration-line")
+       (if (eq value :none) "none" (format nil "~{~(~A~)~^ ~}" value)))
+      ((and (string= name "opacity") (realp value)) (format-px value))
+      ((member name '("flex-grow" "flex-shrink" "order" "z-index") :test #'string=)
+       (if (realp value) (format-px value) (serialize-value value)))
+      ((and (color-p value)) (color-string value))
+      ((eq value :currentcolor) (color-string (svref style +color+)))
+      ((and (member name '("border-top-left-radius" "border-top-right-radius"
+                           "border-bottom-right-radius" "border-bottom-left-radius"
+                           "border-spacing")
+                    :test #'string=)
+            (consp value))
+       (if (equalp (car value) (cdr value))
+           (serialize-value (car value))
+           (concat (serialize-value (car value)) " " (serialize-value (cdr value)))))
+      ((and (consp value) (consp (car value))
+            (member name '("background-position" "background-size" "background-repeat")
+                    :test #'string=))
+       (join-strings (mapcar (lambda (pair)
+                               (if (and (string= name "background-repeat")
+                                        (eq (car pair) (cdr pair)))
+                                   (serialize-value (car pair))
+                                   (concat (serialize-value (car pair)) " "
+                                           (serialize-value (cdr pair)))))
+                             value)
+                     ", "))
+      ((and (consp value) (member name '("background-image" "background-attachment"
+                                         "background-origin" "background-clip")
+                                  :test #'string=))
+       (join-strings (mapcar #'serialize-value value) ", "))
+      (t (serialize-value value)))))
+
+(defun property-value-string (style name)
+  "The computed value of the property NAME (a string) in STYLE, or NIL
+when the property is not known."
+  (let ((prop (find-prop (or (gethash name *aliases*) name))))
+    (cond (prop (computed-value-string style prop))
+          ((string-prefix-p "--" name)
+           (let ((value (style-custom-property style name)))
+             (and value (serialize-component-values value))))
+          (t nil))))

@@ -91,6 +91,27 @@
   :serial t
   :components ())
 
+;;; ---- CSS: syntax, selectors, the cascade and computed styles
+
+(defsystem "clairn/css"
+  :description "CSS syntax, selectors, the cascade and computed styles"
+  :depends-on ("clairn/core")
+  :pathname "src/css/"
+  :serial t
+  :components ((:file "syntax")
+               (:file "selector")
+               (:file "values")
+               (:file "properties")
+               (:file "media")
+               (:file "ua")
+               (:file "cascade")))
+
+(defsystem "clairn/css-tests"
+  :depends-on ("clairn/css" "clairn/html")
+  :pathname "tests/css/"
+  :serial t
+  :components ((:file "syntax")))
+
 ;;; ---- the browser
 
 (defsystem "clairn"

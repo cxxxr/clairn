@@ -1,0 +1,726 @@
+;;;; CSS Syntax Module Level 3: the tokenizer, and the parser of style
+;;;; sheets into rules.
+;;;;
+;;;; Tokens (elements of a simple-vector):
+;;;;   :ws  :cdo  :cdc  :bad-string  :bad-url
+;;;;   a character              a delimiter, or one of  : ; , { } ( ) [ ]
+;;;;   (:ident . "name")        (:function . "name")     (:at . "name")
+;;;;   (:hash . "name")         (:id . "name")   a hash that is an identifier
+;;;;   (:string . "text")       (:url . "text")
+;;;;   (:number . n)            (:percentage . n)        (:dimension n . "unit")
+;;;; Numbers are integers when written as integers, else double-floats.
+;;;;
+;;;; Component values (what PARSE-COMPONENT-VALUES returns, a list): the
+;;;; tokens above, except that blocks and functions are grouped:
+;;;;   (:block #\{ . values)    (:fn "name" . values)
+
+(defpackage :clairn.css
+  (:use :cl :clairn.util)
+  (:export
+   ;; tokens and component values
+   #:tokenize #:parse-component-values #:component-values-from-string
+   #:ident-p #:ident-name #:ident-is #:serialize-tokens #:serialize-component-values
+   #:strip-ws #:split-on-comma #:split-on-ws #:fn-p #:fn-name #:fn-args
+   #:token-number-p #:token-dimension-p #:token-percentage-p
+   ;; style sheets
+   #:stylesheet #:make-stylesheet #:stylesheet-rules #:stylesheet-url #:stylesheet-origin
+   #:stylesheet-tokens #:stylesheet-disabled #:stylesheet-media #:stylesheet-owner
+   #:stylesheet-data #:style-rule-body #:at-rule-body
+   #:parse-stylesheet #:parse-declaration-list
+   #:rule #:style-rule #:style-rule-p #:style-rule-selectors #:style-rule-selector-tokens
+   #:style-rule-declarations #:style-rule-children #:style-rule-parent
+   #:at-rule #:at-rule-p #:at-rule-name #:at-rule-prelude #:at-rule-rules
+   #:at-rule-declarations #:at-rule-has-block #:rule-sheet #:rule-order
+   #:decl #:make-decl #:decl-name #:decl-value
+   #:decl-important #:decl-parsed
+   #:css-escape-ident))
+
+(in-package :clairn.css)
+
+;;; ---- tokenizer
+
+(declaim (inline name-start-char-p name-char-p css-newline-p css-whitespace-p))
+
+(defun name-start-char-p (c)
+  (or (ascii-alpha-p c) (char= c #\_) (>= (char-code c) 128)))
+
+(defun name-char-p (c)
+  (or (name-start-char-p c) (ascii-digit-p c) (char= c #\-)))
+
+(defun css-newline-p (c)
+  (let ((code (char-code c))) (or (= code 10) (= code 13) (= code 12))))
+
+(defun css-whitespace-p (c)
+  (let ((code (char-code c)))
+    (or (= code 32) (= code 9) (= code 10) (= code 13) (= code 12))))
+
+(defun tokenize (source)
+  "The tokens of the CSS text SOURCE, as a simple-vector."
+  (let* ((s (coerce source 'simple-string))
+         (n (length s))
+         (i 0)
+         (tokens (make-array (max 16 (floor n 3)) :adjustable t :fill-pointer 0))
+         (buf (make-array 64 :element-type 'character :adjustable t :fill-pointer 0)))
+    (declare (simple-string s) (fixnum n i))
+    (labels ((peek (&optional (k 0))
+               (let ((j (+ i k)))
+                 (if (< j n) (schar s j) #\Nul)))
+             (emit (token) (vector-push-extend token tokens))
+             (valid-escape-p (k)
+               ;; a backslash at I+K not followed by a newline
+               (and (< (+ i k 1) n)
+                    (char= (schar s (+ i k)) #\\)
+                    (not (css-newline-p (schar s (+ i k 1))))))
+             (would-start-ident-p (k)
+               (let ((c (peek k)))
+                 (cond ((char= c #\-)
+                        (let ((d (peek (1+ k))))
+                          (or (and (< (+ i k 1) n) (name-start-char-p d))
+                              (char= d #\-)
+                              (valid-escape-p (1+ k)))))
+                       ((and (< (+ i k) n) (name-start-char-p c)) t)
+                       ((char= c #\\) (valid-escape-p k))
+                       (t nil))))
+             (would-start-number-p (k)
+               (let ((c (peek k)))
+                 (cond ((or (char= c #\+) (char= c #\-))
+                        (let ((d (peek (1+ k))))
+                          (or (ascii-digit-p d)
+                              (and (char= d #\.) (ascii-digit-p (peek (+ k 2)))))))
+                       ((char= c #\.) (ascii-digit-p (peek (1+ k))))
+                       (t (ascii-digit-p c)))))
+             (consume-escape ()
+               ;; I is just after the backslash
+               (cond ((>= i n) (code-char #xFFFD))
+                     ((hex-digit-value (schar s i))
+                      (let ((value 0) (count 0))
+                        (loop while (and (< i n) (< count 6) (hex-digit-value (schar s i)))
+                              do (setf value (+ (* value 16) (hex-digit-value (schar s i))))
+                                 (incf i) (incf count))
+                        (when (and (< i n) (css-whitespace-p (schar s i)))
+                          (when (and (char= (schar s i) #\Return)
+                                     (< (1+ i) n) (char= (schar s (1+ i)) #\Newline))
+                            (incf i))
+                          (incf i))
+                        (if (or (zerop value) (<= #xD800 value #xDFFF) (> value #x10FFFF))
+                            (code-char #xFFFD)
+                            (code-char value))))
+                     (t (prog1 (schar s i) (incf i)))))
+             (consume-name ()
+               ;; fast path: no escapes
+               (let ((start i))
+                 (loop while (and (< i n) (name-char-p (schar s i))) do (incf i))
+                 (if (and (< i n) (char= (schar s i) #\\) (valid-escape-p 0))
+                     (progn
+                       (setf (fill-pointer buf) 0)
+                       (loop for j from start below i do (vector-push-extend (schar s j) buf))
+                       (loop
+                         (cond ((and (< i n) (name-char-p (schar s i)))
+                                (vector-push-extend (schar s i) buf) (incf i))
+                               ((valid-escape-p 0)
+                                (incf i)
+                                (vector-push-extend (consume-escape) buf))
+                               (t (return))))
+                       (coerce buf 'simple-string))
+                     (subseq s start i))))
+             (consume-number ()
+               ;; returns the numeric value
+               (let ((start i) (integer t))
+                 (when (or (char= (peek) #\+) (char= (peek) #\-)) (incf i))
+                 (loop while (ascii-digit-p (peek)) do (incf i))
+                 (when (and (char= (peek) #\.) (ascii-digit-p (peek 1)))
+                   (setf integer nil)
+                   (incf i 2)
+                   (loop while (ascii-digit-p (peek)) do (incf i)))
+                 (when (and (or (char= (peek) #\e) (char= (peek) #\E))
+                            (or (ascii-digit-p (peek 1))
+                                (and (or (char= (peek 1) #\+) (char= (peek 1) #\-))
+                                     (ascii-digit-p (peek 2)))))
+                   (setf integer nil)
+                   (incf i 2)
+                   (loop while (ascii-digit-p (peek)) do (incf i)))
+                 (if integer
+                     (parse-integer s :start (if (char= (schar s start) #\+) (1+ start) start)
+                                      :end i)
+                     (parse-css-float s start i))))
+             (consume-numeric ()
+               (let ((value (consume-number)))
+                 (cond ((would-start-ident-p 0)
+                        (emit (list* :dimension value (consume-name))))
+                       ((char= (peek) #\%)
+                        (incf i)
+                        (emit (cons :percentage value)))
+                       (t (emit (cons :number value))))))
+             (consume-string (quote)
+               (setf (fill-pointer buf) 0)
+               (loop
+                 (when (>= i n) (return (emit (cons :string (coerce buf 'simple-string)))))
+                 (let ((c (schar s i)))
+                   (incf i)
+                   (cond ((char= c quote)
+                          (return (emit (cons :string (coerce buf 'simple-string)))))
+                         ((css-newline-p c)
+                          (decf i)
+                          (return (emit :bad-string)))
+                         ((char= c #\\)
+                          (cond ((>= i n))
+                                ((css-newline-p (schar s i))
+                                 (when (and (char= (schar s i) #\Return)
+                                            (< (1+ i) n) (char= (schar s (1+ i)) #\Newline))
+                                   (incf i))
+                                 (incf i))
+                                (t (vector-push-extend (consume-escape) buf))))
+                         (t (vector-push-extend c buf))))))
+             (skip-ws ()
+               (loop while (and (< i n) (css-whitespace-p (schar s i))) do (incf i)))
+             (consume-bad-url ()
+               (loop
+                 (when (>= i n) (return))
+                 (let ((c (schar s i)))
+                   (incf i)
+                   (cond ((char= c #\)) (return))
+                         ((and (char= c #\\) (< i n)) (incf i)))))
+               (emit :bad-url))
+             (consume-url ()
+               (skip-ws)
+               (setf (fill-pointer buf) 0)
+               (loop
+                 (when (>= i n) (return (emit (cons :url (coerce buf 'simple-string)))))
+                 (let ((c (schar s i)))
+                   (incf i)
+                   (cond ((char= c #\))
+                          (return (emit (cons :url (coerce buf 'simple-string)))))
+                         ((css-whitespace-p c)
+                          (skip-ws)
+                          (cond ((or (>= i n) (char= (schar s i) #\)))
+                                 (when (< i n) (incf i))
+                                 (return (emit (cons :url (coerce buf 'simple-string)))))
+                                (t (return (consume-bad-url)))))
+                         ((or (char= c #\") (char= c #\') (char= c #\())
+                          (return (consume-bad-url)))
+                         ((char= c #\\)
+                          (if (and (< i n) (not (css-newline-p (schar s i))))
+                              (vector-push-extend (consume-escape) buf)
+                              (return (consume-bad-url))))
+                         (t (vector-push-extend c buf))))))
+             (consume-ident-like ()
+               (let ((name (consume-name)))
+                 (cond ((and (char= (peek) #\() (ascii-equal name "url"))
+                        (incf i)
+                        ;; url( followed by a quote is a function token
+                        (let ((j i))
+                          (loop while (and (< j n) (css-whitespace-p (schar s j))) do (incf j))
+                          (if (and (< j n) (or (char= (schar s j) #\") (char= (schar s j) #\')))
+                              (emit (cons :function name))
+                              (consume-url))))
+                       ((char= (peek) #\()
+                        (incf i)
+                        (emit (cons :function name)))
+                       (t (emit (cons :ident name)))))))
+      (loop while (< i n)
+            do (let ((c (schar s i)))
+                 (cond
+                   ((css-whitespace-p c)
+                    (skip-ws)
+                    (emit :ws))
+                   ((and (char= c #\/) (char= (peek 1) #\*))
+                    (let ((close (search "*/" s :start2 (+ i 2))))
+                      (setf i (if close (+ close 2) n))))
+                   ((or (char= c #\") (char= c #\'))
+                    (incf i)
+                    (consume-string c))
+                   ((char= c #\#)
+                    (cond ((or (and (< (1+ i) n) (name-char-p (peek 1)))
+                               (valid-escape-p 1))
+                           (incf i)
+                           (let ((id (would-start-ident-p 0)))
+                             (emit (cons (if id :id :hash) (consume-name)))))
+                          (t (incf i) (emit c))))
+                   ((ascii-digit-p c) (consume-numeric))
+                   ((or (char= c #\+) (char= c #\.))
+                    (if (would-start-number-p 0)
+                        (consume-numeric)
+                        (progn (incf i) (emit c))))
+                   ((char= c #\-)
+                    (cond ((would-start-number-p 0) (consume-numeric))
+                          ((and (char= (peek 1) #\-) (char= (peek 2) #\>))
+                           (incf i 3) (emit :cdc))
+                          ((would-start-ident-p 0) (consume-ident-like))
+                          (t (incf i) (emit c))))
+                   ((char= c #\<)
+                    (cond ((and (char= (peek 1) #\!) (char= (peek 2) #\-) (char= (peek 3) #\-))
+                           (incf i 4) (emit :cdo))
+                          (t (incf i) (emit c))))
+                   ((char= c #\@)
+                    (incf i)
+                    (if (would-start-ident-p 0)
+                        (emit (cons :at (consume-name)))
+                        (emit c)))
+                   ((char= c #\\)
+                    (if (valid-escape-p 0)
+                        (consume-ident-like)
+                        (progn (incf i) (emit c))))
+                   ((name-start-char-p c) (consume-ident-like))
+                   (t (incf i) (emit c))))))
+    (coerce tokens 'simple-vector)))
+
+(defun parse-css-float (s start end)
+  "The double-float written in S[START,END) in CSS number syntax."
+  (let ((sign 1) (i start) (mantissa 0) (scale 0) (exponent 0) (exp-sign 1))
+    (declare (fixnum i))
+    (flet ((peek () (if (< i end) (schar s i) #\Nul)))
+      (cond ((char= (peek) #\-) (setf sign -1) (incf i))
+            ((char= (peek) #\+) (incf i)))
+      (loop while (ascii-digit-p (peek))
+            do (setf mantissa (+ (* mantissa 10) (digit-char-p (peek)))) (incf i))
+      (when (char= (peek) #\.)
+        (incf i)
+        (loop while (ascii-digit-p (peek))
+              do (setf mantissa (+ (* mantissa 10) (digit-char-p (peek))))
+                 (incf scale) (incf i)))
+      (when (or (char= (peek) #\e) (char= (peek) #\E))
+        (incf i)
+        (cond ((char= (peek) #\-) (setf exp-sign -1) (incf i))
+              ((char= (peek) #\+) (incf i)))
+        (loop while (ascii-digit-p (peek))
+              do (setf exponent (+ (* exponent 10) (digit-char-p (peek)))) (incf i))))
+    (let ((e (- (* exp-sign exponent) scale)))
+      (cond ((zerop mantissa) 0d0)
+            ((> e 300) (* sign 1d300))
+            ((< e -300) 0d0)
+            ;; exact rational arithmetic gives the correctly rounded double
+            (t (* sign (coerce (* mantissa (expt 10 e)) 'double-float)))))))
+
+;;; ---- token predicates
+
+(declaim (inline ident-p fn-p))
+
+(defun ident-p (token) (and (consp token) (eq (car token) :ident)))
+(defun ident-name (token) (cdr token))
+(defun ident-is (token name)
+  "True when TOKEN is the identifier NAME (lowercase), ignoring ASCII case."
+  (and (consp token) (eq (car token) :ident) (ascii-equal (cdr token) name)))
+
+(defun fn-p (value) (and (consp value) (eq (car value) :fn)))
+(defun fn-name (value) (cadr value))
+(defun fn-args (value) (cddr value))
+
+(defun token-number-p (token) (and (consp token) (eq (car token) :number)))
+(defun token-percentage-p (token) (and (consp token) (eq (car token) :percentage)))
+(defun token-dimension-p (token) (and (consp token) (eq (car token) :dimension)))
+
+;;; ---- component values
+
+(defun closing-char (open)
+  (ecase open (#\{ #\}) (#\( #\)) (#\[ #\])))
+
+(defun parse-component-values (tokens &optional (start 0) (end (length tokens)))
+  "Group TOKENS[START,END) into a list of component values."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((i start))
+    (declare (fixnum i))
+    (labels ((consume-until (closer)
+               ;; values up to the token CLOSER (a character) or END
+               (let ((values '()))
+                 (loop
+                   (when (>= i end) (return))
+                   (let ((token (svref tokens i)))
+                     (incf i)
+                     (cond ((and closer (eql token closer)) (return))
+                           ((or (eql token #\{) (eql token #\() (eql token #\[))
+                            (push (list* :block token (consume-until (closing-char token)))
+                                  values))
+                           ((and (consp token) (eq (car token) :function))
+                            (push (list* :fn (ascii-downcase (cdr token)) (consume-until #\)))
+                                  values))
+                           (t (push token values)))))
+                 (nreverse values))))
+      (consume-until nil))))
+
+(defun component-values-from-string (string)
+  (parse-component-values (tokenize string)))
+
+(defun strip-ws (values)
+  "VALUES without leading and trailing whitespace tokens."
+  (loop while (eq (first values) :ws) do (pop values))
+  (if (eq (lastcar values) :ws)
+      (let ((copy (copy-list values)))
+        (loop while (eq (lastcar copy) :ws) do (setf copy (nbutlast copy)))
+        copy)
+      values))
+
+(defun split-on-comma (values)
+  "Split the component values at top-level commas; each part is stripped."
+  (let ((parts '()) (current '()))
+    (dolist (v values)
+      (if (eql v #\,)
+          (progn (push (strip-ws (nreverse current)) parts) (setf current '()))
+          (push v current)))
+    (push (strip-ws (nreverse current)) parts)
+    (nreverse parts)))
+
+(defun split-on-ws (values)
+  "The component values without whitespace tokens."
+  (remove :ws values))
+
+;;; ---- serialization
+
+(defun css-escape-ident (name out)
+  (loop for c across name
+        for first = t then nil
+        do (cond ((or (name-char-p c) (and first (char= c #\-)))
+                  (if (and first (ascii-digit-p c))
+                      (format out "\\~(~X~) " (char-code c))
+                      (write-char c out)))
+                 (t (write-char #\\ out) (write-char c out)))))
+
+(defun serialize-number (n out)
+  (cond ((integerp n) (format out "~D" n))
+        ((= n (ffloor n))
+         (if (< (abs n) 1d15) (format out "~D" (round n)) (format out "~F" n)))
+        (t
+         ;; up to 6 decimals, without trailing zeros
+         (let* ((scaled (round (* (abs n) 1000000)))
+                (int (floor scaled 1000000))
+                (frac (mod scaled 1000000)))
+           (when (minusp n) (write-char #\- out))
+           (format out "~D" int)
+           (when (plusp frac)
+             (let ((digits (string-right-trim "0" (format nil "~6,'0D" frac))))
+               (write-char #\. out)
+               (write-string digits out)))))))
+
+(defun serialize-string (string out)
+  (write-char #\" out)
+  (loop for c across string
+        do (cond ((or (char= c #\") (char= c #\\)) (write-char #\\ out) (write-char c out))
+                 ((char= c #\Newline) (write-string "\\a " out))
+                 (t (write-char c out))))
+  (write-char #\" out))
+
+(defun serialize-component-values (values &optional out)
+  "The CSS text of the component VALUES (a list)."
+  (if (null out)
+      (with-output-to-string (out) (serialize-component-values values out))
+      (dolist (v values)
+        (cond ((eq v :ws) (write-char #\Space out))
+              ((characterp v) (write-char v out))
+              ((eq v :cdo) (write-string "<!--" out))
+              ((eq v :cdc) (write-string "-->" out))
+              ((keywordp v))
+              (t
+               (ecase (car v)
+                 (:ident (css-escape-ident (cdr v) out))
+                 (:function (css-escape-ident (cdr v) out) (write-char #\( out))
+                 (:at (write-char #\@ out) (css-escape-ident (cdr v) out))
+                 ((:hash :id) (write-char #\# out) (css-escape-ident (cdr v) out))
+                 (:string (serialize-string (cdr v) out))
+                 (:url (write-string "url(" out) (serialize-string (cdr v) out)
+                  (write-char #\) out))
+                 (:number (serialize-number (cdr v) out))
+                 (:percentage (serialize-number (cdr v) out) (write-char #\% out))
+                 (:dimension (serialize-number (cadr v) out) (write-string (cddr v) out))
+                 (:block
+                  (write-char (cadr v) out)
+                  (serialize-component-values (cddr v) out)
+                  (write-char (closing-char (cadr v)) out))
+                 (:fn
+                  (write-string (cadr v) out) (write-char #\( out)
+                  (serialize-component-values (cddr v) out)
+                  (write-char #\) out))))))))
+
+(defun serialize-tokens (tokens start end)
+  (serialize-component-values (parse-component-values tokens start end)))
+
+;;; ---- rules
+
+(defstruct stylesheet
+  (rules '())                ; list of rules, in order
+  (url nil)                  ; base URL (a clairn.url:url) or NIL
+  (origin :author)           ; :user-agent, :user or :author
+  (tokens #() :type simple-vector)
+  (disabled nil)
+  (media nil)                ; media query list from <link media> or @import
+  (owner nil)                ; the element that owns the sheet
+  (order-counter 0 :type fixnum)
+  (data nil))                ; cache for clairn.style
+
+(defstruct rule
+  (sheet nil)
+  (parent nil)               ; the enclosing rule, or NIL
+  (order 0 :type fixnum))    ; position in the sheet
+
+(defstruct (decl (:constructor make-decl (name value important)))
+  (name "" :type simple-string)   ; lowercase, or as written for --custom
+  (value '())                     ; component values
+  (important nil)
+  (parsed :unparsed))             ; cache for clairn.style
+
+(defstruct (style-rule (:include rule))
+  (selector-tokens nil)      ; (start . end) in the sheet's tokens
+  (selectors :unparsed)      ; cache for the selector module
+  (body nil)                 ; (start . end): the block's tokens, until parsed
+  (%declarations :unparsed)
+  (has-nested nil)           ; true when the block contains { }
+  (%children '()))           ; nested rules
+
+(defstruct (at-rule (:include rule))
+  (name "" :type simple-string)   ; lowercase, without @
+  (prelude '())                   ; component values
+  (has-block nil)
+  (rules '())                     ; child rules (@media, @supports, @layer ...)
+  (body nil)
+  (%declarations :unparsed))      ; declarations (@font-face, @page ...)
+
+(defun find-block-end (tokens start end)
+  "Index of the } that closes the block whose { is just before START, and
+whether the block has blocks nested in it."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((depth 0) (i start) (nested nil))
+    (declare (fixnum depth i))
+    (loop
+      (when (>= i end) (return (values end nested)))
+      (let ((token (svref tokens i)))
+        (cond ((eql token #\{) (incf depth) (setf nested t))
+              ((eql token #\})
+               (when (zerop depth) (return (values i nested)))
+               (decf depth))))
+      (incf i))))
+
+(defun skip-to-prelude-end (tokens start end)
+  "From START: index of the next top-level { or ; (or END), skipping
+parenthesized and bracketed groups."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((depth 0) (i start))
+    (declare (fixnum depth i))
+    (loop
+      (when (>= i end) (return end))
+      (let ((token (svref tokens i)))
+        (cond ((or (eql token #\() (eql token #\[)
+                   (and (consp token) (eq (car token) :function)))
+               (incf depth))
+              ((or (eql token #\)) (eql token #\]))
+               (when (plusp depth) (decf depth)))
+              ((and (zerop depth) (or (eql token #\{) (eql token #\;)))
+               (return i))
+              ((and (zerop depth) (eql token #\}))
+               (return i))))
+      (incf i))))
+
+(defparameter *rule-container-at-rules*
+  '("media" "supports" "layer" "container" "scope" "document" "starting-style")
+  "At-rules whose block holds rules.")
+
+(defparameter *declaration-at-rules*
+  '("font-face" "page" "counter-style" "property" "font-palette-values" "view-transition"
+    "position-try")
+  "At-rules whose block holds declarations.")
+
+(defun parse-rule-list (sheet tokens start end parent nested)
+  "Parse TOKENS[START,END) as a list of rules of SHEET.  NESTED: inside a
+style rule or a grouping rule nested in one, so declarations may appear."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((rules '()) (i start) (loose-declarations nil))
+    (declare (fixnum i))
+    (flet ((next-order ()
+             (prog1 (stylesheet-order-counter sheet)
+               (incf (stylesheet-order-counter sheet)))))
+      (loop
+        (when (>= i end) (return))
+        (let ((token (svref tokens i)))
+          (cond
+            ((or (eq token :ws) (eql token #\;)) (incf i))
+            ((or (eq token :cdo) (eq token :cdc))
+             (incf i))
+            ((and (consp token) (eq (car token) :at))
+             (let* ((name (ascii-downcase (cdr token)))
+                    (prelude-end (skip-to-prelude-end tokens (1+ i) end))
+                    (rule (make-at-rule :sheet sheet :parent parent :name name
+                                        :order (next-order)
+                                        :prelude (strip-ws (parse-component-values
+                                                            tokens (1+ i) prelude-end)))))
+               (cond ((and (< prelude-end end) (eql (svref tokens prelude-end) #\{))
+                      (let ((block-end (find-block-end tokens (1+ prelude-end) end)))
+                        (setf (at-rule-has-block rule) t)
+                        (cond ((member name *rule-container-at-rules* :test #'string=)
+                               (setf (at-rule-rules rule)
+                                     (parse-rule-list sheet tokens (1+ prelude-end) block-end
+                                                      rule nested)))
+                              ((member name *declaration-at-rules* :test #'string=)
+                               (setf (at-rule-body rule) (cons (1+ prelude-end) block-end)))
+                              (t
+                               ;; @keyframes and unknown rules: keep the range
+                               (setf (at-rule-body rule) (cons (1+ prelude-end) block-end))))
+                        (setf i (min end (1+ block-end)))))
+                     (t (setf i (min end (1+ prelude-end)))))
+               (push rule rules)))
+            (t
+             ;; a qualified rule, or (when nested) maybe a declaration
+             (let ((prelude-end (skip-to-prelude-end tokens i end)))
+               (cond
+                 ((and (< prelude-end end) (eql (svref tokens prelude-end) #\{)
+                       (not (and nested (declaration-start-p tokens i prelude-end))))
+                  (multiple-value-bind (block-end has-nested)
+                      (find-block-end tokens (1+ prelude-end) end)
+                    (push (make-style-rule :sheet sheet :parent parent
+                                           :order (next-order)
+                                           :selector-tokens (cons i prelude-end)
+                                           :body (cons (1+ prelude-end) block-end)
+                                           :has-nested has-nested)
+                          rules)
+                    (setf i (min end (1+ block-end)))))
+                 (nested
+                  ;; a declaration directly inside a nested grouping rule
+                  (let ((decl-end (if (and (< prelude-end end)
+                                           (eql (svref tokens prelude-end) #\{))
+                                      (find-block-end tokens (1+ prelude-end) end)
+                                      prelude-end)))
+                    (push (cons i decl-end) loose-declarations)
+                    (setf i (min end (1+ decl-end)))))
+                 (t
+                  ;; an invalid rule without a block: skip it
+                  (setf i (min end (1+ prelude-end)))))))))))
+    (when loose-declarations
+      ;; declarations inside e.g. @media nested in a style rule apply to the
+      ;; nearest enclosing style rule: wrap them in a rule with selector "&"
+      (let ((rule (make-style-rule :sheet sheet :parent parent
+                                   :order (prog1 (stylesheet-order-counter sheet)
+                                            (incf (stylesheet-order-counter sheet)))
+                                   :selector-tokens :nest)))
+        (setf (style-rule-%declarations rule)
+              (let ((decls '()))
+                (dolist (range (reverse loose-declarations))
+                  (let ((d (parse-declaration tokens (car range) (cdr range))))
+                    (when d (push d decls))))
+                (nreverse decls)))
+        (push rule rules)))
+    (nreverse rules)))
+
+(defun declaration-start-p (tokens start end)
+  "Called for TOKENS[START,END) followed by a { block inside a style rule:
+true when it is a declaration all the same (a custom property whose value
+has a block); anything else that reaches a block is a nested rule."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((token (and (< start end) (svref tokens start))))
+    (and (consp token) (eq (car token) :ident)
+         (string-prefix-p "--" (cdr token))
+         (let ((j (1+ start)))
+           (loop while (and (< j end) (eq (svref tokens j) :ws)) do (incf j))
+           (and (< j end) (eql (svref tokens j) #\:))))))
+
+(defun parse-declaration (tokens start end)
+  "The declaration in TOKENS[START,END), or NIL when it is malformed."
+  (declare (simple-vector tokens) (fixnum start end))
+  (loop while (and (< start end) (eq (svref tokens start) :ws)) do (incf start))
+  (let ((name-token (and (< start end) (svref tokens start))))
+    (when (and (consp name-token) (eq (car name-token) :ident))
+      (let ((i (1+ start)))
+        (loop while (and (< i end) (eq (svref tokens i) :ws)) do (incf i))
+        (when (and (< i end) (eql (svref tokens i) #\:))
+          (incf i)
+          ;; trailing whitespace and !important
+          (loop while (and (> end i) (eq (svref tokens (1- end)) :ws)) do (decf end))
+          (let ((important nil))
+            (when (and (>= (- end i) 2)
+                       (ident-is (svref tokens (1- end)) "important"))
+              (let ((j (- end 2)))
+                (loop while (and (> j i) (eq (svref tokens j) :ws)) do (decf j))
+                (when (eql (svref tokens j) #\!)
+                  (setf important t end j)
+                  (loop while (and (> end i) (eq (svref tokens (1- end)) :ws))
+                        do (decf end)))))
+            (let* ((raw (cdr name-token))
+                   (name (if (string-prefix-p "--" raw)
+                             (coerce raw 'simple-string)
+                             (coerce (ascii-downcase raw) 'simple-string))))
+              (make-decl name
+                                (strip-ws (parse-component-values tokens i end))
+                                important))))))))
+
+(defun parse-block-contents (sheet tokens start end parent)
+  "Parse the block of a style rule: declarations and nested rules.
+Returns the declarations and the nested rules."
+  (declare (simple-vector tokens) (fixnum start end))
+  (let ((declarations '()) (rules '()) (i start))
+    (declare (fixnum i))
+    (loop
+      (when (>= i end) (return))
+      (let ((token (svref tokens i)))
+        (cond
+          ((or (eq token :ws) (eql token #\;)) (incf i))
+          ((and (consp token) (eq (car token) :at))
+           (let* ((prelude-end (skip-to-prelude-end tokens (1+ i) end))
+                  (stop (if (and (< prelude-end end) (eql (svref tokens prelude-end) #\{))
+                            (1+ (find-block-end tokens (1+ prelude-end) end))
+                            (1+ prelude-end))))
+             (when sheet
+               (setf rules (nconc rules (parse-rule-list sheet tokens i (min stop end) parent t))))
+             (setf i (min end stop))))
+          (t
+           (let ((prelude-end (skip-to-prelude-end tokens i end)))
+             (cond
+               ((and (< prelude-end end) (eql (svref tokens prelude-end) #\{)
+                     (not (declaration-start-p tokens i prelude-end)))
+                ;; a nested style rule
+                (let ((stop (1+ (find-block-end tokens (1+ prelude-end) end))))
+                  (when sheet
+                    (setf rules (nconc rules (parse-rule-list sheet tokens i (min stop end)
+                                                              parent t))))
+                  (setf i (min end stop))))
+               (t
+                (let* ((decl-end (if (and (< prelude-end end)
+                                          (eql (svref tokens prelude-end) #\{))
+                                     ;; a value with a {} block (rare): skip past it
+                                     (let ((close (find-block-end tokens (1+ prelude-end) end)))
+                                       (skip-to-prelude-end tokens (min end (1+ close)) end))
+                                     prelude-end))
+                       (d (parse-declaration tokens i decl-end)))
+                  (when d (push d declarations))
+                  (setf i (min end (1+ decl-end))))))))))
+      )
+    (values (nreverse declarations) rules)))
+
+(defun ensure-style-rule-parsed (rule)
+  (when (eq (style-rule-%declarations rule) :unparsed)
+    (let* ((sheet (rule-sheet rule))
+           (body (style-rule-body rule)))
+      (multiple-value-bind (declarations children)
+          (parse-block-contents sheet (stylesheet-tokens sheet) (car body) (cdr body) rule)
+        (setf (style-rule-%declarations rule) declarations
+              (style-rule-%children rule) children)))))
+
+(defun style-rule-children (rule)
+  "The rules nested in RULE."
+  (when (style-rule-has-nested rule) (ensure-style-rule-parsed rule))
+  (style-rule-%children rule))
+
+(defun style-rule-declarations (rule)
+  "The declarations of RULE (parsed on first use)."
+  (ensure-style-rule-parsed rule)
+  (style-rule-%declarations rule))
+
+(defun at-rule-declarations (rule)
+  "The declarations of an at-rule such as @font-face."
+  (when (eq (at-rule-%declarations rule) :unparsed)
+    (setf (at-rule-%declarations rule)
+          (let ((body (at-rule-body rule)))
+            (if body
+                (values (parse-block-contents (rule-sheet rule)
+                                              (stylesheet-tokens (rule-sheet rule))
+                                              (car body) (cdr body) rule))
+                '()))))
+  (at-rule-%declarations rule))
+
+(defun parse-stylesheet (source &key url (origin :author) owner media)
+  "Parse the CSS text SOURCE into a STYLESHEET."
+  (let* ((tokens (tokenize source))
+         (sheet (make-stylesheet :url url :origin origin :tokens tokens
+                                 :owner owner :media media)))
+    (setf (stylesheet-rules sheet)
+          (parse-rule-list sheet tokens 0 (length tokens) nil nil))
+    sheet))
+
+(defun parse-declaration-list (source)
+  "The declarations of a style attribute's text."
+  (let ((tokens (tokenize source)))
+    (values (parse-block-contents nil tokens 0 (length tokens) nil))))

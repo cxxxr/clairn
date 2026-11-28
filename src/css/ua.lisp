@@ -1,0 +1,414 @@
+;;;; The user-agent style sheet (after the "Rendering" section of the HTML
+;;;; Standard and Chromium's html.css) and presentational hints.
+
+(in-package :clairn.css)
+
+(export '(*ua-stylesheet-source* *quirks-stylesheet-source* *noscript-source*
+          presentational-hints))
+
+(defparameter *ua-stylesheet-source* "
+html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form,
+header, hr, legend, listing, main, p, plaintext, pre, search, xmp, article, aside, h1, h2,
+h3, h4, h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, fieldset, details,
+summary, optgroup, option { display: block }
+[hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
+script, style, template, title { display: none }
+[popover]:not(:popover-open) { display: none }
+dialog:not([open]) { display: none }
+input[type=hidden i] { display: none !important }
+slot { display: contents }
+body { margin: 8px }
+address { font-style: italic }
+blockquote, figure { margin: 1em 40px }
+center { text-align: -webkit-center }
+hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto;
+     overflow: hidden; box-sizing: content-box }
+p, dl, listing, plaintext, pre, xmp, menu, dir, ol, ul { margin-top: 1em; margin-bottom: 1em }
+dl dl, dl ol, dl ul, ol dl, ol ol, ol ul, ul dl, ul ol, ul ul, dir dl, dir ol, dir ul, dir menu,
+dir dir, dl dir, dl menu, ol dir, ol menu, ul dir, ul menu, menu dl, menu ol, menu ul, menu dir,
+menu menu { margin-top: 0; margin-bottom: 0 }
+listing, plaintext, pre, xmp { font-family: monospace; white-space: pre }
+dd { margin-left: 40px }
+dir, menu, ol, ul { padding-left: 40px }
+ol { list-style-type: decimal }
+dir, menu, ul { list-style-type: disc }
+:is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle }
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: square }
+li { display: list-item; text-align: match-parent }
+cite, dfn, em, i, var { font-style: italic }
+b, strong { font-weight: bolder }
+code, kbd, samp, tt { font-family: monospace }
+big { font-size: larger }
+small { font-size: smaller }
+sub { vertical-align: sub; font-size: smaller }
+sup { vertical-align: super; font-size: smaller }
+ruby { display: ruby }
+rt { display: ruby-text; font-size: 50%; text-align: start; line-height: normal;
+     white-space: nowrap }
+:link { color: -webkit-link; cursor: pointer }
+:visited { color: -webkit-link }
+:link, :visited { text-decoration: underline }
+:link:active, :visited:active { color: -webkit-activelink }
+:focus-visible { outline: auto 1px -webkit-focus-ring-color }
+mark { background: yellow; color: black }
+abbr[title], acronym[title] { text-decoration: dotted underline }
+ins, u { text-decoration: underline }
+del, s, strike { text-decoration: line-through }
+q::before { content: open-quote }
+q::after { content: close-quote }
+br { display: inline }
+nobr { white-space: nowrap }
+wbr { display: inline }
+bdi, output { unicode-bidi: isolate }
+bdo { unicode-bidi: bidi-override }
+h1 { margin-top: 0.67em; margin-bottom: 0.67em; font-size: 2em; font-weight: bold }
+h2 { margin-top: 0.83em; margin-bottom: 0.83em; font-size: 1.5em; font-weight: bold }
+h3 { margin-top: 1em; margin-bottom: 1em; font-size: 1.17em; font-weight: bold }
+h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-size: 1em; font-weight: bold }
+h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; font-weight: bold }
+h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; font-weight: bold }
+table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate;
+        text-indent: initial; border-color: gray }
+caption { display: table-caption; text-align: center }
+colgroup, colgroup[hidden] { display: table-column-group }
+col, col[hidden] { display: table-column }
+thead, thead[hidden] { display: table-header-group; vertical-align: middle;
+                       border-color: inherit }
+tbody, tbody[hidden] { display: table-row-group; vertical-align: middle; border-color: inherit }
+tfoot, tfoot[hidden] { display: table-footer-group; vertical-align: middle;
+                       border-color: inherit }
+tr, tr[hidden] { display: table-row; vertical-align: inherit; border-color: inherit }
+td, th, td[hidden], th[hidden] { display: table-cell; vertical-align: inherit; padding: 1px }
+th { font-weight: bold; text-align: -webkit-center }
+thead[hidden], tbody[hidden], tfoot[hidden], tr[hidden], td[hidden], th[hidden],
+colgroup[hidden], col[hidden] { visibility: collapse }
+table[rules=none i], table[rules=groups i], table[rules=rows i], table[rules=cols i],
+table[rules=all i] { border-collapse: collapse }
+table[border] { border-style: outset }
+table[frame=void i] { border-style: hidden }
+table[border] > tr > td, table[border] > tr > th,
+table[border] > thead > tr > td, table[border] > thead > tr > th,
+table[border] > tbody > tr > td, table[border] > tbody > tr > th,
+table[border] > tfoot > tr > td, table[border] > tfoot > tr > th {
+  border-width: 1px; border-style: inset }
+img, video, canvas, embed, object, iframe, svg, audio { display: inline-block }
+img, video, canvas, embed, object, iframe { overflow: clip }
+iframe { border: 2px inset }
+video { object-fit: contain }
+audio:not([controls]) { display: none }
+svg:not(:root) { overflow: hidden }
+input, select, button, textarea {
+  display: inline-block; font-size: 13.3333px; font-family: system-ui; font-weight: 400;
+  font-style: normal; line-height: normal; color: fieldtext; letter-spacing: normal;
+  word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none;
+  text-align: start; margin: 0; box-sizing: border-box; cursor: text }
+input, textarea { background-color: field; border: 2px inset #767676; padding: 1px 2px }
+input:not([type]), input[type=text i], input[type=search i], input[type=email i],
+input[type=url i], input[type=tel i], input[type=password i], input[type=number i] {
+  width: 153px; white-space: pre; overflow: hidden }
+textarea { font-family: monospace; white-space: pre-wrap; overflow-wrap: break-word;
+           padding: 2px; border-width: 1px; border-style: solid; vertical-align: text-bottom;
+           overflow: auto }
+select { background-color: field; border: 1px solid #767676; white-space: pre;
+         cursor: default; border-radius: 0; padding: 0 4px; overflow: hidden }
+button, input[type=button i], input[type=submit i], input[type=reset i],
+input[type=file i]::file-selector-button {
+  background-color: buttonface; color: buttontext; border: 2px outset buttonborder;
+  padding: 1px 6px; text-align: center; cursor: default; white-space: pre }
+input[type=checkbox i], input[type=radio i] {
+  width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border-width: 1px;
+  border-style: solid; cursor: default; box-sizing: border-box }
+input[type=radio i] { border-radius: 50%; margin: 3px 3px 0 5px }
+input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
+input[type=range i], input[type=color i], input[type=file i] { border: 0; background: none }
+option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
+optgroup { font-weight: bolder }
+fieldset { margin-left: 2px; margin-right: 2px; padding: 0.35em 0.75em 0.625em;
+           border: 2px groove threedface; min-width: min-content }
+legend { padding-left: 2px; padding-right: 2px }
+label { cursor: default }
+details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
+details[open] > summary:first-of-type { list-style-type: disclosure-open }
+details:not([open]) > :not(summary) { display: none }
+dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
+         margin: auto; border: solid; padding: 1em; background: canvas; color: canvastext }
+noscript { display: none }
+img[align=left i] { float: left }
+img[align=right i] { float: right }
+table[align=left i] { float: left }
+table[align=right i] { float: right }
+[dir=rtl i] { direction: rtl }
+[dir=ltr i] { direction: ltr }
+frameset, frame { display: block }
+marquee { display: inline-block; overflow: hidden }
+math { display: inline-block }
+")
+
+(defparameter *noscript-source* "noscript { display: inline }"
+  "Added when scripting is disabled.")
+
+(defparameter *quirks-stylesheet-source* "
+table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial;
+        line-height: initial; white-space: initial; text-align: initial }
+img[align=absmiddle i] { vertical-align: middle }
+")
+
+;;; ---- presentational hints: attributes that map to declarations
+
+(defun hint-length (text &optional (allow-percent t))
+  "The specified length of a dimension attribute (\"100\", \"50%\"), or NIL."
+  (let* ((text (strip-ascii-whitespace text))
+         (end (or (position-if-not (lambda (c) (or (ascii-digit-p c) (char= c #\.))) text)
+                  (length text))))
+    (and (plusp end)
+         (let ((number (ignore-errors
+                        (parse-css-float (coerce text 'simple-string) 0 end))))
+           (and number
+                (if (and allow-percent (< end (length text)) (char= (char text end) #\%))
+                    (make-pct number)
+                    number))))))
+
+(defun hint-pixels (text)
+  (let ((n (parse-integer text :junk-allowed t)))
+    (and n (>= n 0) (coerce n 'double-float))))
+
+(defun legacy-color (text)
+  "The color of a legacy color attribute (bgcolor, text, <font color>)."
+  (let* ((text (strip-ascii-whitespace text))
+         (lower (ascii-downcase text)))
+    (cond ((zerop (length text)) nil)
+          ((string= lower "transparent") nil)
+          ((gethash lower *named-colors*))
+          ((and (= (length text) 4) (char= (char text 0) #\#)
+                (every #'ascii-hex-digit-p (subseq text 1)))
+           (parse-hex-color (subseq text 1)))
+          (t
+           ;; "rules for parsing a legacy color value"
+           (let* ((s (map 'string (lambda (c) (if (> (char-code c) #xFFFF) #\0 c)) text))
+                  (s (if (> (length s) 128) (subseq s 0 128) s))
+                  (s (if (and (plusp (length s)) (char= (char s 0) #\#)) (subseq s 1) s))
+                  (s (map 'string (lambda (c) (if (ascii-hex-digit-p c) c #\0)) s)))
+             (loop while (or (zerop (length s)) (/= 0 (mod (length s) 3)))
+                   do (setf s (concat s "0")))
+             (let* ((n (/ (length s) 3))
+                    (r (subseq s 0 n)) (g (subseq s n (* 2 n))) (b (subseq s (* 2 n))))
+               (when (> n 8)
+                 (setf r (subseq r (- n 8)) g (subseq g (- n 8)) b (subseq b (- n 8)) n 8))
+               (loop while (and (> n 2) (char= (char r 0) #\0) (char= (char g 0) #\0)
+                                (char= (char b 0) #\0))
+                     do (setf r (subseq r 1) g (subseq g 1) b (subseq b 1))
+                        (decf n))
+               (when (> n 2)
+                 (setf r (subseq r 0 2) g (subseq g 0 2) b (subseq b 0 2)))
+               (make-color (parse-integer r :radix 16) (parse-integer g :radix 16)
+                           (parse-integer b :radix 16))))))))
+
+(defun presentational-hints (element)
+  "A list of (PROP . specified-value) for the presentational attributes of
+ELEMENT."
+  (unless (eq (clairn.dom:element-namespace element) :html)
+    (return-from presentational-hints
+      (let ((hints '()))
+        (flet ((add (name value)
+                 (when value (push (cons (find-prop name) value) hints))))
+          ;; SVG presentation attributes that matter to us
+          (let ((fill (clairn.dom:get-attribute element "fill"))
+                (stroke (clairn.dom:get-attribute element "stroke"))
+                (width (clairn.dom:get-attribute element "width"))
+                (height (clairn.dom:get-attribute element "height")))
+            (when fill
+              (add "fill" (parse-longhand "fill" (split-on-ws (component-values-from-string fill)))))
+            (when stroke
+              (add "stroke" (parse-longhand "stroke"
+                                            (split-on-ws (component-values-from-string stroke)))))
+            (when (string= (clairn.dom:element-local-name element) "svg")
+              (when width (add "width" (hint-length width)))
+              (when height (add "height" (hint-length height))))))
+        hints)))
+  (let ((name (clairn.dom:element-local-name element))
+        (hints '()))
+    (unless (clairn.dom:element-attributes element)
+      (return-from presentational-hints
+        (cond ((string= name "font") nil)
+              (t nil))))
+    (labels ((attr (n) (clairn.dom:get-attribute element n))
+             (add (prop-name value)
+               (when value (push (cons (find-prop prop-name) value) hints)))
+             (is (&rest names) (member name names :test #'string=))
+             (dimension (attribute property)
+               (let ((v (attr attribute)))
+                 (when v (add property (hint-length v)))))
+             (align-hint (v)
+               (let ((v (ascii-downcase v)))
+                 (cond ((string= v "left") :-webkit-left)
+                       ((string= v "right") :-webkit-right)
+                       ((or (string= v "center") (string= v "middle")) :-webkit-center)
+                       ((string= v "justify") :justify)
+                       (t nil)))))
+      ;; background color and image
+      (when (is "body" "table" "thead" "tbody" "tfoot" "tr" "td" "th" "marquee")
+        (let ((bgcolor (attr "bgcolor")))
+          (when bgcolor (add "background-color" (legacy-color bgcolor))))
+        (let ((background (attr "background")))
+          (when (and background (plusp (length (strip-ascii-whitespace background))))
+            (add "background-image" (list (resolve-css-url (strip-ascii-whitespace background)))))))
+      (when (is "body")
+        (let ((text (attr "text")))
+          (when text (add "color" (legacy-color text))))
+        (dolist (pair '(("marginheight" "margin-top" "margin-bottom")
+                        ("topmargin" "margin-top")
+                        ("bottommargin" "margin-bottom")
+                        ("marginwidth" "margin-left" "margin-right")
+                        ("leftmargin" "margin-left")
+                        ("rightmargin" "margin-right")))
+          (let ((v (attr (first pair))))
+            (when v
+              (let ((px (hint-pixels v)))
+                (dolist (p (rest pair)) (add p px)))))))
+      (when (is "font")
+        (let ((color (attr "color")) (face (attr "face")) (size (attr "size")))
+          (when color (add "color" (legacy-color color)))
+          (when face
+            (add "font-family" (p-font-family (component-values-from-string face))))
+          (when size
+            (let* ((text (strip-ascii-whitespace size))
+                   (relative (and (plusp (length text)) (find (char text 0) "+-")))
+                   (n (parse-integer text :junk-allowed t)))
+              (when n
+                (let ((value (max 1 (min 7 (if relative (+ 3 n) n)))))
+                  (add "font-size" (ecase value
+                                     (1 :x-small) (2 :small) (3 :medium) (4 :large)
+                                     (5 :x-large) (6 :xx-large) (7 :xxx-large)))))))))
+      ;; dimensions
+      (when (is "table" "td" "th" "col" "colgroup" "img" "iframe" "embed" "object" "video"
+                "canvas" "input" "hr" "marquee" "source" "svg")
+        (unless (and (is "td" "th" "col" "colgroup")
+                     (equal (attr "width") "0"))
+          (dimension "width" "width")))
+      (when (is "table" "td" "th" "tr" "thead" "tbody" "tfoot" "img" "iframe" "embed" "object"
+                "video" "canvas" "input" "marquee" "source" "svg")
+        (dimension "height" "height"))
+      (when (is "img" "video" "canvas")
+        ;; width and height give the aspect ratio before the image loads
+        (let ((w (and (attr "width") (hint-pixels (attr "width"))))
+              (h (and (attr "height") (hint-pixels (attr "height")))))
+          (when (and w h (plusp w) (plusp h))
+            (add "aspect-ratio" (/ w h)))))
+      ;; alignment
+      (let ((align (attr "align")))
+        (when align
+          (let ((lower (ascii-downcase align)))
+            (cond ((is "table" "hr")
+                   (cond ((string= lower "center")
+                          (add "margin-left" :auto) (add "margin-right" :auto))
+                         ((and (is "hr") (string= lower "left"))
+                          (add "margin-left" 0d0) (add "margin-right" :auto))
+                         ((and (is "hr") (string= lower "right"))
+                          (add "margin-left" :auto) (add "margin-right" 0d0))))
+                  ((is "img" "iframe" "embed" "object" "input")
+                   (cond ((member lower '("top" "texttop") :test #'string=)
+                          (add "vertical-align" (if (string= lower "top") :top :text-top)))
+                         ((member lower '("middle" "absmiddle" "abscenter") :test #'string=)
+                          (add "vertical-align" :middle))
+                         ((member lower '("bottom" "absbottom") :test #'string=)
+                          (add "vertical-align" :baseline))))
+                  ((is "caption")
+                   (when (string= lower "bottom") (add "caption-side" :bottom)))
+                  ((is "div" "p" "h1" "h2" "h3" "h4" "h5" "h6" "td" "th" "tr" "thead" "tbody"
+                       "tfoot" "col" "colgroup" "center" "legend")
+                   (add "text-align" (align-hint align)))))))
+      (when (is "td" "th" "tr" "thead" "tbody" "tfoot" "col" "colgroup")
+        (let ((valign (attr "valign")))
+          (when valign
+            (let ((k (keyword-of valign)))
+              (when (member k '(:top :middle :bottom :baseline))
+                (add "vertical-align" k))))))
+      (when (and (is "td" "th") (attr "nowrap"))
+        (add "white-space" :nowrap)
+        (add "text-wrap-mode" :nowrap))
+      ;; tables
+      (when (is "table")
+        (let ((border (attr "border")))
+          (when border
+            (let ((px (or (hint-pixels border) 1d0)))
+              (dolist (side '("top" "right" "bottom" "left"))
+                (add (concat "border-" side "-width") px)))))
+        (let ((spacing (attr "cellspacing")))
+          (when spacing
+            (let ((px (hint-pixels spacing)))
+              (when px (add "border-spacing" (cons px px))))))
+        (let ((color (attr "bordercolor")))
+          (when color
+            (let ((c (legacy-color color)))
+              (when c
+                (dolist (side '("top" "right" "bottom" "left"))
+                  (add (concat "border-" side "-color") c)
+                  (add (concat "border-" side "-style") :solid)))))))
+      (when (is "td" "th")
+        ;; cellpadding of the table
+        (let ((table (do ((a (clairn.dom:node-parent element) (clairn.dom:node-parent a)))
+                         ((not (clairn.dom:element-p a)) nil)
+                       (when (string= (clairn.dom:element-local-name a) "table")
+                         (return a)))))
+          (when table
+            (let ((padding (clairn.dom:get-attribute table "cellpadding")))
+              (when padding
+                (let ((px (hint-pixels padding)))
+                  (when px
+                    (dolist (side '("top" "right" "bottom" "left"))
+                      (add (concat "padding-" side) px)))))))))
+      ;; images and embedded content
+      (when (is "img" "iframe" "embed" "object" "input")
+        (let ((hspace (attr "hspace")) (vspace (attr "vspace")) (border (attr "border")))
+          (when hspace
+            (let ((px (hint-pixels hspace)))
+              (add "margin-left" px) (add "margin-right" px)))
+          (when vspace
+            (let ((px (hint-pixels vspace)))
+              (add "margin-top" px) (add "margin-bottom" px)))
+          (when (and border (is "img" "object" "input"))
+            (let ((px (hint-pixels border)))
+              (when (and px (plusp px))
+                (dolist (side '("top" "right" "bottom" "left"))
+                  (add (concat "border-" side "-width") px)
+                  (add (concat "border-" side "-style") :solid)))))))
+      (when (is "iframe")
+        (let ((frameborder (attr "frameborder")))
+          (when (and frameborder (eql (parse-integer frameborder :junk-allowed t) 0))
+            (dolist (side '("top" "right" "bottom" "left"))
+              (add (concat "border-" side "-width") 0d0)))))
+      (when (is "hr")
+        (let ((color (attr "color")) (size (attr "size")) (noshade (attr "noshade")))
+          (when color
+            (add "color" (legacy-color color))
+            (dolist (side '("top" "right" "bottom" "left"))
+              (add (concat "border-" side "-style") :solid)))
+          (when noshade
+            (dolist (side '("top" "right" "bottom" "left"))
+              (add (concat "border-" side "-style") :solid)))
+          (when size
+            (let ((px (hint-pixels size)))
+              (when (and px (> px 1)) (add "height" (- px 2)))))))
+      (when (is "br")
+        (let ((clear (attr "clear")))
+          (when clear
+            (let ((k (keyword-of clear)))
+              (add "clear" (case k ((:left :right) k) ((:all :both) :both) (t nil)))))))
+      (when (is "ol" "ul" "li")
+        (let ((type (attr "type")))
+          (when type
+            (add "list-style-type"
+                 (cond ((string= type "1") :decimal)
+                       ((string= type "a") :lower-alpha)
+                       ((string= type "A") :upper-alpha)
+                       ((string= type "i") :lower-roman)
+                       ((string= type "I") :upper-roman)
+                       (t (let ((k (keyword-of type)))
+                            (and (member k '(:disc :circle :square :none)) k))))))))
+      (when (is "pre")
+        (when (attr "wrap") (add "white-space" :pre-wrap) (add "text-wrap-mode" :wrap)))
+      (when (is "textarea")
+        (let ((cols (attr "cols")) (rows (attr "rows")))
+          (declare (ignorable cols rows))
+          nil)))
+    hints))

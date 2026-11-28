@@ -1,0 +1,789 @@
+;;;; Selectors Level 4: parsing, specificity and matching.
+;;;;
+;;;; A complex selector is kept right to left: COMPLEX-COMPOUNDS is a list
+;;;; of compounds, the subject first; each compound has the combinator that
+;;;; relates it to the compound on its right (NIL for the subject).
+
+(in-package :clairn.css)
+
+(export '(parse-selector-list selector-list-from-string complex csel-p
+          csel-compounds csel-specificity csel-pseudo-element
+          compound compound-tag compound-id compound-classes compound-tests
+          compound-combinator
+          matches-csel-p matches-selector-list-p rule-selectors
+          query-selector query-selector-all element-closest
+          +state-hover+ +state-active+ +state-focus+ +state-target+
+          +state-focus-visible+ +state-checked+ +state-visited+
+          *quirks-mode* *scope-element* make-specificity
+          csel-key))
+
+(defconstant +state-hover+ 1)
+(defconstant +state-active+ 2)
+(defconstant +state-focus+ 4)
+(defconstant +state-target+ 8)
+(defconstant +state-focus-visible+ 16)
+(defconstant +state-checked+ 32)
+(defconstant +state-visited+ 64)
+
+(defvar *quirks-mode* nil
+  "True while matching in a quirks-mode document: ids and classes match
+ignoring ASCII case.")
+
+(defvar *scope-element* nil "What :scope matches (NIL: the root element).")
+
+(defstruct compound
+  (tag nil)                  ; interned local name, or NIL for any
+  (id nil)                   ; string or NIL
+  (classes '())              ; interned strings
+  (tests '())                ; functions of an element
+  (combinator nil))          ; relation to the compound on the right:
+                             ; :descendant :child :next :subsequent, or NIL
+
+(defstruct csel
+  (compounds '())            ; subject first
+  (specificity 0 :type fixnum)
+  (pseudo-element nil))      ; keyword such as :before, or NIL
+
+(declaim (inline make-specificity))
+(defun make-specificity (a b c)
+  "Ids A, classes B and types C packed so that fixnum order is specificity order."
+  (+ (* (min a 255) 1048576) (* (min b 1023) 1024) (min c 1023)))
+
+;;; ---- an+b
+
+(defun parse-an+b (values)
+  "Parse the component values of :nth-child() up to an optional \"of\".
+Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
+  (let* ((values (strip-ws values))
+         (of (position-if (lambda (v) (ident-is v "of")) values))
+         (rest (and of (strip-ws (nthcdr (1+ of) values))))
+         (head (if of (strip-ws (subseq values 0 of)) values))
+         (text (ascii-downcase
+                (remove #\Space (serialize-component-values head)))))
+    (cond ((string= text "odd") (values 2 1 rest))
+          ((string= text "even") (values 2 0 rest))
+          (t
+           (let ((n (position #\n text)))
+             (flet ((int (s default)
+                      (cond ((string= s "") default)
+                            ((string= s "+") default)
+                            ((string= s "-") (- default))
+                            (t (handler-case (parse-integer s)
+                                 (error () (return-from parse-an+b nil)))))))
+               (if n
+                   (values (int (subseq text 0 n) 1)
+                           (let ((b (subseq text (1+ n))))
+                             (if (string= b "") 0 (int b 0)))
+                           rest)
+                   (values 0 (int text 0) rest))))))))
+
+(declaim (inline an+b-matches-p))
+(defun an+b-matches-p (a b index)
+  "True when INDEX (1-based) is A*n+B for some n >= 0."
+  (declare (fixnum a b index))
+  (if (zerop a)
+      (= index b)
+      (let ((diff (- index b)))
+        (and (zerop (mod diff a)) (>= (floor diff a) 0)))))
+
+;;; ---- element helpers
+
+(defun element-index (element &key from-end of-type selector)
+  "1-based index of ELEMENT among its element siblings."
+  (let ((count 1) (name (clairn.dom:element-local-name element)))
+    (do ((sibling (if from-end
+                      (clairn.dom:node-next-sibling element)
+                      (clairn.dom:node-previous-sibling element))
+                  (if from-end
+                      (clairn.dom:node-next-sibling sibling)
+                      (clairn.dom:node-previous-sibling sibling))))
+        ((null sibling) count)
+      (when (and (clairn.dom:element-p sibling)
+                 (or (not of-type) (eq (clairn.dom:element-local-name sibling) name))
+                 (or (null selector) (matches-selector-list-p selector sibling)))
+        (incf count)))))
+
+(defun only-child-p (element of-type)
+  (and (= 1 (element-index element :of-type of-type))
+       (= 1 (element-index element :from-end t :of-type of-type))))
+
+(defun empty-element-p (element)
+  (clairn.dom:do-children (child element t)
+    (when (or (clairn.dom:element-p child)
+              (and (clairn.dom:text-p child) (plusp (length (clairn.dom:text-data child)))))
+      (return nil))))
+
+(defun element-name-in (element names)
+  (and (eq (clairn.dom:element-namespace element) :html)
+       (member (clairn.dom:element-local-name element) names :test #'string=)))
+
+(defun link-element-p (element)
+  (and (element-name-in element '("a" "area"))
+       (clairn.dom:get-attribute element "href")))
+
+(defun form-control-p (element)
+  (element-name-in element '("input" "button" "select" "textarea" "optgroup" "option"
+                             "fieldset")))
+
+(defun disabled-p (element)
+  (and (form-control-p element)
+       (or (clairn.dom:has-attribute element "disabled")
+           ;; inside a disabled fieldset
+           (clairn.dom:do-ancestors (a element nil)
+             (when (and (clairn.dom:element-p a)
+                        (element-name-in a '("fieldset"))
+                        (clairn.dom:has-attribute a "disabled"))
+               (return t))))))
+
+(defun checked-p (element)
+  (or (logtest (clairn.dom:element-state element) +state-checked+)
+      (and (element-name-in element '("option"))
+           (clairn.dom:has-attribute element "selected"))))
+
+(defun element-language (element)
+  (do ((e element (clairn.dom:node-parent e)))
+      ((not (clairn.dom:element-p e)) "")
+    (let ((lang (or (clairn.dom:get-attribute e "lang")
+                    (clairn.dom:get-attribute e "xml:lang"))))
+      (when lang (return lang)))))
+
+;;; ---- parsing
+
+(defparameter *case-insensitive-attribute-values*
+  '("accept" "accept-charset" "align" "alink" "axis" "bgcolor" "charset" "checked"
+    "clear" "codetype" "color" "compact" "declare" "defer" "dir" "direction" "disabled"
+    "enctype" "face" "frame" "hreflang" "http-equiv" "lang" "language" "link" "media"
+    "method" "multiple" "nohref" "noresize" "noshade" "nowrap" "readonly" "rel" "rev"
+    "rules" "scope" "scrolling" "selected" "shape" "target" "text" "type" "valign"
+    "valuetype" "vlink")
+  "HTML attributes whose values match selectors case-insensitively.")
+
+(defun make-attribute-test (name operator value case-flag)
+  (let* ((name (clairn.dom:intern-name (ascii-downcase name)))
+         (insensitive (or (eq case-flag :i)
+                          (and (null case-flag)
+                               (member name *case-insensitive-attribute-values*
+                                       :test #'string=))))
+         (value (if (and value insensitive) (ascii-downcase value) value)))
+    (flet ((attr (element)
+             (let ((v (dolist (a (clairn.dom:element-attributes element))
+                        (when (eq (clairn.dom:attr-name a) name)
+                          (return (clairn.dom:attr-value a))))))
+               (if (and v insensitive) (ascii-downcase v) v))))
+      (declare (inline attr))
+      (ecase operator
+        ((nil) (lambda (e) (and (attr e) t)))
+        (:equal (lambda (e) (let ((v (attr e))) (and v (string= v value)))))
+        (:includes
+         (if (or (zerop (length value)) (find-if #'ascii-whitespace-p value))
+             (constantly nil)
+             (lambda (e)
+               (let ((v (attr e)))
+                 (and v
+                      (let ((start 0) (n (length v)) (m (length value)))
+                        (loop
+                          (let ((pos (search value v :start2 start)))
+                            (unless pos (return nil))
+                            (when (and (or (= pos 0) (ascii-whitespace-p (char v (1- pos))))
+                                       (or (= (+ pos m) n)
+                                           (ascii-whitespace-p (char v (+ pos m)))))
+                              (return t))
+                            (setf start (1+ pos))))))))))
+        (:dash (lambda (e)
+                 (let ((v (attr e)))
+                   (and v (or (string= v value)
+                              (and (string-prefix-p value v)
+                                   (> (length v) (length value))
+                                   (char= (char v (length value)) #\-)))))))
+        (:prefix (if (zerop (length value))
+                     (constantly nil)
+                     (lambda (e) (let ((v (attr e))) (and v (string-prefix-p value v))))))
+        (:suffix (if (zerop (length value))
+                     (constantly nil)
+                     (lambda (e) (let ((v (attr e))) (and v (string-suffix-p value v))))))
+        (:substring (if (zerop (length value))
+                        (constantly nil)
+                        (lambda (e) (let ((v (attr e))) (and v (search value v) t)))))))))
+
+(defun parse-attribute-selector (values)
+  "The test function for the contents of [ ... ], or NIL when invalid."
+  (let* ((values (strip-ws values))
+         (name nil) (operator nil) (value nil) (flag nil))
+    ;; optional namespace prefix:  ns|name  *|name  |name
+    (when (and (or (ident-p (first values)) (eql (first values) #\*))
+               (eql (second values) #\|) (ident-p (third values)))
+      (setf values (cddr values)))
+    (when (and (eql (first values) #\|) (ident-p (second values)))
+      (pop values))
+    (unless (ident-p (first values)) (return-from parse-attribute-selector nil))
+    (setf name (ident-name (pop values)))
+    (setf values (strip-ws values))
+    (when values
+      (let ((c (pop values)))
+        (cond ((eql c #\=) (setf operator :equal))
+              ((and (member c '(#\~ #\| #\^ #\$ #\*)) (eql (first values) #\=))
+               (pop values)
+               (setf operator (ecase c (#\~ :includes) (#\| :dash) (#\^ :prefix)
+                                (#\$ :suffix) (#\* :substring))))
+              (t (return-from parse-attribute-selector nil))))
+      (setf values (strip-ws values))
+      (let ((v (pop values)))
+        (cond ((ident-p v) (setf value (ident-name v)))
+              ((and (consp v) (eq (car v) :string)) (setf value (cdr v)))
+              (t (return-from parse-attribute-selector nil))))
+      (setf values (strip-ws values))
+      (when values
+        (let ((f (pop values)))
+          (cond ((ident-is f "i") (setf flag :i))
+                ((ident-is f "s") (setf flag :s))
+                (t (return-from parse-attribute-selector nil)))))
+      (when (strip-ws values) (return-from parse-attribute-selector nil)))
+    (make-attribute-test name operator value flag)))
+
+(defparameter *pseudo-elements*
+  '("before" "after" "first-line" "first-letter" "marker" "placeholder" "selection"
+    "backdrop" "file-selector-button" "cue" "target-text" "spelling-error"
+    "grammar-error" "highlight" "part" "slotted" "view-transition" "details-content"
+    "scroll-marker" "scroll-marker-group" "checkmark" "picker-icon"))
+
+(defun max-specificity (selectors)
+  (let ((best 0))
+    (dolist (s selectors best)
+      (setf best (max best (csel-specificity s))))))
+
+(defstruct (selector-parse (:conc-name sp-))
+  (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil))
+
+(defun parse-pseudo-class (name args argsp state)
+  "The test for the pseudo-class NAME; adds to the specificity in STATE.
+NIL when it is not known or malformed."
+  (flet ((simple (fn) (incf (sp-b state)) fn)
+         (state-test (bit)
+           (incf (sp-b state))
+           (lambda (e) (logtest (clairn.dom:element-state e) bit))))
+    (cond
+      (argsp
+       (cond
+         ((or (string= name "is") (string= name "where") (string= name "matches")
+              (string= name "-webkit-any") (string= name "-moz-any"))
+          (let ((list (parse-selector-list args :forgiving t :parent (sp-parent state))))
+            (unless (string= name "where")
+              (let ((s (max-specificity list)))
+                (incf (sp-a state) (ldb (byte 8 20) s))
+                (incf (sp-b state) (ldb (byte 10 10) s))
+                (incf (sp-c state) (ldb (byte 10 0) s))))
+            (lambda (e) (matches-selector-list-p list e))))
+         ((string= name "not")
+          (let ((list (parse-selector-list args :parent (sp-parent state))))
+            (when (eq list :invalid) (return-from parse-pseudo-class nil))
+            (let ((s (max-specificity list)))
+              (incf (sp-a state) (ldb (byte 8 20) s))
+              (incf (sp-b state) (ldb (byte 10 10) s))
+              (incf (sp-c state) (ldb (byte 10 0) s)))
+            (lambda (e) (not (matches-selector-list-p list e)))))
+         ((string= name "has")
+          (let ((list (parse-relative-selector-list args)))
+            (when (eq list :invalid) (return-from parse-pseudo-class nil))
+            (let ((s (max-specificity (mapcar #'cdr list))))
+              (incf (sp-a state) (ldb (byte 8 20) s))
+              (incf (sp-b state) (ldb (byte 10 10) s))
+              (incf (sp-c state) (ldb (byte 10 0) s)))
+            (lambda (e) (matches-has-p list e))))
+         ((member name '("nth-child" "nth-last-child" "nth-of-type" "nth-last-of-type")
+                  :test #'string=)
+          (multiple-value-bind (a b rest) (parse-an+b args)
+            (unless a (return-from parse-pseudo-class nil))
+            (let* ((from-end (search "last" name))
+                   (of-type (search "of-type" name))
+                   (selector (and rest (not of-type)
+                                  (let ((l (parse-selector-list rest)))
+                                    (when (eq l :invalid)
+                                      (return-from parse-pseudo-class nil))
+                                    l))))
+              (incf (sp-b state))
+              (when selector
+                (let ((s (max-specificity selector)))
+                  (incf (sp-a state) (ldb (byte 8 20) s))
+                  (incf (sp-b state) (ldb (byte 10 10) s))
+                  (incf (sp-c state) (ldb (byte 10 0) s))))
+              (lambda (e)
+                (and (or (null selector) (matches-selector-list-p selector e))
+                     (an+b-matches-p a b (element-index e :from-end from-end
+                                                          :of-type of-type
+                                                          :selector selector)))))))
+         ((string= name "lang")
+          (let ((langs (mapcar (lambda (part)
+                                 (let ((v (first part)))
+                                   (cond ((ident-p v) (ascii-downcase (ident-name v)))
+                                         ((and (consp v) (eq (car v) :string))
+                                          (ascii-downcase (cdr v)))
+                                         (t ""))))
+                               (split-on-comma args))))
+            (simple (lambda (e)
+                      (let ((lang (ascii-downcase (element-language e))))
+                        (some (lambda (l)
+                                (or (string= l lang)
+                                    (and (string-prefix-p l lang)
+                                         (> (length lang) (length l))
+                                         (char= (char lang (length l)) #\-))))
+                              langs))))))
+         ((string= name "dir")
+          (let ((dir (let ((v (first (strip-ws args))))
+                       (and (ident-p v) (ascii-downcase (ident-name v))))))
+            (simple (lambda (e)
+                      (let ((d (do ((a e (clairn.dom:node-parent a)))
+                                   ((not (clairn.dom:element-p a)) "ltr")
+                                 (let ((v (clairn.dom:get-attribute a "dir")))
+                                   (when (and v (member (ascii-downcase v) '("ltr" "rtl")
+                                                        :test #'string=))
+                                     (return (ascii-downcase v)))))))
+                        (equal d dir))))))
+         ((member name '("host" "host-context" "state" "current" "nth-col" "nth-last-col")
+                  :test #'string=)
+          (simple (constantly nil)))
+         (t nil)))
+      ((string= name "hover") (state-test +state-hover+))
+      ((string= name "active") (state-test +state-active+))
+      ((string= name "focus") (state-test +state-focus+))
+      ((string= name "focus-visible") (state-test +state-focus-visible+))
+      ((string= name "focus-within")
+       (simple (lambda (e)
+                 (or (logtest (clairn.dom:element-state e) +state-focus+)
+                     (clairn.dom:do-descendants (d e nil)
+                       (when (and (clairn.dom:element-p d)
+                                  (logtest (clairn.dom:element-state d) +state-focus+))
+                         (return t)))))))
+      ((string= name "target") (state-test +state-target+))
+      ((or (string= name "link") (string= name "any-link"))
+       (simple (lambda (e) (and (link-element-p e) t))))
+      ((string= name "visited") (simple (constantly nil)))
+      ((string= name "root")
+       (simple (lambda (e) (clairn.dom:document-p (clairn.dom:node-parent e)))))
+      ((string= name "scope")
+       (simple (lambda (e)
+                 (if *scope-element*
+                     (eq e *scope-element*)
+                     (clairn.dom:document-p (clairn.dom:node-parent e))))))
+      ((string= name "empty") (simple #'empty-element-p))
+      ((string= name "first-child")
+       (simple (lambda (e) (null (clairn.dom:previous-element-sibling e)))))
+      ((string= name "last-child")
+       (simple (lambda (e) (null (clairn.dom:next-element-sibling e)))))
+      ((string= name "only-child")
+       (simple (lambda (e) (and (null (clairn.dom:previous-element-sibling e))
+                                (null (clairn.dom:next-element-sibling e))))))
+      ((string= name "first-of-type")
+       (simple (lambda (e) (= 1 (element-index e :of-type t)))))
+      ((string= name "last-of-type")
+       (simple (lambda (e) (= 1 (element-index e :from-end t :of-type t)))))
+      ((string= name "only-of-type") (simple (lambda (e) (only-child-p e t))))
+      ((string= name "checked") (simple #'checked-p))
+      ((string= name "disabled") (simple #'disabled-p))
+      ((string= name "enabled")
+       (simple (lambda (e) (and (form-control-p e) (not (disabled-p e))))))
+      ((string= name "required")
+       (simple (lambda (e) (and (element-name-in e '("input" "select" "textarea"))
+                                (clairn.dom:has-attribute e "required")))))
+      ((string= name "optional")
+       (simple (lambda (e) (and (element-name-in e '("input" "select" "textarea"))
+                                (not (clairn.dom:has-attribute e "required"))))))
+      ((string= name "read-only")
+       (simple (lambda (e)
+                 (not (and (element-name-in e '("input" "textarea"))
+                           (not (clairn.dom:has-attribute e "readonly"))
+                           (not (disabled-p e)))))))
+      ((string= name "read-write")
+       (simple (lambda (e)
+                 (and (element-name-in e '("input" "textarea"))
+                      (not (clairn.dom:has-attribute e "readonly"))
+                      (not (disabled-p e))))))
+      ((string= name "placeholder-shown")
+       (simple (lambda (e)
+                 (and (element-name-in e '("input" "textarea"))
+                      (clairn.dom:has-attribute e "placeholder")
+                      (zerop (length (or (clairn.dom:get-attribute e "value") "")))))))
+      ((string= name "default")
+       (simple (lambda (e) (or (clairn.dom:has-attribute e "checked")
+                               (clairn.dom:has-attribute e "selected")))))
+      ((string= name "defined") (simple (constantly t)))
+      ((string= name "open")
+       (simple (lambda (e) (clairn.dom:has-attribute e "open"))))
+      ((member name '("indeterminate" "valid" "invalid" "in-range" "out-of-range"
+                      "user-valid" "user-invalid" "autofill" "-webkit-autofill"
+                      "fullscreen" "modal" "popover-open" "picture-in-picture"
+                      "playing" "paused" "target-within" "host" "past" "future"
+                      "current" "local-link" "blank" "closed" "muted" "seeking"
+                      "buffering" "stalled" "volume-locked" "active-view-transition"
+                      "has-slotted")
+               :test #'string=)
+       (simple (if (string= name "valid") (constantly t) (constantly nil))))
+      (t nil))))
+
+(defun parse-compound (values state)
+  "Parse one compound selector from the front of VALUES.
+Returns the compound and the remaining values; NIL when malformed."
+  (let ((compound (make-compound)) (seen nil))
+    (flet ((fail () (return-from parse-compound nil))
+           (add-test (fn) (push fn (compound-tests compound))))
+      ;; type selector, with an optional namespace prefix
+      (when (and (or (ident-p (first values)) (eql (first values) #\*))
+                 (eql (second values) #\|)
+                 (or (ident-p (third values)) (eql (third values) #\*)))
+        (setf values (cddr values)))
+      (when (and (eql (first values) #\|)
+                 (or (ident-p (second values)) (eql (second values) #\*)))
+        (pop values))
+      (cond ((ident-p (first values))
+             (setf (compound-tag compound)
+                   (clairn.dom:intern-name (ascii-downcase (ident-name (pop values)))))
+             (incf (sp-c state))
+             (setf seen t))
+            ((eql (first values) #\*)
+             (pop values)
+             (setf seen t)))
+      (loop
+        (let ((v (first values)))
+          (cond
+            ((and (consp v) (eq (car v) :id))
+             (pop values)
+             (when (sp-pseudo-element state) (fail))
+             (if (compound-id compound)
+                 (let ((id (cdr v)))
+                   (add-test (lambda (e) (equal (clairn.dom:element-id e) id))))
+                 (setf (compound-id compound) (cdr v)))
+             (incf (sp-a state))
+             (setf seen t))
+            ((and (consp v) (eq (car v) :hash)) (fail))
+            ((and (eql v #\.) (ident-p (second values)))
+             (when (sp-pseudo-element state) (fail))
+             (push (clairn.dom:intern-name (ident-name (second values)))
+                   (compound-classes compound))
+             (setf values (cddr values))
+             (incf (sp-b state))
+             (setf seen t))
+            ((eql v #\.) (fail))
+            ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
+             (pop values)
+             (let ((test (parse-attribute-selector (cddr v))))
+               (unless test (fail))
+               (add-test test))
+             (incf (sp-b state))
+             (setf seen t))
+            ((eql v #\&)
+             (pop values)
+             (setf (sp-uses-nest state) t)
+             (let ((parent (sp-parent state)))
+               (cond (parent
+                      (let ((s (max-specificity parent)))
+                        (incf (sp-a state) (ldb (byte 8 20) s))
+                        (incf (sp-b state) (ldb (byte 10 10) s))
+                        (incf (sp-c state) (ldb (byte 10 0) s)))
+                      (add-test (lambda (e) (matches-selector-list-p parent e))))
+                     (t (add-test (lambda (e)
+                                    (if *scope-element*
+                                        (eq e *scope-element*)
+                                        (clairn.dom:document-p (clairn.dom:node-parent e))))))))
+             (setf seen t))
+            ((eql v #\:)
+             (pop values)
+             (let ((double (eql (first values) #\:)))
+               (when double (pop values))
+               (let* ((item (pop values))
+                      (fn (fn-p item))
+                      (name (cond (fn (fn-name item))
+                                  ((ident-p item) (ascii-downcase (ident-name item)))
+                                  (t (fail)))))
+                 (cond
+                   ((or double
+                        (and (not fn)
+                             (member name '("before" "after" "first-line" "first-letter")
+                                     :test #'string=)))
+                    (unless (or (member name *pseudo-elements* :test #'string=)
+                                (string-prefix-p "-webkit-" name)
+                                (string-prefix-p "-moz-" name)
+                                (string-prefix-p "-ms-" name))
+                      (fail))
+                    (when (sp-pseudo-element state) (fail))
+                    (setf (sp-pseudo-element state) (intern (string-upcase name) :keyword))
+                    (incf (sp-c state)))
+                   (t
+                    (when (and (sp-pseudo-element state)
+                               (not (member name '("hover" "active" "focus" "focus-visible"
+                                                   "focus-within")
+                                            :test #'string=)))
+                      (fail))
+                    (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
+                      (unless test (fail))
+                      (if (sp-pseudo-element state)
+                          ;; e.g. ::before:hover : never matches for us
+                          (add-test (constantly nil))
+                          (add-test test)))))))
+             (setf seen t))
+            (t (return)))))
+      (unless seen (fail))
+      (setf (compound-classes compound) (nreverse (compound-classes compound))
+            (compound-tests compound) (nreverse (compound-tests compound)))
+      (values compound values))))
+
+(defun parse-complex (values parent &optional relative)
+  "Parse the component VALUES as one complex selector; NIL when malformed.
+RELATIVE: a leading combinator is allowed (the first compound's COMBINATOR
+then tells how it relates to the anchor)."
+  (let ((state (make-selector-parse :parent parent))
+        (compounds '())            ; leftmost first, with the combinator to its LEFT
+        (pending nil)
+        (values (strip-ws values)))
+    (when (null values) (return-from parse-complex nil))
+    (flet ((combinator-char-p (v) (or (eql v #\>) (eql v #\+) (eql v #\~))))
+      (when (combinator-char-p (first values))
+        (unless relative (return-from parse-complex nil))
+        (setf pending (ecase (pop values) (#\> :child) (#\+ :next) (#\~ :subsequent)))
+        (setf values (strip-ws values)))
+      (loop
+        (when (sp-pseudo-element state)
+          ;; nothing may follow a pseudo-element
+          (when values (return-from parse-complex nil)))
+        (multiple-value-bind (compound rest) (parse-compound values state)
+          (unless compound (return-from parse-complex nil))
+          (push (cons compound pending) compounds)
+          (setf values rest pending nil))
+        (when (null values) (return))
+        (let ((ws nil))
+          (loop while (eq (first values) :ws) do (pop values) (setf ws t))
+          (cond ((null values) (return))
+                ((combinator-char-p (first values))
+                 (setf pending (ecase (pop values)
+                                 (#\> :child) (#\+ :next) (#\~ :subsequent)))
+                 (setf values (strip-ws values))
+                 (when (null values) (return-from parse-complex nil)))
+                (ws (setf pending :descendant))
+                (t (return-from parse-complex nil))))))
+    ;; COMPOUNDS is now rightmost first; each entry's combinator relates it to
+    ;; its left neighbour.  Store on each compound the combinator to its RIGHT.
+    (let ((right-combinator nil) (result '()))
+      (dolist (entry compounds)
+        (setf (compound-combinator (car entry)) right-combinator)
+        (setf right-combinator (cdr entry))
+        (push (car entry) result))
+      (let ((complex (make-csel :compounds (nreverse result)
+                                   :specificity (make-specificity (sp-a state) (sp-b state)
+                                                                  (sp-c state))
+                                   :pseudo-element (sp-pseudo-element state))))
+        (values complex right-combinator (sp-uses-nest state))))))
+
+(defun parse-selector-list (values &key forgiving parent nested)
+  "Parse the component VALUES as a selector list: a list of COMPLEX, or
+:INVALID.  FORGIVING: drop malformed selectors instead.  PARENT: the
+selector list that & stands for.  NESTED: selectors without & are relative
+to PARENT (CSS Nesting)."
+  (let ((result '()))
+    (dolist (part (split-on-comma values))
+      (multiple-value-bind (complex leading uses-nest) (parse-complex part parent nested)
+        (cond ((null complex)
+               (unless forgiving (return-from parse-selector-list :invalid)))
+              ((and nested parent (not uses-nest))
+               ;; implicit "& " in front: add a compound that matches the parent
+               (let* ((anchor (make-compound
+                               :tests (list (lambda (e) (matches-selector-list-p parent e)))
+                               :combinator (or leading :descendant))))
+                 (setf (csel-compounds complex)
+                       (append (csel-compounds complex) (list anchor)))
+                 (let ((s (max-specificity parent)) (own (csel-specificity complex)))
+                   (setf (csel-specificity complex)
+                         (make-specificity (+ (ldb (byte 8 20) s) (ldb (byte 8 20) own))
+                                           (+ (ldb (byte 10 10) s) (ldb (byte 10 10) own))
+                                           (+ (ldb (byte 10 0) s) (ldb (byte 10 0) own)))))
+                 (push complex result)))
+              (leading
+               (unless forgiving (return-from parse-selector-list :invalid)))
+              (t (push complex result)))))
+    (nreverse result)))
+
+(defun parse-relative-selector-list (values)
+  "For :has(): a list of (combinator . complex), or :INVALID."
+  (let ((result '()))
+    (dolist (part (split-on-comma values))
+      (multiple-value-bind (complex leading) (parse-complex part nil t)
+        (unless complex (return-from parse-relative-selector-list :invalid))
+        (push (cons (or leading :descendant) complex) result)))
+    (nreverse result)))
+
+(defvar *selector-cache* (make-hash-table :test 'equal))
+
+(defun selector-list-from-string (string)
+  "Parse STRING as a selector list (cached).  :INVALID when malformed."
+  (or (gethash string *selector-cache*)
+      (progn
+        (when (> (hash-table-count *selector-cache*) 5000) (clrhash *selector-cache*))
+        (setf (gethash string *selector-cache*)
+              (parse-selector-list (component-values-from-string string))))))
+
+(defun rule-selectors (rule)
+  "The selector list of the style RULE (parsed on first use; () when invalid)."
+  (let ((selectors (style-rule-selectors rule)))
+    (if (eq selectors :unparsed)
+        (setf (style-rule-selectors rule)
+              (let* ((range (style-rule-selector-tokens rule))
+                     (parent-rule (do ((p (rule-parent rule) (rule-parent p)))
+                                      ((or (null p) (style-rule-p p)) p)))
+                     (parent (and parent-rule (rule-selectors parent-rule))))
+                (cond ((eq range :nest)
+                       ;; declarations inside a nested grouping rule
+                       (or parent '()))
+                      (t
+                       (let ((list (parse-selector-list
+                                    (parse-component-values
+                                     (stylesheet-tokens (rule-sheet rule))
+                                     (car range) (cdr range))
+                                    :parent parent :nested (and parent-rule t))))
+                         (if (eq list :invalid) '() list))))))
+        selectors)))
+
+;;; ---- matching
+
+(declaim (inline class-member-p))
+(defun class-member-p (class classes)
+  (if *quirks-mode*
+      (member class classes :test #'ascii-equal)
+      (member class classes :test #'eq)))
+
+(defun matches-compound-p (compound element)
+  (declare (optimize (speed 2)))
+  (and (let ((tag (compound-tag compound)))
+         (or (null tag)
+             (eq tag (clairn.dom:element-local-name element))
+             ;; names of foreign elements keep their case
+             (and (not (eq (clairn.dom:element-namespace element) :html))
+                  (ascii-equal tag (clairn.dom:element-local-name element)))))
+       (let ((id (compound-id compound)))
+         (or (null id)
+             (let ((eid (clairn.dom:element-id element)))
+               (and eid (if *quirks-mode* (ascii-equal id eid) (string= id eid))))))
+       (let ((classes (compound-classes compound)))
+         (or (null classes)
+             (let ((element-classes (clairn.dom:element-class-list element)))
+               (and element-classes
+                    (dolist (c classes t)
+                      (unless (class-member-p c element-classes) (return nil)))))))
+       (dolist (test (compound-tests compound) t)
+         (unless (funcall (the function test) element) (return nil)))))
+
+(defun match-rest (compounds element)
+  "ELEMENT matched the compound before COMPOUNDS (to the right); match
+the remaining compounds leftwards from ELEMENT."
+  (if (null compounds)
+      t
+      (let* ((compound (first compounds))
+             (combinator (compound-combinator compound)))
+        (ecase combinator
+          (:child
+           (let ((parent (clairn.dom:node-parent element)))
+             (and (clairn.dom:element-p parent)
+                  (matches-compound-p compound parent)
+                  (match-rest (rest compounds) parent))))
+          (:descendant
+           (do ((ancestor (clairn.dom:node-parent element) (clairn.dom:node-parent ancestor)))
+               ((not (clairn.dom:element-p ancestor)) nil)
+             (when (and (matches-compound-p compound ancestor)
+                        (match-rest (rest compounds) ancestor))
+               (return t))))
+          (:next
+           (let ((previous (clairn.dom:previous-element-sibling element)))
+             (and previous
+                  (matches-compound-p compound previous)
+                  (match-rest (rest compounds) previous))))
+          (:subsequent
+           (do ((sibling (clairn.dom:previous-element-sibling element)
+                         (clairn.dom:previous-element-sibling sibling)))
+               ((null sibling) nil)
+             (when (and (matches-compound-p compound sibling)
+                        (match-rest (rest compounds) sibling))
+               (return t))))))))
+
+(defun matches-csel-p (complex element)
+  "True when ELEMENT is the subject of COMPLEX (its pseudo-element is not
+looked at)."
+  (let ((compounds (csel-compounds complex)))
+    (and (matches-compound-p (first compounds) element)
+         (match-rest (rest compounds) element))))
+
+(defun matches-selector-list-p (selectors element)
+  (dolist (complex selectors nil)
+    (when (and (null (csel-pseudo-element complex))
+               (matches-csel-p complex element))
+      (return t))))
+
+(defun matches-relative-p (combinator complex anchor candidate)
+  "True when CANDIDATE matches COMPLEX with its leftmost compound related
+to ANCHOR by COMBINATOR."
+  ;; Match normally, then check that the element matched by the leftmost
+  ;; compound stands in the right relation to ANCHOR.  To keep it simple the
+  ;; relation is checked for the candidate's position; this is exact for
+  ;; selectors of one compound and conservative otherwise.
+  (and (matches-csel-p complex candidate)
+       (let ((n (length (csel-compounds complex))))
+         (or (> n 1)
+             (ecase combinator
+               (:descendant t)
+               (:child (eq (clairn.dom:node-parent candidate) anchor))
+               (:next (eq (clairn.dom:previous-element-sibling candidate) anchor))
+               (:subsequent t))))))
+
+(defun matches-has-p (relative-list anchor)
+  (dolist (entry relative-list nil)
+    (let ((combinator (car entry)) (complex (cdr entry)))
+      (ecase combinator
+        ((:descendant :child)
+         (clairn.dom:do-descendants (d anchor)
+           (when (and (clairn.dom:element-p d)
+                      (matches-relative-p combinator complex anchor d))
+             (return-from matches-has-p t))))
+        ((:next :subsequent)
+         (do ((sibling (clairn.dom:next-element-sibling anchor)
+                       (clairn.dom:next-element-sibling sibling)))
+             ((null sibling))
+           (when (matches-relative-p combinator complex anchor sibling)
+             (return-from matches-has-p t))
+           ;; "+ a b": descendants of the sibling
+           (when (> (length (csel-compounds complex)) 1)
+             (clairn.dom:do-descendants (d sibling)
+               (when (and (clairn.dom:element-p d) (matches-csel-p complex d))
+                 (return-from matches-has-p t))))
+           (when (eq combinator :next) (return))))))))
+
+(defun csel-key (complex)
+  "How to index COMPLEX by its subject compound: (:id . id), (:class . c),
+(:tag . name) or :universal."
+  (let ((subject (first (csel-compounds complex))))
+    (cond ((compound-id subject) (cons :id (compound-id subject)))
+          ((compound-classes subject) (cons :class (first (compound-classes subject))))
+          ((compound-tag subject) (cons :tag (compound-tag subject)))
+          (t :universal))))
+
+;;; ---- querySelector
+
+(defun query-selector-all (root selector)
+  "The descendant elements of ROOT matching SELECTOR (a string or list)."
+  (let ((list (if (stringp selector) (selector-list-from-string selector) selector))
+        (*scope-element* (and (clairn.dom:element-p root) root))
+        (result '()))
+    (when (eq list :invalid) (error "invalid selector ~S" selector))
+    (clairn.dom:do-descendants (d root)
+      (when (and (clairn.dom:element-p d) (matches-selector-list-p list d))
+        (push d result)))
+    (nreverse result)))
+
+(defun query-selector (root selector)
+  (let ((list (if (stringp selector) (selector-list-from-string selector) selector))
+        (*scope-element* (and (clairn.dom:element-p root) root)))
+    (when (eq list :invalid) (error "invalid selector ~S" selector))
+    (clairn.dom:do-descendants (d root nil)
+      (when (and (clairn.dom:element-p d) (matches-selector-list-p list d))
+        (return d)))))
+
+(defun element-closest (element selector)
+  (let ((list (if (stringp selector) (selector-list-from-string selector) selector)))
+    (when (eq list :invalid) (error "invalid selector ~S" selector))
+    (do ((e element (clairn.dom:node-parent e)))
+        ((not (clairn.dom:element-p e)) nil)
+      (when (matches-selector-list-p list e) (return e)))))

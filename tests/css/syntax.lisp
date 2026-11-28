@@ -1,0 +1,160 @@
+(defpackage :clairn.tests.css
+  (:use :cl :clairn.test :clairn.css :clairn.util))
+
+(in-package :clairn.tests.css)
+
+(defun tok (string) (coerce (tokenize string) 'list))
+
+(deftest css-tokens
+  (is-equal '((:ident . "a") :ws (:number . 1) :ws (:dimension 2.5d0 . "px") :ws
+              (:percentage . 50) :ws (:hash . "0f0") :ws (:id . "id") :ws
+              (:string . "s\"x") :ws (:url . "a.png") :ws (:function . "rgb")
+              (:number . 1) #\))
+            (tok "a 1 2.5px 50% #0f0 #id 's\"x' url( a.png ) rgb(1)"))
+  (is-equal '((:at . "media") :ws (:ident . "screen") #\{ #\}) (tok "@media screen{}"))
+  (is-equal '((:ident . "a") (:ident . "b")) (tok "a/* c */b"))
+  (is-equal '((:dimension -1.5d0 . "em") :ws (:number . 1000d0) :ws (:ident . "-x")
+              :ws (:ident . "--y"))
+            (tok "-1.5em 1e3 -x --y"))
+  (is-equal '((:ident . "aé") :ws (:ident . "a b")) (tok "a\\e9  a\\ b"))
+  (is-equal '(:cdo :cdc) (tok "<!---->")))
+
+(defun rules (css) (stylesheet-rules (parse-stylesheet css)))
+
+(deftest css-rules
+  (let* ((rs (rules "a, b > c { color: red; margin: 0 auto !important } @media (min-width: 10px) { p { x: y } } @import url(x.css) screen;"))
+         (r (first rs)))
+    (is-equal 3 (length rs))
+    (is (style-rule-p r))
+    (is-equal 2 (length (rule-selectors r)))
+    (let ((ds (style-rule-declarations r)))
+      (is-equal '("color" "margin") (mapcar #'decl-name ds))
+      (is-equal '(nil t) (mapcar #'decl-important ds))
+      (is-equal "0 auto" (serialize-component-values (decl-value (second ds)))))
+    (is-equal "media" (at-rule-name (second rs)))
+    (is-equal 1 (length (at-rule-rules (second rs))))
+    (is-equal "import" (at-rule-name (third rs)))))
+
+(deftest css-nesting
+  (let* ((rs (rules ".a { color: red; &:hover { color: blue } .b { x: y } @media print { color: black } }"))
+         (r (first rs)))
+    (is-equal 1 (length (style-rule-declarations r)))
+    (is-equal 3 (length (style-rule-children r)))))
+
+(defun doc (html) (clairn.html:parse-html html))
+
+(defun ids (elements)
+  (mapcar (lambda (e) (or (clairn.dom:element-id e) (clairn.dom:element-local-name e)))
+          elements))
+
+(deftest selector-matching
+  (let ((d (doc "<div id=a class='x y'><p id=b>1</p><p id=c class=y lang=en>2<span id=d></span></p><a id=e href=#>l</a><input id=f disabled></div><div id=g></div>")))
+    (flet ((q (s) (ids (query-selector-all d s))))
+      (is-equal '("b" "c") (q "p"))
+      (is-equal '("a" "c") (q ".y"))
+      (is-equal '("a") (q "div.x.y"))
+      (is-equal '("d") (q "#a > p span"))
+      (is-equal '("c") (q "p + p"))
+      (is-equal '("c" "e" "f") (q "#b ~ *"))
+      (is-equal '("b") (q "p:first-child"))
+      (is-equal '("f") (q "#a > :last-child"))
+      (is-equal '("c") (q "p:nth-child(2)"))
+      (is-equal '("b" "e") (q "#a > :nth-child(odd)"))
+      (is-equal '("b" "e" "f") (q "#a > :not(.y)"))
+      (is-equal '("b" "c") (q ":is(p, h1)"))
+      (is-equal '("a" "c") (q ":has(> span, > p)"))
+      (is-equal '("e") (q "a:link"))
+      (is-equal '("e") (q "[href]"))
+      (is-equal '("c") (q "[lang|=en]"))
+      (is-equal '("a") (q "[class~=x]"))
+      (is-equal '("f") (q ":disabled"))
+      (is-equal '("g") (q "div:empty"))
+      (is-equal '("html") (q ":root")))))
+
+(deftest selector-specificity
+  (flet ((spec (s) (csel-specificity (first (selector-list-from-string s)))))
+    (is-equal (make-specificity 0 0 1) (spec "p"))
+    (is-equal (make-specificity 1 1 1) (spec "p#a.b"))
+    (is-equal (make-specificity 0 2 1) (spec "a:hover[href]"))
+    (is-equal (make-specificity 1 0 0) (spec ":is(p, #a)"))
+    (is-equal (make-specificity 0 0 0) (spec ":where(p, #a)"))
+    (is-equal (make-specificity 0 0 2) (spec "p::before"))
+    (is-equal :invalid (selector-list-from-string "p >"))
+    (is-equal :invalid (selector-list-from-string "p:unknown"))))
+
+;;; ---- the cascade
+
+(defun styled (html &key (css "") (width 1280))
+  "Parse HTML, apply the style sheet CSS, and return the document."
+  (let* ((d (doc html))
+         (engine (make-style-engine d :author-sheets (list (parse-stylesheet css))
+                                      :width width)))
+    (style-document engine)
+    d))
+
+(defun cv (document id property)
+  (property-value-string
+   (clairn.dom:element-style (clairn.dom:get-element-by-id document id))
+   property))
+
+(deftest cascade-basics
+  (let ((d (styled "<!doctype html><body><div id=a class=x style='margin-left: 2em'><p id=b>t <b id=c>b</b></p><span id=h hidden></span></div>"
+                   :css "div { color: red; font-size: 20px } .x { color: blue } #a { padding: 10% }
+                         p { color: inherit; border: 1px solid; width: calc(100% - 20px) }
+                         b { font-size: 150%; color: rgb(0 128 0 / 50%) } div { color: green !important }")))
+    (is-equal "block" (cv d "a" "display"))
+    (is-equal "rgb(0, 128, 0)" (cv d "a" "color"))
+    (is-equal "20px" (cv d "a" "font-size"))
+    (is-equal "40px" (cv d "a" "margin-left"))
+    (is-equal "10%" (cv d "a" "padding-top"))
+    (is-equal "rgb(0, 128, 0)" (cv d "b" "color"))
+    (is-equal "1px" (cv d "b" "border-top-width"))
+    (is-equal "solid" (cv d "b" "border-left-style"))
+    (is-equal "rgb(0, 128, 0)" (cv d "b" "border-top-color"))
+    (is-equal "20px" (cv d "b" "margin-top"))
+    (is-equal "30px" (cv d "c" "font-size"))
+    (is-equal "700" (cv d "c" "font-weight"))
+    (is-equal "rgba(0, 128, 0, 0.5)" (cv d "c" "color"))
+    (is-equal "none" (cv d "h" "display"))))
+
+(deftest cascade-variables
+  (let ((d (styled "<!doctype html><div id=a><p id=b>x</p></div>"
+                   :css ":root { --gap: 8px; --c: #336699; --pad: var(--gap) calc(var(--gap) * 2) }
+                         #a { margin: var(--pad); color: var(--c); width: var(--none, 50%) }
+                         #b { --gap: 1px; padding-left: var(--gap); height: var(--missing) }")))
+    (is-equal "8px" (cv d "a" "margin-top"))
+    (is-equal "16px" (cv d "a" "margin-right"))
+    (is-equal "rgb(51, 102, 153)" (cv d "a" "color"))
+    (is-equal "50%" (cv d "a" "width"))
+    (is-equal "1px" (cv d "b" "padding-left"))
+    (is-equal "auto" (cv d "b" "height"))))
+
+(deftest cascade-media-and-layers
+  (let ((d (styled "<!doctype html><div id=a></div>"
+                   :css "@media (min-width: 600px) { #a { width: 10px } }
+                         @media (max-width: 599px) { #a { width: 20px } }
+                         @media screen and (width >= 2000px) { #a { width: 30px } }
+                         @layer base { #a#a { height: 1px } } #a { height: 2px }
+                         @supports (display: grid) { #a { display: grid } }
+                         @supports (display: nope) { #a { display: flex } }"
+                   :width 800)))
+    (is-equal "10px" (cv d "a" "width"))
+    (is-equal "2px" (cv d "a" "height"))
+    (is-equal "grid" (cv d "a" "display"))))
+
+(deftest ua-defaults
+  (let ((d (styled "<!doctype html><body id=body><h1 id=h>t</h1><pre id=pre>x</pre><a id=a href=x>l</a><table id=t><tr><td id=td>c</td></table><ul id=ul><li id=li>i</ul><font id=f color=red size=5>f</font>")))
+    (is-equal "8px" (cv d "body" "margin-top"))
+    (is-equal "32px" (cv d "h" "font-size"))
+    (is-equal "21.44px" (cv d "h" "margin-top"))
+    (is-equal "13px" (cv d "pre" "font-size"))
+    (is-equal "pre" (cv d "pre" "white-space"))
+    (is-equal "rgb(0, 0, 238)" (cv d "a" "color"))
+    (is-equal "underline" (cv d "a" "text-decoration-line"))
+    (is-equal "table" (cv d "t" "display"))
+    (is-equal "table-cell" (cv d "td" "display"))
+    (is-equal "1px" (cv d "td" "padding-left"))
+    (is-equal "40px" (cv d "ul" "padding-left"))
+    (is-equal "list-item" (cv d "li" "display"))
+    (is-equal "rgb(255, 0, 0)" (cv d "f" "color"))
+    (is-equal "24px" (cv d "f" "font-size"))))

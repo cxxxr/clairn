@@ -1,0 +1,11 @@
+#!/bin/sh
+# Compile a system on SBCL and show only its warnings and errors:
+#   scripts/sbcl-check clairn/css
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 1
+system=${1:-clairn}
+sbcl --noinform --non-interactive --no-userinit \
+  --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+  --load "$here/sbcl-load.lisp" \
+  --eval "(handler-case (asdf:load-system \"$system\" :force (list \"$system\")) (error (e) (format t \"~&LOAD ERROR: ~A~%\" e) (sb-ext:exit :code 1 :abort t)))" 2>&1 \
+  | grep -v '^; \(compiling\|wrote\|loading\)' | grep -A14 -B1 'caught\|LOAD ERROR\|READ error' | head -${2:-80}

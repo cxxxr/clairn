@@ -1,0 +1,232 @@
+;;;; Media queries and @supports conditions.
+
+(in-package :clairn.css)
+
+(export '(media-matches-p supports-condition-p *media-width* *media-height*))
+
+(defvar *media-width* 1280d0 "The viewport's width in px, for media queries.")
+(defvar *media-height* 720d0)
+
+(defun media-length (value)
+  "px of a media feature's length value (em is 16px), or NIL."
+  (let ((*em* 16d0) (*rem* 16d0) (*vw* *media-width*) (*vh* *media-height*))
+    (let ((l (parse-length value t)))
+      (cond ((null l) (and (token-number-p value) (coerce (cdr value) 'double-float)))
+            (t (compute-length l))))))
+
+(defun media-feature-value (name)
+  "The value of the media feature NAME: a number (px for lengths), a
+keyword, or NIL when the feature is not known."
+  (cond ((string= name "width") *media-width*)
+        ((string= name "height") *media-height*)
+        ((string= name "device-width") *media-width*)
+        ((string= name "device-height") *media-height*)
+        ((string= name "aspect-ratio") (/ *media-width* *media-height*))
+        ((string= name "device-aspect-ratio") (/ *media-width* *media-height*))
+        ((string= name "orientation")
+         (if (>= *media-height* *media-width*) :portrait :landscape))
+        ((string= name "resolution") 1d0)
+        ((or (string= name "-webkit-device-pixel-ratio") (string= name "device-pixel-ratio")
+             (string= name "-moz-device-pixel-ratio"))
+         1d0)
+        ((string= name "color") 8)
+        ((string= name "color-index") 0)
+        ((string= name "monochrome") 0)
+        ((string= name "grid") 0)
+        ((string= name "hover") :hover)
+        ((string= name "any-hover") :hover)
+        ((string= name "pointer") :fine)
+        ((string= name "any-pointer") :fine)
+        ((string= name "prefers-color-scheme") :light)
+        ((string= name "prefers-reduced-motion") :reduce)
+        ((string= name "prefers-contrast") :no-preference)
+        ((string= name "prefers-reduced-transparency") :no-preference)
+        ((string= name "prefers-reduced-data") :no-preference)
+        ((string= name "forced-colors") :none)
+        ((string= name "inverted-colors") :none)
+        ((string= name "display-mode") :browser)
+        ((string= name "scripting") :enabled)
+        ((string= name "update") :fast)
+        ((string= name "overflow-block") :scroll)
+        ((string= name "overflow-inline") :scroll)
+        ((string= name "color-gamut") :srgb)
+        ((string= name "dynamic-range") :standard)
+        ((string= name "video-dynamic-range") :standard)
+        ((string= name "-webkit-min-device-pixel-ratio") 1d0)
+        ((string= name "-webkit-transform-3d") 1)
+        ((string= name "-webkit-transform-2d") 1)
+        (t nil)))
+
+(defun media-value-number (value)
+  "The number a feature's VALUE token stands for (lengths in px, ratios,
+resolutions in dppx), or NIL."
+  (cond ((token-number-p value) (coerce (cdr value) 'double-float))
+        ((token-dimension-p value)
+         (let ((unit (ascii-downcase (cddr value))) (n (coerce (cadr value) 'double-float)))
+           (cond ((or (string= unit "dppx") (string= unit "x")) n)
+                 ((string= unit "dpi") (/ n 96d0))
+                 ((string= unit "dpcm") (/ n (/ 96d0 2.54d0)))
+                 (t (media-length value)))))
+        ((and (fn-p value) (math-function-p (fn-name value))) (media-length value))
+        (t nil)))
+
+(defun ratio-or-number (values)
+  "VALUES as a number: handles  a / b  ratios."
+  (let ((values (split-on-ws values)))
+    (cond ((and (= (length values) 3) (eql (second values) #\/))
+           (let ((a (media-value-number (first values)))
+                 (b (media-value-number (third values))))
+             (and a b (not (zerop b)) (/ a b))))
+          ((= (length values) 1) (media-value-number (first values)))
+          (t nil))))
+
+(defun eval-media-feature (values)
+  "Evaluate the contents of ( ... ) in a media query."
+  (let ((values (strip-ws values)))
+    (cond
+      ;; nested condition
+      ((or (and (consp (first values)) (eq (car (first values)) :block))
+           (ident-is (first values) "not"))
+       (eval-media-condition values))
+      (t
+       (let ((colon (position #\: values))
+             (comparison (position-if (lambda (v) (member v '(#\< #\> #\=))) values)))
+         (cond
+           (colon
+            (let* ((name-token (first values))
+                   (name (and (ident-p name-token) (ascii-downcase (ident-name name-token))))
+                   (rest (strip-ws (nthcdr (1+ colon) values))))
+              (and name
+                   (let* ((min (string-prefix-p "min-" name))
+                          (max (string-prefix-p "max-" name))
+                          (base (if (or min max) (subseq name 4) name))
+                          (actual (media-feature-value base)))
+                     (cond ((null actual) nil)
+                           ((keywordp actual)
+                            (eq actual (value-keyword (first rest))))
+                           (t
+                            (let ((wanted (ratio-or-number rest)))
+                              (and wanted
+                                   (cond (min (>= actual wanted))
+                                         (max (<= actual wanted))
+                                         (t (= actual wanted)))))))))))
+           (comparison
+            ;; range syntax:  width >= 600px   400px <= width <= 700px
+            (let ((parts '()) (ops '()) (current '()) (rest (split-on-ws values)))
+              (loop while rest
+                    do (let ((v (pop rest)))
+                         (cond ((member v '(#\< #\> #\=))
+                                (when current (push (nreverse current) parts) (setf current '()))
+                                (if (and (member v '(#\< #\>)) (eql (first rest) #\=))
+                                    (progn (pop rest) (push (if (eql v #\<) :<= :>=) ops))
+                                    (push (ecase v (#\< :<) (#\> :>) (#\= :=)) ops)))
+                               (t (push v current)))))
+              (when current (push (nreverse current) parts))
+              (setf parts (nreverse parts) ops (nreverse ops))
+              (flet ((operand (part)
+                       (if (and (ident-p (first part)) (null (rest part)))
+                           (let ((v (media-feature-value (ascii-downcase
+                                                          (ident-name (first part))))))
+                             (and (realp v) v))
+                           (ratio-or-number part)))
+                     (compare (op a b)
+                       (ecase op (:< (< a b)) (:> (> a b)) (:<= (<= a b)) (:>= (>= a b))
+                         (:= (= a b)))))
+                (let ((numbers (mapcar #'operand parts)))
+                  (and (notany #'null numbers)
+                       (= (length numbers) (1+ (length ops)))
+                       (loop for op in ops
+                             for (a b) on numbers
+                             always (compare op a b)))))))
+           (t
+            ;; boolean context: (color), (hover)
+            (let* ((name (and (ident-p (first values)) (ascii-downcase (ident-name (first values)))))
+                   (actual (and name (media-feature-value name))))
+              (cond ((null actual) nil)
+                    ((keywordp actual) (not (member actual '(:none :no-preference))))
+                    (t (not (zerop actual))))))))))))
+
+(defun eval-media-condition (values)
+  "A media condition: features joined by and / or, with not."
+  (let ((values (split-on-ws values)))
+    (cond ((null values) t)
+          ((ident-is (first values) "not")
+           (not (eval-media-condition (rest values))))
+          (t
+           (let ((result nil) (op nil) (first t))
+             (dolist (v values result)
+               (cond ((ident-is v "and") (setf op :and))
+                     ((ident-is v "or") (setf op :or))
+                     ((and (consp v) (eq (car v) :block) (eql (cadr v) #\())
+                      (let ((value (eval-media-feature (cddr v))))
+                        (setf result (cond (first value)
+                                           ((eq op :or) (or result value))
+                                           (t (and result value)))
+                              first nil)))
+                     ((fn-p v)
+                      ;; general-enclosed, e.g. selector(): unknown is false
+                      (setf result (and (not first) (eq op :or) result) first nil))
+                     (t (return nil)))))))))
+
+(defun eval-media-query (values)
+  (let ((values (split-on-ws values)) (negate nil) (result t))
+    (when (ident-is (first values) "not")
+      (unless (and (consp (second values)) (eq (car (second values)) :block))
+        (setf negate t)
+        (pop values)))
+    (when (ident-is (first values) "only") (pop values))
+    (cond ((and (ident-p (first values)) (not (ident-is (first values) "not")))
+           (let ((type (ascii-downcase (ident-name (pop values)))))
+             (setf result (or (string= type "all") (string= type "screen")))
+             (when values
+               (if (ident-is (first values) "and")
+                   (setf result (and result (eval-media-condition (rest values))))
+                   (setf result nil)))))
+          (t (setf result (eval-media-condition values))))
+    (if negate (not result) result)))
+
+(defun media-matches-p (values)
+  "True when the media query list VALUES (component values) matches.  An
+empty list matches."
+  (let ((values (strip-ws values)))
+    (or (null values)
+        (some #'eval-media-query (split-on-comma values)))))
+
+;;; ---- @supports
+
+(defun supports-declaration-p (values)
+  (let* ((values (strip-ws values))
+         (colon (position #\: values)))
+    (and colon (ident-p (first values))
+         (let ((name (ident-name (first values)))
+               (value (strip-ws (nthcdr (1+ colon) values))))
+           (cond ((string-prefix-p "--" name) t)
+                 (t (and (parse-property-value (ascii-downcase name) value) t)))))))
+
+(defun supports-condition-p (values)
+  "Evaluate the prelude VALUES of an @supports rule."
+  (let ((values (split-on-ws values)))
+    (cond ((null values) nil)
+          ((ident-is (first values) "not")
+           (not (supports-condition-p (rest values))))
+          (t
+           (let ((result nil) (op nil) (first t))
+             (dolist (v values result)
+               (cond ((ident-is v "and") (setf op :and))
+                     ((ident-is v "or") (setf op :or))
+                     (t
+                      (let ((value
+                              (cond ((and (consp v) (eq (car v) :block) (eql (cadr v) #\())
+                                     (let ((inner (strip-ws (cddr v))))
+                                       (if (or (ident-is (first inner) "not")
+                                               (and (consp (first inner))
+                                                    (member (car (first inner)) '(:block :fn))))
+                                           (supports-condition-p inner)
+                                           (supports-declaration-p inner))))
+                                    ((and (fn-p v) (string= (fn-name v) "selector"))
+                                     (not (eq (parse-selector-list (fn-args v)) :invalid)))
+                                    (t nil))))
+                        (setf result (cond (first value)
+                                           ((eq op :or) (or result value))
+                                           (t (and result value)))
+                              first nil))))))))))

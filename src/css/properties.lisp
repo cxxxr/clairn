@@ -1,0 +1,1456 @@
+;;;; CSS properties: the table of longhands (name, inheritance, initial
+;;;; value, grammar) and the shorthands that expand to them.
+;;;;
+;;;; A computed style is a simple-vector indexed by property: (svref style
+;;;; +display+).  Slot 0 holds the custom properties, slot 1 is for the
+;;;; cascade's own use.
+
+(in-package :clairn.css)
+
+(export '(prop prop-p prop-name prop-index prop-inherited prop-initial prop-parser
+          prop-compute find-prop *props* +prop-count+ style-ref
+          expand-declaration css-wide-keyword-p
+          pending pending-p pending-values pending-shorthand pending-longhand
+          parse-property-value shorthand-longhands property-known-p
+          +custom-properties+ +style-flags+))
+
+(defstruct prop
+  (name "" :type simple-string)
+  (index 0 :type fixnum)
+  (inherited nil)
+  (initial nil)              ; the computed initial value
+  (parser nil)               ; function: component values -> specified value or NIL
+  (compute nil))             ; NIL (generic) or a keyword naming a special rule
+
+(defvar *prop-table* (make-hash-table :test 'equal) "Name -> PROP.")
+(defvar *shorthands* (make-hash-table :test 'equal)
+  "Name -> (function . longhand names).")
+(defvar *aliases* (make-hash-table :test 'equal) "Name -> name it stands for.")
+
+(defun find-prop (name) (gethash name *prop-table*))
+
+(defun property-known-p (name)
+  (or (gethash name *prop-table*) (gethash name *shorthands*) (gethash name *aliases*)
+      (string-prefix-p "--" name)))
+
+(defconstant +custom-properties+ 0)
+(defconstant +style-flags+ 1)
+
+(defmacro style-ref (style index) `(svref ,style ,index))
+
+;;; A value with var() that is parsed once the variables are known.
+(defstruct (pending (:constructor make-pending (values &optional shorthand longhand)))
+  values                     ; component values with var()
+  shorthand                  ; name of the shorthand the declaration was for, or NIL
+  longhand)                  ; name of the longhand this entry stands for
+
+;;; ---- parser helpers
+;;;
+;;; A parser takes the component values of a declaration (whitespace
+;;; removed) and returns the specified value, or NIL when they don't fit.
+
+(defun single (values) (and values (null (cdr values)) (car values)))
+
+(defun p-kw (&rest keywords)
+  (lambda (values)
+    (let ((k (value-keyword (single values))))
+      (and k (member k keywords) k))))
+
+(defun p-any (&rest parsers)
+  (lambda (values)
+    (dolist (p parsers nil)
+      (let ((v (funcall p values)))
+        (when v (return v))))))
+
+(defvar *quirky-lengths* nil
+  "True while parsing a property where quirks mode allows unitless lengths.")
+
+(defun p-length (values) (let ((v (single values))) (and v (parse-length v t))))
+(defun p-length-nn (values) (let ((v (single values))) (and v (parse-length v nil))))
+(defun p-lp (values)
+  (let ((v (single values))) (and v (parse-length-percentage v t *quirky-lengths*))))
+(defun p-lp-nn (values)
+  (let ((v (single values))) (and v (parse-length-percentage v nil *quirky-lengths*))))
+(defun p-number (values) (let ((v (single values))) (and v (parse-number-value v))))
+(defun p-number-nn (values) (let ((v (single values))) (and v (parse-number-value v nil))))
+(defun p-integer (values) (let ((v (single values))) (and v (parse-integer-value v))))
+(defun p-color (values) (let ((v (single values))) (and v (parse-color v *quirky-lengths*))))
+(defun p-image (values) (let ((v (single values))) (and v (parse-image v))))
+(defun p-string (values)
+  (let ((v (single values)))
+    (and (consp v) (eq (car v) :string) (cdr v))))
+
+(defun p-size (values)
+  "width / height: auto | <length-percentage> | min-content | max-content | fit-content"
+  (let ((v (single values)))
+    (and v
+         (or (let ((k (value-keyword v)))
+               (case k
+                 ((:auto :min-content :max-content :fit-content) k)
+                 ((:-webkit-fill-available :-moz-available :stretch) :stretch)
+                 ((:-webkit-min-content :-moz-min-content) :min-content)
+                 ((:-webkit-max-content :-moz-max-content) :max-content)
+                 ((:-webkit-fit-content :-moz-fit-content) :fit-content)
+                 (t nil)))
+             (and (fn-p v) (string= (fn-name v) "fit-content") :fit-content)
+             (parse-length-percentage v nil *quirky-lengths*)))))
+
+(defun p-max-size (values)
+  (let ((v (single values)))
+    (and v
+         (if (eq (value-keyword v) :none)
+             :none
+             (let ((size (p-size values)))
+               (and (not (eq size :auto)) size))))))
+
+(defun p-min-size (values) (p-size values))
+
+(defun p-lp-auto (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :auto)
+               :auto
+               (parse-length-percentage v t *quirky-lengths*)))))
+
+(defun p-line-width (values)
+  (let ((v (single values)))
+    (and v (or (case (value-keyword v) (:thin 1d0) (:medium 3d0) (:thick 5d0) (t nil))
+               (parse-length v nil *quirky-lengths*)))))
+
+(defparameter *line-styles*
+  '(:none :hidden :dotted :dashed :solid :double :groove :ridge :inset :outset))
+
+(defun p-line-style (values)
+  (let ((k (value-keyword (single values))))
+    (and (member k *line-styles*) k)))
+
+(defun p-comma-list (item-parser)
+  "A comma-separated list, each item parsed by ITEM-PARSER (given values
+without whitespace)."
+  (lambda (values)
+    (let ((result '()))
+      (dolist (part (split-on-comma values) (nreverse result))
+        (let ((v (funcall item-parser part)))
+          (unless v (return nil))
+          (push v result))))))
+
+;;; ---- definitions
+
+(defvar *prop-definitions* '() "Property definitions, in index order (reversed).")
+
+(defmacro defprops (&body clauses)
+  "Each clause: (name inherited initial parser &optional compute)."
+  (let ((index 1))
+    `(progn
+       ,@(loop for (name) in clauses
+               collect `(defconstant ,(intern (format nil "+~A+" (string-upcase name)))
+                          ,(incf index)))
+       (defconstant +prop-count+ ,(1+ index))
+       (export ',(cons '+prop-count+
+                       (loop for (name) in clauses
+                             collect (intern (format nil "+~A+" (string-upcase name))))))
+       (defvar *props* (make-array ,(1+ index) :initial-element nil))
+       ,@(let ((i 1))
+           (loop for (name inherited initial parser compute) in clauses
+                 collect `(let ((p (make-prop :name ,name :index ,(incf i)
+                                              :inherited ,inherited :initial ,initial
+                                              :parser ,parser :compute ,compute)))
+                            (setf (svref *props* ,i) p
+                                  (gethash ,name *prop-table*) p)))))))
+
+(defun p-display (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((member nil keys) nil)
+          ((null (cdr keys))
+           (case (car keys)
+             ((:block :inline :inline-block :list-item :none :flex :inline-flex :grid
+               :inline-grid :table :inline-table :table-row-group :table-header-group
+               :table-footer-group :table-row :table-cell :table-column-group
+               :table-column :table-caption :contents :flow-root :ruby :ruby-text
+               :ruby-base :ruby-text-container :ruby-base-container)
+              (car keys))
+             ((:-webkit-box :-webkit-flex :-ms-flexbox :-moz-box) :flex)
+             ((:-webkit-inline-box :-webkit-inline-flex :-ms-inline-flexbox) :inline-flex)
+             (:run-in :block)
+             (:flow :block)
+             (t nil)))
+          ((null (cddr keys))
+           (let ((outer (find-if (lambda (k) (member k '(:block :inline))) keys))
+                 (inner (find-if (lambda (k) (member k '(:flow :flow-root :flex :grid :table
+                                                         :ruby)))
+                                 keys))
+                 (list-item (member :list-item keys)))
+             (cond (list-item :list-item)
+                   ((and outer inner)
+                    (ecase inner
+                      (:flow outer)
+                      (:flow-root (if (eq outer :inline) :inline-block :flow-root))
+                      (:flex (if (eq outer :inline) :inline-flex :flex))
+                      (:grid (if (eq outer :inline) :inline-grid :grid))
+                      (:table (if (eq outer :inline) :inline-table :table))
+                      (:ruby :ruby)))
+                   (t nil))))
+          ((member :list-item keys) :list-item)
+          (t nil))))
+
+(defun p-font-family (values)
+  "A list of family names (strings) and generic families (keywords)."
+  (let ((result '()))
+    (dolist (part (split-on-comma values) (nreverse result))
+      (cond ((null part) (return nil))
+            ((and (null (cdr part)) (consp (car part)) (eq (car (car part)) :string))
+             (push (cdr (car part)) result))
+            ((every #'ident-p part)
+             (let ((name (join-strings (mapcar #'ident-name part) " ")))
+               (push (let ((k (and (null (cdr part)) (keyword-of name))))
+                       (if (member k '(:serif :sans-serif :monospace :cursive :fantasy
+                                       :system-ui :ui-serif :ui-sans-serif :ui-monospace
+                                       :ui-rounded :math :emoji :fangsong
+                                       :-apple-system :blinkmacsystemfont))
+                           k
+                           name))
+                     result)))
+            (t (return nil))))))
+
+(defun p-font-size (values)
+  (let ((v (single values)))
+    (and v
+         (or (let ((k (value-keyword v)))
+               (and (member k '(:xx-small :x-small :small :medium :large :x-large :xx-large
+                                :xxx-large :larger :smaller :-webkit-xxx-large))
+                    k))
+             (parse-length-percentage v nil *quirky-lengths*)))))
+
+(defun p-font-weight (values)
+  (let ((v (single values)))
+    (and v
+         (or (case (value-keyword v)
+               (:normal 400) (:bold 700) (:bolder :bolder) (:lighter :lighter) (t nil))
+             (let ((n (parse-number-value v nil)))
+               (and (realp n) (<= 1 n 1000) n))))))
+
+(defun p-line-height (values)
+  (let ((v (single values)))
+    (and v
+         (cond ((eq (value-keyword v) :normal) :normal)
+               ((token-number-p v) (and (>= (cdr v) 0) (cons :multiplier (cdr v))))
+               (t (parse-length-percentage v nil))))))
+
+(defun p-vertical-align (values)
+  (let ((v (single values)))
+    (and v
+         (or (let ((k (value-keyword v)))
+               (and (member k '(:baseline :sub :super :text-top :text-bottom :middle :top
+                                :bottom :-webkit-baseline-middle))
+                    k))
+             (parse-length-percentage v t)))))
+
+(defun p-z-index (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :auto) :auto (parse-integer-value v)))))
+
+(defun p-opacity (values)
+  (let ((v (single values)))
+    (and v (cond ((token-number-p v) (max 0 (min 1 (cdr v))))
+                 ((token-percentage-p v) (max 0 (min 1 (/ (cdr v) 100d0))))
+                 (t (parse-number-value v))))))
+
+(defun p-spacing (values)
+  "letter-spacing / word-spacing: normal | <length>"
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :normal) 0d0 (parse-length-percentage v t)))))
+
+(defun p-text-decoration-line (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((equal keys '(:none)) :none)
+          ((and keys (every (lambda (k) (member k '(:underline :overline :line-through
+                                                    :blink)))
+                            keys))
+           (remove :blink keys))
+          (t nil))))
+
+(defun p-position-component (values horizontal)
+  "One axis of a position: a length-percentage, or a keyword with an
+optional offset.  Returns a specified length-percentage."
+  (let ((first (first values)) (second (second values)))
+    (let ((k (value-keyword first)))
+      (cond ((null first) nil)
+            ((and k (null second))
+             (case k
+               (:center (make-pct 50))
+               ((:left :top) (and (eq (eq k :left) horizontal) (make-pct 0)))
+               ((:right :bottom) (and (eq (eq k :right) horizontal) (make-pct 100)))
+               (t nil)))
+            (k
+             (let ((offset (parse-length-percentage second)))
+               (and offset
+                    (case k
+                      ((:left :top) offset)
+                      ((:right :bottom)
+                       (make-calc (list :- (make-pct 100)
+                                        (if (calc-p offset) (calc-tree offset) offset))))
+                      (t nil)))))
+            ((null second) (parse-length-percentage first))
+            (t nil)))))
+
+(defun p-position (values)
+  "<position>: a cons (x . y) of specified length-percentages."
+  (let* ((n (length values))
+         (keys (mapcar #'value-keyword values)))
+    (flet ((horizontal-p (k) (member k '(:left :right)))
+           (vertical-p (k) (member k '(:top :bottom))))
+      (case n
+        (1 (let ((k (first keys)))
+             (cond ((vertical-p k)
+                    (cons (make-pct 50) (p-position-component values nil)))
+                   (t (let ((x (p-position-component values t)))
+                        (and x (cons x (make-pct 50))))))))
+        (2 (cond ((or (vertical-p (first keys)) (horizontal-p (second keys)))
+                  ;; "top left" order
+                  (let ((y (p-position-component (list (first values)) nil))
+                        (x (p-position-component (list (second values)) t)))
+                    (and x y (cons x y))))
+                 (t
+                  (let ((x (p-position-component (list (first values)) t))
+                        (y (p-position-component (list (second values)) nil)))
+                    (and x y (cons x y))))))
+        ((3 4)
+         ;; keyword [offset] keyword [offset]
+         (let ((groups '()) (rest values))
+           (loop while rest
+                 do (let ((k (value-keyword (first rest))))
+                      (unless k (return-from p-position nil))
+                      (if (and (cdr rest) (not (value-keyword (second rest))))
+                          (progn (push (list (first rest) (second rest)) groups)
+                                 (setf rest (cddr rest)))
+                          (progn (push (list (first rest)) groups)
+                                 (setf rest (cdr rest))))))
+           (setf groups (nreverse groups))
+           (and (= (length groups) 2)
+                (let* ((g1 (first groups)) (g2 (second groups))
+                       (k1 (value-keyword (first g1))))
+                  (if (or (vertical-p k1)
+                          (horizontal-p (value-keyword (first g2))))
+                      (rotatef g1 g2))
+                  (let ((x (p-position-component g1 t))
+                        (y (p-position-component g2 nil)))
+                    (and x y (cons x y)))))))
+        (t nil)))))
+
+(defun p-bg-size (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((equal keys '(:cover)) :cover)
+          ((equal keys '(:contain)) :contain)
+          ((<= 1 (length values) 2)
+           (flet ((one (v) (if (eq (value-keyword v) :auto)
+                               :auto
+                               (parse-length-percentage v nil))))
+             (let ((w (one (first values)))
+                   (h (if (second values) (one (second values)) :auto)))
+               (and w h (cons w h)))))
+          (t nil))))
+
+(defun p-bg-repeat (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((equal keys '(:repeat-x)) '(:repeat . :no-repeat))
+          ((equal keys '(:repeat-y)) '(:no-repeat . :repeat))
+          ((and (<= 1 (length keys) 2)
+                (every (lambda (k) (member k '(:repeat :no-repeat :space :round))) keys))
+           (cons (first keys) (or (second keys) (first keys))))
+          (t nil))))
+
+(defun p-shadow-list (allow-inset)
+  (lambda (values)
+   (block fail
+    (if (eq (value-keyword (single values)) :none)
+        :none
+        (let ((result '()))
+          (dolist (part (split-on-comma values) (nreverse result))
+            (let ((inset nil) (color nil) (lengths '()))
+              (dolist (v part)
+                (cond ((and allow-inset (eq (value-keyword v) :inset)) (setf inset t))
+                      ((parse-length v)
+                       (push (parse-length v) lengths))
+                      ((parse-color v) (setf color (parse-color v)))
+                      (t (return-from fail nil))))
+              (setf lengths (nreverse lengths))
+              (unless (<= 2 (length lengths) 4) (return nil))
+              ;; (inset x y blur spread color)
+              (push (list inset (first lengths) (second lengths)
+                          (or (third lengths) 0d0) (or (fourth lengths) 0d0)
+                          (or color :currentcolor))
+                    result))))))))
+
+(defun p-content (values)
+  (let ((k (value-keyword (single values))))
+    (cond ((member k '(:normal :none)) k)
+          (t
+           (let ((items '()))
+             (dolist (v values (nreverse items))
+               (cond ((eql v #\/) (return (nreverse items)))   ; alt text follows
+                     ((and (consp v) (eq (car v) :string)) (push (cdr v) items))
+                     ((member (value-keyword v) '(:open-quote :close-quote :no-open-quote
+                                                  :no-close-quote))
+                      (push (value-keyword v) items))
+                     ((and (fn-p v) (string= (fn-name v) "attr"))
+                      (let ((arg (first (split-on-ws (fn-args v)))))
+                        (if (ident-p arg)
+                            (push (list :attr (ascii-downcase (ident-name arg))) items)
+                            (return nil))))
+                     ((and (fn-p v) (member (fn-name v) '("counter" "counters")
+                                            :test #'string=))
+                      (let* ((parts (split-on-comma (fn-args v)))
+                             (name (first (first parts))))
+                        (unless (ident-p name) (return nil))
+                        (if (string= (fn-name v) "counter")
+                            (push (list :counter (ident-name name)
+                                        (or (value-keyword (first (second parts))) :decimal))
+                                  items)
+                            (push (list :counters (ident-name name)
+                                        (let ((s (first (second parts))))
+                                          (if (and (consp s) (eq (car s) :string)) (cdr s) ""))
+                                        (or (value-keyword (first (third parts))) :decimal))
+                                  items))))
+                     ((parse-image v) (push (parse-image v) items))
+                     (t (return nil)))))))))
+
+(defun p-counter-list (default)
+  (lambda (values)
+   (block fail
+    (if (eq (value-keyword (single values)) :none)
+        :none
+        (let ((result '()) (rest values))
+          (loop while rest
+                do (let ((name (pop rest)))
+                     (unless (ident-p name) (return-from fail nil))
+                     (let ((n (and rest (token-number-p (first rest)) (integerp (cdr (first rest)))
+                                   (cdr (pop rest)))))
+                       (push (cons (ident-name name) (or n default)) result))))
+          (nreverse result))))))
+
+(defun p-quotes (values)
+  (let ((k (value-keyword (single values))))
+    (cond ((member k '(:auto :none)) k)
+          ((and values (evenp (length values))
+                (every (lambda (v) (and (consp v) (eq (car v) :string))) values))
+           (mapcar #'cdr values))
+          (t nil))))
+
+(defun p-border-spacing (values)
+  (and (<= 1 (length values) 2)
+       (let ((h (parse-length (first values) nil))
+             (v (if (second values) (parse-length (second values) nil) nil)))
+         (and h (or (null (second values)) v)
+              (cons h (or v h))))))
+
+(defun p-radius (values)
+  "One corner: (horizontal . vertical) radii."
+  (and (<= 1 (length values) 2)
+       (let ((h (parse-length-percentage (first values) nil))
+             (v (and (second values) (parse-length-percentage (second values) nil))))
+         (and h (or (null (second values)) v)
+              (cons h (or v h))))))
+
+(defun p-flex-basis (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :content) :content (p-size values)))))
+
+(defun p-gap (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :normal) :normal (parse-length-percentage v nil)))))
+
+(defun p-aspect-ratio (values)
+  (let ((values (remove #\/ values)) (auto nil))
+    (when (eq (value-keyword (first values)) :auto) (setf auto t) (pop values))
+    (when (eq (value-keyword (lastcar values)) :auto)
+      (setf auto t values (butlast values)))
+    (cond ((null values) (and auto :auto))
+          ((and (<= 1 (length values) 2) (every #'token-number-p values))
+           (let ((w (cdr (first values)))
+                 (h (if (second values) (cdr (second values)) 1)))
+             (if (or (<= w 0) (<= h 0))
+                 :auto
+                 (/ (coerce w 'double-float) h))))
+          (t nil))))
+
+(defun p-alignment (&rest allowed)
+  "justify-content, align-items ...: one keyword, with optional safe/unsafe
+or first/last baseline."
+  (lambda (values)
+    (let ((keys (remove-if (lambda (k) (member k '(:safe :unsafe)))
+                           (mapcar #'value-keyword values))))
+      (cond ((equal keys '(:first :baseline)) :baseline)
+            ((equal keys '(:last :baseline)) :last-baseline)
+            ((and keys (null (cdr keys)))
+             (let ((k (case (car keys)
+                        (:left :start) (:right :end)
+                        (:self-start :start) (:self-end :end)
+                        (t (car keys)))))
+               (and (member k allowed) k)))
+            (t nil)))))
+
+(defun p-transform (values)
+  (if (eq (value-keyword (single values)) :none)
+      :none
+      (let ((result '()))
+        (dolist (v values (nreverse result))
+          (unless (fn-p v) (return nil))
+          (let ((args (mapcar (lambda (part)
+                                (let ((a (first part)))
+                                  (cond ((null a) (return-from p-transform nil))
+                                        ((token-number-p a) (cdr a))
+                                        ((token-dimension-p a)
+                                         (let ((unit (keyword-of (cddr a))))
+                                           (if (member unit *angle-units*)
+                                               (cons :deg (dim-px (make-dim (cadr a) unit)))
+                                               (parse-length a))))
+                                        (t (or (parse-length-percentage a)
+                                               (return-from p-transform nil))))))
+                              (let ((args (fn-args v)))
+                                (if (find #\, args)
+                                    (split-on-comma args)
+                                    (mapcar #'list (split-on-ws args)))))))
+            (push (cons (keyword-of (fn-name v)) args) result))))))
+
+(defun p-track-size (v)
+  (cond ((eq (value-keyword v) :auto) :auto)
+        ((member (value-keyword v) '(:min-content :max-content)) (value-keyword v))
+        ((and (token-dimension-p v) (ascii-equal (cddr v) "fr")) (list :fr (cadr v)))
+        ((and (fn-p v) (string= (fn-name v) "minmax"))
+         (let ((parts (split-on-comma (fn-args v))))
+           (and (= (length parts) 2)
+                (let ((a (p-track-size (first (first parts))))
+                      (b (p-track-size (first (second parts)))))
+                  (and a b (list :minmax a b))))))
+        ((and (fn-p v) (string= (fn-name v) "fit-content"))
+         (let ((lp (parse-length-percentage (first (split-on-ws (fn-args v))) nil)))
+           (and lp (list :fit-content lp))))
+        (t (parse-length-percentage v nil))))
+
+(defun p-track-list (values)
+  "grid-template-columns/rows: a list of track sizes; line names are
+(:names \"a\" ...); repeat(auto-fill, ...) is (:repeat :auto-fill . tracks)."
+  (if (eq (value-keyword (single values)) :none)
+      :none
+      (let ((result '()))
+        (dolist (v values (nreverse result))
+          (cond ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
+                 (push (cons :names (mapcar #'ident-name
+                                            (remove-if-not #'ident-p (cddr v))))
+                       result))
+                ((and (fn-p v) (string= (fn-name v) "repeat"))
+                 (let* ((parts (split-on-comma (fn-args v)))
+                        (count (first (first parts)))
+                        (tracks (and (second parts)
+                                     (p-track-list (split-on-ws (second parts))))))
+                   (unless (and tracks (listp tracks)) (return nil))
+                   (cond ((and (token-number-p count) (integerp (cdr count)) (plusp (cdr count)))
+                          (dotimes (i (min (cdr count) 1000))
+                            (dolist (tr tracks) (push tr result))))
+                         ((member (value-keyword count) '(:auto-fill :auto-fit))
+                          (push (list* :repeat (value-keyword count) tracks) result))
+                         (t (return nil)))))
+                ((member (value-keyword v) '(:subgrid :masonry)) (return nil))
+                (t (let ((size (p-track-size v)))
+                     (unless size (return nil))
+                     (push size result))))))))
+
+(defun p-grid-line (values)
+  "grid-row-start ...: :auto, an integer, (:span n), (:name \"x\") or (:span-name \"x\")."
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((equal keys '(:auto)) :auto)
+          ((and (member :span keys) (find-if #'token-number-p values))
+           (list :span (cdr (find-if #'token-number-p values))))
+          ((member :span keys)
+           (let ((name (find-if (lambda (v) (and (ident-p v) (not (ident-is v "span")))) values)))
+             (if name (list :span-name (ident-name name)) (list :span 1))))
+          ((find-if #'token-number-p values)
+           (let ((n (cdr (find-if #'token-number-p values))))
+             (and (integerp n) (/= n 0) n)))
+          ((ident-p (single values)) (list :name (ident-name (single values))))
+          (t nil))))
+
+(defun p-grid-areas (values)
+  (cond ((eq (value-keyword (single values)) :none) :none)
+        ((and values (every (lambda (v) (and (consp v) (eq (car v) :string))) values))
+         (mapcar (lambda (v) (split-ascii-whitespace (cdr v))) values))
+        (t nil)))
+
+(defun p-auto-flow (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (and keys (every (lambda (k) (member k '(:row :column :dense))) keys)
+         (if (member :column keys)
+             (if (member :dense keys) :column-dense :column)
+             (if (member :dense keys) :row-dense :row)))))
+
+(defun p-cursor (values)
+  (let ((last (lastcar (split-on-comma values))))
+    (and last (value-keyword (lastcar last)))))
+
+(defun p-time-list (values)
+  (funcall (p-comma-list (lambda (part)
+                           (let ((v (single part)))
+                             (and (token-dimension-p v)
+                                  (let ((d (dimension-value v)))
+                                    (and (member (dim-unit d) *time-units*) (dim-px d)))))))
+           values))
+
+(defun p-ident-list (values)
+  (funcall (p-comma-list (lambda (part)
+                           (let ((v (single part)))
+                             (cond ((ident-p v) (ident-name v))
+                                   ((and (consp v) (eq (car v) :string)) (cdr v))
+                                   (t nil)))))
+           values))
+
+(defun p-raw (values)
+  "Keep the component values as they are (for properties not interpreted yet)."
+  (and values (cons :raw values)))
+
+(defun p-line-clamp (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :none) :none (parse-integer-value v)))))
+
+(defun p-tab-size (values)
+  (let ((v (single values)))
+    (and v (or (and (token-number-p v) (cons :multiplier (cdr v))) (parse-length v nil)))))
+
+(defun p-text-indent (values)
+  (let ((v (find-if-not #'value-keyword values)))
+    (and v (parse-length-percentage v))))
+
+(defun p-object-position (values) (p-position values))
+
+(defun p-columns-count (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :auto) :auto (parse-integer-value v)))))
+
+(defun p-length-auto (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :auto) :auto (parse-length v nil)))))
+
+(defun p-color-auto (values)
+  (let ((v (single values)))
+    (and v (if (eq (value-keyword v) :auto) :auto (parse-color v)))))
+
+(defprops
+  ;; name inherited initial parser compute
+  ("display" nil :inline #'p-display)
+  ("position" nil :static (p-kw :static :relative :absolute :fixed :sticky :-webkit-sticky))
+  ("top" nil :auto #'p-lp-auto)
+  ("right" nil :auto #'p-lp-auto)
+  ("bottom" nil :auto #'p-lp-auto)
+  ("left" nil :auto #'p-lp-auto)
+  ("float" nil :none (p-kw :none :left :right :inline-start :inline-end))
+  ("clear" nil :none (p-kw :none :left :right :both :inline-start :inline-end))
+  ("z-index" nil :auto #'p-z-index)
+  ("box-sizing" nil :content-box (p-kw :content-box :border-box))
+  ("width" nil :auto #'p-size)
+  ("height" nil :auto #'p-size)
+  ("min-width" nil :auto #'p-min-size)
+  ("min-height" nil :auto #'p-min-size)
+  ("max-width" nil :none #'p-max-size)
+  ("max-height" nil :none #'p-max-size)
+  ("margin-top" nil 0d0 #'p-lp-auto)
+  ("margin-right" nil 0d0 #'p-lp-auto)
+  ("margin-bottom" nil 0d0 #'p-lp-auto)
+  ("margin-left" nil 0d0 #'p-lp-auto)
+  ("padding-top" nil 0d0 #'p-lp-nn)
+  ("padding-right" nil 0d0 #'p-lp-nn)
+  ("padding-bottom" nil 0d0 #'p-lp-nn)
+  ("padding-left" nil 0d0 #'p-lp-nn)
+  ("border-top-width" nil 3d0 #'p-line-width)
+  ("border-right-width" nil 3d0 #'p-line-width)
+  ("border-bottom-width" nil 3d0 #'p-line-width)
+  ("border-left-width" nil 3d0 #'p-line-width)
+  ("border-top-style" nil :none #'p-line-style)
+  ("border-right-style" nil :none #'p-line-style)
+  ("border-bottom-style" nil :none #'p-line-style)
+  ("border-left-style" nil :none #'p-line-style)
+  ("border-top-color" nil :currentcolor #'p-color)
+  ("border-right-color" nil :currentcolor #'p-color)
+  ("border-bottom-color" nil :currentcolor #'p-color)
+  ("border-left-color" nil :currentcolor #'p-color)
+  ("border-top-left-radius" nil '(0d0 . 0d0) #'p-radius)
+  ("border-top-right-radius" nil '(0d0 . 0d0) #'p-radius)
+  ("border-bottom-right-radius" nil '(0d0 . 0d0) #'p-radius)
+  ("border-bottom-left-radius" nil '(0d0 . 0d0) #'p-radius)
+  ("overflow-x" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
+  ("overflow-y" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
+  ("visibility" t :visible (p-kw :visible :hidden :collapse))
+  ("opacity" nil 1 #'p-opacity)
+  ("aspect-ratio" nil :auto #'p-aspect-ratio)
+  ;; text and fonts
+  ("color" t +black+ #'p-color :color)
+  ("font-family" t '(:serif) #'p-font-family)
+  ("font-size" t 16d0 #'p-font-size :font-size)
+  ("font-weight" t 400 #'p-font-weight :font-weight)
+  ("font-style" t :normal (p-kw :normal :italic :oblique))
+  ("font-variant-caps" t :normal (p-kw :normal :small-caps :all-small-caps :petite-caps
+                                   :all-petite-caps :unicase :titling-caps))
+  ("font-stretch" t :normal (p-any (p-kw :normal :ultra-condensed :extra-condensed :condensed
+                                         :semi-condensed :semi-expanded :expanded
+                                         :extra-expanded :ultra-expanded)
+                                   #'p-lp-nn))
+  ("line-height" t :normal #'p-line-height :line-height)
+  ("text-align" t :start (p-kw :start :end :left :right :center :justify :match-parent
+                               :-webkit-center :-webkit-left :-webkit-right :-moz-center
+                               :-webkit-match-parent :justify-all))
+  ("text-align-last" t :auto (p-kw :auto :start :end :left :right :center :justify))
+  ("text-indent" t 0d0 #'p-text-indent)
+  ("text-transform" t :none (p-kw :none :capitalize :uppercase :lowercase :full-width
+                                  :full-size-kana))
+  ("text-decoration-line" nil :none #'p-text-decoration-line)
+  ("text-decoration-color" nil :currentcolor #'p-color)
+  ("text-decoration-style" nil :solid (p-kw :solid :double :dotted :dashed :wavy))
+  ("text-decoration-thickness" nil :auto (p-any (p-kw :auto :from-font) #'p-lp))
+  ("text-underline-offset" t :auto (p-any (p-kw :auto) #'p-lp))
+  ("letter-spacing" t 0d0 #'p-spacing)
+  ("word-spacing" t 0d0 #'p-spacing)
+  ("white-space" t :normal (p-kw :normal :nowrap :pre :pre-wrap :pre-line :break-spaces
+                                 :-webkit-nowrap :-moz-pre-wrap))
+  ("word-break" t :normal (p-kw :normal :break-all :keep-all :break-word :auto-phrase))
+  ("overflow-wrap" t :normal (p-kw :normal :break-word :anywhere))
+  ("line-break" t :auto (p-kw :auto :loose :normal :strict :anywhere))
+  ("text-overflow" nil :clip (p-any (p-kw :clip :ellipsis) #'p-string))
+  ("vertical-align" nil :baseline #'p-vertical-align)
+  ("direction" t :ltr (p-kw :ltr :rtl))
+  ("unicode-bidi" nil :normal (p-kw :normal :embed :isolate :bidi-override :isolate-override
+                                    :plaintext :-webkit-isolate :-webkit-plaintext
+                                    :-moz-isolate :-webkit-isolate-override))
+  ("writing-mode" t :horizontal-tb (p-kw :horizontal-tb :vertical-rl :vertical-lr
+                                         :sideways-rl :sideways-lr :lr :lr-tb :rl :tb
+                                         :tb-rl))
+  ("tab-size" t '(:multiplier . 8) #'p-tab-size)
+  ("hyphens" t :manual (p-kw :none :manual :auto))
+  ("text-shadow" t :none (p-shadow-list nil))
+  ("ruby-position" t :over (p-kw :over :under :alternate :inter-character))
+  ("ruby-align" t :space-around (p-kw :start :center :space-between :space-around))
+  ;; backgrounds
+  ("background-color" nil +transparent+ #'p-color)
+  ("background-image" nil '(:none) (p-comma-list #'p-image))
+  ("background-position" nil (list (cons (make-pct 0) (make-pct 0)))
+                         (p-comma-list #'p-position))
+  ("background-size" nil '((:auto . :auto)) (p-comma-list #'p-bg-size))
+  ("background-repeat" nil '((:repeat . :repeat)) (p-comma-list #'p-bg-repeat))
+  ("background-attachment" nil '(:scroll) (p-comma-list (p-kw :scroll :fixed :local)))
+  ("background-origin" nil '(:padding-box)
+                       (p-comma-list (p-kw :border-box :padding-box :content-box)))
+  ("background-clip" nil '(:border-box)
+                     (p-comma-list (p-kw :border-box :padding-box :content-box :text
+                                         :border-area)))
+  ;; lists
+  ("list-style-type" t :disc (p-any (lambda (values) (value-keyword (single values)))
+                                    #'p-string))
+  ("list-style-position" t :outside (p-kw :inside :outside))
+  ("list-style-image" t :none #'p-image)
+  ;; tables
+  ("border-collapse" t :separate (p-kw :separate :collapse))
+  ("border-spacing" t '(0d0 . 0d0) #'p-border-spacing)
+  ("caption-side" t :top (p-kw :top :bottom))
+  ("table-layout" nil :auto (p-kw :auto :fixed))
+  ("empty-cells" t :show (p-kw :show :hide))
+  ;; flexbox and alignment
+  ("flex-direction" nil :row (p-kw :row :row-reverse :column :column-reverse))
+  ("flex-wrap" nil :nowrap (p-kw :nowrap :wrap :wrap-reverse))
+  ("flex-grow" nil 0 #'p-number-nn)
+  ("flex-shrink" nil 1 #'p-number-nn)
+  ("flex-basis" nil :auto #'p-flex-basis)
+  ("justify-content" nil :normal (p-alignment :normal :start :end :flex-start :flex-end
+                                              :center :space-between :space-around
+                                              :space-evenly :stretch))
+  ("align-items" nil :normal (p-alignment :normal :start :end :flex-start :flex-end :center
+                                          :baseline :last-baseline :stretch))
+  ("align-self" nil :auto (p-alignment :auto :normal :start :end :flex-start :flex-end
+                                       :center :baseline :last-baseline :stretch))
+  ("align-content" nil :normal (p-alignment :normal :start :end :flex-start :flex-end
+                                            :center :space-between :space-around
+                                            :space-evenly :stretch :baseline))
+  ("justify-items" nil :normal (p-alignment :normal :start :end :flex-start :flex-end
+                                            :center :baseline :stretch :legacy))
+  ("justify-self" nil :auto (p-alignment :auto :normal :start :end :flex-start :flex-end
+                                         :center :baseline :stretch))
+  ("order" nil 0 #'p-integer)
+  ("row-gap" nil :normal #'p-gap)
+  ("column-gap" nil :normal #'p-gap)
+  ;; grid
+  ("grid-template-columns" nil :none #'p-track-list)
+  ("grid-template-rows" nil :none #'p-track-list)
+  ("grid-template-areas" nil :none #'p-grid-areas)
+  ("grid-auto-flow" nil :row #'p-auto-flow)
+  ("grid-auto-columns" nil '(:auto) #'p-track-list)
+  ("grid-auto-rows" nil '(:auto) #'p-track-list)
+  ("grid-row-start" nil :auto #'p-grid-line)
+  ("grid-row-end" nil :auto #'p-grid-line)
+  ("grid-column-start" nil :auto #'p-grid-line)
+  ("grid-column-end" nil :auto #'p-grid-line)
+  ;; others
+  ("cursor" t :auto #'p-cursor)
+  ("outline-width" nil 3d0 #'p-line-width)
+  ("outline-style" nil :none (p-any (p-kw :auto) #'p-line-style))
+  ("outline-color" nil :currentcolor (p-any (p-kw :invert) #'p-color))
+  ("outline-offset" nil 0d0 #'p-length)
+  ("box-shadow" nil :none (p-shadow-list t))
+  ("transform" nil :none #'p-transform)
+  ("transform-origin" nil nil #'p-raw)
+  ("content" nil :normal #'p-content)
+  ("counter-reset" nil :none (p-counter-list 0))
+  ("counter-increment" nil :none (p-counter-list 1))
+  ("counter-set" nil :none (p-counter-list 0))
+  ("quotes" t :auto #'p-quotes)
+  ("object-fit" nil :fill (p-kw :fill :contain :cover :none :scale-down))
+  ("object-position" nil (cons (make-pct 50) (make-pct 50)) #'p-object-position)
+  ("pointer-events" t :auto (p-kw :auto :none :all :visible :painted :fill :stroke
+                                  :visiblepainted :visiblefill :visiblestroke
+                                  :bounding-box))
+  ("user-select" nil :auto (p-kw :auto :none :text :all :contain))
+  ("appearance" nil :none (lambda (values) (value-keyword (single values))))
+  ("resize" nil :none (p-kw :none :both :horizontal :vertical :block :inline))
+  ("filter" nil :none #'p-raw)
+  ("clip-path" nil :none #'p-raw)
+  ("clip" nil :auto #'p-raw)
+  ("mask-image" nil :none #'p-raw)
+  ("will-change" nil :auto #'p-raw)
+  ("contain" nil :none #'p-raw)
+  ("isolation" nil :auto (p-kw :auto :isolate))
+  ("mix-blend-mode" nil :normal (lambda (values) (value-keyword (single values))))
+  ("column-count" nil :auto #'p-columns-count)
+  ("column-width" nil :auto #'p-length-auto)
+  ("transition-property" nil '("all") #'p-ident-list)
+  ("transition-duration" nil '(0d0) #'p-time-list)
+  ("transition-delay" nil '(0d0) #'p-time-list)
+  ("transition-timing-function" nil nil #'p-raw)
+  ("animation-name" nil '("none") #'p-ident-list)
+  ("animation-duration" nil '(0d0) #'p-time-list)
+  ("animation-delay" nil '(0d0) #'p-time-list)
+  ("animation-iteration-count" nil nil #'p-raw)
+  ("animation-direction" nil nil #'p-raw)
+  ("animation-fill-mode" nil nil #'p-raw)
+  ("animation-play-state" nil nil #'p-raw)
+  ("animation-timing-function" nil nil #'p-raw)
+  ("scroll-behavior" nil :auto (p-kw :auto :smooth))
+  ("caret-color" t :auto #'p-color-auto)
+  ("accent-color" t :auto #'p-color-auto)
+  ("color-scheme" t :normal #'p-raw)
+  ("content-visibility" nil :visible (p-kw :visible :hidden :auto))
+  ("-webkit-line-clamp" nil :none #'p-line-clamp)
+  ("-webkit-box-orient" nil :horizontal (p-kw :horizontal :vertical :inline-axis :block-axis))
+  ("text-wrap-mode" t :wrap (p-kw :wrap :nowrap))
+  ("fill" t +black+ (p-any (p-kw :none :context-fill :context-stroke) #'p-color))
+  ("stroke" t :none (p-any (p-kw :none :context-fill :context-stroke) #'p-color))
+  ("stroke-width" t 1d0 (p-any #'p-lp #'p-number))
+  ("fill-opacity" t 1 #'p-opacity)
+  ("stroke-opacity" t 1 #'p-opacity)
+  ("fill-rule" t :nonzero (p-kw :nonzero :evenodd))
+  ("stroke-linecap" t :butt (p-kw :butt :round :square))
+  ("stroke-linejoin" t :miter (p-kw :miter :round :bevel :arcs :miter-clip)))
+
+;;; ---- aliases: logical properties (horizontal-tb, ltr) and prefixes
+
+(loop for (alias target) on
+      '("margin-inline-start" "margin-left" "margin-inline-end" "margin-right"
+        "margin-block-start" "margin-top" "margin-block-end" "margin-bottom"
+        "padding-inline-start" "padding-left" "padding-inline-end" "padding-right"
+        "padding-block-start" "padding-top" "padding-block-end" "padding-bottom"
+        "inset-inline-start" "left" "inset-inline-end" "right"
+        "inset-block-start" "top" "inset-block-end" "bottom"
+        "inline-size" "width" "block-size" "height"
+        "min-inline-size" "min-width" "min-block-size" "min-height"
+        "max-inline-size" "max-width" "max-block-size" "max-height"
+        "border-inline-start-width" "border-left-width"
+        "border-inline-end-width" "border-right-width"
+        "border-block-start-width" "border-top-width"
+        "border-block-end-width" "border-bottom-width"
+        "border-inline-start-style" "border-left-style"
+        "border-inline-end-style" "border-right-style"
+        "border-block-start-style" "border-top-style"
+        "border-block-end-style" "border-bottom-style"
+        "border-inline-start-color" "border-left-color"
+        "border-inline-end-color" "border-right-color"
+        "border-block-start-color" "border-top-color"
+        "border-block-end-color" "border-bottom-color"
+        "border-start-start-radius" "border-top-left-radius"
+        "border-start-end-radius" "border-top-right-radius"
+        "border-end-start-radius" "border-bottom-left-radius"
+        "border-end-end-radius" "border-bottom-right-radius"
+        "border-inline-start" "border-left" "border-inline-end" "border-right"
+        "border-block-start" "border-top" "border-block-end" "border-bottom"
+        "overflow-inline" "overflow-x" "overflow-block" "overflow-y"
+        "word-wrap" "overflow-wrap" "grid-row-gap" "row-gap" "grid-column-gap" "column-gap"
+        "grid-gap" "gap"
+        "-webkit-box-sizing" "box-sizing" "-moz-box-sizing" "box-sizing"
+        "-webkit-border-radius" "border-radius" "-moz-border-radius" "border-radius"
+        "-webkit-box-shadow" "box-shadow" "-moz-box-shadow" "box-shadow"
+        "-webkit-transform" "transform" "-ms-transform" "transform" "-moz-transform" "transform"
+        "-webkit-transition" "transition" "-webkit-animation" "animation"
+        "-webkit-appearance" "appearance" "-moz-appearance" "appearance"
+        "-webkit-user-select" "user-select" "-moz-user-select" "user-select"
+        "-ms-user-select" "user-select"
+        "-webkit-flex" "flex" "-ms-flex" "flex" "-webkit-box-flex" "flex-grow"
+        "-webkit-flex-direction" "flex-direction" "-ms-flex-direction" "flex-direction"
+        "-webkit-flex-wrap" "flex-wrap" "-ms-flex-wrap" "flex-wrap"
+        "-webkit-flex-flow" "flex-flow" "-webkit-flex-grow" "flex-grow"
+        "-webkit-flex-shrink" "flex-shrink" "-webkit-flex-basis" "flex-basis"
+        "-webkit-justify-content" "justify-content" "-webkit-align-items" "align-items"
+        "-webkit-align-self" "align-self" "-webkit-align-content" "align-content"
+        "-webkit-order" "order" "-ms-flex-order" "order"
+        "-webkit-box-align" "align-items" "-webkit-box-pack" "justify-content"
+        "-ms-flex-align" "align-items" "-ms-flex-pack" "justify-content"
+        "-webkit-background-size" "background-size" "-webkit-background-clip" "background-clip"
+        "-webkit-opacity" "opacity" "-moz-opacity" "opacity"
+        "-webkit-filter" "filter" "-webkit-clip-path" "clip-path"
+        "-webkit-mask-image" "mask-image" "-webkit-columns" "columns"
+        "-webkit-column-count" "column-count" "-moz-column-count" "column-count"
+        "-webkit-text-decoration" "text-decoration"
+        "-webkit-hyphens" "hyphens" "-ms-hyphens" "hyphens" "-moz-hyphens" "hyphens"
+        "-moz-tab-size" "tab-size" "-webkit-text-size-adjust" "text-size-adjust"
+        "font-variant" "font-variant-caps" "page-break-inside" "break-inside")
+      by #'cddr
+      do (setf (gethash alias *aliases*) target))
+
+;;; ---- shorthands
+
+(defmacro defshorthand (name longhands (values) &body body)
+  "BODY returns a list of (longhand-name . specified-value), or NIL."
+  `(setf (gethash ,name *shorthands*)
+         (cons (lambda (,values) (block fail ,@body)) ',longhands)))
+
+(defun shorthand-longhands (name)
+  (cdr (gethash name *shorthands*)))
+
+(defun parse-longhand (name values)
+  (let ((prop (find-prop name)))
+    (and prop (funcall (prop-parser prop) values))))
+
+(defun expand-sides (names values)
+  "1 to 4 values for top, right, bottom, left."
+  (let ((n (length values)))
+    (and (<= 1 n 4)
+         (let* ((top (list (first values)))
+                (right (if (>= n 2) (list (second values)) top))
+                (bottom (if (>= n 3) (list (third values)) top))
+                (left (if (>= n 4) (list (fourth values)) right))
+                (result (loop for name in names
+                              for v in (list top right bottom left)
+                              collect (cons name (parse-longhand name v)))))
+           (and (every #'cdr result) result)))))
+
+(defmacro def-sides-shorthand (name &rest longhands)
+  `(defshorthand ,name ,longhands (values) (expand-sides ',longhands values)))
+
+(def-sides-shorthand "margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
+(def-sides-shorthand "padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
+(def-sides-shorthand "inset" "top" "right" "bottom" "left")
+(def-sides-shorthand "border-width" "border-top-width" "border-right-width"
+  "border-bottom-width" "border-left-width")
+(def-sides-shorthand "border-style" "border-top-style" "border-right-style"
+  "border-bottom-style" "border-left-style")
+(def-sides-shorthand "border-color" "border-top-color" "border-right-color"
+  "border-bottom-color" "border-left-color")
+
+(defun expand-pair (first second values)
+  (and (<= 1 (length values) 2)
+       (let ((a (parse-longhand first (list (first values))))
+             (b (parse-longhand second (list (or (second values) (first values))))))
+         (and a b (list (cons first a) (cons second b))))))
+
+(defmacro def-pair-shorthand (name first second)
+  `(defshorthand ,name (,first ,second) (values) (expand-pair ,first ,second values)))
+
+(def-pair-shorthand "margin-inline" "margin-left" "margin-right")
+(def-pair-shorthand "margin-block" "margin-top" "margin-bottom")
+(def-pair-shorthand "padding-inline" "padding-left" "padding-right")
+(def-pair-shorthand "padding-block" "padding-top" "padding-bottom")
+(def-pair-shorthand "inset-inline" "left" "right")
+(def-pair-shorthand "inset-block" "top" "bottom")
+(def-pair-shorthand "overflow" "overflow-x" "overflow-y")
+(def-pair-shorthand "gap" "row-gap" "column-gap")
+(def-pair-shorthand "border-inline-width" "border-left-width" "border-right-width")
+(def-pair-shorthand "border-block-width" "border-top-width" "border-bottom-width")
+(def-pair-shorthand "border-inline-style" "border-left-style" "border-right-style")
+(def-pair-shorthand "border-block-style" "border-top-style" "border-bottom-style")
+(def-pair-shorthand "border-inline-color" "border-left-color" "border-right-color")
+(def-pair-shorthand "border-block-color" "border-top-color" "border-bottom-color")
+(def-pair-shorthand "place-content" "align-content" "justify-content")
+(def-pair-shorthand "place-items" "align-items" "justify-items")
+(def-pair-shorthand "place-self" "align-self" "justify-self")
+
+(defun parse-border-triple (values)
+  "width || style || color: three values (NIL where absent), or :INVALID."
+  (let ((width nil) (style nil) (color nil))
+    (dolist (v values (values width style color))
+      (let ((one (list v)))
+        (cond ((and (null style) (p-line-style one)) (setf style (p-line-style one)))
+              ((and (null width) (p-line-width one)) (setf width (p-line-width one)))
+              ((and (null color) (p-color one)) (setf color (p-color one)))
+              (t (return :invalid)))))))
+
+(defun expand-border (sides values)
+  (multiple-value-bind (width style color) (parse-border-triple values)
+    (and (not (eq width :invalid))
+         (loop for side in sides
+               append (list (cons (concat "border-" side "-width") (or width 3d0))
+                            (cons (concat "border-" side "-style") (or style :none))
+                            (cons (concat "border-" side "-color") (or color :currentcolor)))))))
+
+(defshorthand "border" ("border-top-width" "border-top-style" "border-top-color"
+                        "border-right-width" "border-right-style" "border-right-color"
+                        "border-bottom-width" "border-bottom-style" "border-bottom-color"
+                        "border-left-width" "border-left-style" "border-left-color")
+    (values)
+  (expand-border '("top" "right" "bottom" "left") values))
+
+(defshorthand "border-top" ("border-top-width" "border-top-style" "border-top-color") (values)
+  (expand-border '("top") values))
+(defshorthand "border-right" ("border-right-width" "border-right-style" "border-right-color")
+    (values)
+  (expand-border '("right") values))
+(defshorthand "border-bottom" ("border-bottom-width" "border-bottom-style"
+                               "border-bottom-color")
+    (values)
+  (expand-border '("bottom") values))
+(defshorthand "border-left" ("border-left-width" "border-left-style" "border-left-color")
+    (values)
+  (expand-border '("left") values))
+(defshorthand "border-inline" ("border-left-width" "border-left-style" "border-left-color"
+                               "border-right-width" "border-right-style" "border-right-color")
+    (values)
+  (expand-border '("left" "right") values))
+(defshorthand "border-block" ("border-top-width" "border-top-style" "border-top-color"
+                              "border-bottom-width" "border-bottom-style"
+                              "border-bottom-color")
+    (values)
+  (expand-border '("top" "bottom") values))
+
+(defshorthand "outline" ("outline-width" "outline-style" "outline-color") (values)
+  (let ((width nil) (style nil) (color nil))
+    (dolist (v values)
+      (let ((one (list v)))
+        (cond ((and (null style) (parse-longhand "outline-style" one))
+               (setf style (parse-longhand "outline-style" one)))
+              ((and (null width) (p-line-width one)) (setf width (p-line-width one)))
+              ((and (null color) (parse-longhand "outline-color" one))
+               (setf color (parse-longhand "outline-color" one)))
+              (t (return-from fail nil)))))
+    (list (cons "outline-width" (or width 3d0))
+          (cons "outline-style" (or style :none))
+          (cons "outline-color" (or color :currentcolor)))))
+
+(defshorthand "border-radius" ("border-top-left-radius" "border-top-right-radius"
+                               "border-bottom-right-radius" "border-bottom-left-radius")
+    (values)
+  (let* ((slash (position #\/ values))
+         (horizontal (if slash (subseq values 0 slash) values))
+         (vertical (if slash (nthcdr (1+ slash) values) horizontal)))
+    (flet ((four (list)
+             (let ((n (length list))
+                   (parsed (mapcar (lambda (v) (parse-length-percentage v nil)) list)))
+               (and (<= 1 n 4) (notany #'null parsed)
+                    (let* ((a (first parsed))
+                           (b (if (>= n 2) (second parsed) a))
+                           (c (if (>= n 3) (third parsed) a))
+                           (d (if (>= n 4) (fourth parsed) b)))
+                      (list a b c d))))))
+      (let ((h (four horizontal)) (v (four vertical)))
+        (and h v
+             (loop for name in '("border-top-left-radius" "border-top-right-radius"
+                                 "border-bottom-right-radius" "border-bottom-left-radius")
+                   for x in h
+                   for y in v
+                   collect (cons name (cons x y))))))))
+
+(defshorthand "background" ("background-color" "background-image" "background-position"
+                            "background-size" "background-repeat" "background-attachment"
+                            "background-origin" "background-clip")
+    (values)
+  (let ((layers (split-on-comma values))
+        (color nil)
+        (images '()) (positions '()) (sizes '()) (repeats '()) (attachments '())
+        (origins '()) (clips '()))
+    (loop for (layer . more) on layers
+          do (let ((image nil) (position nil) (size nil) (repeat nil) (attachment nil)
+                   (origin nil) (clip nil)
+                   (rest layer))
+               (when (null layer) (return-from fail nil))
+               (loop while rest
+                     do (let* ((v (first rest)) (one (list v)))
+                          (cond
+                            ((and (null image) (parse-image v))
+                             (setf image (parse-image v)) (pop rest))
+                            ((and (null repeat) (p-bg-repeat one))
+                             ;; up to two repeat keywords
+                             (if (and (cdr rest) (p-bg-repeat (list v (second rest))))
+                                 (progn (setf repeat (p-bg-repeat (list v (second rest))))
+                                        (setf rest (cddr rest)))
+                                 (progn (setf repeat (p-bg-repeat one)) (pop rest))))
+                            ((and (null attachment)
+                                  (member (value-keyword v) '(:scroll :fixed :local)))
+                             (setf attachment (value-keyword v)) (pop rest))
+                            ((member (value-keyword v) '(:border-box :padding-box :content-box
+                                                         :text))
+                             (cond ((null origin)
+                                    (setf origin (value-keyword v) clip (value-keyword v)))
+                                   (t (setf clip (value-keyword v))))
+                             (pop rest))
+                            ((and (null position)
+                                  (or (parse-length-percentage v)
+                                      (member (value-keyword v) '(:left :right :top :bottom
+                                                                  :center))))
+                             ;; the longest run of position values
+                             (let ((run '()))
+                               (loop while (and rest
+                                                (< (length run) 4)
+                                                (or (parse-length-percentage (first rest))
+                                                    (member (value-keyword (first rest))
+                                                            '(:left :right :top :bottom
+                                                              :center))))
+                                     do (push (pop rest) run))
+                               (setf run (nreverse run))
+                               (loop
+                                 (setf position (p-position run))
+                                 (when (or position (null run)) (return))
+                                 (push (lastcar run) rest)
+                                 (setf run (butlast run)))
+                               (unless position (return-from fail nil)))
+                             (when (eql (first rest) #\/)
+                               (pop rest)
+                               (let ((two (and (cdr rest) (p-bg-size (list (first rest)
+                                                                           (second rest))))))
+                                 (cond (two (setf size two rest (cddr rest)))
+                                       ((and rest (p-bg-size (list (first rest))))
+                                        (setf size (p-bg-size (list (pop rest)))))
+                                       (t (return-from fail nil))))))
+                            ((and (null more) (null color) (parse-color v))
+                             (setf color (parse-color v)) (pop rest))
+                            (t (return-from fail nil)))))
+               (push (or image :none) images)
+               (push (or position (cons (make-pct 0) (make-pct 0))) positions)
+               (push (or size '(:auto . :auto)) sizes)
+               (push (or repeat '(:repeat . :repeat)) repeats)
+               (push (or attachment :scroll) attachments)
+               (push (or origin :padding-box) origins)
+               (push (or clip :border-box) clips)))
+    (list (cons "background-color" (or color +transparent+))
+          (cons "background-image" (nreverse images))
+          (cons "background-position" (nreverse positions))
+          (cons "background-size" (nreverse sizes))
+          (cons "background-repeat" (nreverse repeats))
+          (cons "background-attachment" (nreverse attachments))
+          (cons "background-origin" (nreverse origins))
+          (cons "background-clip" (nreverse clips)))))
+
+(defshorthand "font" ("font-style" "font-variant-caps" "font-weight" "font-stretch"
+                      "font-size" "line-height" "font-family")
+    (values)
+  (let ((style nil) (variant nil) (weight nil) (stretch nil) (size nil) (line-height nil)
+        (rest values))
+    (cond
+      ((and (null (cdr values))
+            (member (value-keyword (first values))
+                    '(:caption :icon :menu :message-box :small-caption :status-bar)))
+       (list (cons "font-style" :normal) (cons "font-variant-caps" :normal)
+             (cons "font-weight" 400) (cons "font-stretch" :normal)
+             (cons "font-size" 13.333333d0) (cons "line-height" :normal)
+             (cons "font-family" '(:system-ui))))
+      (t
+       (loop while rest
+             do (let* ((v (first rest)) (one (list v)) (k (value-keyword v)))
+                  (cond ((eq k :normal) (pop rest))
+                        ((and (null style) (member k '(:italic :oblique)))
+                         (setf style k) (pop rest))
+                        ((and (null variant) (eq k :small-caps)) (setf variant k) (pop rest))
+                        ((and (null weight) (p-font-weight one))
+                         (setf weight (p-font-weight one)) (pop rest))
+                        ((and (null stretch) k (parse-longhand "font-stretch" one))
+                         (setf stretch k) (pop rest))
+                        (t (return)))))
+       (setf size (and rest (p-font-size (list (pop rest)))))
+       (unless size (return-from fail nil))
+       (when (eql (first rest) #\/)
+         (pop rest)
+         (setf line-height (and rest (p-line-height (list (pop rest)))))
+         (unless line-height (return-from fail nil)))
+       (let ((family (p-font-family rest)))
+         (and family
+              (list (cons "font-style" (or style :normal))
+                    (cons "font-variant-caps" (or variant :normal))
+                    (cons "font-weight" (or weight 400))
+                    (cons "font-stretch" (or stretch :normal))
+                    (cons "font-size" size)
+                    (cons "line-height" (or line-height :normal))
+                    (cons "font-family" family))))))))
+
+(defshorthand "list-style" ("list-style-type" "list-style-position" "list-style-image")
+    (values)
+  (let ((type nil) (position nil) (image nil) (none 0))
+    (dolist (v values)
+      (let ((k (value-keyword v)))
+        (cond ((eq k :none) (incf none))
+              ((and (null position) (member k '(:inside :outside))) (setf position k))
+              ((and (null image) (not k) (parse-image v)) (setf image (parse-image v)))
+              ((and (null type) k) (setf type k))
+              ((and (null type) (consp v) (eq (car v) :string)) (setf type (cdr v)))
+              (t (return-from fail nil)))))
+    (when (> none 2) (return-from fail nil))
+    (list (cons "list-style-type" (or type (if (plusp none) :none :disc)))
+          (cons "list-style-position" (or position :outside))
+          (cons "list-style-image" (or image :none)))))
+
+(defshorthand "flex" ("flex-grow" "flex-shrink" "flex-basis") (values)
+  (let ((k (value-keyword (single values))))
+    (cond ((eq k :none) (list (cons "flex-grow" 0) (cons "flex-shrink" 0)
+                              (cons "flex-basis" :auto)))
+          ((eq k :auto) (list (cons "flex-grow" 1) (cons "flex-shrink" 1)
+                              (cons "flex-basis" :auto)))
+          (t
+           (let ((grow nil) (shrink nil) (basis nil))
+             (dolist (v values)
+               (cond ((and (token-number-p v) (null grow)) (setf grow (cdr v)))
+                     ((and (token-number-p v) (null shrink) (null basis)) (setf shrink (cdr v)))
+                     ((and (token-number-p v) (zerop (cdr v)) (null basis)) (setf basis 0d0))
+                     ((and (null basis) (p-flex-basis (list v)))
+                      (setf basis (p-flex-basis (list v))))
+                     ((and (null grow) (parse-number-value v nil))
+                      (setf grow (parse-number-value v nil)))
+                     (t (return-from fail nil))))
+             (and (or grow basis)
+                  (list (cons "flex-grow" (or grow 1))
+                        (cons "flex-shrink" (or shrink 1))
+                        (cons "flex-basis" (or basis (make-pct 0))))))))))
+
+(defshorthand "flex-flow" ("flex-direction" "flex-wrap") (values)
+  (let ((direction nil) (wrap nil))
+    (dolist (v values)
+      (let ((k (value-keyword v)))
+        (cond ((member k '(:row :row-reverse :column :column-reverse)) (setf direction k))
+              ((member k '(:nowrap :wrap :wrap-reverse)) (setf wrap k))
+              (t (return-from fail nil)))))
+    (list (cons "flex-direction" (or direction :row))
+          (cons "flex-wrap" (or wrap :nowrap)))))
+
+(defshorthand "text-decoration" ("text-decoration-line" "text-decoration-color"
+                                 "text-decoration-style" "text-decoration-thickness")
+    (values)
+  (let ((lines '()) (color nil) (style nil) (thickness nil) (none nil))
+    (dolist (v values)
+      (let ((k (value-keyword v)))
+        (cond ((eq k :none) (setf none t))
+              ((member k '(:underline :overline :line-through :blink)) (push k lines))
+              ((member k '(:solid :double :dotted :dashed :wavy)) (setf style k))
+              ((member k '(:auto :from-font)) (setf thickness k))
+              ((parse-color v) (setf color (parse-color v)))
+              ((parse-length-percentage v) (setf thickness (parse-length-percentage v)))
+              (t (return-from fail nil)))))
+    (list (cons "text-decoration-line" (if (or none (null lines))
+                                           :none
+                                           (remove :blink (nreverse lines))))
+          (cons "text-decoration-color" (or color :currentcolor))
+          (cons "text-decoration-style" (or style :solid))
+          (cons "text-decoration-thickness" (or thickness :auto)))))
+
+(defshorthand "white-space" ("white-space" "text-wrap-mode") (values)
+  (let ((v (parse-longhand "white-space" values)))
+    (and v (list (cons "white-space" (case v
+                                       ((:-webkit-nowrap) :nowrap)
+                                       ((:-moz-pre-wrap) :pre-wrap)
+                                       (t v)))
+                 (cons "text-wrap-mode" (if (member v '(:nowrap :pre :-webkit-nowrap))
+                                            :nowrap
+                                            :wrap))))))
+
+(defshorthand "text-wrap" ("text-wrap-mode") (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((member :nowrap keys) (list (cons "text-wrap-mode" :nowrap)))
+          ((every (lambda (k) (member k '(:wrap :balance :pretty :stable :auto))) keys)
+           (list (cons "text-wrap-mode" :wrap)))
+          (t nil))))
+
+(defun expand-grid-placement (start end values)
+  (let* ((slash (position #\/ values))
+         (first (if slash (subseq values 0 slash) values))
+         (second (and slash (nthcdr (1+ slash) values)))
+         (a (p-grid-line first))
+         (b (if second
+                (p-grid-line second)
+                (if (and (consp a) (eq (car a) :name)) a :auto))))
+    (and a b (list (cons start a) (cons end b)))))
+
+(defshorthand "grid-row" ("grid-row-start" "grid-row-end") (values)
+  (expand-grid-placement "grid-row-start" "grid-row-end" values))
+(defshorthand "grid-column" ("grid-column-start" "grid-column-end") (values)
+  (expand-grid-placement "grid-column-start" "grid-column-end" values))
+
+(defshorthand "grid-area" ("grid-row-start" "grid-column-start" "grid-row-end"
+                           "grid-column-end")
+    (values)
+  (let ((parts '()) (current '()))
+    (dolist (v values)
+      (if (eql v #\/)
+          (progn (push (nreverse current) parts) (setf current '()))
+          (push v current)))
+    (push (nreverse current) parts)
+    (setf parts (nreverse parts))
+    (let* ((lines (mapcar #'p-grid-line parts))
+           (row-start (first lines))
+           (named (and (consp row-start) (eq (car row-start) :name))))
+      (and (<= 1 (length lines) 4) (notany #'null lines)
+           (let* ((column-start (or (second lines) (if named row-start :auto)))
+                  (row-end (or (third lines) (if named row-start :auto)))
+                  (column-end (or (fourth lines)
+                                  (if (and (consp column-start) (eq (car column-start) :name))
+                                      column-start
+                                      :auto))))
+             (list (cons "grid-row-start" row-start)
+                   (cons "grid-column-start" column-start)
+                   (cons "grid-row-end" row-end)
+                   (cons "grid-column-end" column-end)))))))
+
+(defshorthand "grid-template" ("grid-template-rows" "grid-template-columns"
+                               "grid-template-areas")
+    (values)
+  (cond ((eq (value-keyword (single values)) :none)
+         (list (cons "grid-template-rows" :none) (cons "grid-template-columns" :none)
+               (cons "grid-template-areas" :none)))
+        ((find-if (lambda (v) (and (consp v) (eq (car v) :string))) values)
+         ;; [ <string> <track-size>? ]+ [ / <column-list> ]?
+         (let* ((slash (position #\/ values))
+                (row-part (if slash (subseq values 0 slash) values))
+                (columns (if slash (p-track-list (nthcdr (1+ slash) values)) :none))
+                (areas '()) (rows '()))
+           (loop while row-part
+                 do (let ((v (pop row-part)))
+                      (cond ((and (consp v) (eq (car v) :string))
+                             (push (split-ascii-whitespace (cdr v)) areas)
+                             (if (and row-part (p-track-size (first row-part)))
+                                 (push (p-track-size (pop row-part)) rows)
+                                 (push :auto rows)))
+                            ((and (consp v) (eq (car v) :block)))
+                            (t (return-from fail nil)))))
+           (and columns
+                (list (cons "grid-template-rows" (nreverse rows))
+                      (cons "grid-template-columns" columns)
+                      (cons "grid-template-areas" (nreverse areas))))))
+        (t
+         (let ((slash (position #\/ values)))
+           (and slash
+                (let ((rows (p-track-list (subseq values 0 slash)))
+                      (columns (p-track-list (nthcdr (1+ slash) values))))
+                  (and rows columns
+                       (list (cons "grid-template-rows" rows)
+                             (cons "grid-template-columns" columns)
+                             (cons "grid-template-areas" :none)))))))))
+
+(defshorthand "grid" ("grid-template-rows" "grid-template-columns" "grid-template-areas")
+    (values)
+  (funcall (car (gethash "grid-template" *shorthands*)) values))
+
+(defshorthand "columns" ("column-count" "column-width") (values)
+  (let ((count :auto) (width :auto))
+    (dolist (v values)
+      (cond ((eq (value-keyword v) :auto))
+            ((and (token-number-p v) (integerp (cdr v))) (setf count (cdr v)))
+            ((parse-length v nil) (setf width (parse-length v nil)))
+            (t (return-from fail nil))))
+    (list (cons "column-count" count) (cons "column-width" width))))
+
+(defun expand-time-shorthand (prefix values name-property)
+  "transition / animation: keep the names, durations and delays."
+  (let ((names '()) (durations '()) (delays '()))
+    (dolist (part (split-on-comma values))
+      (let ((name nil) (times '()))
+        (dolist (v part)
+          (cond ((token-dimension-p v)
+                 (let ((d (dimension-value v)))
+                   (when (member (dim-unit d) *time-units*) (push (dim-px d) times))))
+                ((and (ident-p v) (null name)
+                      (not (member (value-keyword v)
+                                   '(:ease :ease-in :ease-out :ease-in-out :linear :step-start
+                                     :step-end :infinite :normal :reverse :alternate
+                                     :alternate-reverse :forwards :backwards :both :running
+                                     :paused :allow-discrete))))
+                 (setf name (ident-name v)))))
+        (setf times (nreverse times))
+        (push (or name (if (string= prefix "transition") "all" "none")) names)
+        (push (or (first times) 0d0) durations)
+        (push (or (second times) 0d0) delays)))
+    (list (cons name-property (nreverse names))
+          (cons (concat prefix "-duration") (nreverse durations))
+          (cons (concat prefix "-delay") (nreverse delays)))))
+
+(defshorthand "transition" ("transition-property" "transition-duration" "transition-delay")
+    (values)
+  (expand-time-shorthand "transition" values "transition-property"))
+
+(defshorthand "animation" ("animation-name" "animation-duration" "animation-delay") (values)
+  (expand-time-shorthand "animation" values "animation-name"))
+
+;;; "all" resets every property except direction and unicode-bidi.
+(defun all-longhand-names ()
+  (loop for i from 2 below +prop-count+
+        for name = (prop-name (svref *props* i))
+        unless (member name '("direction" "unicode-bidi") :test #'string=)
+          collect name))
+
+;;; ---- declarations to (property . value) entries
+
+(defun css-wide-keyword-p (values)
+  (let ((k (value-keyword (single values))))
+    (and (member k '(:inherit :initial :unset :revert :revert-layer)) k)))
+
+(defun contains-var-p (values)
+  (dolist (v values nil)
+    (when (and (consp v)
+               (or (and (eq (car v) :fn)
+                        (or (member (cadr v) '("var" "env") :test #'string=)
+                            (contains-var-p (cddr v))))
+                   (and (eq (car v) :block) (contains-var-p (cddr v)))))
+      (return t))))
+
+(defun parse-property-value (name values)
+  "Expand the declaration NAME: VALUES (component values, whitespace kept)
+into a list of (PROP . specified-value).  NIL when it is invalid or the
+property is not known.  A value is a keyword, a parsed value or a PENDING."
+  (let* ((name (or (gethash name *aliases*) name))
+         (shorthand (gethash name *shorthands*))
+         (prop (and (not shorthand) (find-prop name))))
+    (cond
+      ((string= name "all")
+       (let ((k (css-wide-keyword-p (split-on-ws values))))
+         (and k (mapcar (lambda (n) (cons (find-prop n) k)) (all-longhand-names)))))
+      ((and (null shorthand) (null prop)) nil)
+      (t
+       (let* ((stripped (split-on-ws values))
+              (wide (css-wide-keyword-p stripped)))
+         (cond
+           (wide
+            (if shorthand
+                (mapcar (lambda (n) (cons (find-prop n) wide)) (cdr shorthand))
+                (list (cons prop wide))))
+           ((contains-var-p values)
+            (if shorthand
+                (mapcar (lambda (n) (cons (find-prop n) (make-pending values name n)))
+                        (cdr shorthand))
+                (list (cons prop (make-pending values nil name)))))
+           (shorthand
+            (let ((expansion (funcall (car shorthand) stripped)))
+              (and expansion
+                   (let ((given (mapcar (lambda (pair) (cons (find-prop (car pair)) (cdr pair)))
+                                        expansion)))
+                     ;; longhands the expansion did not mention are reset
+                     (dolist (n (cdr shorthand))
+                       (unless (assoc (find-prop n) given)
+                         (push (cons (find-prop n) :initial) given)))
+                     given))))
+           (t
+            (let ((value (funcall (prop-parser prop) stripped)))
+              (and value (list (cons prop value)))))))))))
+
+(defun expand-declaration (decl)
+  "The (PROP . value) entries of DECL (cached); NIL for custom properties
+and invalid declarations."
+  (let ((parsed (decl-parsed decl)))
+    (if (eq parsed :unparsed)
+        (setf (decl-parsed decl)
+              (if (string-prefix-p "--" (decl-name decl))
+                  nil
+                  (parse-property-value (decl-name decl) (decl-value decl))))
+        parsed)))

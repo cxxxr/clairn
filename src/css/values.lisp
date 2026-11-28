@@ -1,0 +1,803 @@
+;;;; CSS values: lengths, percentages, calc(), colors, urls and images.
+;;;;
+;;;; Specified values are made by the parsers here from component values;
+;;;; COMPUTE-VALUE turns them into computed values:
+;;;;
+;;;;   keyword            a Lisp keyword (:auto, :block ...)
+;;;;   number             a real
+;;;;   length             DIM (value, unit)        computed: a double-float, in px
+;;;;   percentage         PCT
+;;;;   calc()             CALC (an expression)     computed: a number, or a CALC
+;;;;                                               whose lengths are px
+;;;;   color              COLOR, or :currentcolor
+;;;;   url                CSS-URL
+;;;;   gradient           GRADIENT
+
+(in-package :clairn.css)
+
+(export '(dim dim-p make-dim dim-value dim-unit
+          pct pct-p make-pct pct-value
+          calc calc-p calc-tree
+          color color-p make-color color-r color-g color-b color-a
+          +transparent+ +black+ +white+ parse-color color-string color-equal
+          css-url css-url-p css-url-string make-css-url
+          gradient gradient-p gradient-kind gradient-repeating gradient-args gradient-stops
+          parse-length parse-length-percentage parse-number-value parse-integer-value
+          parse-calc parse-image
+          compute-value compute-length resolve-lp resolve-lp-or-zero lp-auto-p lp-definite-p
+          *em* *rem* *vw* *vh* *line-height-px* *base-url*
+          keyword-of value-keyword serialize-value format-px))
+
+(defstruct (dim (:constructor make-dim (value unit)))
+  (value 0 :type real)
+  (unit :px :type keyword))
+
+(defstruct (pct (:constructor make-pct (value)))
+  (value 0 :type real))
+
+(defstruct (calc (:constructor make-calc (tree)))
+  tree)
+
+(defstruct (color (:constructor make-color (r g b &optional (a 1))))
+  (r 0 :type (integer 0 255))
+  (g 0 :type (integer 0 255))
+  (b 0 :type (integer 0 255))
+  (a 1 :type real))
+
+(defstruct (css-url (:constructor make-css-url (string)))
+  (string "" :type string))
+
+(defstruct gradient
+  (kind :linear)             ; :linear :radial :conic
+  (repeating nil)
+  (args nil)                 ; direction / shape arguments (component values, parsed)
+  (stops '()))               ; list of (color . position or NIL)
+
+(defvar +transparent+ (make-color 0 0 0 0))
+(defvar +black+ (make-color 0 0 0 1))
+(defvar +white+ (make-color 255 255 255 1))
+
+(defun color-equal (a b)
+  (and (color-p a) (color-p b)
+       (= (color-r a) (color-r b)) (= (color-g a) (color-g b))
+       (= (color-b a) (color-b b)) (= (color-a a) (color-a b))))
+
+(defvar *base-url* nil "The URL that relative url()s are resolved against.")
+
+;;; ---- keywords
+
+(defvar *keyword-cache* (make-hash-table :test 'equal))
+
+(defun keyword-of (name)
+  "The Lisp keyword for the CSS identifier NAME (ASCII case is ignored)."
+  (or (gethash name *keyword-cache*)
+      (setf (gethash name *keyword-cache*)
+            (intern (string-upcase (ascii-downcase name)) :keyword))))
+
+(defun value-keyword (value)
+  "The keyword of the identifier token VALUE, or NIL."
+  (and (ident-p value) (keyword-of (ident-name value))))
+
+;;; ---- lengths
+
+(defparameter *length-units*
+  '(:px :em :rem :ex :ch :vw :vh :vmin :vmax :svw :svh :lvw :lvh :dvw :dvh
+    :vi :vb :svi :svb :lvi :lvb :dvi :dvb :svmin :svmax :lvmin :lvmax :dvmin :dvmax
+    :cm :mm :q :in :pt :pc :lh :rlh :cap :ic :rex :rch :rcap :ric
+    :cqw :cqh :cqi :cqb :cqmin :cqmax))
+
+(defparameter *angle-units* '(:deg :rad :grad :turn))
+(defparameter *time-units* '(:s :ms))
+
+(defun dimension-value (token)
+  "A DIM for the dimension TOKEN (any unit), or NIL."
+  (and (token-dimension-p token)
+       (make-dim (cadr token) (keyword-of (cddr token)))))
+
+(defun parse-length (value &optional (allow-negative t) quirk)
+  "The specified length for the component VALUE: a DIM, 0, a CALC; or NIL.
+QUIRK: a unitless number is px (presentational attributes, quirks mode)."
+  (cond ((token-dimension-p value)
+         (let ((unit (keyword-of (cddr value))))
+           (and (member unit *length-units*)
+                (or allow-negative (>= (cadr value) 0))
+                (if (eq unit :px)
+                    (coerce (cadr value) 'double-float)
+                    (make-dim (cadr value) unit)))))
+        ((token-number-p value)
+         (cond ((zerop (cdr value)) 0d0)
+               ((and quirk (or allow-negative (>= (cdr value) 0)))
+                (coerce (cdr value) 'double-float))
+               (t nil)))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (let ((calc (parse-calc value)))
+           (and calc (calc-type-ok-p calc :length) calc)))
+        (t nil)))
+
+(defun parse-length-percentage (value &optional (allow-negative t) quirk)
+  (cond ((token-percentage-p value)
+         (and (or allow-negative (>= (cdr value) 0))
+              (make-pct (cdr value))))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (parse-calc value))
+        (t (parse-length value allow-negative quirk))))
+
+(defun parse-number-value (value &optional (allow-negative t))
+  (cond ((token-number-p value)
+         (and (or allow-negative (>= (cdr value) 0)) (cdr value)))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (let ((calc (parse-calc value)))
+           (and calc (calc-type-ok-p calc :number) calc)))
+        (t nil)))
+
+(defun parse-integer-value (value)
+  (cond ((and (token-number-p value) (integerp (cdr value))) (cdr value))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (let ((calc (parse-calc value)))
+           (and calc (calc-type-ok-p calc :number) calc)))
+        (t nil)))
+
+;;; ---- calc()
+
+(defun math-function-p (name)
+  (member name '("calc" "min" "max" "clamp" "-webkit-calc" "round" "mod" "rem" "abs"
+                 "sign" "sqrt" "pow" "hypot" "sin" "cos" "tan" "exp" "log")
+          :test #'string=))
+
+(defun parse-calc (value)
+  "A CALC for the math function VALUE, or NIL when malformed."
+  (let ((tree (parse-calc-function value)))
+    (and tree (make-calc tree))))
+
+(defun parse-calc-function (value)
+  (let ((name (fn-name value)))
+    (cond ((or (string= name "calc") (string= name "-webkit-calc"))
+           (parse-calc-sum (split-calc-tokens (fn-args value))))
+          (t
+           (let ((args (mapcar (lambda (part) (parse-calc-sum (split-calc-tokens part)))
+                               (split-on-comma (fn-args value)))))
+             (and (notany #'null args)
+                  (cond ((string= name "min") (cons :min args))
+                        ((string= name "max") (cons :max args))
+                        ((and (string= name "clamp") (= (length args) 3))
+                         (list :max (first args) (list :min (second args) (third args))))
+                        ((and (string= name "abs") (= (length args) 1)) (cons :abs args))
+                        ((and (string= name "sign") (= (length args) 1)) (cons :sign args))
+                        ((and (string= name "round") (<= 1 (length args) 2))
+                         (cons :round args))
+                        ((and (string= name "sqrt") (= (length args) 1)) (cons :sqrt args))
+                        ((and (string= name "pow") (= (length args) 2)) (cons :pow args))
+                        ((and (member name '("mod" "rem") :test #'string=)
+                              (= (length args) 2))
+                         (cons :mod args))
+                        (t nil))))))))
+
+(defun split-calc-tokens (values)
+  "The component values of a calc() sum, with whitespace kept only as the
+:ws that must surround + and -."
+  (strip-ws values))
+
+(defun parse-calc-sum (values)
+  "Parse  product [ws (+|-) ws product]*  ; a tree or NIL."
+  (let ((terms '()) (current '()) (ops '()))
+    ;; split at  ws (+|-) ws
+    (loop while values
+          do (let ((v (pop values)))
+               (cond ((and (eq v :ws) (member (first values) '(#\+ #\-))
+                           (eq (second values) :ws))
+                      (push (nreverse current) terms)
+                      (setf current '())
+                      (push (pop values) ops)
+                      (pop values))
+                     (t (push v current)))))
+    (push (nreverse current) terms)
+    (setf terms (nreverse terms) ops (nreverse ops))
+    (let ((tree (parse-calc-product (first terms))))
+      (unless tree (return-from parse-calc-sum nil))
+      (loop for term in (rest terms)
+            for op in ops
+            do (let ((rhs (parse-calc-product term)))
+                 (unless rhs (return-from parse-calc-sum nil))
+                 (setf tree (list (if (eql op #\+) :+ :-) tree rhs))))
+      tree)))
+
+(defun parse-calc-product (values)
+  (let ((values (split-on-ws values)) (tree nil) (op nil))
+    (when (null values) (return-from parse-calc-product nil))
+    (loop
+      (let* ((v (pop values))
+             (leaf (parse-calc-leaf v)))
+        (unless leaf (return-from parse-calc-product nil))
+        (setf tree (cond ((null tree) leaf)
+                         ((eql op #\*) (list :* tree leaf))
+                         (t (list :/ tree leaf)))))
+      (when (null values) (return tree))
+      (setf op (pop values))
+      (unless (and (member op '(#\* #\/)) values)
+        (return-from parse-calc-product nil)))))
+
+(defun parse-calc-leaf (value)
+  (cond ((token-number-p value) (cdr value))
+        ((token-percentage-p value) (make-pct (cdr value)))
+        ((token-dimension-p value)
+         (let ((unit (keyword-of (cddr value))))
+           (cond ((member unit *length-units*) (make-dim (cadr value) unit))
+                 ((member unit *angle-units*) (make-dim (cadr value) unit))
+                 ((member unit *time-units*) (make-dim (cadr value) unit))
+                 (t nil))))
+        ((and (consp value) (eq (car value) :block) (eql (cadr value) #\())
+         (parse-calc-sum (strip-ws (cddr value))))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (parse-calc-function value))
+        ((ident-is value "pi") pi)
+        ((ident-is value "e") (exp 1d0))
+        ((ident-is value "infinity") 1d300)
+        (t nil)))
+
+(defun calc-tree-has (tree predicate)
+  (cond ((consp tree) (some (lambda (x) (calc-tree-has x predicate)) (rest tree)))
+        (t (funcall predicate tree))))
+
+(defun calc-type-ok-p (calc type)
+  "A loose check that the CALC can produce TYPE (:length or :number)."
+  (let ((tree (calc-tree calc)))
+    (ecase type
+      (:length (not (calc-tree-has tree (lambda (x)
+                                         (and (dim-p x)
+                                              (not (member (dim-unit x) *length-units*)))))))
+      (:number (not (calc-tree-has tree (lambda (x) (or (dim-p x) (pct-p x)))))))))
+
+;;; Context of the element whose values are computed.
+
+(defvar *em* 16d0 "The font size that em refers to, in px.")
+(defvar *rem* 16d0 "The root element's font size, in px.")
+(defvar *vw* 1280d0 "The viewport's width, in px.")
+(defvar *vh* 720d0 "The viewport's height, in px.")
+(defvar *line-height-px* 19.2d0 "What the lh unit refers to.")
+
+(defun dim-to-px (value unit)
+  "VALUE in the length UNIT as px (a double-float)."
+  (let ((v (coerce value 'double-float)))
+    (ecase unit
+      (:px v)
+      (:em (* v *em*))
+      (:rem (* v *rem*))
+      ((:ex :rex) (* v 0.5d0 (if (eq unit :ex) *em* *rem*)))
+      ((:ch :rch) (* v 0.5d0 (if (eq unit :ch) *em* *rem*)))
+      ((:cap :rcap) (* v 0.7d0 (if (eq unit :cap) *em* *rem*)))
+      ((:ic :ric) (* v (if (eq unit :ic) *em* *rem*)))
+      ((:lh) (* v *line-height-px*))
+      ((:rlh) (* v 1.2d0 *rem*))
+      ((:vw :svw :lvw :dvw :vi :svi :lvi :dvi :cqw :cqi) (* v *vw* 0.01d0))
+      ((:vh :svh :lvh :dvh :vb :svb :lvb :dvb :cqh :cqb) (* v *vh* 0.01d0))
+      ((:vmin :svmin :lvmin :dvmin :cqmin) (* v (min *vw* *vh*) 0.01d0))
+      ((:vmax :svmax :lvmax :dvmax :cqmax) (* v (max *vw* *vh*) 0.01d0))
+      (:cm (* v (/ 96d0 2.54d0)))
+      (:mm (* v (/ 96d0 25.4d0)))
+      (:q (* v (/ 96d0 101.6d0)))
+      (:in (* v 96d0))
+      (:pt (* v (/ 96d0 72d0)))
+      (:pc (* v 16d0)))))
+
+(defun dim-px (dim)
+  "The DIM as px, or its plain number for angle and time units (deg, s)."
+  (let ((unit (dim-unit dim)) (v (coerce (dim-value dim) 'double-float)))
+    (case unit
+      (:deg v)
+      (:rad (* v (/ 180d0 pi)))
+      (:grad (* v 0.9d0))
+      (:turn (* v 360d0))
+      (:s v)
+      (:ms (/ v 1000d0))
+      (t (dim-to-px v unit)))))
+
+(defun eval-calc-tree (tree basis)
+  "The value of TREE with percentages resolved against BASIS (px); when
+BASIS is NIL and a percentage is met, returns NIL."
+  (labels ((ev (x)
+             (cond ((realp x) (coerce x 'double-float))
+                   ((dim-p x) (dim-px x))
+                   ((pct-p x)
+                    (if basis
+                        (* (pct-value x) 0.01d0 basis)
+                        (return-from eval-calc-tree nil)))
+                   ((consp x)
+                    (ecase (car x)
+                      (:+ (+ (ev (second x)) (ev (third x))))
+                      (:- (- (ev (second x)) (ev (third x))))
+                      (:* (* (ev (second x)) (ev (third x))))
+                      (:/ (let ((d (ev (third x))))
+                            (if (zerop d) 0d0 (/ (ev (second x)) d))))
+                      (:min (reduce #'min (mapcar #'ev (rest x))))
+                      (:max (reduce #'max (mapcar #'ev (rest x))))
+                      (:abs (abs (ev (second x))))
+                      (:sign (let ((v (ev (second x))))
+                               (cond ((plusp v) 1d0) ((minusp v) -1d0) (t 0d0))))
+                      (:round (let ((v (ev (second x)))
+                                    (step (if (third x) (ev (third x)) 1d0)))
+                                (if (zerop step) v (* step (fround (/ v step))))))
+                      (:sqrt (let ((v (ev (second x)))) (if (minusp v) 0d0 (sqrt v))))
+                      (:pow (let ((a (ev (second x))) (b (ev (third x))))
+                              (if (and (minusp a) (/= b (ffloor b))) 0d0 (expt a b))))
+                      (:mod (let ((d (ev (third x))))
+                              (if (zerop d) 0d0 (mod (ev (second x)) d))))))
+                   (t 0d0))))
+    (ev tree)))
+
+(defun compute-calc (calc)
+  "The computed value of CALC: a number when it has no percentage,
+otherwise a CALC whose lengths are in px."
+  (let ((tree (calc-tree calc)))
+    (or (eval-calc-tree tree nil)
+        (labels ((walk (x)
+                   (cond ((dim-p x) (dim-px x))
+                         ((consp x) (cons (car x) (mapcar #'walk (rest x))))
+                         (t x))))
+          (make-calc (walk tree))))))
+
+(defun compute-length (value)
+  "The computed value of a specified length or percentage."
+  (cond ((dim-p value) (dim-px value))
+        ((calc-p value) (compute-calc value))
+        (t value)))
+
+(defun compute-value (value)
+  "The computed value of the specified VALUE: lengths become px, calc()
+is reduced; lists are computed element by element."
+  (cond ((dim-p value) (dim-px value))
+        ((calc-p value) (compute-calc value))
+        ((consp value)
+         (if (or (dim-p (car value)) (calc-p (car value)) (consp (car value))
+                 (dim-p (cdr value)) (calc-p (cdr value)) (consp (cdr value)))
+             (cons (compute-value (car value)) (compute-value (cdr value)))
+             value))
+        (t value)))
+
+;;; ---- used values
+
+(declaim (inline lp-auto-p))
+(defun lp-auto-p (value) (eq value :auto))
+
+(defun resolve-lp (value basis &optional default)
+  "The used px of the computed length-percentage VALUE against BASIS (px,
+or NIL when the basis is indefinite).  DEFAULT for keywords (auto, none)
+and for percentages of an indefinite basis."
+  (cond ((floatp value) value)
+        ((realp value) (coerce value 'double-float))
+        ((pct-p value)
+         (if basis (* (pct-value value) 0.01d0 basis) default))
+        ((calc-p value)
+         (or (eval-calc-tree (calc-tree value) basis) default))
+        (t default)))
+
+(defun resolve-lp-or-zero (value basis)
+  (resolve-lp value (or basis 0d0) 0d0))
+
+(defun lp-definite-p (value basis)
+  "True when VALUE is a length, or a percentage of a definite BASIS."
+  (or (realp value)
+      (and basis (or (pct-p value) (calc-p value)))))
+
+;;; ---- colors
+
+(defparameter *named-colors*
+  (let ((table (make-hash-table :test 'equal))
+        (data "aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 green 008000 greenyellow adff2f grey 808080 honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0 lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd mediumorchid ba55d3 mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 orange ffa500 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32"))
+    (let ((words (split-ascii-whitespace data)))
+      (loop for (name hex) on words by #'cddr
+            do (let ((n (parse-integer hex :radix 16)))
+                 (setf (gethash name table)
+                       (make-color (ldb (byte 8 16) n) (ldb (byte 8 8) n) (ldb (byte 8 0) n))))))
+    ;; system colors (light scheme)
+    (loop for (name r g b) in '(("canvas" 255 255 255) ("canvastext" 0 0 0)
+                                ("linktext" 0 0 238) ("visitedtext" 85 26 139)
+                                ("activetext" 255 0 0) ("buttonface" 239 239 239)
+                                ("buttontext" 0 0 0) ("buttonborder" 118 118 118)
+                                ("field" 255 255 255) ("fieldtext" 0 0 0)
+                                ("highlight" 0 120 215) ("highlighttext" 255 255 255)
+                                ("selecteditem" 0 120 215) ("selecteditemtext" 255 255 255)
+                                ("mark" 255 255 0) ("marktext" 0 0 0)
+                                ("graytext" 109 109 109) ("accentcolor" 0 117 255)
+                                ("accentcolortext" 255 255 255)
+                                ("window" 255 255 255) ("windowtext" 0 0 0)
+                                ("menu" 255 255 255) ("menutext" 0 0 0)
+                                ("threedface" 239 239 239) ("buttonhighlight" 239 239 239)
+                                ("buttonshadow" 239 239 239) ("infobackground" 255 255 255)
+                                ("infotext" 0 0 0) ("activeborder" 118 118 118)
+                                ("inactiveborder" 118 118 118) ("windowframe" 118 118 118)
+                                ("scrollbar" 255 255 255) ("background" 255 255 255)
+                                ("activecaption" 255 255 255) ("captiontext" 0 0 0)
+                                ("-webkit-link" 0 0 238) ("-webkit-activelink" 255 0 0)
+                                ("-webkit-focus-ring-color" 16 16 16))
+          do (setf (gethash name table) (make-color r g b)))
+    table))
+
+(defun clamp-byte (x)
+  (let ((v (round x)))
+    (max 0 (min 255 v))))
+
+(defun parse-hex-color (hex)
+  (let ((n (length hex)))
+    (and (every #'ascii-hex-digit-p hex)
+         (flet ((h (i) (hex-digit-value (char hex i))))
+           (case n
+             (3 (make-color (* 17 (h 0)) (* 17 (h 1)) (* 17 (h 2))))
+             (4 (make-color (* 17 (h 0)) (* 17 (h 1)) (* 17 (h 2)) (/ (* 17 (h 3)) 255d0)))
+             (6 (make-color (+ (* 16 (h 0)) (h 1)) (+ (* 16 (h 2)) (h 3))
+                            (+ (* 16 (h 4)) (h 5))))
+             (8 (make-color (+ (* 16 (h 0)) (h 1)) (+ (* 16 (h 2)) (h 3))
+                            (+ (* 16 (h 4)) (h 5))
+                            (/ (+ (* 16 (h 6)) (h 7)) 255d0)))
+             (t nil))))))
+
+(defun hsl-to-rgb (h s l)
+  "H in degrees, S and L in 0..1; three values in 0..1."
+  (let* ((h (mod h 360d0))
+         (a (* s (min l (- 1 l)))))
+    (flet ((f (n)
+             (let ((k (mod (+ n (/ h 30d0)) 12d0)))
+               (- l (* a (max -1d0 (min (- k 3) (- 9 k) 1d0)))))))
+      (values (f 0) (f 8) (f 4)))))
+
+(defun linear-to-srgb (x)
+  (if (<= x 0.0031308d0)
+      (* 12.92d0 x)
+      (- (* 1.055d0 (expt x (/ 1 2.4d0))) 0.055d0)))
+
+(defun srgb-to-linear (x)
+  (if (<= x 0.04045d0)
+      (/ x 12.92d0)
+      (expt (/ (+ x 0.055d0) 1.055d0) 2.4d0)))
+
+(defun oklab-to-rgb (l a b)
+  (let* ((l_ (+ l (* 0.3963377774d0 a) (* 0.2158037573d0 b)))
+         (m_ (+ l (* -0.1055613458d0 a) (* -0.0638541728d0 b)))
+         (s_ (+ l (* -0.0894841775d0 a) (* -1.2914855480d0 b)))
+         (l3 (* l_ l_ l_)) (m3 (* m_ m_ m_)) (s3 (* s_ s_ s_)))
+    (values (linear-to-srgb (max 0d0 (+ (* 4.0767416621d0 l3) (* -3.3077115913d0 m3)
+                                        (* 0.2309699292d0 s3))))
+            (linear-to-srgb (max 0d0 (+ (* -1.2684380046d0 l3) (* 2.6097574011d0 m3)
+                                        (* -0.3413193965d0 s3))))
+            (linear-to-srgb (max 0d0 (+ (* -0.0041960863d0 l3) (* -0.7034186147d0 m3)
+                                        (* 1.7076147010d0 s3)))))))
+
+(defun lab-to-rgb (l a b)
+  ;; CIE Lab (D50) -> XYZ D50 -> XYZ D65 -> linear sRGB
+  (let* ((fy (/ (+ l 16d0) 116d0))
+         (fx (+ fy (/ a 500d0)))
+         (fz (- fy (/ b 200d0)))
+         (e (/ 216d0 24389d0)) (k (/ 24389d0 27d0)))
+    (flet ((finv (f) (let ((f3 (* f f f))) (if (> f3 e) f3 (/ (- (* 116 f) 16) k)))))
+      (let* ((x (* 0.96422d0 (finv fx)))
+             (y (if (> l (* k e)) (expt fy 3) (/ l k)))
+             (z (* 0.82521d0 (finv fz)))
+             ;; Bradford D50 -> D65
+             (x65 (+ (* 0.9554734527042182d0 x) (* -0.023098536874261423d0 y)
+                     (* 0.0632593086610217d0 z)))
+             (y65 (+ (* -0.028369706963208136d0 x) (* 1.0099954580058226d0 y)
+                     (* 0.021041398966943008d0 z)))
+             (z65 (+ (* 0.012314001688319899d0 x) (* -0.020507696433477912d0 y)
+                     (* 1.3303659366080753d0 z))))
+        (values (linear-to-srgb (max 0d0 (+ (* 3.2409699419045226d0 x65)
+                                            (* -1.537383177570094d0 y65)
+                                            (* -0.4986107602930034d0 z65))))
+                (linear-to-srgb (max 0d0 (+ (* -0.9692436362808796d0 x65)
+                                            (* 1.8759675015077202d0 y65)
+                                            (* 0.04155505740717559d0 z65))))
+                (linear-to-srgb (max 0d0 (+ (* 0.05563007969699366d0 x65)
+                                            (* -0.20397695888897652d0 y65)
+                                            (* 1.0569715142428786d0 z65)))))))))
+
+(defun color-from-unit-rgb (r g b a)
+  (make-color (clamp-byte (* 255 r)) (clamp-byte (* 255 g)) (clamp-byte (* 255 b))
+              (max 0 (min 1 a))))
+
+(defun color-function-args (args)
+  "Split the arguments of a color function into components and alpha.
+Handles both  a, b, c[, alpha]  and  a b c [/ alpha]."
+  (let ((args (strip-ws args)))
+    (if (find #\, args)
+        (let ((parts (mapcar #'first (split-on-comma args))))
+          (values (subseq parts 0 (min 3 (length parts))) (fourth parts)))
+        (let* ((slash (position #\/ args))
+               (main (split-on-ws (if slash (subseq args 0 slash) args)))
+               (alpha (and slash (first (split-on-ws (nthcdr (1+ slash) args))))))
+          (values main alpha)))))
+
+(defun numeric-arg (value)
+  "Number, percentage or angle of a color component: (values kind number)."
+  (cond ((token-number-p value) (values :number (cdr value)))
+        ((token-percentage-p value) (values :percent (cdr value)))
+        ((token-dimension-p value)
+         (let ((unit (keyword-of (cddr value))))
+           (and (member unit *angle-units*)
+                (values :angle (dim-px (make-dim (cadr value) unit))))))
+        ((ident-is value "none") (values :number 0))
+        ((and (fn-p value) (math-function-p (fn-name value)))
+         (let ((calc (parse-calc value)))
+           (and calc
+                (let ((v (eval-calc-tree (calc-tree calc) 100d0)))
+                  (and v (values (if (calc-tree-has (calc-tree calc) #'pct-p) :percent :number)
+                                 v))))))
+        (t nil)))
+
+(defun alpha-arg (value)
+  (if (null value)
+      1
+      (multiple-value-bind (kind n) (numeric-arg value)
+        (case kind
+          (:number (max 0 (min 1 n)))
+          (:percent (max 0 (min 1 (/ n 100d0))))
+          (t nil)))))
+
+(defun parse-color-function (name args)
+  (multiple-value-bind (parts alpha-value) (color-function-args args)
+    (let ((alpha (alpha-arg alpha-value)))
+      (unless alpha (return-from parse-color-function nil))
+      (flet ((component (value number-scale percent-scale)
+               (multiple-value-bind (kind n) (numeric-arg value)
+                 (case kind
+                   (:number (* n number-scale))
+                   (:percent (* n percent-scale))
+                   (:angle n)
+                   (t (return-from parse-color-function nil))))))
+        (cond
+          ((member name '("rgb" "rgba") :test #'string=)
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (make-color (clamp-byte (component (first parts) 1 2.55d0))
+                       (clamp-byte (component (second parts) 1 2.55d0))
+                       (clamp-byte (component (third parts) 1 2.55d0))
+                       alpha))
+          ((member name '("hsl" "hsla") :test #'string=)
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (multiple-value-bind (r g b)
+               (hsl-to-rgb (coerce (component (first parts) 1 1) 'double-float)
+                           (max 0d0 (min 1d0 (component (second parts) 0.01d0 0.01d0)))
+                           (max 0d0 (min 1d0 (component (third parts) 0.01d0 0.01d0))))
+             (color-from-unit-rgb r g b alpha)))
+          ((string= name "hwb")
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (let ((w (component (second parts) 0.01d0 0.01d0))
+                 (bl (component (third parts) 0.01d0 0.01d0)))
+             (when (> (+ w bl) 1) (let ((sum (+ w bl))) (setf w (/ w sum) bl (/ bl sum))))
+             (multiple-value-bind (r g b)
+                 (hsl-to-rgb (coerce (component (first parts) 1 1) 'double-float) 1d0 0.5d0)
+               (flet ((f (x) (+ (* x (- 1 w bl)) w)))
+                 (color-from-unit-rgb (f r) (f g) (f b) alpha)))))
+          ((string= name "oklab")
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (multiple-value-bind (r g b)
+               (oklab-to-rgb (component (first parts) 1d0 0.01d0)
+                             (component (second parts) 1d0 0.004d0)
+                             (component (third parts) 1d0 0.004d0))
+             (color-from-unit-rgb r g b alpha)))
+          ((string= name "oklch")
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (let ((c (component (second parts) 1d0 0.004d0))
+                 (h (* (component (third parts) 1d0 1d0) (/ pi 180d0))))
+             (multiple-value-bind (r g b)
+                 (oklab-to-rgb (component (first parts) 1d0 0.01d0) (* c (cos h)) (* c (sin h)))
+               (color-from-unit-rgb r g b alpha))))
+          ((string= name "lab")
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (multiple-value-bind (r g b)
+               (lab-to-rgb (component (first parts) 1d0 1d0)
+                           (component (second parts) 1d0 1.25d0)
+                           (component (third parts) 1d0 1.25d0))
+             (color-from-unit-rgb r g b alpha)))
+          ((string= name "lch")
+           (unless (= (length parts) 3) (return-from parse-color-function nil))
+           (let ((c (component (second parts) 1d0 1.5d0))
+                 (h (* (component (third parts) 1d0 1d0) (/ pi 180d0))))
+             (multiple-value-bind (r g b)
+                 (lab-to-rgb (component (first parts) 1d0 1d0) (* c (cos h)) (* c (sin h)))
+               (color-from-unit-rgb r g b alpha))))
+          ((string= name "color")
+           ;; color(srgb r g b / a) and friends: treat every space as sRGB
+           (let ((space (first parts)) (rest (rest parts)))
+             (unless (and (ident-p space) (= (length rest) 3))
+               (return-from parse-color-function nil))
+             (let ((r (component (first rest) 1d0 0.01d0))
+                   (g (component (second rest) 1d0 0.01d0))
+                   (b (component (third rest) 1d0 0.01d0)))
+               (if (ident-is space "srgb-linear")
+                   (color-from-unit-rgb (linear-to-srgb (max 0d0 r)) (linear-to-srgb (max 0d0 g))
+                                        (linear-to-srgb (max 0d0 b)) alpha)
+                   (color-from-unit-rgb r g b alpha)))))
+          (t nil))))))
+
+(defun parse-color-mix (args)
+  "color-mix(in space, color [p%], color [p%]), mixed in sRGB."
+  (let ((parts (split-on-comma args)))
+    (when (= (length parts) 3)
+      (flet ((item (part)
+               (let* ((values (split-on-ws part))
+                      (p (find-if #'token-percentage-p values))
+                      (c (find-if-not #'token-percentage-p values)))
+                 (values (and c (parse-color c)) (and p (/ (cdr p) 100d0))))))
+        (multiple-value-bind (c1 p1) (item (second parts))
+          (multiple-value-bind (c2 p2) (item (third parts))
+            (when (and (color-p c1) (color-p c2))
+              (cond ((and p1 p2))
+                    (p1 (setf p2 (- 1 p1)))
+                    (p2 (setf p1 (- 1 p2)))
+                    (t (setf p1 0.5d0 p2 0.5d0)))
+              (let ((sum (+ p1 p2)))
+                (when (<= sum 0) (return-from parse-color-mix nil))
+                (let* ((w1 (/ p1 sum)) (w2 (/ p2 sum))
+                       (a1 (* (color-a c1) w1)) (a2 (* (color-a c2) w2))
+                       (a (+ a1 a2)))
+                  (if (<= a 0)
+                      +transparent+
+                      (flet ((mix (x y) (clamp-byte (/ (+ (* x a1) (* y a2)) a))))
+                        (make-color (mix (color-r c1) (color-r c2))
+                                    (mix (color-g c1) (color-g c2))
+                                    (mix (color-b c1) (color-b c2))
+                                    (* a (min 1 sum))))))))))))))
+
+(defun parse-color (value &optional quirk)
+  "The color of the component VALUE: a COLOR, :currentcolor, or NIL.
+QUIRK: accept hex colors without # (quirks mode)."
+  (cond ((ident-p value)
+         (let ((name (ascii-downcase (ident-name value))))
+           (cond ((string= name "transparent") +transparent+)
+                 ((string= name "currentcolor") :currentcolor)
+                 ((gethash name *named-colors*))
+                 ((and quirk (member (length name) '(3 6))) (parse-hex-color name))
+                 (t nil))))
+        ((and (consp value) (member (car value) '(:hash :id)))
+         (parse-hex-color (cdr value)))
+        ((fn-p value)
+         (let ((name (fn-name value)))
+           (cond ((string= name "color-mix") (parse-color-mix (fn-args value)))
+                 ((string= name "light-dark")
+                  (let ((parts (split-on-comma (fn-args value))))
+                    (and (= (length parts) 2) (= (length (first parts)) 1)
+                         (parse-color (first (first parts))))))
+                 (t (parse-color-function name (fn-args value))))))
+        ((and quirk (or (token-number-p value) (token-dimension-p value)))
+         (let ((text (serialize-component-values (list value))))
+           (and (member (length text) '(3 6)) (parse-hex-color text))))
+        (t nil)))
+
+(defun format-alpha (a)
+  (let* ((rounded (/ (round (* a 100)) 100))
+         (text (format nil "~,2F" rounded)))
+    (setf text (string-right-trim "0" text))
+    (when (char= (char text (1- (length text))) #\.) (setf text (subseq text 0 (1- (length text)))))
+    (when (char= (char text 0) #\.) (setf text (concat "0" text)))
+    (if (string= text "") "0" text)))
+
+(defun color-string (color)
+  "The serialization that getComputedStyle gives: rgb(r, g, b) or rgba()."
+  (cond ((eq color :currentcolor) "currentcolor")
+        ((>= (color-a color) 1)
+         (format nil "rgb(~D, ~D, ~D)" (color-r color) (color-g color) (color-b color)))
+        (t (format nil "rgba(~D, ~D, ~D, ~A)" (color-r color) (color-g color) (color-b color)
+                   (format-alpha (color-a color))))))
+
+;;; ---- urls and images
+
+(defun resolve-css-url (string)
+  (let ((url (and *base-url* (clairn.url:parse-url string *base-url*))))
+    (make-css-url (if url (clairn.url:url-string url) string))))
+
+(defun parse-url-value (value)
+  (cond ((and (consp value) (eq (car value) :url)) (resolve-css-url (cdr value)))
+        ((and (fn-p value) (string= (fn-name value) "url"))
+         (let ((arg (first (strip-ws (fn-args value)))))
+           (and (consp arg) (eq (car arg) :string) (resolve-css-url (cdr arg)))))
+        (t nil)))
+
+(defun parse-gradient (name args)
+  (let* ((repeating (string-prefix-p "repeating-" name))
+         (base (if repeating (subseq name 10) name))
+         (base (if (string-prefix-p "-webkit-" base) (subseq base 8) base))
+         (kind (cond ((string= base "linear-gradient") :linear)
+                     ((string= base "radial-gradient") :radial)
+                     ((string= base "conic-gradient") :conic)
+                     (t (return-from parse-gradient nil))))
+         (parts (split-on-comma args))
+         (first-args nil)
+         (stops '()))
+    ;; the first part is a direction/shape unless it starts with a color
+    (let ((first (first parts)))
+      (unless (and first (parse-color (first first)))
+        (setf first-args (split-on-ws first))
+        (pop parts)))
+    (dolist (part parts)
+      (let* ((values (split-on-ws part))
+             (color (and values (parse-color (first values)))))
+        (cond (color
+               (let ((positions (mapcar (lambda (v) (or (parse-length-percentage v)
+                                                        (let ((d (dimension-value v)))
+                                                          (and d (dim-px d)))))
+                                        (rest values))))
+                 (push (cons color (first positions)) stops)
+                 (when (second positions)
+                   (push (cons color (second positions)) stops))))
+              ((and values (null (rest values))
+                    (parse-length-percentage (first values)))
+               ;; a color hint: ignored
+               nil)
+              (t (return-from parse-gradient nil)))))
+    (and (>= (length stops) 1)
+         (make-gradient :kind kind :repeating repeating
+                        :args (parse-gradient-args kind first-args)
+                        :stops (nreverse stops)))))
+
+(defun parse-gradient-args (kind values)
+  "For a linear gradient: the angle in degrees (0 = to top).  Else NIL."
+  (case kind
+    (:linear
+     (cond ((null values) 180d0)
+           ((token-dimension-p (first values))
+            (let ((d (dimension-value (first values))))
+              (if (member (dim-unit d) *angle-units*) (dim-px d) 180d0)))
+           ((ident-is (first values) "to")
+            (let ((sides (mapcar #'value-keyword (rest values))))
+              (cond ((equal sides '(:top)) 0d0)
+                    ((equal sides '(:right)) 90d0)
+                    ((equal sides '(:bottom)) 180d0)
+                    ((equal sides '(:left)) 270d0)
+                    ((and (member :top sides) (member :right sides)) 45d0)
+                    ((and (member :bottom sides) (member :right sides)) 135d0)
+                    ((and (member :bottom sides) (member :left sides)) 225d0)
+                    ((and (member :top sides) (member :left sides)) 315d0)
+                    (t 180d0))))
+           ;; legacy -webkit- syntax: the side it starts from
+           ((value-keyword (first values))
+            (case (value-keyword (first values))
+              (:top 180d0) (:bottom 0d0) (:left 90d0) (:right 270d0) (t 180d0)))
+           (t 180d0)))
+    (t nil)))
+
+(defun parse-image (value)
+  "A CSS-URL or GRADIENT for the component VALUE, :none, or NIL."
+  (cond ((ident-is value "none") :none)
+        ((parse-url-value value))
+        ((fn-p value)
+         (let ((name (fn-name value)))
+           (cond ((search "gradient" name) (parse-gradient name (fn-args value)))
+                 ((member name '("image-set" "-webkit-image-set") :test #'string=)
+                  ;; the first candidate
+                  (let ((first (first (split-on-comma (fn-args value)))))
+                    (and first
+                         (or (parse-image (first first))
+                             (and (consp (first first)) (eq (car (first first)) :string)
+                                  (resolve-css-url (cdr (first first))))))))
+                 (t nil))))
+        (t nil)))
+
+;;; ---- serialization of computed values (as getComputedStyle prints them)
+
+(defun format-px (n)
+  "N px as CSS text: at most 6 significant decimals, no trailing zeros."
+  (with-output-to-string (out)
+    (serialize-number (if (integerp n) n
+                          (let ((r (/ (fround (* n 10000d0)) 10000d0)))
+                            (if (= r (ffloor r)) (round r) r)))
+                      out)))
+
+(defun serialize-value (value)
+  "CSS text of a computed VALUE."
+  (cond ((null value) "none")
+        ((keywordp value) (string-downcase (symbol-name value)))
+        ((floatp value) (concat (format-px value) "px"))
+        ((integerp value) (format nil "~D" value))
+        ((pct-p value) (concat (format-px (pct-value value)) "%"))
+        ((dim-p value) (format nil "~A~(~A~)" (format-px (dim-value value)) (dim-unit value)))
+        ((color-p value) (color-string value))
+        ((css-url-p value) (format nil "url(\"~A\")" (css-url-string value)))
+        ((stringp value) (format nil "\"~A\"" value))
+        ((calc-p value) "calc()")
+        ((gradient-p value) "gradient")
+        ((consp value)
+         (format nil "~{~A~^ ~}"
+                 (loop for tail = value then (cdr tail)
+                       while tail
+                       collect (if (consp tail)
+                                   (serialize-value (car tail))
+                                   (serialize-value tail))
+                       while (consp tail))))
+        (t (princ-to-string value))))
