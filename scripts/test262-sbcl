@@ -48,8 +48,10 @@ if [ "$mine" = all ]; then mineform=":all"; else mineform="(quote ($(echo "$mine
 SBCL="sbcl --noinform --dynamic-space-size 2048 --control-stack-size 8 --non-interactive --no-userinit"
 if [ $build = 1 ]; then
   $SBCL --eval '(setf sb-impl::*default-external-format* :utf-8)' --load "$here/js-build.lisp" \
-    --eval "(unless (build-js :mine $mineform) (sb-ext:exit :code 1 :abort t))" 2>&1 | grep -v '^$' | head -60
-  [ ${PIPESTATUS:-0} = 0 ] || true
+    --eval "(unless (build-js :mine $mineform) (sb-ext:exit :code 1 :abort t))" > build/test262-build.log 2>&1
+  status=$?
+  grep -v '^$\|^; \|^WARNING: redefin\|STYLE-WARNING' build/test262-build.log | head -60
+  [ $status = 0 ] || { echo "the build failed"; exit 1; }
 fi
 list=$(mktemp)
 for p in "$@"; do

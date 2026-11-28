@@ -33,6 +33,8 @@ with *REALM* bound to the new realm, also in the variable REALM."
   (with-float-traps-masked-portably
     (let* ((realm (%make-realm))
            (*realm* realm))
+      (when (> (incf (vm-realm-count *vm*)) 1)
+        (setf (vm-multi-realm *vm*) t))
       (let ((op (%make-object (make-dictionary-shape :null) +no-slots+)))
         (setf (realm-object-prototype realm) op
               (realm-object-shape realm) (root-shape op))

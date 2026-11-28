@@ -78,7 +78,8 @@ DEPTH levels up, specialized for the small depths."
   key realm
   (cell nil)            ; the BINDING of a global lexical, once found
   (shape nil)           ; the shape of the global object when the property was found
-  (index 0 :type fixnum))
+  (index 0 :type fixnum)
+  (writable nil))       ; and it is a writable data property
 
 (defun global-site-lookup (site)
   "Find where the global variable of SITE is.  Returns :cell, :property or NIL."
@@ -93,7 +94,9 @@ DEPTH levels up, specialized for the small depths."
                     (let ((info (shape-lookup shape key)))
                       (cond ((and (>= info 0) (not (logtest info +attr-accessor+)))
                              (setf (global-site-shape site) shape
-                                   (global-site-index site) (info-index info))
+                                   (global-site-index site) (info-index info)
+                                   (global-site-writable site)
+                                   (logtest info +attr-writable+))
                              :property)
                             ((js-has-property global key) :slow)
                             (t nil))))
@@ -156,11 +159,18 @@ DEPTH levels up, specialized for the small depths."
     value))
 
 (defun compile-global-set (key)
-  (let* ((site (make-global-site key (ctx-realm *ctx*)))
+  (let* ((realm (ctx-realm *ctx*))
+         (site (make-global-site key realm))
+         (global (realm-global realm))
          (strict (strict-p)))
     (lambda (env value)
       (declare (ignore env))
-      (global-set site value strict))))
+      (let ((shape (obj-shape global)))
+        (if (and (eq shape (global-site-shape site))
+                 (global-site-writable site)
+                 (eq (svref (shape-keys shape) (global-site-index site)) key))
+            (setf (svref (obj-slots global) (global-site-index site)) value)
+            (global-set site value strict))))))
 
 ;;; ---- lookups that pass `with` scopes and functions with a sloppy eval
 
@@ -661,38 +671,36 @@ the function."
                :undefined)))))))
 
 (defmacro define-plain-entry (name stores)
-  `(defun ,name (size prologue body vm)
-     (declare (fixnum size) (function body))
-     (if prologue
-         (lambda (fn this argc a0 a1 a2 a3 rest)
-           (declare (ignorable this argc a0 a1 a2 a3 rest) (optimize speed))
-           (let ((env (make-array size :initial-element :undefined))
-                 (d (vm-depth vm)))
-             (declare (fixnum d))
-             (setf (svref env 0) (clo-env fn))
-             ,@stores
-             (when (>= d (vm-max-depth vm)) (throw-stack-overflow))
-             (setf (vm-depth vm) (1+ d))
-             (setf (svref (vm-stack vm) (1+ d)) fn)
-             (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))
-             (funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)
-             (let ((result (funcall body env)))
-               (setf (vm-depth vm) d)
-               result)))
-         (lambda (fn this argc a0 a1 a2 a3 rest)
-           (declare (ignorable this argc a0 a1 a2 a3 rest) (optimize speed))
-           (let ((env (make-array size :initial-element :undefined))
-                 (d (vm-depth vm)))
-             (declare (fixnum d))
-             (setf (svref env 0) (clo-env fn))
-             ,@stores
-             (when (>= d (vm-max-depth vm)) (throw-stack-overflow))
-             (setf (vm-depth vm) (1+ d))
-             (setf (svref (vm-stack vm) (1+ d)) fn)
-             (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))
-             (let ((result (funcall body env)))
-               (setf (vm-depth vm) d)
-               result))))))
+  (flet ((entry (with-prologue)
+           `(let ((self nil))
+              (setf self
+                    (lambda (fn this argc a0 a1 a2 a3 rest)
+                      (declare (ignorable this argc a0 a1 a2 a3 rest) (optimize speed))
+                      (block entry
+                        ;; a function of another realm runs in its own realm
+                        (when (and (vm-multi-realm vm) (not (eq *realm* realm)))
+                          (return-from entry
+                            (let ((*realm* realm))
+                              (funcall (the function self) fn this argc a0 a1 a2 a3 rest))))
+                        (let ((env (make-array size :initial-element :undefined))
+                              (d (vm-depth vm)))
+                          (declare (type (integer 0 100000) d))
+                          (setf (svref env 0) (clo-env fn))
+                          ,@stores
+                          (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
+                          (setf (vm-depth vm) (1+ d))
+                          (setf (svref (vm-stack vm) (1+ d)) fn)
+                          ,@(when with-prologue
+                              '((funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)))
+                          (let ((result (funcall body env)))
+                            (setf (vm-depth vm) d)
+                            result)))))
+              self)))
+    `(defun ,name (size prologue body vm realm)
+       (declare (fixnum size) (function body))
+       (if prologue
+           ,(entry t)
+           ,(entry nil)))))
 
 (define-plain-entry make-entry-0 ())
 (define-plain-entry make-entry-1 ((setf (svref env 1) a0)))
@@ -702,13 +710,14 @@ the function."
                                         (svref env 4) a3)))
 
 (defun make-plain-entry (size nparams prologue body)
-  (let ((vm *vm*))
+  (let ((vm *vm*)
+        (realm (ctx-realm *ctx*)))
     (case nparams
-      (0 (make-entry-0 size prologue body vm))
-      (1 (make-entry-1 size prologue body vm))
-      (2 (make-entry-2 size prologue body vm))
-      (3 (make-entry-3 size prologue body vm))
-      (t (make-entry-4 size prologue body vm)))))
+      (0 (make-entry-0 size prologue body vm realm))
+      (1 (make-entry-1 size prologue body vm realm))
+      (2 (make-entry-2 size prologue body vm realm))
+      (3 (make-entry-3 size prologue body vm realm))
+      (t (make-entry-4 size prologue body vm realm)))))
 
 (defun compile-code-entry (code)
   "Compile the function CODE: its CALL function."

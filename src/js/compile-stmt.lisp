@@ -291,7 +291,7 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
         (unless (truthy (funcall test env)) (return nil))
         (let ((c (funcall body env)))
           (loop-body-completion c markers :on-break (return nil) :on-abrupt (return c)))
-        (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))))))
+        (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0) (run-interrupt-hook))))))
 
 (defun compile-do-while (node labels)
   (let ((markers (continue-markers labels))
@@ -306,7 +306,7 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
         (let ((c (funcall body env)))
           (loop-body-completion c markers :on-break (return nil) :on-abrupt (return c)))
         (unless (truthy (funcall test env)) (return nil))
-        (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))))))
+        (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0) (run-interrupt-hook))))))
 
 (defun compile-for (node labels)
   (destructuring-bind (init test update body scope) (cdr node)
@@ -342,7 +342,7 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
                 (loop-body-completion c markers :on-break (return nil) :on-abrupt (return c)))
               (when per-iteration (setf e (copy-seq e)))
               (when update-fn (funcall (the function update-fn) e))
-              (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook)))))))))
+              (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0) (run-interrupt-hook)))))))))
 
 (defun compile-general-loop (node labels)
   "(:%loop INIT TEST-STMTS test UPDATE-STMTS body), without yields inside."
@@ -462,7 +462,7 @@ left-hand side LEFT, compiled in SCOPE."
                       (let ((c (funcall body-fn e)))
                         (loop-body-completion c markers :on-break (return nil)
                                                         :on-abrupt (return c)))))
-                  (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0) (run-interrupt-hook))))
+                  (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0) (run-interrupt-hook))))
               (multiple-value-bind (iterator next) (get-iterator iterable)
                 (loop
                   (multiple-value-bind (value done) (iterator-step iterator next)
@@ -482,7 +482,7 @@ left-hand side LEFT, compiled in SCOPE."
                               c markers
                               :on-break (progn (iterator-close iterator) (return nil))
                               :on-abrupt (progn (iterator-close iterator) (return c)))))))
-                  (when (< (setf (vm-budget vm) (1- (vm-budget vm))) 0)
+                  (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0)
                     (run-interrupt-hook))))))))))
 
 ;;; ---- try
