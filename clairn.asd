@@ -68,13 +68,19 @@
   :depends-on ("clairn/core")
   :pathname "src/regex/"
   :serial t
-  :components ((:file "package")))
+  :components ((:file "package")
+               (:file "unicode-data")
+               (:file "unicode")
+               (:file "parser")
+               (:file "compiler")
+               (:file "matcher")))
 
 (defsystem "clairn/regex-tests"
   :depends-on ("clairn/regex")
   :pathname "tests/regex/"
   :serial t
-  :components ())
+  :components ((:file "cases")
+               (:file "regex")))
 
 ;;; ---- JavaScript engine
 
