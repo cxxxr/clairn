@@ -46,17 +46,61 @@
         ((< weight 550) 100) ((< weight 650) 180) ((< weight 750) 200) ((< weight 850) 205)
         (t 210)))
 
+(cffi:define-foreign-library libfontconfig
+  (t (:or "libfontconfig.so.1" "libfontconfig.so")))
+
+(defvar *fontconfig* :unknown "True when the fontconfig library could be loaded.")
+
+(defun fontconfig-p ()
+  (when (eq *fontconfig* :unknown)
+    (setf *fontconfig* (handler-case (progn (cffi:use-foreign-library libfontconfig) t)
+                         (error () nil))))
+  *fontconfig*)
+
+(defun fc-match-library (pattern)
+  "FcFontMatch for the pattern string: (family file index), or NIL."
+  (let ((pat (cffi:foreign-funcall "FcNameParse" :string pattern :pointer)))
+    (unless (cffi:null-pointer-p pat)
+      (unwind-protect
+           (progn
+             (cffi:foreign-funcall "FcConfigSubstitute" :pointer (cffi:null-pointer)
+                                                        :pointer pat :int 0 :int)
+             (cffi:foreign-funcall "FcDefaultSubstitute" :pointer pat :void)
+             (cffi:with-foreign-objects ((result :int) (string :pointer) (integer :int))
+               (let ((match (cffi:foreign-funcall "FcFontMatch" :pointer (cffi:null-pointer)
+                                                                :pointer pat :pointer result
+                                                                :pointer)))
+                 (unless (cffi:null-pointer-p match)
+                   (unwind-protect
+                        (flet ((get-string (name)
+                                 (if (zerop (cffi:foreign-funcall
+                                             "FcPatternGetString" :pointer match :string name
+                                             :int 0 :pointer string :int))
+                                     (cffi:foreign-string-to-lisp (cffi:mem-ref string :pointer)
+                                                                  :encoding :utf-8)
+                                     "")))
+                          (list (get-string "family") (get-string "file")
+                                (if (zerop (cffi:foreign-funcall
+                                            "FcPatternGetInteger" :pointer match
+                                            :string "index" :int 0 :pointer integer :int))
+                                    (cffi:mem-ref integer :int)
+                                    0)))
+                     (cffi:foreign-funcall "FcPatternDestroy" :pointer match :void))))))
+        (cffi:foreign-funcall "FcPatternDestroy" :pointer pat :void)))))
+
 (defun fc-match (pattern)
   "The best match of fontconfig for PATTERN: (family file index), cached."
   (or (gethash pattern *fc-cache*)
       (setf (gethash pattern *fc-cache*)
-            (let* ((text (run-shell-command "fc-match" "-f" "%{family[0]}|%{file}|%{index}"
-                                            pattern))
-                   (parts (split-string text #\|)))
-              (if (= (length parts) 3)
-                  (list (first parts) (second parts)
-                        (or (parse-integer (third parts) :junk-allowed t) 0))
-                  (list "" "" 0))))))
+            (or (and (fontconfig-p) (ignore-errors (fc-match-library pattern)))
+                ;; without the library: the fc-match program
+                (let* ((text (run-shell-command "fc-match" "-f" "%{family[0]}|%{file}|%{index}"
+                                                pattern))
+                       (parts (split-string text #\|)))
+                  (if (= (length parts) 3)
+                      (list (first parts) (second parts)
+                            (or (parse-integer (third parts) :junk-allowed t) 0))
+                      (list "" "" 0)))))))
 
 (defun fc-pattern (family weight italic)
   (format nil "~A:weight=~D:slant=~D"
