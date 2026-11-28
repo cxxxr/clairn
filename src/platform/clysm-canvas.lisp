@@ -23,8 +23,23 @@
     const mc = this.measuring();
     mc.font = font; this.current = font;
     const m = mc.measureText('x');
+    // the line gap of the font is not in TextMetrics: the height of a line
+    // of this font with line-height: normal tells it
+    let gap = 0;
+    if (typeof document !== 'undefined' && document.body) {
+      if (!this.probe) {
+        this.probe = document.createElement('span');
+        this.probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;line-height:normal;left:-9999px;top:0';
+        this.probe.textContent = 'x';
+        document.body.appendChild(this.probe);
+      }
+      this.probe.style.font = font;
+      this.probe.style.lineHeight = 'normal';
+      const block = this.probe.getBoundingClientRect().height;
+      gap = Math.max(0, Math.round(block) - Math.round(m.fontBoundingBoxAscent) - Math.round(m.fontBoundingBoxDescent));
+    }
     return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.actualBoundingBoxAscent,
-            mc.measureText(' ').width];
+            mc.measureText(' ').width, gap];
   },
   measure(font, text) {
     const mc = this.measuring();
@@ -228,7 +243,7 @@
                            :italic italic
                            :ascent (fround (funcall number 0))
                            :descent (fround (funcall number 1))
-                           :line-gap 0d0
+                           :line-gap (funcall number 4)
                            :x-height (funcall number 2)
                            :space-width (funcall number 3)
                            :underline-offset (max 1d0 (fround (* size 0.1d0)))

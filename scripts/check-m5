@@ -1,6 +1,9 @@
 #!/bin/sh
-# M5: links, scrolling, back and forward on the target sites, on SBCL and clysm.
+# M5: the target sites are readable (with their images) and can be navigated:
+# links, scrolling, back and forward, on SBCL and clysm.
 #   scripts/check-m5 [sbcl|clysm]...
+# The navigation part prints what happened; scripts/check-window does the
+# same through real input events of the window.
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/clairn-m5
 mkdir -p "$out"
@@ -18,4 +21,11 @@ for impl in "$@"; do
   echo "== $impl: www.sbcl.org"
   "$here/clairn-$impl" open https://www.sbcl.org/ print-title \
     "screenshot $out/sbcl-$impl.png" "scroll 200" print-scroll 2>&1 | grep -v '^;'
+  for url in https://www.lispworks.com/documentation/HyperSpec/Front/index.htm \
+             https://www.lispworks.com/documentation/HyperSpec/Body/f_mapc_.htm \
+             https://text.npr.org/ https://www.sbcl.org/; do
+    echo "== $impl readable $url"
+    python3 "$here/check-readable.py" "$url" "$impl" || status=1
+  done
 done
+exit ${status:-0}
