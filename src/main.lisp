@@ -54,7 +54,7 @@
 (defun element-label (element)
   (with-output-to-string (out)
     (write-string (clairn.dom:element-local-name element) out)
-    (when (clairn.dom:element-id element)
+    (when (plusp (length (clairn.dom:element-id element)))
       (format out "#~A" (clairn.dom:element-id element)))
     (dolist (class (clairn.dom:element-class-list element))
       (format out ".~A" class))))

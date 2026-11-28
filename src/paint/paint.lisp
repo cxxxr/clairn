@@ -406,9 +406,12 @@ another positioned box."
   (let ((result '()))
     (labels ((walk (b)
                (dolist (child (box-children b))
-                 (if (positioned-p child)
-                     (push child result)
-                     (walk child)))))
+                 (cond ((positioned-p child) (push child result))
+                       ;; a box painted as a whole paints its own positioned boxes
+                       ((and (box-style child)
+                             (not (member (box-kind child) '(:text :br :marker)))
+                             (atomic-paint-p child)))
+                       (t (walk child))))))
       (walk box))
     (nreverse result)))
 

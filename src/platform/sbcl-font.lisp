@@ -543,7 +543,11 @@ faces of FONT yet; NIL when fontconfig knows none."
   "The glyphs of STRING[START,END) in FONT: a list of SHAPED (cached)."
   (declare (string string) (fixnum start end))
   (let* ((data (font-data font))
-         (key (if (and (= start 0) (= end (length string))) string (subseq string start end)))
+         ;; (a string that may still change, such as a buffer being filled,
+         ;; must not become a key of the table)
+         (key (if (and (simple-string-p string) (= start 0) (= end (length string)))
+                  string
+                  (coerce (subseq string start end) 'simple-string)))
          (table (font-data-shapes data)))
     (or (gethash key table)
         (progn
