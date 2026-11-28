@@ -53,7 +53,18 @@ chrome = subprocess.run(['node', os.path.join(here, 'chrome-ref.mjs'), 'eval', u
                         ([] if js else ['--nojs']), capture_output=True, text=True, timeout=120)
 ref = json.loads(chrome.stdout)
 
-ours = collections.Counter(w for t in texts for w in words(t[5]))
+# pieces of text that touch on a line are one run of characters (a word may
+# be cut where an element starts)
+ordered = sorted(texts, key=lambda t: (t[1] + t[3] // 2, t[0]))
+runs, previous = [], None
+for t in ordered:
+    if previous and abs((t[1] + t[3] / 2) - (previous[1] + previous[3] / 2)) < max(t[3], previous[3]) / 2 \
+       and abs(t[0] - (previous[0] + previous[2])) <= 1.5:
+        runs[-1] += t[5]
+    else:
+        runs.append(t[5])
+    previous = t
+ours = collections.Counter(w for r in runs for w in words(r))
 theirs = collections.Counter(words(ref['text']))
 missing = theirs - ours
 total = sum(theirs.values())

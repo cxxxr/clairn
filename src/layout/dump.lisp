@@ -26,9 +26,54 @@ getBoundingClientRect at scroll position 0); zeros when it has no box."
 
 ;;; ---- hit testing
 
+(defun mark-viewport-overflow (root)
+  "The overflow of the root element's box ROOT, or of body when the
+root's is visible, applies to the viewport: mark those boxes as not
+clipping."
+  (flet ((visible (box)
+           (and (eq (sref (box-style box) +overflow-x+) :visible)
+                (eq (sref (box-style box) +overflow-y+) :visible))))
+    (setf (getf (box-plist root) :no-clip) t)
+    (when (visible root)
+      (let ((body (find-if (lambda (b)
+                             (let ((node (box-node b)))
+                               (and (element-p node) (null (box-pseudo b))
+                                    (string= (element-local-name node) "body"))))
+                           (box-children root))))
+        (when body (setf (getf (box-plist body) :no-clip) t))))))
+
+(defun content-extent (viewport)
+  "The right and bottom edges of everything that can be scrolled to: the
+boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
+  (let ((right 0d0) (bottom 0d0))
+    (labels ((note (x y w h)
+               (when (and (plusp w) (plusp h))
+                 (setf right (max right (+ x w)) bottom (max bottom (+ y h)))))
+             (walk (box ox oy)
+               ;; OX, OY: the origin of BOX's coordinates
+               (let* ((inline (eq (box-kind box) :inline))
+                      (bx (if inline ox (+ ox (box-x box))))
+                      (by (if inline oy (+ oy (box-y box))))
+                      (style (box-style box)))
+                 (unless (or (member (box-kind box) '(:text :br))
+                             (and style (box-node box)
+                                  (eq (sref style +position+) :fixed)))
+                   (unless inline
+                     (note bx by (box-width box) (box-height box)))
+                   (unless (box-clips-p box)
+                     (dolist (line (box-lines box))
+                       (note (+ bx (line-x line)) (+ by (line-y line))
+                             (line-width line) (line-height line)))
+                     (dolist (child (box-children box))
+                       (walk child bx by)))))))
+      (dolist (child (box-children viewport))
+        (walk child 0d0 0d0)))
+    (values right bottom)))
+
 (defun box-clips-p (box)
   (let ((style (box-style box)))
     (and style (not (eq (box-kind box) :viewport))
+         (not (getf (box-plist box) :no-clip))
          (or (not (eq (sref style +overflow-x+) :visible))
              (not (eq (sref style +overflow-y+) :visible))))))
 
