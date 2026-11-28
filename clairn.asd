@@ -174,7 +174,9 @@
                (:file "block")
                (:file "inline")
                (:file "intrinsic")
-               (:file "stubs")
+               (:file "table")
+               (:file "flex")
+               (:file "grid")
                (:file "dump")))
 
 ;;; ---- paint

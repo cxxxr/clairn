@@ -148,6 +148,7 @@
 
 (defstruct sized-face
   face
+  (hb-font nil)
   (oblique nil)              ; slant the glyphs: the face has no italic
   (embolden nil)             ; thicken the glyphs: the face has no bold
   (size 16d0 :type double-float)
@@ -255,6 +256,7 @@
 (defstruct font-data
   (faces '())                ; list of SIZED-FACE: the first matching family, then fallbacks
   (chars (make-hash-table))  ; char code -> (sized-face . glyph-index), or :missing
+  (shapes (make-hash-table :test 'equal))   ; string -> its SHAPED glyphs
   weight italic)
 
 (defvar *fonts* (make-hash-table :test 'equal))
@@ -366,6 +368,113 @@ faces of FONT yet; NIL when fontconfig knows none."
       (= code #xFEFF) (= code #xAD) (<= #xFE00 code #xFE0F) (<= #x200E code #x200F)
       (<= #x202A code #x202E) (<= #x2066 code #x2069)))
 
+;;; ---- shaping with HarfBuzz
+;;;
+;;; Text is cut into runs of one face each; HarfBuzz gives the glyphs and
+;;; their advances (kerning, ligatures), as Chrome's text does.
+
+(cffi:define-foreign-library libharfbuzz
+  (t (:or "libharfbuzz.so.0" "libharfbuzz.so")))
+
+(defvar *harfbuzz* :unknown "True when HarfBuzz could be loaded.")
+
+(defun harfbuzz-p ()
+  (when (eq *harfbuzz* :unknown)
+    (setf *harfbuzz* (and (not (getenv "CLAIRN_NO_HARFBUZZ"))
+                          (handler-case (progn (cffi:use-foreign-library libharfbuzz) t)
+                            (error () nil)))))
+  *harfbuzz*)
+
+(defvar *hb-buffer* nil)
+
+(defun hb-buffer ()
+  (or *hb-buffer*
+      (setf *hb-buffer* (cffi:foreign-funcall "hb_buffer_create" :pointer))))
+
+(defun sized-hb-font (sized)
+  "The hb_font_t of SIZED (made with the face set to its size)."
+  (or (sized-face-hb-font sized)
+      (progn
+        (set-face-size sized)
+        (let ((font (cffi:foreign-funcall "hb_ft_font_create_referenced"
+                                          :pointer (face-pointer (sized-face-face sized))
+                                          :pointer)))
+          (cffi:foreign-funcall "hb_ft_font_set_load_flags" :pointer font
+                                                            :int +ft-load-no-hinting+ :void)
+          (setf (sized-face-hb-font sized) font)))))
+
+(defstruct (shaped (:constructor make-shaped (sized glyph advance x-offset y-offset)))
+  sized
+  (glyph 0 :type fixnum)
+  (advance 0d0 :type double-float)
+  (x-offset 0d0 :type double-float)
+  (y-offset 0d0 :type double-float))
+
+(defun shape-run (sized codes)
+  "Shape the code points CODES (a list) with the face SIZED: a list of SHAPED."
+  (let ((face (sized-face-face sized)))
+    (if (not (and (harfbuzz-p) (face-scalable face)))
+        (mapcar (lambda (code)
+                  (let ((index (%ft-get-char-index (face-pointer face) code)))
+                    (make-shaped sized index (glyph-advance (sized-glyph sized index)) 0d0 0d0)))
+                codes)
+        (let ((buffer (hb-buffer))
+              (font (sized-hb-font sized))
+              (n (length codes))
+              (scale (sized-face-scale sized)))
+          (set-face-size sized)
+          (cffi:foreign-funcall "hb_ft_font_changed" :pointer font :void)
+          (cffi:foreign-funcall "hb_buffer_reset" :pointer buffer :void)
+          (cffi:with-foreign-object (text :uint32 (max 1 n))
+            (loop for code in codes
+                  for i from 0
+                  do (setf (cffi:mem-aref text :uint32 i) code))
+            (cffi:foreign-funcall "hb_buffer_add_utf32" :pointer buffer :pointer text
+                                                        :int n :uint 0 :int n :void))
+          (cffi:foreign-funcall "hb_buffer_guess_segment_properties" :pointer buffer :void)
+          (cffi:foreign-funcall "hb_shape" :pointer font :pointer buffer
+                                           :pointer (cffi:null-pointer) :uint 0 :void)
+          (cffi:with-foreign-object (count :uint)
+            (let* ((infos (cffi:foreign-funcall "hb_buffer_get_glyph_infos"
+                                                :pointer buffer :pointer count :pointer))
+                   (positions (cffi:foreign-funcall "hb_buffer_get_glyph_positions"
+                                                    :pointer buffer :pointer count :pointer))
+                   (glyphs (cffi:mem-ref count :uint)))
+              (loop for i from 0 below glyphs
+                    collect (make-shaped
+                             sized
+                             (cffi:mem-ref infos :uint32 (* i 20))
+                             (* scale (/ (cffi:mem-ref positions :int32 (* i 20)) 64d0))
+                             (* scale (/ (cffi:mem-ref positions :int32 (+ (* i 20) 8)) 64d0))
+                             (* scale (/ (cffi:mem-ref positions :int32 (+ (* i 20) 12))
+                                         64d0))))))))))
+
+(defun shape-text (font string start end)
+  "The glyphs of STRING[START,END) in FONT: a list of SHAPED (cached)."
+  (declare (string string) (fixnum start end))
+  (let* ((data (font-data font))
+         (key (if (and (= start 0) (= end (length string))) string (subseq string start end)))
+         (table (font-data-shapes data)))
+    (or (gethash key table)
+        (progn
+          (when (> (hash-table-count table) 20000) (clrhash table))
+          (setf (gethash key table)
+                (let ((result '()) (run '()) (run-face nil))
+                  (flet ((flush ()
+                           (when run
+                             (setf result (nconc result (shape-run run-face (nreverse run)))
+                                   run '()))))
+                    (loop for i from start below end
+                          do (let ((code (char-code (char string i))))
+                               (unless (zero-width-code-p code)
+                                 (let ((sized (car (font-char font code))))
+                                   (unless (eq sized run-face)
+                                     (flush)
+                                     (setf run-face sized))
+                                   (push code run)))))
+                    (flush))
+                  result))))))
+
 (defun char-width (font char)
   (let ((code (char-code char)))
     (if (zero-width-code-p code)
@@ -376,12 +485,11 @@ faces of FONT yet; NIL when fontconfig knows none."
 (defun text-width (font string &optional (start 0) (end (length string)))
   "The advance width in px of STRING[START,END) set in FONT."
   (declare (string string) (fixnum start end))
-  (let ((width 0d0)
-        (chars (font-data-chars (font-data font))))
-    (declare (double-float width))
-    (loop for i from start below end
-          do (let ((code (char-code (char string i))))
-               (unless (zero-width-code-p code)
-                 (let ((entry (or (gethash code chars) (font-char font code))))
-                   (incf width (glyph-advance (sized-glyph (car entry) (cdr entry))))))))
-    width))
+  (cond ((>= start end) 0d0)
+        ((= (- end start) 1) (char-width font (char string start)))
+        (t
+         (let ((width 0d0))
+           (declare (double-float width))
+           (dolist (g (shape-text font string start end))
+             (incf width (shaped-advance g)))
+           width))))

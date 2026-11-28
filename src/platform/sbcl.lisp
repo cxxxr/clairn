@@ -27,6 +27,14 @@ return every octet the server sends until it closes the connection."
                                     :type :stream :protocol :tcp)))
         (unwind-protect
              (progn
+               ;; neither connecting, sending nor receiving waits longer than 12 s
+               (cffi:with-foreign-object (timeout :long 2)
+                 (setf (cffi:mem-aref timeout :long 0) 12
+                       (cffi:mem-aref timeout :long 1) 0)
+                 (dolist (option '(20 21))     ; SO_RCVTIMEO, SO_SNDTIMEO
+                   (cffi:foreign-funcall "setsockopt"
+                                         :int (sb-bsd-sockets:socket-file-descriptor socket)
+                                         :int 1 :int option :pointer timeout :uint 16 :int)))
                (sb-bsd-sockets:socket-connect socket address port)
                (let* ((raw (sb-bsd-sockets:socket-make-stream
                             socket :input t :output t

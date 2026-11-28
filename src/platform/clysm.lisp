@@ -26,7 +26,7 @@ the Electron shell)."
   const s = tls
     ? mod.connect({host, port, servername: host, ALPNProtocols: ['http/1.1']})
     : mod.connect({host, port});
-  s.setTimeout(30000, () => s.destroy(new Error('timeout')));
+  s.setTimeout(12000, () => s.destroy(new Error('timeout')));
   s.on(tls ? 'secureConnect' : 'connect', () => s.write(bytes));
   s.on('data', (c) => chunks.push(c));
   s.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));

@@ -189,13 +189,21 @@ setting; 10 in the Japanese locale).")
 
 (defun style-font (style)
   "The platform font for the computed STYLE."
-  (clairn.platform:open-font (sref style +font-family+)
-                             (let ((size (sref style +font-size+)))
-                               (if (and (plusp size) (< size *minimum-font-size*))
-                                   *minimum-font-size*
-                                   size))
-                             (let ((w (sref style +font-weight+))) (if (realp w) w 400))
-                             (not (eq (sref style +font-style+) :normal))))
+  (let* ((families (sref style +font-family+))
+         (weight (let ((w (sref style +font-weight+))) (if (realp w) w 400)))
+         (italic (not (eq (sref style +font-style+) :normal)))
+         (size (let ((size (sref style +font-size+)))
+                 (if (and (plusp size) (< size *minimum-font-size*))
+                     *minimum-font-size*
+                     size)))
+         (adjust (sref style +font-size-adjust+)))
+    (when (and (realp adjust) (plusp adjust) (plusp size))
+      ;; font-size-adjust: scale so that the x-height is ADJUST times the size
+      (let* ((font (clairn.platform:open-font families size weight italic))
+             (aspect (/ (clairn.platform:font-x-height font) size)))
+        (when (plusp aspect)
+          (setf size (* size (/ adjust aspect))))))
+    (clairn.platform:open-font families size weight italic)))
 
 (defun font-line-height (style font)
   "The used line-height in px for STYLE with FONT."

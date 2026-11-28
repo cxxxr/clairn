@@ -188,10 +188,15 @@
                        (clairn.platform:exchange host (url-effective-port url)
                                                  (string= scheme "https") request)
                        :head-only (string= method "HEAD"))))
-               ;; a connection that fails or is cut short is tried once more
+               ;; a connection that fails at once or is cut short is tried once
+               ;; more (not one that timed out)
                (if (string= method "GET")
-                   (handler-case (attempt)
-                     (error () (attempt)))
+                   (let ((start (clairn.platform:current-time-ms)))
+                     (handler-case (attempt)
+                       (error (e)
+                         (if (< (- (clairn.platform:current-time-ms) start) 3000)
+                             (attempt)
+                             (error e)))))
                    (attempt)))))
       (setf (response-url response) url)
       response)))

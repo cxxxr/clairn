@@ -279,6 +279,12 @@ fetched (several at a time)."
                     (and srcset (best-srcset-candidate srcset)))))
          (url (and src (plusp (length (strip-ascii-whitespace src)))
                    (resolve-url document src))))
+    (when (and url (string= (clairn.url:url-scheme url) "http")
+               (clairn.dom:document-url document)
+               (string= (clairn.url:url-scheme (clairn.dom:document-url document)) "https"))
+      ;; mixed content: an image of a secure page is fetched securely
+      (setf url (clairn.url:copy-url url))
+      (setf (clairn.url:url-scheme url) "https"))
     (and url (clairn.url:url-string url))))
 
 (defun style-image-urls (style)

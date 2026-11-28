@@ -690,6 +690,11 @@ or first/last baseline."
                                          :semi-condensed :semi-expanded :expanded
                                          :extra-expanded :ultra-expanded)
                                    #'p-lp-nn))
+  ("font-size-adjust" t :none (lambda (values)
+                                (let ((v (lastcar values)))
+                                  (cond ((eq (value-keyword v) :none) :none)
+                                        ((token-number-p v) (cdr v))
+                                        (t nil)))))
   ("line-height" t :normal #'p-line-height :line-height)
   ("text-align" t :start (p-kw :start :end :left :right :center :justify :match-parent
                                :-webkit-center :-webkit-left :-webkit-right :-moz-center

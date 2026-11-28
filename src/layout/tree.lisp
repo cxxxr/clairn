@@ -376,6 +376,15 @@ to PARENT."
            (let ((box (make-box :br element style)))
              (setf (element-box element) box)
              (add-child parent box)))
+          ((and (html-element-named element "img")
+                (eq display :inline)
+                (null (and *image-source* (funcall *image-source* element)))
+                (plusp (length (or (get-attribute element "alt") ""))))
+           ;; an image that could not be loaded is shown as its alt text
+           (let ((box (make-box :inline element style)))
+             (setf (element-box element) box)
+             (add-child parent box)
+             (add-child box (make-text-box (get-attribute element "alt") style))))
           ((replaced-element-p element)
            (let ((box (make-box (if (member display '(:inline :inline-block :inline-flex
                                                       :inline-grid :inline-table :ruby))

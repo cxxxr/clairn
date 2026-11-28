@@ -1,5 +1,4 @@
-;;;; Placeholders for the layout modes that are not written yet: tables,
-;;;; flex and grid containers are laid out as blocks.
+;;;; Table layout.  Not written yet: a table is laid out as a block.
 
 (in-package :clairn.layout)
 
@@ -22,19 +21,11 @@
   0d0)
 
 (defun layout-table-box (box cb-width cb-height fctx bfc-x bfc-y)
+  "Lay out the table BOX (kind :table or :inline-table).  Same contract as
+LAYOUT-BLOCK: sets the size, margins and x of BOX (x relative to the
+containing block's content box); returns the clearance."
   (layout-as-block box cb-width cb-height fctx bfc-x bfc-y nil))
 
-(defun layout-flex-box (box cb-width cb-height fctx bfc-x bfc-y &optional shrink border-width)
-  (layout-as-block box cb-width cb-height fctx bfc-x bfc-y shrink border-width))
-
-(defun layout-grid-box (box cb-width cb-height fctx bfc-x bfc-y &optional shrink border-width)
-  (layout-as-block box cb-width cb-height fctx bfc-x bfc-y shrink border-width))
-
 (defun table-intrinsic-widths (box)
-  (values (block-children-intrinsic box :min) (block-children-intrinsic box :max)))
-
-(defun flex-intrinsic-widths (box)
-  (values (block-children-intrinsic box :min) (block-children-intrinsic box :max)))
-
-(defun grid-intrinsic-widths (box)
+  "Min-content and max-content widths of the content box of the table BOX."
   (values (block-children-intrinsic box :min) (block-children-intrinsic box :max)))

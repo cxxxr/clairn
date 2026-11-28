@@ -105,7 +105,7 @@ try {
   await send('Page.enable', {}, sessionId);
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
-  const loaded = waitFor('Page.loadEventFired', sessionId, 45000);
+  const loaded = waitFor('Page.loadEventFired', sessionId, 20000);
   await send('Page.navigate', { url }, sessionId);
   await loaded;
   await new Promise((r) => setTimeout(r, nojs ? 300 : 1500));
