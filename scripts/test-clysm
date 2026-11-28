@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run the tests on clysm (from the repository's root).
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cd "$root" || exit 1
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+mkdir -p build
+"$CLYSM" build --asd "$root/clairn.asd" --system clairn/tests \
+  --eval '(clairn.platform:run-main (function clairn.test:run-tests-and-exit))' \
+  -o build/clairn-tests.wasm 2>&1 | grep -v '^;' 
+exec "$CLYSM" exec build/clairn-tests.wasm

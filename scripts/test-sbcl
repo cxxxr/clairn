@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run the tests on SBCL (from the repository's root).
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 1
+exec sbcl --noinform --non-interactive --no-userinit \
+  --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+  --load "$here/sbcl-load.lisp" \
+  --eval '(let ((*standard-output* (make-broadcast-stream))) (ql:quickload :clairn/tests :silent t))' \
+  --eval '(clairn.test:run-tests-and-exit)'

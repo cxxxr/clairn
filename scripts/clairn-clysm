@@ -1,0 +1,7 @@
+#!/bin/sh
+# Run a Clairn command on clysm:  scripts/clairn-clysm fetch https://example.com/
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+[ -f "$root/build/clairn.wasm" ] || "$here/clysm-build" || exit 1
+exec "$CLYSM" exec "$root/build/clairn.wasm" "$@"

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run a Clairn command on SBCL:  scripts/clairn-sbcl fetch https://example.com/
+here=$(cd "$(dirname "$0")" && pwd)
+exec sbcl --noinform --non-interactive --no-userinit \
+  --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+  --load "$here/sbcl-load.lisp" \
+  --eval '(clairn:main (rest (member "--" sb-ext:*posix-argv* :test (function string=))))' \
+  -- "$@"

@@ -1,0 +1,57 @@
+;;;; A minimal test harness that behaves the same on clysm and SBCL.
+
+(defpackage :clairn.test
+  (:use :cl)
+  (:export #:deftest #:is #:is-equal #:run-tests #:run-tests-and-exit #:*tests* #:exit))
+
+(in-package :clairn.test)
+
+(defvar *tests* '() "Names of the defined tests, newest first.")
+(defvar *failures* 0)
+(defvar *checks* 0)
+(defvar *current-test* nil)
+
+(defmacro deftest (name &body body)
+  `(progn
+     (defun ,name () ,@body)
+     (pushnew ',name *tests*)
+     ',name))
+
+(defun report-failure (form &optional details)
+  (incf *failures*)
+  (format t "~&  FAIL ~A: ~S~@[~%    ~A~]~%" *current-test* form details))
+
+(defmacro is (form)
+  `(progn
+     (incf *checks*)
+     (unless ,form (report-failure ',form))))
+
+(defmacro is-equal (expected form)
+  (let ((e (gensym)) (v (gensym)))
+    `(let ((,e ,expected) (,v ,form))
+       (incf *checks*)
+       (unless (equalp ,e ,v)
+         (report-failure ',form (format nil "expected ~S~%    got      ~S" ,e ,v))))))
+
+(defun run-tests (&key (package nil))
+  "Run the tests (those whose name is in PACKAGE, if given).  True if all pass."
+  (let ((*failures* 0) (*checks* 0) (count 0))
+    (dolist (name (reverse *tests*))
+      (when (or (null package) (eq (symbol-package name) (find-package package)))
+        (incf count)
+        (let ((*current-test* name))
+          (handler-case (funcall name)
+            (error (e)
+              (incf *failures*)
+              (format t "~&  ERROR ~A: ~A~%" name e))))))
+    (format t "~&~D tests, ~D checks, ~D failures~%" count *checks* *failures*)
+    (zerop *failures*)))
+
+(defun exit (code)
+  (finish-output)
+  #+sbcl (sb-ext:exit :code code :abort t)
+  #+clysm (js:call (js:global "process") "exit" code)
+  #-(or sbcl clysm) (error "exit ~D" code))
+
+(defun run-tests-and-exit (&rest args)
+  (exit (if (apply #'run-tests args) 0 1)))

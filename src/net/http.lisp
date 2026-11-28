@@ -1,0 +1,189 @@
+;;;; HTTP/1.1 (RFC 9112): requests are serialized and responses parsed here.
+;;;; The connection itself (TCP, TLS) is CLAIRN.PLATFORM:EXCHANGE.
+
+(defpackage :clairn.net
+  (:use :cl :clairn.util :clairn.url)
+  (:export #:response #:response-status #:response-reason #:response-headers
+           #:response-body #:response-url #:response-header #:response-headers-all
+           #:http-error #:serialize-request #:parse-response
+           #:http-request #:fetch #:fetch-text #:decode-document
+           #:prescan-meta-charset #:content-type-charset #:content-type-mime
+           #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
+           #:response-encoding #:cookie-header-for #:store-cookie
+           #:*fetch-hook* #:data-url-response))
+
+(in-package :clairn.net)
+
+(define-condition http-error (error)
+  ((message :initarg :message :reader http-error-message))
+  (:report (lambda (c stream) (format stream "HTTP error: ~A" (http-error-message c)))))
+
+(defun http-error (control &rest args)
+  (error 'http-error :message (apply #'format nil control args)))
+
+(defstruct response
+  (status 0 :type fixnum)
+  (reason "" :type string)
+  (headers '())            ; alist ((lowercase-name . value) ...), in order
+  (body (make-octets 0))
+  (url nil))               ; the URL that produced this response (after redirects)
+
+(defun response-header (response name)
+  "Value of the first header NAME (lowercase) of RESPONSE, or NIL."
+  (cdr (assoc name (response-headers response) :test #'string=)))
+
+(defun response-headers-all (response name)
+  (loop for (n . v) in (response-headers response)
+        when (string= n name) collect v))
+
+(defvar *user-agent*
+  "Mozilla/5.0 (X11; Linux x86_64) Clairn/0.1 (+https://github.com/cxxxr/clairn)")
+
+(defvar *accept-language* "ja,en-US;q=0.9,en;q=0.8")
+
+(defun serialize-request (method url &key headers body)
+  "The octets of an HTTP/1.1 request.  HEADERS is an alist of extra headers."
+  (let ((text
+          (with-output-to-string (out)
+            (flet ((line (control &rest args)
+                     (apply #'format out control args)
+                     (write-char #\Return out)
+                     (write-char #\Newline out)))
+              (line "~A ~A HTTP/1.1" method (url-request-target url))
+              (line "Host: ~A~@[:~D~]" (url-host url) (url-port url))
+              (unless (assoc "User-Agent" headers :test #'ascii-equal)
+                (line "User-Agent: ~A" *user-agent*))
+              (unless (assoc "Accept" headers :test #'ascii-equal)
+                (line "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
+              (line "Accept-Language: ~A" *accept-language*)
+              (line "Accept-Encoding: gzip, deflate")
+              (line "Connection: close")
+              (loop for (name . value) in headers
+                    do (line "~A: ~A" name value))
+              (when body
+                (line "Content-Length: ~D" (length body)))
+              (line "")))))
+    (let ((head (string-to-utf8 text)))
+      (if body
+          (concatenate 'octets head body)
+          head))))
+
+;;; ---- parsing
+
+(defun find-crlf (octets start end)
+  (loop for i from start below (1- end)
+        do (when (and (= (aref octets i) 13) (= (aref octets (1+ i)) 10))
+             (return i))))
+
+(defun parse-header-lines (octets start end)
+  "Headers in OCTETS[START,END) as an alist, names lowercased."
+  (let ((headers '()) (pos start))
+    (loop
+      (let ((eol (or (find-crlf octets pos end) end)))
+        (when (<= eol pos) (return))
+        (let* ((line (octets-to-latin1 octets :start pos :end eol))
+               (colon (position #\: line)))
+          (cond ((and (ascii-whitespace-p (char line 0)) headers)
+                 ;; obsolete line folding
+                 (setf (cdr (first headers))
+                       (concat (cdr (first headers)) " " (strip-ascii-whitespace line))))
+                (colon
+                 (push (cons (ascii-downcase (strip-ascii-whitespace (subseq line 0 colon)))
+                             (strip-ascii-whitespace (subseq line (1+ colon))))
+                       headers))))
+        (setf pos (+ eol 2))
+        (when (>= pos end) (return))))
+    (nreverse headers)))
+
+(defun decode-chunked (octets start end)
+  "The body of a chunked message in OCTETS[START,END)."
+  (let ((chunks '()) (total 0) (pos start))
+    (loop
+      (let ((eol (find-crlf octets pos end)))
+        (unless eol (return))
+        (let ((size 0) (i pos))
+          (loop while (and (< i eol) (hex-digit-value (code-char (aref octets i))))
+                do (setf size (+ (* size 16) (hex-digit-value (code-char (aref octets i)))))
+                   (incf i))
+          (when (= i pos) (return))
+          (when (zerop size) (return))
+          (let* ((data-start (+ eol 2))
+                 (data-end (min end (+ data-start size))))
+            (push (cons data-start data-end) chunks)
+            (incf total (- data-end data-start))
+            (setf pos (+ data-end 2))
+            (when (>= pos end) (return))))))
+    (let ((body (make-octets total)) (j 0))
+      (dolist (chunk (nreverse chunks) body)
+        (replace body octets :start1 j :start2 (car chunk) :end2 (cdr chunk))
+        (incf j (- (cdr chunk) (car chunk)))))))
+
+(defun decompress (octets encoding)
+  (handler-case
+      (cond ((zerop (length octets)) octets)
+            ((or (string= encoding "gzip") (string= encoding "x-gzip"))
+             (coerce (chipz:decompress nil 'chipz:gzip octets) 'octets))
+            ((string= encoding "deflate")
+             ;; zlib-wrapped by the specification, raw deflate from some servers
+             (if (and (>= (length octets) 2)
+                      (= (logand (aref octets 0) #x0F) 8)
+                      (zerop (mod (+ (* 256 (aref octets 0)) (aref octets 1)) 31)))
+                 (coerce (chipz:decompress nil 'chipz:zlib octets) 'octets)
+                 (coerce (chipz:decompress nil 'chipz:deflate octets) 'octets)))
+            (t octets))
+    (error (e) (http-error "cannot decode Content-Encoding ~A: ~A" encoding e))))
+
+(defun parse-response (octets &key head-only)
+  "Parse the octets of a whole HTTP/1.1 response."
+  (let* ((end (length octets))
+         (line-end (or (find-crlf octets 0 end)
+                       (http-error "no status line in ~D octets" end)))
+         (status-line (octets-to-latin1 octets :start 0 :end line-end)))
+    (unless (and (string-prefix-p "HTTP/" status-line)
+                 (>= (length status-line) 12))
+      (http-error "bad status line ~S" (subseq status-line 0 (min 40 (length status-line)))))
+    (let* ((space (position #\Space status-line))
+           (status (and space
+                        (parse-decimal status-line :start (1+ space)
+                                                   :end (min (length status-line) (+ space 4)))))
+           (reason (if (and space (> (length status-line) (+ space 5)))
+                       (subseq status-line (+ space 5))
+                       ""))
+           (head-end (or (search-octets #(13 10 13 10) octets :start line-end)
+                         (http-error "headers do not end")))
+           (headers (parse-header-lines octets (+ line-end 2) (+ head-end 2)))
+           (body-start (+ head-end 4)))
+      (unless status (http-error "bad status line ~S" status-line))
+      (flet ((header (name) (cdr (assoc name headers :test #'string=))))
+        (let* ((transfer (header "transfer-encoding"))
+               (length (let ((v (header "content-length"))) (and v (parse-decimal v))))
+               (body (cond ((or head-only (= status 204) (= status 304) (< status 200))
+                            (make-octets 0))
+                           ((and transfer (search "chunked" (ascii-downcase transfer)))
+                            (decode-chunked octets body-start end))
+                           (length
+                            (subseq octets body-start (min end (+ body-start length))))
+                           (t (subseq octets body-start end))))
+               (encoding (header "content-encoding")))
+          (when encoding
+            (dolist (coding (reverse (split-string (ascii-downcase encoding) #\,)))
+              (setf body (decompress body (strip-ascii-whitespace coding)))))
+          (make-response :status status :reason reason :headers headers :body body))))))
+
+;;; ---- one request
+
+(defun http-request (url &key (method "GET") headers body)
+  "Send one request for URL (a URL struct); the RESPONSE."
+  (let ((scheme (url-scheme url)))
+    (unless (or (string= scheme "http") (string= scheme "https"))
+      (http-error "cannot fetch a ~A: URL" scheme))
+    (let* ((host (url-host url))
+           (host (if (and (plusp (length host)) (char= (char host 0) #\[))
+                     (subseq host 1 (1- (length host)))
+                     host))
+           (octets (clairn.platform:exchange
+                    host (url-effective-port url) (string= scheme "https")
+                    (serialize-request method url :headers headers :body body)))
+           (response (parse-response octets :head-only (string= method "HEAD"))))
+      (setf (response-url response) url)
+      response)))
