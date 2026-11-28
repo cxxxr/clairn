@@ -271,3 +271,103 @@ of the host, or NIL when it cannot be decoded."
 (defun run-shell-command (program &rest args)
   (declare (ignore program args))
   "")
+
+;;; ---- the window: the page of the Electron shell with its <canvas>
+
+(defun set-window-title (title)
+  (let ((host (host)))
+    (when host (js:call host "setTitle" title))))
+
+(defun dom-key-name (key)
+  "The keyword for the `key` of a DOM keyboard event, or NIL."
+  (cond ((string= key "Enter") :return) ((string= key "Escape") :escape)
+        ((string= key "Backspace") :backspace) ((string= key "Tab") :tab)
+        ((string= key " ") :space) ((string= key "Delete") :delete)
+        ((string= key "ArrowLeft") :left) ((string= key "ArrowRight") :right)
+        ((string= key "ArrowUp") :up) ((string= key "ArrowDown") :down)
+        ((string= key "PageUp") :page-up) ((string= key "PageDown") :page-down)
+        ((string= key "Home") :home) ((string= key "End") :end) ((string= key "F5") :f5)
+        ((and (= (length key) 1) (alpha-char-p (char key 0)) (< (char-code (char key 0)) 128))
+         (intern (string (char-upcase (char key 0))) :keyword))
+        (t nil)))
+
+(defun run-window (handler &key (title "Clairn") (width 1280) (height 800))
+  "Show the window of the Electron shell and call HANDLER with each event
+and the canvas to draw on: (funcall handler event canvas).  The first
+event is (:init).  When HANDLER returns :QUIT the window closes.  Returns
+when the window is closed."
+  (declare (ignorable width height))
+  (let* ((host (or (host) (error "RUN-WINDOW needs the Electron shell (scripts/clairn-clysm open)")))
+         (window (js:global "window"))
+         (screen (js:get host "screen"))
+         (canvas nil)
+         (busy nil)
+         (pending '())
+         (close (js:eval "(() => { let r; const p = new Promise((res) => { r = res; }); p.resolve = r; return p; })()")))
+    (set-window-title title)
+    (labels ((fit ()
+               (let ((w (js:get window "innerWidth")) (h (js:get window "innerHeight"))
+                     (scale (js:get window "devicePixelRatio")))
+                 (setf canvas (%make-canvas
+                               :width (round w) :height (round h)
+                               :context (js:call (gfx) "screenCanvas" screen (round w) (round h)
+                                                 (or scale 1))))))
+             (dispatch (event)
+               ;; events that arrive while one is handled (it may wait for
+               ;; the network) are handled afterwards, in order
+               (if busy
+                   (setf pending (append pending (list event)))
+                   (progn
+                     (setf busy t)
+                     (unwind-protect
+                          (loop
+                            (let ((result (funcall handler event canvas)))
+                              (when (eq result :quit)
+                                (js:call close "resolve" nil)
+                                (return)))
+                            (if pending
+                                (setf event (pop pending))
+                                (return)))
+                       (setf busy nil)
+                       (js:call host "idle")))))
+             (listen (target type function)
+               (js:call target "addEventListener" type (js:async-function function)
+                        (js:object "passive" nil))))
+      (fit)
+      (listen window "resize"
+              (lambda (e) (declare (ignore e))
+                (fit)
+                (dispatch (list :resize (canvas-width canvas) (canvas-height canvas)))
+                nil))
+      (listen window "wheel"
+              (lambda (e)
+                (dispatch (list :wheel (js:get e "deltaX") (js:get e "deltaY")))
+                nil))
+      (listen window "mousemove"
+              (lambda (e)
+                (unless busy
+                  (dispatch (list :mouse-move (js:get e "clientX") (js:get e "clientY"))))
+                nil))
+      (listen window "mousedown"
+              (lambda (e)
+                ;; DOM buttons: 0 left, 1 middle, 2 right, 3 back, 4 forward
+                (let ((button (js:get e "button")))
+                  (dispatch (list :mouse-down (js:get e "clientX") (js:get e "clientY")
+                                  (case button (0 1) (1 2) (2 3) (3 4) (4 5) (t 1)))))
+                nil))
+      (listen window "keydown"
+              (lambda (e)
+                (let* ((key (js:get e "key"))
+                       (name (dom-key-name key))
+                       (ctrl (js:get e "ctrlKey")) (alt (js:get e "altKey")))
+                  (cond ((and (= (length key) 1) (not ctrl) (not alt)
+                              (not (string= key " ")))
+                         (dispatch (list :text key)))
+                        (name
+                         (js:call e "preventDefault")
+                         (dispatch (list :key name (and ctrl t) (and alt t)
+                                         (and (js:get e "shiftKey") t))))))
+                nil))
+      (dispatch '(:init))
+      (js:await close)
+      nil)))

@@ -453,20 +453,23 @@ when the root has none.  Returns the color and the box it came from."
           collect (let ((c (if (color-p (car stop)) (car stop) style-color)))
                     (list (aref positions i) (color-r c) (color-g c) (color-b c) (color-a c))))))
 
-(defun render-display-list (items canvas &key (scroll-x 0d0) (scroll-y 0d0))
+(defun render-display-list (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
+                                           (origin-x 0d0) (origin-y 0d0))
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
-SCROLL-Y."
+SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
-        (dx (- scroll-x)) (dy (- scroll-y))
+        (dx (- origin-x scroll-x)) (dy (- origin-y scroll-y))
         (fixed-depth 0))
     (declare (double-float dx dy))
     (loop for item across items
           do (let ((kind (svref item 0)))
                (case kind
-                 (:fixed (when (zerop fixed-depth) (setf dx 0d0 dy 0d0)) (incf fixed-depth))
+                 (:fixed (when (zerop fixed-depth) (setf dx origin-x dy origin-y))
+                  (incf fixed-depth))
                  (:unfixed (decf fixed-depth)
-                  (when (zerop fixed-depth) (setf dx (- scroll-x) dy (- scroll-y))))
+                  (when (zerop fixed-depth)
+                    (setf dx (- origin-x scroll-x) dy (- origin-y scroll-y))))
                  (:unclip (clairn.platform:canvas-pop-clip canvas))
                  (t
                   (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))

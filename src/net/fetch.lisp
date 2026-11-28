@@ -47,13 +47,14 @@
                   ((string= name "max-age")
                    (let ((n (parse-integer value :junk-allowed t)))
                      (when (and n (<= n 0)) (setf expired t)))))))
-        (setf *cookie-jar*
-              (delete-if (lambda (c)
-                           (and (string= (cookie-name c) (cookie-name cookie))
-                                (string= (cookie-domain c) (cookie-domain cookie))
-                                (string= (cookie-path c) (cookie-path cookie))))
-                         *cookie-jar*))
-        (unless expired (push cookie *cookie-jar*))))))
+        (clairn.platform:with-global-lock
+          (setf *cookie-jar*
+                (remove-if (lambda (c)
+                             (and (string= (cookie-name c) (cookie-name cookie))
+                                  (string= (cookie-domain c) (cookie-domain cookie))
+                                  (string= (cookie-path c) (cookie-path cookie))))
+                           *cookie-jar*))
+          (unless expired (push cookie *cookie-jar*)))))))
 
 (defun cookie-header-for (url)
   "The value of the Cookie header for a request to URL, or NIL."

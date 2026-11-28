@@ -98,3 +98,9 @@ the network); the results in order.  An error in a call gives NIL."
                                             (ignore-errors (funcall function (aref items i))))))))))))
         (mapc #'sb-thread:join-thread threads)
         (coerce results 'list))))
+
+(defvar *global-lock* (sb-thread:make-mutex :name "clairn"))
+
+(defmacro with-global-lock (&body body)
+  "Run BODY while no other thread of PMAP runs a WITH-GLOBAL-LOCK body."
+  `(sb-thread:with-recursive-lock (*global-lock*) ,@body))

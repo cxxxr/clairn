@@ -181,9 +181,17 @@
            (host (if (and (plusp (length host)) (char= (char host 0) #\[))
                      (subseq host 1 (1- (length host)))
                      host))
-           (octets (clairn.platform:exchange
-                    host (url-effective-port url) (string= scheme "https")
-                    (serialize-request method url :headers headers :body body)))
-           (response (parse-response octets :head-only (string= method "HEAD"))))
+           (request (serialize-request method url :headers headers :body body))
+           (response
+             (flet ((attempt ()
+                      (parse-response
+                       (clairn.platform:exchange host (url-effective-port url)
+                                                 (string= scheme "https") request)
+                       :head-only (string= method "HEAD"))))
+               ;; a connection that fails or is cut short is tried once more
+               (if (string= method "GET")
+                   (handler-case (attempt)
+                     (error () (attempt)))
+                   (attempt)))))
       (setf (response-url response) url)
       response)))

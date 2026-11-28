@@ -38,7 +38,7 @@ NIL when the request fails."
   (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
          (key (and url (clairn.url:url-string url :fragment nil))))
     (and url
-         (or (gethash key *resource-cache*)
+         (or (clairn.platform:with-global-lock (gethash key *resource-cache*))
              (let ((response
                      (handler-case
                          (progn
@@ -50,7 +50,8 @@ NIL when the request fails."
                            (format *error-output* "~&; fetch failed ~A: ~A~%" key e))
                          nil))))
                (when (and response (< (clairn.net:response-status response) 400))
-                 (setf (gethash key *resource-cache*) response))
+                 (clairn.platform:with-global-lock
+                   (setf (gethash key *resource-cache*) response)))
                response)))))
 
 (defun document-base-url (document)
@@ -305,8 +306,10 @@ layout knows their sizes."
             (when url (pushnew url urls :test #'string=))))
         (dolist (url (style-image-urls (clairn.dom:element-style node)))
           (pushnew url urls :test #'string=))))
-    (clairn.platform:pmap #'fetch-image
-                          (remove-if (lambda (url) (gethash url *image-cache*)) urls))
+    (let ((new (remove-if (lambda (url) (gethash url *image-cache*)) urls)))
+      ;; the files are fetched several at a time, then decoded one by one
+      (clairn.platform:pmap #'fetch-resource new)
+      (dolist (url new) (fetch-image url)))
     page))
 
 (defun page-image (page element)

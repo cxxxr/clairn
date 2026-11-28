@@ -19,6 +19,8 @@
            #:canvas #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:canvas-clear
            #:canvas-fill-rect #:canvas-draw-text #:canvas-draw-image #:canvas-push-clip
            #:canvas-pop-clip #:canvas-save-png #:canvas-fill-gradient
+           ;; windows
+           #:run-window #:set-window-title #:with-global-lock
            #:run-shell-command))
 
 (in-package :clairn.platform)

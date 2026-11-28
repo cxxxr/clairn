@@ -27,7 +27,7 @@
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text
    #:frag-font
    #:layout-document #:build-box-tree #:box-absolute-position #:box-absolute-rect
-   #:element-rect #:hit-test #:dump-boxes #:do-boxes #:style-font
+   #:element-rect #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string))

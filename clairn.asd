@@ -29,6 +29,7 @@
                              (:file "sbcl" :if-feature :sbcl)
                              (:file "sbcl-font" :if-feature :sbcl)
                              (:file "sbcl-canvas" :if-feature :sbcl)
+                             (:file "sbcl-window" :if-feature :sbcl)
                              (:file "clysm" :if-feature :clysm)
                              (:file "clysm-canvas" :if-feature :clysm)))
                (:module "net"
@@ -195,7 +196,8 @@
   :serial t
   :components ((:module "browser"
                 :serial t
-                :components ((:file "loader")))
+                :components ((:file "loader")
+                             (:file "window")))
                (:file "main")))
 
 (defsystem "clairn/tests"

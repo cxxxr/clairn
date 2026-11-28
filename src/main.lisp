@@ -123,6 +123,14 @@
               file width canvas-height (length items)
               (round (clairn.layout:box-scroll-height viewport))))))
 
+(define-command "open" (url &rest script)
+  "open URL: show the page in a window.  open URL COMMAND...: drive the
+browser without a window (click X Y, scroll DY, back, forward, screenshot FILE,
+print-url ...; see RUN-BROWSER-SCRIPT)"
+  (if script
+      (clairn.browser:run-browser-script url script)
+      (clairn.browser:run-browser url)))
+
 (defun run-command (name &rest args)
   (let ((command (gethash name *commands*)))
     (unless command

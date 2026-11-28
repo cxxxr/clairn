@@ -1,0 +1,21 @@
+#!/bin/sh
+# M5: links, scrolling, back and forward on the target sites, on SBCL and clysm.
+#   scripts/check-m5 [sbcl|clysm]...
+here=$(cd "$(dirname "$0")" && pwd)
+out=${TMPDIR:-/tmp}/clairn-m5
+mkdir -p "$out"
+[ $# = 0 ] && set -- sbcl clysm
+for impl in "$@"; do
+  echo "== $impl: text.npr.org (top -> article -> back -> forward)"
+  "$here/clairn-$impl" open https://text.npr.org/ \
+    "print-link 450 222" "click 450 222" print-url print-title "scroll 400" print-scroll \
+    "screenshot $out/npr-article-$impl.png" back print-url print-scroll forward print-url 2>&1 |
+    grep -v '^;'
+  echo "== $impl: HyperSpec (index -> a page -> back)"
+  "$here/clairn-$impl" open https://www.lispworks.com/documentation/HyperSpec/Front/index.htm \
+    print-title "print-link 40 420" "click 40 420" print-url print-title \
+    "screenshot $out/clhs-$impl.png" back print-url 2>&1 | grep -v '^;'
+  echo "== $impl: www.sbcl.org"
+  "$here/clairn-$impl" open https://www.sbcl.org/ print-title \
+    "screenshot $out/sbcl-$impl.png" "scroll 200" print-scroll 2>&1 | grep -v '^;'
+done

@@ -141,6 +141,16 @@
     (processing-instruction 7) (comment 8)
     (document 9) (doctype 10) (document-fragment 11)))
 
+(defmethod print-object ((node node) stream)
+  (print-unreadable-object (node stream :type t)
+    (typecase node
+      (element (write-string (element-local-name node) stream)
+       (when (element-id node) (format stream "#~A" (element-id node))))
+      (character-data
+       (let ((data (character-data-data node)))
+         (prin1 (if (> (length data) 24) (subseq data 0 24) data) stream)))
+      (t nil))))
+
 ;;; ---- constructors
 
 (defun make-document (&key url (mode :no-quirks) (encoding "UTF-8")

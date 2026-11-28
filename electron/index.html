@@ -31,6 +31,8 @@
   globalThis.clairnHost = {
     exit(code) { flush(1); flush(2); ipcRenderer.sendSync('clairn-exit', code); },
     setTitle(title) { ipcRenderer.send('clairn-title', title); },
+    // (tests wait for this: an event was handled and the window drawn)
+    idle() { ipcRenderer.send('clairn-idle'); },
     screen: document.getElementById('screen'),
   };
   window.addEventListener('error', (e) => { write(`error: ${e.message}\n`, 2); });

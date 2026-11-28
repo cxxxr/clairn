@@ -18,6 +18,9 @@
 (cffi:defcfun ("FT_Render_Glyph" %ft-render-glyph) :int (slot :pointer) (mode :int))
 (cffi:defcfun ("FT_Get_Sfnt_Table" %ft-get-sfnt-table) :pointer (face :pointer) (tag :int))
 
+(cffi:defcfun ("FT_GlyphSlot_Oblique" %ft-oblique) :void (slot :pointer))
+(cffi:defcfun ("FT_GlyphSlot_Embolden" %ft-embolden) :void (slot :pointer))
+
 (defconstant +ft-load-no-hinting+ 2)
 (defconstant +ft-load-color+ #x100000)
 
@@ -145,6 +148,8 @@
 
 (defstruct sized-face
   face
+  (oblique nil)              ; slant the glyphs: the face has no italic
+  (embolden nil)             ; thicken the glyphs: the face has no bold
   (size 16d0 :type double-float)
   (scale 1d0 :type double-float)      ; for bitmap strikes: wanted size / strike size
   (glyphs (make-hash-table)))         ; glyph index -> GLYPH
@@ -155,8 +160,13 @@
         (%ft-set-char-size pointer 0 (round (* (sized-face-size sized) 64)) 72 72)
         (%ft-select-size pointer 0))))
 
-(defun make-sized (face size)
-  (let ((sized (make-sized-face :face face :size size)))
+(defun make-sized (face size &optional weight italic)
+  (let* ((flags (cffi:mem-ref (face-pointer face) :long 24))    ; style_flags
+         (sized (make-sized-face :face face :size size
+                                 :oblique (and italic (not (logtest flags 1)))
+                                 :embolden (and weight (>= weight 600)
+                                                (not (logtest flags 2))
+                                                (face-regular-weight-p face)))))
     (unless (face-scalable face)
       ;; a bitmap font (color emoji): one strike, scaled when drawn
       (let* ((pointer (face-pointer face))
@@ -164,6 +174,12 @@
              (strike (if (cffi:null-pointer-p sizes) 0 (cffi:mem-ref sizes :int16 0))))
         (setf (sized-face-scale sized) (if (plusp strike) (/ size strike) 1d0))))
     sized))
+
+(defun face-regular-weight-p (face)
+  "True when the OS/2 table says the face is of normal weight or lighter."
+  (let ((os2 (%ft-get-sfnt-table (face-pointer face) 2)))
+    (or (cffi:null-pointer-p os2)
+        (<= (cffi:mem-ref os2 :uint16 4) 500))))
 
 (defun sized-glyph (sized index)
   "The GLYPH (advance only, until it is rendered) for glyph INDEX."
@@ -192,6 +208,9 @@
                                               +ft-load-no-hinting+
                                               +ft-load-color+)))
                    (let ((slot (cffi:mem-ref pointer :pointer 152)))
+                     (when (face-scalable face)
+                       (when (sized-face-oblique sized) (%ft-oblique slot))
+                       (when (sized-face-embolden sized) (%ft-embolden slot)))
                      (zerop (%ft-render-glyph slot 0))))
           (let* ((slot (cffi:mem-ref pointer :pointer 152))
                  (rows (cffi:mem-ref slot :uint 152))
@@ -279,7 +298,7 @@
                                         (unless (eq face :missing) (return face))))))
                                 (let ((m (match-with-style (default-family) weight italic)))
                                   (open-face (second m) (third m)))))
-                     (sized (make-sized match size))
+                     (sized (make-sized match size weight italic))
                      (data (make-font-data :faces (list sized) :weight weight :italic italic))
                      (font (make-font :key key :families families :size size :weight weight
                                       :italic italic :data data)))
@@ -315,7 +334,8 @@ faces of FONT yet; NIL when fontconfig knows none."
     (and face (not (eq face :missing))
          (plusp (%ft-get-char-index (face-pointer face) code))
          (or (find face (font-data-faces data) :key #'sized-face-face)
-             (let ((sized (make-sized face (font-size font))))
+             (let ((sized (make-sized face (font-size font) (font-data-weight data)
+                                      (font-data-italic data))))
                (setf (font-data-faces data) (append (font-data-faces data) (list sized)))
                sized)))))
 

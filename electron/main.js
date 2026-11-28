@@ -17,7 +17,14 @@ const { execFileSync } = require('node:child_process');
 
 const dash = process.argv.indexOf('--');
 const args = dash >= 0 ? process.argv.slice(dash + 1) : ['open', 'about:blank'];
-const interactive = args[0] === 'open';
+const interactive = args[0] === 'open' && args.length <= 2;
+
+// For tests: CLAIRN_WINDOW_TEST holds steps separated by ";" that are sent
+// to the page as real input events, as scripts/check-window does:
+//   wheel N (notches down) | click X Y | key NAME [ctrl|alt|shift] | wait MS | shot FILE | quit
+const testSteps = interactive && process.env.CLAIRN_WINDOW_TEST
+  ? process.env.CLAIRN_WINDOW_TEST.split(';').map((s) => s.trim()).filter(Boolean)
+  : null;
 
 app.commandLine.appendSwitch('js-flags', '--stack-size=3900');
 if (!interactive) app.disableHardwareAcceleration();
@@ -35,12 +42,13 @@ app.whenReady().then(() => {
   const standard = fcFamily('clairn nonexistent font');
   const win = new BrowserWindow({
     width: 1280, height: 800,
-    show: interactive,
+    show: interactive && !testSteps,
     backgroundColor: '#ffffff',
     title: 'Clairn',
     webPreferences: {
       nodeIntegration: true, contextIsolation: false, sandbox: false,
       backgroundThrottling: false,
+      ...(testSteps ? { offscreen: true } : {}),
       minimumFontSize: 0,
       defaultFontFamily: {
         standard, serif: fcFamily('serif'), sansSerif: fcFamily('sans-serif'),
@@ -76,7 +84,54 @@ app.whenReady().then(() => {
     app.exit(70);
   });
   win.loadFile(path.join(__dirname, 'index.html'));
+  if (testSteps) runTest(win, testSteps);
   win.on('closed', () => app.exit(exitCode));
 });
 
 app.on('window-all-closed', () => app.exit(exitCode));
+
+// ---- tests of the window (CLAIRN_WINDOW_TEST)
+
+async function runTest(win, steps) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const contents = win.webContents;
+  await new Promise((r) => contents.once('did-finish-load', r));
+  // the page says "clairn-ready" on the console when it handled an event
+  let idle = 0;
+  ipcMain.on('clairn-idle', () => { idle++; });
+  const settle = async () => {
+    // wait until the page has handled what it was sent (it reports each event)
+    const seen = idle;
+    for (let i = 0; i < 600 && idle === seen; i++) await sleep(50);
+    await sleep(100);
+  };
+  await settle();     // the first page
+  const keys = { left: 'Left', right: 'Right', up: 'Up', down: 'Down', pagedown: 'PageDown',
+                 end: 'End', home: 'Home', return: 'Return' };
+  for (const step of [...steps, 'quit']) {
+    const [name, ...rest] = step.split(/\s+/);
+    const n = rest.map((x) => parseInt(x, 10));
+    if (name === 'wheel') {
+      contents.sendInputEvent({ type: 'mouseWheel', x: 400, y: 400, deltaX: 0, deltaY: -n[0] * 100 });
+      await settle();
+    } else if (name === 'click') {
+      contents.sendInputEvent({ type: 'mouseDown', x: n[0], y: n[1], button: 'left', clickCount: 1 });
+      contents.sendInputEvent({ type: 'mouseUp', x: n[0], y: n[1], button: 'left', clickCount: 1 });
+      await settle();
+    } else if (name === 'key') {
+      const modifiers = rest.slice(1).map((m) => ({ ctrl: 'control' }[m] || m));
+      contents.sendInputEvent({ type: 'keyDown', keyCode: keys[rest[0]] || rest[0], modifiers });
+      contents.sendInputEvent({ type: 'keyUp', keyCode: keys[rest[0]] || rest[0], modifiers });
+      await settle();
+    } else if (name === 'wait') {
+      await sleep(n[0] || 100);
+    } else if (name === 'shot') {
+      await sleep(200);
+      const image = await contents.capturePage();
+      require('node:fs').writeFileSync(rest[0], image.toPNG());
+      process.stdout.write(`shot ${rest[0]}\n`);
+    } else if (name === 'quit') {
+      app.exit(0);
+    }
+  }
+}

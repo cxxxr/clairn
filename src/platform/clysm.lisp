@@ -93,3 +93,8 @@ the network); the results in order.  An error in a call gives NIL."
                                            (ignore-errors (funcall function x)))
                                      nil)))))
         (coerce results 'list))))
+
+(defmacro with-global-lock (&body body)
+  "Run BODY while no other thread of PMAP runs a WITH-GLOBAL-LOCK body
+(computations on clysm take turns: nothing to do)."
+  `(progn ,@body))
