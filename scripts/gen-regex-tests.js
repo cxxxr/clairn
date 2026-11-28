@@ -2,13 +2,15 @@
 // Generate tests/data/regex-cases.json: what V8 answers for a corpus of
 // regular expressions.  tests/regex/cases.lisp compares clairn.regex with it.
 //
-//     node scripts/gen-regex-tests.js [--test262 DIR]
+//     node scripts/gen-regex-tests.js [--test262 DIR] [--fuzz N] [--seed S] [--out FILE]
 //
 // The corpus is scripts/regex-corpus.js (written by hand), the property
 // names of src/regex/unicode-data.lisp, and tests/data/regex-test262.json:
 // the regular expressions that the tests of test262 execute.  With
 // --test262 DIR (a checkout of https://github.com/tc39/test262) that file is
 // made again, by running the tests with RegExp.prototype.exec recorded.
+// Then come N (1500) random patterns of the seed S (1): more of them, with
+// another seed and FILE outside the repository, to look for new differences.
 //
 // The file is {"inputs": [string ...], "cases": [case ...]}; a case is
 // [pattern, flags, index of the input or null, lastIndex, expected].  EXPECTED is
@@ -204,7 +206,81 @@ if (fs.existsSync(test262File)) {
 }
 counts.test262 = out.length - counts.hand - counts.syntax - counts.properties;
 
-// inputs are shared: a case holds the index of its input in "inputs"
+// ---- random patterns over a small alphabet, so that the pieces interact
+{
+  const option = (name, fallback) => {
+    const i = process.argv.indexOf(name);
+    return i >= 0 ? Number(process.argv[i + 1]) : fallback;
+  };
+  let seed = option('--seed', 1) >>> 0;
+  const random = n => {           // mulberry32
+    seed = (seed + 0x6D2B79F5) >>> 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const pick = list => list[random(list.length)];
+  const atoms = ['a', 'b', 'c', 'a', 'b', '.', '[ab]', '[^a]', '[a-c]', '\\w', '\\W', '\\d', '\\s', '\\b', '\\B', '^', '$',
+                 '\\1', '\\2', '\\3', '\\k<n>', '', 'A', '\\n', '[^]', '\ud83d\ude00', '\\ud83d', '\\ude00', '\u017f', 'k'];
+  const quantifiers = ['*', '+', '?', '*?', '+?', '??', '{2}', '{0,2}', '{1,3}', '{2,}', '{1,2}?', '{0}', '{0,1}?', '{3,}?'];
+  let groups, named;
+  function term(depth) {
+    let t;
+    const k = random(depth > 3 ? 4 : 16);
+    if (k < 4) t = pick(atoms);
+    else if (k < 6) t = pick(['a', 'b', 'c']);
+    else if (k < 9) { groups++; t = '(' + alternation(depth + 1) + ')'; }
+    else if (k < 10) t = '(?:' + alternation(depth + 1) + ')';
+    else if (k < 11) t = '(?=' + alternation(depth + 1) + ')';
+    else if (k < 12) t = '(?!' + alternation(depth + 1) + ')';
+    else if (k < 13) t = '(?<=' + alternation(depth + 1) + ')';
+    else if (k < 14) t = '(?<!' + alternation(depth + 1) + ')';
+    else if (k < 15) { if (named) t = 'c'; else { named = true; groups++; t = '(?<n>' + alternation(depth + 1) + ')'; } }
+    else t = pick(['(?i:', '(?-i:', '(?s:', '(?m:']) + alternation(depth + 1) + ')';
+    if (random(3) === 0) t += pick(quantifiers);
+    return t;
+  }
+  function sequence(depth) {
+    let s = '';
+    for (let n = 1 + random(4); n > 0; n--) s += term(depth);
+    return s;
+  }
+  function alternation(depth) {
+    let s = sequence(depth);
+    while (random(4) === 0) s += '|' + sequence(depth);
+    return s;
+  }
+  const letters = ['a', 'b', 'c', 'a', 'b', 'a', 'A', 'B', ' ', '\n', '1', '\ud83d\ude00', '\ud83d', '\ude00', '\u017f', 'K', '\u212a'];
+  const flagSets = ['', '', '', 'i', 'm', 's', 'u', 'iu', 'y', 'imsu', 'v', 'iv', 'ms'];
+  const before = out.length;
+  for (let n = option('--fuzz', 1500); n > 0; n--) {
+    groups = 0; named = false;
+    const p = alternation(0), f = pick(flagSets);
+    if (p.length > 100) { n++; continue; }
+    let input = '';
+    for (let k = random(9); k > 0; k--) input += pick(letters);
+    add(p, f, input, 0, 2);
+    if (random(4) === 0 && input.length) add(p, f, input, 1 + random(input.length), 0);
+  }
+  counts.random = out.length - before;
+  // ... and pieces of syntax in any order, mostly for the errors
+  const pieces = ['(', ')', '[', ']', '{', '}', '\\', '^', '$', '-', '?', '*', '+', '|', '.', ',', '<', '>', '=', '!', ':',
+                  'a', 'b', '1', '2', '0', '8', 'k', 'u', 'x', 'c', 'p', 'q', 'd', 'w', 'n', 'i', 'L', '&', '_', '/',
+                  '(?', '(?:', '(?<', '(?<n>', '\\k<n>', '\\1', '{1', '{1,2}', '[^', '\\u', '\\u{', '\\p{', '\\q{', '--', '&&',
+                  '\\c', '\\x4', '\\0', '\\b', 'a-', '\\d', '(?=', '(?<=', '(?i', '-i:', 'L}', '=', 'sc='];
+  const soup = out.length;
+  for (let n = option('--fuzz', 1500); n > 0; n--) {
+    let p = '';
+    for (let k = 1 + random(7); k > 0; k--) p += pick(pieces);
+    const f = pick(['', '', 'u', 'v', 'i', 'iv']);
+    add(p, f, null, 0, 0);
+    add(p, f, corpus.probe, 0, 0);
+  }
+  counts.pieces = out.length - soup;
+}
+
+// inputs are shared: a case holds the index of its input in "inputs\"
 const inputs = [];
 const inputIndex = new Map();
 for (const c of out) {
@@ -212,7 +288,8 @@ for (const c of out) {
   if (!inputIndex.has(c[2])) { inputIndex.set(c[2], inputs.length); inputs.push(c[2]); }
   c[2] = inputIndex.get(c[2]);
 }
-const target = path.join(root, 'tests', 'data', 'regex-cases.json');
+const outAt = process.argv.indexOf('--out');
+const target = outAt >= 0 ? process.argv[outAt + 1] : path.join(root, 'tests', 'data', 'regex-cases.json');
 fs.writeFileSync(target, '{"inputs": [\n' + inputs.map(asciiJSON).join(',\n') +
                  '\n],\n"cases": [\n' + out.map(asciiJSON).join(',\n') + '\n]}\n');
 console.error(`${out.length} cases ${JSON.stringify(counts)} -> ${target}`);

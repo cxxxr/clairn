@@ -3,7 +3,7 @@
 
 (in-package :clairn.regex)
 
-(defvar *backtrack-limit* 50000000
+(defvar *backtrack-limit* 16000000
   "The most entries (pairs of words) the backtracking stack may hold.  A
 match that needs more signals REGEX-BACKTRACK-LIMIT-EXCEEDED.")
 
@@ -77,46 +77,56 @@ match that needs more signals REGEX-BACKTRACK-LIMIT-EXCEEDED.")
 (defmacro unit (index)
   `(char-code (schar str ,index)))
 
-(defmacro with-code-point-forward ((c width index) &body body)
-  "Bind C and WIDTH to the code point at INDEX (below LEN) and its length."
+(defmacro with-code-point-forward ((c width index &key else) &body body)
+  "Bind C and WIDTH to the code point at INDEX (below LEN) and its length.
+Between the two halves of a surrogate pair there is no code point: ELSE.
+\(V8 looks for a match at every code unit, also with u, and lets nothing
+but an assertion match there.)"
   `(let ((,c (unit ,index)) (,width 1))
      (declare (fixnum ,c ,width))
-     (when (and (<= #xD800 ,c #xDBFF) (< (1+ ,index) len))
-       (let ((d (unit (1+ ,index))))
-         (declare (fixnum d))
-         (when (<= #xDC00 d #xDFFF)
-           (setq ,c (+ #x10000 (ash (- ,c #xD800) 10) (- d #xDC00))
-                 ,width 2))))
+     (cond ((<= #xD800 ,c #xDBFF)
+            (when (< (1+ ,index) len)
+              (let ((d (unit (1+ ,index))))
+                (declare (fixnum d))
+                (when (<= #xDC00 d #xDFFF)
+                  (setq ,c (+ #x10000 (ash (- ,c #xD800) 10) (- d #xDC00))
+                        ,width 2)))))
+           ((and (<= #xDC00 ,c #xDFFF) (> ,index 0)
+                 (<= #xD800 (unit (1- ,index)) #xDBFF))
+            ,else))
      ,@body))
 
-(defmacro with-code-point-backward ((c width index) &body body)
+(defmacro with-code-point-backward ((c width index &key else) &body body)
   "Bind C and WIDTH to the code point that ends at INDEX (above 0)."
   `(let ((,c (unit (1- ,index))) (,width 1))
      (declare (fixnum ,c ,width))
-     (when (and (<= #xDC00 ,c #xDFFF) (> ,index 1))
-       (let ((d (unit (- ,index 2))))
-         (declare (fixnum d))
-         (when (<= #xD800 d #xDBFF)
-           (setq ,c (+ #x10000 (ash (- d #xD800) 10) (- ,c #xDC00))
-                 ,width 2))))
+     (cond ((<= #xDC00 ,c #xDFFF)
+            (when (> ,index 1)
+              (let ((d (unit (- ,index 2))))
+                (declare (fixnum d))
+                (when (<= #xD800 d #xDBFF)
+                  (setq ,c (+ #x10000 (ash (- d #xD800) 10) (- ,c #xDC00))
+                        ,width 2)))))
+           ((and (<= #xD800 ,c #xDBFF) (< ,index len)
+                 (<= #xDC00 (unit ,index) #xDFFF))
+            ,else))
      ,@body))
 
-(defun run-program (regex str start regs)
+(defun run-program (regex str start state)
   "Run the program of REGEX on STR from START.  True when it matches; the
-registers REGS then hold the groups.  REGS must be all -1 and is left so
-when there is no match."
+registers of STATE then hold the groups.  The registers of the groups must
+be -1 and are left so when there is no match."
   (declare (type regex regex) (type subject str) (fixnum start)
-           (type program regs)
+           (type match-state state)
            (optimize (speed 3) (safety 0) (debug 0)))
   (let* ((code (regex-code regex))
          (classes (regex-classes regex))
-         (stack (or (regex-stack regex)
-                    (setf (regex-stack regex)
-                          (make-array 256 :element-type '(signed-byte 32)))))
+         (regs (match-state-registers state))
+         (stack (match-state-stack state))
          (stack-size (length stack))
          (len (length str))
          (pc 0) (pos start) (sp 0) (op 0))
-    (declare (type program code stack) (type simple-vector classes)
+    (declare (type program code stack regs) (type simple-vector classes)
              (fixnum stack-size len pc pos sp op))
     (macrolet ((arg (k) `(aref code (+ pc ,k)))
                (push2 (a b)
@@ -124,7 +134,7 @@ when there is no match."
                     (when (>= (+ sp 2) stack-size)
                       (setq stack (grow-stack stack)
                             stack-size (length stack))
-                      (setf (regex-stack regex) stack))
+                      (setf (match-state-stack state) stack))
                     (setf (aref stack sp) ,a
                           (aref stack (1+ sp)) ,b)
                     (setq sp (+ sp 2))))
@@ -158,14 +168,14 @@ when there is no match."
                 (fail)))
            (+op-set-u+
             (if (< pos len)
-                (with-code-point-forward (c w pos)
+                (with-code-point-forward (c w pos :else (fail))
                   (if (class-has-code-point-p (the-class 1) c)
                       (progn (setq pos (+ pos w)) (next 2))
                       (fail)))
                 (fail)))
            (+op-set-u-back+
             (if (> pos 0)
-                (with-code-point-backward (c w pos)
+                (with-code-point-backward (c w pos :else (fail))
                   (if (class-has-code-point-p (the-class 1) c)
                       (progn (setq pos (- pos w)) (next 2))
                       (fail)))
@@ -355,7 +365,7 @@ when there is no match."
                    (when (= min 0) (setq low pos))
                    (loop
                      (unless (and (< p len) (or (< max 0) (< count max))) (return))
-                     (with-code-point-forward (c w p)
+                     (with-code-point-forward (c w p :else (return))
                        (unless (class-has-code-point-p class c) (return))
                        (setq p (+ p w)))
                      (setq count (1+ count))
@@ -366,7 +376,7 @@ when there is no match."
                    (declare (fixnum count))
                    (loop
                      (unless (and (> p 0) (or (< max 0) (< count max))) (return))
-                     (with-code-point-backward (c w p)
+                     (with-code-point-backward (c w p :else (return))
                        (unless (class-has-code-point-p class c) (return))
                        (setq p (- p w)))
                      (setq count (1+ count))
@@ -414,14 +424,14 @@ when there is no match."
                        (fail)))
                   ((= flags +flag-unicode+)
                    (if (< pos len)
-                       (with-code-point-forward (c w pos)
+                       (with-code-point-forward (c w pos :else (fail))
                          (if (class-has-code-point-p class c)
                              (setq pos (+ pos w))
                              (fail)))
                        (fail)))
                   (t
                    (if (> pos 0)
-                       (with-code-point-backward (c w pos)
+                       (with-code-point-backward (c w pos :else (fail))
                          (if (class-has-code-point-p class c)
                              (setq pos (- pos w))
                              (fail)))
@@ -443,14 +453,14 @@ when there is no match."
                      (fail)))
                 ((= flags +flag-unicode+)
                  (if (< pos len)
-                     (with-code-point-forward (c w pos)
+                     (with-code-point-forward (c w pos :else (fail))
                        (if (class-has-code-point-p class c)
                            (setq pos (+ pos w))
                            (fail)))
                      (fail)))
                 (t
                  (if (> pos 0)
-                     (with-code-point-backward (c w pos)
+                     (with-code-point-backward (c w pos :else (fail))
                        (if (class-has-code-point-p class c)
                            (setq pos (- pos w))
                            (fail)))
@@ -503,6 +513,9 @@ case."
 
 ;;; ---- the search
 
+(defconstant +stack-kept+ 65536
+  "A stack longer than this is not kept for the next match.")
+
 (defun regex-match (regex string start &key (sticky (regex-sticky regex)))
   "Match REGEX against STRING: the first match that begins at START or
 later, or with STICKY only a match that begins at START.  NIL, or a
@@ -510,54 +523,53 @@ simple-vector of the start and end of each group (see package.lisp)."
   (declare (type regex regex) (string string) (fixnum start))
   (let* ((str (if (typep string 'subject) string (coerce string 'subject)))
          (len (length str))
-         (count (regex-register-count regex))
-         (regs (or (shiftf (regex-registers regex) nil)
-                   (make-array count :element-type '(signed-byte 32)
-                                     :initial-element -1)))
+         ;; taken out of the regex while it is used, so that a match inside
+         ;; a match (or in another thread) makes its own
+         (state (or (shiftf (regex-state regex) nil)
+                    (make-match-state
+                     (make-array (regex-register-count regex)
+                                 :element-type '(signed-byte 32) :initial-element -1)
+                     (make-array 256 :element-type '(signed-byte 32)))))
+         (regs (match-state-registers state))
          (unicode (regex-unicode regex))
          (found nil))
-    (declare (type subject str) (fixnum len count) (type program regs))
-    (when (or (< start 0) (> start len))
-      (setf (regex-registers regex) regs)
-      (return-from regex-match nil))
-    ;; V8 begins at the start of a surrogate pair, never inside it
-    (when (and unicode (> start 0) (< start len)
-               (<= #xDC00 (unit start) #xDFFF)
-               (<= #xD800 (unit (1- start)) #xDBFF))
-      (decf start))
-    (cond
-      (sticky (setq found (run-program regex str start regs)))
-      ((regex-anchored regex)
-       (when (= start 0) (setq found (run-program regex str 0 regs))))
-      (t
-       (setq found (search-forward regex str start regs))))
+    (declare (type subject str) (fixnum len) (type program regs))
+    (when (<= 0 start len)
+      ;; V8 begins at the start of a surrogate pair, never inside it
+      (when (and unicode (> start 0) (< start len)
+                 (<= #xDC00 (unit start) #xDFFF)
+                 (<= #xD800 (unit (1- start)) #xDBFF))
+        (decf start))
+      (cond
+        (sticky (setq found (run-program regex str start state)))
+        ((regex-anchored regex)
+         (when (= start 0) (setq found (run-program regex str 0 state))))
+        (t
+         (setq found (search-forward regex str start state)))))
     (prog1
         (when found
           (let* ((n (* 2 (1+ (regex-group-count regex))))
                  (result (make-array n)))
             (dotimes (i n)
               (setf (svref result i) (aref regs i)))
-            ;; a group whose end was set without its start took no part
             (fill regs -1)
             result))
-      (setf (regex-registers regex) regs))))
+      (when (> (length (match-state-stack state)) +stack-kept+)
+        (setf (match-state-stack state)
+              (make-array 256 :element-type '(signed-byte 32))))
+      (setf (regex-state regex) state))))
 
-(defun search-forward (regex str start regs)
+(defun search-forward (regex str start state)
   (declare (type regex regex) (type subject str) (fixnum start)
-           (type program regs)
+           (type match-state state)
            (optimize (speed 3) (safety 0)))
   (let ((len (length str))
-        (unicode (regex-unicode regex))
         (prefix (regex-prefix regex))
         (first (regex-first regex))
         (i start))
     (declare (fixnum len i))
-    (macrolet ((advance ()
-                 `(setq i (if (and unicode (< (1+ i) len)
-                                   (<= #xD800 (unit i) #xDBFF)
-                                   (<= #xDC00 (unit (1+ i)) #xDFFF))
-                              (+ i 2)
-                              (1+ i)))))
+    ;; every code unit is tried, also with u or v, as V8 does
+    (macrolet ((advance () `(setq i (1+ i))))
       (cond
         (prefix
          (let* ((prefix prefix)
@@ -573,7 +585,7 @@ simple-vector of the start and end of each group (see package.lisp)."
                           (declare (fixnum k))
                           (unless (char= (schar prefix k) (schar str (+ i k)))
                             (return nil)))
-                        (run-program regex str i regs))
+                        (run-program regex str i state))
                (return t))
              (advance))))
         (first
@@ -582,11 +594,11 @@ simple-vector of the start and end of each group (see package.lisp)."
            (loop
              (when (>= i len) (return nil))
              (when (and (class-has-unit-p first (unit i))
-                        (run-program regex str i regs))
+                        (run-program regex str i state))
                (return t))
              (advance))))
         (t
          (loop
-           (when (run-program regex str i regs) (return t))
+           (when (run-program regex str i state) (return t))
            (when (>= i len) (return nil))
            (advance)))))))

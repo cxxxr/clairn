@@ -20,6 +20,10 @@
 (defconstant +repeat-cap+ #x1000000
   "A count in {n,m} at or above this is as good as infinite.")
 
+(defconstant +nesting-limit+ 1000
+  "Groups and classes nest no deeper (V8 gives up between 5000 and 20000);
+the parser and the compiler recurse once for each level.")
+
 (defparameter *digit-cset* '((48 . 57)))
 (defparameter *space-cset*
   '((9 . 13) (32 . 32) (#xA0 . #xA0) (#x1680 . #x1680) (#x2000 . #x200A)
@@ -92,6 +96,7 @@ names of the groups as ((name index ...) ...)."
          (named-refs '())               ; (:backref name icase) to resolve
          (alt-path '())
          (disjunctions 0)
+         (depth 0)
          (icase ignore-case) (mline multiline) (dotall dot-all))
     (declare (fixnum n pos))
     (multiple-value-setq (total-groups has-named) (scan-groups src unicode-sets))
@@ -368,7 +373,10 @@ names of the groups as ((name index ...) ...)."
            ;; code when it is a single character
            (when (>= pos n) (syntax-error "Unterminated character class"))
            (cond ((eat #\[)
+                  (when (> (incf depth) +nesting-limit+)
+                    (syntax-error "Regular expression too large"))
                   (multiple-value-bind (cs strings may) (parse-class-v)
+                    (decf depth)
                     (values cs strings may nil)))
                  ((and (at-p #\\) (= (peek 1) 113) (= (peek 2) 123))
                   (incf pos 3)
@@ -491,6 +499,8 @@ names of the groups as ((name index ...) ...)."
            (if (null strings)
                (set-node cs)
                (let ((alts '()) (long (remove nil strings)))
+                 (when (some (lambda (s) (> (length s) +nesting-limit+)) long)
+                   (syntax-error "Regular expression too large"))
                  ;; a single character is a string of length 1: after the
                  ;; longer ones
                  (when (member nil strings) (push (list :empty) alts))
@@ -539,8 +549,11 @@ names of the groups as ((name index ...) ...)."
            ;; POS is at (.  The node and whether a quantifier may follow.
            (incf pos)
            (flet ((body ()
+                    (when (> (incf depth) +nesting-limit+)
+                      (syntax-error "Regular expression too large"))
                     (let ((node (parse-disjunction)))
                       (unless (eat #\)) (syntax-error "Unterminated group"))
+                      (decf depth)
                       node)))
              (cond
                ((looking-at "?:") (incf pos 2) (values (body) t))

@@ -86,3 +86,22 @@
         (incf count)
         (setf index (if (= (svref m 1) (svref m 0)) (1+ (svref m 1)) (svref m 1)))))
     (is-equal 2000 count)))
+
+(deftest nesting
+  (flet ((nested (n open close)
+           (with-output-to-string (out)
+             (dotimes (i n) (write-string open out))
+             (write-string "a" out)
+             (dotimes (i n) (write-string close out)))))
+    (is-equal '(0 3) (subseq (match (nested 900 "(" ")*") "" "aaa") 0 2))
+    (is-equal '(0 0) (match (nested 900 "(?=" ")") "" "aaa"))
+    (is (handler-case (progn (compile-regex (nested 100000 "(" ")") "") nil)
+          (regex-syntax-error () t)))
+    (is (handler-case (progn (compile-regex (nested 100000 "[" "]") "v") nil)
+          (regex-syntax-error () t)))))
+
+(deftest slow-patterns-end
+  ;; exponential for a backtracking matcher, but small
+  (is-equal nil (match "^(a+)+$" "" "aaaaaaaaaaaaaaaaaaab"))
+  (is-equal nil (match "(a|aa)+$" "" "aaaaaaaaaaaaaaaaaaaaaab"))
+  (is-equal '(0 21 0 20) (match "(a*)*b" "" "aaaaaaaaaaaaaaaaaaaab")))

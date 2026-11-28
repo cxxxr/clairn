@@ -19,10 +19,10 @@
                             (buffer-push (code-char (+ #xDC00 (logand v #x3FF))) out)))))
         (buffer-string out))))
 
-(defun v8-cases ()
+(defun v8-cases (&optional (file "tests/data/regex-cases.json"))
   (let ((json (clairn.json:parse-json
                (clairn.encoding:decode-utf8
-                (clairn.platform:read-file-octets "tests/data/regex-cases.json")))))
+                (clairn.platform:read-file-octets file)))))
     (values (map 'vector #'utf16 (clairn.json:json-get json "inputs"))
             (clairn.json:json-get json "cases"))))
 
@@ -47,7 +47,15 @@
     "(?i:\\u017f)")
   "Patterns of the corpus on which V8 does not follow ECMA-262; clairn.regex
 does.  They are compared only when the flags have no i (first group) or
-never (second).")
+never (second).
+
+Random patterns (gen-regex-tests.js --fuzz 150000 --seed 23) show more of
+V8 13.6 around the modifiers, none of them in the corpus: with u, \\w, \\W
+and \\b take the meaning they have with i in the whole pattern as soon as
+it has a (?i:) somewhere (/(?i:b)x|\\W/u does not match U+212A); with v
+and i, a class after a (?-i:) matches as if without i (/(?-i:c)|[ab]/iv
+does not match \"A\"); and the interpreter and the compiled code of V8
+disagree on some patterns with a backreference inside (?i:).")
 
 (defun v8-differs-p (pattern flags)
   (and (member pattern *v8-differs* :test #'string=)

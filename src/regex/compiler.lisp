@@ -198,8 +198,11 @@ empty.  The set is of code points; it may hold too much."
   (prefix nil)                          ; a literal every match begins with, or NIL
   (first nil)                           ; cclass of the first code unit, or NIL
   ;; the registers and the stack of the last match, used again
-  (registers nil)
-  (stack nil))
+  (state nil))
+
+(defstruct (match-state (:constructor make-match-state (registers stack)))
+  (registers nil :type program)
+  (stack nil :type program))
 
 (defmethod print-object ((regex regex) stream)
   (print-unreadable-object (regex stream :type t)

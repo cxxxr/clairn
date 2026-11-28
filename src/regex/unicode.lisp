@@ -115,7 +115,8 @@
                (setf prev hi)))
     (nreverse result)))
 
-(defvar *decoded-sets* (make-hash-table) "index of *unicode-sets* -> cset")
+(defvar *decoded-sets* (make-hash-table #+sbcl :synchronized #+sbcl t)
+  "index of *unicode-sets* -> cset")
 
 (defun unicode-set (index)
   (or (gethash index *decoded-sets*)
@@ -153,7 +154,7 @@ there is no such property."
                (and entry (unicode-set (fourth entry)))))
             (t nil)))))
 
-(defvar *string-properties* (make-hash-table :test 'equal)
+(defvar *string-properties* (make-hash-table :test 'equal #+sbcl :synchronized #+sbcl t)
   "name -> (cset . strings) of a property of strings")
 
 (defun unicode-string-property (name)
@@ -234,6 +235,7 @@ NIL when there is no such property."
 (defstruct case-map
   (table (make-hash-table) :type hash-table)   ; character -> its image, when it differs
   (special #() :type simple-vector)            ; sorted: every character that maps or is an image
+  (partners #() :type simple-vector)           ; for each of SPECIAL, the others with its image
   (domain nil))                                ; cset of the characters that map
 
 (defvar *upper-map* nil)
@@ -255,6 +257,17 @@ NIL when there is no such property."
     (setf (case-map-special map)
           (coerce (remove-duplicates (sort special #'<)) 'simple-vector)
           (case-map-domain map) (cset-normalize domain))
+    (let* ((special (case-map-special map))
+           (table (case-map-table map))
+           (classes (make-hash-table))
+           (partners (make-array (length special))))
+      (loop for s across special
+            do (push s (gethash (gethash s table s) classes)))
+      (loop for s across special
+            for i from 0
+            do (setf (svref partners i)
+                     (remove s (gethash (gethash s table s) classes))))
+      (setf (case-map-partners map) partners))
     map))
 
 (defun the-case-map (unicode)
@@ -274,23 +287,29 @@ NIL when there is no such property."
 (defun cset-close-case (cset unicode)
   "Every character whose canonical form is that of a member of CSET."
   (let* ((map (the-case-map unicode))
-         (table (case-map-table map))
          (special (case-map-special map))
-         (keys (make-hash-table))
-         (added '())
-         (rest cset))
-    ;; the canonical forms of the special members
-    (loop for s across special
-          do (loop while (and rest (> s (cdar rest))) do (pop rest))
-             (when (null rest) (return))
-             (when (>= s (caar rest))
-               (setf (gethash (gethash s table s) keys) t)))
-    (when (zerop (hash-table-count keys))
-      (return-from cset-close-case cset))
-    (loop for s across special
-          do (when (gethash (gethash s table s) keys)
-               (push (cons s s) added)))
-    (cset-union cset (cset-normalize added))))
+         (partners (case-map-partners map))
+         (count (length special))
+         (added '()))
+    (declare (simple-vector special partners) (fixnum count))
+    (dolist (r cset)
+      ;; the special characters within R: from the first one not below it
+      (let ((lo 0) (hi count) (from (car r)) (to (cdr r)))
+        (declare (fixnum lo hi from to))
+        (loop while (< lo hi)
+              do (let ((mid (floor (+ lo hi) 2)))
+                   (if (< (the fixnum (svref special mid)) from)
+                       (setf lo (1+ mid))
+                       (setf hi mid))))
+        (loop for i of-type fixnum from lo below count
+              while (<= (the fixnum (svref special i)) to)
+              do (dolist (m (svref partners i))
+                   (declare (fixnum m))
+                   (unless (<= from m to)
+                     (push (cons m m) added))))))
+    (if added
+        (cset-union cset (cset-normalize added))
+        cset)))
 
 (defun cset-fold (cset)
   "The simple case foldings of the members of CSET (v flag with i)."
@@ -307,6 +326,10 @@ NIL when there is no such property."
           (cset-union (cset-difference cset (case-map-domain map))
                       (cset-normalize images))))))
 
+(defvar *fold-fixed-cset* nil)
+
 (defun fold-fixed-cset ()
   "The code points that are their own simple case folding."
-  (cset-complement (case-map-domain (the-case-map t)) #x10FFFF))
+  (or *fold-fixed-cset*
+      (setf *fold-fixed-cset*
+            (cset-complement (case-map-domain (the-case-map t)) #x10FFFF))))
