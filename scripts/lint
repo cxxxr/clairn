@@ -1,0 +1,20 @@
+#!/bin/sh
+# Checks of the source that the compilers do not make:
+# - no file defines a function, macro or type whose name clairn.util exports
+#   (packages that use clairn.util would redefine the shared one).
+#   scripts/lint
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 1
+names=$(sed -n '/(:export/,/))/p' src/util.lisp | grep -o '#:[^ )]*' | sed 's/#://')
+status=0
+for name in $names; do
+  hits=$(grep -rn --include='*.lisp' -E "\((defun|defmacro|deftype|defgeneric|defstruct) \(?$name[ )]" src tests |
+         grep -v '^src/util.lisp:' | grep -v '^tests/')
+  if [ -n "$hits" ]; then
+    echo "redefines clairn.util:$name:"
+    echo "$hits"
+    status=1
+  fi
+done
+[ $status = 0 ] && echo "lint: ok"
+exit $status

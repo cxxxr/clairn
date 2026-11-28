@@ -35,3 +35,7 @@ scripts/test-clysm clairn/html-tests
 ```
 
 `third_party/html5lib-tests` は submodule(tree-construction が残っている最後のコミット 9329e64 に固定)。
+
+## 共有パッケージの名前
+
+多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
