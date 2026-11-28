@@ -34,7 +34,7 @@ undefined (compound statements start that way)."
              (lambda (env) (funcall f env) nil))))
       (:block (compile-block (second node) (third node)))
       (:%stmts (compile-statements (second node)))
-      ((:empty :debugger) nil)
+      ((:empty :debugger :%declare) nil)
       (:if
        (let ((test (compile-expr (second node)))
              (then (or (compile-stmt (third node)) (lambda (env) (declare (ignore env)) nil)))
@@ -108,12 +108,16 @@ undefined (compound statements start that way)."
          (let ((o (compile-expr object))
                (b (with-compile-scope (scope)
                     (or (compile-stmt body) (lambda (env) (declare (ignore env)) nil))))
-               (cell (ctx-completion *ctx*)))
+               (cell (ctx-completion *ctx*))
+               (size (scope-size scope)))
            (declare (function o b))
            (lambda (env)
-             (let ((obj (to-object (funcall o env))))
+             (let ((obj (to-object (funcall o env)))
+                   (new (make-array size :initial-element :undefined)))
                (when cell (setf (car cell) :undefined))
-               (funcall b (vector env obj)))))))
+               ;; the variables of the blocks inside live here too
+               (setf (svref new 0) env (svref new 1) obj)
+               (funcall b new))))))
       ((:import :export-named :export-all) nil)
       (:export-declaration (compile-stmt (second node)))
       (:export-default (compile-export-default node))
@@ -139,7 +143,7 @@ undefined (compound statements start that way)."
   (let ((x (second node)))
     (case (car x)
       (:function-declaration
-       (if (second (second x))
+       (if (or (second (second x)) (getf (cddddr (second x)) :default-name))
            nil                          ; hoisted like any function declaration
            (let ((make (compile-function-expression (second x) "default"))
                  (set (compile-var-set-by-name "*default*" t)))

@@ -75,6 +75,10 @@ Lisp integers (and returns a Lisp integer)."
               (< -23170 a 23170) (< -23170 b 23170)
               (not (eql a 0)) (not (eql b 0)))
          (* a b))
+        ((and (smi-p a) (smi-p b) (not (eql a 0)) (not (eql b 0)))
+         ;; the product may leave the smi range
+         (let ((r (* a b)))
+           (if (smi-p r) r (f64* (float a 1d0) (float b 1d0)))))
         ((and (typep a 'double-float) (typep b 'double-float)) (f64* a b))
         (t (js-mul-generic a b))))
 
@@ -104,6 +108,10 @@ Lisp integers (and returns a Lisp integer)."
         ((infinite-p y) x)
         ((= x 0d0) x)
         ((< (abs x) (abs y)) x)
+        ((and (< (abs x) 9.007199254740992d15) (= x (ffloor x)) (= y (ffloor y)))
+         ;; two integers: the remainder of integers
+         (let ((r (rem (truncate x) (truncate y))))
+           (if (and (eql r 0) (< x 0d0)) -0d0 (float r 1d0))))
         (t
          (multiple-value-bind (mx ex sx) (integer-decode-float x)
            (multiple-value-bind (my ey) (integer-decode-float y)

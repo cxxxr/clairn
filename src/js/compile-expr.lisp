@@ -417,6 +417,22 @@
                       (lambda (env)
                         (let ((v (funcall x env)))
                           (or (eq v :undefined) (eq v :null))))))
+         ((:%iter-open :%iter-step :%iter-rest :%iter-close :%iter-close-quiet
+           :%require-coercible :%to-key)
+          (let ((x (compile-expr (second node)))
+                (op (car node)))
+            (declare (function x))
+            (lambda (env) (lifted-destructuring-step op (funcall x env)))))
+         (:%object-rest
+          (let ((source (compile-expr (second node)))
+                (keys (compile-exprs (cddr node)))
+                (realm (ctx-realm *ctx*)))
+            (declare (function source))
+            (lambda (env)
+              (let ((excluded (mapcar (lambda (k) (to-property-key (funcall (the function k) env)))
+                                      keys)))
+                (copy-data-properties (%make-object (realm-object-shape realm) +no-slots+)
+                                      (funcall source env) excluded)))))
          (:%do (let ((stmts (compile-statements (second node)))
                      (value (compile-expr (third node))))
                  (declare (function stmts value))
@@ -897,6 +913,15 @@ operands, specialized for a constant right operand."
        (compile-logical-assign op target value-node))
       (t (compile-compound-assign (subseq op 0 (1- (length op))) target value-node)))))
 
+(defun compile-invalid-target (target)
+  "A call as the target of an assignment (web compatibility): evaluate it,
+then throw a ReferenceError."
+  (let ((f (compile-expr target)))
+    (declare (function f))
+    (lambda (env)
+      (funcall f env)
+      (throw-reference-error "Invalid left-hand side in assignment"))))
+
 (defun compile-simple-assign (target value-node)
   (let ((strict (strict-p))
         (vm *vm*))
@@ -979,6 +1004,7 @@ operands, specialized for a constant right operand."
                   (k (funcall key env))
                   (v (funcall value env)))
              (super-set (funcall fn env) this (to-property-key k) v strict)))))
+      (:call (compile-invalid-target target))
       ((:array-pattern :object-pattern)
        (let ((bind (compile-binding-pattern target :assign))
              (value (compile-expr value-node)))
@@ -1043,6 +1069,11 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                    (super-get (cdr place) (car place) key))
                  (lambda (env place value) (declare (ignore env))
                    (super-set (cdr place) (car place) key value strict)))))
+      (:call
+       (let ((f (compile-invalid-target target)))
+         (values f
+                 (lambda (env place) (declare (ignore env place)) :undefined)
+                 (lambda (env place value) (declare (ignore env place)) value))))
       (:super-index
        (let ((fn (compile-special-get :fn))
              (this (compile-special-get :this))
@@ -1507,3 +1538,45 @@ the chain is cut short."
       (t (let ((f (compile-chain node)))
            (declare (function f))
            (lambda (env) (values (funcall f env) :undefined)))))))
+
+;;; ---- the steps of a destructuring taken apart by the lifting pass
+
+(defun lifted-destructuring-step (op value)
+  "VALUE: the operand; for the iterator steps, the record #(iterator next done)."
+  (ecase op
+    (:%require-coercible
+     (when (or (eq value :undefined) (eq value :null))
+       (throw-type-error "Cannot destructure '~A' as it is ~A."
+                         (display value) (if (eq value :null) "null" "undefined")))
+     value)
+    (:%to-key (key-to-value (to-property-key value)))
+    (:%iter-open
+     (multiple-value-bind (iterator next) (get-iterator value)
+       (vector iterator next nil)))
+    (:%iter-step
+     (if (svref value 2)
+         :undefined
+         (let ((ok nil))
+           (unwind-protect
+                (multiple-value-bind (v done) (iterator-step (svref value 0) (svref value 1))
+                  (setf ok t)
+                  (when done (setf (svref value 2) t))
+                  v)
+             (unless ok (setf (svref value 2) t))))))
+    (:%iter-rest
+     (let ((out '()))
+       (loop
+         (let ((v (lifted-destructuring-step :%iter-step value)))
+           (when (svref value 2) (return))
+           (push v out)))
+       (make-array-from-list (nreverse out))))
+    (:%iter-close
+     (unless (svref value 2)
+       (setf (svref value 2) t)
+       (iterator-close (svref value 0)))
+     :undefined)
+    (:%iter-close-quiet
+     (unless (svref value 2)
+       (setf (svref value 2) t)
+       (iterator-close-quietly (svref value 0)))
+     :undefined)))

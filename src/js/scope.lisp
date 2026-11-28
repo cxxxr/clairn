@@ -115,6 +115,8 @@
                (setf (scope-table scope) table)))))
     v))
 
+(defvar *declaring-plain-function* nil)
+
 (defun lexical-kind-p (kind)
   (member kind '(:let :const :class :block-function :global-lexical :catch-pattern :import)))
 
@@ -133,7 +135,8 @@
                 existing)))
       ((eq kind :param) existing)
       ((and (eq kind :block-function) (eq (var-kind existing) :block-function)
-            (not (scope-strict scope)))
+            (not (scope-strict scope))
+            (eq (var-data existing) :plain) *declaring-plain-function*)
        existing)
       ((member (var-kind existing) '(:fname :arguments))
        ;; the implicit bindings give way
@@ -173,6 +176,7 @@
           (:var (unless (eq (second s) :var)
                   (dolist (d (third s))
                     (dolist (id (pattern-names (first d))) (push (second id) names)))))
+          (:%declare (dolist (n (third s)) (push n names)))
           (:class-declaration (when (second (second s)) (push (second (second s)) names)))
           (:function-declaration (push (second (second s)) names)))))))
 
@@ -254,6 +258,7 @@ that are directly in STMTS."
                   (dolist (d (third s))
                     (dolist (id (pattern-names (first d)))
                       (declare-lexical scope (second id) kind))))))
+        (:%declare (dolist (n (third s)) (declare-lexical scope n (second s))))
         (:class-declaration
          (when (second (second s))
            (declare-lexical scope (second (second s)) :class)))
@@ -264,6 +269,9 @@ that are directly in STMTS."
              (if top-level
                  (case (scope-kind scope)
                    ((:function :module)
+                    (when (and (eq (scope-kind scope) :module)
+                               (scope-find scope (name-key name)))
+                      (analysis-error "Identifier '~A' has already been declared" name))
                     (let ((v (declare-var scope name :function)))
                       (setf (var-initialized v) t)
                       (setf (scope-functions scope)
@@ -283,7 +291,12 @@ that are directly in STMTS."
                                 (nconc (delete (name-key name) (scope-global-functions scope)
                                                :key #'car)
                                        (list (cons (name-key name) fn))))))))
-                 (let ((v (declare-var scope name :block-function)))
+                 (let ((v (let ((*declaring-plain-function*
+                                  (let ((plist (cddddr fn)))
+                                    (not (or (getf plist :generator) (getf plist :async))))))
+                            (let ((v (declare-var scope name :block-function)))
+                              (setf (var-data v) (if *declaring-plain-function* :plain nil))
+                              v))))
                    (setf (var-initialized v) t)
                    (setf (scope-functions scope)
                          (nconc (delete v (scope-functions scope) :key #'car)
@@ -305,7 +318,7 @@ that are directly in STMTS."
   (dolist (s stmts nil)
     (case (car s)
       (:var (unless (eq (second s) :var) (return t)))
-      ((:class-declaration :function-declaration) (return t)))))
+      ((:class-declaration :function-declaration :%declare) (return t)))))
 
 ;;; ---- resolving references
 
@@ -346,8 +359,9 @@ and the scopes on the way whose run-time contents must be asked first."
           (when crossed (setf (var-captured v) t))
           (return
             (values v
-                    (and (member (var-kind v) '(:let :const :class :global-lexical :import
-                                                :this-derived))
+                    (and (or (member (var-kind v) '(:let :const :class :global-lexical :import
+                                                    :this-derived))
+                             (and (eq (var-kind v) :param) (eq (var-data v) :tdz)))
                          (or (not (var-initialized v))
                              crossed-hoisted
                              (eq (scope-kind (var-scope v)) :switch)
@@ -456,7 +470,10 @@ and the scopes on the way whose run-time contents must be asked first."
     ((:array-pattern :object-pattern) (walk-target node))
     ;; made by the lifting pass
     (:%call-this (walk-expr (second node)) (walk-expr (third node)) (walk-arguments (fourth node)))
-    (:%nullish (walk-expr (second node)))
+    ((:%nullish :%iter-open :%iter-step :%iter-rest :%iter-close :%iter-close-quiet
+      :%require-coercible :%to-key)
+     (walk-expr (second node)))
+    (:%object-rest (walk-exprs (cdr node)))
     (:%do (walk-statements (second node)) (walk-expr (third node)))
     ((:yield :await)
      (analysis-error "~A is only valid in ~A functions"
@@ -483,6 +500,7 @@ and the scopes on the way whose run-time contents must be asked first."
                       (progn (walk-target (second v)) (walk-expr (third v)))
                       (walk-target v)))))))
     (:default (walk-target (second node)) (walk-expr (third node)))
+    (:rest (walk-target (second node)))
     (t (walk-expr node))))
 
 (defun mark-initialized (pattern)
@@ -550,7 +568,7 @@ NAME lexically."
     (:expr (walk-expr (second node)))
     (:block (let ((scope (walk-block node 1)))
               (setf (cddr node) (list scope))))
-    ((:empty :debugger :break :continue) nil)
+    ((:empty :debugger :break :continue :%declare) nil)
     (:if (walk-expr (second node))
      (walk-sub-statement (third node))
      (when (fourth node) (walk-sub-statement (fourth node))))
@@ -700,12 +718,16 @@ NAME lexically."
           (setf (scope-temps scope) temps)))
       (with-scope (scope)
         ;; parameters
-        (let ((n 0))
+        (let ((n 0)
+              (simple (every (lambda (p) (eq (car p) :id)) params)))
           (dolist (p params)
             (unless (eq (car p) :rest) (incf n))
             (dolist (id (pattern-names p))
               (let ((v (declare-var scope (second id) :param)))
-                (setf (var-initialized v) t))))
+                (if simple
+                    (setf (var-initialized v) t)
+                    ;; in the temporal dead zone until its turn comes
+                    (setf (var-data v) :tdz)))))
           (setf (scope-param-count scope) n))
         (when (eq kind :derived-constructor)
           (let ((v (scope-add scope (key "%this") :this-derived)))
@@ -717,11 +739,14 @@ NAME lexically."
         (when (getf plist :eval)
           (special-var :this) (special-var :new-target) (special-var :fn)
           (special-var :arguments))
-        (dolist (p params) (walk-target p))
+        (dolist (p params)
+          (walk-target p)
+          (mark-initialized p))
         (walk-statements body)
         (dolist (f (scope-functions scope)) (declare (ignorable f))))
       (layout-function scope)
-      (let ((code (%make-code :name (or name "") :node node :scope scope :kind kind
+      (let ((code (%make-code :name (or name (if (getf plist :default-name) "default" ""))
+                              :node node :scope scope :kind kind
                               :strict strict :generator (getf plist :generator)
                               :async (getf plist :async)
                               :param-count (expected-argument-count params)
@@ -824,12 +849,12 @@ NAME lexically."
     (let ((node (scope-node scope)))
       (when (and node (eq (car node) :function))
         (let ((i 1))
-          (dolist (p (third node))
-            (when (eq (car p) :id)
+          (when (every (lambda (p) (eq (car p) :id)) (third node))
+            (dolist (p (third node))
               (let ((v (id-var p)))
                 ;; a repeated name: the last one wins
-                (when v (setf (var-index v) i))))
-            (incf i)))))
+                (when v (setf (var-index v) i)))
+              (incf i))))))
     (when (scope-dynamic-vars scope)
       (setf (scope-dynamic-slot scope) (scope-size scope))
       (incf (scope-size scope))))
@@ -837,8 +862,9 @@ NAME lexically."
     (unless (or (var-index v) (member (var-kind v) '(:global-lexical)))
       (setf (var-index v) (scope-size env-scope))
       (incf (scope-size env-scope)))
-    (when (and (member (var-kind v) '(:let :const :class :this-derived))
-               (not (eq (scope-kind scope) :class)))
+    (when (or (and (member (var-kind v) '(:let :const :class :this-derived))
+                   (not (eq (scope-kind scope) :class)))
+              (and (eq (var-kind v) :param) (eq (var-data v) :tdz)))
       (push (var-index v) (scope-tdz-slots scope))))
   (when (eq (scope-kind scope) :class)
     (dolist (v (scope-vars scope))
@@ -950,6 +976,14 @@ for :eval PARENT is the scope of the call.  Returns the top scope."
               (name (and (member (car x) '(:function-declaration :class-declaration))
                          (second (second x)))))
          (cond (name (add-export scope "default" name))
+               ((eq (car x) :function-declaration)
+                ;; an anonymous function declaration: hoisted like the others
+                (let ((v (declare-var scope "*default*" :function))
+                      (fn (second x)))
+                  (setf (var-initialized v) t)
+                  (setf (cddddr fn) (list* :default-name t (cddddr fn)))
+                  (push (cons v fn) (scope-functions scope))
+                  (add-export scope "default" "*default*")))
                (t (declare-var scope "*default*" :let)
                   (add-export scope "default" "*default*"))))))))
 

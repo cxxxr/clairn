@@ -116,7 +116,13 @@
          (let ((kind (second s)))
            (loop for (pattern init) in (third s)
                  append (cond ((contains-yield-p pattern)
-                               (lift-unsupported "a destructuring declaration"))
+                               (multiple-value-bind (pre value) (lift-to-temp-always init)
+                                 (append pre
+                                         (if (eq kind :var)
+                                             (lift-destructure pattern value :assign)
+                                             (cons (list :%declare kind
+                                                         (mapcar #'second (pattern-names pattern)))
+                                                   (lift-destructure pattern value :init))))))
                               ((and init (contains-yield-p init))
                                (multiple-value-bind (pre init2) (lift-expr init)
                                  (append pre (list (list :var kind (list (list pattern init2)))))))
@@ -146,14 +152,14 @@
                (list (list :for init test update (lift-sub body))))))
         (:for-in
          (destructuring-bind (left right body) (cdr s)
-           (when (contains-yield-p left) (lift-unsupported "the head of a for-in statement"))
            (multiple-value-bind (pre right2) (lift-expr right)
-             (append pre (list (list :for-in left right2 (lift-sub body)))))))
+             (multiple-value-bind (left2 body2) (lift-for-head left body)
+               (append pre (list (list :for-in left2 right2 body2)))))))
         (:for-of
          (destructuring-bind (left right body await) (cdr s)
-           (when (contains-yield-p left) (lift-unsupported "the head of a for-of statement"))
            (multiple-value-bind (pre right2) (lift-expr right)
-             (append pre (list (list :for-of left right2 (lift-sub body) await))))))
+             (multiple-value-bind (left2 body2) (lift-for-head left body)
+               (append pre (list (list :for-of left2 right2 body2 await)))))))
         (:while
          (destructuring-bind (test body) (cdr s)
            (if (contains-yield-p test)
@@ -200,8 +206,11 @@
                            (list :export-declaration x)
                            x)))
         (:export-default
-         (multiple-value-bind (pre e) (lift-expr (second s))
-           (append pre (list (list :export-default e))))))))
+         (if (eq (car (second s)) :class-declaration)
+             (multiple-value-bind (pre class) (lift-expr (second (second s)))
+               (append pre (list (list :export-default (list :class-declaration class)))))
+             (multiple-value-bind (pre e) (lift-expr (second s))
+               (append pre (list (list :export-default e)))))))))
 
 ;;; ---- expressions
 
@@ -393,9 +402,11 @@ yield) that then gives the value of E."
   (destructuring-bind (op target value) (cdr e)
     (cond
       ((member (car target) '(:array-pattern :object-pattern))
-       (when (contains-yield-p target) (lift-unsupported "a destructuring assignment target"))
-       (multiple-value-bind (pre v) (lift-expr value)
-         (values pre (list :assign op target v))))
+       (if (contains-yield-p target)
+           (multiple-value-bind (pre v) (lift-to-temp-always value)
+             (values (append pre (lift-destructure target v :assign)) v))
+           (multiple-value-bind (pre v) (lift-expr value)
+             (values pre (list :assign op target v)))))
       ((not (contains-yield-p value))
        ;; the yield is in the target
        (multiple-value-bind (pre target2) (lift-reference target)
@@ -535,3 +546,112 @@ the tree: the analysis writes into nodes)."
                         (declare (ignore this))
                         (list (temp-assign result expr)))))
       (values pre (temp-ref result)))))
+
+;;; ---- destructuring with yields inside the pattern
+;;;
+;;; The pattern is taken apart into statements.  Made here: the statement
+;;; (:%declare KIND NAMES), which declares let/const names that the
+;;; following (:%init ...) statements initialize, and the expressions
+;;; (:%iter-open e) (an iterator record), (:%iter-step r), (:%iter-rest r),
+;;; (:%iter-close r), (:%iter-close-quiet r), (:%require-coercible e),
+;;; (:%to-key e) and (:%object-rest source KEYS).
+
+(defun lift-to-temp-always (expr)
+  "Like LIFT-TO-TEMP, but the result is always a fresh temporary."
+  (multiple-value-bind (pre e2) (lift-expr expr)
+    (let ((temp (new-temp)))
+      (values (append pre (list (temp-assign temp e2))) (temp-ref temp)))))
+
+(defun lift-for-head (left body)
+  "Two values: the new head and body of a for-in/for-of loop."
+  (if (not (contains-yield-p left))
+      (values left (lift-sub body))
+      (let ((temp (new-temp)))
+        (values (temp-ref temp)
+                (list :block
+                      (append
+                       (if (eq (car left) :var)
+                           (let ((kind (second left))
+                                 (pattern (first (first (third left)))))
+                             (if (eq kind :var)
+                                 (lift-destructure pattern (temp-ref temp) :assign)
+                                 (cons (list :%declare kind
+                                             (mapcar #'second (pattern-names pattern)))
+                                       (lift-destructure pattern (temp-ref temp) :init))))
+                           (lift-destructure left (temp-ref temp) :assign))
+                       (lift-stmt body)))))))
+
+(defun lift-destructure (pattern source mode)
+  "The statements that destructure SOURCE (a temporary or a trivial
+expression; it is evaluated several times) into PATTERN.  MODE: :assign or :init."
+  (flet ((fresh (expr)
+           (let ((temp (new-temp)))
+             (values (temp-ref temp) (temp-assign temp expr)))))
+    (case (car pattern)
+      (:default
+       (multiple-value-bind (value assign) (fresh source)
+         (multiple-value-bind (pre e2) (lift-expr (third pattern))
+           (append (list assign
+                         (list :if (list :binary "===" (copy-tree-shallow value) (list :%undefined))
+                               (list :%stmts
+                                     (append pre
+                                             (list (list :expr
+                                                         (list :assign "=" (copy-tree-shallow value)
+                                                               e2)))))
+                               nil))
+                   (lift-destructure (second pattern) (copy-tree-shallow value) mode)))))
+      (:object-pattern
+       (let ((stmts (list (list :expr (list :%require-coercible (copy-tree-shallow source)))))
+             (keys '()))
+         (dolist (p (second pattern))
+           (cond
+             ((eq (car p) :rest)
+              (multiple-value-bind (value assign)
+                  (fresh (list* :%object-rest (copy-tree-shallow source) (reverse keys)))
+                (setf stmts (append stmts (list assign)
+                                    (lift-destructure (second p) value mode)))))
+             (t
+              (let ((key (second p)))
+                (multiple-value-bind (key-expr key-pre)
+                    (if (consp key)
+                        (multiple-value-bind (pre k2) (lift-expr (second key))
+                          (multiple-value-bind (kv assign) (fresh (list :%to-key k2))
+                            (values kv (append pre (list assign)))))
+                        (values (list :str key) nil))
+                  (push (copy-tree-shallow key-expr) keys)
+                  (multiple-value-bind (value assign)
+                      (fresh (list :index (copy-tree-shallow source) key-expr))
+                    (setf stmts (append stmts key-pre (list assign)
+                                        (lift-destructure (third p) value mode)))))))))
+         stmts))
+      (:array-pattern
+       (multiple-value-bind (record open) (fresh (list :%iter-open (copy-tree-shallow source)))
+         (let ((body '())
+               (e (new-temp)))
+           (dolist (element (second pattern))
+             (case (car element)
+               (:hole (setf body (append body (list (list :expr (list :%iter-step
+                                                                        (copy-tree-shallow record)))))))
+               (:rest
+                (multiple-value-bind (value assign)
+                    (fresh (list :%iter-rest (copy-tree-shallow record)))
+                  (setf body (append body (list assign)
+                                     (lift-destructure (second element) value mode)))))
+               (t
+                (multiple-value-bind (value assign)
+                    (fresh (list :%iter-step (copy-tree-shallow record)))
+                  (setf body (append body (list assign)
+                                     (lift-destructure element value mode)))))))
+           (list open
+                 (list :try body
+                       (list (temp-ref e)
+                             (list :expr (list :%iter-close-quiet (copy-tree-shallow record)))
+                             (list :throw (temp-ref e)))
+                       (list :finally
+                             (list :expr (list :%iter-close (copy-tree-shallow record)))))))))
+      (t
+       (cond ((eq mode :init) (list (list :%init pattern source)))
+             ((contains-yield-p pattern)
+              (multiple-value-bind (pre target) (lift-reference pattern)
+                (append pre (list (list :expr (list :assign "=" target source))))))
+             (t (list (list :expr (list :assign "=" pattern source)))))))))

@@ -500,6 +500,11 @@ the frame of a call, or NIL when there is nothing to do."
          (simple (every (lambda (p) (eq (car p) :id)) params)))
     (declare (ignorable plist))
     (flet ((add (f) (push f steps)))
+      (when (scope-dynamic-slot scope)
+        (let ((i (scope-dynamic-slot scope)))
+          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
+                 (declare (ignore fn this argc a0 a1 a2 a3 rest))
+                 (setf (svref env i) nil)))))
       ;; this
       (let ((this-var (scope-find scope (key "%this"))))
         (when (and this-var (not (eq kind :arrow)))
@@ -574,7 +579,6 @@ the frame of a call, or NIL when there is nothing to do."
           (dolist (p params)
             (let ((slot (1+ j)) (index j))
               (case (car p)
-                (:id)
                 (:rest
                  (let ((bind (compile-binding-pattern (second p) :init)))
                    (add (lambda (env fn this argc a0 a1 a2 a3 rest)
@@ -591,11 +595,6 @@ the frame of a call, or NIL when there is nothing to do."
                           (funcall (the function bind) env (svref env slot))))))))
             (incf j))))
       ;; a sloppy function with a direct eval: the table of the vars it makes
-      (when (scope-dynamic-slot scope)
-        (let ((i (scope-dynamic-slot scope)))
-          (add (lambda (env fn this argc a0 a1 a2 a3 rest)
-                 (declare (ignore fn this argc a0 a1 a2 a3 rest))
-                 (setf (svref env i) nil)))))
       ;; hoisted function declarations
       (let ((functions (loop for (var . fnode) in (scope-functions scope)
                              collect (cons (var-index var) (function-node-code fnode)))))

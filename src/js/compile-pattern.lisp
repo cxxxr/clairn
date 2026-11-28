@@ -8,6 +8,8 @@
         (vm *vm*))
     (ecase (car target)
       (:id (compile-id-set target))
+      (:call (let ((f (compile-invalid-target target)))
+               (lambda (env value) (declare (ignore value)) (funcall f env))))
       (:member
        (let ((object (compile-expr (second target)))
              (ic (make-ic (name-key (third target)))))

@@ -148,6 +148,25 @@
 
 ;;; ---- running one test
 
+(defun module-file-loader (specifier referrer)
+  "Load the module SPECIFIER relative to the file REFERRER."
+  (let* ((dir (directory-namestring referrer))
+         (path (namestring (merge-pathnames specifier dir)))
+         (true (probe-file path)))
+    (unless true (error "no such file: ~A" path))
+    (values (read-file-text true) (namestring true))))
+
+(defun run-module-test (text path realm)
+  (setf (clairn.js::realm-module-loader realm) #'module-file-loader)
+  (multiple-value-bind (m result)
+      (clairn.js::run-module text :name (namestring (truename path)) :realm realm)
+    (declare (ignore m))
+    (clairn.js::run-microtasks realm)
+    (when (and (clairn.js::js-promise-p result)
+               (eq (clairn.js::promise-state result) :rejected))
+      (clairn.js::js-throw (clairn.js::promise-result result)))
+    :undefined))
+
 (define-condition test-timeout (error) ())
 
 (defun exception-type-name (value)
@@ -187,9 +206,7 @@ why it fails."
         (clairn.js::with-realm (realm)
           (flet ((run (text name)
                    (if (and module (string= name "test"))
-                       (if (fboundp 'clairn.js::run-module-for-test)
-                           (funcall 'clairn.js::run-module-for-test text path realm)
-                           (error "modules are not available"))
+                       (run-module-test text path realm)
                        (clairn.js::run-script text :name name :realm realm))))
             ;; the harness
             (unless raw

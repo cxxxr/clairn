@@ -295,10 +295,13 @@ resumable (takes a continuation)."
                (declare (function o))
                (multiple-value-bind (b resumable)
                    (with-compile-scope (scope) (compile-rsub body))
-                 (values (lambda (env k)
-                           (let ((new (vector env (to-object (funcall o env)))))
-                             (rcall b resumable new k)))
-                         t)))))
+                 (let ((size (scope-size scope)))
+                   (values (lambda (env k)
+                             (let ((new (make-array size :initial-element :undefined)))
+                               (setf (svref new 0) env
+                                     (svref new 1) (to-object (funcall o env)))
+                               (rcall b resumable new k)))
+                           t))))))
           (:while
            (values (compile-rloop nil nil (second node) nil (third node) mine nil) t))
           (:do-while
