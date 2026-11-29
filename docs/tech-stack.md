@@ -66,6 +66,8 @@ clysm ではネイティブライブラリを呼べず、SBCL では JavaScript 
 
 上から順に進める。各マイルストーンは、**対象サイトのすべてが、clysm と SBCL の両方で**完了の条件を満たしたときに完了とする。どの機能を実装するかは定めない。対象サイトを見るのに必要なものを実装する。
 
+「対象サイトのすべて」とは、下の表にいま載っているサイトのことである。3.3 節の決まりで入れ替えたサイト(入れ替える前の `www.gnu.org/software/emacs/` など)は、完了の条件に含めない。
+
 | | 完了の条件 | 対象サイト |
 |---|---|---|
 | M1 取得 | URL を与えると、ページの HTML を正しい文字列として得られる | `https://example.com/`(gzip と chunked)<br>`https://wikipedia.org/`(301 のリダイレクト)<br>`https://news.ycombinator.com/`(gzip と chunked)<br>`https://www.aozora.gr.jp/cards/000879/files/127_15260.html`(Shift_JIS。青空文庫の「羅生門」) |
