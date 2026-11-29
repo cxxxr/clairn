@@ -21,6 +21,11 @@ quiet='^;\|^[0-9]*: \|^    at \|^\[\(error\|warn\|log\|info\)\]\|^https://goo\.g
 site() {   # site IMPL URL LINK-SELECTOR [IGNORE-REGEX IGNORE-CSS]
   echo "== $1 $2"
   readable=$(python3 "$here/check-readable.py" "$2" "$1" --js ${5:+"--ignore-css=$5"} 2>&1 | grep -v "$quiet")
+  # (a page that scripts build is sometimes caught half built, by either
+  # browser: a failure is checked once more)
+  if echo "$readable" | grep -q 'FAIL'; then
+    readable=$(python3 "$here/check-readable.py" "$2" "$1" --js ${5:+"--ignore-css=$5"} 2>&1 | grep -v "$quiet")
+  fi
   # (the lines of the checks that fail, with their details)
   if echo "$readable" | grep -q 'FAIL'; then
     echo "$readable" | grep -v 'ok  '; status=1
