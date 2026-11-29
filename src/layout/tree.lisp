@@ -410,12 +410,18 @@ shadow tree, the children of the host that are assigned to it."
         ((element-p child)
          (build-element box child))))))
 
+(defvar *top-layer* '()
+  "The elements of the top layer of the document being laid out: their
+boxes are children of the viewport, not of their parents' boxes.")
+
 (defun build-element (parent element)
   "Make the box of ELEMENT (if it has one) with its descendants and add it
 to PARENT."
   (let ((style (element-style element)))
     (setf (element-box element) nil)
-    (when (and style (not (eq (sref style +display+) :none)))
+    (when (and style (not (eq (sref style +display+) :none))
+               (not (and *top-layer* (not (eq (box-kind parent) :viewport))
+                         (member element *top-layer*))))
       (let ((display (sref style +display+)))
         (cond
           ((eq display :contents)
@@ -542,6 +548,33 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
     (clairn.dom:do-descendants (node document)
       (when (element-p node) (setf (element-box node) nil)))
     (when (and root (element-style root))
-      (build-element viewport root)
+      (let ((*top-layer* (clairn.dom:top-layer document)))
+        (build-element viewport root)
+        (dolist (element *top-layer*)
+          (build-top-layer-boxes viewport element)))
       (setf (box-children viewport) (nreverse (box-children viewport))))
     viewport))
+
+(defun rendered-ancestors-p (element)
+  "True when no ancestor of ELEMENT is display: none (or without a style)."
+  (do ((n (clairn.dom:node-parent element) (clairn.dom:node-parent n)))
+      ((not (element-p n)) t)
+    (let ((style (element-style n)))
+      (unless (and style (not (eq (sref style +display+) :none)))
+        (return nil)))))
+
+(defun build-top-layer-boxes (viewport element)
+  "Add to VIEWPORT the boxes of the top-layer ELEMENT: its ::backdrop,
+then its own box.  Both are marked :top-layer (they are painted last)."
+  (when (rendered-ancestors-p element)
+    (let ((before (box-children viewport))
+          (style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+                      (element-style element)
+                      (not (eq (sref (element-style element) +display+) :none))
+                      (pseudo-style *engine* element :backdrop))))
+      (when (and style (not (eq (sref style +display+) :none)))
+        (add-child viewport (make-box :block element style :backdrop)))
+      (build-element viewport element)
+      (do ((c (box-children viewport) (cdr c)))
+          ((eq c before))
+        (setf (getf (box-plist (car c)) :top-layer) t)))))

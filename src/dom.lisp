@@ -47,6 +47,8 @@
    #:text-content #:set-text-content
    #:get-element-by-id #:get-elements-by-tag-name #:get-elements-by-class-name
    #:find-element #:find-elements #:parent-element
+   ;; the top layer and inertness
+   #:top-layer #:blocking-modal #:inert-p
    ;; serialization
    #:inner-html #:outer-html #:serialize-node #:dump-tree
    #:escape-html-text #:void-element-name-p))
@@ -387,6 +389,38 @@
   (loop while node
         do (when (eq node ancestor) (return t))
            (setf node (node-parent node))))
+
+;;; ---- the top layer and inertness (HTML Standard, "the top layer", "inert")
+
+(defun top-layer (document)
+  "The elements of DOCUMENT's top layer that are in it, lowest first
+(modal dialogs; clairn.script keeps the list in the plist of the document)."
+  (let ((list (getf (node-plist document) :top-layer)))
+    (if (every (lambda (e) (eq (node-root e) document)) list)
+        list
+        (remove-if-not (lambda (e) (eq (node-root e) document)) list))))
+
+(defun blocking-modal (document)
+  "The topmost modal dialog of DOCUMENT, which makes the rest of it inert; or NIL."
+  (let ((found nil))
+    (dolist (e (top-layer document) found)
+      (when (getf (node-plist e) :modal) (setf found e)))))
+
+(defun inert-p (node)
+  "True when NODE is inert: inside an element with the inert attribute, or
+outside the modal dialog that blocks its document."
+  (let ((modal (let ((d (node-document node)))
+                 (and d (getf (node-plist d) :top-layer) (blocking-modal d))))
+        (inside-modal nil))
+    (do ((n node))
+        ((null n) (and modal (not inside-modal)))
+      (when (element-p n)
+        (when (eq n modal) (setf inside-modal t))
+        (when (and (not inside-modal) (has-attribute n "inert"))
+          (return t)))
+      (setf n (if (and (document-fragment-p n) (document-fragment-host n))
+                  (document-fragment-host n)
+                  (node-parent n))))))
 
 ;;; ---- tree mutation
 

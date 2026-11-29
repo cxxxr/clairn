@@ -571,7 +571,7 @@ value; NIL when layout should use the attributes."
           ((clairn.js:value-to-boolean v) (set-attribute e "hidden" ""))
           (t (remove-attribute e "hidden"))))
   (:method "click" :void (e) (unless (control-disabled-p e) (synthetic-click e)))
-  (:method "focus" :void (e) (focus-element-1 e))
+  (:method "focus" :void (e) (unless (inert-p e) (focus-element-1 e)))
   (:method "blur" :void (e) (when (eq e (window-focus *window*)) (focus-element-1 nil)))
   (:method "attachInternals" :any (e) (call-helper "makeInternals" (wrap e)))
   (:method "showPopover" :void (e) nil)
@@ -882,16 +882,86 @@ value; NIL when layout should use the attributes."
 (definterface "HTMLDetailsElement" (:parent "HTMLElement" :type element))
 (define-reflections "HTMLDetailsElement" ("open" "open" :bool) ("name"))
 
+(defun dialog-focusing-steps (dialog)
+  "Focus what DIALOG says (HTML Standard, \"dialog focusing steps\"): its
+first focusable descendant with autofocus, else its first focusable
+descendant, else the dialog itself."
+  (unless (inert-p dialog)
+    (flush-layout)
+    (let* ((styled (element-style dialog))
+           (control
+             (if (has-attribute dialog "autofocus")
+                 dialog
+                 (flet ((candidate (autofocus)
+                          (find-element dialog
+                                        (lambda (e)
+                                          (and (or (not autofocus) (has-attribute e "autofocus"))
+                                               (focusable-p e)
+                                               ;; rendered (when there are styles)
+                                               (or (not styled) (element-style e))
+                                               (not (inert-p e)))))))
+                   (or (candidate t) (candidate nil) dialog)))))
+      (focus-element-1 control))))
+
+(defun open-dialog (dialog modal)
+  "show() and showModal()."
+  (when (has-attribute dialog "open")
+    (when (eq (and (getf (node-plist dialog) :modal) t) modal)
+      (return-from open-dialog nil))
+    (dom-throw "InvalidStateError" "The dialog is already open"))
+  (when modal
+    (unless (connected-p dialog)
+      (dom-throw "InvalidStateError" "The dialog is not in a document"))
+    (setf (getf (node-plist dialog) :modal) t)
+    (let ((document (node-document dialog)))
+      (setf (getf (node-plist document) :top-layer)
+            (append (remove dialog (top-layer document)) (list dialog)))))
+  (set-attribute dialog "open" "")
+  (invalidate :state dialog)
+  (setf (getf (node-plist dialog) :previously-focused) (window-focus *window*))
+  (dialog-focusing-steps dialog))
+
+(defun close-dialog (dialog result)
+  "Close DIALOG with the return value RESULT (NIL: keep it), as
+close(), a form with method=dialog and the Escape key."
+  (when (has-attribute dialog "open")
+    (let* ((plist (node-plist dialog))
+           (was-modal (getf plist :modal))
+           (previous (getf plist :previously-focused))
+           (document (node-document dialog)))
+      (remove-attribute dialog "open")
+      (when was-modal
+        (setf (getf (node-plist dialog) :modal) nil)
+        (setf (getf (node-plist document) :top-layer)
+              (remove dialog (getf (node-plist document) :top-layer)))
+        (invalidate :state dialog))
+      (when result (setf (getf (node-plist dialog) :return-value) result))
+      (setf (getf (node-plist dialog) :previously-focused) nil)
+      ;; the focus goes back to where it was (when it was in the dialog
+      ;; or the dialog was modal)
+      (when (and previous (connected-p previous)
+                 (or was-modal
+                     (let ((focus (window-focus *window*)))
+                       (and focus (contains-p dialog focus)))))
+        (focus-element-1 previous))
+      (queue-task (lambda () (fire-event dialog "close"))))))
+
+(defun dialog-cancel (dialog)
+  "The user asked to close DIALOG (Escape): cancel, then close unless canceled."
+  (when (fire-event dialog "cancel" :cancelable t)
+    (close-dialog dialog nil)))
+
 (definterface "HTMLDialogElement" (:parent "HTMLElement" :type element)
   (:get "returnValue" :str (e) (or (getf (node-plist e) :return-value) ""))
   (:set "returnValue" (e (v :str)) (setf (getf (node-plist e) :return-value) v))
-  (:method "show" :void (e) (set-attribute e "open" ""))
-  (:method "showModal" :void (e) (set-attribute e "open" ""))
+  (:method "show" :void (e) (open-dialog e nil))
+  (:method "showModal" :void (e) (open-dialog e t))
   (:method "close" :void (e &optional value)
+    (close-dialog e (if (eq value :undefined) nil (str value))))
+  (:method "requestClose" :void (e &optional value)
     (when (has-attribute e "open")
-      (unless (eq value :undefined) (setf (getf (node-plist e) :return-value) (str value)))
-      (remove-attribute e "open")
-      (queue-task (lambda () (fire-event e "close"))))))
+      (when (fire-event e "cancel" :cancelable t)
+        (close-dialog e (if (eq value :undefined) nil (str value)))))))
 (define-reflections "HTMLDialogElement" ("open" "open" :bool))
 
 ;;; ---- forms

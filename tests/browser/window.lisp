@@ -399,3 +399,39 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "pop 1000 , micro 1000, hash 0 , timeout 0"
               (browser-js browser "L.join(', ')"))))
+
+#-clysm
+(deftest a-modal-dialog-is-in-the-top-layer
+  ;; showModal(): the dialog is centered in the viewport and drawn with its
+  ;; ::backdrop over everything (whatever the z-index, overflow and opacity
+  ;; of its ancestors); what is behind it gets no click and no hit; Escape
+  ;; closes it
+  (let ((browser (open-test-browser
+                  "<style>body { margin: 0 } #wrap { position: relative; z-index: 1; overflow: hidden; width: 10px; height: 10px; opacity: 0.5 } #cover { position: fixed; z-index: 9999; top: 0; left: 0; right: 0; bottom: 0; background: red } dialog { width: 200px; height: 100px; padding: 0; border: 0; background: lime } dialog::backdrop { background: blue }</style><div id=wrap><dialog id=d><button id=in>in</button></dialog></div><div id=cover><button id=behind style='margin: 100px'>behind</button></div><div style='height: 3000px'></div><script>var log = []; behind.onclick = () => log.push('behind')</script>"))
+        (canvas (clairn.platform:make-canvas 800 600)))
+    (flet ((color-at (x y)
+             (clairn.browser:browser-draw browser canvas)
+             (logand #xFFFFFF (aref (clairn.platform:canvas-pixels canvas)
+                                    (+ (* (+ y clairn.browser::+toolbar-height+) 800) x)))))
+      (multiple-value-bind (bx by)
+          (clairn.browser::element-center
+           browser (clairn.dom:get-element-by-id
+                    (clairn.browser::page-document (clairn.browser:browser-page browser))
+                    "behind"))
+        (clairn.browser:browser-event browser '(:wheel 0 200))
+        (browser-js browser "d.showModal()")
+        (clairn.browser::browser-run-loop browser)
+        (let ((height (- 600 clairn.browser::+toolbar-height+)))
+          (is-equal (format nil "300 ~D d d in" (round (- height 100) 2))
+                    (browser-js browser (format nil "[d.getBoundingClientRect().left, d.getBoundingClientRect().top, document.elementFromPoint(400, ~D).id, document.elementFromPoint(5, 5).id, document.activeElement.id].join(' ')" (round height 2))))
+          (is-equal #x00FF00 (color-at 400 (round height 2)))
+          (is-equal #x0000FF (color-at 5 5)))
+        ;; the button behind gets no click (the backdrop does: as in
+        ;; Chrome, the dialog takes the focus)
+        (clairn.browser:browser-event browser (list :mouse-down bx by 1))
+        (clairn.browser::browser-run-loop browser)
+        (is-equal "d" (browser-js browser "log.join() + document.activeElement.id"))
+        (clairn.browser:browser-event browser '(:key :escape))
+        (clairn.browser::browser-run-loop browser)
+        (is-equal "false" (browser-js browser "String(d.open)"))
+        (is-equal #xFF0000 (color-at 5 5))))))

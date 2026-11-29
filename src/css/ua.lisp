@@ -141,6 +141,10 @@ details[open] > summary:first-of-type { list-style-type: disclosure-open }
 details:not([open]) > :not(summary) { display: none }
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
          margin: auto; border: solid; padding: 1em; background: canvas; color: canvastext }
+dialog:modal { overflow: auto; position: fixed; top: 0; bottom: 0;
+               max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
+dialog::backdrop { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+                   background: rgba(0, 0, 0, 0.1) }
 noscript { display: none }
 img[align=left i] { float: left }
 img[align=right i] { float: right }

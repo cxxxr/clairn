@@ -1063,6 +1063,11 @@ the page."
         (layout-block-level root *viewport-width* *viewport-height* fctx 0d0
                             (margin-value (collapsed-top-margin root *viewport-width*)))
         (setf (box-y root) (margin-value (collapsed-top-margin root *viewport-width*))))
+      ;; the boxes of the top layer (children of the viewport after the root)
+      ;; are positioned in the viewport
+      (dolist (child (rest (box-children viewport)))
+        (when (getf (box-plist child) :top-layer)
+          (note-positioned child 0d0 0d0)))
       ;; out-of-flow boxes, outermost first; laying one out may find more
       (loop while *positioned*
             do (let ((batch (reverse *positioned*)))

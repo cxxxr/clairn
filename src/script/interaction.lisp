@@ -143,7 +143,10 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
       ((string= method "dialog")
        (do ((p (node-parent form) (node-parent p)))
            ((null p))
-         (when (html-named-p p "dialog") (remove-attribute p "open") (return))))
+         (when (html-named-p p "dialog")
+           ;; closed with the value of the button that submitted the form
+           (close-dialog p (and submitter (get-attribute submitter "value")))
+           (return))))
       ((null url))
       ((string= (clairn.url:url-scheme url) "javascript")
        (queue-task (lambda () (run-javascript-url url-string))))
@@ -184,6 +187,7 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
 
 (defun focusable-p (element)
   (and (element-p element)
+       (not (inert-p element))
        (or (and (html-named-p element "input" "select" "textarea" "button")
                 (not (control-disabled-p element))
                 (not (and (html-named-p element "input") (string= (input-type element) "hidden"))))
@@ -290,7 +294,7 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
 coordinates X, Y).  Dispatches the events and runs the default actions."
   (with-window (window)
     (let ((target (event-target-element node)))
-      (when target
+      (when (and target (not (inert-p target)))
         (flet ((mouse (type &rest args)
                  (apply #'dispatch-mouse-event window type target x y
                         :ctrl ctrl :shift shift :alt alt :meta meta args)))
@@ -300,8 +304,12 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
             ;; focus the nearest focusable ancestor
             (let ((focusable (do ((n target (node-parent n)))
                                  ((not (element-p n)) nil)
-                               (when (focusable-p n) (return n)))))
-              (focus-element-1 focusable)))
+                               (when (focusable-p n) (return n))))
+                  (modal (blocking-modal (window-document window))))
+              ;; (as Chrome: in a modal dialog or on its backdrop, the
+              ;; dialog itself)
+              (focus-element-1 (or focusable
+                                   (and modal (contains-p modal target) modal)))))
           (mouse "pointerup")
           (mouse "mouseup" :detail count)
           ;; a disabled control gets no click from the user
@@ -405,7 +413,8 @@ its value (a string).  The list closes.  True when there is such an option."
   "The pointer is over NODE now: hover state and the mouse events of
 moving.  True when the hover state of an element changed."
   (with-window (window)
-    (let* ((new (event-target-element node))
+    (let* ((new (let ((e (event-target-element node)))
+                  (and e (not (inert-p e)) e)))
            (old (wdata :hover window))
            (changed nil))
       (when (and old (not (connected-p old))) (setf old nil))
@@ -702,12 +711,17 @@ True when the page took the key (the window should not use it)."
                  (focus-element-1 next)
                  (setf handled t))))
             (:escape
-             (cond ((wdata :open-select window)
-                    (invalidate :control (wdata :open-select window))
-                    (setf (wdata :open-select window) nil)
-                    (setf handled t))
-                   ((and target (text-control-p target))
-                    (setf handled t))))
+             (let ((modal (blocking-modal (window-document window))))
+               (cond ((wdata :open-select window)
+                      (invalidate :control (wdata :open-select window))
+                      (setf (wdata :open-select window) nil)
+                      (setf handled t))
+                     ;; a close request: the topmost modal dialog is canceled
+                     (modal
+                      (dialog-cancel modal)
+                      (setf handled t))
+                     ((and target (text-control-p target))
+                      (setf handled t)))))
             (t nil))))
       (dispatch-key-event window "keyup" key :ctrl ctrl :shift shift :alt alt :meta meta
                                              :target (or (focused-element window) target))

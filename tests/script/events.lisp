@@ -132,3 +132,42 @@
     (clairn.script:user-click w (clairn.dom:get-element-by-id document "dc") 5 5)
     (is-equal "|false" (js w "log.join() + '|' + dc.checked"))
     (is-equal "click|true" (js w "dc.dispatchEvent(new MouseEvent('click')); log.join() + '|' + dc.checked"))))
+
+(deftest dialog-show-modal-focus-escape-and-close
+  ;; showModal(): the dialog is modal (:modal), takes the focus (its first
+  ;; focusable descendant with autofocus), and the rest of the document is
+  ;; inert; Escape cancels and closes it, and the focus goes back
+  (let* ((w (make-test-window "<!doctype html><body><button id=b>b</button><dialog id=d><p>x</p><button id=c>c</button><input id=t autofocus><form method=dialog><button id=ok value=yes>ok</button><button id=no>no</button></form></dialog><dialog id=e><p>no control</p></dialog><script>var log = []; d.addEventListener('close', () => log.push('close:' + d.returnValue)); d.addEventListener('cancel', () => log.push('cancel'));</script>"))
+         (document (clairn.script:window-document w)))
+    (is-equal "true,t,true,false"
+              (js w "b.focus(); d.showModal(); [d.open, document.activeElement.id, d.matches(':modal'), b.matches(':modal')].join()"))
+    (is-equal "nothing,InvalidStateError"
+              (js w "var r = []; try { d.showModal(); r.push('nothing') } catch (e) { r.push(e.name) } try { d.show() } catch (e) { r.push(e.name) } r.join()"))
+    ;; outside the dialog: no focus, no click
+    (is-equal "t" (js w "b.focus(); document.activeElement.id"))
+    (js w "b.onclick = () => log.push('b')")
+    (clairn.script:user-click w (clairn.dom:get-element-by-id document "b") 5 5)
+    (is-equal "t" (js w "log.join() + document.activeElement.id"))
+    ;; Escape: cancel, then close; the focus goes back to b
+    (is (clairn.script:user-key w :escape))
+    (js w "1")                          ; (close is fired by a task)
+    (is-equal "cancel,close:|false,b,false"
+              (js w "log.join() + '|' + [d.open, document.activeElement.id, d.matches(':modal')].join()"))
+    ;; a canceled cancel event keeps it open
+    (js w "log = []; d.showModal(); d.addEventListener('cancel', (e) => e.preventDefault(), {once: true})")
+    (clairn.script:user-key w :escape)
+    (is-equal "cancel|true" (js w "log.join() + '|' + d.open"))
+    ;; a form with method=dialog closes it with the value of the button
+    (js w "log = []; ok.click()")
+    (is-equal "close:yes|false,b" (js w "log.join() + '|' + [d.open, document.activeElement.id].join()"))
+    ;; a button without a value leaves the return value
+    (js w "log = []; d.showModal(); no.click()")
+    (is-equal "close:yes" (js w "log.join()"))
+    ;; close(value); show() is not modal, and the page is not inert
+    (is-equal "v,false,true"
+              (js w "d.show(); d.close('v'); d.show(); var r = [d.returnValue, d.matches(':modal')]; b.focus(); r.push(document.activeElement === b); d.close(); r.join()"))
+    ;; with nothing focusable inside, the dialog itself has the focus
+    (is-equal "e" (js w "e.showModal(); document.activeElement.id"))
+    ;; a modal dialog that leaves the document is no longer modal
+    (is-equal "true,false"
+              (js w "var ee = e; ee.remove(); document.body.append(ee); [ee.open, ee.matches(':modal')].join()"))))

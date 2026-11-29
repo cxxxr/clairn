@@ -439,7 +439,8 @@ another positioned box."
   (let ((result '()))
     (labels ((walk (b)
                (dolist (child (box-children b))
-                 (cond ((positioned-p child) (push child result))
+                 (cond ((getf (box-plist child) :top-layer)) ; see PAINT-TOP-LAYER
+                       ((positioned-p child) (push child result))
                        ;; a box painted as a whole paints its own positioned boxes
                        ((and (box-style child)
                              (not (member (box-kind child) '(:text :br :marker)))
@@ -647,8 +648,17 @@ when the root has none.  Returns the color and the box it came from."
           (paint-background style 0d0 0d0
                             (max (box-width viewport) (box-scroll-width viewport))
                             (max (box-height viewport) (box-scroll-height viewport)))))
-      (paint-atomic viewport 0d0 0d0))
+      (paint-atomic viewport 0d0 0d0)
+      (paint-top-layer viewport))
     (coerce *items* 'simple-vector)))
+
+(defun paint-top-layer (viewport)
+  "Paint the boxes of the top layer (modal dialogs and their ::backdrop,
+children of the viewport after the root) over everything else, in order,
+whatever the stacking contexts around their elements."
+  (dolist (box (rest (box-children viewport)))
+    (when (getf (box-plist box) :top-layer)
+      (paint-atomic box (box-x box) (box-y box)))))
 
 ;;; ---- drawing a display list on a canvas
 
