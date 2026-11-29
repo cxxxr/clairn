@@ -148,38 +148,6 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
          (or (not (eq (sref style +overflow-x+) :visible))
              (not (eq (sref style +overflow-y+) :visible))))))
 
-(defun fixed-escapes (root)
-  "The fixed boxes under ROOT that a clipping box around them (overflow
-other than visible) does not clip nor scroll, being between the fixed box
-and its containing block.  Two hash tables, or NIL when there are none:
-for each such fixed box, the outermost of those clipping boxes, which
-paints it after its content; for each of those clipping boxes, the list
-of the fixed boxes it paints so, the last in tree order first."
-  (let ((outer nil) (inner nil))
-    (do-boxes (box root)
-      (when (and (box-style box) (box-parent box) (box-node box)
-                 (eq (sref (box-style box) +position+) :fixed))
-        (let ((cb (fixed-containing-block box)) (clip nil))
-          ;; up to the containing block, or to a fixed box (which BOX moves with)
-          (do ((b (box-parent box) (box-parent b)))
-              ((or (null b) (eq b cb)
-                   (and (box-style b) (eq (sref (box-style b) +position+) :fixed))))
-            (when (box-clips-p b) (setf clip b)))
-          (when clip
-            (unless outer
-              (setf outer (make-hash-table :test #'eq) inner (make-hash-table :test #'eq)))
-            (setf (gethash box outer) clip)
-            (push box (gethash clip inner))))))
-    (values outer inner)))
-
-(defun viewport-fixed-escapes (viewport)
-  "FIXED-ESCAPES of the box tree VIEWPORT, as a cons, kept on it (a new
-layout makes a new tree)."
-  (let ((cached (getf (box-plist viewport) :fixed-escapes)))
-    (or cached
-        (setf (getf (box-plist viewport) :fixed-escapes)
-              (multiple-value-call #'cons (fixed-escapes viewport))))))
-
 (defun box-positioned-p (box)
   (let ((style (box-style box)))
     (and style (box-node box)
@@ -284,23 +252,14 @@ browser, which knows the documents of the frames.)")
 (defun hit-test (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))
   "The DOM node drawn topmost at the page coordinates X, Y, or NIL, with
 the page scrolled by SCROLL-X, SCROLL-Y (the fixed boxes are drawn that
-much further).
-As when painting, inside a box: positioned boxes are on top, then floats,
-then the inline content, then the blocks (the later ones over the earlier
-ones), wherever they are in the box's subtree."
+much further).  The top layer first (modal dialogs), then in the order of painting, last painted first: in a stacking context, the
+layers with z-index 0 or more, the inline content, the floats, the blocks
+(the later ones over the earlier ones), the layers with negative z-index
+and the box itself (see STACKING-LAYERS)."
   (let ((x (coerce x 'double-float)) (y (coerce y 'double-float))
         (scroll-x (coerce scroll-x 'double-float))
         (scroll-y (coerce scroll-y 'double-float)))
-    (destructuring-bind (escaped . escapees) (viewport-fixed-escapes viewport)
-    (labels ((hit-escaped (box)
-               ;; the fixed boxes inside the clipping BOX that it does not
-               ;; clip nor scroll: drawn over its content
-               (and escapees
-                    (dolist (fixed (gethash box escapees) nil)
-                      (multiple-value-bind (fx fy) (box-absolute-position fixed)
-                        (let ((found (hit-box fixed (- fx (box-x fixed)) (- fy (box-y fixed)))))
-                          (when found (return found)))))))
-             (inside (bx by w h)
+    (labels ((inside (bx by w h)
                (and (>= x bx) (< x (+ bx w)) (>= y by) (< y (+ by h))))
              (hittable (box)
                (let ((style (box-style box)))
@@ -319,8 +278,9 @@ ones), wherever they are in the box's subtree."
                                (let ((fbox (frag-box frag)))
                                  (case (frag-kind frag)
                                    (:atomic
-                                    (unless (box-positioned-p fbox)
-                                      (let ((found (hit-box fbox cx cy)))
+                                    (unless (layered-box-p fbox)
+                                      (let ((found (hit-box fbox (+ cx (box-x fbox))
+                                                            (+ cy (box-y fbox)))))
                                         (when found (return found)))))
                                    (:text
                                     (when (and (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
@@ -362,29 +322,40 @@ ones), wherever they are in the box's subtree."
                              ;; (the boxes inside an inline box are placed
                              ;; relative to the same container)
                              (hit-phase child cx cy which))
-                            ((box-positioned-p child)
-                             (and (eq which :positioned)
-                                  (not (and escaped (gethash child escaped)))
-                                  (hit-box child cx cy)))
+                            ((layered-box-p child) nil) ; a layer of the stacking context
                             ((floating child)
-                             (and (eq which :float) (hit-box child cx cy)))
+                             (and (eq which :float)
+                                  (hit-box child (+ cx (box-x child)) (+ cy (box-y child)))))
                             ((and (inline-level-p child)
                                   (not (eq (box-kind child) :ruby-text)))
                              ;; an atomic inline: reached through its line
                              nil)
                             (t
-                             (let ((bx (+ cx (box-x child))) (by (+ cy (box-y child))))
-                               (unscaled child bx by
-                                 (lambda ()
-                                   (let ((in (inside bx by (box-width child) (box-height child))))
-                                     (or
-                                      (and (eq which :positioned) (hit-escaped child))
-                                      (unless (and (box-clips-p child) (not in))
-                                       (or (multiple-value-bind (sx sy) (box-scroll-offset child)
-                                             (hit-phase child (- bx sx) (- by sy) which))
-                                           (and (eq which :block) in (hittable child)
-                                                (box-node child)))))))))))))
+                             (let* ((bx (+ cx (box-x child))) (by (+ cy (box-y child)))
+                                    (in (inside bx by (box-width child) (box-height child))))
+                               (unless (and (box-clips-p child) (not in))
+                                 (or (multiple-value-bind (sx sy) (box-scroll-offset child)
+                                       (hit-phase child (- bx sx) (- by sy) which))
+                                     (and (eq which :block) in (hittable child)
+                                          (box-node child)))))))))
                     (when found (return found))))))
+             (hit-layers (layers context bx by)
+               ;; the LAYERS of CONTEXT (border box at BX, BY), last painted first
+               (dolist (layer (reverse layers) nil)
+                 (multiple-value-bind (dx dy clips) (layer-placement layer context)
+                   (when (every (lambda (clip)
+                                  (destructuring-bind (clipper cx cy) clip
+                                    (inside (+ bx cx (box-border-left clipper))
+                                            (+ by cy (box-border-top clipper))
+                                            (- (box-width clipper) (box-border-left clipper)
+                                               (box-border-right clipper))
+                                            (- (box-height clipper) (box-border-top clipper)
+                                               (box-border-bottom clipper)))))
+                                clips)
+                     (let ((found (hit-box layer (+ bx dx) (+ by dy)
+                                           (and (viewport-fixed-p layer)
+                                                (not (inside-fixed-p context))))))
+                       (when found (return found)))))))
              (unscaled (box bx by fn)
                ;; FN with the point X, Y where it is before the transform
                ;; of BOX (its border box at BX, BY) scales it
@@ -395,32 +366,35 @@ ones), wherever they are in the box's subtree."
                        (unwind-protect (funcall fn)
                          (setf x x0 y y0)))
                      (funcall fn))))
-             (hit-box (box ox oy)
-               ;; (a fixed box, not inside another: it stays in the viewport)
-               (let* ((fixed (and (viewport-fixed-p box)
-                                  (not (inside-fixed-p (box-parent box)))))
-                      (bx (+ ox (box-x box) (if fixed scroll-x 0d0)))
-                      (by (+ oy (box-y box) (if fixed scroll-y 0d0))))
-                 (unscaled box bx by (lambda () (hit-box-1 box bx by)))))
+             (hit-box (box bx by &optional fixed)
+               ;; everything of BOX (border box at BX, BY), in the order of
+               ;; painting; FIXED: it stays in the viewport
+               (when fixed (incf bx scroll-x) (incf by scroll-y))
+               (unscaled box bx by (lambda () (hit-box-1 box bx by))))
              (hit-box-1 (box bx by)
-               ;; everything of BOX, in the order of the phases
-               (let* ((in (inside bx by (box-width box) (box-height box))))
-                 (or
-                  (hit-escaped box)
-                  (unless (and (box-clips-p box) (not in))
-                   (or (and in *frame-hit-test*
-                            (member (box-kind box) '(:replaced :inline-replaced))
-                            (element-p (box-node box))
-                            (string= (element-local-name (box-node box)) "iframe")
-                            ;; inside a frame: what its document has there
-                            (funcall *frame-hit-test* (box-node box)
-                                     (- x bx (box-border-left box) (box-padding-left box))
-                                     (- y by (box-border-top box) (box-padding-top box))))
-                       (multiple-value-bind (sx sy) (box-scroll-offset box)
-                         (let ((cx (- bx sx)) (cy (- by sy)))
-                           (or (hit-phase box cx cy :positioned)
-                               (hit-phase box cx cy :float)
-                               (hit-phase box cx cy :inline)
-                               (hit-phase box cx cy :block))))
-                       (and in (hittable box) (box-node box))))))))
-      (hit-box viewport 0d0 0d0)))))
+               (let ((in (inside bx by (box-width box) (box-height box)))
+                     (context (stacking-context-p box)))
+                 (multiple-value-bind (negative others)
+                     (if context (stacking-layers box) (values '() '()))
+                   (or (hit-layers others box bx by)
+                       (unless (and (box-clips-p box) (not in))
+                         (or (and in *frame-hit-test*
+                                  (member (box-kind box) '(:replaced :inline-replaced))
+                                  (element-p (box-node box))
+                                  (string= (element-local-name (box-node box)) "iframe")
+                                  ;; inside a frame: what its document has there
+                                  (funcall *frame-hit-test* (box-node box)
+                                           (- x bx (box-border-left box) (box-padding-left box))
+                                           (- y by (box-border-top box) (box-padding-top box))))
+                             (multiple-value-bind (sx sy) (box-scroll-offset box)
+                               (let ((cx (- bx sx)) (cy (- by sy)))
+                                 (or (hit-phase box cx cy :inline)
+                                     (hit-phase box cx cy :float)
+                                     (hit-phase box cx cy :block))))))
+                       (hit-layers negative box bx by)
+                       (and in (hittable box) (box-node box)))))))
+      (or (dolist (box (reverse (rest (box-children viewport))) nil)
+            (when (getf (box-plist box) :top-layer)
+              (let ((found (hit-box box (box-x box) (box-y box) (viewport-fixed-p box))))
+                (when found (return found)))))
+          (hit-box viewport 0d0 0d0)))))

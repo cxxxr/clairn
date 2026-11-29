@@ -1,0 +1,90 @@
+;;;; Tests of the painting order (stacking contexts) and of transforms: what
+;;;; the window shows, and what elementFromPoint finds, which must agree.
+;;;; SBCL only (layout needs fonts; the pixels come from the SBCL canvas).
+
+(in-package :clairn.browser.tests)
+
+#-clysm
+(defun page-pixel (browser x y)
+  "The color #xRRGGBB that the window shows at X, Y of the page's viewport."
+  (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
+                                             (clairn.browser:browser-height browser))))
+    (clairn.browser::browser-draw browser canvas)
+    (logand #xFFFFFF
+            (aref (clairn.platform:canvas-pixels canvas)
+                  (+ (* (+ y clairn.browser::+toolbar-height+)
+                        (clairn.platform:canvas-width canvas))
+                     x)))))
+
+#-clysm
+(defun element-at (browser x y)
+  (browser-js browser (format nil "(document.elementFromPoint(~D, ~D) || {}).id" x y)))
+
+#-clysm
+(deftest z-index-inside-flex-and-float-boxes
+  ;; a positioned box with a z-index inside a flex item or a float belongs
+  ;; to the stacking context around them: it goes over a later box with a
+  ;; lower z-index (the flex item and the float painted it with
+  ;; themselves, under the later box: Zenn's search menu, Wikipedia's
+  ;; appearance menu)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='display:flex;height:20px'><div style='position:relative;width:100px'>
+ <div id=menu style='position:absolute;z-index:250;top:10px;width:100px;height:100px;background:#f00'></div></div></div>
+<div style='float:left;width:100px;height:20px'><div style='position:relative;left:200px'>
+ <div id=menu2 style='position:absolute;z-index:5;width:100px;height:100px;background:#0f0'></div></div></div>
+<nav id=nav style='clear:both;position:relative;z-index:2;height:100px;background:#00f'></nav>")))
+    ;; the nav is at y 40..140
+    (is-equal "menu" (element-at browser 50 60))
+    (is-equal #xFF0000 (page-pixel browser 50 60))
+    (is-equal "menu2" (element-at browser 250 60))
+    (is-equal #x00FF00 (page-pixel browser 250 60))
+    (is-equal "nav" (element-at browser 150 60))
+    (is-equal #x0000FF (page-pixel browser 150 60))))
+
+#-clysm
+(deftest z-index-order-of-stacking-contexts
+  ;; opacity makes a stacking context: the z-index inside it does not
+  ;; take its box over a later one; a negative z-index goes under the
+  ;; background of a positioned parent with z-index auto; a flex item with
+  ;; a z-index is ordered by it
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='opacity:0.99;height:0'><div style='position:relative'>
+ <div id=inner style='position:absolute;z-index:50;width:100px;height:100px;background:#f00'></div></div></div>
+<div id=later style='position:relative;z-index:1;top:20px;height:40px;width:300px;background:#00f'></div>
+<div id=parent style='position:relative;top:60px;height:50px;width:100px;background:#0f0'>
+ <div id=under style='position:absolute;z-index:-1;left:50px;width:100px;height:50px;background:#f00'></div></div>
+<div style='display:flex;margin-top:100px'>
+ <div id=item style='z-index:3;width:100px;height:50px;margin-right:-50px;background:#f00'></div>
+ <div id=next style='position:relative;z-index:1;width:100px;height:50px;background:#00f'></div></div>")))
+    (is-equal "later" (element-at browser 50 30))
+    (is-equal #x0000FF (page-pixel browser 50 30))
+    (is-equal "inner" (element-at browser 50 10))
+    ;; the parent is at y 100..150, over 'inner' (0..100)
+    (is-equal "parent" (element-at browser 75 120))
+    (is-equal #x00FF00 (page-pixel browser 75 120))
+    ;; (under body, which is hit first, as in Chrome)
+    (is-equal "" (element-at browser 125 120))
+    (is-equal #xFF0000 (page-pixel browser 125 120))
+    ;; the flex items are at y 190..240
+    (is-equal "item" (element-at browser 75 210))
+    (is-equal #xFF0000 (page-pixel browser 75 210))))
+
+#-clysm
+(deftest clipping-of-layers-follows-containing-blocks
+  ;; overflow: hidden clips the positioned boxes whose containing block is
+  ;; inside it, and not those whose containing block is outside (in
+  ;; Chrome too)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=wrap style='position:relative;height:100px'>
+<div style='overflow:hidden;height:20px;width:200px'>
+ <div id=out style='position:absolute;top:30px;width:100px;height:50px;background:#0f0'></div>
+ <div id=rel style='position:relative;z-index:1;left:100px;width:100px;height:50px;background:#f00'></div></div></div>")))
+    (is-equal "out" (element-at browser 50 50))
+    (is-equal #x00FF00 (page-pixel browser 50 50))
+    (is-equal "rel" (element-at browser 150 10))
+    (is-equal #xFF0000 (page-pixel browser 150 10))
+    ;; (the part of 'rel' that the box clips)
+    (is-equal #xFFFFFF (page-pixel browser 150 30))
+    (is-equal "wrap" (element-at browser 150 30))))

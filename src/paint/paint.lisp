@@ -36,14 +36,6 @@
   "A function of an iframe element: the display list of the document it
 shows, laid out for the content box of the iframe, or NIL.")
 
-(defvar *escaped-fixed* nil
-  "The fixed boxes that a clipping box around them does not clip nor
-scroll, and the clipping boxes that paint them: the values of
-clairn.layout:fixed-escapes.")
-
-(defvar *escaped-painting* nil
-  "The escaped fixed box being painted by its clipping box.")
-
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
 returns the element rasterized to an image, or NIL.")
@@ -295,15 +287,6 @@ X, Y) are painted behind each cell."
           (when (and style (visible-p style))
             (paint-background style x y (box-width cell) (box-height cell))))))))
 
-(defun paint-escaped-fixed (box)
-  "Paint the fixed boxes inside the clipping BOX that it does not clip
-nor scroll (their containing block is outside it)."
-  (when (cdr *escaped-fixed*)
-    (dolist (fixed (reverse (gethash box (cdr *escaped-fixed*))))
-      (multiple-value-bind (x y) (box-absolute-position fixed)
-        (let ((*escaped-painting* fixed))
-          (paint-atomic fixed x y))))))
-
 (defun paint-collapsed-borders (box x y)
   "The borders of a table in the collapsing border model (the border box
 of the table BOX is at X, Y)."
@@ -438,11 +421,10 @@ of the table BOX is at X, Y)."
 
 ;;; ---- the traversal
 
-(defun positioned-p (box)
-  (let ((style (box-style box)))
-    (and style (box-node box)
-         (not (member (box-kind box) '(:text :marker :br :viewport)))
-         (not (eq (sref style +position+) :static)))))
+;;; The order is that of CSS 2.1 Appendix E: see clairn.layout's
+;;; STACKING-LAYERS.  A box that makes a stacking context paints its
+;;; layers; any other box painted as a whole (a float, an inline block, a
+;;; positioned box with z-index auto) leaves them to its stacking context.
 
 (defun atomic-paint-p (box)
   "True when BOX is painted as a whole in one phase."
@@ -454,53 +436,73 @@ of the table BOX is at X, Y)."
                  (not (eq (sref style +overflow-y+) :visible))
                  (not (eq (sref style +float+) :none)))))))
 
-(defun z-index-of (box)
-  (let ((z (sref (box-style box) +z-index+)))
-    (if (integerp z) z 0)))
-
 (defun clips-p (style)
   (or (not (eq (sref style +overflow-x+) :visible))
       (not (eq (sref style +overflow-y+) :visible))))
 
-(defun collect-positioned (box)
-  "The positioned descendants of BOX that it paints: not those inside
-another positioned box."
-  (let ((result '()))
-    (labels ((walk (b)
-               (dolist (child (box-children b))
-                 (cond ((getf (box-plist child) :top-layer)) ; see PAINT-TOP-LAYER
-                       ((positioned-p child) (push child result))
-                       ;; a box painted as a whole paints its own positioned boxes
-                       ((and (box-style child)
-                             (not (member (box-kind child) '(:text :br :marker)))
-                             (atomic-paint-p child)))
-                       (t (walk child))))))
-      (walk box))
-    (nreverse result)))
+(defun emit-clip (box x y)
+  "Clip to the padding box of BOX (border box at X, Y), with its rounded
+corners.  Returns the item that ends the clip."
+  (let* ((style (box-style box))
+         (radii (style-radii style (box-width box) (box-height box)))
+         (cx (+ x (box-border-left box))) (cy (+ y (box-border-top box)))
+         (cw (- (box-width box) (box-border-left box) (box-border-right box)))
+         (ch (- (box-height box) (box-border-top box) (box-border-bottom box))))
+    (cond (radii
+           (emit :layer cx cy cw ch
+                 (let ((inset (max (box-border-left box) (box-border-top box))))
+                   (mapcar (lambda (r) (max 0d0 (- r inset))) radii))
+                 1)
+           :unlayer)
+          (t (emit :clip cx cy cw ch) :unclip))))
 
-(defun container-origin (box root root-x root-y)
-  "The page position of the origin of BOX's coordinates (its container's
-border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
-  (let ((x 0d0) (y 0d0))
-    (do ((c (box-container box) (box-container c)))
-        ((or (null c) (eq c root)) (if c (values (+ root-x x) (+ root-y y)) (values x y)))
-      (incf x (box-x c))
-      (incf y (box-y c)))))
+(defun ink-extent (box)
+  "The rectangle that what is painted of BOX and its descendants can
+cover, relative to its border box: x0 y0 x1 y1.  (Shadows are given some
+room; what a clipping box clips is left out.)"
+  (let* ((margin (if (eq (sref (box-style box) +box-shadow+) :none) 0d0 32d0))
+         (x0 (- margin)) (y0 (- margin))
+         (x1 (+ (box-width box) margin)) (y1 (+ (box-height box) margin))
+         (stack (if (box-clips-p box) '() (list (list box 0d0 0d0)))))
+    (flet ((note (x y w h)
+             (when (and (plusp w) (plusp h))
+               (setf x0 (min x0 x) y0 (min y0 y) x1 (max x1 (+ x w)) y1 (max y1 (+ y h))))))
+      (loop while stack
+            do (destructuring-bind (b ox oy) (pop stack)
+                 ;; OX, OY: B's border box (of its container, for an inline box)
+                 (dolist (line (box-lines b))
+                   (note (+ ox (line-x line)) (+ oy (line-y line))
+                         (line-width line) (line-height line)))
+                 (dolist (child (box-children b))
+                   (unless (member (box-kind child) '(:text :br))
+                     (let* ((inline (eq (box-kind child) :inline))
+                            (cx (if inline ox (+ ox (box-x child))))
+                            (cy (if inline oy (+ oy (box-y child)))))
+                       (unless inline (note cx cy (box-width child) (box-height child)))
+                       (unless (box-clips-p child)
+                         (push (list child cx cy) stack))))))))
+    (values x0 y0 x1 y1)))
+
+(defun paint-layers (layers context x y)
+  "Paint the LAYERS of the stacking context CONTEXT, whose border box is
+at X, Y, each inside the boxes that clip it."
+  (dolist (layer layers)
+    (multiple-value-bind (dx dy clips) (layer-placement layer context)
+      (let ((ends (mapcar (lambda (clip)
+                            (destructuring-bind (clipper cx cy) clip
+                              (emit-clip clipper (+ x cx) (+ y cy))))
+                          clips)))
+        (paint-atomic layer (+ x dx) (+ y dy))
+        (dolist (end (reverse ends)) (emit end))))))
 
 (defun paint-atomic (box x y)
-  "Paint BOX and everything in it; its border box is at X, Y."
-  (when (and (car *escaped-fixed*) (not (eq box *escaped-painting*))
-             (gethash box (car *escaped-fixed*)))
-    ;; painted by the clipping box around it (PAINT-ESCAPED-FIXED)
-    (return-from paint-atomic nil))
+  "Paint BOX and everything in it; its border box is at X, Y.  When it
+makes a stacking context, its layers too."
   (let* ((style (box-style box))
-         (positioned (collect-positioned box))
-         (negative (remove-if-not (lambda (b) (minusp (z-index-of b))) positioned))
-         (others (stable-sort (remove-if (lambda (b) (minusp (z-index-of b))) positioned)
-                              #'< :key #'z-index-of))
+         (context (stacking-context-p box))
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
-         (translucent nil) (scaled nil)
+         (translucent nil) (scaled nil) (scrollbar nil)
          (*outlines* '()) (own-outline '()))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
@@ -508,55 +510,48 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
       (when sx
         (setf scaled t)
         (emit :scale (+ x ox) (+ y oy) sx sy)))
-    (flet ((paint-positioned (list)
-             (dolist (child list)
-               (multiple-value-bind (cx cy) (container-origin child box x y)
-                 (paint-atomic child (+ cx (box-x child)) (+ cy (box-y child)))))))
+    (multiple-value-bind (negative others)
+        (if context (stacking-layers box) (values '() '()))
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
         ;; the box and everything in it are drawn with the opacity
         (setf translucent t)
-        (emit :layer x y (max (box-width box) 1d0)
-              (max (box-height box) (box-scroll-height box) 1d0) nil opacity))
-      (paint-positioned (stable-sort negative #'< :key #'z-index-of))
+        (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+          (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
+                nil opacity)))
       (paint-box-decorations box x y)
       ;; the box's own outline is outside its clip: painted at the end
       (setf own-outline *outlines* *outlines* '())
-      (let* ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport))
-                        (not (getf (box-plist box) :no-clip))))
-             (clip-radii (and clip (style-radii style (box-width box) (box-height box))))
-             (cx (+ x (box-border-left box))) (cy (+ y (box-border-top box)))
-             (cw (- (box-width box) (box-border-left box) (box-border-right box)))
-             (ch (- (box-height box) (box-border-top box) (box-border-bottom box))))
-        (when clip
-          (if clip-radii
-              (emit :layer cx cy cw ch
-                    (let ((inset (max (box-border-left box) (box-border-top box))))
-                      (mapcar (lambda (r) (max 0d0 (- r inset))) clip-radii))
-                    1)
-              (emit :clip cx cy cw ch)))
-        ;; the content of a scroll container is shifted by its scroll position
-        (multiple-value-bind (sx sy) (if clip (box-scroll-offset box) (values 0d0 0d0))
-          (let ((ox x) (oy y))
-            (setf x (- x sx) y (- y sy))
-            (cond ((member (box-kind box) '(:replaced :inline-replaced))
-                   (paint-replaced box x y))
-                  (t
-                   (paint-contents box x y :backgrounds)
-                   (when (getf (box-plist box) :collapsed-borders)
-                     (paint-collapsed-borders box x y))
-                   (paint-contents box x y :floats)
-                   (paint-contents box x y :inline)))
+      (paint-layers negative box x y)
+      (let ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport))
+                       (not (getf (box-plist box) :no-clip)))))
+        (let ((end (and clip (emit-clip box x y))))
+          ;; the content of a scroll container is shifted by its scroll position
+          (multiple-value-bind (sx sy) (if clip (box-scroll-offset box) (values 0d0 0d0))
+            (let ((x (- x sx)) (y (- y sy)))
+              (cond ((member (box-kind box) '(:replaced :inline-replaced))
+                     (paint-replaced box x y))
+                    (t
+                     (paint-contents box x y :backgrounds)
+                     (when (getf (box-plist box) :collapsed-borders)
+                       (paint-collapsed-borders box x y))
+                     (paint-contents box x y :floats)
+                     (paint-contents box x y :inline))))
             (when clip
-              ;; positioned boxes inside are clipped and scrolled too
-              (paint-positioned others)
-              (setf others '())
-              (paint-outlines (shiftf *outlines* '()))
-              (when (box-scrollable-p box) (paint-scrollbar box ox oy sy))
-              (emit (if clip-radii :unlayer :unclip))
-              (paint-escaped-fixed box))
-            (setf x ox y oy))))
-      (paint-positioned others)
+              (paint-outlines (shiftf *outlines* '())))
+            (when (and clip (box-scrollable-p box))
+              (setf scrollbar sy)))
+          (when end
+            (if (and scrollbar others)
+                ;; the layers inside go under the scroll bar
+                (emit end)
+                (progn (when scrollbar (paint-scrollbar box x y scrollbar) (setf scrollbar nil))
+                       (emit end))))))
+      (paint-layers others box x y)
       (paint-outlines (append *outlines* own-outline))
+      (when scrollbar
+        (let ((end (emit-clip box x y)))
+          (paint-scrollbar box x y scrollbar)
+          (emit end)))
       (when translucent (emit :unlayer)))
     (when scaled (emit :unscale))
     (when fixed (emit :unfixed))))
@@ -585,7 +580,7 @@ is taller than it."
 (defun paint-child (child x y phase)
   "CHILD is a box in the coordinates whose origin is at X, Y."
   (cond
-    ((positioned-p child))             ; painted by PAINT-ATOMIC of an ancestor
+    ((layered-box-p child))            ; a layer of the stacking context
     ((member (box-kind child) '(:text :br)))
     ((eq (box-kind child) :marker)
      (when (and (eq phase :inline) (not (getf (box-plist child) :inside)))
@@ -626,7 +621,7 @@ is taller than it."
                    (paint-text-fragment frag x y)))
         (:atomic
          (let ((atomic (frag-box frag)))
-           (unless (positioned-p atomic)
+           (unless (layered-box-p atomic)
              (paint-atomic atomic (+ x (box-x atomic)) (+ y (box-y atomic))))))))))
 
 (defun paint-inline-fragment (frag ox oy)
@@ -674,7 +669,6 @@ when the root has none.  Returns the color and the box it came from."
   "The display list of the page whose box tree is VIEWPORT."
   (let ((*items* (make-array 256 :adjustable t :fill-pointer 0))
         (*propagated* nil)
-        (*escaped-fixed* (viewport-fixed-escapes viewport))
         (root (first (box-children viewport))))
     (when root
       (multiple-value-bind (style box) (canvas-background viewport)

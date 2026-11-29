@@ -210,7 +210,8 @@
                (:file "table")
                (:file "flex")
                (:file "grid")
-               (:file "dump")))
+               (:file "dump")
+               (:file "stacking")))
 
 ;;; ---- paint
 
@@ -283,5 +284,6 @@
   :pathname "tests/browser/"
   :serial t
   :components ((:file "window")
+               (:file "stacking")
                (:file "canvas")
                (:file "svg-text")))

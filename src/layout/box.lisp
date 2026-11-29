@@ -27,12 +27,12 @@
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text
    #:frag-font
    #:layout-document #:*frame-hit-test* #:apply-sticky-positions #:box-paint-scale #:box-transform-matrix #:build-box-tree #:box-absolute-position #:box-absolute-rect
-   #:element-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-fixed-escapes #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
+   #:element-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:scroll-container-at
-   #:box-scrollable-p))
+   #:box-scrollable-p #:stacking-context-p #:layered-box-p #:stacking-layers #:layer-placement))
 
 (in-package :clairn.layout)
 
