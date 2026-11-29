@@ -6,10 +6,6 @@
  ;; 生成したファイル
  (:ignore "src/script/prelude-source.lisp")
 
- ;; 好みの問題で、数が多い(let* は 200 か所以上)
- (:disable :needless-let*)
- ;; ページやスクリプトの誤りで止まらないために、わざと使っている
- (:disable :no-ignore-errors)
  ;; 誤検出が多い(cxxxr/mallet の #12〜#16):
  ;; - unused-imported-symbols: パッケージを一つのファイルで定義し、別のファイルで
  ;;   使う(src/layout/box.lisp、src/script/package.lisp)。#-clysm の中を読まない

@@ -55,7 +55,7 @@ scripts/wpt-run                                   # WPT の一部(dom/)を実行
 
 ## 共有パッケージの名前
 
-多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。`scripts/lint` は [Mallet](https://github.com/cxxxr/mallet)(`mallet` が PATH にあれば)も `.mallet.lisp` の設定で実行する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
+多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。`scripts/lint` は [Mallet](https://github.com/cxxxr/mallet)(`mallet` が PATH にあれば)も `.mallet.lisp` の設定で実行する。コミットのときは `scripts/hooks/pre-commit`(`git config core.hooksPath scripts/hooks` で入れる)が、ステージしたファイルに `scripts/lint` を実行する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
 
 ## Chrome との比較
 

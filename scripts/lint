@@ -3,9 +3,16 @@
 # - no file defines a function, macro or type whose name clairn.util exports
 #   (packages that use clairn.util would redefine the shared one).
 # - Mallet (github.com/cxxxr/mallet), with the rules of .mallet.lisp, when
-#   mallet is on PATH.
-#   scripts/lint
+#   mallet is on PATH; on FILE... only (the pre-commit hook passes the staged
+#   files), else on the whole tree.
+#   scripts/lint [FILE...]
 here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+files=""
+for f in "$@"; do
+  case $f in /*) ;; *) f=$(pwd)/$f ;; esac
+  files="$files ${f#"$root"/}"
+done
 cd "$(dirname "$here")" || exit 1
 names=$(sed -n '/(:export/,/))/p' src/util.lisp | grep -o '#:[^ )]*' | sed 's/#://')
 status=0
@@ -19,7 +26,8 @@ for name in $names; do
   fi
 done
 if command -v mallet >/dev/null 2>&1; then
-  mallet --no-color src tests clairn.asd || status=1
+  # shellcheck disable=SC2086
+  mallet --no-color ${files:-src tests clairn.asd} || status=1
 else
   echo "lint: mallet is not on PATH; skipped (github.com/cxxxr/mallet)"
 fi

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Runs scripts/lint on the staged Lisp files.  Install with
+#   git config core.hooksPath scripts/hooks
+# and skip once with git commit --no-verify.
+root=$(git rev-parse --show-toplevel) || exit 1
+files=$(git diff --cached --name-only --diff-filter=ACMR -- '*.lisp' '*.asd')
+[ -z "$files" ] && exit 0
+# shellcheck disable=SC2086
+"$root/scripts/lint" $files || {
+  echo "pre-commit: scripts/lint failed (git commit --no-verify to skip)"
+  exit 1
+}
