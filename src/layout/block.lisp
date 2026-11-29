@@ -799,39 +799,94 @@ positioned BOX."
                 (shift-inline-box box dx dy)
                 (progn (incf (box-x box) dx) (incf (box-y box) dy)))))))))
 
-(defun transform-translation (box)
-  "How far the transform and translate properties move BOX: dx and dy.
-(Only the translation of a transform is applied; scaling and rotation are
-not.)"
+(defun box-transform-matrix (box)
+  "The matrix a b c d e f of the translate and transform properties of BOX
+(as in the CSS matrix() function), or NIL when it has none.  Functions of
+three dimensions count as far as they act in the plane."
   (let* ((style (box-style box))
          (transform (sref style +transform+))
-         (translate (sref style +translate+))
-         (dx 0d0) (dy 0d0))
-    (flet ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
-           (y (v) (or (resolve-lp v (box-height box) nil) 0d0)))
-      (when (consp translate)
-        (incf dx (x (first translate)))
-        (incf dy (y (second translate))))
-      (when (consp transform)
-        (dolist (f transform)
-          (let ((args (rest f)))
-            (case (first f)
-              ((:translate :translate3d)
-               (when (first args) (incf dx (x (first args))))
-               (when (second args) (incf dy (y (second args)))))
-              (:translatex (when (first args) (incf dx (x (first args)))))
-              (:translatey (when (first args) (incf dy (y (first args)))))
-              (:matrix
-               (when (and (= (length args) 6) (realp (fifth args)) (realp (sixth args)))
-                 (incf dx (coerce (fifth args) 'double-float))
-                 (incf dy (coerce (sixth args) 'double-float)))))))))
-    (values dx dy)))
+         (translate (sref style +translate+)))
+    (when (or (consp transform) (consp translate))
+      (let ((a 1d0) (b 0d0) (c 0d0) (d 1d0) (e 0d0) (f 0d0))
+        (labels ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
+                 (y (v) (or (resolve-lp v (box-height box) nil) 0d0))
+                 (num (v default)
+                   (cond ((realp v) (coerce v 'double-float))
+                         ((pct-p v) (* 0.01d0 (pct-value v)))
+                         (t default)))
+                 (angle (v)             ; radians
+                   (cond ((and (consp v) (eq (car v) :deg) (realp (cdr v)))
+                          (* (coerce (cdr v) 'double-float) (/ pi 180d0)))
+                         ((realp v) (* (coerce v 'double-float) (/ pi 180d0)))
+                         (t 0d0)))
+                 (mul (a2 b2 c2 d2 e2 f2)
+                   (psetf a (+ (* a a2) (* c b2))
+                          b (+ (* b a2) (* d b2))
+                          c (+ (* a c2) (* c d2))
+                          d (+ (* b c2) (* d d2))
+                          e (+ (* a e2) (* c f2) e)
+                          f (+ (* b e2) (* d f2) f))))
+          (when (consp translate)
+            (mul 1d0 0d0 0d0 1d0 (x (first translate)) (y (second translate))))
+          (when (consp transform)
+            (dolist (fn transform)
+              (let ((args (rest fn)))
+                (case (first fn)
+                  ((:translate :translate3d)
+                   (mul 1d0 0d0 0d0 1d0
+                        (if (first args) (x (first args)) 0d0)
+                        (if (second args) (y (second args)) 0d0)))
+                  (:translatex (mul 1d0 0d0 0d0 1d0 (if (first args) (x (first args)) 0d0) 0d0))
+                  (:translatey (mul 1d0 0d0 0d0 1d0 0d0 (if (first args) (y (first args)) 0d0)))
+                  ((:scale :scale3d)
+                   (let ((sx (num (first args) 1d0)))
+                     (mul sx 0d0 0d0 (if (second args) (num (second args) 1d0) sx) 0d0 0d0)))
+                  (:scalex (mul (num (first args) 1d0) 0d0 0d0 1d0 0d0 0d0))
+                  (:scaley (mul 1d0 0d0 0d0 (num (first args) 1d0) 0d0 0d0))
+                  ((:rotate :rotatez)
+                   (let ((r (angle (first args))))
+                     (mul (cos r) (sin r) (- (sin r)) (cos r) 0d0 0d0)))
+                  (:skewx (mul 1d0 0d0 (tan (angle (first args))) 1d0 0d0 0d0))
+                  (:skewy (mul 1d0 (tan (angle (first args))) 0d0 1d0 0d0 0d0))
+                  (:skew (mul 1d0 (if (second args) (tan (angle (second args))) 0d0)
+                              (tan (angle (first args))) 1d0 0d0 0d0))
+                  (:matrix
+                   (when (and (= (length args) 6) (every #'realp args))
+                     (apply #'mul (mapcar (lambda (v) (coerce v 'double-float)) args))))
+                  (t nil))))))
+        (values a b c d e f)))))
+
+(defun transform-translation (box)
+  "How far the transform and translate properties move BOX: dx and dy.
+The boxes are moved by this when they are laid out; the scaling is applied
+when they are painted (BOX-PAINT-SCALE); rotation and skew are not shown."
+  (multiple-value-bind (a b c d e f) (box-transform-matrix box)
+    (declare (ignore b c d))
+    (if a (values e f) (values 0d0 0d0))))
+
+(defun box-paint-scale (box)
+  "When the transform of BOX scales it: the factors sx and sy and the
+point ox, oy of its border box that stays in place (transform-origin).
+Else NIL."
+  (let ((style (box-style box)))
+    (when (and style (consp (sref style +transform+))
+               (not (member (box-kind box) '(:text :marker :inline :viewport))))
+      (multiple-value-bind (a b c d) (box-transform-matrix box)
+        (when a
+          (let ((sx (sqrt (+ (* a a) (* b b)))) (sy (sqrt (+ (* c c) (* d d)))))
+            (unless (and (< (abs (- sx 1d0)) 1d-6) (< (abs (- sy 1d0)) 1d-6))
+              (let ((origin (sref style +transform-origin+)))
+                (values sx sy
+                        (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
+                            (/ (box-width box) 2))
+                        (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
+                            (/ (box-height box) 2)))))))))))
 
 (defun apply-transform-translations (root)
   "Shift the boxes under ROOT that a transform translates."
   (do-boxes (box root)
     (let ((style (box-style box)))
-      (when (and style (box-node box) (not (box-pseudo box))
+      (when (and style (box-node box)
                  (not (member (box-kind box) '(:text :marker :inline :viewport)))
                  (or (consp (sref style +transform+)) (consp (sref style +translate+))))
         (multiple-value-bind (dx dy) (transform-translation box)

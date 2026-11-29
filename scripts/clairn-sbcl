@@ -1,7 +1,8 @@
 #!/bin/sh
 # Run a Clairn command on SBCL:  scripts/clairn-sbcl fetch https://example.com/
 here=$(cd "$(dirname "$0")" && pwd)
-exec sbcl --noinform --non-interactive --no-userinit \
+# (a page with its scripts takes a few hundred MB: more than the default heap of 1 GB)
+exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
   --eval '(setf sb-impl::*default-external-format* :utf-8)' \
   --load "$here/sbcl-load.lisp" --eval "(ql:quickload :clairn :silent t)" \
   --eval '(clairn:main (rest (member "--" sb-ext:*posix-argv* :test (function string=))))' \

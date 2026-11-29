@@ -81,7 +81,11 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
   (let ((style (box-style box)))
     (and style (box-node box)
          (not (member (box-kind box) '(:text :marker :br :viewport)))
-         (not (eq (sref style +position+) :static)))))
+         (or (not (eq (sref style +position+) :static))
+             ;; a transformed box is painted like a positioned one (it
+             ;; makes a stacking context)
+             (and (consp (sref style +transform+))
+                  (not (eq (box-kind box) :inline)))))))
 
 ;;; ---- scroll containers
 

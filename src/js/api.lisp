@@ -118,7 +118,7 @@
           make-function make-native-function native define-method define-accessor
           define-host-class host-class host-class-prototype host-class-constructor
           make-host-object host-object-p host-object-data host-object-class host-instance-p
-          step-budget interrupt-hook max-call-depth time-zone-hook
+          step-budget interrupt-hook max-call-depth time-zone-hook forget-finished-calls
           *console-output* inspect-value
           utf16-to-lisp-string lisp-string-to-utf16
           ;; binary data (builtins-typedarray.lisp)
@@ -496,3 +496,20 @@ SETTER: (lambda (this value)) or NIL."
 (defun max-call-depth () (vm-max-depth *vm*))
 (defun (setf max-call-depth) (n)
   (setf (vm-max-depth *vm*) (min n (- (length (vm-stack *vm*)) 16))))
+
+(defun forget-finished-calls ()
+  "Drop what the engine still refers to of calls that have returned (the
+functions on the unused part of the call stack, a pending exception value):
+they would keep a realm alive that the embedder has let go of."
+  (let ((vm *vm*))
+    (fill (vm-stack vm) nil :start (min (max 0 (vm-depth vm)) (length (vm-stack vm))))
+    (when (zerop (vm-depth vm))
+      (setf (vm-exception vm) nil
+            (vm-new-target vm) :undefined
+            (vm-coroutine vm) nil))
+    ;; one-entry caches whose keys name a realm
+    (setf *intl-date-format-cache* nil
+          *intl-number-format-cache* nil
+          *rx-state* nil)
+    (fill *json-shape-cache* nil)
+    nil))

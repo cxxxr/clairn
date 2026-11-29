@@ -540,6 +540,7 @@ PARENT: the window of which this one is a frame."
 (defun destroy-window (window)
   "The page is left: its timers and tasks no longer run."
   (setf (window-closed window) t)
+  (clairn.js:forget-finished-calls)
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))
 

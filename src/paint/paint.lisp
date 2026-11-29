@@ -433,9 +433,13 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
                               #'< :key #'z-index-of))
          (fixed (and style (eq (sref style +position+) :fixed)))
          (opacity (and style (sref style +opacity+)))
-         (translucent nil))
+         (translucent nil) (scaled nil))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
+    (multiple-value-bind (sx sy ox oy) (box-paint-scale box)
+      (when sx
+        (setf scaled t)
+        (emit :scale (+ x ox) (+ y oy) sx sy)))
     (flet ((paint-positioned (list)
              (dolist (child list)
                (multiple-value-bind (cx cy) (container-origin child box x y)
@@ -481,6 +485,7 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
             (setf x ox y oy))))
       (paint-positioned others)
       (when translucent (emit :unlayer)))
+    (when scaled (emit :unscale))
     (when fixed (emit :unfixed))))
 
 (defun paint-scrollbar (box x y scroll-y)
@@ -640,6 +645,57 @@ when the root has none.  Returns the color and the box it came from."
           collect (let ((c (if (color-p (car stop)) (car stop) style-color)))
                     (list (aref positions i) (color-r c) (color-g c) (color-b c) (color-a c))))))
 
+(defun scaled-point (scales x y)
+  "The canvas point X, Y as the open :scale items SCALES place it."
+  (dolist (scale scales (values x y))
+    (destructuring-bind (ox oy sx sy) scale
+      (setf x (+ ox (* sx (- x ox)))
+            y (+ oy (* sy (- y oy)))))))
+
+(defun scaled-item (item scales dx dy)
+  "A copy of the display list ITEM as the open :scale items SCALES draw
+it: its rectangle, and what else of it has a size (the font of text, radii,
+border widths).  The coordinates of items are those of the page: DX, DY is
+where the page is on the canvas."
+  (let ((new (copy-seq item)) (sx 1d0) (sy 1d0))
+    (dolist (scale scales)
+      (setf sx (* sx (third scale)) sy (* sy (fourth scale))))
+    (flet ((place (x y)                 ; page coordinates -> page coordinates
+             (multiple-value-bind (cx cy) (scaled-point scales (+ dx x) (+ dy y))
+               (values (- cx dx) (- cy dy))))
+           (radii (list) (and list (mapcar (lambda (r) (* r sx)) list)))
+           (inner (rect)                ; (x y w h radii)
+             (and rect
+                  (multiple-value-bind (x y)
+                      (scaled-point scales (+ dx (first rect)) (+ dy (second rect)))
+                    (list (- x dx) (- y dy) (* sx (third rect)) (* sy (fourth rect))
+                          (and (fifth rect) (mapcar (lambda (r) (* r sx)) (fifth rect))))))))
+      (multiple-value-bind (x y) (place (svref item 1) (svref item 2))
+        (setf (svref new 1) x (svref new 2) y
+              (svref new 3) (* sx (svref item 3))
+              (svref new 4) (* sy (svref item 4))))
+      (case (svref item 0)
+        (:text
+         (let ((font (svref item 8)))
+           (setf (svref new 8)
+                 (clairn.platform:open-font (clairn.platform:font-families font)
+                                            (* sy (clairn.platform:font-size font))
+                                            (clairn.platform:font-weight font)
+                                            (clairn.platform:font-italic font)))
+           (setf (svref new 10) (nth-value 1 (place (svref item 1) (svref item 10))))))
+        (:layer (setf (svref new 5) (radii (svref item 5))))
+        (:rrect (setf (svref new 6) (radii (svref item 6))))
+        (:ring (setf (svref new 6) (radii (svref item 6))
+                     (svref new 7) (inner (svref item 7))))
+        (:shadow (setf (svref new 6) (radii (svref item 6))
+                       (svref new 7) (* sx (svref item 7))
+                       (svref new 8) (inner (svref item 8))))
+        (:border
+         ;; (a border that is there stays visible: a hairline is one px)
+         (setf (svref new 5)
+               (mapcar (lambda (w) (if (plusp w) (max 1d0 (* sx w)) w)) (svref item 5))))))
+    new))
+
 (defun render-display-list (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
                                            (origin-x 0d0) (origin-y 0d0))
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
@@ -647,7 +703,8 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
         (dx (- origin-x scroll-x)) (dy (- origin-y scroll-y))
-        (fixed-depth 0))
+        (fixed-depth 0)
+        (scales '()))            ; (ox oy sx sy) of the :scale items open, innermost first
     (declare (double-float dx dy))
     (loop for item across items
           do (let ((kind (svref item 0)))
@@ -659,7 +716,15 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
                     (setf dx (- origin-x scroll-x) dy (- origin-y scroll-y))))
                  (:unclip (clairn.platform:canvas-pop-clip canvas))
                  (:unlayer (clairn.platform:canvas-pop-layer canvas))
+                 (:unscale (pop scales))
+                 (:scale
+                  ;; (the point that stays in place is itself inside the
+                  ;; scales around it)
+                  (multiple-value-bind (ox oy)
+                      (scaled-point scales (+ dx (svref item 1)) (+ dy (svref item 2)))
+                    (push (list ox oy (svref item 3) (svref item 4)) scales)))
                  (t
+                  (when scales (setf item (scaled-item item scales dx dy)))
                   (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))
                         (w (svref item 3)) (h (svref item 4)))
                     (cond

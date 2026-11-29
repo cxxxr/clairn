@@ -151,6 +151,11 @@
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
              (when (and current (page-window current))
                (clairn.script:destroy-window (page-window current)))
+             ;; the page that is left is not kept: going back loads it again
+             (when current
+               (loop for entry across (browser-history browser)
+                     do (when (eq (fourth entry) current)
+                          (setf (fourth entry) nil))))
              (setf (browser-page browser) page)
              (when (page-window page)
                (install-page-hooks browser page)
@@ -646,6 +651,11 @@ Returns the browser."
            (format t "~A~%" (if (browser-page browser)
                                 (page-eval (browser-page browser) rest)
                                 "error: no page")))
+          ((string= name "print-memory")
+           ;; the size of the heap in use after a full collection (SBCL only)
+           #+sbcl (progn (sb-ext:gc :full t)
+                         (format t "memory ~D MB~%" (round (sb-kernel:dynamic-usage) 1048576)))
+           #-sbcl (format t "memory unknown~%"))
           ((string= name "wait")
            (browser-run-loop browser :max-ms (or (first numbers) 100)))
           ((string= name "print-text")

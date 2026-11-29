@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><style>
+body{margin:20px;font:16px sans-serif}
+.t{position:relative;display:inline-block;width:80px;height:80px;background:#cde}
+.t::before{content:"";position:absolute;top:0;left:0;right:-100%;bottom:-100%;border:1px solid #c00;transform:scale(.5);transform-origin:0 0}
+.s{display:inline-block;width:100px;height:40px;background:#fc8;transform:scale(1.5);margin:30px 60px;text-align:center;line-height:40px}
+.h{display:inline-block;width:100px;height:40px;background:#8c8;transform:scale(0.5);transform-origin:left top}
+</style>
+<span class="t"></span> <div class="s">大きく</div> <div class="h">half <b>size</b></div>
+<p>after</p>
