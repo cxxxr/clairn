@@ -127,9 +127,15 @@ white space as its white-space property says."
          (wrap (and (not (member white-space '(:nowrap :pre)))
                     (not (eq (sref style +text-wrap-mode+) :nowrap))))
          (word-break (sref style +word-break+))
-         (anywhere (or (member (sref style +overflow-wrap+) '(:break-word :anywhere))
-                       (member word-break '(:break-word :break-all))
-                       (eq (sref style +line-break+) :anywhere)))
+         ;; T: may be split anywhere; :OVERFLOW: only when it does not
+         ;; fit otherwise, which the min-content width does not count
+         ;; (overflow-wrap: break-word)
+         (anywhere (cond ((or (eq (sref style +overflow-wrap+) :anywhere)
+                              (member word-break '(:break-word :break-all))
+                              (eq (sref style +line-break+) :anywhere))
+                          t)
+                         ((eq (sref style +overflow-wrap+) :break-word) :overflow)
+                         (t nil)))
          (raw (let ((node (box-node box)))
                 (transform-text (if (and node (text-p node) (null (box-pseudo box)))
                                     (clairn.dom:text-data node)
@@ -1219,7 +1225,7 @@ under edge.  Returns the content height."
              (cond ((seg-wrap segment)
                     (end-run)
                     (setf run min-width)
-                    (when (seg-splittable segment)
+                    (when (eq (seg-splittable segment) t)
                       ;; may break anywhere: the widest character counts
                       (setf run (min run (widest-char-width segment)))))
                    (t (incf run min-width)))
