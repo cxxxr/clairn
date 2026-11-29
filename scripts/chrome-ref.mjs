@@ -10,6 +10,13 @@
 //       input events, as `clairn open URL COMMAND...` does:
 //         scroll DY | click-on SELECTOR | back | forward | wait MS
 //         eval JS (prints its value) | screenshot FILE
+//         key NAME (Clairn's names: Return, Space, Tab, Page-Down, Up, End,
+//           ... with Ctrl+, Shift+, Alt+) | type TEXT | click X Y
+//         hover-on SELECTOR | dblclick-on SELECTOR | focus-on SELECTOR
+//         select-option SELECTOR VALUE | reload | goto URL
+//         resize W H (Clairn's window: the page area is H less the toolbar)
+//         print-url | print-title | print-scroll | print-value SELECTOR
+//         print-text SELECTOR | print-count SELECTOR
 //       WIDTH HEIGHT is the page area (Clairn's window less its toolbar).
 //
 // Chrome is started headless and driven through the DevTools protocol.
@@ -185,6 +192,52 @@ try {
   if (command === 'scenario') {
     const mouse = (type, x, y, extra = {}) =>
       send('Input.dispatchMouseEvent', { type, x, y, button: 'none', ...extra }, sessionId);
+    // Clairn's key names (src/platform/sbcl-window.lisp) -> DOM key, code, key code, text
+    const KEYS = {
+      return: ['Enter', 'Enter', 13, '\r'], enter: ['Enter', 'Enter', 13, '\r'],
+      escape: ['Escape', 'Escape', 27], backspace: ['Backspace', 'Backspace', 8],
+      tab: ['Tab', 'Tab', 9], space: [' ', 'Space', 32, ' '], delete: ['Delete', 'Delete', 46],
+      left: ['ArrowLeft', 'ArrowLeft', 37], right: ['ArrowRight', 'ArrowRight', 39],
+      up: ['ArrowUp', 'ArrowUp', 38], down: ['ArrowDown', 'ArrowDown', 40],
+      'page-up': ['PageUp', 'PageUp', 33], 'page-down': ['PageDown', 'PageDown', 34],
+      home: ['Home', 'Home', 36], end: ['End', 'End', 35], f5: ['F5', 'F5', 116],
+    };
+    const pressKey = async (spec) => {
+      const parts = spec.split('+');
+      const base = parts.pop();
+      const mods = (parts.includes('Alt') ? 1 : 0) | (parts.includes('Ctrl') ? 2 : 0) |
+                   (parts.includes('Meta') ? 4 : 0) | (parts.includes('Shift') ? 8 : 0);
+      let k = KEYS[base.toLowerCase()];
+      if (!k && base.length === 1) {
+        const c = base.toLowerCase();
+        k = [parts.includes('Shift') ? c.toUpperCase() : c, 'Key' + c.toUpperCase(),
+             c.toUpperCase().charCodeAt(0), (mods & 7) ? undefined : (parts.includes('Shift') ? c.toUpperCase() : c)];
+      }
+      if (!k) { process.stdout.write(`unknown key ${spec}\n`); return; }
+      const [key, code, vk, text] = k;
+      const common = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: mods };
+      const t = (mods & 3) ? undefined : text;
+      await send('Input.dispatchKeyEvent', { type: t ? 'keyDown' : 'rawKeyDown', ...common,
+                                             ...(t ? { text: t, unmodifiedText: t } : {}) }, sessionId);
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common }, sessionId);
+    };
+    // the middle of the first matching element with an area, brought into view (as Clairn)
+    const middleOf = (selector) => evaluate(`(() => {
+          const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((e) => {
+            const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+          if (!e) return null;
+          let r = e.getBoundingClientRect();
+          const middle = r.top + r.height / 2;
+          if (!(middle > 0 && middle < innerHeight)) {
+            scrollTo(scrollX, scrollY + middle - innerHeight / 2); r = e.getBoundingClientRect(); }
+          return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const navigation = async (start) => {
+      const loaded = waitFor('Page.loadEventFired', sessionId, 20000);
+      await start();
+      await loaded;
+      await sleep(1000);
+    };
+    let pageHeight = height;
     for (const step of steps) {
       const space = step.indexOf(' ');
       const name = space < 0 ? step : step.slice(0, space);
@@ -222,6 +275,57 @@ try {
         await mouse('mouseReleased', at[0], at[1], { button: 'left', clickCount: 1 });
       } else if (name === 'back' || name === 'forward') {
         await evaluate(`history.${name}()`);
+      } else if (name === 'key' && /^(Ctrl\+R|F5|Ctrl\+r)$/.test(arg)) {
+        // (the browser's own shortcuts do not reach the page through the protocol)
+        await navigation(() => send('Page.reload', {}, sessionId));
+      } else if (name === 'key' && /^Alt\+(Left|Right)$/.test(arg)) {
+        await evaluate(`history.${arg.endsWith('Left') ? 'back' : 'forward'}()`);
+      } else if (name === 'key') {
+        await pressKey(arg);
+      } else if (name === 'type') {
+        await send('Input.insertText', { text: arg }, sessionId);
+      } else if (name === 'click') {
+        // Clairn's X Y is in its window: the page starts below the toolbar (36 px)
+        const [x, y] = arg.split(/\s+/).map(Number);
+        await mouse('mouseMoved', x, y - 36);
+        await mouse('mousePressed', x, y - 36, { button: 'left', clickCount: 1 });
+        await mouse('mouseReleased', x, y - 36, { button: 'left', clickCount: 1 });
+      } else if (name === 'hover-on' || name === 'dblclick-on') {
+        const at = await middleOf(arg);
+        if (!at) { process.stdout.write(`no element ${arg}\n`); continue; }
+        await mouse('mouseMoved', at[0], at[1]);
+        if (name === 'dblclick-on') {
+          for (const clickCount of [1, 2]) {
+            await mouse('mousePressed', at[0], at[1], { button: 'left', clickCount });
+            await mouse('mouseReleased', at[0], at[1], { button: 'left', clickCount });
+          }
+        }
+      } else if (name === 'focus-on') {
+        const ok = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(arg)});
+          if (!e) return false; e.focus(); return true; })()`);
+        if (!ok) process.stdout.write(`no element ${arg}\n`);
+      } else if (name === 'select-option') {
+        // as the user chooses in the list: the value changes, then input and change
+        const cut = arg.lastIndexOf(' ');
+        const ok = await evaluate(`(() => { const e = document.querySelector(${JSON.stringify(arg.slice(0, cut))});
+          if (!e) return false; const v = ${JSON.stringify(arg.slice(cut + 1))};
+          const i = /^[0-9]+$/.test(v) && ![...e.options].some((o) => o.value === v) ? +v
+                    : [...e.options].findIndex((o) => o.value === v);
+          if (i < 0 || i >= e.options.length) return false;
+          if (e.selectedIndex !== i) { e.selectedIndex = i;
+            e.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+            e.dispatchEvent(new Event('change', { bubbles: true })); }
+          return true; })()`);
+        if (!ok) process.stdout.write(`no option ${arg}\n`);
+      } else if (name === 'reload') {
+        await navigation(() => send('Page.reload', {}, sessionId));
+      } else if (name === 'goto') {
+        await navigation(() => { send('Page.navigate', { url: arg }, sessionId).catch(() => {}); });
+      } else if (name === 'resize') {
+        const [w, h] = arg.split(/\s+/).map(Number);
+        pageHeight = h - 36;
+        await send('Emulation.setDeviceMetricsOverride',
+                   { width: w, height: pageHeight, deviceScaleFactor: 1, mobile: false }, sessionId);
       } else {
         input = false;
         if (name === 'wait') await sleep(parseInt(arg, 10) || 100);
@@ -230,7 +334,18 @@ try {
           const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
           writeFileSync(arg, Buffer.from(data, 'base64'));
           process.stdout.write(`screenshot ${arg}\n`);
-        } else process.stdout.write(`unknown command ${step}\n`);
+        } else if (name === 'print-url') process.stdout.write(`url ${await evaluate('location.href')}\n`);
+        else if (name === 'print-title') process.stdout.write(`title ${await evaluate('document.title')}\n`);
+        else if (name === 'print-scroll') process.stdout.write(`scroll ${await evaluate(
+          'Math.round(scrollY) + " of " + Math.round(document.documentElement.scrollHeight - innerHeight)')}\n`);
+        else if (name === 'print-value') process.stdout.write(`value ${await evaluate(
+          `(() => { const e = document.querySelector(${JSON.stringify(arg)}); return e ? e.value : '(no element)'; })()`)}\n`);
+        else if (name === 'print-text') process.stdout.write(`text ${await evaluate(
+          `(() => { const e = document.querySelector(${JSON.stringify(arg)});
+                    return e ? e.textContent.replace(/\\s+/g, ' ').trim() : '(no element)'; })()`)}\n`);
+        else if (name === 'print-count') process.stdout.write(`count ${await evaluate(
+          `document.querySelectorAll(${JSON.stringify(arg)}).length`)}\n`);
+        else process.stdout.write(`unknown command ${step}\n`);
       }
       // after an input: the page settles (a navigation loads its page)
       if (input) { await sleep(300); await settle(1000, 10000); }

@@ -4,6 +4,9 @@ inside the page, follow a link and go back.  The same input events are given
 to Clairn and to Chrome, and after each step the two are compared:
 
   url        the URL differs (a link that is not followed, or followed wrong)
+  title      document.title differs (when it was the same before the step)
+  focus      the focused element differs (Tab, a click on a control, a dialog)
+  control    the value of a control, or a details or dialog being open, differs
   scroll     a scroll of the wheel moved the page by another amount
   view       after a click, back or forward, the page shows another part of
              the document (a link inside the page that does not jump)
@@ -23,7 +26,9 @@ Writes DIR/report.md (the findings, with the commands that reproduce
 them), DIR/report.json and the screenshots of both browsers after each
 step (DIR/chrome-NN.png, DIR/clairn-NN.png).  --steps FILE: the actions,
 one a line (scroll DY | click-on SELECTOR | back | forward | key NAME |
-wait MS), in place of those made from the page.  Exit status 1 when
+wait MS | type TEXT | hover-on SELECTOR | dblclick-on SELECTOR |
+focus-on SELECTOR | select-option SELECTOR VALUE | reload | goto URL |
+resize W H), in place of those made from the page.  Exit status 1 when
 something was found."""
 
 import argparse
@@ -53,9 +58,16 @@ STATE_JS = r"""(() => {
     out.push([e.localName + id + cls, Math.round(r.left), Math.round(r.top),
               Math.round(r.width), Math.round(r.height)]);
   }
+  const a = document.activeElement;
+  const active = a && a !== document.body && a !== document.documentElement
+    ? a.localName + (a.id ? '#' + a.id : '') + [...a.classList].slice(0, 2).map((c) => '.' + c).join('') : '';
+  // the values of the controls (that the user changes) and what is open
+  const controls = [...document.querySelectorAll('input, select, textarea, details, dialog')].slice(0, 200).map((e) =>
+    e.localName === 'details' || e.localName === 'dialog' ? (e.open ? 'open' : '')
+    : e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? 'on' : '') : String(e.value).slice(0, 40));
   return 'state ' + JSON.stringify({url: location.href, scrollY: Math.round(scrollY),
     scrollHeight: Math.round(document.documentElement.scrollHeight),
-    innerHeight: innerHeight, els: out});
+    innerHeight: innerHeight, title: document.title, active, controls, els: out});
 })()"""
 
 # What to try on the page: links inside the page (whose target exists) and
@@ -221,6 +233,20 @@ def compare(actions, chrome, clairn):
         if not same_url(c['url'], r['url']):
             add('url', 'Chrome %s, Clairn %s' % (c['url'], r['url']))
             continue
+        # (states from before these fields were added have none)
+        if c.get('title') != r.get('title') and cp.get('title') == rp.get('title'):
+            add('title', 'Chrome %r, Clairn %r' % (c.get('title'), r.get('title')))
+        if c.get('active', '') != r.get('active', '') and \
+                (cp.get('active', '') == rp.get('active', '') or c.get('active') != cp.get('active')):
+            add('focus', 'the focused element: Chrome %r, Clairn %r' % (c.get('active'), r.get('active')))
+        cc, rc = c.get('controls') or [], r.get('controls') or []
+        if len(cc) == len(rc):
+            changed = [i for i in range(len(cc)) if cc[i] != rc[i]
+                       and (cp.get('controls') or [None] * len(cc))[i:i + 1] ==
+                           (rp.get('controls') or [None] * len(rc))[i:i + 1]]
+            if changed:
+                add('control', 'the controls differ (the how-manieth input, select, textarea, details,'
+                    ' dialog: Chrome, Clairn): %s' % ', '.join('%d: %r %r' % (i, cc[i], rc[i]) for i in changed[:6]))
         if action.startswith('scroll'):
             dc, dr = c['scrollY'] - cp['scrollY'], r['scrollY'] - rp['scrollY']
             c_end = c['scrollY'] in (0,) or c['scrollY'] >= c['scrollHeight'] - c['innerHeight'] - 2
