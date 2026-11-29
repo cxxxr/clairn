@@ -222,17 +222,17 @@ added meanwhile and without the ones deleted meanwhile."
   "AddEntriesFromIterable (PAIRS true) or the loop of the Set constructors.
 When ADDER is the function FAST-ADDER and TARGET has a CTABLE, the entries
 are stored directly."
-  (let* ((table (cond ((not (eq adder fast-adder)) nil)
-                      ((js-map-p target) (map-table target))
-                      ((js-set-p target) (set-table target))
-                      (t nil))))
+  (let ((table (cond ((not (eq adder fast-adder)) nil)
+                     ((js-map-p target) (map-table target))
+                     ((js-set-p target) (set-table target))
+                     (t nil))))
     (flet ((add (item)
              (if pairs
                  (progn
                    (unless (js-object-p item)
                      (throw-type-error "Iterator value ~A is not an entry object" (display item)))
-                   (let* ((k (js-get item 0))
-                          (v (js-get item 1)))
+                   (let ((k (js-get item 0))
+                         (v (js-get item 1)))
                      (if table
                          (ctable-put table k v)
                          (call2 adder target k v))))
@@ -549,8 +549,8 @@ whether there is one."
 
       ;; ---- union, intersection ...
       (defnative proto "union" 1 (this other)
-        (let* ((table (this-set-table this "union"))
-               (record (get-set-record other)))
+        (let ((table (this-set-table this "union"))
+              (record (get-set-record other)))
           (multiple-value-bind (iterator next) (set-record-iterator record)
             (let ((result (ctable-copy table)))
               (loop
@@ -560,9 +560,9 @@ whether there is one."
                     (ctable-put result value t))))
               (make-set-object (intrinsic :set) result)))))
       (defnative proto "intersection" 1 (this other)
-        (let* ((table (this-set-table this "intersection"))
-               (record (get-set-record other))
-               (result (make-ctable)))
+        (let ((table (this-set-table this "intersection"))
+              (record (get-set-record other))
+              (result (make-ctable)))
           (if (<= (ctable-size table) (set-record-size record))
               (do-ctable (node table)
                 (let ((e (cnode-key node)))
@@ -587,8 +587,8 @@ whether there is one."
                 (ctable-remove result value)))
           (make-set-object (intrinsic :set) result)))
       (defnative proto "symmetricDifference" 1 (this other)
-        (let* ((table (this-set-table this "symmetricDifference"))
-               (record (get-set-record other)))
+        (let ((table (this-set-table this "symmetricDifference"))
+              (record (get-set-record other)))
           (multiple-value-bind (iterator next) (set-record-iterator record)
             (let ((result (ctable-copy table)))
               (loop
@@ -600,8 +600,8 @@ whether there is one."
                         (ctable-put result value t)))))
               (make-set-object (intrinsic :set) result)))))
       (defnative proto "isSubsetOf" 1 (this other)
-        (let* ((table (this-set-table this "isSubsetOf"))
-               (record (get-set-record other)))
+        (let ((table (this-set-table this "isSubsetOf"))
+              (record (get-set-record other)))
           (and (<= (ctable-size table) (set-record-size record))
                (block scan
                  (do-ctable (node table)
@@ -609,8 +609,8 @@ whether there is one."
                      (return-from scan nil)))
                  t))))
       (defnative proto "isSupersetOf" 1 (this other)
-        (let* ((table (this-set-table this "isSupersetOf"))
-               (record (get-set-record other)))
+        (let ((table (this-set-table this "isSupersetOf"))
+              (record (get-set-record other)))
           (and (>= (ctable-size table) (set-record-size record))
                (block scan
                  (do-set-record-keys (value record iterator)
@@ -619,8 +619,8 @@ whether there is one."
                      (return-from scan nil)))
                  t))))
       (defnative proto "isDisjointFrom" 1 (this other)
-        (let* ((table (this-set-table this "isDisjointFrom"))
-               (record (get-set-record other)))
+        (let ((table (this-set-table this "isDisjointFrom"))
+              (record (get-set-record other)))
           (block scan
             (if (<= (ctable-size table) (set-record-size record))
                 (do-ctable (node table)

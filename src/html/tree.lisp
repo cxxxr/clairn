@@ -480,12 +480,12 @@ xlink:, xml: and xmlns attributes their namespace."
           (pop-until-element p formatting-element)
           (remove-from-formatting p formatting-element)
           (return-from adoption-agency nil))
-        (let* ((common-ancestor (cadr (member formatting-element (parser-open p) :test #'eq)))
-               (bookmark nil)           ; NIL: the place of the formatting element
-               (node furthest-block)
-               (last-node furthest-block)
-               (above (cadr (member furthest-block (parser-open p) :test #'eq)))
-               (inner 0))
+        (let ((common-ancestor (cadr (member formatting-element (parser-open p) :test #'eq)))
+              (bookmark nil)           ; NIL: the place of the formatting element
+              (node furthest-block)
+              (last-node furthest-block)
+              (above (cadr (member furthest-block (parser-open p) :test #'eq)))
+              (inner 0))
           (loop
             (incf inner)
             (setf node above)

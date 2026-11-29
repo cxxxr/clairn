@@ -988,8 +988,8 @@
            (is-equal '(80 75 3 4)
                      (coerce (clairn.platform:read-file-octets (clairn.util:concat dir "f.zip")) 'list)))
       (dolist (path (clairn.browser::browser-downloads browser))
-        (ignore-errors (delete-file path)))
-      #+sbcl (ignore-errors (sb-ext:delete-directory dir)))))
+        (handler-case (delete-file path) (error () nil)))
+      #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))
 
 #-clysm
 (deftest frames-are-drawn-also-in-shadow-trees

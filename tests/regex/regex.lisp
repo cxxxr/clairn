@@ -76,10 +76,10 @@
 
 (deftest many-matches
   ;; walking a subject as String.prototype.replace with g does
-  (let* ((regex (compile-regex "\\b\\w+\\b" "g"))
-         (text (with-output-to-string (out)
-                 (dotimes (i 2000) (format out "word~D, " i))))
-         (count 0) (index 0))
+  (let ((regex (compile-regex "\\b\\w+\\b" "g"))
+        (text (with-output-to-string (out)
+                (dotimes (i 2000) (format out "word~D, " i))))
+        (count 0) (index 0))
     (loop
       (let ((m (regex-match regex text index)))
         (unless m (return))

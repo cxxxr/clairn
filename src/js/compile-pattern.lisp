@@ -21,8 +21,8 @@
              (key (compile-expr (third target))))
          (declare (function object key))
          (lambda (env value)
-           (let* ((o (funcall object env))
-                  (k (funcall key env)))
+           (let ((o (funcall object env))
+                 (k (funcall key env)))
              (index-store o k value strict)))))
       (:private-member
        (let ((object (compile-expr (second target)))
@@ -147,29 +147,29 @@ first: the binder then is a (lambda (env place value))."
                                     (when d (setf done t))
                                     v)
                                (unless ok (setf done t)))))))
-                (let* ((depth *depth*)
-                       (r (catch '%js-throw
-                            (dolist (s steps nil)
-                              (ecase (car s)
-                                (:hole (next-value))
-                                (:element
-                                 (funcall (the function (cdr s)) env (next-value)))
-                                (:element-ref
-                                 (let ((place (funcall (the function (third s)) env)))
-                                   (funcall (the function (second s)) env place (next-value))))
-                                ((:rest :rest-ref)
-                                 (let ((place (and (eq (car s) :rest-ref)
-                                                   (funcall (the function (third s)) env)))
-                                       (out (make-array 4 :adjustable t :fill-pointer 0)))
-                                   (loop
-                                     (let ((v (next-value)))
-                                       (when done (return))
-                                       (vector-push-extend v out)))
-                                   (let ((array (make-array-from-vector
-                                                 (coerce out 'simple-vector))))
-                                     (if (eq (car s) :rest-ref)
-                                         (funcall (the function (second s)) env place array)
-                                         (funcall (the function (cdr s)) env array))))))))))
+                (let ((depth *depth*)
+                      (r (catch '%js-throw
+                           (dolist (s steps nil)
+                             (ecase (car s)
+                               (:hole (next-value))
+                               (:element
+                                (funcall (the function (cdr s)) env (next-value)))
+                               (:element-ref
+                                (let ((place (funcall (the function (third s)) env)))
+                                  (funcall (the function (second s)) env place (next-value))))
+                               ((:rest :rest-ref)
+                                (let ((place (and (eq (car s) :rest-ref)
+                                                  (funcall (the function (third s)) env)))
+                                      (out (make-array 4 :adjustable t :fill-pointer 0)))
+                                  (loop
+                                    (let ((v (next-value)))
+                                      (when done (return))
+                                      (vector-push-extend v out)))
+                                  (let ((array (make-array-from-vector
+                                                (coerce out 'simple-vector))))
+                                    (if (eq (car s) :rest-ref)
+                                        (funcall (the function (second s)) env place array)
+                                        (funcall (the function (cdr s)) env array))))))))))
                   (cond ((eq r '%thrown)
                          (let ((e *exception*))
                            (setf *depth* depth)

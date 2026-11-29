@@ -25,9 +25,9 @@
 the arguments), &ARGC VAR, &FN VAR (the function object), &REST-FROM VAR
  (a fresh list of the arguments after the named ones).  THIS and the ARGs
 are variable names; missing arguments are :undefined."
-  (let* ((this (or (first lambda-list) (gensym "THIS")))
-         (positional '()) (args-var nil) (argc-var nil) (fn-var nil) (rest-var nil)
-         (ll (rest lambda-list)))
+  (let ((this (or (first lambda-list) (gensym "THIS")))
+        (positional '()) (args-var nil) (argc-var nil) (fn-var nil) (rest-var nil)
+        (ll (rest lambda-list)))
     (loop while ll
           do (let ((x (pop ll)))
                (cond ((eq x '&args) (setf args-var (pop ll)))

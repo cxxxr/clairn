@@ -231,12 +231,13 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
         (pseudo (pseudo-keyword pseudo)))
     (if pseudo
         (let ((own (clairn.css:element-computed-style engine element)))
-          (or (ignore-errors (clairn.css:pseudo-style engine element pseudo))
+          (or (handler-case (clairn.css:pseudo-style engine element pseudo) (error () nil))
               ;; no rule mentions it: the style it would have (the inherited
               ;; properties of the element, the initial values of the others)
               (and own
-                   (ignore-errors
-                    (clairn.css::cascade-and-compute engine element own '() t)))))
+                   (handler-case
+                       (clairn.css::cascade-and-compute engine element own '() t)
+                     (error () nil)))))
         (clairn.css:element-computed-style engine element))))
 
 (defun px-string (x)
@@ -246,8 +247,10 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   (clairn.css:format-px (coerce x 'double-float)))
 
 (defun parse-px (string)
-  (let ((n (ignore-errors (clairn.util:parse-decimal string :end (or (search "px" string)
-                                                                     (length string))))))
+  (let ((n (handler-case
+               (clairn.util:parse-decimal string :end (or (search "px" string)
+                                                          (length string)))
+             (error () nil))))
     (if (realp n) n 0)))
 
 (defparameter *used-size-properties*
@@ -262,7 +265,7 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   "The number of the percentage STRING (\"50%\"), or NIL."
   (let ((n (length string)))
     (and (> n 1) (char= (char string (1- n)) #\%)
-         (let ((v (ignore-errors (clairn.util:parse-decimal string :end (1- n)))))
+         (let ((v (handler-case (clairn.util:parse-decimal string :end (1- n)) (error () nil))))
            (and (realp v) v)))))
 
 (defun computed-longhand (sd style name)
@@ -270,9 +273,10 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   (let* ((element (style-decl-owner sd))
          (pseudo (pseudo-keyword (style-decl-pseudo sd)))
          (parent (if pseudo element (node-parent element)))
-         (value (or (ignore-errors
-                     (clairn.css:property-value-string
-                      style name (and (element-p parent) (element-style parent))))
+         (value (or (handler-case
+                        (clairn.css:property-value-string
+                         style name (and (element-p parent) (element-style parent)))
+                      (error () nil))
                     ""))
          (host (window-host *window*)))
     (flet ((used-box ()
@@ -312,8 +316,9 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
               (let* ((other (cdr (assoc name '(("top" . "bottom") ("bottom" . "top")
                                                ("left" . "right") ("right" . "left"))
                                         :test #'string=)))
-                     (raw (or (ignore-errors
-                               (clairn.css:property-value-string style other nil))
+                     (raw (or (handler-case
+                                  (clairn.css:property-value-string style other nil)
+                                (error () nil))
                               "auto"))
                      (opposite (if (string= raw "auto")
                                    "auto"
@@ -367,11 +372,11 @@ them (numbers of seconds): a list of strings such as \"0.3s\"."
 (defun computed-time-shorthand (prefix value)
   "transition / animation from the names, durations and delays that the
 style engine keeps (timing functions and the rest are not kept)."
-  (let* ((names (name-list (funcall value (if (string= prefix "transition")
-                                              "transition-property"
-                                              "animation-name"))))
-         (durations (time-list (funcall value (concat prefix "-duration"))))
-         (delays (time-list (funcall value (concat prefix "-delay")))))
+  (let ((names (name-list (funcall value (if (string= prefix "transition")
+                                             "transition-property"
+                                             "animation-name"))))
+        (durations (time-list (funcall value (concat prefix "-duration"))))
+        (delays (time-list (funcall value (concat prefix "-delay")))))
     (flet ((nth-cyclic (list i) (if list (nth (mod i (length list)) list) "0s")))
       (if (or (null names) (equal names '("none")))
           (if (string= prefix "transition") "all" "none")
@@ -458,9 +463,10 @@ VALUE: a function from a property name to its resolved value."
   "The resolved value of the shorthand NAME, serialized from its LONGHANDS."
   (flet ((value (longhand) (computed-longhand sd style longhand)))
     (let ((n (length longhands))
-          (special (ignore-errors
-                    (computed-special-shorthand
-                     name (lambda (property) (computed-value sd property))))))
+          (special (handler-case
+                       (computed-special-shorthand
+                        name (lambda (property) (computed-value sd property)))
+                     (error () nil))))
       (cond
         (special special)
         ((and (= n 4) (order-sides longhands))
@@ -639,7 +645,7 @@ the element under :SHEET-CACHE as (key . sheet)."
   "The style sheets (clairn.css) of document.adoptedStyleSheets."
   (let ((array (getf (node-plist document) :adopted-sheets)))
     (and array (js-object-p array)
-         (loop for o in (ignore-errors (js-array-to-list array))
+         (loop for o in (handler-case (js-array-to-list array) (error () nil))
                for sheet = (unwrap o)
                when (clairn.css::stylesheet-p sheet) collect sheet))))
 
@@ -702,10 +708,10 @@ load it again; the parser and innerHTML make elements with their attributes)."
 (defun update-image-data (element)
   "The src or srcset of the img ELEMENT changed (or it was made with them):
 load its image, then fire load or error."
-  (let* ((window *window*)
-         (src (get-attribute element "src"))
-         (srcset (get-attribute element "srcset"))
-         (generation (incf (getf (node-plist element) :image-generation 0))))
+  (let ((window *window*)
+        (src (get-attribute element "src"))
+        (srcset (get-attribute element "srcset"))
+        (generation (incf (getf (node-plist element) :image-generation 0))))
     (flet ((finish (url width height)
              (setf (getf (node-plist element) :image-state) (if width :loaded :broken)
                    (getf (node-plist element) :natural-width) (and width (round width))
@@ -835,8 +841,9 @@ rejected (EncodingError) when it is broken or has no source."
              (t
               (format nil "@~A ~A { ~A }" name prelude
                       (entries-to-text (declarations-to-entries
-                                        (ignore-errors
-                                         (clairn.css:at-rule-declarations rule)))))))))))
+                                        (handler-case
+                                            (clairn.css:at-rule-declarations rule)
+                                          (error () nil)))))))))))
 
 (defun parse-one-rule (text sheet)
   "The rule of the CSS TEXT, to be put into SHEET."

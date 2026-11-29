@@ -7,11 +7,11 @@
   "shown URL [WIDTH HEIGHT]: print what the page shows, one item a line:
 text X Y W H VISIBLE% string | image X Y W H | link X Y W H href | page W H |
 clamped string (text cut off by -webkit-line-clamp)"
-  (let* ((page (load-page* url :width (parse-integer width) :height (parse-integer height))))
+  (let ((page (load-page* url :width (parse-integer width) :height (parse-integer height))))
     (clairn.browser:load-images page)
-    (let* ((viewport (clairn.browser:layout-page page))
-           (items (clairn.browser:paint-page page))
-           (clips '()))
+    (let ((viewport (clairn.browser:layout-page page))
+          (items (clairn.browser:paint-page page))
+          (clips '()))
       (format t "page ~D ~D~%"
               (round (clairn.layout:box-scroll-width viewport))
               (round (clairn.layout:box-scroll-height viewport)))

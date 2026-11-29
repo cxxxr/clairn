@@ -27,7 +27,7 @@
       (when (and (consp v) (eq (car v) :urange))
         (let* ((body (cdr v))
                (dash (position #\- body)))
-          (flet ((hex (s) (ignore-errors (parse-integer s :radix 16))))
+          (flet ((hex (s) (handler-case (parse-integer s :radix 16) (error () nil))))
             (cond (dash
                    (let ((low (hex (subseq body 0 dash))) (high (hex (subseq body (1+ dash)))))
                      (when (and low high) (push (cons low high) ranges))))

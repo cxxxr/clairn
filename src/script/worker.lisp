@@ -67,7 +67,7 @@
 URL: that of its script."
   (let* ((parent (worker-parent worker))
          (parent-host (window-host parent))
-         (parsed (or (ignore-errors (clairn.url:parse-url url))
+         (parsed (or (handler-case (clairn.url:parse-url url) (error () nil))
                      (clairn.url:parse-url "about:blank")))
          (document (make-document :url parsed))
          (host (make-host :fetch (host-fetch parent-host)

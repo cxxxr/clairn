@@ -325,13 +325,13 @@ too, but its FLOAT of an integer beyond the doubles is the infinity."
                        (multiple-value-bind (symbol status)
                            (find-symbol "DOUBLE-FLOAT-POSITIVE-INFINITY" package)
                          (and status (boundp symbol) (symbol-value symbol)))))
-                (ignore-errors (float (ash 1 *lx-huge-exponent*) 1d0))
+                (handler-case (float (ash 1 *lx-huge-exponent*) 1d0) (error () nil))
                 (error "cannot make a floating-point infinity")))))
 
 (defun lx-ratio-to-double (n d)
   "The double nearest to N/D (ties to even), for positive integers N and D."
-  (let* ((shift (+ 55 (- (integer-length d) (integer-length n))))
-         (q 0) (r 0))
+  (let ((shift (+ 55 (- (integer-length d) (integer-length n))))
+        (q 0) (r 0))
     ;; q = floor(N/D * 2^shift) has 54 to 56 bits
     (if (>= shift 0)
         (multiple-value-setq (q r) (floor (ash n shift) d))
@@ -562,8 +562,8 @@ double V, and the exponent K: V = 0.DIGITS * 10^K."
 (defun lx-scan-decimal-rest (start pos legacy)
   "The integer part of a decimal literal is [START, POS): scan the rest."
   (declare (type fixnum start pos))
-  (let* ((src *lx-src*) (end *lx-end*)
-         (int-end pos) (frac-start pos) (frac-end pos) (exponent 0) (float nil))
+  (let ((src *lx-src*) (end *lx-end*)
+        (int-end pos) (frac-start pos) (frac-end pos) (exponent 0) (float nil))
     (declare (type lx-string src) (type fixnum end int-end frac-start frac-end))
     (flet ((code-at (p) (if (< p end) (lx-char-code src p) 0)))
       ;; BigInt
@@ -658,7 +658,7 @@ means onto the buffer and return the offset after the escape.  An invalid
 escape (or a legacy octal one in a template) returns NIL in a template and
 signals in a string."
   (declare (type fixnum pos))
-  (let* ((src *lx-src*) (end *lx-end*))
+  (let ((src *lx-src*) (end *lx-end*))
     (declare (type lx-string src) (type fixnum end))
     (when (>= pos end)
       (lx-error pos "Invalid or unexpected token"))
@@ -719,7 +719,7 @@ signals in a string."
 (defun lx-scan-string (start quote)
   "Scan the string literal whose opening quote (the code QUOTE) is at START."
   (declare (type fixnum start quote) (optimize (speed 3) (safety 1)))
-  (let* ((src *lx-src*) (end *lx-end*) (pos (1+ start)))
+  (let ((src *lx-src*) (end *lx-end*) (pos (1+ start)))
     (declare (type lx-string src) (type fixnum end pos))
     ;; no escape (the usual case): the value is a piece of the source
     (loop
@@ -839,7 +839,7 @@ the template ends there."
   "Scan the identifier name at START, which has an escape or a character
 beyond ASCII.  Sets the token."
   (declare (type fixnum start))
-  (let* ((src *lx-src*) (end *lx-end*) (pos start) (escaped nil) (first t))
+  (let ((src *lx-src*) (end *lx-end*) (pos start) (escaped nil) (first t))
     (declare (type lx-string src) (type fixnum end pos))
     (setf *lx-buf-len* 0)
     (loop
@@ -862,7 +862,7 @@ beyond ASCII.  Sets the token."
       (setf first nil))
     (when first
       (lx-error start "Invalid or unexpected token"))
-    (let* ((buf *lx-buf*) (n *lx-buf-len*) (h 0))
+    (let ((buf *lx-buf*) (n *lx-buf-len*) (h 0))
       (declare (type fixnum h))
       (dotimes (k n)
         (setf h (lx-hash-step h (char-code (schar buf k)))))
@@ -985,7 +985,7 @@ terminator was among them."
   (declare (optimize (speed 3) (safety 1)))
   (setf *lx-last-end* *lx-tend*)
   (setf *lx-tnl* (lx-skip-space (eq *lx-tt* :start)))
-  (let* ((src *lx-src*) (start *lx-pos*) (end *lx-end*))
+  (let ((src *lx-src*) (start *lx-pos*) (end *lx-end*))
     (declare (type lx-string src) (type fixnum start end))
     (setf *lx-tstart* start *lx-tline* *lx-line*
           *lx-tk* nil *lx-tesc* nil *lx-toctal* nil *lx-tprec* 0)

@@ -22,7 +22,7 @@
   "True when the :raw property VALUE has an identifier among NAMES."
   (and (consp value) (eq (car value) :raw)
        (some (lambda (v)
-               (let ((k (ignore-errors (value-keyword v))))
+               (let ((k (handler-case (value-keyword v) (error () nil))))
                  (and k (member k names))))
              (cdr value))))
 
@@ -30,7 +30,7 @@
   "True when VALUE (a :raw property) is none."
   (or (member value '(:none nil))
       (and (consp value) (eq (car value) :raw) (= (length value) 2)
-           (eq (ignore-errors (value-keyword (second value))) :none))))
+           (eq (handler-case (value-keyword (second value)) (error () nil)) :none))))
 
 (defun stacking-context-p (box)
   "True when BOX makes a stacking context (the viewport is the root one)."

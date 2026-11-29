@@ -120,8 +120,8 @@
                                         (key-display key)))
                      (t nil)))
               (t
-               (let* ((extensible (js-is-extensible target))
-                      (desc (complete-descriptor (to-property-descriptor result))))
+               (let ((extensible (js-is-extensible target))
+                     (desc (complete-descriptor (to-property-descriptor result))))
                  (unless (compatible-descriptor-p extensible desc target-desc)
                    (throw-type-error "'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '~A' that is incompatible with the existing property in the proxy target"
                                      (key-display key)))
@@ -582,8 +582,8 @@ it fails."
                    (return value)))))))))
     (defnative proto "take" 1 (this limit)
       (iterator-method-this this "take")
-      (let* ((remaining (iterator-limit this limit))
-             (next (js-get this (key "next"))))
+      (let ((remaining (iterator-limit this limit))
+            (next (js-get this (key "next"))))
         (make-iterator-helper
          this next
          (lambda ()
@@ -595,8 +595,8 @@ it fails."
                   (iterator-step-value this next)))))))
     (defnative proto "drop" 1 (this limit)
       (iterator-method-this this "drop")
-      (let* ((remaining (iterator-limit this limit))
-             (next (js-get this (key "next"))))
+      (let ((remaining (iterator-limit this limit))
+            (next (js-get this (key "next"))))
         (make-iterator-helper
          this next
          (lambda ()
@@ -613,10 +613,10 @@ it fails."
     (defnative proto "flatMap" 1 (this mapper)
       (iterator-method-this this "flatMap")
       (iterator-callback this mapper)
-      (let* ((next (js-get this (key "next")))
-             (counter 0)
-             (inner-next nil)
-             (helper nil))
+      (let ((next (js-get this (key "next")))
+            (counter 0)
+            (inner-next nil)
+            (helper nil))
         (setf helper
               (make-iterator-helper
                this next
@@ -771,8 +771,8 @@ it fails."
           (construct-vector target (array-to-vector arguments) new-target)))
       (defnative reflect "defineProperty" 3 (this target property attributes)
         (target-object target "defineProperty")
-        (let* ((key (to-property-key property))
-               (desc (to-property-descriptor attributes)))
+        (let ((key (to-property-key property))
+              (desc (to-property-descriptor attributes)))
           (and (js-define-own-property target key desc) t)))
       (defnative reflect "deleteProperty" 2 (this target property)
         (target-object target "deleteProperty")

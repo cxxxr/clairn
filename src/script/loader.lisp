@@ -129,9 +129,9 @@
           ((or (string-prefix-p "./" specifier) (string-prefix-p "../" specifier)
                (string-prefix-p "/" specifier) (search "://" specifier)
                (string-prefix-p "data:" specifier) (string-prefix-p "blob:" specifier))
-           (let ((base (or (ignore-errors (clairn.url:parse-url referrer))
+           (let ((base (or (handler-case (clairn.url:parse-url referrer) (error () nil))
                            (document-base (window-document *window*)))))
-             (let ((url (ignore-errors (clairn.url:parse-url specifier base))))
+             (let ((url (handler-case (clairn.url:parse-url specifier base) (error () nil))))
                (and url (clairn.url:url-string url)))))
           (t nil))))
 
@@ -261,11 +261,12 @@ the page was left, given back to the form controls in a task."
                                             html :start from :end end)
                                end)))
                    (raw (subseq html from to))
-                   (url (ignore-errors
-                         (clairn.url:parse-url
-                          (strip-ascii-whitespace
-                           (if (find #\& raw) (replace-amp raw) raw))
-                          base))))
+                   (url (handler-case
+                            (clairn.url:parse-url
+                             (strip-ascii-whitespace
+                              (if (find #\& raw) (replace-amp raw) raw))
+                             base)
+                          (error () nil))))
               (when url (pushnew (clairn.url:url-string url) urls :test #'string=))))
           (setf start end))))
     (nreverse urls)))

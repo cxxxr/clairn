@@ -442,8 +442,8 @@ T is the double of high word THRESHOLD-WORD (about the square root of 2)."
 (defun kernel-tan (x y odd)
   "tan(X + Y) for |X| <= pi/4, or -1/tan(X + Y) when ODD."
   (declare (double-float x y))
-  (let* ((negative (math-negative-p x))
-         (big (hi>= (abs x) #x3FE59428))) ; |x| >= 0.6744
+  (let ((negative (math-negative-p x))
+        (big (hi>= (abs x) #x3FE59428))) ; |x| >= 0.6744
     (when big
       (when negative
         (setf x (fd- x) y (fd- y)))
@@ -1319,12 +1319,12 @@ with integers; or NIL when the integers would be too large."
       (setf (svref limbs 4) a0 (svref limbs 5) a1 (svref limbs 6) a2 (svref limbs 7) a3)
       ;; the 53 high bits of s0 + s1, without the carries from below (they
       ;; are not worth their cost): the sum of the two 26-bit and 27-bit halves
-      (let* ((high (logand (+ (logior (ash a3 10) (ash a2 -6))
-                              (logior (ash b3 10) (ash b2 -6)))
-                           #x3FFFFFF))
-             (low (logand (+ (logior (ash (logand a2 63) 21) (ash a1 5) (ash a0 -11))
-                             (logior (ash (logand b2 63) 21) (ash b1 5) (ash b0 -11)))
-                          #x7FFFFFF)))
+      (let ((high (logand (+ (logior (ash a3 10) (ash a2 -6))
+                             (logior (ash b3 10) (ash b2 -6)))
+                          #x3FFFFFF))
+            (low (logand (+ (logior (ash (logand a2 63) 21) (ash a1 5) (ash a0 -11))
+                            (logior (ash (logand b2 63) 21) (ash b1 5) (ash b0 -11)))
+                         #x7FFFFFF)))
         (declare (fixnum high low))
         (fd+ (fd* (float high 1d0) (dbl #x3E500000)) ; 2^-26
              (fd* (float low 1d0) (dbl #x3CA00000))))))) ; 2^-53
@@ -1376,7 +1376,7 @@ with integers; or NIL when the integers would be too large."
     (define-math-function math "atan" math-atan)
     (define-math-function math "atanh" math-atanh)
     (defnative math "atan2" 2 (this y x)
-      (let* ((y (to-double y)) (x (to-double x)))
+      (let ((y (to-double y)) (x (to-double x)))
         (norm-number (math-atan2 y x))))
     (define-math-function math "cbrt" math-cbrt)
     (defnative math "ceil" 1 (this x) (math-ceil (to-number x)))
@@ -1396,7 +1396,7 @@ with integers; or NIL when the integers would be too large."
         (setf (svref args i) (to-number (svref args i))))
       (math-hypot args))
     (defnative math "imul" 2 (this a b)
-      (let* ((a (to-int32 a)) (b (to-int32 b)))
+      (let ((a (to-int32 a)) (b (to-int32 b)))
         (math-imul a b)))
     (define-math-function math "log" math-log)
     (define-math-function math "log1p" math-log1p)
@@ -1421,7 +1421,7 @@ with integers; or NIL when the integers would be too large."
                       (t (setf result (math-min result n))))))
             (if nan +nan+ result))))
     (defnative math "pow" 2 (this base exponent)
-      (let* ((base (to-double base)) (exponent (to-double exponent)))
+      (let ((base (to-double base)) (exponent (to-double exponent)))
         (norm-number (math-pow base exponent))))
     (defnative math "random" 0 (this) (math-random))
     (defnative math "round" 1 (this x) (math-round (to-number x)))

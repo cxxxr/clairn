@@ -487,12 +487,12 @@ the second holding the new line open)."
                (multiple-value-bind (before crossed) (leaf-before host node offset)
                  (or (null before) crossed)))
       ;; at the start of a line of HOST's own text: an empty line before it
-      (let* ((top (if (eq node host)
-                      (nth offset (children host))
-                      (loop for n = node then (node-parent n)
-                            until (eq (node-parent n) host)
-                            finally (return n))))
-             (div (make-element (node-document host) "div")))
+      (let ((top (if (eq node host)
+                     (nth offset (children host))
+                     (loop for n = node then (node-parent n)
+                           until (eq (node-parent n) host)
+                           finally (return n))))
+            (div (make-element (node-document host) "div")))
         (append-child div (make-element (node-document host) "br"))
         (insert-before host div top)
         (multiple-value-call #'set-edit-selection
@@ -589,7 +589,7 @@ the second holding the new line open)."
 
 (defun move-edit-caret (host key &key shift)
   (multiple-value-bind (sn so en eo backward) (edit-selection host)
-    (let* ((collapsed (and (eq sn en) (= so eo))))
+    (let ((collapsed (and (eq sn en) (= so eo))))
       (multiple-value-bind (an ao mn mo)
           (if backward (values en eo sn so) (values sn so en eo))
         (cond (shift

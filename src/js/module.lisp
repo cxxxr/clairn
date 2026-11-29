@@ -179,9 +179,9 @@ namespace object."
   "Two values: a (lambda (env)) that runs the body of M — it returns
 :undefined, or a promise when the body has a top-level await — and the
 function that prepares the environment."
-  (let* ((scope (module-scope m))
-         (body (module-body m))
-         (*suspend-memo* (make-hash-table :test 'eq)))
+  (let ((scope (module-scope m))
+        (body (module-body m))
+        (*suspend-memo* (make-hash-table :test 'eq)))
     (if (not (contains-suspend-in-list body))
         (compile-top-level scope body :module)
         (let* ((ret (list nil))

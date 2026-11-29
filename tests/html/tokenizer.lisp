@@ -110,13 +110,13 @@ tokens joined."
 
 (defun run-tokenizer-test-file (name)
   "Run the tests of one file; returns the numbers of runs and failures."
-  (let* ((json (clairn.json:parse-json (read-test-file (concat "tokenizer/" name ".test"))))
-         (runs 0) (failures 0))
+  (let ((json (clairn.json:parse-json (read-test-file (concat "tokenizer/" name ".test"))))
+        (runs 0) (failures 0))
     (dolist (test (clairn.json:json-get json "tests"))
-      (let* ((double (eq (clairn.json:json-get test "doubleEscaped") t))
-             (input (clairn.json:json-get test "input"))
-             (output (clairn.json:json-get test "output"))
-             (last-start-tag (clairn.json:json-get test "lastStartTag")))
+      (let ((double (eq (clairn.json:json-get test "doubleEscaped") t))
+            (input (clairn.json:json-get test "input"))
+            (output (clairn.json:json-get test "output"))
+            (last-start-tag (clairn.json:json-get test "lastStartTag")))
         (when double
           (setf input (unescape-double input)
                 output (unescape-tree output)))

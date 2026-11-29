@@ -698,8 +698,8 @@ Returns the declarations and the nested rules."
 
 (defun ensure-style-rule-parsed (rule)
   (when (eq (style-rule-%declarations rule) :unparsed)
-    (let* ((sheet (rule-sheet rule))
-           (body (style-rule-body rule)))
+    (let ((sheet (rule-sheet rule))
+          (body (style-rule-body rule)))
       (multiple-value-bind (declarations children)
           (parse-block-contents sheet (stylesheet-tokens sheet) (car body) (cdr body) rule)
         (setf (style-rule-%declarations rule) declarations

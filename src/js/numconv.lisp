@@ -827,8 +827,8 @@ point, or as many as needed when DIGITS is NIL."
          (%format-exponential nil (make-string (1+ (or digits 0)) :initial-element #\0)
                               (1+ (or digits 0)) 0))
         ((null digits)
-         (let* ((negative (minusp x))
-                (a (float (abs x) 1d0)))
+         (let ((negative (minusp x))
+               (a (float (abs x) 1d0)))
            (multiple-value-bind (m k n) (%shortest-digits a)
              (%format-exponential negative m k (1- n)))))
         (t

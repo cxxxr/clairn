@@ -294,9 +294,9 @@ it returns the result."
                 (call1 resolve :undefined (make-array-from-vector values)))
               (return promise))
             (vector-push-extend :undefined values)
-            (let* ((next-promise (call1 promise-resolve c value))
-                   (i index)
-                   (called nil))
+            (let ((next-promise (call1 promise-resolve c value))
+                  (i index)
+                  (called nil))
               (flet ((element-function (status-name value-key)
                        (make-native-function
                         "" 1

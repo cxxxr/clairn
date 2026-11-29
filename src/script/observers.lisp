@@ -352,8 +352,8 @@ callbacks of a removal and an insertion."
     (loop for d being the hash-values of table
           do (when (eq (definition-constructor d) constructor)
                (dom-throw "NotSupportedError" "The constructor has already been used")))
-    (let* ((proto (property constructor "prototype"))
-           (extends (let ((v (dict-get options "extends"))) (and (not (nullish v)) (str v)))))
+    (let ((proto (property constructor "prototype"))
+          (extends (let ((v (dict-get options "extends"))) (and (not (nullish v)) (str v)))))
       (unless (js-object-p proto)
         (js-type-error "customElements.define: the prototype is not an object"))
       (flet ((callback (name)

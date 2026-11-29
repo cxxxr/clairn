@@ -306,8 +306,8 @@ MEMBERS:
 (defun instance-for (new-target class-name data)
   "A host object of the class CLASS-NAME for a constructor called with
 NEW-TARGET (a subclass gets its own prototype)."
-  (let* ((class (wclass class-name))
-         (proto (if (js-object-p new-target) (property new-target "prototype") nil)))
+  (let ((class (wclass class-name))
+        (proto (if (js-object-p new-target) (property new-target "prototype") nil)))
     (make-host-object class data
                       (if (js-object-p proto) proto (host-class-prototype class)))))
 
@@ -583,8 +583,8 @@ outermost entry, the microtasks run afterwards."
 
 (defun report-exception (value)
   "An uncaught exception: remember it, tell the console, fire `error` on the window."
-  (let* ((window *window*)
-         (text (describe-exception value)))
+  (let ((window *window*)
+        (text (describe-exception value)))
     (push text (window-errors window))
     (console-output :error (concat "Uncaught " text))
     (unless *reporting-exception*

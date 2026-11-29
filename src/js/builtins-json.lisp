@@ -176,8 +176,8 @@ itself between quotes."
 (defun json-build-object (vals start top depth cache-keys cache-shapes root)
   "The object whose keys and values are VALS[START..TOP)."
   (declare (optimize speed) (simple-vector vals cache-keys cache-shapes) (fixnum start top depth))
-  (let* ((count (ash (- top start) -1))
-         (ck (if (< depth (length cache-keys)) (svref cache-keys depth) nil)))
+  (let ((count (ash (- top start) -1))
+        (ck (if (< depth (length cache-keys)) (svref cache-keys depth) nil)))
     (declare (fixnum count))
     (if (and ck
              (= (length (the simple-vector ck)) count)

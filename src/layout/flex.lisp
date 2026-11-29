@@ -222,11 +222,11 @@ out, moves for the alignment of its flex or grid container."
     (if (null alignment)
         0d0
         (destructuring-bind (h v width height) alignment
-          (let* ((mode (if horizontal h v))
-                 (space (if horizontal width height))
-                 (outer (if horizontal
-                            (+ (box-width box) (box-margin-left box) (box-margin-right box))
-                            (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
+          (let ((mode (if horizontal h v))
+                (space (if horizontal width height))
+                (outer (if horizontal
+                           (+ (box-width box) (box-margin-left box) (box-margin-right box))
+                           (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
             (if (null space)
                 0d0
                 (case mode

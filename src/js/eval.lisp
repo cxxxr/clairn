@@ -216,10 +216,10 @@ function (and not only through a function in a block)."
 
 (defun eval-declaration-instantiation (realm scope env parent-env)
   "EvalDeclarationInstantiation for the sloppy eval code of SCOPE."
-  (let* ((var-scope (eval-var-scope scope))
-         (global (realm-global realm))
-         (names (scope-global-vars scope))
-         (functions (scope-global-functions scope)))
+  (let ((var-scope (eval-var-scope scope))
+        (global (realm-global realm))
+        (names (scope-global-vars scope))
+        (functions (scope-global-functions scope)))
     ;; Annex B: a function in a block makes a var only when that var
     ;; could be declared
     (dolist (key (scope-annexb-names scope))
@@ -254,8 +254,8 @@ function (and not only through a function in a block)."
     (cond
       ((and var-scope (eq (scope-kind var-scope) :function))
        ;; into the table of the function
-       (let* ((frame (env-up parent-env (scope-depth var-scope (scope-parent scope))))
-              (slot (scope-dynamic-slot var-scope)))
+       (let ((frame (env-up parent-env (scope-depth var-scope (scope-parent scope))))
+             (slot (scope-dynamic-slot var-scope)))
          ;; an eval in a parameter initializer may not declare a var named
          ;; like a parameter
          (when (and (scope-body-scope var-scope)

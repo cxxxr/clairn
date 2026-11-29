@@ -91,9 +91,9 @@
 
 (define-command "style" (url &optional (width "1280") (height "720"))
   "style URL [WIDTH HEIGHT]: print the computed style of every element as JSON lines"
-  (let* ((page (clairn.browser:load-page url :width (parse-integer width)
-                                             :height (parse-integer height)))
-         (index 0))
+  (let ((page (clairn.browser:load-page url :width (parse-integer width)
+                                            :height (parse-integer height)))
+        (index 0))
     (clairn.dom:do-descendants (node (clairn.browser:page-document page))
       (when (clairn.dom:element-p node)
         (let ((style (clairn.dom:element-style node)))
@@ -117,8 +117,8 @@
 
 (define-command "rects" (url &optional (width "1280") (height "720"))
   "rects URL [WIDTH HEIGHT]: print the border box of every element as JSON lines"
-  (let* ((page (load-page* url :width (parse-integer width) :height (parse-integer height)))
-         (index 0))
+  (let ((page (load-page* url :width (parse-integer width) :height (parse-integer height)))
+        (index 0))
     (clairn.browser:load-images page)
     (clairn.browser:layout-page page)
     (clairn.dom:do-descendants (node (clairn.browser:page-document page))

@@ -259,8 +259,8 @@ offset in minutes, and the identifier to report."
   "CreateDateTimeFormat.  REQUIRED is :date, :time or :any; DEFAULTS :date,
 :time or :all."
   (multiple-value-bind (locale lang) (intl-resolve-locale locales)
-    (let* ((opts (intl-options options))
-           (o '()))
+    (let ((opts (intl-options options))
+          (o '()))
       (flet ((opt (key name allowed)
                (let ((v (intl-option opts name allowed)))
                  (when v (setf (getf o key) v))
@@ -379,15 +379,15 @@ offset in minutes, and the identifier to report."
         (multiple-value-setq (offset zone-name) (time-zone-at tvi))
         (setf offset zone zone-name (default-time-zone-name zone)))
     (multiple-value-bind (y mo d h mi s ms wd) (date-fields (+ tvi (* offset 60000)))
-      (let* ((parts '())
-             (date-style (getf o :date-style))
-             (time-style (getf o :time-style))
-             (weekday (getf o :weekday)) (year (getf o :year)) (month (getf o :month))
-             (day (getf o :day)) (hour (getf o :hour)) (minute (getf o :minute))
-             (second (getf o :second)) (fsd (getf o :fsd)) (tz-name (getf o :tz-name))
-             (cycle (getf o :hour-cycle))
-             (kanji-time nil)
-             (long-date nil))
+      (let ((parts '())
+            (date-style (getf o :date-style))
+            (time-style (getf o :time-style))
+            (weekday (getf o :weekday)) (year (getf o :year)) (month (getf o :month))
+            (day (getf o :day)) (hour (getf o :hour)) (minute (getf o :minute))
+            (second (getf o :second)) (fsd (getf o :fsd)) (tz-name (getf o :tz-name))
+            (cycle (getf o :hour-cycle))
+            (kanji-time nil)
+            (long-date nil))
         ;; the styles are sets of fields
         (when date-style
           (setf year "numeric" day "numeric")
@@ -624,19 +624,19 @@ offset in minutes, and the identifier to report."
 
 (defun intl-init-number-format (nf locales options)
   (multiple-value-bind (locale lang) (intl-resolve-locale locales)
-    (let* ((opts (intl-options options))
-           (o '()))
+    (let ((opts (intl-options options))
+          (o '()))
       (intl-option opts "localeMatcher" '("lookup" "best fit"))
       (intl-option opts "numberingSystem")
-      (let* ((style (intl-option opts "style" '("decimal" "percent" "currency" "unit") "decimal"))
-             (currency (intl-option opts "currency"))
-             (currency-display (intl-option opts "currencyDisplay"
-                                            '("code" "symbol" "narrowSymbol" "name") "symbol"))
-             (currency-sign (intl-option opts "currencySign" '("standard" "accounting") "standard"))
-             (unit (intl-option opts "unit"))
-             (unit-display (intl-option opts "unitDisplay" '("short" "narrow" "long") "short"))
-             (notation (intl-option opts "notation"
-                                    '("standard" "scientific" "engineering" "compact") "standard")))
+      (let ((style (intl-option opts "style" '("decimal" "percent" "currency" "unit") "decimal"))
+            (currency (intl-option opts "currency"))
+            (currency-display (intl-option opts "currencyDisplay"
+                                           '("code" "symbol" "narrowSymbol" "name") "symbol"))
+            (currency-sign (intl-option opts "currencySign" '("standard" "accounting") "standard"))
+            (unit (intl-option opts "unit"))
+            (unit-display (intl-option opts "unitDisplay" '("short" "narrow" "long") "short"))
+            (notation (intl-option opts "notation"
+                                   '("standard" "scientific" "engineering" "compact") "standard")))
         (when currency
           (unless (and (= (length currency) 3) (intl-alpha-p currency))
             (throw-range-error "Invalid currency code : ~A" currency))
@@ -884,8 +884,8 @@ options O say."
                (when (< (length int) min-int)
                  (setf int (strcat (make-string (- min-int (length int)) :initial-element #\0) int))))
              ;; grouping
-             (let* ((grouping (getf o :use-grouping))
-                    (n (length int)))
+             (let ((grouping (getf o :use-grouping))
+                   (n (length int)))
                (if (and grouping (> n (if (equal grouping "min2") 4 3)))
                    (let ((first (let ((r (mod n 3))) (if (= r 0) 3 r))))
                      (push (cons "integer" (subseq int 0 first)) number-parts)
@@ -1117,11 +1117,11 @@ SENSITIVITY is :base (a = á = A), :accent (a = A), :case (a = á) or
            (usage (intl-option opts "usage" '("sort" "search") "sort")))
       (intl-option opts "localeMatcher" '("lookup" "best fit"))
       (intl-option opts "collation")
-      (let* ((numeric (intl-boolean-option opts "numeric" nil))
-             (case-first (intl-option opts "caseFirst" '("upper" "lower" "false") "false"))
-             (sensitivity (intl-option opts "sensitivity" '("base" "accent" "case" "variant")
-                                       "variant"))
-             (punctuation (intl-boolean-option opts "ignorePunctuation" nil)))
+      (let ((numeric (intl-boolean-option opts "numeric" nil))
+            (case-first (intl-option opts "caseFirst" '("upper" "lower" "false") "false"))
+            (sensitivity (intl-option opts "sensitivity" '("base" "accent" "case" "variant")
+                                      "variant"))
+            (punctuation (intl-boolean-option opts "ignorePunctuation" nil)))
         (setf (intl-kind collator) :collator
               (intl-locale collator) locale
               (intl-lang collator) lang
@@ -1696,8 +1696,8 @@ of KIND initialized by INIT.  Returns the prototype object."
                (let ((nf (intl-this this :number-format "NumberFormat.prototype.formatRange")))
                  (when (or (eq start :undefined) (eq end :undefined))
                    (throw-type-error "start or end cannot be undefined"))
-                 (let* ((x (intl-number-argument start))
-                        (y (intl-number-argument end)))
+                 (let ((x (intl-number-argument start))
+                       (y (intl-number-argument end)))
                    (when (or (and (floatp x) (nan-p x)) (and (floatp y) (nan-p y)))
                      (throw-range-error "Invalid number range"))
                    (let ((a (intl-nf-parts nf x))
@@ -1729,7 +1729,7 @@ of KIND initialized by INIT.  Returns the prototype object."
                     (make-native-function
                      "" 2
                      (native (self x y)
-                       (let* ((a (to-string x)) (b (to-string y)))
+                       (let ((a (to-string x)) (b (to-string y)))
                          (intl-collator-compare collator a b))))))))
       (defnative proto "resolvedOptions" 0 (this)
         (let* ((collator (intl-this this :collator "Collator.prototype.resolvedOptions"))
@@ -1914,13 +1914,13 @@ of KIND initialized by INIT.  Returns the prototype object."
                      (unless (js-object-p options)
                        (throw-type-error "Incorrect DisplayNames information provided"))
                      (intl-option options "localeMatcher" '("lookup" "best fit"))
-                     (let* ((style (intl-option options "style" '("narrow" "short" "long") "long"))
-                            (type (intl-option options "type"
-                                               '("language" "region" "script" "currency" "calendar"
-                                                 "dateTimeField")))
-                            (fallback (intl-option options "fallback" '("code" "none") "code"))
-                            (language-display (intl-option options "languageDisplay"
-                                                           '("dialect" "standard") "dialect")))
+                     (let ((style (intl-option options "style" '("narrow" "short" "long") "long"))
+                           (type (intl-option options "type"
+                                              '("language" "region" "script" "currency" "calendar"
+                                                "dateTimeField")))
+                           (fallback (intl-option options "fallback" '("code" "none") "code"))
+                           (language-display (intl-option options "languageDisplay"
+                                                          '("dialect" "standard") "dialect")))
                        (unless type (throw-type-error "Required option \"type\" must be provided"))
                        (setf (intl-locale object) locale
                              (intl-lang object) lang

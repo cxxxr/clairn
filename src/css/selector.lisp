@@ -223,8 +223,8 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 
 (defun parse-attribute-selector (values)
   "The test function for the contents of [ ... ], or NIL when invalid."
-  (let* ((values (strip-ws values))
-         (name nil) (operator nil) (value nil) (flag nil))
+  (let ((values (strip-ws values))
+        (name nil) (operator nil) (value nil) (flag nil))
     ;; optional namespace prefix:  ns|name  *|name  |name
     (when (and (or (ident-p (first values)) (eql (first values) #\*))
                (eql (second values) #\|) (ident-p (third values)))
@@ -624,9 +624,9 @@ to PARENT (CSS Nesting)."
                (unless forgiving (return-from parse-selector-list :invalid)))
               ((and nested parent (not uses-nest))
                ;; implicit "& " in front: add a compound that matches the parent
-               (let* ((anchor (make-compound
-                               :tests (list (lambda (e) (matches-selector-list-p parent e)))
-                               :combinator (or leading :descendant))))
+               (let ((anchor (make-compound
+                              :tests (list (lambda (e) (matches-selector-list-p parent e)))
+                              :combinator (or leading :descendant))))
                  (setf (csel-compounds complex)
                        (append (csel-compounds complex) (list anchor)))
                  (let ((s (max-specificity parent)) (own (csel-specificity complex)))

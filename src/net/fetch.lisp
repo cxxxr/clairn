@@ -225,8 +225,8 @@ The query is part of the body; the fragment is not."
   "Prescan the first 1024 octets for a <meta> declaring an encoding
 (HTML Standard, \"prescan a byte stream to determine its encoding\").
 The encoding's name, or NIL."
-  (let* ((end (min (length octets) 1024))
-         (pos 0))
+  (let ((end (min (length octets) 1024))
+        (pos 0))
     (labels ((byte-at (i) (if (< i end) (aref octets i) 0))
              (space-p (b) (member b '(9 10 12 13 32)))
              (lower (b) (if (<= 65 b 90) (+ b 32) b))

@@ -64,11 +64,11 @@
   ;; ANSI has no way to name these values; this works where the arithmetic
   ;; of the implementation does not trap.
   (defvar +infinity+
-    (or (ignore-errors (* most-positive-double-float 2d0))
+    (or (handler-case (* most-positive-double-float 2d0) (error () nil))
         (error "clairn.js: no way to make an infinity on this implementation")))
   (defvar +-infinity+ (- +infinity+))
   (defvar +nan+
-    (or (ignore-errors (- +infinity+ +infinity+))
+    (or (handler-case (- +infinity+ +infinity+) (error () nil))
         (error "clairn.js: no way to make NaN on this implementation"))))
 
 ;;; ---- predicates (any JavaScript number: an integer or a double)
@@ -206,9 +206,9 @@ low 32 bits LO."
    (+ (* (logand hi #xFFFFF) 64) (ash lo -26))
    (logand lo #x3FFFFFF))
   #-(or sbcl clysm)
-  (let* ((negative (>= hi #x80000000))
-         (expo (logand (ash hi -20) 2047))
-         (m (+ (* (logand hi #xFFFFF) #x100000000) lo)))
+  (let ((negative (>= hi #x80000000))
+        (expo (logand (ash hi -20) 2047))
+        (m (+ (* (logand hi #xFFFFF) #x100000000) lo)))
     (cond ((= expo 2047)
            (cond ((/= m 0) +nan+) (negative +-infinity+) (t +infinity+)))
           (t
@@ -256,9 +256,9 @@ even; overflow to an infinity), as its 32 bits.  NaN is 7FC00000."
 
 (defun float32-bits-to-double (bits)
   "The value, as a double, of the IEEE 754 single with the 32 bits BITS."
-  (let* ((negative (>= bits #x80000000))
-         (expo (logand (ash bits -23) 255))
-         (m (logand bits #x7FFFFF)))
+  (let ((negative (>= bits #x80000000))
+        (expo (logand (ash bits -23) 255))
+        (m (logand bits #x7FFFFF)))
     (declare (fixnum expo m))
     (cond ((= expo 255)
            (cond ((/= m 0) +nan+) (negative +-infinity+) (t +infinity+)))

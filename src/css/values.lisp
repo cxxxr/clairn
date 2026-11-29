@@ -449,8 +449,8 @@ and for percentages of an indefinite basis."
 
 (defun hsl-to-rgb (h s l)
   "H in degrees, S and L in 0..1; three values in 0..1."
-  (let* ((h (mod h 360d0))
-         (a (* s (min l (- 1 l)))))
+  (let ((h (mod h 360d0))
+        (a (* s (min l (- 1 l)))))
     (flet ((f (n)
              (let ((k (mod (+ n (/ h 30d0)) 12d0)))
                (- l (* a (max -1d0 (min (- k 3) (- 9 k) 1d0)))))))

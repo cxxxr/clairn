@@ -91,7 +91,7 @@
 
 (defun fonts-available-p ()
   "False where text cannot be measured (clysm on Node.js, without a canvas)."
-  (ignore-errors (clairn.platform:open-font '(:sans-serif) 16 400 nil)))
+  (handler-case (clairn.platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))
 
 (deftest computed-styles
   (when (fonts-available-p)

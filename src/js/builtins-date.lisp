@@ -590,8 +590,8 @@ and day from the FIRST (0: year, 1: month, 2: day)."
 (defun date-from-components (args utc)
   "The time value of the arguments (year, month, ...) of the constructor
  (local time) or of Date.UTC."
-  (let* ((n (length args))
-         (numbers (make-array 7 :initial-element nil)))
+  (let ((n (length args))
+        (numbers (make-array 7 :initial-element nil)))
     (dotimes (i (min n 7))
       (setf (svref numbers i) (to-number (svref args i))))
     (flet ((arg (i default)

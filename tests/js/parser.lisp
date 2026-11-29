@@ -541,7 +541,7 @@
          (arrow (second (first (clairn.js::function-node-body f)))))
     (is-equal nil (clairn.js::function-node-prop f :eval))
     (is-equal t (clairn.js::function-node-prop arrow :eval)))
-  (let* ((f (second (js-stmt "function f() { (eval('1')); { eval('2') } function g() {} }"))))
+  (let ((f (second (js-stmt "function f() { (eval('1')); { eval('2') } function g() {} }"))))
     (is-equal t (clairn.js::function-node-prop f :eval))
     (is-equal nil (clairn.js::function-node-prop
                    (second (third (clairn.js::function-node-body f))) :eval)))

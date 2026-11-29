@@ -224,8 +224,8 @@ current property.  With OBJECT NIL nothing is stored.  Returns a boolean."
                 (setf (js-array-length-writable array) nil))
               t)))
     (t
-     (let* ((new-len (to-uint32 (desc-value desc)))
-            (number-len (to-number (desc-value desc))))
+     (let ((new-len (to-uint32 (desc-value desc)))
+           (number-len (to-number (desc-value desc))))
        (unless (= new-len number-len)
          (throw-range-error "Invalid array length"))
        (cond ((eq (desc-configurable desc) t) nil)

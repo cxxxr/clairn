@@ -677,7 +677,7 @@ tracks are positioned."
 (defun grid-item-width (gi area-width container-style)
   "Resolve the edges of the item GI in an area AREA-WIDTH wide and set the
 width of its border box."
-  (let* ((box (gi-box gi)) (style (gi-style gi)))
+  (let ((box (gi-box gi)) (style (gi-style gi)))
     (resolve-edges box area-width)
     (setf (gi-ml gi) (box-margin-left box) (gi-mr gi) (box-margin-right box)
           (gi-mt gi) (box-margin-top box) (gi-mb gi) (box-margin-bottom box)
@@ -706,8 +706,8 @@ width of its border box."
 
 (defun grid-row-contribution (gi kind cb-height)
   "The contribution of the item GI to the size of its rows; its width is set."
-  (let* ((box (gi-box gi)) (style (gi-style gi))
-         (margins (+ (gi-mt gi) (gi-mb gi))))
+  (let ((box (gi-box gi)) (style (gi-style gi))
+        (margins (+ (gi-mt gi) (gi-mb gi))))
     (if (and (member kind '(:minimum :minimum-zero))
              (keywordp (sref style +height+))
              (or (eq kind :minimum-zero)
@@ -785,7 +785,7 @@ result are those of LAYOUT-FLEX-CONTENTS."
                             (content-distribution align-content))
       ;; the items
       (dolist (gi items)
-        (let* ((child (gi-box gi)) (child-style (gi-style gi)))
+        (let ((child (gi-box gi)) (child-style (gi-style gi)))
           (multiple-value-bind (area-x area-width)
               (tracks-extent cols (gi-col gi) (gi-col-span gi))
             (multiple-value-bind (area-y area-height)
@@ -886,6 +886,6 @@ arguments are those of LAYOUT-FLEX-BOX."
              (size-grid-tracks cols (grid-items grid) #'gi-col #'gi-col-span
                                #'grid-column-contribution nil gap constraint nil)
              (tracks-total cols gap)))
-      (let* ((min (size :min-content))
-             (max (size :max-content)))
+      (let ((min (size :min-content))
+            (max (size :max-content)))
         (values min max)))))

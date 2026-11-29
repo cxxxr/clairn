@@ -211,8 +211,9 @@
                       (let* ((cache (and (cache-directory) (string= method "GET") (null body)
                                          (cache-file-name (url-string url :fragment nil))))
                              (cached (and cache (probe-file cache)
-                                          (ignore-errors
-                                           (clairn.platform:read-file-octets cache))))
+                                          (handler-case
+                                              (clairn.platform:read-file-octets cache)
+                                            (error () nil))))
                              (octets (or cached
                                          (clairn.platform:exchange
                                           host (url-effective-port url)
@@ -221,7 +222,7 @@
                                                        :head-only (string= method "HEAD"))))
                         (when (and cache (null cached)
                                    (member (response-status response) '(200 301 302 303 307 308)))
-                          (ignore-errors (clairn.platform:write-file-octets cache octets)))
+                          (handler-case (clairn.platform:write-file-octets cache octets) (error () nil)))
                         response)))
                ;; a connection that fails at once or is cut short is tried once
                ;; more (not one that timed out)
