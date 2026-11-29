@@ -46,3 +46,19 @@
     (browser-js browser "scrollTo(0, 500); up.click()")
     (clairn.browser::browser-run-loop browser)
     (is-equal "0" (browser-js browser "String(scrollY)"))))
+
+#-clysm
+(deftest record-frames-prints-what-the-window-shows
+  ;; scripts/explore.py reads these lines: a box with position: sticky is
+  ;; at the top of the page area after a scroll, in every picture
+  (let* ((clairn.script:*console-to-stderr* nil)
+         (output (with-output-to-string (*standard-output*)
+                   (clairn.browser:run-browser-script
+                    "data:text/html,<body style='margin:0'><div style='height:3000px'><nav id=side style='position:sticky;top:0;height:50px'>side</nav><p id=mark></p></div><script>addEventListener('scroll', () => { mark.textContent = 'y' + scrollY })</script>"
+                    '("record-frames on" "scroll 500")
+                    :width 800 :height 600)))
+         (frames (remove-if-not (lambda (line) (clairn.util:string-prefix-p "frame 2 " line))
+                                (clairn.util:split-string output #\Newline))))
+    (is (plusp (length frames)))
+    (dolist (frame frames)
+      (is (search "\"nav#side\",0,0,800,50]" frame)))))

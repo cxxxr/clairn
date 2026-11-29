@@ -72,3 +72,9 @@ node scripts/chrome-ref.mjs eval URL 'JS の式'                        # Chrome
 
 - スクリプトのあるページは読み込みのたびに内容が変わる(広告、記事)。`--relative` は直前の要素からの相対位置でも比べる。
 - CL のシンボルと同じ名前のローカル関数を作らない(`phase` など。SBCL のパッケージロックに当たる)。
+
+## 操作したときの不具合を探す
+
+`python3 scripts/explore.py URL --out DIR` が、スクロール、ページ内リンク、リンクと戻るを Clairn と Chrome に同じ入力で行い、
+URL、スクロール、見えている部分、箱の動き、ちらつき(Clairn が入力なしに描き直して箱が動く)を比べる。手順は
+`.claude/skills/explore-bugs/SKILL.md`。`open` のコマンドに `record-frames on` を入れると、ウィンドウが描く絵を順に出す。

@@ -693,21 +693,92 @@ a user could click), scrolled into view."
     (values (round (+ x (/ w 2)))
             (round (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+)))))
 
+;;; ---- frames: what the window would show, one picture after another
+
+(defun element-label (element)
+  "tag#id.class.class: to name ELEMENT in a report."
+  (let ((id (clairn.dom:get-attribute element "id"))
+        (classes (clairn.dom:get-attribute element "class")))
+    (format nil "~A~@[#~A~]~{.~A~}" (clairn.dom:element-local-name element)
+            (and id (plusp (length id)) id)
+            (let ((names (split-ascii-whitespace (or classes ""))))
+              (subseq names 0 (min 2 (length names)))))))
+
+(defun frame-snapshot (browser)
+  "The elements that the page area shows: a list of (index label x y w h),
+X Y relative to the page area; INDEX is the place of the element in
+document order."
+  (let* ((page (browser-page browser))
+         (top (browser-scroll-y browser))
+         (bottom (+ top (page-area-height browser)))
+         (index 0)
+         (out '()))
+    (when (and page (page-boxes page))
+      (clairn.dom:do-descendants (node (page-document page))
+        (when (clairn.dom:element-p node)
+          (incf index)
+          (when (clairn.dom:element-box node)
+            (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+              (when (and (plusp w) (plusp h) (< y bottom) (> (+ y h) top))
+                (push (list index (element-label node) (round x) (round (- y top))
+                            (round w) (round h))
+                      out)))))))
+    (nreverse out)))
+
+(defun print-frame (step number frame)
+  "FRAME: (scroll-y . snapshot)."
+  (format t "frame ~D ~D ~D [~{~A~^,~}]~%" step number
+          (round (car frame))
+          (mapcar (lambda (e)
+                    (destructuring-bind (index label x y w h) e
+                      (format nil "[~D,~A,~D,~D,~D,~D]" index (clairn.json:json-string label)
+                              x y w h)))
+                  (cdr frame))))
+
+(defun record-frames (browser step &key (ms 1500))
+  "After an input: run the page as the window does (what is ready, then
+bring the page up to date: one picture each time), for MS ms, and print
+each picture that differs from the one before (\"frame STEP N SCROLL-Y
+[[index,label,x,y,w,h],...]\").  A box that moves and comes back
+without input is a flicker."
+  (let ((start (clairn.platform:current-time-ms))
+        (last nil)
+        (number 0))
+    (flet ((snap ()
+             (let ((frame (cons (browser-scroll-y browser) (frame-snapshot browser))))
+               (unless (equal frame last)
+                 (print-frame step number frame)
+                 (setf last frame)
+                 (incf number)))))
+      (snap)
+      (loop while (< (- (clairn.platform:current-time-ms) start) ms)
+            do (let ((page (browser-page browser)))
+                 (when (and page (page-loop page))
+                   (clairn.loop:run-ready (page-loop page)))
+                 (browser-settle browser)
+                 (snap)
+                 (sleep 0.016))))))
+
 (defun run-browser-script (url commands &key (width 1280) (height 800) (scripting t))
   "Drive a browser without a window: go to URL, then run COMMANDS, a list
 of strings:
   click X Y | scroll DY | key NAME | back | forward | reload | goto URL
   type TEXT | resize W H | screenshot FILE | print-url | print-title
   print-scroll | print-link X Y | print-error
+  record-frames on|off: after each command, print the pictures the window
+  would show while the scripts run (see RECORD-FRAMES)
 and, for pages with scripts:
   click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
   eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
   print-count SELECTOR | print-html SELECTOR | print-errors | dump-dom
 Returns the browser."
-  (let ((browser (make-browser :width width :height height :scripting scripting)))
+  (let ((browser (make-browser :width width :height height :scripting scripting))
+        (frames nil)
+        (step 0))
     (browser-navigate browser url)
     (browser-run-loop browser :max-ms 8000)
     (dolist (command commands)
+      (incf step)
       (let* ((space (position #\Space command))
              (name (if space (subseq command 0 space) command))
              (rest (if space (strip-ascii-whitespace (subseq command space)) ""))
@@ -813,6 +884,12 @@ Returns the browser."
           ((string= name "print-link")
            (format t "link ~A~%" (link-at browser (first numbers) (second numbers))))
           ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
+          ((string= name "record-frames") (setf frames (string= rest "on")))
           (t (format t "unknown command ~A~%" command)))
-        (browser-run-loop browser)))
+        (if (and frames
+                 (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "key"
+                                "back" "forward" "type")
+                         :test #'string=))
+            (record-frames browser step)
+            (browser-run-loop browser))))
     browser))

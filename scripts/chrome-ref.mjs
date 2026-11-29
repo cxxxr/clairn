@@ -5,10 +5,16 @@
 //   scripts/chrome-ref.mjs rects URL [WIDTH HEIGHT] [--nojs]       border boxes, JSON lines
 //   scripts/chrome-ref.mjs screenshot URL OUT.png [WIDTH HEIGHT] [--nojs] [--full]
 //   scripts/chrome-ref.mjs eval URL EXPRESSION [WIDTH HEIGHT] [--nojs]
+//   scripts/chrome-ref.mjs scenario URL STEPS.json [WIDTH HEIGHT]
+//       runs the commands of STEPS.json (a JSON array of strings) with real
+//       input events, as `clairn open URL COMMAND...` does:
+//         scroll DY | click-on SELECTOR | back | forward | wait MS
+//         eval JS (prints its value) | screenshot FILE
+//       WIDTH HEIGHT is the page area (Clairn's window less its toolbar).
 //
 // Chrome is started headless and driven through the DevTools protocol.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,8 +23,9 @@ const flags = new Set(argv.filter((a) => a.startsWith('--')));
 const args = argv.filter((a) => !a.startsWith('--'));
 const [command, url] = args;
 let rest = args.slice(2);
-let out = null, expression = null;
+let out = null, expression = null, steps = null;
 if (command === 'screenshot') out = rest.shift();
+if (command === 'scenario') steps = JSON.parse(readFileSync(rest.shift(), 'utf8'));
 if (command === 'eval') expression = rest.shift();
 const width = parseInt(rest[0] || '1280', 10);
 const height = parseInt(rest[1] || '720', 10);
@@ -133,21 +140,78 @@ try {
   send('Page.navigate', { url }, sessionId).catch(() => {});
   await loaded;
   await new Promise((r) => setTimeout(r, nojs ? 300 : 1500));
-  if (!nojs) {
-    // pages that scripts build: wait until the number of elements has not
-    // changed for 3 s (at most 30 s)
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const evaluate = async (expression) => {
+    // (while a navigation replaces the document, there is no context for a moment)
+    for (let i = 0; ; i++) {
+      try {
+        const { result, exceptionDetails } = await send('Runtime.evaluate',
+          { expression, returnByValue: true, awaitPromise: true }, sessionId);
+        if (exceptionDetails) return 'error: ' + (exceptionDetails.exception?.description || exceptionDetails.text);
+        return result.value;
+      } catch (e) {
+        if (i >= 20) throw e;
+        await sleep(250);
+      }
+    }
+  };
+  // pages that scripts build: wait until the number of elements has not
+  // changed for QUIET ms (at most LIMIT ms) and no request has started or
+  // ended for QUIET ms (a few may stay open)
+  const settle = async (quiet, limit) => {
     let last = -1, since = Date.now();
     const start = Date.now();
-    // ... and no request has started or ended for 3 s (a few may stay open)
-    while (Date.now() - start < 30000 &&
-           (Date.now() - since < 3000 || Date.now() - lastNetwork < 3000)) {
-      const { result } = await send('Runtime.evaluate',
-        { expression: 'document.getElementsByTagName("*").length', returnByValue: true }, sessionId);
-      if (result.value !== last) { last = result.value; since = Date.now(); }
-      await new Promise((r) => setTimeout(r, 250));
+    while (Date.now() - start < limit &&
+           (Date.now() - since < quiet || Date.now() - lastNetwork < quiet)) {
+      const value = await evaluate('document.readyState + document.getElementsByTagName("*").length');
+      if (value !== last) { last = value; since = Date.now(); }
+      await sleep(100);
     }
-  }
-  if (command === 'screenshot') {
+  };
+  if (!nojs) await settle(3000, 30000);
+  if (command === 'scenario') {
+    const mouse = (type, x, y, extra = {}) =>
+      send('Input.dispatchMouseEvent', { type, x, y, button: 'none', ...extra }, sessionId);
+    for (const step of steps) {
+      const space = step.indexOf(' ');
+      const name = space < 0 ? step : step.slice(0, space);
+      const arg = space < 0 ? '' : step.slice(space + 1).trim();
+      let input = true;
+      if (name === 'scroll') {
+        await mouse('mouseMoved', width / 2, height / 2);
+        await mouse('mouseWheel', width / 2, height / 2, { deltaX: 0, deltaY: parseFloat(arg) });
+      } else if (name === 'click-on') {
+        // as Clairn: the first matching element with an area, its middle
+        // brought into view when it is not in view
+        const at = await evaluate(`(() => {
+          const e = [...document.querySelectorAll(${JSON.stringify(arg)})].find((e) => {
+            const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+          if (!e) return null;
+          let r = e.getBoundingClientRect();
+          const middle = r.top + r.height / 2;
+          if (!(middle > 0 && middle < innerHeight)) {
+            scrollTo(scrollX, scrollY + middle - innerHeight / 2); r = e.getBoundingClientRect(); }
+          return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+        if (!at) { process.stdout.write(`no element ${arg}\n`); continue; }
+        await mouse('mouseMoved', at[0], at[1]);
+        await mouse('mousePressed', at[0], at[1], { button: 'left', clickCount: 1 });
+        await mouse('mouseReleased', at[0], at[1], { button: 'left', clickCount: 1 });
+      } else if (name === 'back' || name === 'forward') {
+        await evaluate(`history.${name}()`);
+      } else {
+        input = false;
+        if (name === 'wait') await sleep(parseInt(arg, 10) || 100);
+        else if (name === 'eval') process.stdout.write(String(await evaluate(arg)) + '\n');
+        else if (name === 'screenshot') {
+          const { data } = await send('Page.captureScreenshot', { format: 'png' }, sessionId);
+          writeFileSync(arg, Buffer.from(data, 'base64'));
+          process.stdout.write(`screenshot ${arg}\n`);
+        } else process.stdout.write(`unknown command ${step}\n`);
+      }
+      // after an input: the page settles (a navigation loads its page)
+      if (input) { await sleep(300); await settle(1000, 10000); }
+    }
+  } else if (command === 'screenshot') {
     const params = { format: 'png' };
     if (flags.has('--full')) {
       const { cssContentSize } = await send('Page.getLayoutMetrics', {}, sessionId);
