@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<title>anonymous table objects</title>
+<style>
+.t { display: table } .r { display: table-row } .c { display: table-cell; border: 1px solid; padding: 2px }
+.g { display: table-row-group }
+</style>
+<div class="c">a lone cell</div>
+<div><span class="c">cell one</span><span class="c">cell two</span> text after</div>
+<div class="r"><div class="c">row cell 1</div><div class="c">row cell 2</div></div>
+<div class="t"><div class="c">cell in table</div><div class="c">second</div></div>
+<div class="t">text directly in a table</div>
+<div class="t"><div class="r">text in a row <b>bold</b></div><div class="r"><div class="c">x</div><div>plain div</div></div></div>
+<div class="g"><div class="c">in group</div></div>
+<p>para</p>
+<div style="display:table; width:100%"><div style="display:table-cell; width:30%; background:#eee">left</div><div style="display:table-cell; vertical-align:middle">right<br>two lines</div></div>
+<div class="clearfix" style="border:1px solid"><div style="float:left">float</div><span style="display:table; clear:both"></span></div>

@@ -1,0 +1,40 @@
+#!/bin/sh
+# Compare Clairn's layout with Chrome's for the test pages under tests/layout:
+#   scripts/check-layout-tests [--clysm] [-j N] [DIR-OR-FILE ...]
+# Prints one line per page (PASS when every element agrees) and a summary.
+# Without arguments all of tests/layout/**/*.html are checked.
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+impl=; jobs=4; targets=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --clysm) impl=--clysm ;;
+    -j) shift; jobs=$1 ;;
+    *) targets="$targets $1" ;;
+  esac
+  shift
+done
+[ -n "$targets" ] || targets="$root/tests/layout"
+out=$(mktemp -d)
+find $targets -name '*.html' | sort > "$out/files"
+# shellcheck disable=SC2016
+xargs -P "$jobs" -I{} sh -c '
+  f=$1; out=$2; here=$3; impl=$4
+  name=$(echo "$f" | tr "/" "_")
+  "$here/layout-diff" "$f" $impl > "$out/$name.log" 2>&1
+  echo $? > "$out/$name.status"
+' sh {} "$out" "$here" "$impl" < "$out/files"
+pass=0; fail=0
+while read -r f; do
+  name=$(echo "$f" | tr "/" "_")
+  summary=$(tail -1 "$out/$name.log")
+  rel=${f#"$root"/}
+  if [ "$(cat "$out/$name.status" 2>/dev/null)" = 0 ]; then
+    pass=$((pass+1)); printf 'PASS  %-46s %s\n' "$rel" "$summary"
+  else
+    fail=$((fail+1)); printf 'FAIL  %-46s %s\n' "$rel" "$summary"
+  fi
+done < "$out/files"
+echo "$pass passed, $fail failed"
+rm -rf "$out"
+[ "$fail" = 0 ]

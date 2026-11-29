@@ -431,7 +431,7 @@ to PARENT."
 
 (defun finish-children (box)
   "Put the children of BOX in order and add the anonymous boxes it needs."
-  (let ((children (nreverse (box-children box))))
+  (let ((children (fix-table-children box (nreverse (box-children box)))))
     (setf (box-children box)
           (case (box-kind box)
             ((:block :inline-block :table-cell :table-caption)

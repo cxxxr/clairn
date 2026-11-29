@@ -673,13 +673,16 @@ CONTAINER): positions the fragments and aligns them."
          (above (if *quirks* 0d0 (+ strut-ascent half-leading)))
          (below (if *quirks* 0d0 (+ strut-descent half-leading)))
          (top-aligned '()) (bottom-aligned '())
-         (has-text nil) (root-text nil)
+         (root-text nil) (text-parents '())
          (has-content nil))
     ;; drop collapsible spaces at the end of the line
-    (let ((reversed (reverse segments)))
+    (let* ((reversed (reverse segments))
+           ;; also those before a forced break
+           (break (and reversed (eq (seg-kind (first reversed)) :break) (pop reversed))))
       (loop while (and reversed (eq (seg-kind (first reversed)) :space)
                        (not (seg-preserve (first reversed))))
             do (pop reversed))
+      (when break (push break reversed))
       (setf segments (nreverse reversed)))
     (labels ((current-shift ()
                (let ((shift 0d0))
@@ -699,9 +702,10 @@ CONTAINER): positions the fragments and aligns them."
                       (half (/ (- lh ascent descent) 2))
                       (shift (current-shift))
                       (previous (first frags)))
-                 (setf has-content t has-text t)
-                 (unless (and (box-parent box) (eq (box-kind (box-parent box)) :inline))
-                   (setf root-text t))
+                 (setf has-content t)
+                 (if (and (box-parent box) (eq (box-kind (box-parent box)) :inline))
+                     (pushnew (box-parent box) text-parents)
+                     (setf root-text t))
                  (note-extent (+ ascent half) (+ descent half) shift)
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
@@ -818,10 +822,24 @@ CONTAINER): positions the fragments and aligns them."
       (dolist (segment segments)
         (ecase (seg-kind segment)
           (:break
-           (let ((box (seg-box segment))
-                 ;; quirk: a break after content without text has no height
-                 (flat (and *quirks* has-content (not has-text))))
-             (unless flat (setf root-text t))
+           (let* ((box (seg-box segment))
+                  (in-inline (and box (box-parent box)
+                                  (eq (box-kind (box-parent box)) :inline)))
+                  ;; quirk: a break after content has no height when the
+                  ;; box it is in has no text on the line
+                  (flat (and *quirks* has-content box
+                             (not (if in-inline
+                                      (member (box-parent box) text-parents)
+                                      root-text)))))
+             (cond (flat)
+                   ((and *quirks* in-inline)
+                    (let* ((pstyle (box-style (box-parent box)))
+                           (font (style-font pstyle))
+                           (ascent (clairn.platform:font-ascent font))
+                           (descent (clairn.platform:font-descent font))
+                           (half (/ (- (font-line-height pstyle font) ascent descent) 2)))
+                      (note-extent (+ ascent half) (+ descent half) (current-shift))))
+                   (t (setf root-text t)))
              (setf has-content t)
              (when (and box (eq (box-kind box) :br))
                ;; a fragment without text marks where the <br> is
@@ -846,8 +864,8 @@ CONTAINER): positions the fragments and aligns them."
       ;; inline boxes still open continue on the next line
       (let ((still-open (mapcar #'first open)))
         (dolist (box still-open) (close-box box nil))
-        (setf (getf (box-plist container) :open-inlines)
-              (and more-lines still-open))))
+        ;; (also after a forced break: more of them follows)
+        (setf (getf (box-plist container) :open-inlines) still-open)))
     (when (and *quirks* root-text)
       (setf above (max above (+ strut-ascent half-leading))
             below (max below (+ strut-descent half-leading))))

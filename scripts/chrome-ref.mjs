@@ -56,6 +56,9 @@ const dir = mkdtempSync(join(tmpdir(), 'clairn-chrome-'));
 const chrome = spawn(process.env.CHROME || 'google-chrome', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
+  // headless Chrome ignores the locale's minimum font size (10 in Japanese),
+  // which Clairn applies (clairn.layout:*minimum-font-size*)
+  '--blink-settings=minimumFontSize=10',
   `--window-size=${width},${height}`, 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 

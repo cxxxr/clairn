@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<title>border-collapse</title>
+<style>
+.c { border-collapse: collapse }
+.c td, .c th { border: 1px solid #999; padding: 4px 8px }
+.d { border-collapse: collapse; border: 4px solid black }
+.d td { border: 2px solid red; padding: 3px }
+.e { border-collapse: collapse }
+.e td { border: 3px solid blue }
+.e tr.thick td { border-bottom: 9px solid green }
+</style>
+<table class="c"><tr><th>a</th><th>bb</th></tr><tr><td>ccc</td><td>d</td></tr></table>
+<table class="d"><tr><td>a</td><td>bb</td></tr><tr><td>ccc</td><td>d</td></tr></table>
+<table class="e"><tr class="thick"><td>a</td><td>bb</td></tr><tr><td>ccc</td><td>d</td></tr></table>
+<table class="c" width="400"><tr><td colspan="2">span</td><td>x</td></tr><tr><td>1</td><td>2</td><td rowspan="2">3</td></tr><tr><td>4</td><td>5</td></tr></table>
+<table border="1" style="border-collapse:collapse"><tr><td>a</td><td>b</td></tr></table>
+<p>after</p>

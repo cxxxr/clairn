@@ -86,10 +86,10 @@ table[rules=none i], table[rules=groups i], table[rules=rows i], table[rules=col
 table[rules=all i] { border-collapse: collapse }
 table[border] { border-style: outset }
 table[frame=void i] { border-style: hidden }
-table[border] > tr > td, table[border] > tr > th,
-table[border] > thead > tr > td, table[border] > thead > tr > th,
-table[border] > tbody > tr > td, table[border] > tbody > tr > th,
-table[border] > tfoot > tr > td, table[border] > tfoot > tr > th {
+table[border]:not([border='0']) > tr > td, table[border]:not([border='0']) > tr > th,
+table[border]:not([border='0']) > thead > tr > td, table[border]:not([border='0']) > thead > tr > th,
+table[border]:not([border='0']) > tbody > tr > td, table[border]:not([border='0']) > tbody > tr > th,
+table[border]:not([border='0']) > tfoot > tr > td, table[border]:not([border='0']) > tfoot > tr > th {
   border-width: 1px; border-style: inset }
 img, video, canvas, embed, object, iframe { overflow: clip }
 iframe { border: 2px inset }
@@ -226,7 +226,9 @@ ELEMENT."
         hints)))
   (let ((name (clairn.dom:element-local-name element))
         (hints '()))
-    (unless (clairn.dom:element-attributes element)
+    (unless (or (clairn.dom:element-attributes element)
+                ;; a cell takes the cellpadding of its table
+                (string= name "td") (string= name "th"))
       (return-from presentational-hints
         (cond ((string= name "font") nil)
               (t nil))))

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<title>colspan and rowspan</title>
+<table border="1">
+<tr><td colspan="2">wide cell spanning two</td><td>c</td></tr>
+<tr><td>a</td><td>b</td><td rowspan="2">tall</td></tr>
+<tr><td rowspan="2">x<br>y<br>z</td><td>e</td></tr>
+<tr><td colspan="2">last</td></tr>
+</table>
+<table border="1">
+<tr><td>a</td><td>b</td><td>c</td></tr>
+<tr><td colspan="3">a very long cell that spans all three columns of the table</td></tr>
+</table>
+<table border="1">
+<tr><td rowspan="3">a<br>b<br>c<br>d<br>e<br>f<br>g</td><td>1</td></tr>
+<tr><td>2</td></tr>
+<tr><td>3</td></tr>
+</table>
+<table border="1">
+<tr><td rowspan="0">all</td><td>1</td></tr>
+<tr><td>2</td></tr>
+<tr><td>3</td><td>extra</td></tr>
+</table>
