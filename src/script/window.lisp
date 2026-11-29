@@ -103,8 +103,9 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
     (when (element-p target)
       (focus-fragment-target *window* target))))
 
-(defun navigate-to (string &key replace)
-  "location.href = STRING and the like."
+(defun navigate-to (string &key replace download)
+  "location.href = STRING and the like.  DOWNLOAD: the download attribute of
+the link followed (the file is saved, the document stays)."
   (let* ((window *window*)
          (resolved (resolve-url string))
          (url (and resolved (clairn.url:parse-url resolved))))
@@ -112,6 +113,8 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
       ((null url) nil)
       ((string= (clairn.url:url-scheme url) "javascript")
        (queue-task (lambda () (run-javascript-url resolved))))
+      (download
+       (funcall (host-navigate (window-host window)) resolved :download download))
       ((same-document-url-p url)
        (let ((old (current-url-string)))
          (unless (string= old resolved)

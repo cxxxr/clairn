@@ -74,6 +74,14 @@ return every octet the server sends until it closes the connection."
   (js:call (node-module "node:fs") "writeFileSync" (namestring path) (js:from-octets octets))
   path)
 
+(defun file-exists-p (path)
+  (and (js:call (node-module "node:fs") "existsSync" (namestring path)) t))
+
+(defun ensure-directory (path)
+  "Make the directory PATH (a string ending in /) and those above it."
+  (js:call (node-module "node:fs") "mkdirSync" (namestring path) (js:object "recursive" t))
+  path)
+
 (defun current-time-ms ()
   (values (floor (js:call (js:global "Date") "now"))))
 

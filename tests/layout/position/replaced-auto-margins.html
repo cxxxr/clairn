@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>auto margins center an absolutely positioned image</title>
+<style>body{margin:0} div{position:relative;width:300px;height:200px;margin:10px;border:1px solid}
+img{position:absolute;top:0;right:0;bottom:0;left:0;margin:auto}</style>
+<!-- an image with an auto size, all four offsets and auto margins is in the middle of its
+     containing block, both ways (it stayed at the top), as the image document has it -->
+<div><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC"></div>
+<div><img style="margin-top:0" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC"></div>
+<div><img style="width:50px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC"></div>

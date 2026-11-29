@@ -26,6 +26,7 @@
   (hover nil)                ; URL of the link under the pointer
   (error nil)
   (scripting nil)            ; true: the pages run their scripts
+  (downloads '())            ; the paths of the files saved, newest first
   (pending nil))             ; what scripts asked for: (:navigate url . keys) or (:go delta)
 
 (defun browser-url (browser)
@@ -205,10 +206,13 @@ target.  Nothing changes when there is no target."
            ;; the same document: only scroll
            (setf (page-url current) url))
           (t
-           (let ((page (apply #'load-page url :width (browser-width browser)
-                                              :height (page-area-height browser)
-                                              :scripting (browser-scripting browser)
-                                              request)))
+           (let ((page (handler-case
+                           (apply #'load-page url :width (browser-width browser)
+                                                  :height (page-area-height browser)
+                                                  :scripting (browser-scripting browser)
+                                                  request)
+                         (download-response (c)
+                           (return-from browser-load (browser-download browser c))))))
              (when (and (clairn.url:url-fragment url)
                         (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
@@ -259,6 +263,16 @@ target.  Nothing changes when there is no target."
     (error (e)
       (setf (browser-error browser) (format nil "~A" e))
       nil)))
+
+(defun browser-download (browser condition)
+  "The response that BROWSER-LOAD got is a file: save it; the page stays."
+  (handler-case
+      (push (save-download (download-response-response condition)
+                           (download-response-filename condition))
+            (browser-downloads browser))
+    (error (e)
+      (setf (browser-error browser) (format nil "download failed: ~A" e))))
+  nil)
 
 (defun remember-scroll (browser)
   (let ((index (browser-index browser)))
@@ -493,7 +507,8 @@ anchoring), the window follows.  True when it did."
             ;; (the link may be in the document of a frame)
             (let ((url (resolve-url (or (clairn.dom:node-document n) (page-document page))
                                     (clairn.dom:get-attribute n "href"))))
-              (return (and url (clairn.url:url-string url))))))))))
+              (return (and url (values (clairn.url:url-string url)
+                                       (clairn.dom:get-attribute n "download")))))))))))
 
 ;;; ---- drawing
 
@@ -770,11 +785,12 @@ True when one did."
                                           :count (or count (click-count x y))))
               was-focused))
            ((= button 1)
-            (let ((link (link-at browser x y))
-                  (was-focused (browser-url-focus browser)))
-              (setf (browser-url-focus browser) nil)
-              (cond (link (browser-navigate browser link) t)
-                    (t was-focused))))
+            (multiple-value-bind (link download) (link-at browser x y)
+              (let ((was-focused (browser-url-focus browser)))
+                (setf (browser-url-focus browser) nil)
+                (cond ((and link download) (browser-navigate browser link :download download) t)
+                      (link (browser-navigate browser link) t)
+                      (t was-focused)))))
            ((= button 4) (browser-back browser) t)       ; the "back" mouse button
            ((= button 5) (browser-forward browser) t)
            (t nil))))
@@ -983,9 +999,11 @@ and, for pages with scripts:
 Returns the browser."
   (let ((browser (make-browser :width width :height height :scripting scripting))
         (frames nil)
-        (step 0))
+        (step 0)
+        (printed 0))                    ; the downloads printed
     (browser-navigate browser url)
     (browser-run-loop browser :max-ms 8000)
+    (setf printed (print-new-downloads browser printed))
     (dolist (command commands)
       (incf step)
       (let* ((page-before (browser-page browser))
@@ -1107,5 +1125,13 @@ Returns the browser."
         ;; when it is built, as the frames did not wait for what is in flight)
         (browser-run-loop browser :max-ms (if (eq page-before (browser-page browser))
                                               3000
-                                              8000))))
+                                              8000))
+        (setf printed (print-new-downloads browser printed))))
     browser))
+
+(defun print-new-downloads (browser printed)
+  "Print the paths of the files BROWSER saved after the first PRINTED; how many it saved."
+  (let ((downloads (browser-downloads browser)))
+    (dolist (path (reverse (subseq downloads 0 (- (length downloads) printed))))
+      (format t "downloaded ~A~%" path))
+    (length downloads)))

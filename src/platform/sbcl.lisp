@@ -86,6 +86,14 @@ return every octet the server sends until it closes the connection."
     (write-sequence octets out))
   path)
 
+(defun file-exists-p (path)
+  (and (probe-file path) t))
+
+(defun ensure-directory (path)
+  "Make the directory PATH (a string ending in /) and those above it."
+  (ensure-directories-exist path)
+  path)
+
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."
   (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)

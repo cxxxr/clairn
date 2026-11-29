@@ -647,7 +647,7 @@ content box; NIL when the frame has no document of its own."
 (defun load-page-with-scripts (response width height)
   "A PAGE for the fetched RESPONSE, its scripts run up to DOMContentLoaded."
   (let ((final (clairn.net:response-url response)))
-    (multiple-value-bind (text encoding) (clairn.net:decode-document response)
+    (multiple-value-bind (text encoding) (response-document-text response)
       (let* ((document (clairn.dom:make-document :url final :encoding encoding))
              (loop (clairn.loop:make-event-loop))
              (page (make-page :url final :document document :response response
@@ -711,5 +711,6 @@ scripts ask for meanwhile is followed."
                  (setf page (apply #'load-page (first pending)
                                    :width width :height height :scripting t
                                    (loop for (k v) on (rest pending) by #'cddr
-                                         unless (eq k :replace) append (list k v)))))))
+                                         unless (member k '(:replace :download))
+                                           append (list k v)))))))
     page))

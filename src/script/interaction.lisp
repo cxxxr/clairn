@@ -53,8 +53,13 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
      (when (second state) (set-control-checked (second state) t)))))
 
 (defun follow-link (element)
-  (let ((href (get-attribute element "href")))
-    (when href (navigate-to href))))
+  (let ((href (get-attribute element "href"))
+        (download (get-attribute element "download")))
+    (when href
+      (if download
+          ;; the browser saves the file; the page stays
+          (navigate-to href :download download)
+          (navigate-to href)))))
 
 (defun button-type (element)
   (if (html-named-p element "input")

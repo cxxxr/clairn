@@ -940,3 +940,50 @@
     (browser-js browser "var r = []; a.decode().then(() => r.push('ok')); m.decode().catch(e => r.push(e.name)); 1")
     (clairn.browser::browser-run-loop browser)
     (is-equal "ok,EncodingError" (browser-js browser "r.join()"))))
+
+#-clysm
+(deftest text-and-images-are-shown-as-chrome-shows-them
+  ;; as Chrome: a text response is shown in a <pre>, as it is (its tags
+  ;; were parsed as HTML), and an image alone in the middle of the
+  ;; viewport (its bytes were shown as text)
+  (let ((browser (open-test-browser "<p>a</p>")))
+    (clairn.browser:browser-navigate browser "data:text/plain,line1 <b>not bold</b>")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">line1 &lt;b&gt;not bold&lt;/b&gt;</pre> 0"
+              (browser-js browser "document.body.innerHTML + ' ' + document.getElementsByTagName('b').length"))
+    (clairn.browser:browser-navigate browser "data:application/json,{\"a\":1}")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "{\"a\":1}" (browser-js browser "document.querySelector('pre').textContent"))
+    (clairn.browser:browser-navigate browser *png-20x20*)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "20 390 272"
+              (browser-js browser "var i = document.images[0], r = i.getBoundingClientRect(); i.naturalWidth + ' ' + r.left + ' ' + r.top"))))
+
+#-clysm
+(deftest downloads-are-saved-and-the-page-stays
+  ;; as Chrome: a link with the download attribute, and a response that
+  ;; cannot be shown, save the file in the downloads directory; the page
+  ;; and the history stay (the page was left for the file shown as text)
+  (let* ((dir (format nil "~A/clairn-downloads-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
+         (clairn.browser::*downloads-directory* dir)
+         (browser (open-test-browser
+                   "<a id=d href='data:application/zip;base64,UEsDBA==' download='f.zip'>d</a><a id=z href='data:application/octet-stream,PK'>z</a><a id=t href='data:text/plain,abc' download>t</a>")))
+    (unwind-protect
+         (progn
+           (flet ((click (id)
+                    (browser-js browser (format nil "document.getElementById('~A').click(); 1" id))
+                    (clairn.browser::browser-run-loop browser)))
+             (click "d")
+             (click "z")
+             (click "t")
+             (click "d"))
+           (is-equal "3 1" (browser-js browser "document.links.length + ' ' + history.length"))
+           (is-equal (mapcar (lambda (name) (clairn.util:concat dir name))
+                             '("f.zip" "download" "download (1)" "f (1).zip"))
+                     (reverse (clairn.browser::browser-downloads browser)))
+           (is-equal '(80 75 3 4)
+                     (coerce (clairn.platform:read-file-octets (clairn.util:concat dir "f.zip")) 'list)))
+      (dolist (path (clairn.browser::browser-downloads browser))
+        (ignore-errors (delete-file path)))
+      #+sbcl (ignore-errors (sb-ext:delete-directory dir)))))

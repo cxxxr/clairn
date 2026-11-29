@@ -107,9 +107,11 @@ nothing, so that a window works without a browser."
   ;; :if-needed (the default) as focusing does: only as far as needed
   (reveal (lambda (element &optional block inline) (declare (ignore element block inline))))
   (hit-test (lambda (x y) (declare (ignore x y)) nil))
-  ;; (url-string &key replace method body content-type) : go to another page
-  (navigate (lambda (url &key replace method body content-type)
-              (declare (ignore url replace method body content-type))))
+  ;; (url-string &key replace method body content-type download) : go to
+  ;; another page; DOWNLOAD (the download attribute of a link): save the
+  ;; file instead
+  (navigate (lambda (url &key replace method body content-type download)
+              (declare (ignore url replace method body content-type download))))
   ;; (url-string replace) : pushState / replaceState changed the URL
   ;; (url-string replace state) : pushState / replaceState / a fragment changed the URL
   (history-push (lambda (url replace state) (declare (ignore url replace state))))

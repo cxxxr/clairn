@@ -232,6 +232,227 @@ fetched (several at a time)."
     (and cache url (equal (car cache) (clairn.url:url-string url))
          (cdr cache))))
 
+;;; ---- what a response is
+;;;
+;;; As Chrome: an HTML response is parsed; an image is shown alone (an
+;;; image document), text (text/plain, JSON, JavaScript ...) is shown in a
+;;; <pre>; anything else, or a response sent as an attachment, is saved to
+;;; the downloads directory and the page that was shown stays.
+
+(define-condition download-response (error)
+  ((response :initarg :response :reader download-response-response)
+   (filename :initarg :filename :initform nil :reader download-response-filename))
+  (:report (lambda (c stream)
+             (format stream "~A is a download"
+                     (let ((url (clairn.net:response-url (download-response-response c))))
+                       (if (stringp url) url (and url (clairn.url:url-string url))))))))
+
+(defparameter *image-types*
+  '("image/png" "image/jpeg" "image/pjpeg" "image/jpg" "image/gif" "image/webp" "image/bmp"
+    "image/x-icon" "image/vnd.microsoft.icon" "image/svg+xml" "image/avif" "image/apng")
+  "The types of the images that are shown as an image document.")
+
+(defparameter *text-types*
+  '("application/json" "application/javascript" "application/x-javascript"
+    "application/ecmascript" "application/xml" "application/ld+json" "application/manifest+json"
+    "application/x-sh" "application/x-httpd-php")
+  "The types other than text/* that are shown as plain text.")
+
+(defparameter *extension-types*
+  '(("html" . "text/html") ("htm" . "text/html") ("xhtml" . "application/xhtml+xml")
+    ("shtml" . "text/html") ("txt" . "text/plain") ("text" . "text/plain")
+    ("css" . "text/css") ("js" . "text/javascript") ("mjs" . "text/javascript")
+    ("json" . "application/json") ("xml" . "text/xml") ("csv" . "text/csv") ("md" . "text/plain")
+    ("png" . "image/png") ("jpg" . "image/jpeg") ("jpeg" . "image/jpeg") ("gif" . "image/gif")
+    ("webp" . "image/webp") ("bmp" . "image/bmp") ("ico" . "image/x-icon")
+    ("svg" . "image/svg+xml") ("avif" . "image/avif")
+    ("zip" . "application/zip") ("gz" . "application/gzip") ("pdf" . "application/pdf"))
+  "The types of local files, by their extension (file: has no Content-Type).")
+
+(defun url-file-name (url)
+  "The last segment of the path of URL, decoded (\"\" when there is none)."
+  (let* ((path (if (and (clairn.url:url-p url)
+                        (not (string= (clairn.url:url-scheme url) "data")))
+                   (clairn.url:url-path-string url)
+                   ""))
+         (slash (position #\/ path :from-end t)))
+    (clairn.url:percent-decode-to-string (if slash (subseq path (1+ slash)) path))))
+
+(defun response-url-object (response)
+  (let ((url (clairn.net:response-url response)))
+    (if (stringp url) (clairn.url:parse-url url) url)))
+
+(defun sniff-octets-type (octets)
+  "The type of a body that came without one, as the MIME sniffing standard
+says for an unknown type: HTML, an image, binary (application/octet-stream)
+or text/plain."
+  (let ((end (min (length octets) 1445)))
+    (flet ((starts (&rest bytes)
+             (and (>= (length octets) (length bytes))
+                  (loop for b in bytes for i from 0
+                        always (or (null b) (= b (aref octets i)))))))
+      (cond
+        ((starts #x89 #x50 #x4E #x47 #x0D #x0A #x1A #x0A) "image/png")
+        ((starts #xFF #xD8 #xFF) "image/jpeg")
+        ((starts #x47 #x49 #x46 #x38) "image/gif")
+        ((starts #x52 #x49 #x46 #x46 nil nil nil nil #x57 #x45 #x42 #x50) "image/webp")
+        ((starts #x42 #x4D) "image/bmp")
+        ((starts 0 0 1 0) "image/x-icon")
+        ((let ((start (or (position-if-not (lambda (b) (member b '(9 10 12 13 32))) octets
+                                           :end end)
+                          end)))
+           (some (lambda (tag)
+                   (let ((tag-end (+ start (length tag))))
+                     (and (< tag-end end)
+                          (loop for c across tag for i from start
+                                always (= (char-code c)
+                                          (let ((b (aref octets i)))
+                                            (if (<= 97 b 122) (- b 32) b))))
+                          (let ((b (aref octets tag-end)))
+                            (or (= b 32) (= b 62)
+                                (and (string= tag "<!--") t))))))
+                 '("<!DOCTYPE HTML" "<HTML" "<HEAD" "<SCRIPT" "<IFRAME" "<H1" "<DIV" "<FONT"
+                   "<TABLE" "<A" "<STYLE" "<TITLE" "<B" "<BODY" "<BR" "<P" "<!--" "<?XML")))
+         "text/html")
+        ((clairn.encoding:sniff-bom octets) "text/plain")
+        ((loop for i from 0 below end
+               thereis (let ((b (aref octets i)))
+                         (or (<= b 8) (= b 11) (<= 14 b 26) (<= 28 b 31))))
+         "application/octet-stream")
+        (t "text/plain")))))
+
+(defun response-mime-type (response)
+  "The type of RESPONSE's body: its Content-Type, or the type of its file
+name (a local file), or what its bytes look like."
+  (or (clairn.net:content-type-mime (clairn.net:response-header response "content-type"))
+      (let* ((name (url-file-name (response-url-object response)))
+             (dot (position #\. name :from-end t)))
+        (and dot (cdr (assoc (ascii-downcase (subseq name (1+ dot))) *extension-types*
+                             :test #'string=))))
+      (sniff-octets-type (or (clairn.net:response-body response) (make-octets 0)))))
+
+(defun attachment-file-name (response)
+  "When the Content-Disposition of RESPONSE says attachment: the file name
+it gives, or \"\"; NIL otherwise."
+  (let* ((value (clairn.net:response-header response "content-disposition"))
+         (lower (and value (ascii-downcase value))))
+    (when (and lower (string-prefix-p "attachment" (strip-ascii-whitespace lower)))
+      (let ((pos (search "filename=" lower)))
+        (if pos
+            (let* ((start (+ pos 9))
+                   (quoted (and (< start (length value)) (char= (char value start) #\")))
+                   (from (if quoted (1+ start) start))
+                   (to (or (position (if quoted #\" #\;) value :start from) (length value))))
+              (strip-ascii-whitespace (subseq value from to)))
+            "")))))
+
+(defun response-kind (response)
+  ":html, :image, :text or :download: how the browser shows RESPONSE."
+  (let ((type (response-mime-type response)))
+    (cond ((attachment-file-name response) :download)
+          ((member type '("text/html" "application/xhtml+xml") :test #'string=) :html)
+          ((member type *image-types* :test #'string=) :image)
+          ((or (string-prefix-p "text/" type)
+               (member type *text-types* :test #'string=)
+               (string-suffix-p "+json" type) (string-suffix-p "+xml" type))
+           :text)
+          ;; an error page of the server comes in whatever type
+          ((>= (clairn.net:response-status response) 400) :text)
+          (t :download))))
+
+(defun escaped-html (string)
+  (with-output-to-string (out) (clairn.dom:escape-html-text string out)))
+
+(defun image-document-html (response)
+  "As Chrome: the document that shows the image of RESPONSE alone, in the
+middle of the viewport on a dark background, its title the file name and size."
+  (let* ((url (response-url-object response))
+         (key (clairn.url:url-string url :fragment nil))
+         (src (clairn.url:url-string url)))
+    (clairn.platform:with-global-lock
+      (setf (gethash key *resource-cache*) response))
+    (let* ((image (fetch-image key))
+           (name (let ((name (url-file-name url)))
+                   (if (plusp (length name)) name (or (clairn.url:url-host url) ""))))
+           (title (if image
+                      (format nil "~A (~D~A~D)" name (clairn.platform:image-width image)
+                              (code-char 215) (clairn.platform:image-height image))
+                      name)))
+      (concat "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"><title>"
+              (escaped-html title)
+              "</title></head><body style=\"margin: 0px; height: 100%; background-color: rgb(14, 14, 14);\"><img style=\"display: block;-webkit-user-select: none;margin: auto;background-color: hsl(0, 0%, 90%);transition: background-color 300ms;position: absolute;top: 0;right: 0;bottom: 0;left: 0;max-width: 100%;max-height: 100%;\" src=\""
+              (with-output-to-string (out) (clairn.dom:escape-html-text src out t))
+              "\"></body></html>"))))
+
+(defun text-document-html (response)
+  "As Chrome: the document that shows the text of RESPONSE as it is."
+  (let ((text (clairn.net:decode-document response :default "UTF-8")))
+    (concat "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">"
+            (escaped-html text)
+            "</pre></body></html>")))
+
+(defun response-document-text (response)
+  "The HTML text of the document that shows RESPONSE, and its encoding.
+Signals DOWNLOAD-RESPONSE when it is a file to save."
+  (ecase (response-kind response)
+    (:html (clairn.net:decode-document response))
+    (:image (values (image-document-html response) "UTF-8"))
+    (:text (multiple-value-bind (text encoding)
+               (clairn.net:decode-document response :default "UTF-8")
+             (declare (ignore text))
+             (values (text-document-html response) encoding)))
+    (:download (error 'download-response :response response
+                                         :filename (attachment-file-name response)))))
+
+;;; ---- downloads
+
+(defvar *downloads-directory* nil
+  "When true, the directory where downloads are saved (for tests).")
+
+(defun downloads-directory ()
+  "Where downloads are saved: *DOWNLOADS-DIRECTORY*, $CLAIRN_DOWNLOADS, else
+~/Downloads (a string ending in /)."
+  (let ((dir (or *downloads-directory*
+                 (let ((d (clairn.platform:getenv "CLAIRN_DOWNLOADS")))
+                   (and d (plusp (length d)) d))
+                 (let ((home (clairn.platform:getenv "HOME")))
+                   (and home (plusp (length home)) (concat home "/Downloads")))
+                 "Downloads")))
+    (if (string-suffix-p "/" dir) dir (concat dir "/"))))
+
+(defun safe-file-name (name)
+  "NAME without what cannot be in a file name (directories, a leading dot)."
+  (let ((name (strip-ascii-whitespace
+               (map 'string (lambda (c) (if (or (member c '(#\/ #\\ #\:)) (< (char-code c) 32))
+                                            #\_ c))
+                    name))))
+    (string-left-trim "." name)))
+
+(defun save-download (response &optional filename)
+  "Save the body of RESPONSE in the downloads directory under FILENAME (the
+download attribute or Content-Disposition), else the name in its URL; as
+Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
+  (let* ((name (safe-file-name (if (and filename (plusp (length filename)))
+                                   filename
+                                   (url-file-name (response-url-object response)))))
+         (name (if (plusp (length name)) name "download"))
+         (dir (clairn.platform:ensure-directory (downloads-directory)))
+         (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
+         (path (concat dir name)))
+    (loop for i from 1
+          while (clairn.platform:file-exists-p path)
+          do (setf path (concat dir (if dot
+                                        (format nil "~A (~D)~A" (subseq name 0 dot) i
+                                                (subseq name dot))
+                                        (format nil "~A (~D)" name i)))))
+    (clairn.platform:write-file-octets path (or (clairn.net:response-body response)
+                                                (make-octets 0)))
+    path))
+
+(defun fetch-download (url &optional filename)
+  "Fetch URL (a link with the download attribute) and save it: the path."
+  (save-download (clairn.net:fetch url) filename))
+
 ;;; ---- pages
 
 (defun restyle-page (page)
@@ -259,10 +480,13 @@ fetched (several at a time)."
     (setf (clairn.dom:document-url document) url)
     (finish-page page)))
 
-(defun load-page (url &key (width 1280) (height 720) scripting method body content-type)
+(defun load-page (url &key (width 1280) (height 720) scripting method body content-type
+                          download)
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
-event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
+event loop of the page (RUN-PAGE-LOOP, or the ticks of the window).
+Signals DOWNLOAD-RESPONSE when the response is a file to save, or when
+DOWNLOAD (a link's download attribute: T or a file name) says so."
   ;; pages that run scripts are fetched the way scripts see the browser
   ;; (navigator.userAgent): sites choose what they send by it
   (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
@@ -273,9 +497,14 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
                                                                        content-type))))
                        (clairn.net:fetch url)))
          (final (clairn.net:response-url response)))
+    (when download
+      (error 'download-response
+             :response response
+             :filename (or (and (stringp download) (plusp (length download)) download)
+                           (attachment-file-name response))))
     (when scripting
       (return-from load-page (load-page-with-scripts response width height)))
-    (multiple-value-bind (text encoding) (clairn.net:decode-document response)
+    (multiple-value-bind (text encoding) (response-document-text response)
       (let* ((document (clairn.html:parse-html text :url final :scripting scripting
                                                     :encoding encoding))
              (page (make-page :url final :document document :response response
