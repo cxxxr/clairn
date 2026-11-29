@@ -80,7 +80,9 @@ return every octet the server sends until it closes the connection."
   path)
 
 (defun current-time-ms ()
-  (floor (* 1000 (get-internal-real-time)) internal-time-units-per-second))
+  "Milliseconds since the Unix epoch."
+  (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
+    (+ (* seconds 1000) (floor microseconds 1000))))
 
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
