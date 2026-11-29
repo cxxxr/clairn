@@ -168,9 +168,12 @@
             ("HTMLElement" "abbr" "address" "article" "aside" "b" "bdi" "bdo" "cite" "code"
              "dd" "dfn" "dt" "em" "figcaption" "figure" "footer" "header" "hgroup" "i" "kbd"
              "main" "mark" "nav" "noscript" "rp" "rt" "ruby" "s" "samp" "section" "small"
-             "strong" "sub" "summary" "sup" "u" "var" "wbr" "search" "center" "font" "tt"
-             "big" "strike" "nobr" "acronym" "noframes" "noembed" "plaintext" "menu" "dir"
-             "frameset" "frame" "marquee"))
+             "strong" "sub" "summary" "sup" "u" "var" "wbr" "search" "center" "tt"
+             "big" "strike" "nobr" "acronym" "noframes" "noembed" "plaintext")
+            ("HTMLFontElement" "font") ("HTMLMenuElement" "menu")
+            ("HTMLDirectoryElement" "dir") ("HTMLFrameSetElement" "frameset")
+            ("HTMLFrameElement" "frame") ("HTMLMarqueeElement" "marquee")
+            ("HTMLParamElement" "param"))
           do (dolist (tag tags) (setf (gethash tag table) iface)))
     table))
 
@@ -331,6 +334,17 @@ without any, the first option."
   (when (and checked (string= (input-type element) "radio"))
     (dolist (other (radio-group element))
       (when (control-checked-p other) (set-control-checked other nil)))))
+
+(defun sync-checked-state (element)
+  "Make the :checked state of the input ELEMENT (what selectors see) follow
+its checkedness."
+  (let ((checked (control-checked-p element))
+        (bit (logtest (element-state element) clairn.css:+state-checked+)))
+    (unless (eq (and checked t) bit)
+      (setf (element-state element)
+            (if checked
+                (logior (element-state element) clairn.css:+state-checked+)
+                (logandc2 (element-state element) clairn.css:+state-checked+))))))
 
 (defun control-form (element)
   "The form owner of ELEMENT."
@@ -587,7 +601,9 @@ value; NIL when layout should use the attributes."
   "HTMLParagraphElement" "HTMLPictureElement" "HTMLPreElement" "HTMLSpanElement"
   "HTMLTableCaptionElement" "HTMLUListElement" "HTMLMeterElement" "HTMLProgressElement"
   "HTMLTableColElement" "HTMLEmbedElement" "HTMLObjectElement" "HTMLTrackElement"
-  "HTMLFieldSetElement" "HTMLOptGroupElement")
+  "HTMLFieldSetElement" "HTMLOptGroupElement" "HTMLFontElement" "HTMLMenuElement"
+  "HTMLDirectoryElement" "HTMLFrameSetElement" "HTMLFrameElement" "HTMLMarqueeElement"
+  "HTMLParamElement")
 
 (define-event-handlers "HTMLBodyElement"
   '("afterprint" "beforeprint" "beforeunload" "hashchange" "languagechange" "message"

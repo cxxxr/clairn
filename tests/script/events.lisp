@@ -69,3 +69,15 @@
     (is-equal "blur" (js w "log.join()"))
     (is-equal "true,true" (js w "cb.checked + ',' + (document.activeElement === cb)"))
     (is (clairn.script:control-checked-p cb))))
+
+(deftest select-and-checked-state
+  (let* ((w (make-test-window "<!doctype html><body><select id=s><option>A<option>B<option>C</select>
+<input id=c type=checkbox checked><input id=u type=checkbox></body>"))
+         (document (clairn.script:window-document w))
+         (select (clairn.dom:get-element-by-id document "s")))
+    (js w "var log = []; var s = document.getElementById('s'); s.addEventListener('change', () => log.push(s.value))")
+    (clairn.script:user-click w select 5 5)
+    (clairn.script:user-click w select 5 5)
+    (is-equal "B,C|2" (js w "log.join() + '|' + s.selectedIndex"))
+    (is-equal "c" (js w "[...document.querySelectorAll(':checked')].filter(e => e.localName == 'input').map(e => e.id).join()"))
+    (is-equal "u" (js w "document.getElementById('c').checked = false; document.getElementById('u').checked = true; [...document.querySelectorAll('input:checked')].map(e => e.id).join()"))))

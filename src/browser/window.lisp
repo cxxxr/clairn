@@ -394,6 +394,17 @@ scroll by DX, DY.  True when one did (the page is painted again)."
           (paint-page page)
           (return t))))))
 
+(defvar *last-click* nil "Time (ms) and position of the last click: (time x y).")
+
+(defun click-count (x y)
+  "1, or 2 when this click at X, Y follows another one closely (a double click)."
+  (let* ((now (clairn.platform:current-time-ms))
+         (last *last-click*)
+         (double (and last (< (- now (first last)) 400)
+                      (< (abs (- x (second last))) 5) (< (abs (- y (third last))) 5))))
+    (setf *last-click* (if double nil (list now x y)))
+    (if double 2 1)))
+
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
 :QUIT when the window is to be closed."
@@ -450,7 +461,8 @@ scroll by DX, DY.  True when one did (the page is painted again)."
               (when node
                 (clairn.script:user-click (browser-window browser) node
                                           x (- y +toolbar-height+)
-                                          :count (or (fourth (rest event)) 1)))
+                                          :count (or (fourth (rest event))
+                                                     (click-count x y))))
               was-focused))
            ((= button 1)
             (let ((link (link-at browser x y))

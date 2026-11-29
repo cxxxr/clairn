@@ -301,8 +301,24 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
           (mouse "pointerup")
           (mouse "mouseup" :detail count)
           (when (connected-p target)
-            (mouse "click" :detail count)
+            (when (mouse "click" :detail count)
+              ;; a drop-down list without a list to drop: the next option is chosen
+              (let ((select (do ((n target (node-parent n)))
+                                ((not (element-p n)) nil)
+                              (when (html-named-p n "select") (return n)))))
+                (when (and select (not (control-disabled-p select))
+                           (not (has-attribute select "multiple")))
+                  (choose-next-option select))))
             (when (= count 2) (mouse "dblclick" :detail count))))))))
+
+(defun choose-next-option (select)
+  (let* ((options (remove-if (lambda (o) (has-attribute o "disabled")) (select-options select)))
+         (current (select-selected-option select))
+         (next (or (second (member current options)) (first options))))
+    (when (and next (not (eq next current)))
+      (set-option-selected next t)
+      (fire-event select "input" :bubbles t :composed t)
+      (fire-event select "change" :bubbles t))))
 
 (defun set-hover-target (window node x y)
   "The pointer is over NODE now: hover state and the mouse events of

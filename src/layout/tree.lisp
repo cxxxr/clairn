@@ -363,12 +363,33 @@ become anonymous block items; whitespace is dropped."
       (flush))
     (nreverse result)))
 
+(defun flat-tree-children (node)
+  "The children of NODE in the flat tree: those of its shadow root when it
+has one (clairn.script keeps it in the plist of the host); for a slot of a
+shadow tree, the children of the host that are assigned to it."
+  (let ((plist (and (element-p node) (clairn.dom:node-plist node))))
+    (cond
+      ((and plist (getf plist :shadow-root))
+       (clairn.dom:children (getf plist :shadow-root)))
+      ((and (element-p node) (string= (clairn.dom:element-local-name node) "slot"))
+       (let ((root (clairn.dom:node-root node)))
+         (or (and (clairn.dom:document-fragment-p root)
+                  (clairn.dom:document-fragment-host root)
+                  (let ((name (or (get-attribute node "name") "")))
+                    (remove-if-not
+                     (lambda (child)
+                       (string= name (or (and (element-p child) (get-attribute child "slot"))
+                                         "")))
+                     (clairn.dom:children (clairn.dom:document-fragment-host root)))))
+             (clairn.dom:children node))))
+      (t (clairn.dom:children node)))))
+
 (defun build-children (box node)
   "Make the boxes of NODE's children and add them to BOX (in reverse)."
   (let ((source (or (and (element-p node) (clairn.dom:element-template-content node)
                          nil)
                     node)))
-    (clairn.dom:do-children (child source)
+    (dolist (child (flat-tree-children source))
       (cond
         ((text-p child)
          (let ((data (clairn.dom:text-data child)))

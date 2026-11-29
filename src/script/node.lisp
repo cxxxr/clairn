@@ -25,7 +25,13 @@
     (or (and base
              (clairn.url:parse-url (strip-ascii-whitespace (get-attribute base "href"))
                                    (document-url document)))
-        (document-url document))))
+        (let ((url (document-url document)))
+          ;; a document that a script made (about:blank) resolves like its creator
+          (if (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+                   *window* (not (eq document (window-document *window*)))
+                   (window-document *window*))
+              (document-url (window-document *window*))
+              url)))))
 
 (defun resolve-url (string &optional (document (window-document *window*)))
   "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL."
@@ -62,8 +68,39 @@
        (name-start-char-p (char name 0))
        (every #'name-char-p name)))
 
-(defun check-name (name)
-  (unless (valid-name-p name)
+(defun forbidden-name-char-p (c &optional attribute)
+  (or (ascii-whitespace-p c) (char= c (code-char 0)) (char= c #\>)
+      (if attribute (or (char= c #\/) (char= c #\=)) nil)))
+
+(defun valid-element-local-name-p (name)
+  (and (plusp (length name))
+       (let ((first (char name 0)))
+         (if (ascii-alpha-p first)
+             (notany (lambda (c) (or (forbidden-name-char-p c) (char= c #\/))) name)
+             (and (or (char= first #\:) (char= first #\_) (>= (char-code first) #x80))
+                  (every (lambda (c)
+                           (or (ascii-alphanumeric-p c) (find c "-.:_") (>= (char-code c) #x80)))
+                         name))))))
+
+(defun valid-attribute-local-name-p (name)
+  (and (plusp (length name))
+       (notany (lambda (c) (forbidden-name-char-p c t)) name)))
+
+(defun valid-namespace-prefix-p (name)
+  (and (plusp (length name))
+       (notany (lambda (c) (or (forbidden-name-char-p c) (char= c #\/))) name)))
+
+(defun valid-doctype-name-p (name)
+  (notany #'forbidden-name-char-p name))
+
+(defun check-name (name &optional (kind :xml))
+  "Throw InvalidCharacterError unless NAME is valid as KIND: :element,
+:attribute, :doctype (the DOM Standard) or :xml (the Name production)."
+  (unless (ecase kind
+            (:xml (valid-name-p name))
+            (:element (valid-element-local-name-p name))
+            (:attribute (valid-attribute-local-name-p name))
+            (:doctype (valid-doctype-name-p name)))
     (dom-throw "InvalidCharacterError" "~S is not a valid name" name)))
 
 (defparameter *namespace-uris*
@@ -92,8 +129,21 @@
         (or (gethash name *upcased-names*)
             (setf (gethash name *upcased-names*) (ascii-upcase name))))
       (if (element-prefix element)
-          (concat (element-prefix element) ":" (element-local-name element))
+          (let ((name (concat (element-prefix element) ":" (element-local-name element))))
+            (if (and (eq (element-namespace element) :html)
+                     (not (getf (node-plist (or (node-document element) element)) :xml)))
+                (ascii-upcase name)
+                name))
           (element-local-name element))))
+
+(defvar *mutation-batch* nil
+  "While several children of a node are changed by one operation: a cons
+whose car collects the changes, so that mutation observers get one record
+for each parent (see observers.lisp).")
+
+(defmacro with-mutation-batch ((primary) &body body)
+  "PRIMARY: the node whose children the operation changes; its record comes last."
+  `(call-with-mutation-batch ,primary (lambda () ,@body)))
 
 ;;; ---- what happens when the tree changes
 
@@ -116,10 +166,18 @@
 (defun main-document-p (document)
   (and *window* (eq document (window-document *window*))))
 
+(defun shadow-including-root (node)
+  "The root of NODE, going on from a shadow root to its host."
+  (let ((root (node-root node)))
+    (loop while (and (document-fragment-p root) (document-fragment-host root))
+          do (setf root (node-root (document-fragment-host root))))
+    root))
+
 (defun in-main-document-p (node)
+  "True when NODE is in the document of the window (shadow trees included)."
   (let ((window *window*))
     (and window
-         (eq (node-root node) (window-document window)))))
+         (eq (shadow-including-root node) (window-document window)))))
 
 (defun invalidate (kind node)
   (funcall (host-invalidate (window-host *window*)) kind node))
@@ -147,6 +205,9 @@
        (let ((child (first details)))
          (when (wdata :observers window)
            (observe-remove node child (second details) (third details)))
+         (when (wdata :node-iterators window)
+           (js-entry (call-helper "nodeRemoved" (wrap child) (wrap node)
+                                  (wrap (second details)))))
          (when (in-main-document-p node)
            (invalidate :tree node)
            (node-disconnected child))
@@ -183,16 +244,30 @@
                      ((or (eq name (load-time-value (intern-name "style")))
                           (eq name (load-time-value (intern-name "link"))))
                       (sheet-owner-connected n))
-                     ((eq name (load-time-value (intern-name "iframe"))) (iframe-connected n))))
+                     ((eq name (load-time-value (intern-name "iframe"))) (iframe-connected n))
+                     ((eq name (load-time-value (intern-name "input")))
+                      (sync-checked-state n))))
              (when (wdata :custom-elements)
                (custom-element-connected n)))))
     (visit node)
-    (when (node-first-child node)
+    (when (or (node-first-child node) (and (element-p node) (node-plist node)))
       ;; the callbacks may change the tree: visit a snapshot
-      (let ((list '()))
-        (do-descendants (d node) (when (element-p d) (push d list)))
-        (dolist (d (nreverse list))
-          (when (in-main-document-p d) (visit d)))))))
+      (dolist (d (shadow-including-descendants node))
+        (when (in-main-document-p d) (visit d))))))
+
+(defun shadow-including-descendants (node)
+  "The elements under NODE in tree order, those of shadow trees included."
+  (let ((list '()))
+    (labels ((walk (root)
+               (let ((shadow (and (element-p root) (node-plist root)
+                                  (getf (node-plist root) :shadow-root))))
+                 (when shadow (walk shadow)))
+               (do-children (child root)
+                 (when (element-p child)
+                   (push child list)
+                   (walk child)))))
+      (walk node))
+    (nreverse list)))
 
 (defun node-disconnected (node)
   (let ((window *window*))
@@ -216,6 +291,9 @@
     (when (and (eq (element-local-name element) (load-time-value (intern-name "img")))
                new (string= name "src"))
       (image-connected element))
+    (when (and (string= name "checked")
+               (eq (element-local-name element) (load-time-value (intern-name "input"))))
+      (sync-checked-state element))
     (when connected
       (unless (equal old new)
         (funcall (host-invalidate (window-host *window*)) :attribute element name))
@@ -225,6 +303,14 @@
                  (sheet-owner-connected element)))
               ((string= local "script")
                (when (string= name "src") (script-connected element))))))
+    (when (and (null new) (getf (node-plist element) :attr-wrappers))
+      ;; the Attr objects of removed attributes lose their owner
+      (setf (getf (node-plist element) :attr-wrappers)
+            (remove-if (lambda (entry)
+                         (unless (member (car entry) (element-attributes element))
+                           (forget-attr-owner (cdr entry))
+                           t))
+                       (getf (node-plist element) :attr-wrappers))))
     (when (and (getf (node-plist element) :custom-definition))
       (custom-element-attribute-changed element name old new))))
 
@@ -307,7 +393,9 @@ REPLACING, in place of CHILD)."
 (defun dom-insert (parent node child)
   "insertBefore: NODE into PARENT before CHILD (NIL: at the end)."
   (check-insertion parent node child)
-  (insert-before parent node child)
+  (if (document-fragment-p node)
+      (with-mutation-batch (parent) (insert-before parent node child))
+      (insert-before parent node child))
   node)
 
 (defun dom-replace (parent node child)
@@ -319,8 +407,11 @@ REPLACING, in place of CHILD)."
   (check-insertion parent node child t)
   (let ((reference (node-next-sibling child)))
     (when (eq reference node) (setf reference (node-next-sibling node)))
-    (remove-child parent child)
-    (insert-before parent node reference))
+    ;; a child that moves within PARENT leaves it first (a record of its own)
+    (when (eq (node-parent node) parent) (remove-child parent node))
+    (with-mutation-batch (parent)
+      (remove-child parent child)
+      (insert-before parent node reference)))
   child)
 
 (defun dom-remove (parent child)
@@ -412,6 +503,44 @@ like) stands for."
     (copy-clone-state node copy deep)
     copy))
 
+;;; ---- namespaces in scope (DOM Standard, "locate a namespace")
+
+(defun namespace-lookup-element (node)
+  (typecase node
+    (element node)
+    (document (document-element node))
+    ((or doctype document-fragment) nil)
+    (t (parent-element node))))
+
+(defun locate-namespace (element prefix)
+  (cond ((equal prefix "xml") (namespace-uri :xml))
+        ((equal prefix "xmlns") (namespace-uri :xmlns))
+        (t
+         (loop for e = element then (parent-element e)
+               while e
+               do (when (and (namespace-uri (element-namespace e))
+                             (equal (element-prefix e) prefix))
+                    (return (namespace-uri (element-namespace e))))
+                  (dolist (a (element-attributes e))
+                    (when (and (eq (attr-namespace a) :xmlns)
+                               (if prefix
+                                   (and (equal (attr-prefix a) "xmlns")
+                                        (equal (attr-local-name a) prefix))
+                                   (and (null (attr-prefix a))
+                                        (equal (or (attr-local-name a) (attr-name a)) "xmlns"))))
+                      (return-from locate-namespace
+                        (if (zerop (length (attr-value a))) nil (attr-value a)))))))))
+
+(defun locate-prefix (element namespace)
+  (loop for e = element then (parent-element e)
+        while e
+        do (when (and (equal (namespace-uri (element-namespace e)) namespace)
+                      (element-prefix e))
+             (return (element-prefix e)))
+           (dolist (a (element-attributes e))
+             (when (and (equal (attr-prefix a) "xmlns") (string= (attr-value a) namespace))
+               (return-from locate-prefix (attr-local-name a))))))
+
 ;;; ---- Node
 
 (definterface "Node" (:parent "EventTarget" :type node)
@@ -439,7 +568,7 @@ like) stands for."
       (cond ((null base) "about:blank")
             ((stringp base) base)
             (t (clairn.url:url-string base)))))
-  (:get "isConnected" :bool (n) (connected-p n))
+  (:get "isConnected" :bool (n) (document-p (shadow-including-root n)))
   (:get "ownerDocument" :node (n) (node-document n))
   (:get "parentNode" :node (n) (node-parent n))
   (:get "parentElement" :node (n) (parent-element n))
@@ -453,16 +582,10 @@ like) stands for."
     (when (character-data-p n) (set-text-content n v)))
   (:get "textContent" :str (n)
     (if (or (document-p n) (doctype-p n)) nil (text-content n)))
-  (:set "textContent" (n (v :lstr))
-    (unless (or (document-p n) (doctype-p n))
-      (if (and (not (character-data-p n))
-               (let ((first (node-first-child n)))
-                 (and first (text-p first) (null (node-next-sibling first))
-                      (plusp (length v)))))
-          ;; one text child: change it in place (cheaper to render again)
-          (unless (string= (text-data (node-first-child n)) v)
-            (set-text-content (node-first-child n) v))
-          (set-text-content n v))))
+  (:set "textContent" (n v)
+    (let ((v (if (nullish v) "" (str v))))
+      (unless (or (document-p n) (doctype-p n))
+        (with-mutation-batch (n) (set-text-content n v)))))
   (:method "getRootNode" :node (n &optional options)
     (let ((root (node-root n)))
       (when (dict-bool options "composed")
@@ -499,29 +622,15 @@ like) stands for."
   (:method "compareDocumentPosition" :num (n (other :node!)) (compare-position n other))
   (:method "contains" :bool (n (other :node)) (and other (contains-p n other)))
   (:method "lookupPrefix" :str (n (ns :str?))
-    (let ((e (if (element-p n) n (if (document-p n) (document-element n) (parent-element n)))))
-      (and e ns (plusp (length ns))
-           (loop for x = e then (parent-element x)
-                 while x
-                 do (when (and (equal (namespace-uri (element-namespace x)) ns)
-                               (element-prefix x))
-                      (return (element-prefix x)))))))
+    (let ((e (namespace-lookup-element n)))
+      (and e ns (plusp (length ns)) (locate-prefix e ns))))
   (:method "lookupNamespaceURI" :str (n (prefix :str?))
-    (let ((e (if (element-p n) n (if (document-p n) (document-element n) (parent-element n))))
-          (prefix (if (equal prefix "") nil prefix)))
-      (cond ((equal prefix "xml") (namespace-uri :xml))
-            ((equal prefix "xmlns") (namespace-uri :xmlns))
-            (t (loop for x = e then (parent-element x)
-                     while x
-                     do (when (equal (element-prefix x) prefix)
-                          (return (namespace-uri (element-namespace x)))))))))
+    (let ((e (namespace-lookup-element n)))
+      (and e (locate-namespace e (if (equal prefix "") nil prefix)))))
   (:method "isDefaultNamespace" :bool (n (ns :str?))
-    (let ((e (if (element-p n) n (if (document-p n) (document-element n) (parent-element n))))
+    (let ((e (namespace-lookup-element n))
           (ns (if (equal ns "") nil ns)))
-      (equal ns (and e (loop for x = e then (parent-element x)
-                             while x
-                             do (when (null (element-prefix x))
-                                  (return (namespace-uri (element-namespace x)))))))))
+      (equal ns (and e (locate-namespace e nil)))))
   (:method "insertBefore" :node (n (node :node!) (child :node))
     (dom-insert n node child))
   (:method "appendChild" :node (n (node :node!)) (dom-insert n node nil))
@@ -543,8 +652,9 @@ like) stands for."
   (:method "replaceChildren" :void (n &rest nodes)
     (let ((node (nodes-to-node (node-owner n) nodes)))
       (check-insertion n node nil)
-      (remove-all-children n)
-      (insert-before n node nil)))
+      (with-mutation-batch (n)
+        (remove-all-children n)
+        (insert-before n node nil))))
   (:method "querySelector" :node (n (selector :str)) (dom-query n selector nil))
   (:method "querySelectorAll" :any (n (selector :str))
     (static-node-list (dom-query n selector t))))
@@ -621,12 +731,19 @@ like) stands for."
 
 (defun cd-units (node) (js-string (clairn.dom::character-data-data node)))
 
+(defun u32 (value)
+  "VALUE converted as WebIDL unsigned long does."
+  (let ((n (if (integerp value) value (value-to-number value))))
+    (cond ((integerp n) (mod n 4294967296))
+          ((or (nan-p n) (> (abs n) 1d300)) 0)
+          (t (mod (truncate n) 4294967296)))))
+
 (defun cd-replace (node offset count string)
   "Replace COUNT UTF-16 units at OFFSET of NODE's data by STRING."
   (let* ((data (cd-units node))
          (length (length data))
-         (offset (ldb (byte 32 0) offset))
-         (count (ldb (byte 32 0) count)))
+         (offset (u32 offset))
+         (count (u32 count)))
     (when (> offset length)
       (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
     (let ((end (min length (+ offset count))))
@@ -637,17 +754,17 @@ like) stands for."
   (:get "data" :str (n) (clairn.dom::character-data-data n))
   (:set "data" (n (v :lstr)) (set-text-content n v))
   (:get "length" :num (n) (length (cd-units n)))
-  (:method "substringData" :any (n (offset :int) (count :int))
+  (:method "substringData" :any (n offset count)
     (let* ((data (cd-units n)) (length (length data))
-           (offset (ldb (byte 32 0) offset)) (count (ldb (byte 32 0) count)))
+           (offset (u32 offset)) (count (u32 count)))
       (when (> offset length)
         (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
       (subseq data offset (min length (+ offset count)))))
   (:method "appendData" :void (n (data :str))
     (set-text-content n (concat (clairn.dom::character-data-data n) data)))
-  (:method "insertData" :void (n (offset :int) (data :str)) (cd-replace n offset 0 data))
-  (:method "deleteData" :void (n (offset :int) (count :int)) (cd-replace n offset count ""))
-  (:method "replaceData" :void (n (offset :int) (count :int) (data :str))
+  (:method "insertData" :void (n offset (data :str)) (cd-replace n offset 0 data))
+  (:method "deleteData" :void (n offset count) (cd-replace n offset count ""))
+  (:method "replaceData" :void (n offset count (data :str))
     (cd-replace n offset count data)))
 
 (definterface "Text"
@@ -665,9 +782,9 @@ like) stands for."
               while (text-p x)
               do (write-string (text-data x) out)))))
   (:get "assignedSlot" :any (n) :null)
-  (:method "splitText" :node (n (offset :int))
+  (:method "splitText" :node (n offset)
     (let* ((data (cd-units n)) (length (length data))
-           (offset (ldb (byte 32 0) offset)))
+           (offset (u32 offset)))
       (when (> offset length)
         (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
       (let ((new (make-text (node-document n) (lisp-string (subseq data offset)))))
@@ -702,26 +819,26 @@ like) stands for."
 (defun html-document-p (document)
   (not (getf (node-plist document) :xml)))
 
-(defun split-qualified-name (namespace qname)
-  "Validate and split QNAME: prefix and local name."
-  (check-name qname)
+(defun split-qualified-name (namespace qname &optional (kind :element))
+  "Validate and split QNAME (of an element or an attribute): prefix and local name."
   (let* ((colon (position #\: qname))
          (prefix (and colon (subseq qname 0 colon)))
          (local (if colon (subseq qname (1+ colon)) qname)))
-    (when (or (and colon (or (zerop colon) (zerop (length local)) (find #\: local)))
-              (and prefix (null namespace))
+    (when (or (and prefix (not (valid-namespace-prefix-p prefix)))
+              (not (if (eq kind :element)
+                       (valid-element-local-name-p local)
+                       (valid-attribute-local-name-p local))))
+      (dom-throw "InvalidCharacterError" "~S is not a valid qualified name" qname))
+    (when (or (and prefix (null namespace))
               (and (equal prefix "xml") (not (eq namespace :xml)))
               (and (or (equal qname "xmlns") (equal prefix "xmlns"))
                    (not (eq namespace :xmlns)))
               (and (eq namespace :xmlns)
                    (not (or (equal qname "xmlns") (equal prefix "xmlns")))))
-      (dom-throw (if (and colon (or (zerop colon) (zerop (length local)) (find #\: local)))
-                     "InvalidCharacterError"
-                     "NamespaceError")
-                 "~S is not a valid qualified name" qname))
+      (dom-throw "NamespaceError" "~S is not a valid qualified name" qname))
     (values prefix local)))
 
-(defun new-document (&key (url (document-url (window-document *window*))) xml
+(defun new-document (&key (url (clairn.url:parse-url "about:blank")) xml
                        (content-type "text/html"))
   (let ((d (make-document :url url :content-type content-type)))
     (when xml (setf (getf (node-plist d) :xml) t))
@@ -767,7 +884,7 @@ like) stands for."
     (tag-name-ns-collection d ns name))
   (:method "getElementsByClassName" :any (d (names :str)) (class-name-collection d names))
   (:method "createElement" :node (d (name :str) &optional options)
-    (check-name name)
+    (check-name name :element)
     (let ((e (create-element d (if (html-document-p d) (ascii-downcase name) name))))
       (let ((is (if (js-object-p options) (dict-get options "is") :undefined)))
         (unless (eq is :undefined)
@@ -801,11 +918,11 @@ like) stands for."
       (hierarchy-error "A shadow root cannot be adopted"))
     (adopt-node node d))
   (:method "createAttribute" :any (d (name :str))
-    (check-name name)
+    (check-name name :attribute)
     (make-attr-wrapper (make-attr (if (html-document-p d) (ascii-downcase name) name) "") nil))
   (:method "createAttributeNS" :any (d (ns :str?) (qname :str))
     (let ((namespace (namespace-from-uri ns)))
-      (multiple-value-bind (prefix local) (split-qualified-name namespace qname)
+      (multiple-value-bind (prefix local) (split-qualified-name namespace qname :attribute)
         (make-attr-wrapper (make-attr qname "" namespace prefix local) nil))))
   (:method "createEvent" :any (d (name :str)) (create-legacy-event name))
   ;; -- HTML
@@ -920,6 +1037,8 @@ like) stands for."
   (:method "createHTMLDocument" :node (d &optional (title :str?))
     (build-html-document title))
   (:method "createDocument" :node (d (ns :str?) (qname :lstr) &optional (doctype :node))
+    (unless (or doctype (nullish (arg %args 2)))
+      (js-type-error "createDocument: the doctype is not a DocumentType"))
     (let* ((namespace (namespace-from-uri ns))
            (new (new-document :xml t
                               :content-type (case namespace
@@ -932,6 +1051,6 @@ like) stands for."
           (append-child new (create-element new local (or namespace :none) prefix))))
       new))
   (:method "createDocumentType" :node (d (name :str) (public :str) (system :str))
-    (check-name name)
+    (check-name name :doctype)
     (make-doctype d name public system))
   (:method "hasFeature" :bool (d) t))

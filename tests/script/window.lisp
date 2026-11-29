@@ -105,3 +105,9 @@
     "w.foo = 5; w.eval('foo + 1') + document.title + (document.defaultView === window)" "6true"
     "var l = []; w.setTimeout(() => l.push('t'), 0); w.addEventListener('message', e => l.push(e.data)); w.postMessage('m', '*'); 'x'" "x"
     "l.join()" "m,t"))
+
+(deftest shadow-trees
+  (js-all "<!doctype html><body><div id=host><span slot=a>light</span></div></body>"
+    "var log = []; customElements.define('x-in', class extends HTMLElement { connectedCallback() { log.push('in connected ' + this.isConnected) } }); var host = document.getElementById('host'); var root = host.attachShadow({mode: 'open'}); root.innerHTML = '<p>shadow <slot name=a></slot><x-in></x-in></p>'; log.join()" "in connected true"
+    "root.querySelector('p').isConnected + ',' + (root.querySelector('p').getRootNode() === root) + ',' + (root.querySelector('p').getRootNode({composed: true}) === document) + ',' + (document.querySelector('p') === null)" "true,true,true,true"
+    "var path = []; host.addEventListener('ping', e => path.push('host')); root.addEventListener('ping', e => path.push('root')); root.querySelector('p').dispatchEvent(new Event('ping', {bubbles: true, composed: true})); root.querySelector('p').dispatchEvent(new Event('ping', {bubbles: true})); path.join()" "root,host,root"))
