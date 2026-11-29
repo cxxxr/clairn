@@ -305,4 +305,5 @@
   :components ((:file "window")
                (:file "stacking")
                (:file "canvas")
-               (:file "svg-text")))
+               (:file "svg-text")
+               (:file "fonts")))

@@ -208,9 +208,9 @@
       return this.rasterize(image, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
     } catch (e) { return null; }
   },
-  async addFont(family, bytes, weight, style) {
+  async addFont(family, bytes, weight, style, unicodeRange) {
     try {
-      const face = new FontFace(family, bytes, { weight, style });
+      const face = new FontFace(family, bytes, { weight, style, unicodeRange });
       await face.load();
       document.fonts.add(face);
       return true;
@@ -343,14 +343,20 @@ fontconfig gives for a name it does not know, as on SBCL."
                            :underline-thickness (max 1d0 (fround (/ size 16d0)))
                            :data (make-font-data :css css)))))))
 
-(defun register-web-font (family octets weight-min weight-max italic)
+(defun register-web-font (family octets weight-min weight-max italic &optional ranges)
   "Make the font file in OCTETS the font of FAMILY for the weights
-WEIGHT-MIN..WEIGHT-MAX.  True when the file could be used."
+WEIGHT-MIN..WEIGHT-MAX and the characters of RANGES (a list of (low . high)
+code points; NIL: all).  True when the file could be used."
   (let ((ok (js:await (js:call (gfx) "addFont" family (js:from-octets octets)
                                (if (= weight-min weight-max)
                                    (format nil "~D" weight-min)
                                    (format nil "~D ~D" weight-min weight-max))
-                               (if italic "italic" "normal")))))
+                               (if italic "italic" "normal")
+                               (if ranges
+                                   (format nil "~{U+~X-~X~^, ~}"
+                                           (loop for (low . high) in ranges
+                                                 collect low collect high))
+                                   "U+0-10FFFF")))))
     (when ok
       ;; what was measured before may have used another font for this family
       (clrhash *fonts*))

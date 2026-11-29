@@ -92,7 +92,7 @@
   "The best match of fontconfig for PATTERN: (family file index), cached."
   (or (gethash pattern *fc-cache*)
       (setf (gethash pattern *fc-cache*)
-            (or (and (fontconfig-p) (ignore-errors (fc-match-library pattern)))
+            (or (and (fontconfig-p) (handler-case (fc-match-library pattern) (error () nil)))
                 ;; without the library: the fc-match program
                 (let* ((text (run-shell-command "fc-match" "-f" "%{family[0]}|%{file}|%{index}"
                                                 pattern))
@@ -199,6 +199,7 @@
   (oblique nil)              ; slant the glyphs: the face has no italic
   (embolden nil)             ; thicken the glyphs: the face has no bold
   (size 16d0 :type double-float)
+  (ranges nil)                        ; of a web font: its unicode-range (NIL: all)
   (scale 1d0 :type double-float)      ; for bitmap strikes: wanted size / strike size
   (glyphs (make-hash-table)))         ; glyph index -> GLYPH
 
@@ -305,6 +306,9 @@
 
 (defstruct font-data
   (faces '())                ; list of SIZED-FACE: the first matching family, then fallbacks
+  ;; the faces of the families in order (web fonts with a unicode-range
+  ;; that come before the first available font, and those of its family)
+  (ordered '())
   (chars (make-hash-table))  ; char code -> (sized-face . glyph-index), or :missing
   (shapes (make-hash-table :test 'equal))   ; string -> its SHAPED glyphs
   weight italic)
@@ -316,8 +320,8 @@
 
 (defun face-vertical-metrics (face size)
   "Ascent, descent and line gap of FACE at SIZE px, unrounded."
-  (let* ((pointer (face-pointer face))
-         (upm (face-units-per-em face)))
+  (let ((pointer (face-pointer face))
+        (upm (face-units-per-em face)))
     (if (not (face-scalable face))
         (values (* size 0.95d0) (* size 0.25d0) 0d0)
         (let ((os2 (%ft-get-sfnt-table pointer 2))
@@ -340,15 +344,17 @@
 ;;; Web fonts: faces made from font files that pages bring (@font-face).
 
 (defvar *web-fonts* (make-hash-table :test 'equal)
-  "Lowercase family -> list of (weight-min weight-max italic face).")
+  "Lowercase family -> list of (weight-min weight-max italic face ranges),
+in the order of the @font-face rules.")
 
 (cffi:defcfun ("FT_New_Memory_Face" %ft-new-memory-face) :int
   (library :pointer) (base :pointer) (size :long) (index :long) (face :pointer))
 
-(defun register-web-font (family octets weight-min weight-max italic)
+(defun register-web-font (family octets weight-min weight-max italic &optional ranges)
   "Make the font file in OCTETS (TrueType, OpenType, WOFF, WOFF2) the
-font of FAMILY for the weights WEIGHT-MIN..WEIGHT-MAX.  True when the file
-could be used."
+font of FAMILY for the weights WEIGHT-MIN..WEIGHT-MAX and the characters
+of RANGES (a list of (low . high) code points; NIL: all).  True when the
+file could be used."
   (let ((memory (cffi:foreign-alloc :uint8 :count (length octets))))   ; kept: the face uses it
     (dotimes (i (length octets))
       (setf (cffi:mem-aref memory :uint8 i) (aref octets i)))
@@ -360,25 +366,58 @@ could be used."
                 (made (make-face :pointer pointer :file (concat "web font " family)
                                  :units-per-em (max 1 (cffi:mem-ref pointer :uint16 136))
                                  :scalable (logtest flags 1))))
-           (push (list weight-min weight-max (and italic t) made)
-                 (gethash (ascii-downcase family) *web-fonts*))
+           (setf (gethash (ascii-downcase family) *web-fonts*)
+                 (append (gethash (ascii-downcase family) *web-fonts*)
+                         (list (list weight-min weight-max (and italic t) made ranges))))
            ;; fonts opened before may have used another face for this family
            (clrhash *fonts*)
            t))
         (t (cffi:foreign-free memory) nil)))))
 
-(defun web-font-face (family weight italic)
-  "The registered face for the family (a string), or NIL."
+(defun web-font-faces (family weight italic)
+  "The registered faces of the family (a string) that match WEIGHT and
+ITALIC best, in order: a list of (face . ranges)."
   (let ((entries (gethash (ascii-downcase family) *web-fonts*))
-        (best nil) (best-score nil))
-    (dolist (entry entries best)
-      (destructuring-bind (min max face-italic face) entry
+        (best '()) (best-score nil))
+    (dolist (entry entries (nreverse best))
+      (destructuring-bind (min max face-italic face ranges) entry
         (let ((score (+ (cond ((<= min weight max) 0)
                               ((< weight min) (- min weight))
                               (t (- weight max)))
                         (if (eq face-italic (and italic t)) 0 2000))))
-          (when (or (null best-score) (< score best-score))
-            (setf best face best-score score)))))))
+          (cond ((or (null best-score) (< score best-score))
+                 (setf best (list (cons face ranges)) best-score score))
+                ((= score best-score)
+                 (push (cons face ranges) best))))))))
+
+(defun ranges-have-p (ranges code)
+  (or (null ranges)
+      (dolist (range ranges nil)
+        (when (<= (car range) code (cdr range)) (return t)))))
+
+(defun font-family-faces (families weight italic)
+  "The faces for the computed font-family FAMILIES: the first available
+face (the first whose unicode-range has the space), and the list of
+(face . ranges) to look characters up in, in order: the faces of web fonts
+before it, its own and those of its family."
+  (let ((ordered '()))
+    (dolist (family families)
+      (let ((web (and (stringp family) (web-font-faces family weight italic))))
+        (if web
+            (progn
+              (setf ordered (append ordered web))
+              (let ((first (find-if (lambda (entry) (ranges-have-p (cdr entry) 32)) web)))
+                (when first
+                  (return-from font-family-faces (values (car first) ordered)))))
+            (let ((m (resolve-family family weight italic)))
+              (when m
+                (let ((face (open-face (second m) (third m))))
+                  (unless (eq face :missing)
+                    (return-from font-family-faces
+                      (values face (append ordered (list (cons face nil))))))))))))
+    (let* ((m (match-with-style (default-family) weight italic))
+           (face (open-face (second m) (third m))))
+      (values face (append ordered (list (cons face nil)))))))
 
 (defun open-font (families size weight italic)
   "The FONT for the computed font-family FAMILIES at SIZE px."
@@ -386,18 +425,18 @@ could be used."
          (key (list families size weight italic)))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
-              (let* ((match (or (dolist (family families nil)
-                                  (let ((web (and (stringp family)
-                                                  (web-font-face family weight italic))))
-                                    (when web (return web)))
-                                  (let ((m (resolve-family family weight italic)))
-                                    (when m
-                                      (let ((face (open-face (second m) (third m))))
-                                        (unless (eq face :missing) (return face))))))
-                                (let ((m (match-with-style (default-family) weight italic)))
-                                  (open-face (second m) (third m)))))
-                     (sized (make-sized match size weight italic))
-                     (data (make-font-data :faces (list sized) :weight weight :italic italic))
+              (multiple-value-bind (match entries) (font-family-faces families weight italic)
+               (let* ((ordered (mapcar (lambda (entry)
+                                         (let ((sized (make-sized (car entry) size weight
+                                                                  italic)))
+                                           (setf (sized-face-ranges sized) (cdr entry))
+                                           sized))
+                                       entries))
+                      (sized (or (find match ordered :key #'sized-face-face)
+                                 (make-sized match size weight italic)))
+                      (data (make-font-data :faces (list sized)
+                                            :ordered (and (rest ordered) ordered)
+                                            :weight weight :italic italic))
                      (font (make-font :key key :families families :size size :weight weight
                                       :italic italic :data data)))
                 (multiple-value-bind (ascent descent gap) (face-vertical-metrics match size)
@@ -424,7 +463,7 @@ could be used."
                         (font-underline-thickness font)
                         (max 1d0 (fround (* scale (cffi:mem-ref pointer :int16 150))))))
                 (setf (font-space-width font) (char-width font #\Space))
-                font)))))
+                font))))))
 
 (defun fallback-face-for (font code &optional color)
   "A SIZED-FACE with a glyph for the character CODE that is not among the
@@ -451,7 +490,13 @@ faces of FONT yet; NIL when fontconfig knows none.  With COLOR, a color
          (entry (gethash code (font-data-chars data))))
     (cond ((null entry)
            (setf entry
-                 (or (dolist (sized (font-data-faces data) nil)
+                 (or (dolist (sized (font-data-ordered data) nil)
+                       ;; the faces of the families, each for its unicode-range
+                       (when (ranges-have-p (sized-face-ranges sized) code)
+                         (let ((index (%ft-get-char-index (face-pointer (sized-face-face sized))
+                                                          code)))
+                           (when (plusp index) (return (cons sized index))))))
+                     (dolist (sized (font-data-faces data) nil)
                        (let ((index (%ft-get-char-index (face-pointer (sized-face-face sized))
                                                         code)))
                          (when (plusp index) (return (cons sized index)))))
@@ -563,11 +608,11 @@ per em), so advances are exact and are scaled to px here."
           (cffi:foreign-funcall "hb_shape" :pointer font :pointer buffer
                                            :pointer (cffi:null-pointer) :uint 0 :void)
           (cffi:with-foreign-object (count :uint)
-            (let* ((infos (cffi:foreign-funcall "hb_buffer_get_glyph_infos"
-                                                :pointer buffer :pointer count :pointer))
-                   (positions (cffi:foreign-funcall "hb_buffer_get_glyph_positions"
-                                                    :pointer buffer :pointer count :pointer))
-                   (glyphs (cffi:mem-ref count :uint)))
+            (let ((infos (cffi:foreign-funcall "hb_buffer_get_glyph_infos"
+                                               :pointer buffer :pointer count :pointer))
+                  (positions (cffi:foreign-funcall "hb_buffer_get_glyph_positions"
+                                                   :pointer buffer :pointer count :pointer))
+                  (glyphs (cffi:mem-ref count :uint)))
               (loop for i from 0 below glyphs
                     collect (make-shaped
                              sized
