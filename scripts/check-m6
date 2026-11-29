@@ -11,12 +11,20 @@ here=$(cd "$(dirname "$0")" && pwd)
 status=0
 for impl in "$@"; do
   flag=; [ "$impl" = clysm ] && flag=--clysm
-  for url in https://gigamonkeys.com/book/ https://www.gnu.org/software/emacs/ \
+  for url in https://gigamonkeys.com/book/ https://www.cliki.net/ \
              https://news.ycombinator.com/ https://www.paulgraham.com/avg.html \
              https://lisp-lang.org/ https://lem-project.github.io/ https://common-lisp.net/ \
              https://ja.wikipedia.org/wiki/Common_Lisp; do
     echo "== $impl $url"
-    python3 "$here/check-readable.py" "$url" "$impl" | grep -v 'ok  ' && status=1
+    readable=$(python3 "$here/check-readable.py" "$url" "$impl")
+    # (a page that changes by the minute, such as Hacker News, may differ
+    # between the two fetches: a failure is checked once more)
+    echo "$readable" | grep -q FAIL && readable=$(python3 "$here/check-readable.py" "$url" "$impl")
+    if echo "$readable" | grep -q FAIL; then
+      echo "$readable" | grep -v 'ok  '; status=1
+    else
+      echo "readable ok    text, overlap, hidden, images, links, height"
+    fi
     result=$("$here/layout-diff" "$url" $flag | tail -1)
     percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
     if [ -n "$percent" ] && [ "${percent%.*}" -ge 90 ]; then

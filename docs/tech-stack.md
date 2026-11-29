@@ -6,6 +6,7 @@
 
 - 作成日: 2026-11-29
 - 更新日: 2026-11-29(ゴールと前提だけに絞り、ゴールを実際のサイトで定めた)
+- 更新日: 2026-11-29(M6 の float の対象を `www.gnu.org/software/emacs/` から `www.cliki.net` に入れ替えた。開発環境から `www.gnu.org` に接続できず、確認できないため)
 
 ## 1. ゴール
 
@@ -72,7 +73,7 @@ clysm ではネイティブライブラリを呼べず、SBCL では JavaScript 
 | M3 スタイル | 各要素の計算済みスタイルを出せ、Chrome の開発者ツールが示す値と一致する | `https://example.com/`<br>`https://text.npr.org/`<br>`https://www.sbcl.org/` |
 | M4 表示 | ウィンドウに表示され、「読める」を満たす | `https://example.com/`<br>`https://text.npr.org/`<br>`https://www.lispworks.com/documentation/HyperSpec/Body/f_mapc_.htm`(CSS なしの HTML)<br>青空文庫の「羅生門」(日本語、ルビ) |
 | M5 閲覧 | 「読める」と「たどれる」を満たす。画像が表示される | Common Lisp HyperSpec(`https://www.lispworks.com/documentation/HyperSpec/Front/index.htm` から関数のページへ行き、戻る)<br>`https://text.npr.org/`(トップから記事へ行き、戻る)<br>`https://www.sbcl.org/` |
-| M6 レイアウト | 「見られる」の3つをすべて満たす | `https://gigamonkeys.com/book/`、`https://www.gnu.org/software/emacs/`(float)<br>`https://news.ycombinator.com/`、`https://www.paulgraham.com/avg.html`(table)<br>`https://lisp-lang.org/`、`https://lem-project.github.io/`、`https://common-lisp.net/`(flexbox)<br>`https://ja.wikipedia.org/wiki/Common_Lisp`(最終のゴールの1つめ) |
+| M6 レイアウト | 「見られる」の3つをすべて満たす | `https://gigamonkeys.com/book/`、`https://www.cliki.net/`(float)<br>`https://news.ycombinator.com/`、`https://www.paulgraham.com/avg.html`(table)<br>`https://lisp-lang.org/`、`https://lem-project.github.io/`、`https://common-lisp.net/`(flexbox)<br>`https://ja.wikipedia.org/wiki/Common_Lisp`(最終のゴールの1つめ) |
 | M7 JavaScript | 「見られる」の3つをすべて満たす。TodoMVC では、項目の追加、完了、削除ができる | `https://todomvc.com/examples/javascript-es6/dist/`、`https://todomvc.com/examples/react/dist/`(内容を JavaScript で組み立てる)<br>`https://www.nhk.or.jp/`(JavaScript がないと何も表示されない)<br>`https://github.com/cxxxr/clysm`、`https://www.yahoo.co.jp/`、`https://zenn.dev/`(最終のゴールの残り) |
 
 M6 までのサイトは、JavaScript を実行しなくても本文が HTML に入っている。M6 では、JavaScript を実行しない状態の Chrome と見比べる。
@@ -89,7 +90,7 @@ M6 までのサイトは、JavaScript を実行しなくても本文が HTML に
 | 青空文庫「羅生門」(Shift_JIS) | 21 KB | 5 KB | 0 | 0 | 0 | 0 | ある(ルビ129個) |
 | www.sbcl.org | 3 KB | 4 KB | 2 | 0 | 0 | 0 | ある |
 | gigamonkeys.com/book | 8 KB | 3 KB | 4 | 0 | 0 | 0 | ある |
-| www.gnu.org/software/emacs | 13 KB | 24 KB | 15 | 0 | 0 | 0 | ある |
+| www.cliki.net | 13 KB | 8 KB | 10 | 0 | 0 | 0 | ある |
 | news.ycombinator.com | 33 KB | 7 KB | 0 | 0 | 0 | 4 | ある |
 | paulgraham.com/avg.html | 39 KB | なし | 0 | 0 | 0 | 6 | ある(`<font>` を使う古い HTML) |
 | lisp-lang.org | 15 KB | 47 KB | 0 | 14 | 0 | 0 | ある |
