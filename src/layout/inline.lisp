@@ -1021,7 +1021,15 @@ CONTAINER): positions the fragments and aligns them."
 
 ;;; ---- ellipsis
 
-(defun ellipsize-line (line right always)
+(defun note-cut-text (container string start end)
+  "Remember that STRING[START,END) of CONTAINER's text is not shown (for
+the `shown` command)."
+  (when (and container string (< start end))
+    (setf (getf (box-plist container) :clamped-text)
+          (concat (or (getf (box-plist container) :clamped-text) "")
+                  " " (subseq string start end)))))
+
+(defun ellipsize-line (line right always &optional container)
   "Cut the text of LINE so that it ends at RIGHT (a x in the container's
 coordinates) with an ellipsis.  ALWAYS: add the ellipsis even when the line
 fits (the line is the last one shown of a clamped block)."
@@ -1056,10 +1064,12 @@ fits (the line is the last one shown of a clamped block)."
                                                                    (1+ i))))
                                 (when (> (+ (frag-x f) w) limit) (return))
                                 (setf cut (1+ i) width w))))
+                   (note-cut-text container text cut (frag-end f))
                    (setf (frag-end f) cut (frag-width f) width)
                    (push f kept)
                    (setf end-x (max end-x (+ (frag-x f) width)) owner f)))
                 (t
+                 (note-cut-text container (box-text (frag-box f)) (frag-start f) (frag-end f))
                  (setf (box-fragments (frag-box f))
                        (remove f (box-fragments (frag-box f)))))))
             (let ((dots (make-frag :kind :text :box (frag-box owner) :x end-x
@@ -1111,6 +1121,16 @@ depend on them."
       ;; -webkit-line-clamp: only the first lines, the last one ending in "…"
       (let ((clamp (sref (box-style box) +-webkit-line-clamp+)))
         (when (and (integerp clamp) (plusp clamp) (> (length lines) clamp))
+          ;; (the text of the last line shown and of the lines left out is
+          ;; kept, for the `shown` command)
+          (setf (getf (box-plist box) :clamped-text)
+                (with-output-to-string (out)
+                  (dolist (line (nthcdr (1- clamp) lines))
+                    (write-char #\Space out)
+                    (dolist (f (line-fragments line))
+                      (when (and (eq (frag-kind f) :text) (box-text (frag-box f)))
+                        (write-string (box-text (frag-box f)) out
+                                      :start (frag-start f) :end (frag-end f)))))))
           (dolist (line (nthcdr clamp lines))
             (dolist (f (line-fragments line))
               (setf (box-fragments (frag-box f)) (remove f (box-fragments (frag-box f))))))
@@ -1124,7 +1144,7 @@ depend on them."
         (dolist (line lines)
           (when (> (+ (line-x line) (line-width line))
                    (+ (box-content-x box) content-width 0.5d0))
-            (ellipsize-line line (+ (box-content-x box) content-width) nil))))
+            (ellipsize-line line (+ (box-content-x box) content-width) nil box))))
       (setf (box-lines box) lines)
       (setf (box-baseline box) (and lines (line-baseline (first lines))))
       (setf (getf (box-plist box) :bottom-margin) nil)

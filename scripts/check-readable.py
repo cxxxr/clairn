@@ -28,7 +28,7 @@ def words(text):
 
 shown = subprocess.run([os.path.join(here, 'clairn-' + impl), 'shown', url] + ([] if js else ['--nojs']),
                        capture_output=True, text=True, timeout=180)
-texts, images, links, page = [], [], [], (0, 0)
+texts, images, links, page, clamped = [], [], [], (0, 0), []
 for line in shown.stdout.splitlines():
     kind, _, rest = line.partition(' ')
     if kind == 'page':
@@ -36,6 +36,8 @@ for line in shown.stdout.splitlines():
     elif kind == 'text':
         x, y, w, h, vis, s = rest.split(' ', 5)
         texts.append((int(x), int(y), int(w), int(h), int(vis), s))
+    elif kind == 'clamped':
+        clamped.append(rest)
     elif kind == 'image':
         images.append(tuple(int(v) for v in rest.split()))
     elif kind == 'link':
@@ -44,7 +46,9 @@ if not page[0]:
     print('clairn failed:', shown.stderr[-400:])
     sys.exit(2)
 
-expr = '''JSON.stringify({
+# (the contents of a closed <details> are not shown, though Chrome lays them out)
+expr = '''document.querySelectorAll('details:not([open]) > :not(summary)').forEach((e) => e.remove()),
+JSON.stringify({
   text: document.body.innerText,
   images: [...document.images].filter((i) => i.naturalWidth > 0 && i.getClientRects().length > 0 && i.getBoundingClientRect().width > 0).length,
   links: [...document.querySelectorAll('a[href]')].filter((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length,
@@ -65,6 +69,8 @@ for t in ordered:
         runs.append(t[5])
     previous = t
 ours = collections.Counter(w for r in runs for w in words(r))
+# text that a line clamp cuts off is in Chrome's innerText: count it as shown
+ours = ours | (ours + collections.Counter(w for c in clamped for w in words(c)))
 theirs = collections.Counter(words(ref['text']))
 missing = theirs - ours
 total = sum(theirs.values())

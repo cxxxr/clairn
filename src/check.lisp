@@ -5,7 +5,8 @@
 
 (define-command "shown" (url &optional (width "1280") (height "720"))
   "shown URL [WIDTH HEIGHT]: print what the page shows, one item a line:
-text X Y W H string | image X Y W H | link X Y W H href | page W H"
+text X Y W H VISIBLE% string | image X Y W H | link X Y W H href | page W H |
+clamped string (text cut off by -webkit-line-clamp)"
   (let* ((page (clairn.browser:load-page url :width (parse-integer width)
                                              :height (parse-integer height))))
     (clairn.browser:load-images page)
@@ -48,6 +49,11 @@ text X Y W H string | image X Y W H | link X Y W H href | page W H"
                       (format t "image ~D ~D ~D ~D~%"
                               (round (svref item 1)) (round (svref item 2))
                               (round (svref item 3)) (round (svref item 4))))))))
+      ;; text that -webkit-line-clamp leaves out (it is in Chrome's innerText)
+      (clairn.layout:do-boxes (box viewport)
+        (let ((text (getf (clairn.layout:box-plist box) :clamped-text)))
+          (when text
+            (format t "clamped ~A~%" (substitute #\Space #\Newline text)))))
       (clairn.dom:do-descendants (node (clairn.browser:page-document page))
         (when (and (clairn.dom:element-p node)
                    (string= (clairn.dom:element-local-name node) "a")
