@@ -123,18 +123,23 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
   // requests in flight, for pages that scripts build
-  let inflight = 0, lastNetwork = Date.now();
+  // (requestId -> when it started)
+  const open = new Map();
+  let lastNetwork = Date.now();
   if (!nojs) {
     await send('Network.enable', {}, sessionId);
-    const open = new Set();
     listeners.push((msg) => {
       if (msg.sessionId !== sessionId || !msg.params) return;
-      if (msg.method === 'Network.requestWillBeSent') open.add(msg.params.requestId);
+      if (msg.method === 'Network.requestWillBeSent') open.set(msg.params.requestId, Date.now());
       else if (msg.method === 'Network.loadingFinished' || msg.method === 'Network.loadingFailed') open.delete(msg.params.requestId);
       else return;
-      inflight = open.size; lastNetwork = Date.now();
+      lastNetwork = Date.now();
     });
   }
+  // a request that started less than OPEN ms ago and has not ended (one
+  // open for longer is a long poll or a stream, which stays open)
+  const OPEN = 5000;
+  const young = () => { const now = Date.now(); for (const t of open.values()) if (now - t < OPEN) return true; return false; };
   const loaded = waitFor('Page.loadEventFired', sessionId, 20000);
   // (not awaited: navigating to a host that does not answer never returns)
   send('Page.navigate', { url }, sessionId).catch(() => {});
@@ -155,15 +160,20 @@ try {
       }
     }
   };
-  // pages that scripts build: wait until the number of elements has not
-  // changed for QUIET ms (at most LIMIT ms) and no request has started or
-  // ended for QUIET ms (a few may stay open)
+  // pages that scripts build: wait until the document (its URL, the
+  // number of elements, the scrolling) has not changed for QUIET ms (at
+  // most LIMIT ms), no request has started or ended for QUIET ms and none
+  // that started recently is still open.  (A router that changes the
+  // page after a click, as Next.js does, fetches first and changes the
+  // URL and the page when the answer is there; a smooth scroll moves the
+  // page for a while.)
   const settle = async (quiet, limit) => {
     let last = -1, since = Date.now();
     const start = Date.now();
     while (Date.now() - start < limit &&
-           (Date.now() - since < quiet || Date.now() - lastNetwork < quiet)) {
-      const value = await evaluate('document.readyState + document.getElementsByTagName("*").length');
+           (Date.now() - since < quiet || Date.now() - lastNetwork < quiet || young())) {
+      const value = await evaluate('[document.readyState, location.href, document.getElementsByTagName("*").length,'
+                                   + ' Math.round(scrollY)].join(" ")');
       if (value !== last) { last = value; since = Date.now(); }
       await sleep(100);
     }
@@ -185,16 +195,27 @@ try {
         await mouse('mouseWheel', width / 2, height / 2, { deltaX: 0, deltaY: parseFloat(arg) });
       } else if (name === 'click-on') {
         // as Clairn: the first matching element with an area, its middle
-        // brought into view when it is not in view
-        const at = await evaluate(`(() => {
+        // brought into view when it is not in view.  (The scroll is
+        // instant, whatever scroll-behavior says: a smooth scroll would
+        // still move the element when it is clicked.  The click waits
+        // until the element stays where it is.)
+        const where = `(() => {
           const e = [...document.querySelectorAll(${JSON.stringify(arg)})].find((e) => {
             const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
           if (!e) return null;
           let r = e.getBoundingClientRect();
           const middle = r.top + r.height / 2;
           if (!(middle > 0 && middle < innerHeight)) {
-            scrollTo(scrollX, scrollY + middle - innerHeight / 2); r = e.getBoundingClientRect(); }
-          return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+            scrollTo({ left: scrollX, top: scrollY + middle - innerHeight / 2, behavior: 'instant' });
+            r = e.getBoundingClientRect(); }
+          return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
+        let at = await evaluate(where);
+        for (let i = 0; at && i < 30; i++) {
+          await sleep(100);
+          const again = await evaluate(where);
+          if (!again || (again[0] === at[0] && again[1] === at[1])) { at = again; break; }
+          at = again;
+        }
         if (!at) { process.stdout.write(`no element ${arg}\n`); continue; }
         await mouse('mouseMoved', at[0], at[1]);
         await mouse('mousePressed', at[0], at[1], { button: 'left', clickCount: 1 });
