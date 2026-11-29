@@ -131,3 +131,31 @@
     (is (plusp (length frames)))
     (dolist (frame frames)
       (is (search "\"nav#side\",0,0,800,50]" frame)))))
+
+#-clysm
+(deftest history-state-set-while-the-page-loads-is-kept
+  ;; replaceState and pushState of the scripts that run while the page
+  ;; loads go into its history entries: going back gives their state (as
+  ;; Next.js expects); it was null
+  (let ((browser (open-test-browser
+                  "<script>history.replaceState({page: 'first'}, '', '#a'); history.pushState({page: 'load'}, '', '#b'); addEventListener('popstate', e => { document.title = 'pop:' + JSON.stringify(e.state) })</script>")))
+    (is-equal "2" (browser-js browser "history.length"))
+    (is (clairn.util:string-suffix-p "#b" (clairn.browser:browser-url browser)))
+    (browser-js browser "history.pushState({page: 'second'}, ''); 1")
+    (is-equal "3" (browser-js browser "history.length"))
+    (clairn.browser:browser-back browser)
+    (is-equal "pop:{\"page\":\"load\"} #b"
+              (browser-js browser "document.title + ' ' + location.hash"))
+    (clairn.browser:browser-back browser)
+    (is-equal "pop:{\"page\":\"first\"} #a {\"page\":\"first\"}"
+              (browser-js browser "document.title + ' ' + location.hash + ' ' + JSON.stringify(history.state)"))
+    (is (clairn.util:string-suffix-p "#a" (clairn.browser:browser-url browser)))))
+
+#-clysm
+(deftest scroll-by-scripts-while-the-page-loads-is-shown
+  ;; window.scrollTo while the page loads: the window shows the page
+  ;; scrolled there (it showed the top while scrollY said 1000)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:5000px'>x</div><script>scrollTo(0, 1000)</script>")))
+    (is (= 1000 (clairn.browser:browser-scroll-y browser)))
+    (is-equal "1000" (browser-js browser "scrollY"))))

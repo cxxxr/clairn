@@ -401,7 +401,13 @@
                        (setf (getf (page-data page) :pending-navigation) (cons url keys)))))
      :history-push (lambda (url replace state)
                      (let ((f (hook :history-push)))
-                       (when f (funcall f url replace state))))
+                       (if f
+                           (funcall f url replace state)
+                           ;; while the page loads it has no history entry
+                           ;; yet: the window adds these to it (ADOPT-LOAD-HISTORY)
+                           (setf (getf (page-data page) :load-history)
+                                 (append (getf (page-data page) :load-history)
+                                         (list (list url replace state)))))))
      :history-go (lambda (delta)
                    (let ((f (hook :history-go)))
                      (when f (funcall f delta))))

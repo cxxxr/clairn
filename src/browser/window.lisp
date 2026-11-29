@@ -113,6 +113,16 @@
            (setf (browser-index browser) (1- (length history)))))
     (setf (browser-url-text browser) (browser-url browser))))
 
+(defun adopt-load-history (browser)
+  "The replaceState and pushState of the scripts that ran while the page
+shown loaded, applied now that the page has its history entry."
+  (let ((page (browser-page browser)))
+    (when page
+      (let ((changes (getf (page-data page) :load-history)))
+        (remf (page-data page) :load-history)
+        (loop for (url replace state) in changes
+              do (history-push-state browser page url replace state))))))
+
 (defun fragment-target (browser fragment)
   "The element whose id (or the anchor whose name) is FRAGMENT, or nil."
   (let ((document (page-document (browser-page browser)))
@@ -143,7 +153,8 @@
   (handler-case
       (let* ((url (or (clairn.url:parse-url url-string)
                       (error "~S is not a URL" url-string)))
-             (current (browser-page browser)))
+             (current (browser-page browser))
+             (script-y nil))           ; where the scripts scrolled while the page loaded
         (cond
           ((and current (clairn.url:url-fragment url) (null request)
                 (clairn.url:url-equal url (page-url current) :fragment nil))
@@ -165,6 +176,9 @@
                      do (when (eq (fourth entry) current)
                           (setf (fourth entry) nil))))
              (setf (browser-page browser) page)
+             (when (plusp (page-scroll-y page))
+               (setf script-y (page-scroll-y page)
+                     (page-scroll-y page) 0d0))
              (when (page-window page)
                (install-page-hooks browser page)
                ;; a navigation that the scripts asked for while the page loaded
@@ -176,10 +190,10 @@
               (browser-error browser) nil
               (browser-hover browser) nil
               (browser-url-text browser) (browser-url browser))
-        (if scroll-y
-            (set-scroll browser scroll-y)
-            (when (clairn.url:url-fragment url)
-              (scroll-to-fragment browser (clairn.url:url-fragment url))))
+        (cond (scroll-y (set-scroll browser scroll-y))
+              ((clairn.url:url-fragment url)
+               (scroll-to-fragment browser (clairn.url:url-fragment url)))
+              (script-y (set-scroll browser script-y)))
         t)
     (error (e)
       (setf (browser-error browser) (format nil "~A" e))
@@ -203,7 +217,8 @@
             (t
              (setf (fill-pointer history) (1+ (browser-index browser)))
              (vector-push-extend entry history)
-             (setf (browser-index browser) (1- (length history))))))
+             (setf (browser-index browser) (1- (length history)))))
+      (adopt-load-history browser))
     t))
 
 (defun browser-go (browser delta)
@@ -233,6 +248,7 @@
           ((browser-load browser (first entry) (second entry))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
+           (adopt-load-history browser)
            t))))))
 
 (defun browser-back (browser) (browser-go browser -1))
@@ -243,7 +259,13 @@
     (let ((url (browser-url browser)) (scroll (browser-scroll-y browser)))
       (clear-resource-cache)
       (setf (browser-page browser) nil)
-      (browser-load browser url scroll))))
+      (when (browser-load browser url scroll)
+        (let ((index (browser-index browser))
+              (history (browser-history browser)))
+          (when (<= 0 index (1- (length history)))
+            (setf (fourth (aref history index)) (browser-page browser))))
+        (adopt-load-history browser)
+        t))))
 
 (defun browser-resize (browser width height)
   (setf (browser-width browser) (max 100 width)
