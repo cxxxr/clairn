@@ -389,6 +389,10 @@ shadow tree, the children of the host that are assigned to it."
   (let ((source (or (and (element-p node) (clairn.dom:element-template-content node)
                          nil)
                     node)))
+    ;; content-visibility: hidden: the contents are not rendered
+    (when (and (box-style box) (not (eq (box-kind box) :viewport))
+               (eq (sref (box-style box) +content-visibility+) :hidden))
+      (return-from build-children nil))
     (dolist (child (flat-tree-children source))
       (cond
         ((text-p child)

@@ -11,8 +11,9 @@ html, body, address, blockquote, center, dialog, div, figure, figcaption, footer
 header, hr, legend, listing, main, p, plaintext, pre, search, xmp, article, aside, h1, h2,
 h3, h4, h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, fieldset, details,
 summary, optgroup, option { display: block }
-[hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
+[hidden]:not([hidden=until-found i]), area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
 script, style, template, title { display: none }
+[hidden=until-found i] { content-visibility: hidden }
 [popover]:not(:popover-open) { display: none }
 dialog:not([open]) { display: none }
 input[type=hidden i] { display: none !important }

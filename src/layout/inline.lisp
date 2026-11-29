@@ -52,6 +52,61 @@
 (defparameter *no-break-after* "「『（〔［｛〈《【〘〖〝‘“«([{$¥£＄￥"
   "A line does not end with these.")
 
+(defun pair-kerning (font previous next)
+  "How much FONT moves the character NEXT towards PREVIOUS when they are
+set together (negative: closer).  Only asked for characters between which
+a line may break, which are measured apart otherwise."
+  (if (and (>= (char-code previous) #x2E80) (>= (char-code next) #x2E80))
+      (let ((pair (make-string 2)))
+        (setf (char pair 0) previous (char pair 1) next)
+        (let ((kern (- (clairn.platform:text-width font pair)
+                       (clairn.platform:char-width font previous)
+                       (clairn.platform:char-width font next))))
+          (if (< (abs kern) 0.01d0) 0d0 kern)))
+      0d0))
+
+(defvar *fallback-extents* (make-hash-table :test 'eq)
+  "font -> table: block of 256 character codes -> (ascent . descent) of
+the text of that block drawn in the font, or :SAME when they are the
+font's own.")
+
+(defun fallback-extent (font string start end)
+  "The ascent and descent of STRING[START,END) set in FONT when fonts of
+other scripts draw some of it and reach further than FONT; else NIL.
+(One character of each block of 256 codes is measured, once a font.)"
+  (declare (string string) (fixnum start end))
+  (let ((ascent nil) (descent nil) (table nil) (last-block -1))
+    (declare (fixnum last-block))
+    (loop for i from start below end
+          do (let ((code (char-code (char string i))))
+               (when (>= code #x250)
+                 (let ((block (ash code -8)))
+                   (unless (= block last-block)
+                     (setf last-block block)
+                     (unless table
+                       (setf table (or (gethash font *fallback-extents*)
+                                       (progn
+                                         (when (> (hash-table-count *fallback-extents*) 500)
+                                           (clrhash *fallback-extents*))
+                                         (setf (gethash font *fallback-extents*)
+                                               (make-hash-table))))))
+                     (let ((entry (gethash block table)))
+                       (unless entry
+                         (setf entry
+                               (multiple-value-bind (a d)
+                                   (clairn.platform:text-extent font string i (1+ i))
+                                 (if (and (<= a (clairn.platform:font-ascent font))
+                                          (<= d (clairn.platform:font-descent font)))
+                                     :same
+                                     (cons a d))))
+                         (setf (gethash block table) entry))
+                       (when (consp entry)
+                         (setf ascent (max (or ascent (clairn.platform:font-ascent font))
+                                           (car entry))
+                               descent (max (or descent (clairn.platform:font-descent font))
+                                            (cdr entry))))))))))
+    (values ascent descent)))
+
 (defun break-between-p (previous next word-break)
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
@@ -154,25 +209,26 @@ white space as its white-space property says."
     (declare (string raw) (fixnum n part-start))
     (setf (box-font box) font
           (box-fragments box) '())
-    (labels ((end-part ()
-               ;; the characters of OUT from PART-START are one text part
+    (labels ((end-part (&optional next)
+               ;; the characters of OUT from PART-START are one text part;
+               ;; NEXT: the character that follows it in the same text
                (let ((end (length out)))
                  (when (> end part-start)
                    (let ((width (+ (clairn.platform:text-width font out part-start end)
-                                   (* letter-spacing (- end part-start))))
+                                   (* letter-spacing (- end part-start))
+                                   ;; the font may kern the two characters
+                                   ;; that the parts are split between (kana)
+                                   (if (and next (zerop letter-spacing))
+                                       (pair-kerning font (char out (1- end)) next)
+                                       0d0)))
                          (part nil))
                      (setf part (make-part :text box part-start end width))
                      ;; text of other scripts may be drawn with fonts that
                      ;; are taller: with line-height normal the line grows
-                     (when (and (eq (sref style +line-height+) :normal)
-                                (loop for i from part-start below end
-                                      thereis (let ((code (char-code (aref out i))))
-                                                (or (<= #x590 code #x1FFF)
-                                                    (<= #xA000 code #xABFF)))))
+                     (when (eq (sref style +line-height+) :normal)
                        (multiple-value-bind (ascent descent)
-                           (clairn.platform:text-extent font out part-start end)
-                         (unless (and (= ascent (clairn.platform:font-ascent font))
-                                      (= descent (clairn.platform:font-descent font)))
+                           (fallback-extent font out part-start end)
+                         (when ascent
                            (setf (part-ascent part) ascent
                                  (part-descent part) descent))))
                      (push part *word-parts*)
@@ -248,7 +304,7 @@ white space as its white-space property says."
             (t
              ;; a break opportunity between the previous character and this one
              (when (and *last-char* (break-between-p *last-char* c word-break))
-               (end-part)
+               (end-part c)
                (flush-word))
              (vector-push-extend c out)
              (setf *last-char* c *after-space* nil)))))
@@ -1196,16 +1252,18 @@ under edge.  Returns the content height."
 (defun inline-intrinsic-widths (box)
   "Min-content and max-content widths of the inline content of BOX."
   (let ((segments (collect-segments box 0d0))
-        (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0))
-    ;; RUN: the unbreakable run in progress (no-wrap segments stick together)
-    (flet ((end-run () (setf min (max min run) run 0d0))
+        (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0) (run-trailing 0d0))
+    ;; RUN: the unbreakable run in progress (no-wrap segments stick together);
+    ;; a collapsible space at its end hangs and does not count
+    (flet ((end-run () (setf min (max min (- run run-trailing)) run 0d0 run-trailing 0d0))
            (end-line () (setf max (max max (- line trailing)) line 0d0 trailing 0d0)))
       (dolist (segment segments)
         (ecase (seg-kind segment)
           (:break (end-run) (end-line))
           ((:space :tab)
            (cond ((seg-wrap segment) (end-run))
-                 (t (incf run (seg-width segment))))
+                 (t (incf run (seg-width segment))
+                    (setf run-trailing (if (seg-preserve segment) 0d0 (seg-width segment)))))
            (unless (and (zerop line) (not (seg-preserve segment)))
              (incf line (seg-width segment))
              (setf trailing (if (seg-preserve segment) 0d0 (seg-width segment)))))
@@ -1229,6 +1287,7 @@ under edge.  Returns the content height."
                       ;; may break anywhere: the widest character counts
                       (setf run (min run (widest-char-width segment)))))
                    (t (incf run min-width)))
+             (setf run-trailing 0d0)
              (incf line width)
              (setf trailing 0d0)))
           (:float

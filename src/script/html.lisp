@@ -550,6 +550,18 @@ value; NIL when layout should use the attributes."
   (:set "tabIndex" (e (v :int)) (set-attribute e "tabindex" (format nil "~D" v)))
   (:get "nonce" :str (e) (or (get-attribute e "nonce") ""))
   (:set "nonce" (e (v :str)) (set-attribute e "nonce" v))
+  ;; hidden: true, false or "until-found"
+  (:get "hidden" :any (e)
+    (let ((v (get-attribute e "hidden")))
+      (cond ((null v) nil)
+            ((ascii-equal v "until-found") (clairn.js:js-string "until-found"))
+            (t t))))
+  (:set "hidden" (e (v :any))
+    (cond ((and (eq (clairn.js:type-of-value v) :string)
+                (ascii-equal (clairn.js:lisp-string v) "until-found"))
+           (set-attribute e "hidden" "until-found"))
+          ((clairn.js:value-to-boolean v) (set-attribute e "hidden" ""))
+          (t (remove-attribute e "hidden"))))
   (:method "click" :void (e) (unless (control-disabled-p e) (synthetic-click e)))
   (:method "focus" :void (e) (focus-element-1 e))
   (:method "blur" :void (e) (when (eq e (window-focus *window*)) (focus-element-1 nil)))
@@ -559,7 +571,7 @@ value; NIL when layout should use the attributes."
   (:method "togglePopover" :bool (e) nil))
 
 (define-reflections "HTMLElement"
-  ("title") ("lang") ("dir") ("hidden" "hidden" :bool) ("accessKey") ("draggable" "draggable" :bool)
+  ("title") ("lang") ("dir") ("accessKey") ("draggable" "draggable" :bool)
   ("translate" "translate" :bool) ("spellcheck" "spellcheck" :bool) ("inert" "inert" :bool)
   ("autofocus" "autofocus" :bool) ("enterKeyHint") ("inputMode") ("popover")
   ("autocapitalize"))
