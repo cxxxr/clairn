@@ -616,3 +616,11 @@
       (let ((y (round (clairn.browser:browser-scroll-y browser))))
         (press-key browser :page-down)
         (is-equal (format nil "612 ~D" (+ y 493)) (state))))))
+
+(deftest dblclick-on-sends-a-double-click
+  ;; run-browser-script's dblclick-on gives the click count with the
+  ;; second press (the :mouse-down handler took only x, y and the button)
+  (let ((lines (script-output
+                "data:text/html,<button id=b style='width:100px;height:40px'>go</button><script>n = []; b.onclick = e => n.push('click' + e.detail); b.ondblclick = e => { n.push('dbl' + e.detail); document.title = n.join(' ') }</script>"
+                '("dblclick-on #b" "print-title"))))
+    (is (member "title click1 click2 dbl2" lines :test #'string=))))

@@ -707,7 +707,9 @@ True when one did."
            t)))
       (:mouse-down
        (setf *pointer* (cons (second event) (third event)))
-       (destructuring-bind (x y &optional (button 1)) (rest event)
+       ;; (:mouse-down x y button count): COUNT, given by run-browser-script,
+       ;; is the click count; a window counts the clicks by their timing
+       (destructuring-bind (x y &optional (button 1) count) (rest event)
          (cond
            ((< y +toolbar-height+)
             (cond ((< x 34) (setf (browser-url-focus browser) nil) (browser-back browser) t)
@@ -729,8 +731,7 @@ True when one did."
               (when node
                 (clairn.script:user-click (click-window browser node) node
                                           x (- y +toolbar-height+)
-                                          :count (or (fourth (rest event))
-                                                     (click-count x y))))
+                                          :count (or count (click-count x y))))
               was-focused))
            ((= button 1)
             (let ((link (link-at browser x y))
