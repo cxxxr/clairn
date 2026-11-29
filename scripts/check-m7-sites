@@ -7,6 +7,8 @@
 #   layout    scripts/layout-diff --js --relative: the border boxes of the
 #             elements against Chrome's, at least 85 % agreeing.  (The pages
 #             are not the same on every load: advertisements and news differ.)
+#   snapshot  (Yahoo! JAPAN) the same comparison on the same content, at
+#             least 95 %: see scripts/snapshot-diff
 #   follow    a link of the page is clicked (by its selector) and the browser
 #             arrives at another page, then goes back
 #   scripts/check-m7-sites [sbcl|clysm]...
@@ -54,6 +56,16 @@ for impl in "$@"; do
        'STREAMAD|yads|#TCBX|#CenterBanner|ssp_|#TBP|iframe' \
        '[id^=STREAMAD],[id*=yads],[class*=yads],#TCBX,#CenterBanner,[id^=ssp_],#TBP'
   site "$impl" https://zenn.dev/ 'a[href^="/topics"], a[href*="/articles/"]'
+  # Yahoo! JAPAN on the same content: the document that Chrome ends up with,
+  # laid out without scripts by both (scripts/snapshot-diff)
+  result=$("$here/snapshot-diff" https://www.yahoo.co.jp/ --ignore=iframe \
+           $( [ "$impl" = clysm ] && echo --clysm ) 2>/dev/null | tail -1)
+  percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
+  if [ -n "$percent" ] && [ "${percent%.*}" -ge 95 ]; then
+    echo "snapshot ok    $result"
+  else
+    echo "snapshot FAIL  $result"; status=1
+  fi
   # (an article of Zenn: the one that the top page links to first)
   article=$("$here/clairn-$impl" eval https://zenn.dev/ \
             'document.querySelector("a[href*=\"/articles/\"]").href' 2>/dev/null | grep '^https://zenn.dev/' | head -1)

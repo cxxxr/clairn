@@ -83,6 +83,8 @@ scripts/test-clysm           # テスト(clysm)
 | Zenn トップ | 98.9% | 98.7% |
 | Zenn 記事 | 96.9% | 96.9% |
 
+同じ内容で比べるには `scripts/snapshot-diff URL` を使う。Chrome がスクリプトを実行して組み立てた文書を保存し、それを両方がスクリプトなしでレイアウトして比べる。この方法では Yahoo! JAPAN 98.9%(clysm も 98.9%)、Zenn 99.9%、GitHub 99.6%、NHK 99.6%、Wikipedia 99.2% である。
+
 Yahoo! JAPAN は読み込みごとに広告とニュースの流れの記事が変わる。広告の部分は比べず(`--ignore`)、残る差は記事の違い(見出しの行数など)による。Chrome 同士で 2 回読み込んで比べても 91〜94% である。
 
 `scripts/chrome-ref.mjs` は、Chrome の計算済みスタイル、矩形、スクリーンショットを DevTools プロトコルで取る。環境変数 `CLAIRN_CACHE` にディレクトリを指定すると、取得した応答をそこに置いて使い回す(開発用)。
