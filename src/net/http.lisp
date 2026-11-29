@@ -10,7 +10,10 @@
            #:prescan-meta-charset #:content-type-charset #:content-type-mime
            #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
            #:response-encoding #:cookie-header-for #:store-cookie
-           #:*fetch-hook* #:data-url-response))
+           #:*fetch-hook* #:data-url-response
+           #:*profile-directory* #:profile-directory #:default-profile-directory
+           #:register-profile-part #:profile-changed #:save-profile
+           #:write-records #:read-records))
 
 (in-package :clairn.net)
 

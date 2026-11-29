@@ -22,6 +22,7 @@
 
 (defun store-cookie (url header)
   "Record the cookie of a Set-Cookie HEADER received from URL."
+  (ensure-cookies-loaded)
   (let* ((parts (split-string header #\;))
          (pair (first parts))
          (eq (position #\= pair)))
@@ -54,10 +55,12 @@
                                   (string= (cookie-domain c) (cookie-domain cookie))
                                   (string= (cookie-path c) (cookie-path cookie))))
                            *cookie-jar*))
-          (unless expired (push cookie *cookie-jar*)))))))
+          (unless expired (push cookie *cookie-jar*))
+          (profile-changed "cookies"))))))
 
 (defun cookie-header-for (url)
   "The value of the Cookie header for a request to URL, or NIL."
+  (ensure-cookies-loaded)
   (let ((host (url-host url))
         (path (let ((p (url-path-string url))) (if (zerop (length p)) "/" p)))
         (secure (string= (url-scheme url) "https"))
@@ -73,6 +76,51 @@
                  (or secure (not (cookie-secure c))))
         (push (concat (cookie-name c) "=" (cookie-value c)) pairs)))
     (and pairs (join-strings pairs "; "))))
+
+;;; ---- cookies in the profile (see profile.lisp)
+
+(defparameter *cookies-header* "clairn-cookies 1")
+
+(defvar *cookies-loaded-from* nil
+  "The profile directory whose cookies are in the jar.")
+
+(defun cookie-key-equal (a b)
+  (and (string= (cookie-name a) (cookie-name b))
+       (string= (cookie-domain a) (cookie-domain b))
+       (string= (cookie-path a) (cookie-path b))))
+
+(defun ensure-cookies-loaded ()
+  "Add the cookies of the profile to the jar the first time it is used
+(those set since the browser started stay)."
+  (let ((dir (profile-directory)))
+    (when (and dir (not (equal dir *cookies-loaded-from*)))
+      (let ((records (handler-case (read-records (concat dir "cookies") *cookies-header*)
+                       (error () nil))))
+        (clairn.platform:with-global-lock
+          (unless (equal dir *cookies-loaded-from*)
+            (setf *cookies-loaded-from* dir)
+            (dolist (record records)
+              ;; name value domain host-only path secure (fields added later
+              ;; are ignored by older readers)
+              (when (>= (length record) 6)
+                (destructuring-bind (name value domain host-only path secure &rest more) record
+                  (declare (ignore more))
+                  (let ((cookie (make-cookie :name name :value value :domain domain
+                                             :host-only (string= host-only "1")
+                                             :path path :secure (string= secure "1"))))
+                    (unless (find-if (lambda (c) (cookie-key-equal c cookie)) *cookie-jar*)
+                      (setf *cookie-jar* (append *cookie-jar* (list cookie))))))))))))))
+
+(defun save-cookies (dir)
+  (write-records (concat dir "cookies") *cookies-header*
+                 (mapcar (lambda (c)
+                           (list (cookie-name c) (cookie-value c) (cookie-domain c)
+                                 (if (cookie-host-only c) "1" "0")
+                                 (cookie-path c) (if (cookie-secure c) "1" "0")))
+                         ;; (in the order of the jar: the newest first)
+                         (clairn.platform:with-global-lock (copy-list *cookie-jar*)))))
+
+(register-profile-part "cookies" 'save-cookies)
 
 ;;; ---- data: URLs
 

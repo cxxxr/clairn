@@ -19,6 +19,32 @@
     "performance.now() >= 0 && performance.mark('m').name" "m"
     "typeof requestAnimationFrame + typeof requestIdleCallback + typeof queueMicrotask + typeof getSelection + typeof IntersectionObserver + typeof ResizeObserver + typeof Worker + typeof MessageChannel" "functionfunctionfunctionfunctionfunctionfunctionfunctionfunction"))
 
+(deftest local-storage-is-kept-in-the-profile
+  (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
+                      ;; (a new directory each run: RANDOM starts the same each time)
+                      (clairn.platform:current-time-ms) (random 1000000000)))
+         (clairn.net:*profile-directory* dir)
+         (clairn.script::*storages* (make-hash-table :test 'equal))
+         (clairn.script::*local-storage-loaded-from* nil))
+    (js-all "<!doctype html><body></body>"
+      "localStorage.setItem('k', 'v\\n\\tw'); localStorage.setItem('a', '1'); localStorage.b = '日本'; sessionStorage.setItem('s', '1'); localStorage.length" "3")
+    (clairn.net:save-profile)
+    ;; a new run
+    (setf clairn.script::*storages* (make-hash-table :test 'equal)
+          clairn.script::*local-storage-loaded-from* nil)
+    (js-all "<!doctype html><body></body>"
+      "Object.keys(localStorage).join() + ',' + JSON.stringify(localStorage.getItem('k')) + ',' + localStorage.b + ',' + sessionStorage.length" "k,a,b,\"v\\n\\tw\",日本,0"
+      "localStorage.removeItem('a'); localStorage.length" "2")
+    (clairn.net:save-profile)
+    (setf clairn.script::*storages* (make-hash-table :test 'equal)
+          clairn.script::*local-storage-loaded-from* nil)
+    (js-all "<!doctype html><body></body>"
+      "Object.keys(localStorage).join()" "k,b")
+    ;; another origin has its own
+    (let ((w (make-test-window "<!doctype html><body></body>" :url "https://other.example/")))
+      (is-equal "0" (js w "localStorage.length")))))
+
 (deftest timers-and-microtasks
   (js-all "<!doctype html><body></body>"
     "var log = []; setTimeout(() => log.push('t2'), 20); setTimeout(() => log.push('t1'), 0); Promise.resolve().then(() => log.push('micro')); queueMicrotask(() => log.push('micro2')); log.push('sync'); 'x'" "x"

@@ -69,6 +69,47 @@
     (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://example.com/a/c")))
     (is-equal nil (cookie-header-for (clairn.url:parse-url "https://other.org/")))))
 
+;;; the profile: cookies are kept between runs
+
+(defun temporary-profile ()
+  (format nil "~A/clairn-profile-~D-~D/"
+          (or (clairn.platform:getenv "TMPDIR") "/tmp")
+          ;; (a new directory each run: RANDOM starts the same each time)
+          (clairn.platform:current-time-ms) (random 1000000000)))
+
+(deftest profile-records
+  (let ((path (concat (clairn.platform:ensure-directory (temporary-profile)) "records")))
+    (write-records path "test 1" '(("a" "b\tc") ("x	y" "1
+2") ("日本" "")))
+    (is-equal '(("a" "b\tc") ("x	y" "1
+2") ("日本" "")) (read-records path "test 1"))
+    (is-equal nil (read-records path "test 2"))
+    (is-equal nil (read-records (concat path "-none") "test 1"))))
+
+(deftest cookies-are-kept-in-the-profile
+  (let* ((dir (temporary-profile))
+         (*profile-directory* dir)
+         (clairn.net::*cookies-loaded-from* nil)
+         (*cookie-jar* '())
+         (url (clairn.url:parse-url "https://www.example.com/a/b")))
+    (store-cookie url "sid=abc; Path=/; Secure")
+    (store-cookie url "x=1; Domain=example.com")
+    (save-profile)
+    ;; a new run: the jar is empty until it is used
+    (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
+    (is-equal "sid=abc; x=1" (cookie-header-for url))
+    ;; (Secure was kept: not sent without TLS)
+    (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://www.example.com/a/c")))
+    ;; a cookie set again replaces the kept one; one removed is gone after saving
+    (store-cookie url "x=2; Domain=example.com")
+    (store-cookie url "sid=; Path=/; Max-Age=0")
+    (save-profile)
+    (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
+    (is-equal "x=2" (cookie-header-for url))
+    ;; without a profile nothing is read or written
+    (let ((*profile-directory* nil) (*cookie-jar* '()))
+      (is-equal nil (cookie-header-for url)))))
+
 ;;; data: URLs (the Fetch standard's data: URL processor)
 
 (defun data-url-body (url)

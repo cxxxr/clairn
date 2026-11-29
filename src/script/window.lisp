@@ -190,25 +190,86 @@ the link followed (the file is saved, the document stays)."
     (funcall (host-history-push (window-host window)) new replace state)))
 
 ;;; ---- storage
+;;;
+;;; localStorage is kept in the profile (clairn.net:save-profile), in the
+;;; file local-storage: a record per item, origin name value.
 
 (defvar *storages* (make-hash-table :test 'equal)
   "(origin . kind) -> a STORAGE; lives as long as the browser runs.")
 
-(defstruct storage (items '()))        ; alist name -> value, in order of insertion
+(defstruct storage (items '()) (kind :session))   ; items: alist name -> value, in order
+
+(defparameter *local-storage-header* "clairn-local-storage 1")
+
+(defvar *local-storage-loaded-from* nil
+  "The profile directory whose localStorage is in *STORAGES*.")
+
+(defun ensure-local-storage-loaded ()
+  "Add the localStorage of the profile to *STORAGES* the first time it is
+used (the origins used since the browser started stay as they are)."
+  (let ((dir (clairn.net:profile-directory)))
+    (when (and dir (not (equal dir *local-storage-loaded-from*)))
+      (setf *local-storage-loaded-from* dir)
+      (let ((loaded (make-hash-table :test 'equal)))
+        (dolist (record (handler-case
+                            (clairn.net:read-records (concat dir "local-storage")
+                                                     *local-storage-header*)
+                          (error () nil)))
+          (when (>= (length record) 3)
+            (let ((key (cons (first record) :local)))
+              (unless (gethash key *storages*)
+                (let ((storage (or (gethash key loaded)
+                                   (setf (gethash key loaded) (make-storage :kind :local)))))
+                  (push (cons (second record) (third record)) (storage-items storage)))))))
+        (maphash (lambda (key storage)
+                   (setf (storage-items storage) (nreverse (storage-items storage))
+                         (gethash key *storages*) storage))
+                 loaded)))))
+
+(defun save-local-storage (dir)
+  (let ((origins '()))
+    (maphash (lambda (key storage)
+               (when (eq (storage-kind storage) :local)
+                 (push (cons (car key) (storage-items storage)) origins)))
+             *storages*)
+    (clairn.net:write-records
+     (concat dir "local-storage") *local-storage-header*
+     ;; (the items of an origin in their order)
+     (loop for (origin . items) in (sort origins #'string< :key #'car)
+           append (loop for (name . value) in items collect (list origin name value))))))
+
+(clairn.net:register-profile-part "local-storage" 'save-local-storage)
+
+(defun storage-changed (storage)
+  (when (eq (storage-kind storage) :local)
+    (clairn.net:profile-changed "local-storage")))
 
 (defun window-storage (kind)
   (let* ((url (current-url))
          (origin (if (and url (not (stringp url))) (clairn.url:url-origin url) "null"))
          (key (cons origin kind)))
+    ;; (an opaque origin's storage is not kept)
+    (when (and (eq kind :local) (string/= origin "null"))
+      (ensure-local-storage-loaded))
     (or (gethash key *storages*)
-        (setf (gethash key *storages*) (make-storage)))))
+        (setf (gethash key *storages*)
+              (make-storage :kind (if (and (eq kind :local) (string/= origin "null"))
+                                      :local
+                                      :session))))))
 
 (defun storage-set (storage name value)
   (let ((cell (assoc name (storage-items storage) :test #'string=)))
     (if cell
         (setf (cdr cell) value)
         (setf (storage-items storage)
-              (append (storage-items storage) (list (cons name value)))))))
+              (append (storage-items storage) (list (cons name value)))))
+    (storage-changed storage)))
+
+(defun storage-remove (storage name)
+  (when (assoc name (storage-items storage) :test #'string=)
+    (setf (storage-items storage)
+          (remove name (storage-items storage) :key #'car :test #'string=))
+    (storage-changed storage)))
 
 (definterface "Storage"
     (:type storage
@@ -222,11 +283,9 @@ the link followed (the file is saved, the document stays)."
                          (str value))
             t)
      :delete (lambda (object key)
-               (let ((storage (host-object-data object))
-                     (name (if (integerp key) (format nil "~D" key) (lisp-string key))))
-                 (setf (storage-items storage)
-                       (remove name (storage-items storage) :key #'car :test #'string=))
-                 t))
+               (storage-remove (host-object-data object)
+                               (if (integerp key) (format nil "~D" key) (lisp-string key)))
+               t)
      :own-keys (lambda (object)
                  (mapcar #'car (storage-items (host-object-data object)))))
   (:get "length" :num (s) (length (storage-items s)))
@@ -235,9 +294,11 @@ the link followed (the file is saved, the document stays)."
   (:method "getItem" :str (s (name :str))
     (cdr (assoc name (storage-items s) :test #'string=)))
   (:method "setItem" :void (s (name :str) (value :str)) (storage-set s name value))
-  (:method "removeItem" :void (s (name :str))
-    (setf (storage-items s) (remove name (storage-items s) :key #'car :test #'string=)))
-  (:method "clear" :void (s) (setf (storage-items s) '())))
+  (:method "removeItem" :void (s (name :str)) (storage-remove s name))
+  (:method "clear" :void (s)
+    (when (storage-items s)
+      (setf (storage-items s) '())
+      (storage-changed s))))
 
 (defun storage-object (kind)
   (let ((key (if (eq kind :local) :local-storage :session-storage)))

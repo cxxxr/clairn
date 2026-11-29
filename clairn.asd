@@ -35,6 +35,7 @@
                (:module "net"
                 :serial t
                 :components ((:file "http")
+                             (:file "profile")
                              (:file "fetch")))
                (:file "dom")
                (:file "loop")))

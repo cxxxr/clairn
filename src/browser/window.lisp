@@ -1194,13 +1194,23 @@ itself drags.  True when the window has to be drawn again."
 
 (defun run-browser (url &key (width 1280) (height 800) (scripting t))
   "Open a window showing URL and handle its events until it is closed."
+  ;; (the window keeps cookies and localStorage, in CLAIRN_PROFILE or else
+  ;; in the default profile)
+  (unless (clairn.net:profile-directory)
+    (setf clairn.net:*profile-directory* (clairn.net:default-profile-directory)))
   (let ((browser (make-browser :width width :height height :scripting scripting
-                               :live-animations t)))
+                               :live-animations t))
+        (saved (clairn.platform:current-time-ms)))
     (clairn.platform:run-window
      (lambda (event canvas)
        (let ((result (if (eq (first event) :init)
                          (progn (browser-navigate browser url) t)
                          (browser-event browser event))))
+         ;; what changed is saved every few seconds, and when the window closes
+         (let ((now (clairn.platform:current-time-ms)))
+           (when (or (eq result :quit) (> (- now saved) 2000))
+             (setf saved now)
+             (clairn.net:save-profile)))
          (cond ((eq result :quit) :quit)
                (result
                 (when canvas
@@ -1209,7 +1219,8 @@ itself drags.  True when the window has to be drawn again."
                                                             " — Clairn")))
                 t)
                (t nil))))
-     :title "Clairn" :width width :height height)))
+     :title "Clairn" :width width :height height)
+    (clairn.net:save-profile)))
 
 (defun selected-element (browser selector)
   (let ((page (browser-page browser)))

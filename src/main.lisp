@@ -221,7 +221,9 @@ print-url ...; see RUN-BROWSER-SCRIPT)"
       (return-from run-command nil))
     (let ((*scripting* (and *scripting* (not (member "--nojs" args :test #'string=))))
           (args (remove "--nojs" args :test #'string=)))
-      (apply (cdr command) args))
+      ;; (cookies and localStorage are kept when CLAIRN_PROFILE names a directory)
+      (unwind-protect (apply (cdr command) args)
+        (clairn.net:save-profile)))
     t))
 
 (defun main (&optional (args nil args-p))
