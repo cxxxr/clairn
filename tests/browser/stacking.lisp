@@ -179,3 +179,28 @@
       (is (< #x60 (ldb (byte 8 16) middle) #xA0))
       (is (= #xFF (ldb (byte 8 0) middle))))
     (is (> (ldb (byte 8 16) (page-pixel browser 50 199)) 248))))
+
+#-clysm
+(deftest text-fields-are-drawn-and-sized-as-in-chrome
+  ;; a text field with the user agent's border is drawn as Chrome draws
+  ;; it: a 1px gray line with round corners (not the 2px inset border);
+  ;; an author border or background is painted with CSS.  Its width is
+  ;; Chrome's at 16px too (the average character counts unrounded when
+  ;; rounding would make it smaller: 207px, not 201px)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='height:40px'><input id=a style='font-size:16px'></div>
+<div style='height:40px'><input id=b style='border-color:#f00'></div>
+<div style='height:40px'><input id=c style='background:#ff0'></div>")))
+    (is-equal "215 185" (browser-js browser "a.offsetWidth + ' ' + b.offsetWidth"))
+    ;; the line, inside it the field's background, the round corner
+    (is-equal #x767676 (page-pixel browser 3 0))
+    (is-equal #x767676 (page-pixel browser 0 3))
+    (is-equal #xFFFFFF (page-pixel browser 3 1))
+    (is (> (logand (page-pixel browser 0 0) #xFF) #x80))
+    ;; author border: the 2px inset border in its color
+    (is (/= #xFFFFFF (page-pixel browser 1 41)))
+    (is (/= #x767676 (page-pixel browser 1 41)))
+    ;; author background: the inset border (not the thin line) around it
+    (is-equal #xFFFF00 (page-pixel browser 5 85))
+    (is (/= #xFFFFFF (page-pixel browser 1 81)))))

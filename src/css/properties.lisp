@@ -1019,6 +1019,11 @@ list (x y)."
   ;; internal: bit 1 / 2 set when margin-top / margin-bottom is a default of
   ;; the user-agent style sheet (for the margin quirks of quirks mode)
   ("-clairn-quirky-margins" nil 0 (constantly nil))
+  ;; internal: 1 when a style sheet other than the user agent's (or the
+  ;; style attribute) sets a border or a background of an element with an
+  ;; appearance (Chrome then paints the control's CSS border and background
+  ;; instead of its native look)
+  ("-clairn-author-decorated" nil 0 (constantly nil))
   ;; internal: the generation of the style engine (its sheets and viewport)
   ;; that the style was computed with (transitions do not start when it changed)
   ("-clairn-generation" nil 0 (constantly nil)))

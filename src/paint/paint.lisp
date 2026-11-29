@@ -279,15 +279,19 @@ content (CSS: outlines are drawn last)."
         (let ((radii (style-radii style w h)))
           (unless (eq (sref style +box-shadow+) :none)
             (paint-shadows style x y w h radii nil))
-          (unless (root-or-body-background-propagated-p box)
-            (paint-background style x y w h
+          (cond
+            ((natively-drawn-text-field-p box)
+             (paint-native-text-field box style x y w h))
+            ((not (root-or-body-background-propagated-p box))
+             (paint-background style x y w h
                               (+ x (box-border-left box)) (+ y (box-border-top box))
                               (- w (box-border-left box) (box-border-right box))
                               (- h (box-border-top box) (box-border-bottom box))
-                              radii))
+                              radii)))
           ;; collapsed borders are painted after the cells
           (paint-listbox-option box x y)
-          (cond ((or (getf (box-plist box) :collapsed-border)
+          (cond ((natively-drawn-text-field-p box))
+                ((or (getf (box-plist box) :collapsed-border)
                      (and (member (box-kind box) '(:table :inline-table))
                           (eq (sref style +border-collapse+) :collapse))))
                 (legend (paint-fieldset-border box style x y w h))
@@ -318,6 +322,29 @@ background and border are not painted."
     (and element (html-named element "input")
          (native-appearance-p (box-style box))
          (member (control-input-type element) '("checkbox" "radio") :test #'string=))))
+
+(defun natively-drawn-text-field-p (box)
+  "True for a one-line text field that the browser draws (its border and
+background are the user agent's): Chrome draws a thin rounded gray line
+instead of the 2px inset border."
+  (let ((element (control-element box)))
+    (and element (html-named element "input")
+         (native-appearance-p (box-style box))
+         (eql (sref (box-style box) +-clairn-author-decorated+) 0)
+         (member (control-input-type element)
+                 '("text" "search" "email" "url" "tel" "password" "number" "")
+                 :test #'string=))))
+
+(defun paint-native-text-field (box style x y w h)
+  "The look of NativeThemeBase::PaintTextField: the background in a
+rounded rectangle and a 1px line around it (fainter when disabled)."
+  (when (and (> w 2) (> h 2))
+    (let ((disabled (clairn.dom:has-attribute (control-element box) "disabled"))
+          (background (used-color style +background-color+)))
+      (emit :rrect x y w h background (list 2d0 2d0 2d0 2d0))
+      (emit :ring x y w h (if disabled (make-color 118 118 118 0.3d0) (gray 118))
+            (list 2d0 2d0 2d0 2d0)
+            (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
 
 (defun gray (level) (make-color level level level 1d0))
 

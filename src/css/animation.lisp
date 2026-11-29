@@ -430,7 +430,7 @@ a list; NIL when it has percentages or functions that are not known."
     "transition-timing-function" "animation-name" "animation-duration" "animation-delay"
     "animation-iteration-count" "animation-direction" "animation-fill-mode"
     "animation-play-state" "animation-timing-function" "-clairn-quirky-margins"
-    "-clairn-generation")
+    "-clairn-author-decorated" "-clairn-generation")
   "Properties whose values are not interpolated, even when they are numbers.")
 
 (defvar *discrete-indices* nil)

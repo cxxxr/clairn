@@ -805,6 +805,9 @@ below the important ones (the values of a keyframe of an animation)."
                      (eq (svref cascaded +margin-bottom+) (svref cascaded-ua +margin-bottom+)))
             (setf bits (logior bits 2)))
           (setf (svref style +-clairn-quirky-margins+) bits)))
+      (when (svref cascaded +appearance+)
+        (setf (svref style +-clairn-author-decorated+)
+              (if (author-decorated-p cascaded cascaded-ua) 1 0)))
       ;; reset the scratch vectors
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
@@ -818,6 +821,23 @@ below the important ones (the values of a keyframe of an animation)."
                  (string= (clairn.dom:element-local-name element) "table"))
         (setf (svref style +text-align+) :start))
       style)))
+
+(defparameter *decoration-indices*
+  (list +border-top-width+ +border-right-width+ +border-bottom-width+ +border-left-width+
+        +border-top-style+ +border-right-style+ +border-bottom-style+ +border-left-style+
+        +border-top-color+ +border-right-color+ +border-bottom-color+ +border-left-color+
+        +background-color+ +background-image+)
+  "The properties whose author values make Chrome paint a form control with
+CSS (LayoutTheme::IsControlStyled: an author border or background).")
+
+(defun author-decorated-p (cascaded cascaded-ua)
+  "True when one of the border and background properties of CASCADED was
+not set by the user agent's style sheet."
+  (declare (simple-vector cascaded cascaded-ua))
+  (dolist (i *decoration-indices* nil)
+    (let ((value (svref cascaded i)))
+      (when (and value (not (eq value (svref cascaded-ua i))))
+        (return t)))))
 
 (defun blockify (display)
   (case display
