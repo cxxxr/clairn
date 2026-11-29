@@ -205,6 +205,27 @@
     "x1.setAttribute('open', ''); x1.name = 'other'; x1.open + ' ' + y1.open" "false true"
     "state()" "x3:ToggleEvent:open>closed x1:ToggleEvent:closed>closed | false,false,false"))
 
+(deftest fragment-navigation-fires-popstate
+  ;; as Chrome: going to a fragment (location.hash, a link) fires popstate
+  ;; at once with no state (the new entry has none), then hashchange
+  (js-all "<!doctype html><body><a id=l href='#two'>two</a><p id=two>2</p><script>var L = []; addEventListener('popstate', e => L.push('pop:' + JSON.stringify(e.state) + ':' + location.hash)); addEventListener('hashchange', e => L.push('hc:' + e.newURL.replace(/.*#/, '#')));</script>"
+    "history.replaceState({k: 1}, ''); location.hash = 'aa'; L.push('state:' + JSON.stringify(history.state)); 1" nil
+    "L.splice(0).join(' ')" "pop:null:#aa state:null hc:#aa"
+    "l.click(); 1" nil
+    "L.splice(0).join(' ')" "pop:null:#two hc:#two"
+    "location.hash = 'two'; 1" nil
+    "L.splice(0).join(' ')" "")
+  ;; back or forward to an entry of the document: hashchange only when the
+  ;; URLs differ in the fragment alone (not from an entry of pushState
+  ;; with another query)
+  (let ((w (make-test-window "<!doctype html><script>var L = []; addEventListener('popstate', e => L.push('pop:' + location.search + location.hash)); addEventListener('hashchange', e => L.push('hc'));</script>")))
+    (clairn.script:notify-popstate w "https://example.com/dir/page.html?q=1#x" nil)
+    (js w "1")
+    (is-equal "pop:?q=1#x hc" (js w "L.splice(0).join(' ')"))
+    (clairn.script:notify-popstate w "https://example.com/dir/page.html?a=2" nil)
+    (js w "1")
+    (is-equal "pop:?a=2" (js w "L.splice(0).join(' ')"))))
+
 (deftest keyboard-selection-in-text-controls
   ;; as Chrome: Shift and the keys that move the caret select, from where
   ;; the selection began; Ctrl+A selects all; what is typed replaces the

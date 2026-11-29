@@ -1616,11 +1616,11 @@ scroll; hashchange is a task, so it sees the restored scroll."
       (setf (wdata :history-state window) (or state :null))
       (fire-event window "popstate" :iface "PopStateEvent"
                                     :fields (list "state" (or state :null)))
-      (let ((old-url (clairn.url:parse-url old))
-            (new-url (clairn.url:parse-url url-string)))
-        (when (and old-url new-url
-                   (not (equal (clairn.url:url-fragment old-url)
-                               (clairn.url:url-fragment new-url))))
+      ;; hashchange: as Chrome, when only the fragment differs (from an
+      ;; entry of pushState with another URL, none)
+      (flet ((without-fragment (s) (subseq s 0 (or (position #\# s) (length s)))))
+        (when (and (string= (without-fragment old) (without-fragment url-string))
+                   (string/= old url-string))
           (queue-task
            (lambda ()
              (fire-event *window* "hashchange" :iface "HashChangeEvent"

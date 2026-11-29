@@ -120,7 +120,12 @@ the link followed (the file is saved, the document stays)."
          (unless (string= old resolved)
            (set-current-url resolved)
            ;; (before scrolling: the history keeps where the old entry was scrolled to)
-           (funcall (host-history-push (window-host window)) resolved replace :null))
+           (funcall (host-history-push (window-host window)) resolved replace :null)
+           ;; as Chrome (HTML, "update document for history step
+           ;; application"): the new entry has no state, and popstate fires
+           ;; at once, before the scroll; hashchange from a task
+           (setf (wdata :history-state window) :null)
+           (fire-event window "popstate" :iface "PopStateEvent" :fields (list "state" :null)))
          (scroll-to-fragment (clairn.url:url-fragment url))
          (unless (string= old resolved)
            (queue-task
@@ -154,7 +159,7 @@ the link followed (the file is saved, the document stays)."
                          (with-window ((location-window this))
                            (let* ((u (current-url))
                                   (new (and u (not (stringp u))
-                                            (ignore-errors (url-with-component u part (str v))))))
+                                            (handler-case (url-with-component u part (str v)) (error () nil)))))
                              (when new (navigate-to new))))
                          :undefined))))
 
@@ -325,7 +330,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
   (:method "setTimeout" :num (w handler &optional delay &rest args)
     (set-window-timer (timer-callback handler args) (timer-delay delay) nil w))
   (:method "setInterval" :num (w handler &optional delay &rest args)
-    (let* ((delay (timer-delay delay))
+    (let ((delay (timer-delay delay))
            (callback (timer-callback handler args))
            (id nil))
       (setf id (set-window-timer
@@ -408,18 +413,18 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
   (multiple-value-bind (width height) (viewport-size)
     (let ((clairn.css::*media-width* (coerce width 'double-float))
           (clairn.css::*media-height* (coerce height 'double-float)))
-      (jbool (ignore-errors
-              (clairn.css:media-matches-p (clairn.css:component-values-from-string query)))))))
+      (jbool (handler-case
+              (clairn.css:media-matches-p (clairn.css:component-values-from-string query)) (error () nil))))))
 
 (defnative "cssSupports" ((property :str) &optional value)
   (jbool
-   (ignore-errors
+   (handler-case
     (if (eq value :undefined)
         (clairn.css:supports-condition-p (clairn.css:component-values-from-string property))
         (or (string-prefix-p "--" property)
             (clairn.css:parse-property-value
              (ascii-downcase property)
-             (clairn.css:component-values-from-string (str value))))))))
+             (clairn.css:component-values-from-string (str value))))) (error () nil))))
 
 (defnative "cssEscape" ((ident :str))
   (js-string (with-output-to-string (out) (clairn.css:css-escape-ident ident out))))
@@ -454,9 +459,9 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
 (defnative "parseURL" ((string :str) &optional base)
   ;; -> [href, protocol, username, password, host, hostname, port, pathname, search, hash, origin]
   (let* ((base-url (and (not (nullish base))
-                        (or (ignore-errors (clairn.url:parse-url (str base)))
+                        (or (handler-case (clairn.url:parse-url (str base)) (error () nil))
                             (return-from %native :null))))
-         (url (ignore-errors (clairn.url:parse-url string base-url))))
+         (url (handler-case (clairn.url:parse-url string base-url) (error () nil))))
     (if url
         (js-list (mapcar (lambda (part) (js-string (url-component url part)))
                          '(:href :protocol :username :password :host :hostname :port
@@ -466,7 +471,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
 (defnative "setURLPart" ((href :str) (part :str) (value :str))
   (let* ((url (clairn.url:parse-url href))
          (key (cdr (assoc part *url-parts* :test #'string=)))
-         (new (and url key (ignore-errors (url-with-component url key value)))))
+         (new (and url key (handler-case (url-with-component url key value) (error () nil)))))
     (if new (js-string new) :null)))
 
 (defnative "resolveURL" ((string :str))
@@ -505,7 +510,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
   ;; the value of a textarea with wrap=hard as it is sent: an LF where its
   ;; text wraps (HTML: the textarea wrapping transformation).  The offsets
   ;; are in the laid out text, which leaves out the line breaks.
-  (let* ((value (control-value element))
+  (let ((value (control-value element))
          (offsets (metric element :soft-wraps)))
     (js-string
      (if (and (consp offsets) (find-if #'integerp offsets))
@@ -553,7 +558,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
 (defun install-global (window &optional worker)
   "The members of Window as own properties of the global object of WINDOW.
 WORKER: the global of a worker, which has no window, frames or opener."
-  (let* ((global (window-js window))
+  (let ((global (window-js window))
          (iface (gethash "Window" *ifaces*))
          (proto (host-class-prototype (wclass "Window" window))))
     (setf (object-prototype global) proto)
@@ -708,8 +713,8 @@ FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
 
 (defun load-frame-url (element url-string)
   "Navigate the iframe ELEMENT of the current window to URL-STRING."
-  (let* ((parent *window*)
-         (url (ignore-errors (clairn.url:parse-url url-string)))
+  (let ((parent *window*)
+         (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
          (generation (incf (getf (node-plist element) :frame-generation 0))))
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))
@@ -749,7 +754,7 @@ FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
                              (string= type "text/plain"))
                          (load-frame-document
                           element (decode-script body headers nil)
-                          (or (ignore-errors (clairn.url:parse-url (or final url-string))) url))
+                          (or (handler-case (clairn.url:parse-url (or final url-string)) (error () nil)) url))
                          (progn (frame-window element)
                                 (fire-frame-load element)))))
                   (t (frame-window element)
