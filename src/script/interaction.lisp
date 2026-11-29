@@ -850,6 +850,7 @@ True unless canceled."
   (setf (getf (node-plist element) :selection-start) position
         (getf (node-plist element) :selection-end) end)
   (remf (node-plist element) :selection-direction)
+  (remf (node-plist element) :goal-column)
   (invalidate :control element))
 
 (defun extend-selection (element anchor moving)
@@ -873,16 +874,105 @@ key that moves the caret): the selection is backward when MOVING is before."
                (+ position 2))
               (t (1+ position))))))
 
+;;; where the keys move the caret of a text control (as Chrome on Linux)
+
+(defun word-unit-p (c)
+  "True for what words are made of: letters, digits, _ and the characters beyond ASCII."
+  (or (ascii-alphanumeric-p c) (char= c #\_)
+      (and (> (char-code c) 127) (not (member (char-code c) '(#xA0 #x3000))))))
+
+(defun word-start-before (units position)
+  "Ctrl+Left: past the white space, to the start of the word before (a
+punctuation character is a word of its own)."
+  (loop while (and (> position 0) (ascii-whitespace-p (char units (1- position))))
+        do (decf position))
+  (cond ((zerop position) 0)
+        ((word-unit-p (char units (1- position)))
+         (loop while (and (> position 0) (word-unit-p (char units (1- position))))
+               do (decf position))
+         position)
+        (t (1- position))))
+
+(defun word-end-after (units position)
+  "Ctrl+Right: past the white space, to the end of the word after."
+  (let ((n (length units)))
+    (loop while (and (< position n) (ascii-whitespace-p (char units position)))
+          do (incf position))
+    (cond ((= position n) n)
+          ((word-unit-p (char units position))
+           (loop while (and (< position n) (word-unit-p (char units position)))
+                 do (incf position))
+           position)
+          (t (1+ position)))))
+
+(defun line-start (units position)
+  (let ((newline (position #\Newline units :end position :from-end t)))
+    (if newline (1+ newline) 0)))
+
+(defun line-end (units position)
+  (or (position #\Newline units :start position) (length units)))
+
+(defun vertical-caret (element units position direction)
+  "Up or Down (DIRECTION :up, :down) from POSITION: the same column on the
+line before or after (by the lines of the text), or the start (the end)
+on the first (the last) line.  The column of the first of the moves that
+follow each other is kept.  Second value: that column."
+  (let* ((start (line-start units position))
+         (goal (getf (node-plist element) :goal-column))
+         (column (if (and goal (eql (cdr goal) position)) (car goal) (- position start))))
+    (values (if (eq direction :up)
+                (if (zerop start)
+                    0
+                    (min (+ (line-start units (1- start)) column) (1- start)))
+                (let ((end (line-end units position)))
+                  (if (= end (length units))
+                      end
+                      (min (+ end 1 column) (line-end units (1+ end))))))
+            column)))
+
+(defun move-text-caret (element key &key shift ctrl)
+  "An arrow key, Home or End in the text control ELEMENT: the caret moves
+(Ctrl: by word, or to the start or end of all the text), or with Shift
+the selection grows or shrinks at its moving end."
+  (multiple-value-bind (start end) (selection-range element)
+    (let* ((units (js-string (control-value element)))
+           (backward (eq (getf (node-plist element) :selection-direction) :backward))
+           (anchor (if backward end start))
+           (moving (if backward start end))
+           (collapsed (= start end))
+           (column nil)
+           (to (ecase key
+                 (:left (cond (ctrl (word-start-before units (if (or shift collapsed) moving start)))
+                              ((or shift collapsed) (caret-step units moving :back))
+                              (t (min start end))))
+                 (:right (cond (ctrl (word-end-after units (if (or shift collapsed) moving end)))
+                               ((or shift collapsed) (caret-step units moving :forward))
+                               (t (max start end))))
+                 (:home (if ctrl 0 (line-start units moving)))
+                 (:end (if ctrl (length units) (line-end units moving)))
+                 ((:up :down)
+                  (multiple-value-bind (to c) (vertical-caret element units moving key)
+                    (setf column c)
+                    to)))))
+      (if shift
+          (extend-selection element anchor to)
+          (set-caret element to))
+      (when column
+        (setf (getf (node-plist element) :goal-column) (cons column to))))))
+
 (defun replace-selection (element text input-type data &key delete)
   "The user types TEXT over the selection of ELEMENT (or at its caret).
-DELETE: :back or :forward removes the character next to a collapsed caret."
+DELETE: :back or :forward removes the character next to a collapsed caret,
+:word-back or :word-forward the word (Ctrl+Backspace, Ctrl+Delete)."
   (multiple-value-bind (start end) (selection-range element)
     (when (> start end) (rotatef start end))
     (let ((units (js-string (control-value element))))
       (when (and delete (= start end))
-        (if (eq delete :back)
-            (setf start (caret-step units start :back))
-            (setf end (caret-step units end :forward))))
+        (ecase delete
+          (:back (setf start (caret-step units start :back)))
+          (:forward (setf end (caret-step units end :forward)))
+          (:word-back (setf start (word-start-before units start)))
+          (:word-forward (setf end (word-end-after units end)))))
       (let ((text-units (js-string text)))
         (edit-control-value element
                             (lisp-string (concat (subseq units 0 start) text-units
@@ -1104,51 +1194,27 @@ True when the page took the key (the window should not use it)."
                  (when (and target (text-control-p target))
                    (multiple-value-bind (start end) (selection-range target)
                      (when (or (/= start end) (plusp start))
-                       (replace-selection target "" "deleteContentBackward" nil :delete :back)))
+                       (if ctrl
+                           (replace-selection target "" "deleteWordBackward" nil :delete :word-back)
+                           (replace-selection target "" "deleteContentBackward" nil
+                                              :delete :back))))
                    (setf handled t)))
                 (:delete
                  (when (and target (text-control-p target))
                    (multiple-value-bind (start end) (selection-range target)
                      (when (or (/= start end)
                                (< end (length (js-string (control-value target)))))
-                       (replace-selection target "" "deleteContentForward" nil :delete :forward)))
+                       (if ctrl
+                           (replace-selection target "" "deleteWordForward" nil :delete :word-forward)
+                           (replace-selection target "" "deleteContentForward" nil
+                                              :delete :forward))))
                    (setf handled t)))
-                ((:left :right :home :end)
-                 (when (and target (member key '(:left :right)) (radio-p target)
-                            (move-radio target (eq key :left)))
-                   (setf handled t))
-                 (when (and target (text-control-p target) shift)
-                   ;; the selection grows or shrinks at its moving end
-                   (multiple-value-bind (start end) (selection-range target)
-                     (let* ((units (js-string (control-value target)))
-                            (backward (eq (getf (node-plist target) :selection-direction) :backward))
-                            (anchor (if backward end start))
-                            (moving (if backward start end)))
-                       (extend-selection target anchor
-                                         (ecase key
-                                           (:left (caret-step units moving :back))
-                                           (:right (caret-step units moving :forward))
-                                           (:home 0)
-                                           (:end (length units))))))
-                   (setf handled t))
-                 (when (and target (text-control-p target) (not shift))
-                   (multiple-value-bind (start end) (selection-range target)
-                     (let ((units (js-string (control-value target))))
-                       (set-caret target
-                                  (ecase key
-                                    (:left (if (/= start end)
-                                               (min start end)
-                                               (caret-step units start :back)))
-                                    (:right (if (/= start end)
-                                                (max start end)
-                                                (caret-step units end :forward)))
-                                    (:home 0)
-                                    (:end (length units))))))
-                   (setf handled t)))
-                ((:up :down)
-                 (cond ((and target (text-control-p target))
+                ((:left :right :home :end :up :down)
+                 (cond ((and target (member key '(:left :right :up :down)) (radio-p target)
+                             (move-radio target (member key '(:left :up))))
                         (setf handled t))
-                       ((and target (radio-p target) (move-radio target (eq key :up)))
+                       ((and target (text-control-p target))
+                        (move-text-caret target key :shift shift :ctrl ctrl)
                         (setf handled t))))
                 (:space
                  (cond ((and target (text-control-p target))

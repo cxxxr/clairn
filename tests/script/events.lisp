@@ -354,3 +354,72 @@
       (key :home)
       (clairn.script:close-select w)
       (is-equal "apple|input,change apple" (js w "s.value + '|' + log.join()")))))
+
+(deftest text-control-line-and-word-keys
+  ;; as Chrome on Linux: Up and Down go by line in a textarea, keeping the
+  ;; column of the first move; Home and End go to the ends of the line;
+  ;; Ctrl and the arrows go by word (to the start of the word before, to
+  ;; the end of the word after); Ctrl+Backspace and Ctrl+Delete delete one
+  (let* ((w (make-test-window "<!doctype html><body><textarea id=ta>first line
+second line
+third</textarea><input id=i value='hello big world'></body>"))
+         (document (clairn.script:window-document w)))
+    (flet ((key (k &rest mods) (apply #'clairn.script:user-key w k mods))
+           (text (s) (clairn.script:user-type-text w s))
+           (sel (id) (js w (format nil "~A.selectionStart + ',' + ~:*~A.selectionEnd" id))))
+      (js w "var ta = document.getElementById('ta'), i = document.getElementById('i')")
+      (clairn.script:focus-element w (clairn.dom:get-element-by-id document "ta"))
+      (js w "ta.setSelectionRange(3, 3)")
+      (key :down) (text "X") (key :end) (text "E") (key :home) (text "H")
+      (key :up) (text "U")
+      (is-equal "\"fUirst line\\nHsecXond lineE\\nthird\"" (js w "JSON.stringify(ta.value)"))
+      ;; Shift: by line; the column is kept
+      (js w "ta.setSelectionRange(2, 2)")
+      (key :down :shift t)
+      (is-equal "2,14" (sel "ta"))
+      (key :down :shift t)
+      (key :down :shift t)
+      (is-equal "2,32" (sel "ta"))
+      (key :down)
+      (key :up :shift t)
+      (is-equal "14,32" (sel "ta"))
+      (js w "ta.value = 'abc\\n\\nabcdef\\nxy'; ta.setSelectionRange(2, 2)")
+      (key :down)
+      (is-equal "4,4" (sel "ta"))
+      (key :down)
+      (is-equal "7,7" (sel "ta"))
+      (key :down)
+      (is-equal "14,14" (sel "ta"))
+      (key :up)
+      (is-equal "7,7" (sel "ta"))
+      (key :home :ctrl t)
+      (key :right :ctrl t :shift t)
+      (is-equal "0,3" (sel "ta"))
+      ;; words
+      (clairn.script:focus-element w (clairn.dom:get-element-by-id document "i"))
+      (js w "i.setSelectionRange(15, 15)")
+      (key :left :ctrl t)
+      (is-equal "10,10" (sel "i"))
+      (js w "i.setSelectionRange(0, 0)")
+      (key :right :ctrl t)
+      (key :right :ctrl t)
+      (is-equal "9,9" (sel "i"))
+      (key :left :ctrl t :shift t)
+      (is-equal "6,9" (sel "i"))
+      (key :backspace :ctrl t)
+      (is-equal "hello  world|6" (js w "i.value + '|' + i.selectionStart"))
+      (key :home)
+      (key :delete :ctrl t)
+      (is-equal "  world|0" (js w "i.value + '|' + i.selectionStart"))
+      (key :end)
+      (key :backspace :ctrl t)
+      (is-equal "  |2" (js w "i.value + '|' + i.selectionStart"))
+      (js w "i.value = 'a, b.c d_e x'; i.setSelectionRange(12, 12)")
+      (is-equal "11,7,5,4"
+                (format nil "~{~A~^,~}"
+                        (loop repeat 4
+                              collect (progn (key :left :ctrl t) (js w "i.selectionStart")))))
+      (is-equal "5,6,10"
+                (format nil "~{~A~^,~}"
+                        (loop repeat 3
+                              collect (progn (key :right :ctrl t) (js w "i.selectionStart"))))))))
