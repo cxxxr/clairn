@@ -1070,7 +1070,10 @@ for the live ranges (range.lisp).")
   (:method "hasFocus" :bool (d) t)
   (:get "designMode" :str (d) "off")
   (:set "designMode" (d v) nil)
-  (:method "execCommand" :bool (d) nil)
+  (:method "execCommand" :bool (d (command :lstr) &optional show value)
+    (progn show
+           (exec-command d command
+                         (if (or (null value) (eq value :undefined)) "" (str value)))))
   (:method "queryCommandSupported" :bool (d) nil)
   (:method "queryCommandEnabled" :bool (d) nil)
   (:get "activeElement" :node (d)

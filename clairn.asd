@@ -245,7 +245,8 @@
                (:file "prelude-source")
                (:file "loader")
                (:file "worker")
-               (:file "interaction")))
+               (:file "interaction")
+               (:file "editing")))
 
 (defsystem "clairn/script-tests"
   :depends-on ("clairn/script")
