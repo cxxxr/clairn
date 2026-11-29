@@ -420,13 +420,15 @@ could be used."
                 (setf (font-space-width font) (char-width font #\Space))
                 font)))))
 
-(defun fallback-face-for (font code)
+(defun fallback-face-for (font code &optional color)
   "A SIZED-FACE with a glyph for the character CODE that is not among the
-faces of FONT yet; NIL when fontconfig knows none."
+faces of FONT yet; NIL when fontconfig knows none.  With COLOR, a color
+(emoji) font is asked for."
   (let* ((data (font-data font))
-         (match (fc-match (format nil ":charset=~X:weight=~D:slant=~D" code
+         (match (fc-match (format nil ":charset=~X:weight=~D:slant=~D~A" code
                                   (fc-weight (font-data-weight data))
-                                  (if (font-data-italic data) 100 0))))
+                                  (if (font-data-italic data) 100 0)
+                                  (if color ":color=true" ""))))
          (face (and (plusp (length (second match)))
                     (open-face (second match) (third match)))))
     (and face (not (eq face :missing))
@@ -457,6 +459,30 @@ faces of FONT yet; NIL when fontconfig knows none."
                      (cons (first (font-data-faces data)) 0)))
            (setf (gethash code (font-data-chars data)) entry)))
     entry))
+
+(defun emoji-char (font code)
+  "The (sized-face . glyph-index) of a color emoji font for CODE, or NIL."
+  (let* ((data (font-data font))
+         (key (- -1 code))               ; (negative keys: emoji presentation)
+         (entry (gethash key (font-data-chars data))))
+    (when (null entry)
+      (setf entry
+            (let ((sized (fallback-face-for font code t)))
+              (if (and sized (not (face-scalable (sized-face-face sized))))
+                  (cons sized (%ft-get-char-index (face-pointer (sized-face-face sized)) code))
+                  :none)))
+      (setf (gethash key (font-data-chars data)) entry))
+    (and (consp entry) entry)))
+
+(defun presented-char (font string i end)
+  "The (sized-face . glyph-index) for the character at I of STRING: emoji
+(followed by U+FE0F, or of the pictograph blocks) come from a color font."
+  (let ((code (char-code (char string i))))
+    (or (and (or (>= code #x1F000)
+                 (and (< (1+ i) end) (= (char-code (char string (1+ i))) #xFE0F)))
+             (>= code #x80)
+             (emoji-char font code))
+        (font-char font code))))
 
 (declaim (inline zero-width-code-p))
 (defun zero-width-code-p (code)
@@ -566,7 +592,7 @@ per em), so advances are exact and are scaled to px here."
                     (loop for i from start below end
                           do (let ((code (char-code (char string i))))
                                (unless (zero-width-code-p code)
-                                 (let ((sized (car (font-char font code))))
+                                 (let ((sized (car (presented-char font string i end))))
                                    (unless (eq sized run-face)
                                      (flush)
                                      (setf run-face sized))

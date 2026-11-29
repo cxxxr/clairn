@@ -401,6 +401,11 @@ layout knows their sizes."
                            (format nil " fill=\"~A\"" (clairn.css:color-string fill))
                            "")
                        (format nil " color=\"~A\"" color)
+                       ;; (rasterizers size the picture by both attributes)
+                       (if (clairn.dom:get-attribute element "width") ""
+                           (format nil " width=\"~D\"" (max 1 (round width))))
+                       (if (clairn.dom:get-attribute element "height") ""
+                           (format nil " height=\"~D\"" (max 1 (round height))))
                        (let ((view-box (svg-symbol-view-box element)))
                          (if view-box (format nil " viewBox=\"~A\"" view-box) ""))
                        (subseq text 4 close)

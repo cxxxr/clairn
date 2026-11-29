@@ -45,6 +45,13 @@ return every octet the server sends until it closes the connection."
                                    raw :hostname host :verify :required
                                        :alpn-protocols '("http/1.1"))
                                   raw)))
+                 (when tls
+                   ;; SSL_OP_IGNORE_UNEXPECTED_EOF: a server that closes without
+                   ;; close_notify ends the data; it is not an error
+                   (ignore-errors
+                    (cffi:foreign-funcall "SSL_set_options"
+                                          :pointer (cl+ssl::ssl-stream-handle stream)
+                                          :uint64 #x80 :uint64)))
                  (write-sequence request stream)
                  (finish-output stream)
                  (handler-case (read-all-octets stream)
