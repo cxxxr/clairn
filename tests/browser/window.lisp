@@ -184,3 +184,28 @@
     (clairn.browser:browser-reload browser)
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 4 4 4" (browser-js browser lengths))))
+
+#-clysm
+(deftest a-replace-state-while-the-page-loads-changes-the-fragment-scrolled-to
+  ;; as Chrome: the page is scrolled to the fragment of its URL after the
+  ;; scripts that ran while it loaded, not to that of the URL requested
+  (flet ((open-at-x (script)
+           (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
+                 (clairn.script:*console-to-stderr* nil))
+             (clairn.browser:browser-navigate
+              browser
+              (clairn.util:concat
+               (test-data-url
+                (clairn.util:concat
+                 "<body style='margin:0'><div style='height:2000px'></div><div id=x style='height:2000px'>x</div><div id=y style='height:4000px'>y</div><script>"
+                 script "</script>"))
+               "#x"))
+             (clairn.browser::browser-run-loop browser)
+             browser)))
+    (is (= 2000 (clairn.browser:browser-scroll-y (open-at-x ""))))
+    (let ((browser (open-at-x "history.replaceState(null, '', '#y')")))
+      (is (= 4000 (clairn.browser:browser-scroll-y browser)))
+      (is-equal "#y" (browser-js browser "location.hash")))
+    (let ((browser (open-at-x "history.replaceState(null, '', location.href.split('#')[0])")))
+      (is (= 0 (clairn.browser:browser-scroll-y browser)))
+      (is-equal "" (browser-js browser "location.hash")))))

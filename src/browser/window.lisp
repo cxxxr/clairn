@@ -154,6 +154,7 @@ shown loaded, applied now that the page has its history entry."
       (let* ((url (or (clairn.url:parse-url url-string)
                       (error "~S is not a URL" url-string)))
              (current (browser-page browser))
+             (fragment (clairn.url:url-fragment url))   ; the fragment to scroll to
              (script-y nil))           ; where the scripts scrolled while the page loaded
         (cond
           ((and current (clairn.url:url-fragment url) (null request)
@@ -176,6 +177,12 @@ shown loaded, applied now that the page has its history entry."
                      do (when (eq (fourth entry) current)
                           (setf (fourth entry) nil))))
              (setf (browser-page browser) page)
+             ;; as Chrome: the fragment of the URL that the scripts gave the
+             ;; page while it loaded (replaceState, pushState)
+             (let ((last (car (last (getf (page-data page) :load-history)))))
+               (when last
+                 (let ((parsed (clairn.url:parse-url (first last))))
+                   (when parsed (setf fragment (clairn.url:url-fragment parsed))))))
              (when (plusp (page-scroll-y page))
                (setf script-y (page-scroll-y page)
                      (page-scroll-y page) 0d0))
@@ -191,8 +198,7 @@ shown loaded, applied now that the page has its history entry."
               (browser-hover browser) nil
               (browser-url-text browser) (browser-url browser))
         (cond (scroll-y (set-scroll browser scroll-y))
-              ((clairn.url:url-fragment url)
-               (scroll-to-fragment browser (clairn.url:url-fragment url)))
+              (fragment (scroll-to-fragment browser fragment))
               (script-y (set-scroll browser script-y)))
         t)
     (error (e)
