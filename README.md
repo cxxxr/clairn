@@ -69,7 +69,7 @@ scripts/test-clysm           # テスト(clysm)
 | M2 パース | html5lib-tests のトークナイザ 7032 件、tree construction 1784 件をパス |
 | M3 スタイル | 3 サイトの全要素の計算済みスタイルが Chrome と一致(差分 0) |
 | M4 表示、M5 閲覧 | 対象の全ページで「読める」の確認をパス。リンク、スクロール、戻る、進むがウィンドウで動く |
-| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、Hacker News 99.7%、paulgraham 100%、lisp-lang 98%、lem-project 100%、common-lisp.net 100%、Wikipedia 99.1%(clysm は 95.3%)。`www.gnu.org/software/emacs/` は、確認した環境から `www.gnu.org` に接続できなかった(`scripts/check-m6` ではこの項目だけ失敗する)。Web アーカイブ(2026-11-24 の版)を `scripts/mirror-page.py` でローカルに写したもので比べると、両方とも 100% で「読める」もパスする |
+| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、Hacker News 99.7%、paulgraham 100%、lisp-lang 98%、lem-project 100%、common-lisp.net 100%、Wikipedia 99.1%(clysm は 95.3%)。`www.gnu.org/software/emacs/` は、確認した環境から `www.gnu.org` に接続できなかった(`scripts/check-m6` ではこの項目だけ失敗する)。サイトは動いていて、Web アーカイブは 2026-11-29 にも取得できている。アーカイブの版(2026-11-24 と、2026-11-29 に取得させた版)を `scripts/mirror-page.py` でローカルに写したもので比べると、どちらの版も両方の処理系で 100% で「読める」もパスする |
 | M7 JavaScript | TodoMVC(ES6、React)の追加、完了、削除が Chrome と同じ結果。JavaScript ありの矩形の一致率は下の表。どのサイトも「読める」をパスし、リンクをたどって戻れる |
 
 最終のゴールの 4 サイト(Wikipedia、GitHub、Yahoo! JAPAN、Zenn のトップと記事)と NHK は、`scripts/check-m7-sites` で clysm と SBCL の両方が「読める」「配置が同じ」「たどれる」をパスする。JavaScript ありの Chrome との矩形の一致率:
