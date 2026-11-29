@@ -139,3 +139,21 @@
     (js-all "<!doctype html><style>p { color: rgb(255, 0, 0) } .t { font-size: 30px }</style><body><p id=out>doc</p><div id=host class=big><b slot=t>slotted</b></div></body>"
       "var host = document.getElementById('host'), root = host.attachShadow({mode: 'open'}); root.innerHTML = '<style>:host { display: block; border: 2px solid blue } :host(.big) p { font-weight: bold } p { color: rgb(0, 0, 255) } ::slotted(b) { text-decoration: underline } :host > h2 { font-size: 10px }</style><h2>h <slot name=t></slot></h2><p class=t>shadow</p>'; var g = (e, p) => getComputedStyle(e)[p], sp = root.querySelector('p'); [g(sp, 'color'), g(sp, 'fontWeight'), g(sp, 'fontSize'), g(host, 'display'), g(host, 'borderTopWidth'), g(root.querySelector('h2'), 'fontSize'), g(host.firstChild, 'textDecorationLine'), g(host.firstChild, 'fontSize'), g(document.getElementById('out'), 'color')].join('|')"
       "rgb(0, 0, 255)|700|16px|block|2px|10px|underline|10px|rgb(255, 0, 0)")))
+
+(deftest send-beacon
+  ;; the beacon goes through the fetch of the host, as a POST
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+         (requests '())
+         (host (clairn.script:make-host
+                :fetch (lambda (url &key method headers body cache)
+                         (declare (ignore cache))
+                         (push (list url method (cdr (assoc "Content-Type" headers :test #'string=))
+                                     (and body (length body)))
+                               requests)
+                         (values 204 "No Content" '() (make-array 0 :element-type '(unsigned-byte 8))
+                                 url))))
+         (window (clairn.script:make-window document :host host)))
+    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+    (is-equal "true" (js window "String(navigator.sendBeacon('/log?x=1', 'abc'))"))
+    (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
+    (is-equal '(("https://example.com/log?x=1" "POST" "text/plain;charset=UTF-8" 3)) requests)))

@@ -635,7 +635,14 @@ product: \"Gecko\", productSub: \"20030107\", vendor: \"Google Inc.\", vendorSub
 language: \"ja\", languages: [\"ja\", \"en-US\", \"en\"], onLine: true, cookieEnabled: true, doNotTrack: null,
 hardwareConcurrency: 4, deviceMemory: 8, maxTouchPoints: 0, webdriver: false, pdfViewerEnabled: false,
 plugins: helpers.emptyList(), mimeTypes: helpers.emptyList(),
-javaEnabled: () => false, sendBeacon: () => true, vibrate: () => false,
+javaEnabled: () => false, vibrate: () => false,
+sendBeacon(url, data) {
+const resolved = $host.resolveURL(String(url));
+if (resolved === null) throw new TypeError(\"sendBeacon: invalid URL\");
+const [body, type] = extractBody(data === undefined ? null : data);
+$host.fetch(resolved, \"POST\", type ? [[\"Content-Type\", type]] : [], body, false, noop);
+return true;
+},
 userAgentData: {
 brands: [{ brand: \"Chromium\", version: \"131\" }, { brand: \"Not_A Brand\", version: \"24\" }], mobile: false, platform: \"Linux\",
 getHighEntropyValues: () => Promise.resolve({ platform: \"Linux\", platformVersion: \"6.0.0\", architecture: \"x86\", model: \"\", uaFullVersion: \"131.0.0.0\" }),
