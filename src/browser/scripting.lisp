@@ -144,6 +144,27 @@
                                  (and ps (not (eq (svref ps clairn.css:+position+) :static))))
                              (not (member (clairn.layout:box-kind p) '(:inline :text))))
                      (return p))))))
+      (append
+       ;; the offsets of the margin box from the padding box of the containing block
+       (and cb out-of-flow
+            (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
+              (multiple-value-bind (cx cy cw ch) (clairn.layout:box-absolute-rect cb)
+                (let* ((left (- x (clairn.layout:box-margin-left box)
+                                cx (clairn.layout:box-border-left cb)))
+                       (top (- y (clairn.layout:box-margin-top box)
+                               cy (clairn.layout:box-border-top cb)))
+                       (pw (- cw (clairn.layout:box-border-left cb)
+                              (clairn.layout:box-border-right cb)))
+                       (ph (- ch (clairn.layout:box-border-top cb)
+                              (clairn.layout:box-border-bottom cb))))
+                  (list :offset-left left :offset-top top
+                        :offset-right (- pw left w (clairn.layout:box-margin-left box)
+                                         (clairn.layout:box-margin-right box))
+                        :offset-bottom (- ph top h (clairn.layout:box-margin-top box)
+                                          (clairn.layout:box-margin-bottom box)))))))
+       (used-box-sizes box cb out-of-flow)))))
+
+(defun used-box-sizes (box cb out-of-flow)
       (list :width (clairn.layout:box-content-width box)
             :height (clairn.layout:box-content-height box)
             :margin-top (clairn.layout:box-margin-top box)
@@ -165,7 +186,7 @@
                                (- (clairn.layout:box-height cb) (clairn.layout:box-border-top cb)
                                   (clairn.layout:box-border-bottom cb))
                                (clairn.layout:box-content-height cb))
-                           0d0)))))
+                           0d0)))
 
 (defun element-metric (page element kind)
   (when (consp kind)

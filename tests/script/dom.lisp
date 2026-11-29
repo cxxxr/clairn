@@ -160,3 +160,11 @@
     "seen.join()" "childLista,childLista,attributesp"
     "p.setAttribute('k', '2'); 0" "0"
     "seen.length" "3"))
+
+(deftest computed-style-shorthands
+  (when (fonts-available-p)
+    (js-all "<!doctype html><style>#a { font: italic bold 20px/30px Arial, sans-serif; background: red; transition: opacity 0.3s 1s, color 2s; text-decoration: underline dotted red; list-style: square inside; border-radius: 10px 20px / 5px; grid-area: 1 / 2 / 3 / 4 } #b { border-radius: 1px 2px 3px 4px; grid-row: 1 / span 2 }</style><body><div id=a>A</div><div id=b>B</div></body>"
+      "var a = getComputedStyle(document.getElementById('a')), b = getComputedStyle(document.getElementById('b')); a.font" "italic 700 20px / 30px Arial, sans-serif"
+      "a.background" "rgb(255, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box"
+      "[a.transition, a.textDecoration, a.listStyle, a.borderRadius, a.gridArea].join('|')" "opacity 0.3s 1s, color 2s|underline dotted rgb(255, 0, 0)|inside none square|10px 20px / 5px|1 / 2 / 3 / 4"
+      "[b.borderRadius, b.gridRow, b.gridColumn, b.textDecoration, b.transition, b.animation, b.outline].join('|')" "1px 2px 3px 4px|1 / span 2|auto|none|all|none|rgb(0, 0, 0) none 3px")))

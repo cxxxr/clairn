@@ -296,6 +296,16 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
                             (getf box (if (member name '("top" "bottom") :test #'string=)
                                           :cb-height :cb-width)))))
              ((and (string= value "auto")
+                   (member (svref style clairn.css:+position+) '(:absolute :fixed))
+                   (consp (used-box))
+                   (getf (used-box) :offset-top))
+              ;; out of flow: where the box is in its containing block
+              (px-string (getf (used-box)
+                               (cdr (assoc name '(("top" . :offset-top) ("left" . :offset-left)
+                                                  ("right" . :offset-right)
+                                                  ("bottom" . :offset-bottom))
+                                           :test #'string=)))))
+             ((and (string= value "auto")
                    (eq (svref style clairn.css:+position+) :relative)
                    (element-box element))
               ;; relative positioning: auto is the opposite side negated, or 0
@@ -341,11 +351,118 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
            (= (length (remove-duplicates ordered :test #'string=)) 4)
            ordered))))
 
+(defun time-list (string)
+  "The times of a transition-duration or -delay value as the engine writes
+them (numbers of seconds): a list of strings such as \"0.3s\"."
+  (mapcar (lambda (part)
+            (let ((part (string-right-trim "," part)))
+              (cond ((string-suffix-p "px" part) (concat (subseq part 0 (- (length part) 2)) "s"))
+                    ((string-suffix-p "s" part) part)
+                    (t (concat part "s")))))
+          (split-ascii-whitespace string)))
+
+(defun name-list (string)
+  (mapcar (lambda (part) (string-trim "\"," part)) (split-ascii-whitespace string)))
+
+(defun computed-time-shorthand (prefix value)
+  "transition / animation from the names, durations and delays that the
+style engine keeps (timing functions and the rest are not kept)."
+  (let* ((names (name-list (funcall value (if (string= prefix "transition")
+                                              "transition-property"
+                                              "animation-name"))))
+         (durations (time-list (funcall value (concat prefix "-duration"))))
+         (delays (time-list (funcall value (concat prefix "-delay")))))
+    (flet ((nth-cyclic (list i) (if list (nth (mod i (length list)) list) "0s")))
+      (if (or (null names) (equal names '("none")))
+          (if (string= prefix "transition") "all" "none")
+          (join-strings
+           (loop for name in names
+                 for i from 0
+                 collect (let ((duration (nth-cyclic durations i))
+                               (delay (nth-cyclic delays i)))
+                           (if (string= prefix "transition")
+                               (format nil "~A~@[ ~A~]~@[ ~A~]" name
+                                       (and (or (string/= duration "0s") (string/= delay "0s"))
+                                            duration)
+                                       (and (string/= delay "0s") delay))
+                               (format nil "~@[~A ~]~@[~A ~]~A"
+                                       (and (or (string/= duration "0s") (string/= delay "0s"))
+                                            duration)
+                                       (and (string/= delay "0s") delay)
+                                       name))))
+           ", ")))))
+
+(defun computed-special-shorthand (name value)
+  "The shorthands that are not simply their longhands in order; NIL for the others.
+VALUE: a function from a property name to its resolved value."
+  (flet ((v (property) (funcall value property))
+         (plain-p (string &rest defaults) (member string defaults :test #'string=)))
+    (cond
+      ((string= name "font")
+       (let ((font-style (v "font-style")) (weight (v "font-weight"))
+             (size (v "font-size")) (line (v "line-height")) (family (v "font-family")))
+         (format nil "~@[~A ~]~@[~A ~]~A~@[ / ~A~] ~A"
+                 (and (not (plain-p font-style "normal" "")) font-style)
+                 (and (not (plain-p weight "400" "normal" "")) weight)
+                 size
+                 (and (not (plain-p line "normal" "")) line)
+                 family)))
+      ((string= name "background")
+       (let ((parts (mapcar #'v '("background-color" "background-image" "background-repeat"
+                                  "background-attachment" "background-position"
+                                  "background-size" "background-origin" "background-clip"))))
+         (if (some (lambda (p) (zerop (length p))) parts)
+             ""
+             (destructuring-bind (color image repeat attachment position size origin clip) parts
+               (format nil "~A ~A ~A ~A ~A / ~A ~A ~A"
+                       color image repeat attachment position
+                       (if (string= size "auto auto") "auto" size) origin clip)))))
+      ((string= name "list-style")
+       (format nil "~A ~A ~A" (v "list-style-position") (v "list-style-image")
+               (v "list-style-type")))
+      ((string= name "text-decoration")
+       (let ((line (v "text-decoration-line")) (line-style (v "text-decoration-style"))
+             (color (v "text-decoration-color")))
+         ;; the parts that have their initial values are left out
+         (format nil "~A~@[ ~A~]~@[ ~A~]" line
+                 (and (not (plain-p line-style "solid" "")) line-style)
+                 (and (not (plain-p line "none")) (string/= color (v "color")) color))))
+      ((string= name "outline")
+       (let ((line-style (v "outline-style")) (width (v "outline-width")))
+         ;; (the width of an outline without a style is still its computed width: medium)
+         (format nil "~A ~A ~A" (v "outline-color") line-style
+                 (if (and (plain-p line-style "none") (plain-p width "0px")) "3px" width))))
+      ((string= name "border-radius")
+       (let* ((corners (mapcar (lambda (c) (split-ascii-whitespace (v c)))
+                               '("border-top-left-radius" "border-top-right-radius"
+                                 "border-bottom-right-radius" "border-bottom-left-radius")))
+              (horizontal (mapcar #'first corners))
+              (vertical (mapcar (lambda (c) (or (second c) (first c))) corners)))
+         (cond ((some #'null horizontal) "")
+               ((equal horizontal vertical) (compress-sides horizontal))
+               (t (concat (compress-sides horizontal) " / " (compress-sides vertical))))))
+      ((member name '("grid-row" "grid-column") :test #'string=)
+       (let ((start (v (concat name "-start"))) (end (v (concat name "-end"))))
+         (if (plain-p end "auto" "") start (concat start " / " end))))
+      ((string= name "grid-area")
+       (let ((parts (mapcar #'v '("grid-row-start" "grid-column-start" "grid-row-end"
+                                  "grid-column-end"))))
+         (loop while (and (rest parts) (plain-p (lastcar parts) "auto" ""))
+               do (setf parts (butlast parts)))
+         (join-strings parts " / ")))
+      ((member name '("transition" "animation") :test #'string=)
+       (computed-time-shorthand name value))
+      (t nil))))
+
 (defun computed-shorthand (sd style name longhands)
   "The resolved value of the shorthand NAME, serialized from its LONGHANDS."
   (flet ((value (longhand) (computed-longhand sd style longhand)))
-    (let ((n (length longhands)))
+    (let ((n (length longhands))
+          (special (ignore-errors
+                    (computed-special-shorthand
+                     name (lambda (property) (computed-value sd property))))))
       (cond
+        (special special)
         ((and (= n 4) (order-sides longhands))
          (compress-sides (mapcar #'value (order-sides longhands))))
         ((and (member name '("border" "border-top" "border-right" "border-bottom" "border-left"
