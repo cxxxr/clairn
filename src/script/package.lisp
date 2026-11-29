@@ -83,9 +83,9 @@
 nothing, so that a window works without a browser."
   ;; layout must be up to date now (called before a layout-dependent answer)
   (flush-layout (lambda ()))
-  ;; (kind element): the page changed.  KIND: :tree :style :text :sheets
-  ;; :state :control :viewport
-  (invalidate (lambda (kind node) (declare (ignore kind node))))
+  ;; (kind node &optional detail): the page changed.  KIND: :tree :style :text
+  ;; :sheets :state :control :viewport, and :attribute (DETAIL: its name)
+  (invalidate (lambda (kind node &optional detail) (declare (ignore kind node detail))))
   ;; (element) -> x y width height of the border box, in page coordinates
   (element-rect #'no-rect)
   ;; (element kind) -> a number.  KIND: :client-width :client-height

@@ -21,13 +21,66 @@
   (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
       (page-paint-dirty page)))
 
-(defun page-invalidate (page kind node)
-  (declare (ignorable node))
+(defvar *trace-invalidate* nil
+  "When true, each invalidation that makes a clean page dirty is written to *ERROR-OUTPUT*.")
+
+(defparameter *rendered-attributes*
+  '("class" "id" "style" "hidden" "align" "valign" "bgcolor" "background" "border"
+    "bordercolor" "cellpadding" "cellspacing" "color" "cols" "rows" "colspan" "rowspan" "dir"
+    "face" "height" "width" "hspace" "vspace" "lang" "nowrap" "size" "span" "start" "type"
+    "value" "wrap" "open" "src" "srcset" "sizes" "href" "disabled" "checked" "selected"
+    "readonly" "required" "placeholder" "multiple" "media" "rel" "alt" "label" "text" "link"
+    "vlink" "alink" "marginwidth" "marginheight" "frame" "rules" "clear" "compact" "noshade"
+    "popover" "inert" "contenteditable" "poster" "controls" "data" "name" "for")
+  "The attributes that change how an HTML element is shown, whatever the style sheets say.")
+
+(defun selector-attributes (page)
+  "The names of the attributes that the style sheets of PAGE look at
+(attribute selectors and attr()): a hash table, made again when the sheets change."
+  (or (getf (page-data page) :selector-attributes)
+      (let ((table (make-hash-table :test 'equal)))
+        (dolist (sheet (clairn.css:engine-sheets (page-engine page)))
+          (let ((tokens (clairn.css:stylesheet-tokens sheet)))
+            (loop for i from 0 below (1- (length tokens))
+                  do (let ((token (svref tokens i)))
+                       (when (or (eql token #\[)
+                                 (and (consp token) (eq (car token) :function)
+                                      (equal (cdr token) "attr")))
+                         (let ((next (svref tokens (1+ i))))
+                           (when (eq next :ws)
+                             (setf next (and (< (+ i 2) (length tokens)) (svref tokens (+ i 2)))))
+                           (when (and (consp next) (eq (car next) :ident))
+                             (setf (gethash (ascii-downcase (cdr next)) table) t))))))))
+        (setf (getf (page-data page) :selector-attributes) table))))
+
+(defun attribute-rendered-p (page element name)
+  "False when a change of the attribute NAME of ELEMENT cannot change what is shown."
+  (or (not (eq (clairn.dom:element-namespace element) :html))
+      (member name *rendered-attributes* :test #'string=)
+      (gethash name (selector-attributes page))))
+
+(defun page-invalidate (page kind node &optional detail)
+  (when (and (eq kind :attribute) (not (attribute-rendered-p page node detail)))
+    (return-from page-invalidate nil))
+  (when (and *trace-invalidate* (not (page-style-dirty page)) (not (page-layout-dirty page)))
+    (format *error-output* "~&; invalidate ~(~A~) ~A ~@[~A~]~%" kind node detail))
   (case kind
-    (:sheets (setf (page-sheets-dirty page) t))
+    (:sheets (setf (page-sheets-dirty page) t)
+     (remf (page-data page) :selector-attributes))
     ((:text :control) (setf (page-layout-dirty page) t))
     (t (setf (page-style-dirty page) t)))
   (request-redraw page))
+
+(defun note-time (page name start)
+  "Add the time since START (ms) to the counter NAME of PAGE: (count . ms)."
+  (let ((cell (or (getf (getf (page-data page) :timings) name)
+                  (setf (getf (getf (page-data page) :timings) name) (cons 0 0)))))
+    (incf (car cell))
+    (incf (cdr cell) (- (clairn.platform:current-time-ms) start))))
+
+(defun page-timings (page)
+  "What bringing PAGE up to date has cost so far: a plist name -> (count . ms)."
+  (getf (page-data page) :timings))
 
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
@@ -38,21 +91,30 @@
          (let ((document (page-document page)))
            (when (page-sheets-dirty page)
              (setf (page-sheets-dirty page) nil)
-             (clairn.css:engine-set-author-sheets
-              (page-engine page)
-              (append (collect-stylesheets document)
-                      (and (page-window page)
-                           (clairn.script:with-window ((page-window page))
-                             (clairn.script:document-adopted-stylesheets document)))))
+             (let ((start (clairn.platform:current-time-ms)))
+               (clairn.css:engine-set-author-sheets
+                (page-engine page)
+                (append (collect-stylesheets document)
+                        (and (page-window page)
+                             (clairn.script:with-window ((page-window page))
+                               (clairn.script:document-adopted-stylesheets document)))))
+               (note-time page :sheets start))
              (setf (page-style-dirty page) t))
            (when (page-style-dirty page)
              (setf (page-style-dirty page) nil)
-             (restyle-page page)
+             (let ((start (clairn.platform:current-time-ms)))
+               (restyle-page page)
+               (note-time page :style start))
              (setf (page-layout-dirty page) t))
            (when (page-layout-dirty page)
              (setf (page-layout-dirty page) nil)
-             (load-images page)
-             (layout-page page)
+             (let ((*base-url-cache* (cons document (document-base-url document))))
+               (let ((start (clairn.platform:current-time-ms)))
+                 (load-images page)
+                 (note-time page :images start))
+               (let ((start (clairn.platform:current-time-ms)))
+                 (layout-page page)
+                 (note-time page :layout start)))
              (setf (page-paint-dirty page) t)
              (when (page-window page)
                (clairn.script:notify-layout-done (page-window page)))))
@@ -126,7 +188,7 @@
   (flet ((hook (name) (page-hook page name)))
     (clairn.script:make-host
      :flush-layout (lambda () (page-flush page))
-     :invalidate (lambda (kind node) (page-invalidate page kind node))
+     :invalidate (lambda (kind node &optional detail) (page-invalidate page kind node detail))
      :element-rect (lambda (element) (clairn.layout:element-rect element))
      :element-metric (lambda (element kind) (element-metric page element kind))
      :viewport-size (lambda () (values (page-width page) (page-height page)))

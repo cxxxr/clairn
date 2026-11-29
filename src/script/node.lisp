@@ -208,7 +208,8 @@
                new (string= name "src"))
       (image-connected element))
     (when connected
-      (invalidate :style element)
+      (unless (equal old new)
+        (funcall (host-invalidate (window-host *window*)) :attribute element name))
       (let ((local (element-local-name element)))
         (cond ((or (string= local "link") (string= local "style"))
                (when (member name '("href" "rel" "media" "disabled" "type") :test #'string=)

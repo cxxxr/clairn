@@ -260,7 +260,10 @@ page up to date.  True when the window has to be drawn again."
     (let ((page (browser-page browser)))
       (when (and page (page-window page) (page-dirty-p page))
         (page-flush page)
-        (when (page-paint-dirty page) (paint-page page))
+        (when (page-paint-dirty page)
+          (let ((start (clairn.platform:current-time-ms)))
+            (paint-page page)
+            (note-time page :paint start)))
         (set-scroll browser (browser-scroll-y browser))
         (setf changed t)))
     changed))
@@ -606,6 +609,13 @@ Returns the browser."
           ((string= name "print-html")
            (let ((element (selected-element browser rest)))
              (format t "html ~A~%" (if element (clairn.dom:outer-html element) "(no element)"))))
+          ((string= name "print-timings")
+           ;; what keeping the page up to date has cost: count and total ms
+           (format t "timings~{ ~(~A~) ~{~D x, ~D ms~}~}~%"
+                   (loop for (key cell) on (and (browser-page browser)
+                                                (page-timings (browser-page browser)))
+                         by #'cddr
+                         append (list key (list (car cell) (round (cdr cell)))))))
           ((string= name "print-errors")
            (dolist (e (and (browser-page browser) (page-errors (browser-page browser))))
              (format t "script error: ~A~%" e)))

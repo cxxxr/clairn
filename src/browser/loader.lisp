@@ -74,8 +74,14 @@ NIL when the request fails."
                    (setf (gethash key *resource-cache*) response)))
                response)))))
 
+(defvar *base-url-cache* nil
+  "(document . base URL) while the tree of the document does not change
+(images are found and laid out): finding the base element walks the tree.")
+
 (defun document-base-url (document)
   "The URL that relative URLs in DOCUMENT are resolved against."
+  (when (and *base-url-cache* (eq (car *base-url-cache*) document))
+    (return-from document-base-url (cdr *base-url-cache*)))
   (let ((base (clairn.dom:find-element
                document
                (lambda (e) (and (string= (clairn.dom:element-local-name e) "base")
