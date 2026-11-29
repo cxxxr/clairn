@@ -24,7 +24,7 @@
            #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
            #:canvas-draw-transformed #:canvas-coverage
            #:image-rgba-octets #:make-image-from-rgba
-           #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
+           #:decode-svg #:svg-use-supported-p #:svg-text-supported-p #:image-decoder-available-p
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
            #:clipboard-text #:set-clipboard-text

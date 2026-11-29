@@ -713,6 +713,10 @@ when the window is closed."
         (setf *tick-function* nil *wake-window* nil))
       nil)))
 
+(defun image-decoder-available-p ()
+  "True: the host decodes images and SVG."
+  t)
+
 (defun svg-use-supported-p ()
   "True: the host's SVG renderer follows <use>."
   t)

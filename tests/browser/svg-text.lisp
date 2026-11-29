@@ -50,6 +50,18 @@
       (is (<= (reduce #'max rows) 15)))))
 
 #-clysm
+(deftest images-without-sdl-image-are-not-decoded
+  ;; without SDL2_image an image is not decoded (NIL, a broken image); the
+  ;; call failed with the error of the foreign library, and the later
+  ;; images failed without telling why
+  (let ((octets (clairn.util:string-to-utf8 +badge+)))
+    (is (clairn.platform:image-decoder-available-p))
+    (let ((clairn.platform::*sdl-image-loaded* :no))
+      (is (not (clairn.platform:image-decoder-available-p)))
+      (is (null (clairn.platform:decode-image octets)))
+      (is (null (clairn.platform:decode-svg octets 100 20))))))
+
+#-clysm
 (deftest svg-text-attributes
   (let ((style (clairn.browser::make-svg-text-style)))
     (is-equal '(0.1d0 0d0 0d0 0.1d0 0d0 0d0) (clairn.browser::svg-transform "scale(.1)"))

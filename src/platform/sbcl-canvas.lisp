@@ -206,19 +206,35 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
 (cffi:define-foreign-library libsdl2-image
   (t (:or "libSDL2_image-2.0.so.0" "libSDL2_image.so")))
 
-(defvar *sdl-image-loaded* nil)
+(defvar *sdl-image-loaded* nil
+  "NIL before the first try, :YES when SDL2 and SDL2_image are loaded, :NO
+when they cannot be loaded.")
 
 (defun ensure-sdl-image ()
-  (unless *sdl-image-loaded*
-    (cffi:use-foreign-library libsdl2)
-    (cffi:use-foreign-library libsdl2-image)
-    (setf *sdl-image-loaded* t)))
+  "True when SDL2_image is loaded (it is loaded on the first call).  Without
+it no image is decoded: a warning is written once and the images are
+broken, as an image that cannot be decoded."
+  (when (null *sdl-image-loaded*)
+    (setf *sdl-image-loaded*
+          (handler-case
+              (progn (cffi:use-foreign-library libsdl2)
+                     (cffi:use-foreign-library libsdl2-image)
+                     :yes)
+            (error (e)
+              (format *error-output* "~&clairn: images and SVG are not decoded (install SDL2_image: apt install libsdl2-image-2.0-0): ~A~%" e)
+              :no))))
+  (eq *sdl-image-loaded* :yes))
+
+(defun image-decoder-available-p ()
+  "True when images and SVG can be decoded (SDL2_image is installed)."
+  (ensure-sdl-image))
 
 (defun decode-image (octets)
   "Decode the image file in OCTETS (PNG, JPEG, GIF, WebP, SVG ...).  An
 IMAGE whose data is a vector of #xAARRGGBB pixels (not premultiplied), or
 NIL when it cannot be decoded."
-  (ensure-sdl-image)
+  (unless (ensure-sdl-image)
+    (return-from decode-image nil))
   (when (svg-octets-p octets)
     (setf octets (svg-for-rasterizer octets)))
   (when (plusp (length octets))
@@ -807,7 +823,8 @@ needs them (SPACED-ARC-FLAGS)."
 
 (defun decode-svg (octets width height)
   "Rasterize the SVG document in OCTETS at WIDTH x HEIGHT px."
-  (ensure-sdl-image)
+  (unless (ensure-sdl-image)
+    (return-from decode-svg nil))
   (setf octets (svg-for-rasterizer octets))
   (handler-case
       (cffi:with-foreign-object (buffer :uint8 (length octets))
