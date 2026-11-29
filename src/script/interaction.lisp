@@ -891,12 +891,13 @@ the others in tree order.  CURRENT (the focused element) is in it too."
 (defun next-focus (document current start backward)
   "Where Tab (BACKWARD: Shift+Tab) goes from START, the focused element
 CURRENT or the sequential focus navigation starting point, or NIL.  After
-the last one, it goes round to the first."
+the last one, :NONE (as Chrome, the focus leaves the page for the browser's
+controls); from there it goes round to the first."
   (let* ((order (focus-order document current))
          (order (if backward (reverse order) order))
          (tail (and start (member start order))))
     (cond ((null order) nil)
-          (tail (or (second tail) (first order)))
+          (tail (or (second tail) :none))
           ((null start) (first order))
           (t
            ;; a starting point that is not in the order: the next one after
@@ -1062,9 +1063,14 @@ True when the page took the key (the window should not use it)."
             (:tab
              (let ((next (next-focus (window-document window) target
                                      (or target (focus-start window)) shift)))
-               (when next
-                 (focus-element-1 next :scroll t :visible t)
-                 (setf handled t))))
+               (cond ((eq next :none)
+                      ;; the focus leaves the page: the next Tab starts again
+                      (focus-element-1 nil)
+                      (set-focus-start nil)
+                      (setf handled t))
+                     (next
+                      (focus-element-1 next :scroll t :visible t)
+                      (setf handled t)))))
             (:a
              ;; Ctrl+A: all the text of the control
              (when (and ctrl target (text-control-p target))

@@ -770,3 +770,22 @@
     (clairn.browser:browser-event browser '(:wheel 0 500))
     (clairn.browser::browser-run-loop browser)
     (is-equal "225 p" (browser-js browser "p.getBoundingClientRect().y + ' ' + document.elementFromPoint(400, 300).id"))))
+
+#-clysm
+(deftest tab-leaves-the-page-before-going-round-and-stays-in-a-modal-dialog
+  ;; as Chrome: after the last element, Tab leaves the page (for the
+  ;; browser's own controls: the active element is the body), then goes
+  ;; to the first one; Shift+Tab the same way back; in a modal dialog,
+  ;; Tab goes round its elements only
+  (let ((browser (open-test-browser
+                  "<button id=a>a</button><dialog id=d><button id=d1>d1</button><input id=d2></dialog><button id=b>b</button>")))
+    (flet ((tabs (n &optional shift)
+             (format nil "~{~A~^ ~}"
+                     (loop repeat n
+                           collect (progn (press-key browser :tab :shift shift)
+                                          (browser-js browser "document.activeElement.id || document.activeElement.localName"))))))
+      (is-equal "a b body a b body a" (tabs 7))
+      (is-equal "body b a body b" (tabs 5 t))
+      (browser-js browser "d.showModal(); 1")
+      (is-equal "d2 body d1 d2 body d1" (tabs 6))
+      (is-equal "body d2 d1 body" (tabs 4 t)))))
