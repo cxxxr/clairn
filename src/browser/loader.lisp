@@ -361,7 +361,14 @@ layout knows their sizes."
           (let ((url (element-image-url document node)))
             (when url (pushnew url urls :test #'string=))))
         (dolist (url (style-image-urls (clairn.dom:element-style node)))
-          (pushnew url urls :test #'string=))))
+          (pushnew url urls :test #'string=))
+        ;; (and the images of its pseudo-elements)
+        (when (getf (clairn.dom:node-plist node) :pseudo-entries)
+          (dolist (pseudo '(:before :after :marker))
+            (let ((style (clairn.css:pseudo-style (page-engine page) node pseudo)))
+              (when style
+                (dolist (url (style-image-urls style))
+                  (pushnew url urls :test #'string=))))))))
     (let ((new (remove-if (lambda (url) (gethash url *image-cache*)) urls)))
       ;; the files are fetched several at a time, then decoded one by one
       (clairn.platform:pmap #'fetch-resource new)
