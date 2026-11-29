@@ -583,6 +583,8 @@ browser may then start a selection)."
              (when (and proceed (= button 0))
                ;; a range field takes the value under the pointer
                (range-click target x))
+             (when (= button 0)
+               (if proceed (range-press window target) (setf (wdata :range-drag window) nil)))
              (when (= button 2)
                (setf proceed (and (mouse "contextmenu" :buttons buttons :detail 0)
                                   proceed)))
@@ -620,6 +622,7 @@ where it was pressed and where it is released."
               (popover-light-dismiss document (wdata :popover-down window)
                                      (popover-pointer-target document target))))
           (mouse "mouseup" target :buttons buttons :detail count)
+          (when (= button 0) (range-release window))
           (when (pointer-capture-target window) (release-pointer-capture window))
           (let ((at (and press (eql (second press) button)
                          (connected-p (first press))
@@ -840,8 +843,10 @@ captured the pointer, the events go to it and the hover state stays.
 True when the hover state of an element changed."
   (with-window (window)
     (fire-pending-capture window)
-    (let* ((capture (pointer-capture-target window))
-           (buttons (or (wdata :buttons window) 0))
+    (let* ((buttons (or (wdata :buttons window) 0))
+           ;; (as Chrome, a range field whose thumb is dragged keeps the pointer)
+           (capture (or (pointer-capture-target window)
+                        (and (logtest buttons 1) (first (wdata :range-drag window)))))
            (new (or capture
                     (let ((e (event-target-element node)))
                       (and e (not (inert-p e)) e))))
@@ -894,6 +899,8 @@ True when the hover state of an element changed."
         (dispatch-mouse-event window "mousemove" new x y :buttons buttons
                                                          :ctrl ctrl :shift shift :alt alt
                                                          :meta meta))
+      (when (and (logtest buttons 1) (wdata :range-drag window))
+        (range-drag window x))
       changed)))
 
 ;;; ---- the keyboard
@@ -1617,3 +1624,50 @@ scroll; hashchange is a task, so it sees the restored scroll."
 (defun run-animation-frames (window)
   (declare (ignore window))
   nil)
+
+;;; ---- dragging the thumb of a range field
+
+(defun range-value-at (element x)
+  "The value of the range field ELEMENT whose thumb is under X (in the
+viewport), as a string.  As Chrome: the thumb is 16 px wide and moves
+between the ends of the field (as RANGE-CLICK); the value is the step
+nearest to it (a half step goes up)."
+  (multiple-value-bind (left top width) (element-client-rect element)
+    (declare (ignore top))
+    (multiple-value-bind (step min max base places) (step-parameters element)
+      (let* ((track (max 1 (- width 16)))
+             (fraction (max 0 (min 1 (/ (- x left 8) track))))
+             (wanted (+ min (* fraction (- max min))))
+             (on-step (+ base (* step (ffloor (+ (/ (- wanted base) step) 1/2)))))
+             (value (aligned-value on-step step min max base :nearest)))
+        (format-step-value (round-places value places))))))
+
+(defun range-press (window target)
+  "The main button was pressed on TARGET: on a range field, dragging moves
+its thumb until the release."
+  (setf (wdata :range-drag window)
+        (and (html-named-p target "input") (string= (input-type target) "range")
+             (not (control-disabled-p target))
+             (list target (control-value target)))))
+
+(defun range-drag (window x)
+  "The pointer moved to X with the main button held after a press on a
+range field: its value follows (input; change comes with the release)."
+  (let* ((drag (wdata :range-drag window))
+         (element (first drag)))
+    (when (and element (connected-p element))
+      (let ((value (range-value-at element x)))
+        (unless (string= value (control-value element))
+          (set-control-value element value)
+          (invalidate :control element)
+          (fire-event element "input" :bubbles t :composed t))))))
+
+(defun range-release (window)
+  "The main button was released after a press on a range field: change
+when the drag changed its value."
+  (let ((drag (wdata :range-drag window)))
+    (setf (wdata :range-drag window) nil)
+    (destructuring-bind (&optional element before) drag
+      (when (and element (connected-p element)
+                 (not (string= before (control-value element))))
+        (fire-event element "change" :bubbles t)))))

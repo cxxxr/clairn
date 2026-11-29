@@ -1110,3 +1110,19 @@
     (clairn.browser:browser-event browser (list :mouse-move 200 46))
     (clairn.browser:browser-event browser (list :mouse-up 200 46 1))
     (is (/= #xFFFFFF (window-pixel browser 60 2)))))
+
+#-clysm
+(deftest dragging-a-range-sets-its-value
+  ;; as Chrome: the value follows the pointer on the steps (input each
+  ;; time), the field keeps the pointer when it leaves it, and change
+  ;; comes with the release
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><input type=range id=r value=50 style='margin:0;width:216px;height:20px'><input type=range id=s min=0 max=10 step=2 value=4 style='margin:0;width:216px;height:20px'><script>log = []; for (const t of ['input', 'change', 'click', 'mouseup', 'pointermove']) addEventListener(t, e => { if (t != 'pointermove' || e.buttons) log.push(t + ':' + e.target.value) })</script>"
+                '("mouse-move 108 46" "mouse-down 108 46" "mouse-move 133 46" "mouse-move 158 46"
+                  "mouse-move 300 46" "mouse-move 160 46" "mouse-up 160 46"
+                  "eval log.splice(0).join(' ') + ' | ' + r.value"
+                  "mouse-move 304 46" "mouse-down 304 46" "mouse-move 330 46" "mouse-up 330 46"
+                  "eval log.splice(0).join(' ') + ' | ' + s.value"))))
+    (is (member "pointermove:50 input:63 pointermove:63 input:75 pointermove:75 input:100 pointermove:100 input:76 mouseup:76 change:76 click:76 | 76"
+                lines :test #'string=))
+    (is (member "pointermove:4 input:6 mouseup:6 change:6 click:6 | 6" lines :test #'string=))))
