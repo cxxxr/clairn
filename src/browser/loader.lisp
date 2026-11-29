@@ -312,20 +312,9 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
              (setf (gethash url-string *image-cache*) (or image :failed))
              image)))))
 
-(defun best-srcset-candidate (srcset)
-  "The URL of the 1x (or first) candidate of a srcset attribute."
-  (let ((best nil))
-    (dolist (candidate (split-string srcset #\,) best)
-      (let ((parts (split-ascii-whitespace candidate)))
-        (when parts
-          (when (or (null best) (equal (second parts) "1x"))
-            (setf best (first parts))))))))
-
 (defun element-image-url (document element)
   "The URL string of the image that ELEMENT (img, input type=image) shows."
-  (let* ((src (or (clairn.dom:get-attribute element "src")
-                  (let ((srcset (clairn.dom:get-attribute element "srcset")))
-                    (and srcset (best-srcset-candidate srcset)))))
+  (let* ((src (element-image-source element))      ; (media.lisp: srcset, <picture>)
          (url (and src (plusp (length (strip-ascii-whitespace src)))
                    (resolve-url document src))))
     (when (and url (string= (clairn.url:url-scheme url) "http")
@@ -354,6 +343,8 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
   "Fetch and decode the images of PAGE (several at a time), so that
 layout knows their sizes."
   (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
+  (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
+                                    (coerce (page-height page) 'double-float)))
   (let* ((document (page-document page))
          (urls '()))
     (clairn.dom:do-descendants (node document)
@@ -393,7 +384,7 @@ layout knows their sizes."
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached)."
   (let* ((color (clairn.css:color-string (svref style clairn.css:+color+)))
          (fill (svref style clairn.css:+fill+))
-         (text (clairn.dom:outer-html element))
+         (text (svg-markup element))             ; (media.lisp: <use> is expanded)
          ;; the root needs the namespace, and its size; colors come from CSS
          (close (position #\> text))
          (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
@@ -404,6 +395,8 @@ layout knows their sizes."
                            (format nil " fill=\"~A\"" (clairn.css:color-string fill))
                            "")
                        (format nil " color=\"~A\"" color)
+                       (let ((view-box (svg-symbol-view-box element)))
+                         (if view-box (format nil " viewBox=\"~A\"" view-box) ""))
                        (subseq text 4 close)
                        (subseq text close)))
          (text (let ((out (make-string-output-stream)) (start 0))

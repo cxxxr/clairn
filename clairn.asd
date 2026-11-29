@@ -264,7 +264,8 @@
                 :components ((:file "loader")
                              (:file "scripting")
                              (:file "window")
-                             (:file "fonts")))
+                             (:file "fonts")
+                             (:file "media")))
                (:file "main")
                (:file "check")))
 

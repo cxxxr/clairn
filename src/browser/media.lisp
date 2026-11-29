@@ -1,0 +1,174 @@
+;;;; Which image an element shows (srcset, sizes, <picture>) and the SVG
+;;;; text of an inline <svg> element.
+
+(in-package :clairn.browser)
+
+;;; ---- srcset and <picture>
+
+(defvar *viewport-for-images* (cons 1280d0 720d0)
+  "Width and height of the viewport, for media conditions and sizes.")
+
+(defun parse-srcset (srcset)
+  "The candidates of a srcset attribute: a list of (url kind . number),
+KIND :x (pixel density) or :w (width)."
+  (let ((result '()))
+    (dolist (candidate (split-string srcset #\,) (nreverse result))
+      (let ((parts (split-ascii-whitespace candidate)))
+        (when parts
+          (let* ((descriptor (or (second parts) "1x"))
+                 (kind (cond ((string-suffix-p "w" descriptor) :w)
+                             ((string-suffix-p "x" descriptor) :x)
+                             (t nil)))
+                 (number (ignore-errors
+                          (let ((*read-default-float-format* 'double-float))
+                            (let ((n (read-from-string
+                                      (subseq descriptor 0 (1- (length descriptor))))))
+                              (and (realp n) n))))))
+            (when (and kind number (plusp number))
+              (push (list* (first parts) kind number) result))))))))
+
+(defun sizes-width (sizes)
+  "The px that a sizes attribute gives for the current viewport."
+  (let ((clairn.css:*media-width* (car *viewport-for-images*))
+        (clairn.css:*media-height* (cdr *viewport-for-images*))
+        (clairn.css:*vw* (car *viewport-for-images*))
+        (clairn.css:*vh* (cdr *viewport-for-images*)))
+    (or (and sizes
+             (dolist (entry (clairn.css:split-on-comma
+                             (clairn.css:component-values-from-string sizes))
+                            nil)
+               (let* ((values (clairn.css:strip-ws entry))
+                      (length-value (lastcar values))
+                      (condition (butlast values))
+                      (length (and length-value
+                                   (clairn.css:parse-length length-value nil))))
+                 (when (and length
+                            (or (null (clairn.css:strip-ws condition))
+                                (clairn.css:media-matches-p condition)))
+                   (let ((px (clairn.css:compute-length length)))
+                     (when (realp px) (return (coerce px 'double-float))))))))
+        (car *viewport-for-images*))))
+
+(defun best-srcset-candidate (srcset &optional sizes)
+  "The URL of the candidate of SRCSET to use on a screen of density 1."
+  (let ((candidates (parse-srcset srcset)))
+    (cond
+      ((null candidates) nil)
+      ((eq (cadr (first candidates)) :w)
+       ;; the narrowest image that is wide enough
+       (let* ((wanted (sizes-width sizes))
+              (sorted (sort (remove :x candidates :key #'cadr) #'< :key #'cddr))
+              (enough (find-if (lambda (c) (>= (cddr c) (- wanted 0.5d0))) sorted)))
+         (car (or enough (lastcar sorted)))))
+      (t
+       (let ((sorted (sort (copy-list candidates) #'< :key #'cddr)))
+         (car (or (find-if (lambda (c) (>= (cddr c) 1)) sorted) (lastcar sorted))))))))
+
+(defun picture-source (element)
+  "For an img in a <picture>: the srcset and sizes of the first <source>
+that applies, or NIL."
+  (let ((parent (clairn.dom:node-parent element)))
+    (when (and (clairn.dom:element-p parent)
+               (string= (clairn.dom:element-local-name parent) "picture"))
+      (let ((clairn.css:*media-width* (car *viewport-for-images*))
+            (clairn.css:*media-height* (cdr *viewport-for-images*)))
+        (clairn.dom:do-children (child parent nil)
+          (when (eq child element) (return nil))
+          (when (and (clairn.dom:element-p child)
+                     (string= (clairn.dom:element-local-name child) "source")
+                     (clairn.dom:get-attribute child "srcset"))
+            (let ((media (clairn.dom:get-attribute child "media"))
+                  (type (clairn.dom:get-attribute child "type")))
+              (when (and (or (null media)
+                             (clairn.css:media-matches-p
+                              (clairn.css:component-values-from-string media)))
+                         (or (null type)
+                             (member (ascii-downcase (strip-ascii-whitespace type))
+                                     '("image/png" "image/jpeg" "image/gif" "image/webp"
+                                       "image/svg+xml")
+                                     :test #'string=)))
+                (return (values (clairn.dom:get-attribute child "srcset")
+                                (clairn.dom:get-attribute child "sizes")))))))))))
+
+(defun element-image-source (element)
+  "The URL (as written) of the image that the img ELEMENT shows."
+  (multiple-value-bind (srcset sizes) (picture-source element)
+    (or (and srcset (best-srcset-candidate srcset sizes))
+        (let ((srcset (clairn.dom:get-attribute element "srcset")))
+          (and srcset
+               (best-srcset-candidate srcset (clairn.dom:get-attribute element "sizes"))))
+        (clairn.dom:get-attribute element "src"))))
+
+;;; ---- inline SVG
+
+(defun svg-use-target (document element)
+  "The element that the <use> ELEMENT refers to in DOCUMENT, or NIL."
+  (let ((href (or (clairn.dom:get-attribute element "href")
+                  (clairn.dom:get-attribute element "xlink:href")
+                  (let ((a (find "href" (clairn.dom:element-attributes element)
+                                 :key #'clairn.dom:attr-local-name :test #'equal)))
+                    (and a (clairn.dom:attr-value a))))))
+    (and href (> (length href) 1) (char= (char href 0) #\#)
+         (clairn.dom:get-element-by-id document (subseq href 1)))))
+
+(defun svg-markup (element)
+  "The SVG text of the inline <svg> ELEMENT.  A <use> of an element of
+the document is replaced by a copy of that element's content (rasterizers
+do not see the rest of the document)."
+  (let ((document (clairn.dom:node-document element)))
+    (with-output-to-string (out)
+      (labels ((attributes (node)
+                 (dolist (a (clairn.dom:element-attributes node))
+                   (write-char #\Space out)
+                   (write-string (clairn.dom:attr-name a) out)
+                   (write-string "=\"" out)
+                   (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
+                   (write-char #\" out)))
+               (number (node name)
+                 (let ((v (clairn.dom:get-attribute node name)))
+                   (and v (ignore-errors
+                           (let ((*read-default-float-format* 'double-float))
+                             (let ((n (read-from-string v)))
+                               (and (realp n) n)))))))
+               (emit (node depth)
+                 (cond
+                   ((clairn.dom:text-p node)
+                    (clairn.dom:escape-html-text (clairn.dom:text-data node) out))
+                   ((not (clairn.dom:element-p node)))
+                   ((and (string= (clairn.dom:element-local-name node) "use")
+                         (< depth 8)
+                         (svg-use-target document node))
+                    (let* ((target (svg-use-target document node))
+                           (x (or (number node "x") 0)) (y (or (number node "y") 0))
+                           (symbol (string= (clairn.dom:element-local-name target) "symbol")))
+                      (format out "<g transform=\"translate(~F ~F)\"" x y)
+                      (dolist (name '("fill" "stroke" "class" "style"))
+                        (let ((v (clairn.dom:get-attribute node name)))
+                          (when v
+                            (format out " ~A=\"" name)
+                            (clairn.dom:escape-html-text v out t)
+                            (write-char #\" out))))
+                      (write-char #\> out)
+                      (if symbol
+                          (clairn.dom:do-children (child target) (emit child (1+ depth)))
+                          (emit target (1+ depth)))
+                      (write-string "</g>" out)))
+                   (t
+                    (let ((name (clairn.dom:element-local-name node)))
+                      (write-char #\< out)
+                      (write-string name out)
+                      (attributes node)
+                      (write-char #\> out)
+                      (clairn.dom:do-children (child node) (emit child depth))
+                      (format out "</~A>" name))))))
+        (emit element 0)))))
+
+(defun svg-symbol-view-box (element)
+  "When the only content of the <svg> ELEMENT is a <use> of a <symbol>
+with a viewBox (and the svg has none): that viewBox."
+  (unless (clairn.dom:get-attribute element "viewBox")
+    (let ((use (clairn.dom:find-element
+                element (lambda (e) (string= (clairn.dom:element-local-name e) "use")))))
+      (when use
+        (let ((target (svg-use-target (clairn.dom:node-document element) use)))
+          (and target (clairn.dom:get-attribute target "viewBox")))))))
