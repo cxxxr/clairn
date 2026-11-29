@@ -733,8 +733,13 @@ unless the anchor went or the styles around it changed."
              image)))))
 
 (defun element-image-url (document element)
-  "The URL string of the image that ELEMENT (img, input type=image) shows."
-  (let* ((src (element-image-source element))      ; (media.lisp: srcset, <picture>)
+  "The URL string of the image that ELEMENT (img, input type=image, the
+poster of a video) shows."
+  (let* ((src (if (and (eq (clairn.dom:element-namespace element) :html)
+                       (string= (clairn.dom:element-local-name element) "video"))
+                  ;; the video itself is not decoded: its poster frame is shown
+                  (clairn.dom:get-attribute element "poster")
+                  (element-image-source element))) ; (media.lisp: srcset, <picture>)
          (url (and src (plusp (length (strip-ascii-whitespace src)))
                    (resolve-url document src))))
     (when (and url (string= (clairn.url:url-scheme url) "http")
@@ -770,7 +775,7 @@ layout knows their sizes."
     (clairn.dom:do-descendants (node document)
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
         (when (and (eq (clairn.dom:element-namespace node) :html)
-                   (member (clairn.dom:element-local-name node) '("img" "input")
+                   (member (clairn.dom:element-local-name node) '("img" "input" "video")
                            :test #'string=))
           (let ((url (element-image-url document node)))
             (when url (pushnew url urls :test #'string=))))

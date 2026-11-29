@@ -21,7 +21,7 @@
           color color-p make-color color-r color-g color-b color-a
           +transparent+ +black+ +white+ parse-color color-string color-equal
           css-url css-url-p css-url-string make-css-url
-          gradient gradient-p gradient-kind gradient-repeating gradient-args gradient-stops
+          gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
           parse-length parse-length-percentage parse-number-value parse-integer-value
           parse-calc parse-image
           compute-value compute-length resolve-lp resolve-lp-or-zero lp-auto-p lp-definite-p

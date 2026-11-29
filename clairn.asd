@@ -329,4 +329,5 @@
                (:file "stacking")
                (:file "canvas")
                (:file "svg-text")
-               (:file "fonts")))
+               (:file "fonts")
+               (:file "media")))

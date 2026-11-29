@@ -662,6 +662,12 @@ of the table BOX is at X, Y)."
                (eq (clairn.dom:element-namespace (box-node box)) :html)
                (string= (clairn.dom:element-local-name (box-node box)) "canvas"))
       (setf image (funcall *canvas-image* (box-node box))))
+    (when (and (visible-p style) (null image) (> cw 0) (> ch 0)
+               (html-named (control-element box) "video")
+               (media-source-p (box-node box)))
+      ;; a video whose frames are not decoded (and that has no poster):
+      ;; black, where the frames would be
+      (emit :rect cx cy cw ch +black+))
     (when (visible-p style)
       (cond
         ((and (null image) *frame-items* (> cw 0) (> ch 0)
@@ -704,7 +710,81 @@ of the table BOX is at X, Y)."
                (emit :clip cx cy cw ch)
                (emit :text cx cy cw ch alt 0 (length alt) font (sref style +color+)
                      (+ cy (clairn.platform:font-ascent font)))
-               (emit :unclip)))))))))
+               (emit :unclip))))))
+      (let ((element (control-element box)))
+        (when (and (html-named element "video" "audio")
+                   (clairn.dom:get-attribute element "controls")
+                   (> cw 0) (> ch 0))
+          (emit :clip cx cy cw ch)
+          (paint-media-controls (html-named element "audio") cx cy cw ch)
+          (emit :unclip))))))
+
+;;; ---- the controls of <video> and <audio>
+
+(defun media-source-p (element)
+  "True when the media ELEMENT has a source (a src attribute or a <source> child)."
+  (flet ((has-src (node)
+           (let ((src (clairn.dom:get-attribute node "src")))
+             (and src (plusp (length (strip-ascii-whitespace src)))))))
+    (or (has-src element)
+        (clairn.dom:do-children (child element nil)
+          (when (and (html-named child "source") (has-src child))
+            (return t))))))
+
+(defun play-triangle (x center-y height color)
+  "The play button: a triangle pointing right, HEIGHT px tall (drawn as
+rows of 1 px), its left side at X."
+  (let ((rows (max 1 (round height))))
+    (dotimes (i rows)
+      (let* ((half (/ rows 2d0))
+             (w (* 0.8d0 height (- 1d0 (/ (abs (- (+ i 0.5d0) half)) half)))))
+        (when (> w 0.2d0)
+          (emit :rect x (+ (- center-y half) i) w 1d0 color))))))
+
+(defun menu-dots (x center-y color)
+  "The three dots of the menu button, centered on X, CENTER-Y."
+  (dolist (dy '(-6d0 0d0 6d0))
+    (circle (- x 2d0) (+ center-y dy -2d0) 4d0 color)))
+
+(defun paint-media-controls (audio x y w h)
+  "Chrome's controls of a media element that is not playing, in the
+content box X, Y, W, H: for AUDIO a gray pill, for a video a bar over
+the bottom of the frame (play, the time, the timeline, the menu)."
+  (let ((font (clairn.platform:open-font '(:sans-serif) 13d0 400 nil)))
+    (flet ((time-text (string tx center-y color)
+             (let ((ascent (clairn.platform:font-ascent font))
+                   (descent (clairn.platform:font-descent font))
+                   (tw (clairn.platform:text-width font string)))
+               (emit :text tx (- center-y (/ (+ ascent descent) 2)) tw (+ ascent descent)
+                     string 0 (length string) font color
+                     (+ (- center-y (/ (+ ascent descent) 2)) ascent))
+               (+ tx tw))))
+      (if audio
+          (let ((center (+ y (/ h 2)))
+                (ink (make-color 32 33 36 1d0)))
+            (pill x y w h (make-color 241 243 244 1d0))
+            (play-triangle (+ x 22) center 12d0 (gray 150))
+            (let* ((end (time-text "0:00 / 0:00" (+ x 47) center ink))
+                   (track-x (+ end 16))
+                   (track-end (- (+ x w) 90)))
+              (when (> track-end track-x)
+                (pill track-x (- center 2) (- track-end track-x) 4d0
+                      (make-color 192 194 195 1d0))))
+            (menu-dots (+ x w -28) center ink))
+          (let ((shade (min h 108d0))
+                (center (- (+ y h) 49))
+                (dim (make-color 255 255 255 0.5d0)))
+            ;; the frame darkens toward the bottom, under the controls
+            (emit :gradient x (- (+ y h) shade) w shade
+                  (make-gradient :kind :linear :args 180d0
+                                 :stops (mapcar (lambda (a) (cons (make-color 0 0 0 a) nil))
+                                                '(0d0 0.12d0 0.4d0 0.66d0 0.9d0 1d0))))
+            (play-triangle (+ x 20) center 12d0 dim)
+            (time-text "0:00" (+ x 48) center +white+)
+            (menu-dots (+ x w -24) center dim)
+            (when (> w 32)
+              (pill (+ x 16) (- (+ y h) 25) (- w 32) 3d0
+                    (make-color 255 255 255 0.3d0))))))))
 
 ;;; ---- the traversal
 
