@@ -238,6 +238,81 @@ have CR LF line breaks."
       (dolist (o (select-options control)) (remf (node-plist o) :selected)))
     (invalidate :control control)))
 
+;;; ---- the state of the form controls in the session history
+
+;;; As Chrome: when a page is left, the values that the user (or a script)
+;;; gave its form controls are kept with its history entry; going back to
+;;; the entry loads the page again and gives them back, in a task after
+;;; DOMContentLoaded and without events.  Not for passwords, hidden inputs
+;;; and file inputs, nor with autocomplete=off.
+
+(defun form-state-control-p (element)
+  (and (html-named-p element "input" "select" "textarea")
+       (not (and (html-named-p element "input")
+                 (member (input-type element)
+                         '("password" "hidden" "file" "submit" "reset" "button" "image")
+                         :test #'string=)))
+       (let ((autocomplete (or (get-attribute element "autocomplete")
+                               (let ((form (control-form element)))
+                                 (and form (get-attribute form "autocomplete"))))))
+         (not (and autocomplete (ascii-equal (strip-ascii-whitespace autocomplete) "off"))))))
+
+(defun form-state-controls (document)
+  "The controls of DOCUMENT whose state is kept, each with its key: the
+position of its form, its name, its kind and how many came before it with
+the same of these."
+  (let ((forms '()) (counts '()) (result '()))
+    (do-descendants (d document)
+      (when (element-p d)
+        (when (html-named-p d "form") (push d forms))
+        (when (form-state-control-p d)
+          (let* ((form (control-form d))
+                 (key (list (if form (or (position form forms) -1) -1)
+                            (or (get-attribute d "name") "")
+                            (if (html-named-p d "input") (input-type d) (element-local-name d))))
+                 (count (or (cdr (assoc key counts :test #'equal)) 0)))
+            (if (assoc key counts :test #'equal)
+                (incf (cdr (assoc key counts :test #'equal)))
+                (push (cons key 1) counts))
+            (push (cons (append key (list count)) d) result)))))
+    (nreverse result)))
+
+(defun control-state (element)
+  "What is kept of ELEMENT, or NIL when it has its first state."
+  (let ((plist (node-plist element)))
+    (cond ((html-named-p element "select")
+           (when (some (lambda (o) (getf (node-plist o) :selected)) (select-options element))
+             (list :selected (loop for o in (select-options element)
+                                   for i from 0
+                                   when (option-selected-p o) collect i))))
+          ((member (input-type element) '("checkbox" "radio") :test #'string=)
+           (when (getf plist :checked)
+             (list :checked (control-checked-p element))))
+          ((getf plist :value)
+           (list :value (control-value element))))))
+
+(defun save-form-state (window)
+  "The state of the form controls of WINDOW's document, for its history entry."
+  (with-window (window)
+    (loop for (key . element) in (form-state-controls (window-document window))
+          for state = (control-state element)
+          when state collect (cons key state))))
+
+(defun restore-form-state (window state)
+  (with-window (window)
+    (loop for (key . element) in (form-state-controls (window-document window))
+          for saved = (cdr (assoc key state :test #'equal))
+          when saved
+            do (case (first saved)
+                 (:value (set-control-value element (second saved)))
+                 (:checked (set-control-checked element (second saved)))
+                 (:selected
+                  (loop for o in (select-options element)
+                        for i from 0
+                        do (setf (getf (node-plist o) :selected)
+                                 (if (member i (second saved)) :yes :no)))
+                  (when (in-main-document-p element) (invalidate :control element)))))))
+
 ;;; ---- focus
 
 (defun tabindex-value (element)

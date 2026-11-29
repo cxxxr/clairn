@@ -667,3 +667,21 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "data:text/html,r?t=aaaa+bbbb+%0D%0Acccc+dddd%0D%0Aee"
               (clairn.browser::browser-url browser))))
+
+#-clysm
+(deftest going-back-gives-the-form-controls-their-values
+  ;; as Chrome: the history entry that is left keeps the values of the form
+  ;; controls; going back loads the page again and gives them back after
+  ;; DOMContentLoaded, without events.  Not passwords, hidden inputs, nor
+  ;; with autocomplete=off.
+  (let ((browser (open-test-browser
+                  "<form><input name=q id=q value=ab><input type=password id=pw><input id=ac autocomplete=off><input type=checkbox id=c><input type=radio name=r id=r1 checked><input type=radio name=r id=r2><select id=s><option>a<option>b</select><select id=m multiple><option selected>x<option>y</select><textarea id=t>t</textarea><input type=hidden id=h value=h0></form><form autocomplete=off><input id=fo></form><script>V = () => [q.value, pw.value, ac.value, c.checked, r2.checked, s.value, [...m.selectedOptions].map(o => o.value).join('+'), t.value, h.value, fo.value].join('|'); document.addEventListener('DOMContentLoaded', () => { D = V() }); q.oninput = q.onchange = () => { E = 1 }; E = 0</script>")))
+    (browser-js browser "q.value = 'zz'; pw.value = 'p'; ac.value = 'a'; c.checked = true; r2.checked = true; s.value = 'b'; m.options[1].selected = true; t.value = 'l1\\nl2'; h.value = 'h1'; fo.value = 'f'; 1")
+    (clairn.browser:browser-navigate browser "data:text/html,other")
+    (clairn.browser::browser-run-loop browser)
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "ab|||false|false|a|x|t|h0|" (browser-js browser "D"))
+    (is-equal "zz|||true|true|b|x+y|l1\\nl2|h0|"
+              (browser-js browser "JSON.stringify(V()).slice(1, -1)"))
+    (is-equal "0" (browser-js browser "E"))))

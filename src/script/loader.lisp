@@ -193,11 +193,12 @@
   (setf (window-ready-state window) state)
   (fire-event (window-document window) "readystatechange"))
 
-(defun load-document-with-scripts (window html &key encoding prefetch)
+(defun load-document-with-scripts (window html &key encoding prefetch form-state)
   "Parse HTML into the document of WINDOW, running its scripts; then
 DOMContentLoaded.  The load event is queued on the loop.  PREFETCH: a
 function called with the list of the URLs of the external scripts of
-HTML before parsing starts."
+HTML before parsing starts.  FORM-STATE: what SAVE-FORM-STATE gave when
+the page was left, given back to the form controls in a task."
   (with-window (window)
     (let* ((document (window-document window))
            (parser (clairn.html:make-parser html :document document :scripting t
@@ -223,6 +224,8 @@ HTML before parsing starts."
       (let ((autofocus (find-element document (lambda (e) (has-attribute e "autofocus")))))
         (when autofocus (focus-element-1 autofocus)))
       (queue-task (lambda () (finish-document-load window)))
+      (when form-state
+        (queue-task (lambda () (restore-form-state window form-state))))
       window)))
 
 (defun finish-document-load (window)

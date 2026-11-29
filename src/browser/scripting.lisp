@@ -394,6 +394,10 @@ breaks (see the textarea wrapping transformation in clairn.script)."
                          ((stringp final) final)
                          (t (clairn.url:url-string final))))))))
 
+(defvar *restore-form-state* nil
+  "While a page loads from its history entry: the state of its form
+controls kept there (clairn.script:save-form-state), to be given back.")
+
 (defvar *load-history-position* '(1 . 0)
   "While a page loads: (length . index) of the session history as it will
 be when the page has its entry (the browser window binds it).")
@@ -598,7 +602,7 @@ content box; NIL when the frame has no document of its own."
               (page-sheets-dirty page) t)
         (handler-case
             (clairn.script:load-document-with-scripts
-             window text :encoding encoding
+             window text :encoding encoding :form-state *restore-form-state*
              :prefetch (lambda (urls) (clairn.platform:pmap #'fetch-resource urls)))
           (error (e)
             (format *error-output* "~&; error while loading scripts: ~A~%" e)))

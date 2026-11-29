@@ -14,7 +14,7 @@
 
 (defstruct browser
   (page nil)
-  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page scroll-x)
+  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page scroll-x form-state)
   (index -1)
   (scroll-x 0d0)
   (scroll-y 0d0)
@@ -131,7 +131,7 @@ position changed."
            (remember-scroll browser)
            (setf (fill-pointer history) (1+ (browser-index browser)))
            (vector-push-extend (list url (browser-scroll-y browser) state page
-                                     (browser-scroll-x browser))
+                                     (browser-scroll-x browser) nil)
                                history)
            (setf (browser-index browser) (1- (length history)))))
     (setf (browser-url-text browser) (browser-url browser))))
@@ -203,6 +203,14 @@ target.  Nothing changes when there is no target."
                         (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
              (when (and current (page-window current))
+               ;; the history entry that is left keeps the values of the
+               ;; form controls (the sixth of the entry)
+               (let ((index (browser-index browser))
+                     (history (browser-history browser)))
+                 (when (and (<= 0 index (1- (length history)))
+                            (eq (fourth (aref history index)) current))
+                   (setf (sixth (aref history index))
+                         (clairn.script:save-form-state (page-window current)))))
                (clairn.script:destroy-window (page-window current)))
              ;; the page that is left is not kept: going back loads it again
              (when current
@@ -261,7 +269,7 @@ target.  Nothing changes when there is no target."
                  (loop for (k v) on request by #'cddr
                        unless (eq k :replace) append (list k v))))
     (let ((history (browser-history browser))
-          (entry (list (browser-url browser) 0d0 nil (browser-page browser) 0d0)))
+          (entry (list (browser-url browser) 0d0 nil (browser-page browser) 0d0 nil)))
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t
@@ -295,7 +303,8 @@ target.  Nothing changes when there is no target."
                    (scroll-to-fragment browser fragment)
                    (set-scroll browser (second entry) (or (fifth entry) 0d0)))))
            t)
-          ((let ((*load-history-position* (cons (length history) index)))
+          ((let ((*load-history-position* (cons (length history) index))
+                 (*restore-form-state* (sixth entry)))
              (browser-load browser (first entry) (second entry)))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))

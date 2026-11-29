@@ -61,7 +61,7 @@
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
-   #:execute-script-text #:run-javascript-url #:load-document-with-scripts
+   #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
