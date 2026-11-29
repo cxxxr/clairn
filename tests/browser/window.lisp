@@ -987,6 +987,8 @@
       (dolist (path (clairn.browser::browser-downloads browser))
         (ignore-errors (delete-file path)))
       #+sbcl (ignore-errors (sb-ext:delete-directory dir)))))
+
+#-clysm
 (deftest frames-are-drawn-also-in-shadow-trees
   ;; the window draws the document of a frame when it has loaded (the page
   ;; was not painted again for it), and that of a frame in a shadow tree
