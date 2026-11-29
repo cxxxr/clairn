@@ -399,6 +399,23 @@ breaks (see the textarea wrapping transformation in clairn.script)."
                          ((stringp final) final)
                          (t (clairn.url:url-string final))))))))
 
+(defun load-element-image (page element callback)
+  "The load-image of the host: the image of the img ELEMENT is fetched away
+from the main flow, then decoded (and cached for layout) in the main flow;
+CALLBACK gets its URL and natural size (NIL when it fails)."
+  (let ((url (ignore-errors (element-image-url (page-document page) element))))
+    (flet ((finish (&rest ignore)
+             (declare (ignore ignore))
+             (let ((image (and url (fetch-image url))))
+               (funcall callback url
+                        (and image (clairn.platform:image-width image))
+                        (and image (clairn.platform:image-height image))))))
+      (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
+          (finish)
+          (clairn.loop:start-async (page-loop page)
+                                   (lambda () (fetch-resource url) nil)
+                                   #'finish)))))
+
 (defvar *restore-form-state* nil
   "While a page loads from its history entry: the state of its form
 controls kept there (clairn.script:save-form-state), to be given back.")
@@ -555,6 +572,7 @@ when ELEMENT is inside a fixed box."
                (when *script-log* (format *error-output* "~&[prompt] ~A~%" message))
                default)
      :fetch #'script-fetch
+     :load-image (lambda (element callback) (load-element-image page element callback))
      :get-cookies (lambda ()
                     (or (ignore-errors (clairn.net::cookie-header-for (page-url page))) ""))
      :set-cookie (lambda (string)

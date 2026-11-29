@@ -57,7 +57,7 @@
    #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
    #:host-navigate #:host-history-push #:host-history-go #:host-history-length
    #:host-alert #:host-confirm #:host-prompt
-   #:host-fetch #:host-resolve-url #:host-get-cookies #:host-set-cookie
+   #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
@@ -122,6 +122,11 @@ nothing, so that a window works without a browser."
   ;; (alist), body (octets), final URL string; or NIL when the network fails.
   ;; Runs away from the main flow: it must not touch the page.
   (fetch (lambda (url &rest keys) (apply 'default-fetch url keys)))
+  ;; (element callback): load the image that the img ELEMENT shows (its
+  ;; src, srcset, <picture>), away from the main flow when it can; then
+  ;; call CALLBACK in the main flow with the URL string and the natural
+  ;; width and height, NIL and NIL when it could not be fetched or decoded
+  (load-image (lambda (element callback) (default-load-image element callback)))
   (get-cookies (lambda () ""))
   (set-cookie (lambda (string) (declare (ignore string))))
   (title-changed (lambda ()))

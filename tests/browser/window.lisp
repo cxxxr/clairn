@@ -914,3 +914,29 @@
       (is (> (clairn.browser:browser-scroll-y browser) 3500))
       (is-equal anchor (browser-js browser (format nil "(p => p.id + ' ' + Math.round(p.getBoundingClientRect().top))(document.getElementById('~A'))"
                                                    (subseq anchor 0 (position #\Space anchor))))))))
+(defparameter *png-20x20*
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC")
+
+#-clysm
+(deftest images-report-load-error-and-natural-size
+  ;; as Chrome: an image of the HTML fires load or error (they fired
+  ;; nothing), the handler of the attribute runs before a listener added
+  ;; later, the window's load waits for the images, a broken image set by
+  ;; a script fires error (it fired load), and the natural size is that of
+  ;; the image (it was 0)
+  (let ((browser (open-test-browser
+                  (format nil "<img id=a src='~A' onload=\"L('a-load')\"><img id=m src='data:image/png;base64,AAAA' onerror=\"L('m-err')\"><script>var log = []; function L(s) { log.push(s) } a.addEventListener('load', () => L('a-listener')); addEventListener('load', () => L('win:' + a.complete + m.complete)); var n = new Image(); n.onload = () => L('n-load'); n.onerror = () => L('n-err'); n.src = 'data:image/png;base64,AAAA'; L('n:' + n.complete)</script>"
+                          *png-20x20*))))
+    (let ((log (browser-js browser "log.join(' ')")))
+      (is (search "a-load a-listener" log))
+      (is (search "m-err" log))
+      (is (search "n-err" log))
+      (is (not (search "n-load" log)))
+      (is (search "n:false" log))
+      ;; the window's load after the images of the document
+      (is (< (search "a-listener" log) (search "win:truetrue" log)))
+      (is (< (search "m-err" log) (search "win:" log))))
+    (is-equal "20 20 0" (browser-js browser "a.naturalWidth + ' ' + a.naturalHeight + ' ' + m.naturalWidth"))
+    (browser-js browser "var r = []; a.decode().then(() => r.push('ok')); m.decode().catch(e => r.push(e.name)); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "ok,EncodingError" (browser-js browser "r.join()"))))

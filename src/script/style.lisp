@@ -678,13 +678,93 @@ the element under :SHEET-CACHE as (key . sheet)."
 (defun sheet-owner-disconnected (element)
   (invalidate :sheets element))
 
+;;; ---- images
+;;;
+;;; The plist of an img keeps what its image is: :IMAGE-STATE (:loading,
+;;; :loaded, :broken, or NIL when it has no source), :NATURAL-WIDTH,
+;;; :NATURAL-HEIGHT, :CURRENT-SRC, and the promises of decode() that wait.
+;;; The host fetches and decodes (HOST-LOAD-IMAGE); the load or error event
+;;; follows in a task.  An image of the document that starts loading before
+;;; the window's load event delays it (unless loading=lazy).
+
 (defun image-connected (element)
-  "The src of an img was set: its load event."
-  (let ((src (get-attribute element "src")))
-    (when (and src (not (equal src (getf (node-plist element) :load-fired))))
-      (setf (getf (node-plist element) :load-fired) src)
-      (queue-task (lambda ()
-                    (fire-event element (if (plusp (length src)) "load" "error")))))))
+  "The img ELEMENT was inserted: its image is loaded, once (moving it does not
+load it again; the parser and innerHTML make elements with their attributes)."
+  (unless (getf (node-plist element) :image-generation)
+    (update-image-data element)))
+
+(defun image-state (element) (getf (node-plist element) :image-state))
+
+(defun image-complete-p (element)
+  (not (eq (image-state element) :loading)))
+
+(defun update-image-data (element)
+  "The src or srcset of the img ELEMENT changed (or it was made with them):
+load its image, then fire load or error."
+  (let* ((window *window*)
+         (src (get-attribute element "src"))
+         (srcset (get-attribute element "srcset"))
+         (generation (incf (getf (node-plist element) :image-generation 0))))
+    (flet ((finish (url width height)
+             (setf (getf (node-plist element) :image-state) (if width :loaded :broken)
+                   (getf (node-plist element) :natural-width) (and width (round width))
+                   (getf (node-plist element) :natural-height) (and height (round height))
+                   (getf (node-plist element) :current-src) url)
+             (let ((waiters (getf (node-plist element) :decode-waiters)))
+               (remf (node-plist element) :decode-waiters)
+               (fire-event element (if width "load" "error"))
+               (dolist (resolve (reverse waiters))
+                 (call-reporting resolve :undefined
+                                 (if width
+                                     :undefined
+                                     (call-helper "rejectedPromise"
+                                                  (js-string "EncodingError"))))))))
+      (cond
+        ((and (null src) (null srcset))
+         ;; no image: complete, without an event
+         (setf (getf (node-plist element) :image-state) nil
+               (getf (node-plist element) :natural-width) nil
+               (getf (node-plist element) :natural-height) nil
+               (getf (node-plist element) :current-src) nil))
+        ((and (null srcset) (zerop (length (strip-ascii-whitespace src))))
+         (setf (getf (node-plist element) :image-state) :broken)
+         (queue-task (lambda ()
+                       (when (eql generation (getf (node-plist element) :image-generation))
+                         (finish "" nil nil)))))
+        (t
+         (setf (getf (node-plist element) :image-state) :loading)
+         (let ((delays (and (in-main-document-p element)
+                            (string/= (window-ready-state window) "complete")
+                            (not (ascii-equal (or (get-attribute element "loading") "") "lazy")))))
+           (when delays
+             (setf (wdata :images-delaying-load window)
+                   (1+ (or (wdata :images-delaying-load window) 0))))
+           (funcall (host-load-image (window-host window)) element
+                    (lambda (url width height)
+                      (unless (window-closed window)
+                        (queue-task
+                         (lambda ()
+                           (when (eql generation (getf (node-plist element) :image-generation))
+                             (finish (or url "") width height))
+                           (when delays (image-stopped-delaying-load window)))
+                         window))))))))))
+
+(defun image-stopped-delaying-load (window)
+  (when (and (zerop (decf (wdata :images-delaying-load window)))
+             (wdata :load-waiting window))
+    (setf (wdata :load-waiting window) nil)
+    (finish-document-load window)))
+
+(defun image-decode (element)
+  "The promise of decode(): it is fulfilled when the image is available, and
+rejected (EncodingError) when it is broken or has no source."
+  (case (image-state element)
+    (:loaded (resolved-promise))
+    (:loading
+     (multiple-value-bind (promise resolve) (new-promise)
+       (push resolve (getf (node-plist element) :decode-waiters))
+       promise))
+    (t (call-helper "rejectedPromise" (js-string "EncodingError")))))
 
 (defun iframe-connected (element)
   (frame-connected element))

@@ -229,8 +229,11 @@ the page was left, given back to the form controls in a task."
       window)))
 
 (defun finish-document-load (window)
-  "The load event (once)."
+  "The load event (once), when no image of the document delays it."
   (with-window (window)
+    (when (plusp (or (wdata :images-delaying-load) 0))
+      (setf (wdata :load-waiting) t)
+      (return-from finish-document-load nil))
     (unless (string= (window-ready-state window) "complete")
       (set-ready-state window "complete")
       (call-helper "setTiming" (js-string "domComplete"))

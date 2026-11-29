@@ -199,3 +199,12 @@
         (is-equal "multipart/form-data" (third request))
         (is (search (format nil "name=\"t\"~A~Aa~Ab~Ac~A" crlf crlf crlf crlf crlf) body))
         (is (search (format nil "name=\"h%0D%0A\"~A~Ae~Af~A" crlf crlf crlf crlf) body))))))
+
+(deftest image-events-without-a-browser
+  ;; an img of the HTML fires load (it fired nothing), its attribute's
+  ;; handler before a listener added later, and before the window's load;
+  ;; src="" fires error
+  (js-all "<!doctype html><body><img id=a src='data:text/plain,x' onload=\"log.push('a-load')\"><script>var log = []; a.addEventListener('load', () => log.push('a-listener')); addEventListener('load', () => log.push('win'))</script></body>"
+    "log.join()" "a-load,a-listener,win"
+    "var e = new Image(); e.onerror = () => log.push('e-err'); e.onload = () => log.push('e-load'); e.src = ''; log = []; 'x'" "x"
+    "log.join() + ' ' + e.complete + ' ' + new Image().complete" "e-err true true"))

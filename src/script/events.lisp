@@ -397,6 +397,8 @@ through addEventListener or an on* property."
                 (and (js-object-p signal) (value-to-boolean (property signal "aborted"))))
       (let ((listener (make-listener type callback capture once passive nil)))
         (note-listened type)
+        ;; the handler of an on* attribute set before has its place before this listener
+        (when (element-p data) (ensure-attribute-handler data type))
         (setf (listeners-of data) (append (listeners-of data) (list listener)))
         (when (js-object-p signal)
           (invoke-method signal "addEventListener" (js-string "abort")

@@ -89,3 +89,20 @@ body (octets), final URL string; NIL when the request fails."
 
 (defnative "cookieGet" ()
   (js-string (funcall (host-get-cookies (window-host *window*)))))
+
+(defun default-load-image (element callback)
+  "The load-image of a window without a browser: the image is fetched, not
+decoded (its natural size is 0 x 0)."
+  (let* ((window *window*)
+         (src (or (get-attribute element "src") ""))
+         (url (resolve-url src (node-owner element))))
+    (if (null url)
+        (funcall callback src nil nil)
+        (clairn.loop:start-async
+         (window-loop window)
+         (lambda () (default-fetch url))
+         (lambda (&optional status &rest rest)
+           (declare (ignore rest))
+           (if (and status (< status 400))
+               (funcall callback url 0 0)
+               (funcall callback url nil nil)))))))
