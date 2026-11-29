@@ -79,7 +79,19 @@
 (defun run-script-element (element source name)
   (ecase (script-kind element)
     (:classic (run-classic-script element source name))
-    (:module (run-module-script source name))))
+    (:module
+     (run-module-script
+      source
+      (if (get-attribute element "src")
+          name
+          ;; an inline module: a name of its own that is a URL, so that its
+          ;; relative imports resolve against the document
+          (let ((url (current-url)))
+            (format nil "~A#inline-module-~D"
+                    (if (or (null url) (stringp url))
+                        (or url "about:blank")
+                        (clairn.url:url-string url :fragment nil))
+                    (incf (gethash :inline-modules (window-data *window*) 0)))))))))
 
 (defun inline-script-name (element)
   (declare (ignore element))

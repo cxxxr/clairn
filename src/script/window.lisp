@@ -551,6 +551,17 @@ PARENT: the window of which this one is a frame."
   (let ((realm (window-realm window)))
     (setf (realm-hook realm :uncaught-exception)
           (lambda (value) (report-exception value)))
+    (setf (realm-hook realm :import-meta)
+          (lambda (meta name)
+            (let ((url (lisp-string name)))
+              (setf (property meta "url") (js-string url))
+              (define-method meta "resolve" 1
+                (lambda (this args)
+                  (declare (ignore this))
+                  (let ((resolved (resolve-module-specifier (str (arg args 0)) url)))
+                    (if resolved
+                        (js-string resolved)
+                        (js-type-error "Failed to resolve the module specifier"))))))))
     (setf (realm-hook realm :promise-rejection)
           (lambda (promise operation)
             (if (eq operation :reject)
