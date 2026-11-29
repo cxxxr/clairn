@@ -18,7 +18,7 @@ case "$target" in
 esac
 tmp=$(mktemp -d)
 node "$here/chrome-ref.mjs" rects "$url" "$width" "$height" $nojs > "$tmp/chrome.jsonl"
-"$here/clairn-$impl" rects "$url" "$width" "$height" > "$tmp/ours.jsonl" 2> "$tmp/err"
+"$here/clairn-$impl" rects "$url" "$width" "$height" $nojs > "$tmp/ours.jsonl" 2> "$tmp/err"
 grep -v '^;' "$tmp/err" | head -5
 python3 "$here/compare-rects.py" "$tmp/ours.jsonl" "$tmp/chrome.jsonl" 2 $verbose
 status=$?

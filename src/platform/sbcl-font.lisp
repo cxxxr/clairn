@@ -139,13 +139,16 @@
 (family file index), or NIL when no such font is installed."
   (cond
     ((keywordp family)
-     (match-with-style (case family
-                         (:serif "serif")
-                         ((:sans-serif :system-ui :ui-sans-serif) "sans-serif")
-                         ((:monospace) "monospace")
-                         (:emoji "emoji")
-                         (t (default-family)))
-                       weight italic))
+     ;; the generic families that Chrome knows on this platform; the others
+     ;; (ui-monospace, cursive ...) name no font, so the next family is tried
+     (let ((name (case family
+                   (:serif "serif")
+                   ((:sans-serif :system-ui) "sans-serif")
+                   (:monospace "monospace")
+                   (:emoji "emoji")
+                   (:standard (default-family))
+                   (t nil))))
+       (and name (match-with-style name weight italic))))
     (t
      (let* ((lower (ascii-downcase family))
             (name (or (cdr (assoc lower *family-aliases* :test #'string=)) family))
@@ -587,3 +590,20 @@ faces of FONT yet; NIL when fontconfig knows none."
            (dolist (g (shape-text font string start end))
              (incf width (shaped-advance g)))
            width))))
+
+(defun text-extent (font string &optional (start 0) (end (length string)))
+  "How far the glyphs of STRING[START,END) reach above and below the
+baseline: the largest ascent and descent of the faces that draw it (the
+font's own, unless fallback faces are used)."
+  (let ((ascent (font-ascent font)) (descent (font-descent font))
+        (primary (first (font-data-faces (font-data font))))
+        (seen '()))
+    (dolist (shaped (shape-text font string start end))
+      (let ((sized (shaped-sized shaped)))
+        (unless (or (eq sized primary) (member sized seen))
+          (push sized seen)
+          (multiple-value-bind (a d) (face-vertical-metrics (sized-face-face sized)
+                                                            (sized-face-size sized))
+            (setf ascent (max ascent (fround a))
+                  descent (max descent (fround d)))))))
+    (values ascent descent)))

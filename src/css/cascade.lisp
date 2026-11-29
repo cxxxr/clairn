@@ -625,7 +625,18 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
             (setf *line-height-px*
                   (cond ((realp lh) (coerce lh 'double-float))
                         ((consp lh) (* (cdr lh) *em*))
-                        (t (* 1.2d0 *em*)))))
+                        (t
+                         ;; normal: what the font says (looked up only when
+                         ;; a length in lh is computed)
+                         (lambda ()
+                           (let ((font (clairn.platform:open-font
+                                        (svref style +font-family+) (svref style +font-size+)
+                                        (let ((w (svref style +font-weight+)))
+                                          (if (realp w) w 400))
+                                        (not (eq (svref style +font-style+) :normal)))))
+                             (+ (clairn.platform:font-ascent font)
+                                (clairn.platform:font-descent font)
+                                (clairn.platform:font-line-gap font))))))))
           (dolist (i touched)
             (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+))
               (compute i)))))

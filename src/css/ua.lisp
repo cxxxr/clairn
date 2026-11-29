@@ -97,27 +97,35 @@ video { object-fit: contain }
 audio:not([controls]) { display: none }
 svg:not(:root) { overflow: hidden }
 input, select, button, textarea {
-  display: inline-block; font-size: 13.3333px; font-family: system-ui; font-weight: 400;
+  display: inline-block; font-size: 13.3333px; font-family: Arial; font-weight: 400;
   font-style: normal; line-height: normal; color: fieldtext; letter-spacing: normal;
   word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none;
-  text-align: start; margin: 0; box-sizing: border-box; cursor: text }
+  text-align: start; margin: 0; cursor: text }
 input, textarea { background-color: field; border: 2px inset #767676; padding: 1px 2px }
 input:not([type]), input[type=text i], input[type=search i], input[type=email i],
 input[type=url i], input[type=tel i], input[type=password i], input[type=number i] {
-  width: 153px; white-space: pre; overflow: hidden }
+  white-space: pre; overflow: hidden }
 textarea { font-family: monospace; white-space: pre-wrap; overflow-wrap: break-word;
            padding: 2px; border-width: 1px; border-style: solid; vertical-align: text-bottom;
            overflow: auto }
 select { background-color: field; border: 1px solid #767676; white-space: pre;
-         cursor: default; border-radius: 0; padding: 0 4px; overflow: hidden }
+         cursor: default; border-radius: 0; padding: 1px 0 1px 4px; overflow: hidden;
+         box-sizing: border-box }
 button, input[type=button i], input[type=submit i], input[type=reset i],
 input[type=file i]::file-selector-button {
   background-color: buttonface; color: buttontext; border: 2px outset buttonborder;
-  padding: 1px 6px; text-align: center; cursor: default; white-space: pre }
+  padding: 1px 6px; text-align: center; cursor: default; white-space: pre;
+  box-sizing: border-box }
 input[type=checkbox i], input[type=radio i] {
   width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border-width: 1px;
   border-style: solid; cursor: default; box-sizing: border-box }
 input[type=radio i] { border-radius: 50%; margin: 3px 3px 0 5px }
+input[type=range i] { width: 129px; height: 16px; margin: 2px; padding: 0 }
+input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px solid #767676;
+                      box-sizing: border-box; background-color: buttonface }
+input[type=file i] { width: 253px; height: 25px; padding: 0; white-space: pre; overflow: hidden }
+input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i] {
+  font-family: monospace; padding: 1px 2px; border-width: 2px; white-space: pre }
 input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
 input[type=range i], input[type=color i], input[type=file i] { border: 0; background: none }
 option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
@@ -228,7 +236,9 @@ ELEMENT."
         (hints '()))
     (unless (or (clairn.dom:element-attributes element)
                 ;; a cell takes the cellpadding of its table
-                (string= name "td") (string= name "th"))
+                (string= name "td") (string= name "th")
+                ;; text fields have a default size
+                (string= name "input") (string= name "textarea"))
       (return-from presentational-hints
         (cond ((string= name "font") nil)
               (t nil))))
@@ -409,7 +419,18 @@ ELEMENT."
       (when (is "pre")
         (when (attr "wrap") (add "white-space" :pre-wrap) (add "text-wrap-mode" :wrap)))
       (when (is "textarea")
-        (let ((cols (attr "cols")) (rows (attr "rows")))
-          (declare (ignorable cols rows))
-          nil)))
+        ;; cols and rows give the size: characters of the (monospace) font
+        ;; plus room for a scroll bar, and lines
+        (let ((cols (or (and (attr "cols") (parse-integer (attr "cols") :junk-allowed t)) 20))
+              (rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
+          (add "width" (make-calc (list :+ (make-dim (max 1 cols) :ch) 15d0)))
+          (add "height" (make-dim (max 1 rows) :lh))))
+      (when (is "input")
+        (let ((type (ascii-downcase (or (attr "type") "text"))))
+          (when (member type '("text" "search" "email" "url" "tel" "password" "number" "")
+                        :test #'string=)
+            ;; the size attribute: that many average characters wide
+            (let ((size (or (and (attr "size") (parse-integer (attr "size") :junk-allowed t))
+                            20)))
+              (add "width" (make-dim (+ (* (max 1 size) 0.6d0) 1.275d0) :em)))))))
     hints))

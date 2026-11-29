@@ -41,6 +41,26 @@
     return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.actualBoundingBoxAscent,
             mc.measureText(' ').width, gap];
   },
+  extent(font, text) {
+    // ascent and descent of a line of TEXT: larger than the font's own
+    // when fallback fonts draw it.  The page's own text layout gives them.
+    if (typeof document === 'undefined' || !document.body) return null;
+    if (!this.extentProbe) {
+      const outer = document.createElement('div');
+      outer.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;left:-9999px;top:0;line-height:normal';
+      const span = document.createElement('span');
+      const mark = document.createElement('span');
+      mark.style.cssText = 'display:inline-block;width:0;height:0';
+      outer.append(span, mark);
+      document.body.appendChild(outer);
+      this.extentProbe = { outer, span, mark };
+    }
+    const p = this.extentProbe;
+    p.outer.style.font = font; p.outer.style.lineHeight = 'normal';
+    p.span.textContent = text;
+    const r = p.span.getBoundingClientRect(), base = p.mark.getBoundingClientRect().bottom;
+    return [Math.round(base - r.top), Math.round(r.bottom - base)];
+  },
   measure(font, text) {
     const mc = this.measuring();
     if (font !== this.current) { mc.font = font; this.current = font; }
@@ -518,3 +538,14 @@ when the window is closed."
         (js:await close)
         (setf *tick-function* nil *wake-window* nil))
       nil)))
+
+(defun text-extent (font string &optional (start 0) (end (length string)))
+  "How far the glyphs of STRING[START,END) reach above and below the
+baseline (more than the font's own ascent and descent when fallback fonts
+draw them)."
+  (let ((result (js:call (gfx) "extent" (font-data-css (font-data font))
+                         (subseq string start end))))
+    (if (and result (js:js-value-p result))
+        (values (max (font-ascent font) (coerce (js:get result 0) 'double-float))
+                (max (font-descent font) (coerce (js:get result 1) 'double-float)))
+        (values (font-ascent font) (font-descent font)))))

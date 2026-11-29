@@ -7,7 +7,7 @@ status=0
 for url in https://example.com/ https://text.npr.org/ https://www.sbcl.org/; do
   node "$here/chrome-ref.mjs" styles "$url" --nojs > "$tmp/chrome.jsonl" || status=1
   for impl in sbcl clysm; do
-    "$here/clairn-$impl" style "$url" > "$tmp/$impl.jsonl" 2>/dev/null
+    "$here/clairn-$impl" style "$url" --nojs > "$tmp/$impl.jsonl" 2>/dev/null
     printf '%s %s: ' "$url" "$impl"
     python3 "$here/compare-styles.py" "$tmp/$impl.jsonl" "$tmp/chrome.jsonl" | tail -1 || status=1
   done

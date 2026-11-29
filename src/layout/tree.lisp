@@ -36,33 +36,56 @@ decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
       (and (html-element-named element "input")
            (ascii-equal (or (get-attribute element "type") "") "image"))))
 
+(defun script-control-value (element default)
+  "The value of a text control: what scripts or the user set (clairn.script
+keeps it in the plist of the element), else DEFAULT.  A caret follows it
+while the control has the focus."
+  (let* ((plist (clairn.dom:node-plist element))
+         (value (if (getf plist :dirty-value) (getf plist :value) default)))
+    (if (and value (plusp (length value))
+             (logtest (clairn.dom:element-state element) clairn.css:+state-focus+))
+        (concat value "|")
+        value)))
+
 (defun form-control-text (element)
   "The text shown in a form control, or NIL when it shows its children."
   (cond
     ((html-element-named element "input")
      (let ((type (ascii-downcase (or (get-attribute element "type") "text"))))
-       (cond ((member type '("checkbox" "radio" "range" "color" "file" "hidden" "image")
-                      :test #'string=)
+       (cond ((string= type "file") "ファイルを選択")
+             ((member type '("checkbox" "radio") :test #'string=)
+              ;; the state that scripts and the user set (clairn.script), else the attribute
+              (let ((state (getf (clairn.dom:node-plist element) :checked :default)))
+                (if (if (eq state :default)
+                        (clairn.dom:has-attribute element "checked")
+                        (eq state :yes))
+                    (if (string= type "radio") "●" "✓")
+                    "")))
+             ((member type '("range" "color" "hidden" "image") :test #'string=)
               "")
              ((member type '("submit" "reset" "button") :test #'string=)
               (or (get-attribute element "value")
                   (cond ((string= type "submit") "送信") ((string= type "reset") "リセット")
                         (t ""))))
-             (t (let ((value (get-attribute element "value")))
+             (t (let ((value (script-control-value element (get-attribute element "value"))))
                   (if (and value (plusp (length value)))
                       (if (string= type "password")
                           (make-string (length value) :initial-element (code-char #x2022))
                           value)
                       (or (get-attribute element "placeholder") "")))))))
     ((html-element-named element "textarea")
-     (let ((text (clairn.dom:text-content element)))
+     (let ((text (script-control-value element (clairn.dom:text-content element))))
        (if (plusp (length text)) text (or (get-attribute element "placeholder") ""))))
     ((html-element-named element "select")
      (let ((selected nil) (first nil))
        (clairn.dom:do-descendants (d element)
          (when (html-element-named d "option")
            (unless first (setf first d))
-           (when (and (null selected) (clairn.dom:has-attribute d "selected"))
+           (when (and (null selected)
+                      (let ((state (getf (clairn.dom:node-plist d) :selected :default)))
+                        (if (eq state :default)
+                            (clairn.dom:has-attribute d "selected")
+                            (eq state :yes))))
              (setf selected d))))
        (let ((option (or selected first)))
          (if option
@@ -419,8 +442,31 @@ to PARENT."
                      (add-child box marker)))))
              (cond
                (control-text
-                (when (plusp (length control-text))
-                  (add-child box (make-text-box control-text (anonymous-style style)))))
+                (cond ((plusp (length control-text))
+                       (add-child box (make-text-box control-text (anonymous-style style))))
+                      ((or (html-element-named element "textarea" "select")
+                           (and (html-element-named element "input")
+                                (not (member (ascii-downcase (or (get-attribute element "type")
+                                                                 "text"))
+                                             '("checkbox" "radio" "range" "color" "file"
+                                               "hidden" "image")
+                                             :test #'string=))))
+                       ;; an empty field is still one line high
+                       (add-child box (make-text-box (string (code-char #x200B))
+                                                     (anonymous-style style)))))
+                (when (html-element-named element "select")
+                  ;; as wide as its widest option, with room for the arrow
+                  (let ((font (style-font style)) (widest 0d0))
+                    (clairn.dom:do-descendants (d element)
+                      (when (html-element-named d "option")
+                        (setf widest
+                              (max widest
+                                   (clairn.platform:text-width
+                                    font (collapse-ascii-whitespace
+                                          (or (get-attribute d "label")
+                                              (clairn.dom:text-content d))))))))
+                    (setf (box-min-content box) (+ widest 17d0)
+                          (box-max-content box) (+ widest 17d0)))))
                (t
                 (let ((before (make-pseudo-box element :before)))
                   (when before (add-child box before)))

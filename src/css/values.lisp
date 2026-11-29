@@ -253,7 +253,9 @@ QUIRK: a unitless number is px (presentational attributes, quirks mode)."
 (defvar *rem* 16d0 "The root element's font size, in px.")
 (defvar *vw* 1280d0 "The viewport's width, in px.")
 (defvar *vh* 720d0 "The viewport's height, in px.")
-(defvar *line-height-px* 19.2d0 "What the lh unit refers to.")
+(defvar *line-height-px* 19.2d0
+  "What the lh unit refers to: px, or a function that returns them (called
+only when the unit is used).")
 
 (defun dim-to-px (value unit)
   "VALUE in the length UNIT as px (a double-float)."
@@ -266,7 +268,9 @@ QUIRK: a unitless number is px (presentational attributes, quirks mode)."
       ((:ch :rch) (* v 0.5d0 (if (eq unit :ch) *em* *rem*)))
       ((:cap :rcap) (* v 0.7d0 (if (eq unit :cap) *em* *rem*)))
       ((:ic :ric) (* v (if (eq unit :ic) *em* *rem*)))
-      ((:lh) (* v *line-height-px*))
+      ((:lh) (* v (if (functionp *line-height-px*)
+                      (funcall *line-height-px*)
+                      *line-height-px*)))
       ((:rlh) (* v 1.2d0 *rem*))
       ((:vw :svw :lvw :dvw :vi :svi :lvi :dvi :cqw :cqi) (* v *vw* 0.01d0))
       ((:vh :svh :lvh :dvh :vb :svb :lvb :dvb :cqh :cqb) (* v *vh* 0.01d0))

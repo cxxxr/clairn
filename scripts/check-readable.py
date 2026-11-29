@@ -26,7 +26,7 @@ def words(text):
         out.append(m.group(0).lower())
     return out
 
-shown = subprocess.run([os.path.join(here, 'clairn-' + impl), 'shown', url],
+shown = subprocess.run([os.path.join(here, 'clairn-' + impl), 'shown', url] + ([] if js else ['--nojs']),
                        capture_output=True, text=True, timeout=180)
 texts, images, links, page = [], [], [], (0, 0)
 for line in shown.stdout.splitlines():

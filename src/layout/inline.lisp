@@ -13,7 +13,11 @@
   box
   (start 0 :type fixnum)
   (end 0 :type fixnum)
-  (width 0d0 :type double-float))
+  (width 0d0 :type double-float)
+  ;; of a text part drawn with fallback fonts whose metrics differ: the
+  ;; extent of its glyphs above and below the baseline
+  (ascent nil)
+  (descent nil))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -90,6 +94,9 @@
 (defvar *after-space* nil
   "True when the last thing collected was a collapsible space (or nothing).")
 (defvar *word-wrap* t)
+(defvar *previous-text-depth* nil
+  "How deeply the text collected last is nested in inline boxes, or NIL.")
+(defvar *previous-text-wrap* t "Whether that text may wrap.")
 (defvar *word-splittable* nil)
 (defvar *word-breakable* t)
 
@@ -132,6 +139,10 @@ white space as its white-space property says."
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
          (out (make-array (length raw) :element-type 'character :fill-pointer 0))
+         (depth (let ((d 0))
+                  (do ((b (box-parent box) (box-parent b)))
+                      ((or (null b) (not (eq (box-kind b) :inline))) d)
+                    (incf d))))
          (part-start 0)
          (n (length raw)))
     (declare (string raw) (fixnum n part-start))
@@ -142,15 +153,45 @@ white space as its white-space property says."
                (let ((end (length out)))
                  (when (> end part-start)
                    (let ((width (+ (clairn.platform:text-width font out part-start end)
-                                   (* letter-spacing (- end part-start)))))
-                     (push (make-part :text box part-start end width) *word-parts*)
+                                   (* letter-spacing (- end part-start))))
+                         (part nil))
+                     (setf part (make-part :text box part-start end width))
+                     ;; text of other scripts may be drawn with fonts that
+                     ;; are taller: with line-height normal the line grows
+                     (when (and (eq (sref style +line-height+) :normal)
+                                (loop for i from part-start below end
+                                      thereis (let ((code (char-code (aref out i))))
+                                                (or (<= #x590 code #x1FFF)
+                                                    (<= #xA000 code #xABFF)))))
+                       (multiple-value-bind (ascent descent)
+                           (clairn.platform:text-extent font out part-start end)
+                         (unless (and (= ascent (clairn.platform:font-ascent font))
+                                      (= descent (clairn.platform:font-descent font)))
+                           (setf (part-ascent part) ascent
+                                 (part-descent part) descent))))
+                     (push part *word-parts*)
+                     ;; whether a line may end before the word is decided
+                     ;; where the word starts
+                     (unless *word-has-text*
+                       (setf *word-wrap* (boundary-wrap)))
+                     (note-text-context)
                      (setf *word-has-text* t
-                           *word-wrap* wrap
                            *word-splittable* anywhere))
                    (setf part-start end))))
+             (boundary-wrap ()
+               ;; May a line break between the previous text and this box's?
+               ;; The white-space of their common ancestor decides: that of
+               ;; the box that is less deeply nested.
+               (cond ((null *previous-text-depth*) wrap)
+                     ((< *previous-text-depth* depth) *previous-text-wrap*)
+                     ((> *previous-text-depth* depth) wrap)
+                     (t (and wrap *previous-text-wrap*))))
+             (note-text-context ()
+               (setf *previous-text-depth* depth *previous-text-wrap* wrap))
              (emit-space (preserved)
                (end-part)
                (flush-word)
+               (note-text-context)
                (vector-push-extend #\Space out)
                (let ((end (length out)))
                  (push (make-segment
@@ -245,9 +286,23 @@ white space as its white-space property says."
         (when (and *last-char* (not (char= *last-char* (code-char #xA0))))
           (flush-word))
         (push (make-part :atomic box) *word-parts*)
+        ;; whether a line may end before it depends on where it is, not on
+        ;; its own white-space
+        (let* ((parent (box-parent box))
+               (wrap (or (null parent) (null (box-style parent))
+                         (and (not (member (sref (box-style parent) +white-space+)
+                                           '(:nowrap :pre)))
+                              (not (eq (sref (box-style parent) +text-wrap-mode+) :nowrap)))))
+               (depth (let ((d 0))
+                        (do ((b parent (box-parent b)))
+                            ((or (null b) (not (eq (box-kind b) :inline))) d)
+                          (incf d)))))
+          (unless *word-has-text*
+            (setf *word-wrap* (cond ((null *previous-text-depth*) wrap)
+                                    ((< *previous-text-depth* depth) *previous-text-wrap*)
+                                    (t wrap))))
+          (setf *previous-text-depth* depth *previous-text-wrap* wrap))
         (setf *word-has-text* t
-              *word-wrap* (not (member (sref (box-style box) +white-space+)
-                                       '(:nowrap :pre)))
               *last-char* (code-char #x3042)   ; behaves like an ideograph
               *after-space* nil))))
     (:ruby-text nil)))
@@ -273,7 +328,8 @@ white space as its white-space property says."
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
-        (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t))
+        (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
+        (*previous-text-depth* nil) (*previous-text-wrap* t))
     (dolist (child (box-children box))
       (collect-inline-child child cb-width))
     (flush-word)
@@ -295,7 +351,9 @@ white space as its white-space property says."
       ((eq (box-kind box) :ruby)
        (+ margin-top (or (box-baseline box) (box-height box))))
       ((and (member (box-kind box) '(:inline-block))
-            (eq (sref (box-style box) +overflow-x+) :visible)
+            (or (eq (sref (box-style box) +overflow-x+) :visible)
+                ;; a form control sits on the baseline of its text
+                (html-element-named (box-node box) "input" "button" "select"))
             (last-baseline-of box))
        (+ margin-top (last-baseline-of box)))
       ((and (member (box-kind box) '(:inline-table :inline-flex :inline-grid))
@@ -555,9 +613,28 @@ Returns the lines; their coordinates are relative to the content box."
             (:word
              (let ((available (available-width)))
                (cond
-                 ((or nowrap (not (seg-wrap segment))
+                 ((or nowrap
                       (<= (+ (pl-width current) (seg-width segment)) (+ available 0.01d0)))
                   (add segment))
+                 ((and (not (seg-wrap segment))
+                       (not (let ((previous (first (pl-segments current))))
+                              (and previous
+                                   (member (seg-kind previous) '(:space :tab))
+                                   (seg-wrap previous)))))
+                  ;; a word that may not wrap stays with what is before it:
+                  ;; the line breaks at the last space where it may, if any
+                  (let ((tail (member-if (lambda (s)
+                                           (and (member (seg-kind s) '(:space :tab))
+                                                (seg-wrap s)))
+                                         (pl-segments current))))
+                    (cond ((and tail (some (lambda (s) (eq (seg-kind s) :word)) (rest tail)))
+                           (push segment queue)
+                           (dolist (s (ldiff (pl-segments current) tail))
+                             (push s queue)
+                             (decf (pl-width current) (seg-width s)))
+                           (setf (pl-segments current) tail)
+                           (finish-line nil))
+                          (t (add segment)))))
                  ((not (line-empty-p))
                   ;; does not fit: end the line and try again
                   (cond ((and (seg-splittable segment)
@@ -696,9 +773,11 @@ CONTAINER): positions the fragments and aligns them."
                (let* ((box (part-box part))
                       (font (box-font box))
                       (bstyle (box-style box))
-                      (ascent (clairn.platform:font-ascent font))
-                      (descent (clairn.platform:font-descent font))
-                      (lh (font-line-height bstyle font))
+                      (ascent (or (part-ascent part) (clairn.platform:font-ascent font)))
+                      (descent (or (part-descent part) (clairn.platform:font-descent font)))
+                      (lh (if (part-ascent part)
+                              (+ ascent descent)
+                              (font-line-height bstyle font)))
                       (half (/ (- lh ascent descent) 2))
                       (shift (current-shift))
                       (previous (first frags)))
@@ -710,6 +789,7 @@ CONTAINER): positions the fragments and aligns them."
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
                           (= (frag-end previous) (part-start part))
+                          (= (frag-height previous) (+ ascent descent))
                           (= (+ (frag-x previous) (frag-width previous)) pen))
                      ;; continue the previous fragment
                      (setf (frag-end previous) (part-end part)
