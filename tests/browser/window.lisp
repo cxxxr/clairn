@@ -714,3 +714,25 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "2 2 2" (browser-js browser "history.length + ' ' + FL + ' ' + f.contentWindow.history.length"))
     (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
+
+#-clysm
+(deftest a-placeholder-has-the-style-of-placeholder
+  ;; the placeholder of a text field is drawn in the style of its
+  ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the
+  ;; page says otherwise; the value is drawn in the field's color
+  (let ((browser (open-test-browser
+                  "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea>")))
+    (flet ((text-color (id)
+             (let* ((e (clairn.dom:get-element-by-id
+                        (clairn.browser:page-document (clairn.browser:browser-page browser)) id))
+                    (text (find :text (clairn.layout:box-children (clairn.dom:element-box e))
+                                :key #'clairn.layout:box-kind))
+                    (color (svref (clairn.layout:box-style text) clairn.css:+color+)))
+               (list (clairn.css:color-r color) (clairn.css:color-g color) (clairn.css:color-b color)))))
+      (is-equal '(117 117 117) (text-color "a"))
+      (is-equal '(0 0 0) (text-color "b"))
+      (is-equal '(255 0 0) (text-color "c"))
+      (is-equal '(117 117 117) (text-color "d"))
+      (browser-js browser "a.value = 'x'; 1")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal '(0 0 0) (text-color "a")))))

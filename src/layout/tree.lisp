@@ -52,7 +52,8 @@ while the control has the focus."
         value)))
 
 (defun form-control-text (element)
-  "The text shown in a form control, or NIL when it shows its children."
+  "The text shown in a form control, or NIL when it shows its children.
+Second value: true when it is the placeholder."
   (cond
     ((html-element-named element "input")
      (let ((type (ascii-downcase (or (get-attribute element "type") "text"))))
@@ -76,10 +77,12 @@ while the control has the focus."
                       (if (string= type "password")
                           (make-string (length value) :initial-element (code-char #x2022))
                           value)
-                      (or (get-attribute element "placeholder") "")))))))
+                      (values (or (get-attribute element "placeholder") "") t)))))))
     ((html-element-named element "textarea")
      (let ((text (script-control-value element (clairn.dom:text-content element))))
-       (if (plusp (length text)) text (or (get-attribute element "placeholder") ""))))
+       (if (plusp (length text))
+           text
+           (values (or (get-attribute element "placeholder") "") t))))
     ((html-element-named element "select")
      (let ((selected nil) (first nil))
        (clairn.dom:do-descendants (d element)
@@ -454,9 +457,15 @@ to PARENT."
              (setf (element-box element) box)
              (add-child parent box)))
           (t
-           (let* ((kind (display-kind display))
-                  (box (make-box kind element style))
-                  (control-text (form-control-text element)))
+           (multiple-value-bind (control-text placeholder) (form-control-text element)
+            (let* ((kind (display-kind display))
+                   (box (make-box kind element style))
+                   ;; the style of the text: that of ::placeholder for the placeholder
+                   (text-style (anonymous-style
+                                (or (and placeholder (plusp (length control-text))
+                                         (getf (clairn.dom:node-plist element) :pseudo-entries)
+                                         (pseudo-style *engine* element :placeholder))
+                                    style))))
              (setf (element-box element) box)
              (add-child parent box)
              ;; the marker of a list item
@@ -487,7 +496,7 @@ to PARENT."
              (cond
                (control-text
                 (cond ((plusp (length control-text))
-                       (add-child box (make-text-box control-text (anonymous-style style))))
+                       (add-child box (make-text-box control-text text-style)))
                       ((or (html-element-named element "textarea" "select")
                            (and (html-element-named element "input")
                                 (not (member (ascii-downcase (or (get-attribute element "type")
@@ -517,7 +526,7 @@ to PARENT."
                 (build-children box element)
                 (let ((after (make-pseudo-box element :after)))
                   (when after (add-child box after)))))
-             (finish-children box))))))))
+             (finish-children box)))))))))
 
 (defun finish-children (box)
   "Put the children of BOX in order and add the anonymous boxes it needs."

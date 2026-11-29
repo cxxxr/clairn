@@ -439,6 +439,25 @@ right of left floats by setting its x."
              (setf (getf (box-plist box) :float-shift) (- l left))
              (- y bfc-y)))))))
 
+(defun vertically-centered-control-p (box)
+  "True for the box of a form control whose contents are centered
+vertically: a one-line text field, a button, a drop-down list."
+  (let ((node (box-node box)))
+    (and (null (box-pseudo box))
+         (or (html-element-named node "button")
+             (and (html-element-named node "select")
+                  (not (clairn.dom:has-attribute node "multiple")))
+             (and (html-element-named node "input")
+                  (not (member (ascii-downcase (or (get-attribute node "type") "text"))
+                               '("checkbox" "radio" "range" "color" "file" "hidden" "image")
+                               :test #'string=)))))))
+
+(defun center-control-contents (box height content-height)
+  "The contents of a one-line form control are in the middle of its
+content box of HEIGHT (as Chrome's inner editor and button contents)."
+  (when (and (/= height content-height) (vertically-centered-control-p box))
+    (shift-cell-contents box (/ (- height content-height) 2))))
+
 (defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
   (let* ((style (box-style box))
          (new-bfc (establishes-bfc-p box))
@@ -473,7 +492,8 @@ right of left floats by setting its x."
                                                      content-height))
                                  cb-height)))
         (setf (box-height box) (+ final (vertical-edges box))
-              (box-scroll-height box) (max content-height final)))
+              (box-scroll-height box) (max content-height final))
+        (center-control-contents box final content-height))
       (when (eq (sref style +display+) :list-item)
         (place-outside-marker box)))
     shift))
@@ -641,7 +661,8 @@ its height."
                                                    content-height))
                                cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))
-            (box-scroll-height box) (max content-height final)))
+            (box-scroll-height box) (max content-height final))
+      (center-control-contents box final content-height))
     (when (and (box-style box) (eq (sref (box-style box) +display+) :list-item))
       (place-outside-marker box))
     box))

@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>the text of one-line controls is centered vertically</title>
+<style>body{font:16px Arial} div{margin:6px 0} input,button,select{width:200px}</style>
+<!-- the text of a one-line input or a button is in the middle of a tall content box, and
+     the baseline of the control (where the text beside it sits) moves with it -->
+<div><span>x</span><input style="height:34px;box-sizing:border-box" value="height 34 text"><span>y</span></div>
+<div><span>x</span><input style="height:50px;padding:0;border:0;background:#eee" value="tall"><span>y</span></div>
+<div><input style="height:12px" value="short"><span>y</span></div>
+<div><input type=submit style="height:40px" value="submit 40"><input type=button style="height:40px" value="button 40"><span>y</span></div>
+<div><button style="height:60px">button 60</button><button style="height:60px"><span style="display:block">block</span></button><span>y</span></div>
+<div><input type=search style="height:40px;font-size:20px" placeholder="search ph"><span>y</span></div>
+<div><input style="height:36px;line-height:36px" value="lh 36"><span>y</span></div>
+<div><input type=number style="height:40px" value="12"><span>y</span></div>
+<div style="display:flex;align-items:baseline"><span>x</span><input style="height:40px" value="flex"><span>y</span></div>

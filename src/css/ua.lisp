@@ -103,6 +103,8 @@ input, select, button, textarea {
   word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none;
   text-align: start; margin: 0; cursor: text }
 input, textarea { background-color: field; border: 2px inset #767676; padding: 1px 2px }
+input::placeholder, textarea::placeholder { color: #757575 }
+input[type=search i] { box-sizing: border-box }
 input:not([type]), input[type=text i], input[type=search i], input[type=email i],
 input[type=url i], input[type=tel i], input[type=password i], input[type=number i] {
   white-space: pre; overflow: hidden }
