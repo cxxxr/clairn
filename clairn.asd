@@ -277,4 +277,5 @@
                "clairn/script-tests")
   :pathname "tests/browser/"
   :serial t
-  :components ((:file "window")))
+  :components ((:file "window")
+               (:file "canvas")))

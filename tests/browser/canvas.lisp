@@ -1,0 +1,111 @@
+;;;; Tests of the software canvas of SBCL (src/platform/sbcl-canvas.lisp):
+;;;; clips and layers that lie partly or wholly outside the canvas.  On
+;;;; clysm the canvas is the Electron shell's, which the tests do not have.
+
+(defpackage :clairn.canvas.tests
+  (:use :cl :clairn.test)
+  (:import-from :clairn.platform
+   #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:make-image
+   #:canvas-push-clip #:canvas-pop-clip #:canvas-push-layer #:canvas-pop-layer
+   #:canvas-fill-rect #:canvas-fill-rounded-rect #:canvas-fill-gradient
+   #:canvas-draw-image #:canvas-fill-mask))
+
+(in-package :clairn.canvas.tests)
+
+(defparameter +canvas-width+ 40)
+(defparameter +canvas-height+ 30)
+
+;;; Rectangles (x y w h) around a 40x30 canvas: wholly outside on each
+;;; side and at the corners, partly outside on each side, and covering it.
+(defparameter +offside-rects+
+  '((100 5 20 10) (-60 5 20 10) (5 100 20 10) (5 -60 20 10)
+    (100 100 20 20) (-60 -60 20 20) (100 -60 20 20) (-60 100 20 20)
+    (100 -60 20 500) (-60 -60 20 500) (-60 100 500 20) (-60 -60 500 20)
+    (30 5 20 10) (-10 5 20 10) (5 25 20 10) (5 -5 20 10)
+    (-10 -10 20 20) (30 20 20 20) (-10 -10 100 100) (40 0 0 30) (0 30 40 0)))
+
+(defun pixel (canvas x y)
+  (aref (canvas-pixels canvas) (+ (* y (canvas-width canvas)) x)))
+
+(defun visible-pixels (canvas x y w h)
+  "The pixels (x . y) of the canvas inside the rectangle."
+  (let ((out '()))
+    (dotimes (py (canvas-height canvas))
+      (dotimes (px (canvas-width canvas))
+        (when (and (<= x px) (< px (+ x w)) (<= y py) (< py (+ y h)))
+          (push (cons px py) out))))
+    out))
+
+(defun check-painted (canvas rect color)
+  "Inside RECT the canvas has COLOR, elsewhere it is still white."
+  (destructuring-bind (x y w h) rect
+    (let ((inside (visible-pixels canvas x y w h)))
+      (dotimes (py (canvas-height canvas))
+        (dotimes (px (canvas-width canvas))
+          (let ((expected (if (member (cons px py) inside :test #'equal) color #xFFFFFF)))
+            (unless (= expected (pixel canvas px py))
+              (is-equal (list rect px py expected) (list rect px py (pixel canvas px py)))
+              (return-from check-painted))))))
+    (is t)))
+
+(defun paint-everything (canvas)
+  "Draw with every primitive over the whole canvas and beyond it."
+  (canvas-fill-rect canvas -100 -100 300 300 255 0 0)
+  (canvas-fill-rect canvas -100 -100 300 300 255 0 0 0.5)
+  (canvas-fill-rounded-rect canvas -100 -100 300 300 '(5 5 5 5) 255 0 0)
+  (canvas-fill-rounded-rect canvas -100 -100 300 300 '(5 5 5 5) 255 0 0 1 3d0)
+  (canvas-fill-gradient canvas -100 -100 300 300 90 '((0 255 0 0 1) (1 255 0 0 1)))
+  (let ((image (make-image :width 2 :height 2
+                           :data (make-array 4 :element-type '(unsigned-byte 32)
+                                               :initial-element #xFFFF0000))))
+    (canvas-draw-image canvas image -100 -100 300 300)
+    (canvas-draw-image canvas image -1 -1 2 2)
+    (canvas-fill-mask canvas image -100 -100 300 300 255 0 0)))
+
+#-clysm
+(deftest canvas-clip-outside-the-canvas
+  ;; a clip that lies outside the canvas draws nothing; one that lies
+  ;; partly outside draws the part inside
+  (dolist (rect +offside-rects+)
+    (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+      (apply #'canvas-push-clip canvas rect)
+      (paint-everything canvas)
+      ;; nested: a clip inside an empty one stays empty
+      (canvas-push-clip canvas 0 0 +canvas-width+ +canvas-height+)
+      (paint-everything canvas)
+      (canvas-pop-clip canvas)
+      (canvas-pop-clip canvas)
+      (check-painted canvas rect #xFF0000))))
+
+#-clysm
+(deftest canvas-layer-outside-the-canvas
+  ;; a semi-transparent layer outside the canvas (it did run past the end
+  ;; of the pixels when it lay to the right of the canvas)
+  (dolist (rect +offside-rects+)
+    (dolist (radii '(nil (4 4 4 4)))
+      (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+        (apply #'canvas-push-layer canvas (append rect (list radii 1)))
+        (paint-everything canvas)
+        (canvas-push-layer canvas -100 -100 300 300 nil 0.5)
+        (canvas-fill-rect canvas -100 -100 300 300 255 0 0)
+        (canvas-pop-layer canvas)
+        (canvas-pop-layer canvas)
+        (unless radii
+          (check-painted canvas rect #xFF0000))))))
+
+#-clysm
+(deftest canvas-layer-in-a-clip-outside-the-canvas
+  ;; a layer inside a clip that lies past an edge
+  (dolist (rect +offside-rects+)
+    (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+      (apply #'canvas-push-clip canvas rect)
+      (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 0.5)
+      (canvas-fill-rect canvas 0 0 +canvas-width+ +canvas-height+ 255 0 0)
+      (canvas-pop-layer canvas)
+      (canvas-pop-clip canvas)
+      (check-painted canvas rect (pixel (let ((c (make-canvas 1 1)))
+                                          (canvas-push-layer c 0 0 1 1 nil 0.5)
+                                          (canvas-fill-rect c 0 0 1 1 255 0 0)
+                                          (canvas-pop-layer c)
+                                          c)
+                                        0 0)))))

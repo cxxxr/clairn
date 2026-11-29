@@ -31,13 +31,16 @@
   (push (list (canvas-clip-x0 canvas) (canvas-clip-y0 canvas)
               (canvas-clip-x1 canvas) (canvas-clip-y1 canvas))
         (canvas-clips canvas))
-  (let ((x0 (round x)) (y0 (round y)) (x1 (round (+ x w))) (y1 (round (+ y h))))
-    (setf (canvas-clip-x0 canvas) (max (canvas-clip-x0 canvas) x0)
-          (canvas-clip-y0 canvas) (max (canvas-clip-y0 canvas) y0)
-          (canvas-clip-x1 canvas) (max (canvas-clip-x0 canvas)
-                                       (min (canvas-clip-x1 canvas) x1))
-          (canvas-clip-y1 canvas) (max (canvas-clip-y0 canvas)
-                                       (min (canvas-clip-y1 canvas) y1)))))
+  ;; the clip stays inside the outer one (and so inside the canvas):
+  ;; OUTER-X0 <= X0 <= X1 <= OUTER-X1.  A clip past an edge is empty, and
+  ;; its corner stays on the canvas, since layers copy rows from it.
+  (flet ((clamp (v lo hi) (max lo (min hi v))))
+    (let* ((ox0 (canvas-clip-x0 canvas)) (oy0 (canvas-clip-y0 canvas))
+           (ox1 (canvas-clip-x1 canvas)) (oy1 (canvas-clip-y1 canvas))
+           (x0 (clamp (round x) ox0 ox1)) (y0 (clamp (round y) oy0 oy1))
+           (x1 (clamp (round (+ x w)) x0 ox1)) (y1 (clamp (round (+ y h)) y0 oy1)))
+      (setf (canvas-clip-x0 canvas) x0 (canvas-clip-y0 canvas) y0
+            (canvas-clip-x1 canvas) x1 (canvas-clip-y1 canvas) y1))))
 
 (defun canvas-pop-clip (canvas)
   (let ((saved (pop (canvas-clips canvas))))
@@ -499,7 +502,9 @@ left out (a border ring, or the box that casts a shadow)."
   (canvas-push-clip canvas x y w h)
   (let* ((x0 (canvas-clip-x0 canvas)) (y0 (canvas-clip-y0 canvas))
          (x1 (canvas-clip-x1 canvas)) (y1 (canvas-clip-y1 canvas))
-         (lw (max 0 (- x1 x0))) (lh (max 0 (- y1 y0)))
+         ;; an empty clip saves nothing (and draws nothing)
+         (empty (or (<= x1 x0) (<= y1 y0)))
+         (lw (if empty 0 (- x1 x0))) (lh (if empty 0 (- y1 y0)))
          (saved (make-array (* lw lh) :element-type '(unsigned-byte 32)))
          (pixels (canvas-pixels canvas))
          (width (canvas-width canvas)))
