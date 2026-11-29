@@ -524,7 +524,9 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
               (let ((element (or focusable
                                  (and modal (contains-p modal target) modal))))
                 (focus-element-1 element
-                                 :visible (and element (text-control-p element))))))
+                                 :visible (and element (text-control-p element))))
+              ;; a range field takes the value under the pointer
+              (range-click target x)))
           (mouse "pointerup")
           ;; light dismiss: the auto popovers above the one pressed close
           (let ((document (window-document window)))
@@ -874,6 +876,173 @@ key that moves the caret): the selection is backward when MOVING is before."
                (+ position 2))
               (t (1+ position))))))
 
+;;; number and range fields: the keys step the value (as Chrome)
+
+(defun parse-html-float (string)
+  "The number of STRING when it is a valid floating-point number of HTML
+(\"-1.5e3\"), a double-float; else NIL."
+  (let ((n (length string)) (i 0) (negative nil) (mantissa 0) (exponent 0) (digits 0))
+    (when (and (< i n) (char= (char string i) #\-)) (setf negative t) (incf i))
+    (loop while (and (< i n) (ascii-digit-p (char string i)))
+          do (setf mantissa (+ (* mantissa 10) (digit-char-p (char string i))))
+             (incf digits) (incf i))
+    (when (and (< i n) (char= (char string i) #\.))
+      (incf i)
+      (let ((fraction 0))
+        (loop while (and (< i n) (ascii-digit-p (char string i)))
+              do (setf mantissa (+ (* mantissa 10) (digit-char-p (char string i))))
+                 (decf exponent) (incf digits) (incf fraction) (incf i))
+        (when (zerop fraction) (return-from parse-html-float nil))))
+    (when (zerop digits) (return-from parse-html-float nil))
+    (when (and (< i n) (char-equal (char string i) #\e))
+      (incf i)
+      (let ((sign 1) (e 0) (seen nil))
+        (when (and (< i n) (member (char string i) '(#\+ #\-)))
+          (when (char= (char string i) #\-) (setf sign -1))
+          (incf i))
+        (loop while (and (< i n) (ascii-digit-p (char string i)) (< e 400))
+              do (setf e (+ (* e 10) (digit-char-p (char string i))) seen t) (incf i))
+        (unless seen (return-from parse-html-float nil))
+        (incf exponent (* sign e))))
+    (when (< i n) (return-from parse-html-float nil))
+    (let ((value (* (float mantissa 1d0) (expt 10d0 exponent))))
+      (if negative (- value) value))))
+
+(defun decimal-places (string)
+  "How many digits STRING (a number) has after its point."
+  (let ((point (and string (position #\. string))))
+    (if point
+        (- (or (position-if-not #'ascii-digit-p string :start (1+ point)) (length string))
+           (1+ point))
+        0)))
+
+(defun step-parameters (element)
+  "step, minimum (or NIL), maximum (or NIL), step base and the places of
+decimals of the number or range field ELEMENT."
+  (let* ((range (string= (input-type element) "range"))
+         (step-text (get-attribute element "step"))
+         (step (let ((s (and step-text (parse-html-float step-text))))
+                 (if (and s (plusp s)) s 1d0)))
+         (min-text (get-attribute element "min"))
+         (min (or (and min-text (parse-html-float min-text)) (and range 0d0)))
+         (max-text (get-attribute element "max"))
+         (max (or (and max-text (parse-html-float max-text)) (and range 100d0)))
+         (value-text (get-attribute element "value"))
+         (base (or (and min-text (parse-html-float min-text))
+                   (and value-text (parse-html-float value-text))
+                   (and range min)
+                   0d0)))
+    (when (and range (< max min)) (setf max min))
+    (values step min max base
+            (max (decimal-places step-text) (decimal-places min-text)
+                 (if (and (null min-text) value-text) (decimal-places value-text) 0)))))
+
+(defun round-places (x places)
+  (let ((scale (expt 10d0 places)))
+    (/ (fround (* x scale)) scale)))
+
+(defun format-step-value (x)
+  (let ((x (if (zerop x) 0d0 x)))
+    (if (and (= x (ftruncate x)) (< (abs x) 1d15))
+        (format nil "~D" (truncate x))
+        (str (jnum x)))))
+
+(defun aligned-value (value step min max base mode)
+  "VALUE on the steps from BASE (MODE :up, :down or :nearest), within MIN and MAX."
+  (flet ((steps (v mode)
+           (let ((q (/ (- v base) step)))
+             (+ base (* step (ecase mode
+                               (:up (fceiling (- q 1d-9)))
+                               (:down (ffloor (+ q 1d-9)))
+                               (:nearest (fround q))))))))
+    (let ((v (steps value mode)))
+      (when (and max (> v max)) (setf v (steps max :down)))
+      (when (and min (< v min)) (setf v (steps min :up)))
+      v)))
+
+(defun current-step-value (element)
+  "The number of the value of the number or range field ELEMENT, or NIL:
+a range field without a number is in the middle."
+  (or (parse-html-float (control-value element))
+      (and (string= (input-type element) "range")
+           (multiple-value-bind (step min max base) (step-parameters element)
+             (aligned-value (+ min (/ (- max min) 2)) step min max base :nearest)))))
+
+(defun stepped-value (element key)
+  "The value that KEY gives the number or range field ELEMENT (Up and
+Down on a number field; the arrows, Home, End, PageUp and PageDown on a
+range), or NIL."
+  (multiple-value-bind (step min max base places) (step-parameters element)
+    (let* ((range (string= (input-type element) "range"))
+           (current (or (current-step-value element) 0d0))
+           (delta (case key
+                    ((:up :right) step)
+                    ((:down :left) (- step))
+                    (:page-up (if range (max step (/ (- max min) 10)) nil))
+                    (:page-down (if range (- (max step (/ (- max min) 10))) nil))))
+           (new (cond ((and range (eq key :home)) (aligned-value min step min max base :up))
+                      ((and range (eq key :end)) (aligned-value max step min max base :down))
+                      ((null delta) nil)
+                      (range (aligned-value (+ current delta) step min max base :nearest))
+                      ((and (plusp delta) min (< current min))
+                       (aligned-value min step min max base :up))
+                      ((and (minusp delta) max (> current max))
+                       (aligned-value max step min max base :down))
+                      ((/= (round-places (/ (- current base) step) 9)
+                           (fround (/ (- current base) step)))
+                       ;; off the steps: to the step next to it
+                       (aligned-value current step min max base (if (plusp delta) :up :down)))
+                      (t (aligned-value (+ current delta) step min max base
+                                        (if (plusp delta) :down :up))))))
+      (and new (format-step-value (round-places new places))))))
+
+(defun set-value-by-user (element value)
+  "The user changed the value of the number or range field ELEMENT to
+VALUE: input and change, as Chrome."
+  (unless (string= value (control-value element))
+    (set-control-value element value)
+    (setf (getf (node-plist element) :committed-value) value)
+    (invalidate :control element)
+    (fire-event element "input" :bubbles t :composed t)
+    (fire-event element "change" :bubbles t)))
+
+(defun field-key (element key)
+  "KEY on the focused input ELEMENT when the field takes it: a number or a
+range steps, Escape empties a search field.  True when it did."
+  (let ((type (input-type element)))
+    (cond ((or (control-disabled-p element) (has-attribute element "readonly")) nil)
+          ((or (and (string= type "number") (member key '(:up :down)))
+               (and (string= type "range")
+                    (member key '(:up :down :left :right :home :end :page-up :page-down))))
+           (let ((value (stepped-value element key)))
+             (when value (set-value-by-user element value))
+             t))
+          ((and (string= type "search") (eq key :escape)
+                (plusp (length (control-value element))))
+           (set-control-value element "")
+           (invalidate :control element)
+           (fire-event element "input" :bubbles t :composed t)
+           t))))
+
+(defun range-click (element x)
+  "A press on the range field ELEMENT at X (in the viewport): the value is
+the one at X, unless X is on the thumb (as Chrome, whose thumb is 16 px
+wide and moves between the ends of the field)."
+  (when (and (html-named-p element "input") (string= (input-type element) "range")
+             (not (control-disabled-p element)))
+    (multiple-value-bind (left top width) (element-client-rect element)
+      (declare (ignore top))
+      (when (> width 16)
+        (multiple-value-bind (step min max base places) (step-parameters element)
+          (let* ((current (or (current-step-value element) min))
+                 (track (- width 16))
+                 (thumb (+ left 8 (* track (if (> max min) (/ (- current min) (- max min)) 0)))))
+            (unless (<= (- thumb 8) x (+ thumb 8))
+              (let* ((fraction (max 0 (min 1 (/ (- x left 8) track))))
+                     (value (aligned-value (+ min (* fraction (- max min))) step min max base
+                                           :nearest)))
+                (set-value-by-user element (format-step-value (round-places value places)))))))))))
+
 ;;; where the keys move the caret of a text control (as Chrome on Linux)
 
 (defun word-unit-p (c)
@@ -1151,9 +1320,12 @@ True when the page took the key (the window should not use it)."
                      (member key '(:return :enter :space))
                      (not (eq (open-select window) target)))
             (dispatch-key-event window "keypress" key))
-          (if (and target (html-named-p target "select") (not (has-attribute target "multiple"))
-                   (not (control-disabled-p target)) (not (or ctrl alt meta))
-                   (select-key window target key))
+          (if (or (and target (html-named-p target "select")
+                       (not (has-attribute target "multiple"))
+                       (not (control-disabled-p target)) (not (or ctrl alt meta))
+                       (select-key window target key))
+                  (and target (html-named-p target "input") (not (or ctrl alt meta shift))
+                       (field-key target key)))
               (setf handled t)
               (case key
                 ((:return :enter)

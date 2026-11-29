@@ -423,3 +423,43 @@ third</textarea><input id=i value='hello big world'></body>"))
                 (format nil "~{~A~^,~}"
                         (loop repeat 3
                               collect (progn (key :right :ctrl t) (js w "i.selectionStart"))))))))
+
+(deftest number-range-and-search-keys
+  ;; as Chrome: Up and Down step a number field onto its steps, within min
+  ;; and max; the arrows, Home, End, PageUp and PageDown move a range;
+  ;; each change fires input and change; Escape empties a search field
+  (let* ((w (make-test-window "<!doctype html><body><input type=number id=n value=5 step=2 min=0 max=9><input type=range id=r min=0 max=100 value=50><input type=search id=s value=query><input type=number id=f step=0.1 value=0.2><script>var log = []; for (const e of document.querySelectorAll('input')) for (const t of ['input', 'change']) e.addEventListener(t, () => log.push(e.id + t + ':' + e.value));</script></body>"))
+         (document (clairn.script:window-document w)))
+    (flet ((key (k) (clairn.script:user-key w k))
+           (focus (id) (clairn.script:focus-element w (clairn.dom:get-element-by-id document id)))
+           (values-of (id keys)
+             (format nil "~{~A~^,~}"
+                     (loop for k in keys
+                           collect (progn (clairn.script:user-key w k)
+                                          (js w (format nil "~A.value" id)))))))
+      (focus "n")
+      (is (key :up))
+      (is-equal "6|ninput:6,nchange:6" (js w "n.value + '|' + log.join()"))
+      (is-equal "8,8,6,4,2,0,0" (values-of "n" '(:up :up :down :down :down :down :down)))
+      (js w "log = []")
+      (clairn.script:blur-focused w)
+      (is-equal "" (js w "log.join()"))   ; no other change on blur
+      (focus "n")
+      (js w "n.value = ''")
+      (is-equal "2" (values-of "n" '(:up)))
+      (js w "n.value = ''")
+      (is-equal "0" (values-of "n" '(:down)))
+      (focus "f")
+      (is-equal "0.3,0.4,0.3" (values-of "f" '(:up :up :down)))
+      (focus "r")
+      (js w "log = []")
+      (is (key :right))
+      (is-equal "51|rinput:51,rchange:51" (js w "r.value + '|' + log.join()"))
+      (is-equal "52,62,100,0,0,10,0"
+                (values-of "r" '(:up :page-up :end :home :left :page-up :page-down)))
+      (focus "s")
+      (js w "log = []")
+      (is (key :escape))
+      (is-equal "|sinput:" (js w "s.value + '|' + log.join()"))
+      (key :escape)
+      (is-equal "sinput:" (js w "log.join()")))))

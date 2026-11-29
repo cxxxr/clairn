@@ -998,3 +998,22 @@
     (is-equal #xFF0000 (window-pixel browser 50 50))
     (is-equal #x00FF00 (window-pixel browser 50 150))
     (is-equal "lime" (browser-js browser "h.shadowRoot.querySelector('iframe').contentDocument.body.style.background"))))
+
+#-clysm
+(deftest a-click-on-a-range-sets-its-value
+  ;; as Chrome: a press on the track of a range field takes the value
+  ;; there (the 16 px thumb moves between the ends), with input and
+  ;; change; a press on the thumb leaves it
+  (let ((browser (open-test-browser "<body style='margin:0'><input type=range id=r min=0 max=100 value=50 style='margin:0'><script>var log = []; r.oninput = () => log.push('input'); r.onchange = () => log.push('change');</script>")))
+    (flet ((click-at (fraction)
+             (let ((y (+ clairn.browser::+toolbar-height+ 8)))
+               (clairn.browser:browser-event browser (list :mouse-down (round (* 129 fraction)) y 1))
+               (clairn.browser::browser-run-loop browser))))
+      (is-equal "129" (browser-js browser "String(r.getBoundingClientRect().width)"))
+      (click-at 1/4)
+      (is-equal "21 input,change" (browser-js browser "r.value + ' ' + log.join()"))
+      (click-at 0.03)
+      (is-equal "0" (browser-js browser "r.value"))
+      (browser-js browser "log = []")
+      (click-at 0.08)                   ; on the thumb
+      (is-equal "0 " (browser-js browser "r.value + ' ' + log.join()")))))
