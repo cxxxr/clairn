@@ -95,6 +95,10 @@
 ;;;; non-local exit, e.g. (throw-js-error :error "Script terminated").
 ;;;; Recursion deeper than (max-call-depth) (setf-able) throws a RangeError.
 ;;;;
+;;;; BINARY DATA.  (make-array-buffer octets) (make-uint8-array octets)
+;;;; (buffer-source-bytes value) -> the octets of an ArrayBuffer or a view;
+;;;; (structured-clone value); see builtins-typedarray.lisp.
+;;;;
 ;;;; TIME.  (setf (time-zone-hook realm) fn): see builtins-date.lisp.
 ;;;; CONSOLE.  The default console prints; bind or set *CONSOLE-OUTPUT* to a
 ;;;; (lambda (level text)), or replace the global `console`.
@@ -116,7 +120,10 @@
           make-host-object host-object-p host-object-data host-object-class host-instance-p
           step-budget interrupt-hook max-call-depth time-zone-hook
           *console-output* inspect-value
-          utf16-to-lisp-string lisp-string-to-utf16))
+          utf16-to-lisp-string lisp-string-to-utf16
+          ;; binary data (builtins-typedarray.lisp)
+          make-array-buffer make-uint8-array make-typed-array buffer-source-bytes
+          structured-clone detach-array-buffer))
 
 ;;; ---- values
 

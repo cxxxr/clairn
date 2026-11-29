@@ -128,3 +128,12 @@
     (is-equal 5 (progn (evaluate "var got; import('./b.js').then(function (ns) { got = ns.b })")
                        (run-jobs)
                        (evaluate "got")))))
+
+(deftest api-global-missing-hook
+  (with-fresh-realm (realm)
+    (setf (realm-hook realm :global-missing)
+          (lambda (name) (if (string= name "fromHook") 42 :absent)))
+    (is-equal 42 (evaluate "fromHook"))
+    (is-equal "undefined" (lisp-string (evaluate "typeof __nothing__")))
+    (is-equal "ReferenceError"
+              (lisp-string (evaluate "try { __nothing__ } catch (e) { e.name }")))))

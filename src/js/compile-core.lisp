@@ -107,7 +107,8 @@ DEPTH levels up, specialized for the small depths."
   "The value of a global variable that does not exist, from the embedder, or %ABSENT."
   (let ((hook (getf (realm-hooks (global-site-realm site)) :global-missing)))
     (if hook
-        (funcall hook (pkey-name (global-site-key site)))
+        (let ((v (funcall hook (pkey-name (global-site-key site)))))
+          (if (eq v :absent) '%absent v))
         '%absent)))
 
 (defun global-get-slow (site typeof)
