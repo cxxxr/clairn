@@ -54,7 +54,8 @@
 
 ;;; For tests: CLAIRN_WINDOW_TEST holds steps separated by ";" that are fed
 ;;; to the window as real SDL events (so the event decoding is tested too):
-;;;   wheel N (notches down) | click X Y | key NAME [ctrl|alt|shift] | wait MS | shot FILE | quit
+;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
+;;;   | key NAME [ctrl|alt|shift] | wait MS | shot FILE | quit
 ;;; "shot" writes what is on the window's surface to a PNG file.
 
 (defun push-sdl-event (fill)
@@ -89,6 +90,10 @@
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
                                (cffi:mem-ref e :int32 20) (- (first numbers))))))
+      ((string= name "hwheel")
+       (push-sdl-event (lambda (e)
+                         (setf (cffi:mem-ref e :uint32 0) #x403
+                               (cffi:mem-ref e :int32 16) (first numbers)))))
       ((string= name "click")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x401
@@ -209,7 +214,13 @@ closes.  Returns when the window is closed."
                                         ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
                                         button))))
                      (#x403                                ; SDL_MOUSEWHEEL
-                      (let ((dy (cffi:mem-ref event :int32 20)))
-                        (dispatch (list :wheel 0 (* -100 dy)))))))))))
+                      (let ((dx (cffi:mem-ref event :int32 16))
+                            (dy (cffi:mem-ref event :int32 20)))
+                        ;; with shift held, the wheel scrolls across
+                        (when (and (zerop dx)
+                                   (logtest (cffi:foreign-funcall "SDL_GetModState" :int)
+                                            #x0003))
+                          (setf dx (- dy) dy 0))
+                        (dispatch (list :wheel (* 100 dx) (* -100 dy)))))))))))
       (cffi:foreign-funcall "SDL_DestroyWindow" :pointer window :void)
       (cffi:foreign-funcall "SDL_Quit" :void))))

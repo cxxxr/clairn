@@ -953,20 +953,22 @@ Else NIL."
             (incf (box-x box) dx)
             (incf (box-y box) dy)))))))
 
-(defun apply-sticky-positions (root scroll-y)
+(defun apply-sticky-positions (root scroll-y &optional (scroll-x 0d0))
   "Move the boxes under ROOT with position: sticky to where they stick
-when the page is scrolled to SCROLL-Y: no further than top (or bottom)
-from the edge of the viewport, and never out of their containing block.
-True when a box moved.  (Sticking inside a scrolling box other than the
-viewport, and to the left or right, are not done.)"
+when the page is scrolled to SCROLL-X, SCROLL-Y: no further than top (or
+bottom, left, right) from the edge of the viewport, and never out of their
+containing block.  True when a box moved.  (Sticking inside a scrolling
+box other than the viewport is not done.)"
   (let ((moved nil)
+        (view-width (box-width root))
         (view-height (box-height root)))
     (do-boxes (box root)
       (let ((style (box-style box)))
         (when (and style (eq (sref style +position+) :sticky)
                    (not (member (box-kind box) '(:text :marker :inline :viewport))))
           (let ((container (box-container box))
-                (old (getf (box-plist box) :sticky-dy 0d0)))
+                (old (getf (box-plist box) :sticky-dy 0d0))
+                (old-x (getf (box-plist box) :sticky-dx 0d0)))
             (when (and container
                        ;; (inside a scrolling box: left where it is)
                        (do ((c container (box-container c)))
@@ -975,8 +977,32 @@ viewport, and to the left or right, are not done.)"
                                     (not (getf (box-plist c) :no-clip)))
                            (return nil))))
               (decf (box-y box) old)
+              (decf (box-x box) old-x)
               (multiple-value-bind (cx cy) (box-absolute-position container)
-                (declare (ignore cx))
+                (let* ((x (+ cx (box-x box)))
+                       (width (box-width box))
+                       (cb-left (+ cx (box-border-left container) (box-padding-left container)))
+                       (cb-right (- (+ cx (box-width container))
+                                    (box-border-right container)
+                                    (box-padding-right container)))
+                       (left (resolve-lp (sref style +left+) view-width nil))
+                       (right (resolve-lp (sref style +right+) view-width nil))
+                       (dx 0d0))
+                  ;; the same across: left and right
+                  (when right
+                    (let ((limit (- (+ scroll-x view-width) right)))
+                      (when (> (+ x width) limit)
+                        (setf dx (max (- limit (+ x width))
+                                      (min 0d0 (- (+ cb-left (box-margin-left box)) x)))))))
+                  (when left
+                    (let ((limit (+ scroll-x left)))
+                      (when (< (+ x dx) limit)
+                        (setf dx (min (- limit x)
+                                      (max 0d0 (- cb-right (box-margin-right box)
+                                                  (+ x width))))))))
+                  (incf (box-x box) dx)
+                  (setf (getf (box-plist box) :sticky-dx) dx)
+                  (unless (= dx old-x) (setf moved t)))
                 (let* ((y (+ cy (box-y box)))                 ; where it is without sticking
                        (height (box-height box))
                        (cb-top (+ cy (box-border-top container) (box-padding-top container)))

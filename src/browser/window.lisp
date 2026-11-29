@@ -7,15 +7,16 @@
 (in-package :clairn.browser)
 
 (export '(browser make-browser browser-page browser-navigate browser-back browser-forward
-          browser-reload browser-event browser-draw browser-scroll-y browser-url
+          browser-reload browser-event browser-draw browser-scroll-x browser-scroll-y browser-url
           browser-width browser-height run-browser run-browser-script browser-title))
 
 (defconstant +toolbar-height+ 36)
 
 (defstruct browser
   (page nil)
-  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page)
+  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page scroll-x)
   (index -1)
+  (scroll-x 0d0)
   (scroll-y 0d0)
   (width 1280)
   (height 800)
@@ -48,16 +49,36 @@
 (defun max-scroll (browser)
   (max 0d0 (- (content-height browser) (page-area-height browser))))
 
-(defun set-scroll (browser y)
-  (let ((new (max 0d0 (min (max-scroll browser) (coerce y 'double-float)))))
-    (unless (= new (browser-scroll-y browser))
-      (setf (browser-scroll-y browser) new)
+(defun content-width (browser)
+  (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
+    (if boxes (clairn.layout:box-scroll-width boxes) 0d0)))
+
+(defun max-scroll-x (browser)
+  (max 0d0 (- (content-width browser) (browser-width browser))))
+
+(defun user-scroll-x (browser dx)
+  "Where the user scrolls the page across by DX: nowhere when the overflow
+of the viewport is hidden across (scripts still can)."
+  (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
+    (if (and boxes (member (clairn.layout:viewport-overflow-x boxes) '(:hidden :clip)))
+        (browser-scroll-x browser)
+        (+ (browser-scroll-x browser) dx))))
+
+(defun set-scroll (browser y &optional (x (browser-scroll-x browser)))
+  "Scroll the page to Y (and X), as far as it goes.  True when the scroll
+position changed."
+  (let ((new (max 0d0 (min (max-scroll browser) (coerce y 'double-float))))
+        (new-x (max 0d0 (min (max-scroll-x browser) (coerce x 'double-float)))))
+    (unless (and (= new (browser-scroll-y browser)) (= new-x (browser-scroll-x browser)))
+      (setf (browser-scroll-y browser) new
+            (browser-scroll-x browser) new-x)
       (let ((page (browser-page browser)))
         (when page
-          (setf (page-scroll-y page) new)
+          (setf (page-scroll-y page) new
+                (page-scroll-x page) new-x)
           ;; boxes with position: sticky follow the scrolling
           (when (and (page-boxes page)
-                     (clairn.layout:apply-sticky-positions (page-boxes page) new))
+                     (clairn.layout:apply-sticky-positions (page-boxes page) new new-x))
             (paint-page page))
           (when (page-window page)
             (clairn.script:notify-scroll (page-window page)))))
@@ -86,9 +107,9 @@
         (list :navigate (lambda (url &rest keys)
                           (setf (browser-pending browser) (list* :navigate url keys))
                           (clairn.platform:schedule-tick 0))
-              :scroll-to (lambda (y)
+              :scroll-to (lambda (x y)
                            (when (eq page (browser-page browser))
-                             (set-scroll browser y)))
+                             (set-scroll browser y x)))
               :history-push (lambda (url replace state)
                               (when (eq page (browser-page browser))
                                 (history-push-state browser page url replace state)))
@@ -109,7 +130,9 @@
           (t
            (remember-scroll browser)
            (setf (fill-pointer history) (1+ (browser-index browser)))
-           (vector-push-extend (list url (browser-scroll-y browser) state page) history)
+           (vector-push-extend (list url (browser-scroll-y browser) state page
+                                     (browser-scroll-x browser))
+                               history)
            (setf (browser-index browser) (1- (length history)))))
     (setf (browser-url-text browser) (browser-url browser))))
 
@@ -155,7 +178,8 @@ shown loaded, applied now that the page has its history entry."
                       (error "~S is not a URL" url-string)))
              (current (browser-page browser))
              (fragment (clairn.url:url-fragment url))   ; the fragment to scroll to
-             (script-y nil))           ; where the scripts scrolled while the page loaded
+             (script-y nil)            ; where the scripts scrolled while the page loaded
+             (script-x 0d0))
         (cond
           ((and current (clairn.url:url-fragment url) (null request)
                 (clairn.url:url-equal url (page-url current) :fragment nil))
@@ -183,9 +207,11 @@ shown loaded, applied now that the page has its history entry."
                (when last
                  (let ((parsed (clairn.url:parse-url (first last))))
                    (when parsed (setf fragment (clairn.url:url-fragment parsed))))))
-             (when (plusp (page-scroll-y page))
+             (when (or (plusp (page-scroll-y page)) (plusp (page-scroll-x page)))
                (setf script-y (page-scroll-y page)
-                     (page-scroll-y page) 0d0))
+                     script-x (page-scroll-x page)
+                     (page-scroll-y page) 0d0
+                     (page-scroll-x page) 0d0))
              (when (page-window page)
                (install-page-hooks browser page)
                ;; a navigation that the scripts asked for while the page loaded
@@ -194,12 +220,13 @@ shown loaded, applied now that the page has its history entry."
                    (setf (browser-pending browser) (list* :navigate pending)))))
              (prepare-page browser page))))
         (setf (browser-scroll-y browser) 0d0
+              (browser-scroll-x browser) 0d0
               (browser-error browser) nil
               (browser-hover browser) nil
               (browser-url-text browser) (browser-url browser))
         (cond (scroll-y (set-scroll browser scroll-y))
               (fragment (scroll-to-fragment browser fragment))
-              (script-y (set-scroll browser script-y)))
+              (script-y (set-scroll browser script-y script-x)))
         t)
     (error (e)
       (setf (browser-error browser) (format nil "~A" e))
@@ -208,7 +235,11 @@ shown loaded, applied now that the page has its history entry."
 (defun remember-scroll (browser)
   (let ((index (browser-index browser)))
     (when (<= 0 index (1- (length (browser-history browser))))
-      (setf (second (aref (browser-history browser) index)) (browser-scroll-y browser)))))
+      (let ((entry (aref (browser-history browser) index)))
+        (setf (second entry) (browser-scroll-y browser))
+        (if (cddddr entry)
+            (setf (fifth entry) (browser-scroll-x browser))
+            (setf (cdr (last entry)) (list (browser-scroll-x browser))))))))
 
 (defun browser-navigate (browser url-string &rest request &key replace &allow-other-keys)
   "Go to URL-STRING, adding it to the history (REPLACE: in place of the current entry)."
@@ -220,7 +251,7 @@ shown loaded, applied now that the page has its history entry."
                  (loop for (k v) on request by #'cddr
                        unless (eq k :replace) append (list k v))))
     (let ((history (browser-history browser))
-          (entry (list (browser-url browser) 0d0 nil (browser-page browser))))
+          (entry (list (browser-url browser) 0d0 nil (browser-page browser) 0d0)))
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t
@@ -252,12 +283,14 @@ shown loaded, applied now that the page has its history entry."
              (let ((fragment (clairn.url:url-fragment (page-url page))))
                (if (and fragment (fragment-target browser fragment))
                    (scroll-to-fragment browser fragment)
-                   (set-scroll browser (second entry)))))
+                   (set-scroll browser (second entry) (or (fifth entry) 0d0)))))
            t)
           ((let ((*load-history-position* (cons (length history) index)))
              (browser-load browser (first entry) (second entry)))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
+           (when (fifth entry)
+             (set-scroll browser (browser-scroll-y browser) (fifth entry)))
            (adopt-load-history browser)
            t))))))
 
@@ -268,6 +301,7 @@ shown loaded, applied now that the page has its history entry."
   (let ((old (browser-page browser)))
     (when old
       (let ((url (browser-url browser)) (scroll (browser-scroll-y browser))
+            (scroll-x (browser-scroll-x browser))
             (history (browser-history browser))
             (index (browser-index browser)))
         (clear-resource-cache)
@@ -286,6 +320,7 @@ shown loaded, applied now that the page has its history entry."
                 do (when (or (eq (fourth entry) old) (= i index))
                      (setf (fourth entry) new)))
           (when loaded
+            (set-scroll browser (browser-scroll-y browser) scroll-x)
             (adopt-load-history browser)
             t))))))
 
@@ -310,8 +345,9 @@ shown loaded, applied now that the page has its history entry."
   "The DOM node at the window position X, Y, or NIL."
   (let ((page (browser-page browser)))
     (and page (page-boxes page) (>= y +toolbar-height+)
-         (clairn.layout:hit-test (page-boxes page) x
+         (clairn.layout:hit-test (page-boxes page) (+ x (browser-scroll-x browser))
                                  (+ (- y +toolbar-height+) (browser-scroll-y browser))
+                                 :scroll-x (browser-scroll-x browser)
                                  :scroll-y (browser-scroll-y browser)))))
 
 (defun click-window (browser node)
@@ -401,9 +437,10 @@ page up to date.  True when the window has to be drawn again."
   "The URL string of the link at the window position X, Y, or NIL."
   (let ((page (browser-page browser)))
     (when (and page (page-boxes page) (>= y +toolbar-height+))
-      (let ((node (clairn.layout:hit-test (page-boxes page) x
+      (let ((node (clairn.layout:hit-test (page-boxes page) (+ x (browser-scroll-x browser))
                                           (+ (- y +toolbar-height+)
                                              (browser-scroll-y browser))
+                                          :scroll-x (browser-scroll-x browser)
                                           :scroll-y (browser-scroll-y browser))))
         (do ((n node (clairn.dom:node-parent n)))
             ((null n) nil)
@@ -468,6 +505,15 @@ page up to date.  True when the window has to be drawn again."
              (top (+ +toolbar-height+
                      (* (- track thumb) (/ (browser-scroll-y browser) (- total area))))))
         (clairn.platform:canvas-fill-rect canvas (- (browser-width browser) 8) top 6 thumb
+                                          120 120 120 0.5d0))))
+  ;; across, at the bottom edge
+  (let ((total (content-width browser))
+        (area (browser-width browser)))
+    (when (> total (+ area 1))
+      (let* ((track (- area 10))
+             (thumb (max 24d0 (* track (/ area total))))
+             (left (* (- track thumb) (/ (browser-scroll-x browser) (- total area)))))
+        (clairn.platform:canvas-fill-rect canvas left (- (browser-height browser) 8) thumb 6
                                           120 120 120 0.5d0)))))
 
 ;;; ---- the list of an open select element (clairn.script keeps which one is open)
@@ -478,13 +524,16 @@ select, x, y, width, row height, labels; NIL when no list is open."
   (let* ((window (browser-window browser))
          (select (and window (clairn.script:open-select window))))
     (when (and select (clairn.dom:element-box select))
-      (multiple-value-bind (x y w h) (clairn.layout:element-rect select)
+      (multiple-value-bind (x y w h)
+          (clairn.layout:element-rect select :scroll-x (browser-scroll-x browser)
+                                             :scroll-y (browser-scroll-y browser))
         (let* ((labels (clairn.script:select-option-labels select))
                (font (ui-font))
                (width (max w (+ 24 (reduce #'max labels :initial-value 0
                                            :key (lambda (l)
                                                   (clairn.platform:text-width font (first l))))))))
-          (values select x (+ (- (+ y h) (browser-scroll-y browser)) +toolbar-height+)
+          (values select (- x (browser-scroll-x browser))
+                  (+ (- (+ y h) (browser-scroll-y browser)) +toolbar-height+)
                   width 22 labels))))))
 
 (defun draw-select-list (browser canvas)
@@ -526,6 +575,7 @@ closes.  True when the click was for the list."
                                                (+ +toolbar-height+ 40d0) 160 30 30)))
           ((and page (page-display-list page))
            (clairn.paint:render-display-list (page-display-list page) canvas
+                                             :scroll-x (browser-scroll-x browser)
                                              :scroll-y (browser-scroll-y browser)
                                              :origin-y (coerce +toolbar-height+ 'double-float))))
     (clairn.platform:canvas-pop-clip canvas)
@@ -552,7 +602,7 @@ scroll by DX, DY.  True when one did (the page is painted again)."
   (let ((page (browser-page browser)))
     (when (and page *pointer* (page-boxes page) (>= (cdr *pointer*) +toolbar-height+))
       (dolist (box (clairn.layout:scroll-container-at
-                    (page-boxes page) (car *pointer*)
+                    (page-boxes page) (+ (car *pointer*) (browser-scroll-x browser))
                     (+ (- (cdr *pointer*) +toolbar-height+) (browser-scroll-y browser)))
                    nil)
         (when (clairn.layout:scroll-box-by box dx dy)
@@ -597,7 +647,8 @@ scroll by DX, DY.  True when one did (the page is painted again)."
        ;; (:wheel dx dy): positive dy scrolls down, in px.  A scroll container
        ;; under the pointer scrolls first; when it is at its end, the page does.
        (or (scroll-container-under-pointer browser (second event) (third event))
-           (set-scroll browser (+ (browser-scroll-y browser) (third event)))))
+           (set-scroll browser (+ (browser-scroll-y browser) (third event))
+                       (user-scroll-x browser (second event)))))
       (:mouse-move
        (setf *pointer* (cons (second event) (third event)))
        (let ((link (link-at browser (second event) (third event))))
@@ -689,6 +740,10 @@ scroll by DX, DY.  True when one did (the page is painted again)."
             (case name
               (:down (set-scroll browser (+ (browser-scroll-y browser) line)))
               (:up (set-scroll browser (- (browser-scroll-y browser) line)))
+              (:right (set-scroll browser (browser-scroll-y browser)
+                                  (user-scroll-x browser line)))
+              (:left (set-scroll browser (browser-scroll-y browser)
+                                 (user-scroll-x browser (- line))))
               ((:page-down) (set-scroll browser (+ (browser-scroll-y browser) page-step)))
               (:space (set-scroll browser (if shift
                                               (- (browser-scroll-y browser) page-step)
@@ -740,20 +795,26 @@ a user could click), scrolled into view."
                           (clairn.css:query-selector-all (page-document page) selector))))))
     (when element
       (multiple-value-bind (x y w h)
-          (clairn.layout:element-rect element :scroll-y (browser-scroll-y browser))
-        (declare (ignore x w))
+          (clairn.layout:element-rect element :scroll-x (browser-scroll-x browser)
+                                              :scroll-y (browser-scroll-y browser))
         (let ((middle (+ y (/ h 2)))
               (top (browser-scroll-y browser))
-              (area (page-area-height browser)))
+              (area (page-area-height browser))
+              (center (+ x (/ w 2)))
+              (left (browser-scroll-x browser))
+              (width (browser-width browser)))
           (unless (< top middle (+ top area))
-            (set-scroll browser (- middle (/ area 2)))))))
+            (set-scroll browser (- middle (/ area 2))))
+          (unless (< left center (+ left width))
+            (set-scroll browser (browser-scroll-y browser) (- center (/ width 2)))))))
     element))
 
 (defun element-center (browser element)
   "The window position of the middle of ELEMENT."
   (multiple-value-bind (x y w h)
-      (clairn.layout:element-rect element :scroll-y (browser-scroll-y browser))
-    (values (round (+ x (/ w 2)))
+      (clairn.layout:element-rect element :scroll-x (browser-scroll-x browser)
+                                          :scroll-y (browser-scroll-y browser))
+    (values (round (- (+ x (/ w 2)) (browser-scroll-x browser)))
             (round (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+)))))
 
 ;;; ---- frames: what the window would show, one picture after another
@@ -775,16 +836,18 @@ same index in each picture (the place in document order changes when
 elements are inserted before it)."
   (let* ((page (browser-page browser))
          (top (browser-scroll-y browser))
+         (left (browser-scroll-x browser))
          (bottom (+ top (page-area-height browser)))
          (out '()))
     (when (and page (page-boxes page))
       (clairn.dom:do-descendants (node (page-document page))
         (when (and (clairn.dom:element-p node) (clairn.dom:element-box node))
-          (multiple-value-bind (x y w h) (clairn.layout:element-rect node :scroll-y top)
+          (multiple-value-bind (x y w h)
+              (clairn.layout:element-rect node :scroll-x left :scroll-y top)
             (when (and (plusp w) (plusp h) (< y bottom) (> (+ y h) top))
               (push (list (or (gethash node ids)
                               (setf (gethash node ids) (1+ (hash-table-count ids))))
-                          (element-label node) (round x) (round (- y top))
+                          (element-label node) (round (- x left)) (round (- y top))
                           (round w) (round h))
                     out))))))
     (nreverse out)))
@@ -827,7 +890,7 @@ without input is a flicker."
 (defun run-browser-script (url commands &key (width 1280) (height 800) (scripting t))
   "Drive a browser without a window: go to URL, then run COMMANDS, a list
 of strings:
-  click X Y | scroll DY | key NAME | back | forward | reload | goto URL
+  click X Y | scroll DY | hscroll DX | key NAME | back | forward | reload | goto URL
   type TEXT | resize W H | screenshot FILE | print-url | print-title
   print-scroll | print-link X Y | print-error
   record-frames on|off: after each command, print the pictures the window
@@ -921,6 +984,7 @@ Returns the browser."
            (when (browser-page browser)
              (clairn.dom:dump-tree (page-document (browser-page browser)))))
           ((string= name "scroll") (browser-event browser (list :wheel 0 (first numbers))))
+          ((string= name "hscroll") (browser-event browser (list :wheel (first numbers) 0)))
           ((string= name "key")
            (let* ((parts (split-string rest #\+))
                   (key (intern (string-upcase (lastcar parts)) :keyword)))
@@ -953,8 +1017,8 @@ Returns the browser."
           ((string= name "record-frames") (setf frames (string= rest "on")))
           (t (format t "unknown command ~A~%" command)))
         (when (and frames
-                   (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "key"
-                                  "back" "forward" "type")
+                   (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "hscroll"
+                                  "key" "back" "forward" "type")
                            :test #'string=))
           (record-frames browser step))
         ;; (then until the scripts are idle, as long as for the first page

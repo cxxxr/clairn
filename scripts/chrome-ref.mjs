@@ -8,7 +8,7 @@
 //   scripts/chrome-ref.mjs scenario URL STEPS.json [WIDTH HEIGHT]
 //       runs the commands of STEPS.json (a JSON array of strings) with real
 //       input events, as `clairn open URL COMMAND...` does:
-//         scroll DY | click-on SELECTOR | back | forward | wait MS
+//         scroll DY | hscroll DX | click-on SELECTOR | back | forward | wait MS
 //         eval JS (prints its value) | screenshot FILE
 //         key NAME (Clairn's names: Return, Space, Tab, Page-Down, Up, End,
 //           ... with Ctrl+, Shift+, Alt+) | type TEXT | click X Y
@@ -246,6 +246,9 @@ try {
       if (name === 'scroll') {
         await mouse('mouseMoved', width / 2, height / 2);
         await mouse('mouseWheel', width / 2, height / 2, { deltaX: 0, deltaY: parseFloat(arg) });
+      } else if (name === 'hscroll') {
+        await mouse('mouseMoved', width / 2, height / 2);
+        await mouse('mouseWheel', width / 2, height / 2, { deltaX: parseFloat(arg), deltaY: 0 });
       } else if (name === 'click-on') {
         // as Clairn: the first matching element with an area, its middle
         // brought into view when it is not in view.  (The scroll is

@@ -137,6 +137,46 @@
               (list (window-pixel browser 440 420) (window-pixel browser 540 470)))))
 
 #-clysm
+(deftest page-scrolls-across
+  ;; a page wider than the window scrolls across: the wheel, the right
+  ;; key and scrollTo; scrollX, the rectangles, what is hit and what is
+  ;; drawn follow (a fixed box stays, a box with position: sticky and
+  ;; left sticks).  scrollX was always 0 and the page did not move.
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'><div id=row style='width:3000px;height:100px;position:relative'><div id=st style='position:sticky;left:10px;width:80px;height:50px;background:green'></div><div id=n style='position:absolute;left:500px;top:60px;width:100px;height:30px;background:blue'></div></div><div id=fx style='position:fixed;left:100px;top:200px;width:60px;height:40px;background:red'></div><div style='width:2000px;height:2000px'></div>"))
+        (expression "[scrollX, pageXOffset, scrollY, document.documentElement.scrollLeft, n.getBoundingClientRect().left, fx.getBoundingClientRect().left, st.getBoundingClientRect().left, document.elementFromPoint(250, 70).id, document.elementFromPoint(120, 210).id, document.elementFromPoint(20, 20).id, fx.offsetLeft, n.offsetLeft].join(' ')"))
+    (clairn.browser:browser-event browser '(:wheel 300 0))
+    (clairn.browser::browser-run-loop browser)
+    ;; (as in Chrome)
+    (is-equal "300 300 0 300 200 100 10 n fx st 100 500" (browser-js browser expression))
+    (is-equal '("n" "fx" "st")
+              (mapcar (lambda (point)
+                        (clairn.dom:get-attribute
+                         (clairn.browser::node-at browser (first point)
+                                                  (+ clairn.browser::+toolbar-height+
+                                                     (second point)))
+                         "id"))
+                      '((250 70) (120 210) (20 20))))
+    (is-equal '(#x0000FF #xFF0000 #x008000)
+              (list (window-pixel browser 250 70) (window-pixel browser 120 210)
+                    (window-pixel browser 20 20)))
+    (clairn.browser:browser-event browser '(:key :right))
+    (is-equal 348 (round (clairn.browser::browser-scroll-x browser)))
+    (browser-js browser "scrollTo(310, 50)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "310 310 50 310 190 100 10  fx row 100 500" (browser-js browser expression))
+    (is-equal 310 (round (clairn.browser::browser-scroll-x browser)))
+    ;; not further than the page goes
+    (browser-js browser "scrollBy(5000, 0)")
+    (is-equal "2200" (browser-js browser "String(scrollX)")))
+  ;; overflow-x: hidden on body: the wheel does not scroll across, a
+  ;; script does (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;overflow-x:hidden'><div style='width:3000px;height:2000px'></div>")))
+    (clairn.browser:browser-event browser '(:wheel 300 0))
+    (is-equal "0 200" (browser-js browser "[scrollX, (scrollTo(200, 0), scrollX)].join(' ')"))))
+
+#-clysm
 (deftest following-a-fragment-link-scrolls-to-its-target
   ;; the id is not ASCII: the URL has it percent-encoded
   (let ((browser (open-test-browser

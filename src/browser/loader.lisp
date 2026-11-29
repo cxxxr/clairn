@@ -10,7 +10,7 @@
            #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
            #:page-display-list #:paint-page #:element-image-url
            #:page-window #:page-loop #:page-flush #:page-dirty-p #:run-page-loop
-           #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
+           #:page-scroll-x #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
 
 (in-package :clairn.browser)
 
@@ -32,7 +32,8 @@
   (layout-dirty nil)         ; layout must be done again
   (paint-dirty nil)          ; the display list is stale
   (flushing nil)
-  (scroll-y 0d0)             ; the scroll position, for scripts (the window keeps it up to date)
+  (scroll-x 0d0)             ; the scroll position, for scripts (the window keeps it up to date)
+  (scroll-y 0d0)
   (hooks '()))               ; a plist of functions of the window controller:
                              ; :navigate :scroll-to :history-push :history-go
                              ; :history-length :title-changed :redraw
@@ -299,8 +300,8 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
     ;; the layout puts boxes with position: sticky where they are at the
     ;; top of the page: put them where they stick at the current scrolling
     ;; (a page laid out again while scrolled must not move them back)
-    (when (plusp (page-scroll-y page))
-      (clairn.layout:apply-sticky-positions viewport (page-scroll-y page)))
+    (when (or (plusp (page-scroll-y page)) (plusp (page-scroll-x page)))
+      (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page)))
     (setf (getf (page-data page) :boxes) viewport)))
 
 ;;; ---- images

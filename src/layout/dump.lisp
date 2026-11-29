@@ -19,10 +19,11 @@ when the page scrolls."
       ((null b) nil)
     (when (viewport-fixed-p b) (return t))))
 
-(defun element-rect (element &key (scroll-y 0d0))
+(defun element-rect (element &key (scroll-x 0d0) (scroll-y 0d0))
   "x, y, width, height of ELEMENT's border box in page coordinates with
-the page scrolled by SCROLL-Y (getBoundingClientRect plus SCROLL-Y): a box
-inside a fixed box moves down with the scroll.  Zeros when it has no box."
+the page scrolled by SCROLL-X, SCROLL-Y (getBoundingClientRect plus the
+scroll): a box inside a fixed box moves with the scroll.  Zeros when it
+has no box."
   (let ((box (element-box element)))
     (if box
         (multiple-value-bind (x y w h) (box-absolute-rect box)
@@ -55,7 +56,9 @@ inside a fixed box moves down with the scroll.  Zeros when it has no box."
                             y (+ cy (* sy (- y cy)))
                             w (* w sx)
                             h (* h sy))))))))
-          (values x (if (inside-fixed-p box) (+ y scroll-y) y) w h))
+          (if (inside-fixed-p box)
+              (values (+ x scroll-x) (+ y scroll-y) w h)
+              (values x y w h)))
         (values 0d0 0d0 0d0 0d0))))
 
 (defun dump-boxes (root &optional (out *standard-output*) (depth 0))
@@ -89,6 +92,27 @@ clipping."
                                     (string= (element-local-name node) "body"))))
                            (box-children root))))
         (when body (setf (getf (box-plist body) :no-clip) t))))))
+
+(defun viewport-overflow-x (viewport)
+  "The overflow-x that applies to the viewport: that of the root element,
+or of body when the root's overflow is visible.  (Hidden or clip: the
+user does not scroll the page across.)"
+  (let ((root (first (box-children viewport))))
+    (if (and root (box-style root))
+        (flet ((visible (box)
+                 (and (eq (sref (box-style box) +overflow-x+) :visible)
+                      (eq (sref (box-style box) +overflow-y+) :visible))))
+          (let ((box (if (visible root)
+                         (or (find-if (lambda (b)
+                                        (let ((node (box-node b)))
+                                          (and (element-p node) (null (box-pseudo b))
+                                               (box-style b)
+                                               (string= (element-local-name node) "body"))))
+                                      (box-children root))
+                             root)
+                         root)))
+            (sref (box-style box) +overflow-x+)))
+        :visible)))
 
 (defun content-extent (viewport)
   "The right and bottom edges of everything that can be scrolled to: the
@@ -257,13 +281,15 @@ it goes.  True when the scroll position changed."
 the node of the frame's document that is there, or NIL.  (Set by the
 browser, which knows the documents of the frames.)")
 
-(defun hit-test (viewport x y &key (scroll-y 0d0))
+(defun hit-test (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))
   "The DOM node drawn topmost at the page coordinates X, Y, or NIL, with
-the page scrolled by SCROLL-Y (the fixed boxes are drawn that much lower).
+the page scrolled by SCROLL-X, SCROLL-Y (the fixed boxes are drawn that
+much further).
 As when painting, inside a box: positioned boxes are on top, then floats,
 then the inline content, then the blocks (the later ones over the earlier
 ones), wherever they are in the box's subtree."
   (let ((x (coerce x 'double-float)) (y (coerce y 'double-float))
+        (scroll-x (coerce scroll-x 'double-float))
         (scroll-y (coerce scroll-y 'double-float)))
     (destructuring-bind (escaped . escapees) (viewport-fixed-escapes viewport)
     (labels ((hit-escaped (box)
@@ -370,14 +396,11 @@ ones), wherever they are in the box's subtree."
                          (setf x x0 y y0)))
                      (funcall fn))))
              (hit-box (box ox oy)
-               (let ((bx (+ ox (box-x box)))
-                     (by (+ oy (box-y box)
-                            ;; a fixed box (not inside another): it stays
-                            ;; in the viewport
-                            (if (and (viewport-fixed-p box)
-                                     (not (inside-fixed-p (box-parent box))))
-                                scroll-y
-                                0d0))))
+               ;; (a fixed box, not inside another: it stays in the viewport)
+               (let* ((fixed (and (viewport-fixed-p box)
+                                  (not (inside-fixed-p (box-parent box)))))
+                      (bx (+ ox (box-x box) (if fixed scroll-x 0d0)))
+                      (by (+ oy (box-y box) (if fixed scroll-y 0d0))))
                  (unscaled box bx by (lambda () (hit-box-1 box bx by)))))
              (hit-box-1 (box bx by)
                ;; everything of BOX, in the order of the phases

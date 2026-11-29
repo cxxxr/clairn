@@ -520,10 +520,10 @@ value; NIL when layout should use the attributes."
                       (- y py (funcall (host-element-metric host) parent :client-top))
                       w h parent))
             ;; (a fixed element: relative to the viewport)
-            (values x (if (funcall (host-element-metric host) element :fixed)
-                          (- y (nth-value 1 (funcall (host-scroll-position host))))
-                          y)
-                    w h nil))))))
+            (if (funcall (host-element-metric host) element :fixed)
+                (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
+                  (values (- x sx) (- y sy) w h nil))
+                (values x y w h nil)))))))
 
 (definterface "HTMLElement"
     (:parent "Element" :type element
