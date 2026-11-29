@@ -25,6 +25,8 @@ scripts/clysm-build && scripts/clairn-clysm open https://ja.wikipedia.org/wiki/C
 
 ウィンドウでは、リンクのクリック、ホイールや矢印キーでのスクロール、戻る(Alt+←、Backspace、ツールバーの ◀)、進む(Alt+→)、再読み込み(F5)、URL の入力(Ctrl+L)ができる。
 
+ページのスクリプトは自前の JavaScript エンジンで実行する。`--nojs` を付けると実行しない。
+
 ウィンドウなしのコマンド(`scripts/clairn-sbcl` と `scripts/clairn-clysm` で同じ):
 
 | コマンド | 内容 |
@@ -37,7 +39,8 @@ scripts/clysm-build && scripts/clairn-clysm open https://ja.wikipedia.org/wiki/C
 | `shown URL` | 表示されるテキスト、画像、リンク |
 | `screenshot URL FILE.png [幅 高さ [full]]` | PNG に描画 |
 | `time URL` | 取得から描画までの各段階の時間 |
-| `open URL コマンド...` | ウィンドウなしでブラウザを操作する(`click X Y`、`scroll DY`、`back`、`forward`、`screenshot FILE`、`print-url` など) |
+| `eval URL 式` | ページを読み込んでから JavaScript の式を評価する |
+| `open URL コマンド...` | ウィンドウなしでブラウザを操作する(`click X Y`、`click-on セレクタ`、`type 文字列`、`key Enter`、`scroll DY`、`back`、`forward`、`eval 式`、`screenshot FILE`、`print-url` など) |
 
 ## 確かめる
 
@@ -55,8 +58,8 @@ scripts/test-clysm           # テスト(clysm)
 | M3 スタイル | `scripts/check-m3` | 計算済みスタイルを Chrome の `getComputedStyle` と比べる |
 | M4 表示 | `scripts/check-m4`、`scripts/check-window` | テキスト、画像、リンクがすべて表示され、重なりや隠れがないことを Chrome と比べる。ウィンドウは実際の入力イベントで操作する |
 | M5 閲覧 | `scripts/check-m5`、`scripts/check-window` | リンクの遷移、スクロール、戻る、進む |
-| M6 レイアウト | `scripts/layout-diff URL` | 全要素の矩形を Chrome の `getBoundingClientRect` と比べる |
-| M7 JavaScript | `scripts/check-m7` | TodoMVC の追加、完了、削除 |
+| M6 レイアウト | `scripts/check-m6`(`scripts/layout-diff URL`) | 全要素の矩形を Chrome の `getBoundingClientRect` と比べる(JavaScript なし) |
+| M7 JavaScript | `scripts/check-m7`、`scripts/check-m7-sites` | TodoMVC の追加、完了、削除。NHK、GitHub、Yahoo! JAPAN、Zenn を JavaScript ありで Chrome と比べる(読める、配置、リンクをたどって戻る) |
 
 `scripts/chrome-ref.mjs` は、Chrome の計算済みスタイル、矩形、スクリーンショットを DevTools プロトコルで取る。環境変数 `CLAIRN_CACHE` にディレクトリを指定すると、取得した応答をそこに置いて使い回す(開発用)。
 
