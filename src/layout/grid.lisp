@@ -428,8 +428,7 @@ size of the item's margin box.  AVAILABLE is the space when CONSTRAINT is
 tracks take the free space."
   (let* ((n (length tracks))
          (planned (make-array n :initial-element 0d0))
-         (touched (make-array n :initial-element nil))
-         (intrinsic-constraint (not (eq constraint :definite))))
+         (touched (make-array n :initial-element nil)))
     ;; initialize
     (loop for tr across tracks
           do (setf (gt-base tr) (if (realp (gt-min tr)) (gt-min tr) 0d0)
@@ -452,10 +451,12 @@ tracks take the free space."
              (minimum-kind (gi)
                ;; the automatic minimum size is content-based when the item
                ;; spans an auto track and, with a span of more than one
-               ;; track, no flexible track
+               ;; track, no flexible track.  (Under a min-content or
+               ;; max-content constraint too, as in Chrome: the base size is
+               ;; the minimum contribution, not the min-content contribution,
+               ;; so a scroll container or an item with min-width: 0 gives 0.)
                (let ((first (funcall start-of gi)) (span (funcall span-of gi)))
-                 (cond (intrinsic-constraint :min-content)
-                       ((and (loop for i from first below (+ first span)
+                 (cond ((and (loop for i from first below (+ first span)
                                    thereis (eq (gt-min (svref tracks i)) :auto))
                              (or (= span 1) (not (spans-flexible-p gi))))
                         :minimum)

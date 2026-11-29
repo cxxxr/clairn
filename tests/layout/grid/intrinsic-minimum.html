@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>intrinsic-minimum</title>
+<style>
+/* A grid sized under a min-content constraint (inside another grid's auto
+   track, or width: min-content) gives an auto track the item's minimum
+   contribution: 0 for a scroll container or min-width: 0 (qiita.com's
+   sidebar, whose ranking rows are flex boxes with overflow: hidden). */
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.g { display: grid; gap: 8px; }
+.side { width: 248px; background: #eee; }
+.mc { width: min-content; background: #ddd; margin-top: 8px; }
+.row { display: flex; align-items: center; overflow: hidden; background: #cfc; }
+.icon { flex-shrink: 0; width: 32px; height: 32px; background: #e66; }
+.name { overflow: hidden; margin-left: 8px; }
+.name p { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs { display: flex; flex-wrap: wrap; justify-content: space-between; background: #ccf; }
+</style></head><body>
+<div class="side"><div class="g">
+  <section><div class="tabs"><span>Ranking</span><span>Week Month All</span></div>
+    <ol class="g" style="list-style: none; padding: 0">
+      <li class="g"><a class="row"><div class="icon"></div><div class="name"><p>@a-rather-long-user-name (A Rather Long User Name)</p><p>236 Contributions</p></div></a></li>
+      <li class="g"><a class="row"><div class="icon"></div><div class="name"><p>@short</p></div></a></li>
+    </ol>
+  </section>
+</div></div>
+<div class="mc"><div class="g"><div style="overflow: hidden"><p style="white-space: nowrap">overflow: hidden, no width</p></div></div></div>
+<div class="mc"><div class="g"><div style="min-width: 0"><p style="white-space: nowrap">min-width: 0, no width</p></div></div></div>
+<div class="mc"><div class="g" style="grid-template-columns: minmax(auto, 100px)"><div style="overflow: hidden"><p style="white-space: nowrap">minmax(auto, 100px)</p></div></div></div>
+<div class="mc"><div class="g" style="grid-template-columns: 50px auto"><div style="overflow: hidden; grid-column: span 2"><p style="white-space: nowrap">spanning 50px and auto</p></div></div></div>
+<div class="mc"><div class="g"><div><p style="white-space: nowrap">visible: the min-content width</p></div></div></div>
+</body></html>
