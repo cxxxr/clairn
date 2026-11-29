@@ -41,3 +41,37 @@
                browser "[s, t, u].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))
     (is (notany (lambda (key) (search "unused=1" (first key)))
                 clairn.browser::*registered-fonts*))))
+
+#-clysm
+(deftest emoji-sequences-are-one-glyph
+  ;; ZWJ sequences, VS16, keycaps, skin tones, flags and tag sequences are
+  ;; shaped by the color emoji font into one glyph, as wide as one emoji,
+  ;; and a line does not break inside them; U+2764 without VS16 is text
+  (when (clairn.platform::emoji-char
+         (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F600)
+    (let ((browser (clairn.browser.tests::open-test-browser
+                    (concatenate
+                     'string
+                     "<body style='margin:0;font:16px sans-serif'>"
+                     "<span>&#x1F600;</span><br>"
+                     "<span>&#x1F468;&#x200D;&#x1F469;&#x200D;&#x1F467;</span><br>"
+                     "<span>&#x2764;&#xFE0F;&#x200D;&#x1F525;</span><br>"
+                     "<span>&#x2764;&#xFE0F;</span><br>"
+                     "<span>1&#xFE0F;&#x20E3;</span><br>"
+                     "<span>&#x1F44D;&#x1F3FD;</span><br>"
+                     "<span>&#x1F1EF;&#x1F1F5;</span><br>"
+                     "<span>&#x1F3F4;&#xE0067;&#xE0062;&#xE0065;&#xE006E;&#xE0067;&#xE007F;</span>"
+                     "<div id=narrow style='width:1px'>&#x1F468;&#x200D;&#x1F469;&#x200D;&#x1F467;"
+                     "&#x1F44D;&#x1F3FD;&#x1F1EF;&#x1F1F5;</div>"
+                     "<span id=heart>&#x2764;</span>"))))
+      (let ((widths (clairn.browser.tests::browser-js
+                     browser "[...document.querySelectorAll('br + span, body > span:first-child')].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))
+            (lines (clairn.browser.tests::browser-js
+                    browser "Math.round(narrow.getBoundingClientRect().height / document.querySelector('span').getBoundingClientRect().height)"))
+            (heart (clairn.browser.tests::browser-js
+                    browser "heart.getBoundingClientRect().width < document.querySelector('span').getBoundingClientRect().width")))
+        (is (= 1 (length (remove-duplicates (clairn.util:split-string widths #\Space)
+                                            :test #'string=))))
+        (is-equal 8 (length (clairn.util:split-string widths #\Space)))
+        (is-equal "3" lines)
+        (is-equal "true" heart)))))

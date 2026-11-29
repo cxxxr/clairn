@@ -153,6 +153,13 @@ digit (\"2016-\", \"well-\"): a line may break after it.")
   (let ((p (char-code previous)) (n (char-code next)))
     (cond ((= p #x200B) t)                        ; zero width space
           ((or (= p #xA0) (= n #xA0) (= n #x200B) (= p #x2060) (= n #x2060)) nil)
+          ;; not inside an emoji sequence: after a ZWJ, before what
+          ;; continues one (ZWJ, variation selectors, the keycap mark, skin
+          ;; tones, tags), between regional indicators (flags)
+          ((or (= p #x200D) (= n #x200D) (<= #xFE00 n #xFE0F) (= n #x20E3)
+               (<= #x1F3FB n #x1F3FF) (<= #xE0020 n #xE007F)
+               (and (<= #x1F1E6 p #x1F1FF) (<= #x1F1E6 n #x1F1FF)))
+           nil)
           ((find next *no-break-before*) nil)
           ((and strict (find next *no-break-before-strict*)) nil)
           ((find previous *no-break-after*) nil)

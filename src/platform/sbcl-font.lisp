@@ -220,7 +220,9 @@
       ;; a bitmap font (color emoji): one strike, scaled when drawn
       (let* ((pointer (face-pointer face))
              (sizes (cffi:mem-ref pointer :pointer 64))
-             (strike (if (cffi:null-pointer-p sizes) 0 (cffi:mem-ref sizes :int16 0))))
+             ;; (FT_Bitmap_Size: its y_ppem, 26.6 fixed point; the
+             ;; advances and the images are of that many px per em)
+             (strike (if (cffi:null-pointer-p sizes) 0 (/ (cffi:mem-ref sizes :long 24) 64d0))))
         (setf (sized-face-scale sized) (if (plusp strike) (/ size strike) 1d0))))
     sized))
 
@@ -244,8 +246,10 @@
                     (make-glyph :advance (if (face-scalable face)
                                              ;; the unhinted advance, 16.16 fixed point
                                              (/ (cffi:mem-ref slot :long 112) 65536d0)
-                                             (* (sized-face-scale sized)
-                                                (/ (cffi:mem-ref slot :long 128) 64d0)))))
+                                             ;; (whole px, as Chrome's)
+                                             (fround (* (sized-face-scale sized)
+                                                        (/ (cffi:mem-ref slot :long 128)
+                                                           64d0))))))
                   (make-glyph))))))
 
 (defun render-glyph (sized index)
@@ -497,8 +501,15 @@ faces of FONT yet; NIL when fontconfig knows none.  With COLOR, a color
                                                           code)))
                            (when (plusp index) (return (cons sized index))))))
                      (dolist (sized (font-data-faces data) nil)
-                       (let ((index (%ft-get-char-index (face-pointer (sized-face-face sized))
-                                                        code)))
+                       ;; (not a color emoji face that was added for an
+                       ;; emoji: characters that are text by default, such
+                       ;; as U+2764, are drawn with a text font.  The face
+                       ;; of the family asked for is kept.)
+                       (let ((index (if (and (color-face-p sized)
+                                             (not (eq sized (first (font-data-faces data)))))
+                                        0
+                                        (%ft-get-char-index
+                                         (face-pointer (sized-face-face sized)) code))))
                          (when (plusp index) (return (cons sized index)))))
                      (and (>= code 32)
                           (let ((sized (fallback-face-for font code)))
@@ -525,15 +536,31 @@ faces of FONT yet; NIL when fontconfig knows none.  With COLOR, a color
       (setf (gethash key (font-data-chars data)) entry))
     (and (consp entry) entry)))
 
+(defun color-face-p (sized)
+  "True when SIZED is a color bitmap face (emoji)."
+  (not (face-scalable (sized-face-face sized))))
+
 (defun presented-char (font string i end)
   "The (sized-face . glyph-index) for the character at I of STRING: emoji
-(followed by U+FE0F, or of the pictograph blocks) come from a color font."
-  (let ((code (char-code (char string i))))
-    (or (and (or (>= code #x1F000)
-                 (and (< (1+ i) end) (= (char-code (char string (1+ i))) #xFE0F)))
-             (>= code #x80)
+(followed by U+FE0F, or of the pictograph blocks) come from a color font,
+and so do keycaps (a digit, # or * followed by U+FE0F U+20E3)."
+  (let ((code (char-code (char string i)))
+        (next (if (< (1+ i) end) (char-code (char string (1+ i))) 0)))
+    (or (and (if (< code #x80)
+                 (and (or (digit-char-p (code-char code)) (= code 35) (= code 42))
+                      (or (= next #x20E3)
+                          (and (= next #xFE0F) (< (+ i 2) end)
+                               (= (char-code (char string (+ i 2))) #x20E3))))
+                 (or (>= code #x1F000) (= next #xFE0F)))
              (emoji-char font code))
         (font-char font code))))
+
+(declaim (inline emoji-continuation-code-p))
+(defun emoji-continuation-code-p (code)
+  "True for the code points that continue an emoji sequence: ZWJ, the
+variation selectors, the keycap mark, skin tones and tags."
+  (or (= code #x200D) (<= #xFE00 code #xFE0F) (= code #x20E3)
+      (<= #x1F3FB code #x1F3FF) (<= #xE0020 code #xE007F)))
 
 (declaim (inline zero-width-code-p))
 (defun zero-width-code-p (code)
@@ -587,11 +614,12 @@ per em), so advances are exact and are scaled to px here."
 (defun shape-run (sized codes)
   "Shape the code points CODES (a list) with the face SIZED: a list of SHAPED."
   (let ((face (sized-face-face sized)))
-    (if (not (and (harfbuzz-p) (face-scalable face)))
-        (mapcar (lambda (code)
-                  (let ((index (%ft-get-char-index (face-pointer face) code)))
-                    (make-shaped sized index (glyph-advance (sized-glyph sized index)) 0d0 0d0)))
-                codes)
+    (if (not (harfbuzz-p))
+        (loop for code in codes
+              unless (zero-width-code-p code)
+                collect (let ((index (%ft-get-char-index (face-pointer face) code)))
+                          (make-shaped sized index (glyph-advance (sized-glyph sized index))
+                                       0d0 0d0)))
         (let ((buffer (hb-buffer))
               (font (sized-hb-font sized))
               (n (length codes))
@@ -614,12 +642,19 @@ per em), so advances are exact and are scaled to px here."
                                                    :pointer buffer :pointer count :pointer))
                   (glyphs (cffi:mem-ref count :uint)))
               (loop for i from 0 below glyphs
-                    collect (make-shaped
-                             sized
-                             (cffi:mem-ref infos :uint32 (* i 20))
-                             (* scale (cffi:mem-ref positions :int32 (* i 20)))
-                             (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 8)))
-                             (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 12)))))))))))
+                    collect (let ((index (cffi:mem-ref infos :uint32 (* i 20))))
+                              (if (face-scalable face)
+                                  (make-shaped
+                                   sized index
+                                   (* scale (cffi:mem-ref positions :int32 (* i 20)))
+                                   (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 8)))
+                                   (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 12))))
+                                  ;; a color bitmap face: HarfBuzz joins the
+                                  ;; sequences (ZWJ, flags, skin tones) into
+                                  ;; one glyph, whose advance is the strike's
+                                  (make-shaped sized index
+                                               (glyph-advance (sized-glyph sized index))
+                                               0d0 0d0))))))))))
 
 (defun shape-text (font string start end)
   "The glyphs of STRING[START,END) in FONT: a list of SHAPED (cached)."
@@ -635,19 +670,35 @@ per em), so advances are exact and are scaled to px here."
         (progn
           (when (> (hash-table-count table) 20000) (clrhash table))
           (setf (gethash key table)
-                (let ((result '()) (run '()) (run-face nil))
+                (let ((result '()) (run '()) (run-face nil)
+                      (joined nil))     ; after a ZWJ of an emoji sequence
                   (flet ((flush ()
                            (when run
                              (setf result (nconc result (shape-run run-face (nreverse run)))
                                    run '()))))
                     (loop for i from start below end
                           do (let ((code (char-code (char string i))))
-                               (unless (zero-width-code-p code)
-                                 (let ((sized (car (presented-char font string i end))))
-                                   (unless (eq sized run-face)
-                                     (flush)
-                                     (setf run-face sized))
-                                   (push code run)))))
+                               (cond
+                                 ;; an emoji sequence stays in its color
+                                 ;; face, ZWJ and selectors included, so
+                                 ;; that the font joins it into one glyph
+                                 ((and run-face (color-face-p run-face)
+                                       (or (emoji-continuation-code-p code)
+                                           (and joined
+                                                (plusp (%ft-get-char-index
+                                                        (face-pointer (sized-face-face run-face))
+                                                        code)))))
+                                  (setf joined (= code #x200D))
+                                  (push code run))
+                                 ((zero-width-code-p code)
+                                  (setf joined nil))
+                                 (t
+                                  (setf joined nil)
+                                  (let ((sized (car (presented-char font string i end))))
+                                    (unless (eq sized run-face)
+                                      (flush)
+                                      (setf run-face sized))
+                                    (push code run))))))
                     (flush))
                   result))))))
 
@@ -655,7 +706,8 @@ per em), so advances are exact and are scaled to px here."
   (let ((code (char-code char)))
     (if (zero-width-code-p code)
         0d0
-        (let ((entry (font-char font code)))
+        (let ((entry (or (and (>= code #x1F000) (emoji-char font code))   ; (as presented-char)
+                         (font-char font code))))
           (glyph-advance (sized-glyph (car entry) (cdr entry)))))))
 
 (defun text-width (font string &optional (start 0) (end (length string)))
