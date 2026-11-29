@@ -95,29 +95,6 @@ shadowRoot: el.shadowRoot, form: null, states: new Set(), labels: [], willValida
 validity: { valid: true }, validationMessage: \"\", role: null, ariaLabel: null,
 setFormValue: noop, setValidity: noop, checkValidity: () => true, reportValidity: () => true,
 });
-helpers.canvasContext = (canvas) => {
-const gradient = { addColorStop: noop };
-const ctx = {
-canvas, fillStyle: \"#000000\", strokeStyle: \"#000000\", lineWidth: 1, font: \"10px sans-serif\",
-globalAlpha: 1, globalCompositeOperation: \"source-over\", textAlign: \"start\", textBaseline: \"alphabetic\",
-lineCap: \"butt\", lineJoin: \"miter\", miterLimit: 10, shadowBlur: 0, shadowColor: \"rgba(0, 0, 0, 0)\",
-imageSmoothingEnabled: true,
-measureText(text) { return { width: String(text).length * 6, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2, actualBoundingBoxLeft: 0, actualBoundingBoxRight: String(text).length * 6 }; },
-getImageData(x, y, w, h) { return { width: w, height: h, data: new Uint8ClampedArray(Math.max(0, w * h * 4)) }; },
-createImageData(w, h) { return { width: w, height: h, data: new Uint8ClampedArray(Math.max(0, w * h * 4)) }; },
-createLinearGradient() { return gradient; }, createRadialGradient() { return gradient; },
-createConicGradient() { return gradient; }, createPattern() { return null; },
-getLineDash() { return []; }, isPointInPath() { return false; }, isPointInStroke() { return false; },
-getTransform() { return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }; },
-getContextAttributes() { return { alpha: true }; },
-};
-for (const m of [\"fillRect\", \"clearRect\", \"strokeRect\", \"beginPath\", \"closePath\", \"moveTo\", \"lineTo\",
-\"bezierCurveTo\", \"quadraticCurveTo\", \"arc\", \"arcTo\", \"ellipse\", \"rect\", \"roundRect\", \"fill\", \"stroke\",
-\"clip\", \"save\", \"restore\", \"scale\", \"rotate\", \"translate\", \"transform\", \"setTransform\",
-\"resetTransform\", \"drawImage\", \"putImageData\", \"fillText\", \"strokeText\", \"setLineDash\", \"reset\"])
-ctx[m] = noop;
-return ctx;
-};
 const EventTarget = G.EventTarget;
 const Event = G.Event;
 const handlers = (C, types) => $host.setHandlers(C.prototype, types);
@@ -2769,12 +2746,167 @@ helpers.clipboardDataText = (d) => d._data.has(\"text/plain\") ? d._data.get(\"t
 class CustomStateSet extends Set {}
 def(\"CustomStateSet\", CustomStateSet);
 class DOMMatrix {
-constructor() { this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0; this.m41 = 0; this.m42 = 0; this.is2D = true; this.isIdentity = true; }
-translate() { return this; } scale() { return this; } rotate() { return this; } multiply() { return this; } inverse() { return this; }
-transformPoint(p) { return new DOMPoint(p && p.x, p && p.y); }
+constructor(init) {
+let v = [1, 0, 0, 1, 0, 0];
+if (Array.isArray(init) && init.length === 6) v = init.map(Number);
+else if (Array.isArray(init) && init.length === 16) v = [init[0], init[1], init[4], init[5], init[12], init[13]].map(Number);
+[this.a, this.b, this.c, this.d, this.e, this.f] = v;
+this.is2D = true;
+}
+get m11() { return this.a; } set m11(v) { this.a = v; }
+get m12() { return this.b; } set m12(v) { this.b = v; }
+get m21() { return this.c; } set m21(v) { this.c = v; }
+get m22() { return this.d; } set m22(v) { this.d = v; }
+get m41() { return this.e; } set m41(v) { this.e = v; }
+get m42() { return this.f; } set m42(v) { this.f = v; }
+get isIdentity() { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0; }
+multiply(o) {
+const m = o instanceof DOMMatrix ? o : new DOMMatrix([o.a ?? 1, o.b ?? 0, o.c ?? 0, o.d ?? 1, o.e ?? 0, o.f ?? 0]);
+return new DOMMatrix([this.a * m.a + this.c * m.b, this.b * m.a + this.d * m.b,
+this.a * m.c + this.c * m.d, this.b * m.c + this.d * m.d,
+this.a * m.e + this.c * m.f + this.e, this.b * m.e + this.d * m.f + this.f]);
+}
+translate(x = 0, y = 0) { return this.multiply(new DOMMatrix([1, 0, 0, 1, x, y])); }
+scale(x = 1, y = x) { return this.multiply(new DOMMatrix([x, 0, 0, y, 0, 0])); }
+rotate(deg = 0) {
+const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+return this.multiply(new DOMMatrix([c, s, -s, c, 0, 0]));
+}
+inverse() {
+const det = this.a * this.d - this.b * this.c;
+if (!det) return new DOMMatrix([NaN, NaN, NaN, NaN, NaN, NaN]);
+return new DOMMatrix([this.d / det, -this.b / det, -this.c / det, this.a / det,
+(this.c * this.f - this.d * this.e) / det, (this.b * this.e - this.a * this.f) / det]);
+}
+transformPoint(p = {}) {
+const x = p.x || 0, y = p.y || 0;
+return new DOMPoint(this.a * x + this.c * y + this.e, this.b * x + this.d * y + this.f, p.z || 0, p.w ?? 1);
+}
+toString() { return `matrix(${this.a}, ${this.b}, ${this.c}, ${this.d}, ${this.e}, ${this.f})`; }
 }
 def(\"DOMMatrix\", DOMMatrix);
 def(\"DOMMatrixReadOnly\", DOMMatrix);
 def(\"WebKitCSSMatrix\", DOMMatrix);
+helpers.makeMatrix = (a, b, c, d, e, f) => new DOMMatrix([a, b, c, d, e, f]);
+class ImageData {
+constructor(a, b, c, settings) {
+if (a instanceof Uint8ClampedArray) {
+const w = b >>> 0;
+if (!w || a.length === 0 || a.length % (4 * w)) throw new DOMException(\"The data does not fit the width\", \"IndexSizeError\");
+const h = c === undefined ? a.length / (4 * w) : c >>> 0;
+if (a.length !== 4 * w * h) throw new DOMException(\"The data does not fit the size\", \"IndexSizeError\");
+this._init(a, w, h);
+} else {
+const w = a >>> 0, h = b >>> 0;
+if (!w || !h) throw new DOMException(\"The size is 0\", \"IndexSizeError\");
+this._init(new Uint8ClampedArray(4 * w * h), w, h);
+}
+}
+_init(data, w, h) {
+Object.defineProperty(this, \"data\", { value: data, enumerable: true });
+Object.defineProperty(this, \"width\", { value: w, enumerable: true });
+Object.defineProperty(this, \"height\", { value: h, enumerable: true });
+Object.defineProperty(this, \"colorSpace\", { value: \"srgb\", enumerable: true });
+}
+}
+def(\"ImageData\", ImageData);
+helpers.makeImageData = (bytes, w, h) => new ImageData(new Uint8ClampedArray(bytes.buffer), w, h);
+class TextMetrics {}
+def(\"TextMetrics\", TextMetrics);
+helpers.makeTextMetrics = (v) => {
+const m = Object.create(TextMetrics.prototype);
+[\"width\", \"actualBoundingBoxLeft\", \"actualBoundingBoxRight\", \"actualBoundingBoxAscent\",
+\"actualBoundingBoxDescent\", \"fontBoundingBoxAscent\", \"fontBoundingBoxDescent\",
+\"emHeightAscent\", \"emHeightDescent\", \"hangingBaseline\", \"alphabeticBaseline\",
+\"ideographicBaseline\"].forEach((k, i) => { m[k] = v[i]; });
+return m;
+};
+helpers.makeBlob = (bytes, type) => new G.Blob([bytes], { type });
+const newCanvas = (w, h) => {
+const c = G.document.createElement(\"canvas\");
+c.width = w; c.height = h;
+return c;
+};
+class ImageBitmap {
+constructor() { throw new TypeError(\"Illegal constructor\"); }
+get width() { return this._canvas ? this._canvas.width : 0; }
+get height() { return this._canvas ? this._canvas.height : 0; }
+close() { if (this._canvas) { this._canvas.width = 0; this._canvas.height = 0; } this._canvas = null; }
+}
+def(\"ImageBitmap\", ImageBitmap);
+const makeBitmap = (canvas) => { const b = Object.create(ImageBitmap.prototype); b._canvas = canvas; return b; };
+const sourceSize = (src) => {
+if (src instanceof ImageData) return [src.width, src.height];
+if (src instanceof ImageBitmap || src instanceof OffscreenCanvas) return [src.width, src.height];
+if (G.HTMLImageElement && src instanceof G.HTMLImageElement) return [src.naturalWidth, src.naturalHeight];
+if (G.HTMLVideoElement && src instanceof G.HTMLVideoElement) return [src.videoWidth, src.videoHeight];
+return [src.width, src.height];
+};
+const unwrapSource = (src) => (src instanceof ImageBitmap || src instanceof OffscreenCanvas) ? src._canvas : src;
+def(\"createImageBitmap\", function createImageBitmap(src, ...args) {
+return new Promise((resolve, reject) => {
+const draw = (source) => {
+let [w, h] = sourceSize(source);
+let sx = 0, sy = 0, sw = w, sh = h;
+if (args.length >= 4) [sx, sy, sw, sh] = args;
+const options = args.length >= 4 ? args[4] : args[0];
+const ow = (options && options.resizeWidth) || Math.abs(sw), oh = (options && options.resizeHeight) || Math.abs(sh);
+if (!ow || !oh) { reject(new DOMException(\"The source has no pixels\", \"InvalidStateError\")); return; }
+const canvas = newCanvas(ow, oh), ctx = canvas.getContext(\"2d\");
+if (source instanceof ImageData) ctx.putImageData(source, -sx, -sy);
+else ctx.drawImage(unwrapSource(source), sx, sy, sw, sh, 0, 0, ow, oh);
+resolve(makeBitmap(canvas));
+};
+try {
+if (src instanceof G.Blob) {
+const url = G.URL.createObjectURL(src), img = new G.Image();
+img.onload = () => { G.URL.revokeObjectURL(url); try { draw(img); } catch (e) { reject(e); } };
+img.onerror = () => { G.URL.revokeObjectURL(url); reject(new DOMException(\"The image cannot be decoded\", \"InvalidStateError\")); };
+img.src = url;
+} else if (G.HTMLImageElement && src instanceof G.HTMLImageElement && !src.complete) {
+src.addEventListener(\"load\", () => { try { draw(src); } catch (e) { reject(e); } }, { once: true });
+src.addEventListener(\"error\", () => reject(new DOMException(\"The image cannot be decoded\", \"InvalidStateError\")), { once: true });
+} else draw(src);
+} catch (e) { reject(e); }
+});
+});
+class OffscreenCanvas extends EventTarget {
+constructor(w, h) {
+super();
+this._canvas = newCanvas(w >>> 0, h >>> 0);
+}
+get width() { return this._canvas.width; } set width(v) { this._canvas.width = v; }
+get height() { return this._canvas.height; } set height(v) { this._canvas.height = v; }
+getContext(kind, options) {
+const ctx = this._canvas.getContext(kind, options);
+if (ctx && !Object.prototype.hasOwnProperty.call(ctx, \"canvas\"))
+Object.defineProperty(ctx, \"canvas\", { value: this, configurable: true });
+return ctx;
+}
+transferToImageBitmap() {
+const copy = newCanvas(this.width, this.height);
+if (this.width && this.height) copy.getContext(\"2d\").drawImage(this._canvas, 0, 0);
+const ctx = this._canvas.getContext(\"2d\");
+if (ctx) ctx.clearRect(0, 0, this.width, this.height);
+return makeBitmap(copy);
+}
+convertToBlob(options) {
+return new Promise((resolve) => this._canvas.toBlob(resolve, options && options.type));
+}
+}
+def(\"OffscreenCanvas\", OffscreenCanvas);
+if (G.CanvasRenderingContext2D) def(\"OffscreenCanvasRenderingContext2D\", G.CanvasRenderingContext2D);
+helpers.offscreenFor = (canvas) => { const o = Object.create(OffscreenCanvas.prototype); o._canvas = canvas; return o; };
+if (G.CanvasRenderingContext2D) {
+const proto = G.CanvasRenderingContext2D.prototype;
+const draw = proto.drawImage, pattern = proto.createPattern;
+Object.defineProperty(proto, \"drawImage\", { value: function drawImage(image, ...rest) {
+if (image instanceof ImageData) throw new TypeError(\"drawImage: an ImageData is not an image source\");
+return draw.call(this, unwrapSource(image), ...rest);
+}, writable: true, configurable: true });
+Object.defineProperty(proto, \"createPattern\", { value: function createPattern(image, repetition) {
+return pattern.call(this, unwrapSource(image), repetition);
+}, writable: true, configurable: true });
+}
 return helpers;
 })")

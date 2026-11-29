@@ -171,6 +171,7 @@
      (setf (page-layout-dirty page) t))
     ((:attribute :state :style) (note-restyle-root page kind node))
     (:scroll (setf (page-paint-dirty page) t))   ; a scroll container scrolled
+    (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
     (t (setf (page-style-dirty page) t)))
   (request-redraw page))
 
@@ -636,6 +637,7 @@ when ELEMENT is inside a fixed box."
                default)
      :fetch #'script-fetch
      :load-image (lambda (element callback) (load-element-image page element callback))
+     :image-for-url #'cached-image
      :get-cookies (lambda ()
                     (or (handler-case (clairn.net::cookie-header-for (page-url page)) (error () nil)) ""))
      :set-cookie (lambda (string)

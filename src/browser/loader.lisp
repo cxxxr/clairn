@@ -884,6 +884,7 @@ layout knows their sizes."
   (setf (page-paint-dirty page) nil)
   (let ((clairn.paint:*image-for-url* #'cached-image)
         (clairn.paint:*svg-image* #'svg-element-image)
-        (clairn.paint:*frame-items* #'frame-display-list))
+        (clairn.paint:*frame-items* #'frame-display-list)
+        (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image))
     (setf (getf (page-data page) :display-list)
           (clairn.paint:paint-document (page-boxes page)))))

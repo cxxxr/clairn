@@ -231,6 +231,23 @@
       return await createImageBitmap(new Blob([bytes]));
     } catch (e) { return null; }
   },
+  coverage(ctx) {
+    const c = ctx.canvas, d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const out = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < out.length; i++) out[i] = 255 - d[4 * i + 2];
+    return out;
+  },
+  imageRgba(image) {
+    const w = image.width, h = image.height;
+    const c = new OffscreenCanvas(w, h), cx = c.getContext('2d');
+    cx.drawImage(image, 0, 0);
+    return new Uint8Array(cx.getImageData(0, 0, w, h).data.buffer);
+  },
+  rgbaImage(w, h, bytes) {
+    const c = new OffscreenCanvas(w, h);
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, w * h * 4), w, h), 0, 0);
+    return c;
+  },
   async savePng(ctx, path, height) {
     let canvas = ctx.canvas;
     if (height < canvas.height) {
@@ -260,12 +277,12 @@
 fontconfig gives for a name it does not know, as on SBCL."
   (or *default-font-family*
       (setf *default-font-family*
-            (or (ignore-errors
+            (or (handler-case
                  (let ((name (js:call (node-module "node:child_process") "execFileSync"
                                       "fc-match"
                                       (vector "-f" "%{family[0]}" "clairn nonexistent font")
                                       (js:object "encoding" "utf8"))))
-                   (and (stringp name) (plusp (length name)) name)))
+                   (and (stringp name) (plusp (length name)) name)) (error () nil))
                 "sans-serif"))))
 
 (defvar *system-ui-family* nil)
@@ -459,8 +476,8 @@ that it adds to its coordinates."
 
 (defun decode-svg (octets width height)
   "Rasterize the SVG document in OCTETS at WIDTH x HEIGHT px."
-  (let ((bitmap (ignore-errors
-                 (js:await (js:call (gfx) "decodeSvg" (js:from-octets octets) width height)))))
+  (let ((bitmap (handler-case
+                 (js:await (js:call (gfx) "decodeSvg" (js:from-octets octets) width height)) (error () nil))))
     (and bitmap (js:js-value-p bitmap)
          (make-image :width (js:get bitmap "width") :height (js:get bitmap "height")
                      :data bitmap))))
@@ -470,14 +487,31 @@ that it adds to its coordinates."
                      (min height (canvas-height canvas))))
   path)
 
+;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
+
+(defun canvas-coverage (canvas)
+  "How dark each pixel of CANVAS is (255 - blue): what was drawn in black
+on white, as coverage octets."
+  (js:to-octets (js:call (gfx) "coverage" (canvas-context canvas))))
+
+(defun image-rgba-octets (image)
+  "The pixels of IMAGE as RGBA octets (not premultiplied), or NIL."
+  (handler-case (js:to-octets (js:call (gfx) "imageRgba" (image-data image)))
+    (error () nil)))
+
+(defun make-image-from-rgba (width height octets)
+  "An IMAGE of the RGBA octets (not premultiplied) WIDTH x HEIGHT."
+  (make-image :width width :height height
+              :data (js:call (gfx) "rgbaImage" width height (js:from-octets octets))))
+
 ;;; ---- images
 
 (defun decode-image (octets)
   "Decode the image file in OCTETS.  An IMAGE whose data is an ImageBitmap
 of the host, or NIL when it cannot be decoded."
   (when (plusp (length octets))
-    (let ((bitmap (ignore-errors
-                   (js:await (js:call (gfx) "decode" (js:from-octets octets))))))
+    (let ((bitmap (handler-case
+                   (js:await (js:call (gfx) "decode" (js:from-octets octets))) (error () nil))))
       (and bitmap (js:js-value-p bitmap)
            (make-image :width (js:get bitmap "width") :height (js:get bitmap "height")
                        :data bitmap)))))
@@ -624,7 +658,7 @@ when the window is closed."
                                          (and (js:get e "shiftKey") t))))))
                 nil))
       ;; (set globally: listeners run as computations of their own)
-      (let* ((tick (js:async-function (lambda () (dispatch '(:tick)) nil)))
+      (let ((tick (js:async-function (lambda () (dispatch '(:tick)) nil)))
              (set-timeout (js:global "setTimeout")))
         (setf *tick-function* (lambda (ms) (js:funcall set-timeout tick (max 0 ms)))
               *wake-window* (lambda () (js:funcall set-timeout tick 0)))

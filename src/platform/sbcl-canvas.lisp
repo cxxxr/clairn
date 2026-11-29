@@ -53,7 +53,7 @@
   "DST (#xRRGGBB) with the color R,G,B at ALPHA (0..255) over it."
   (declare (type (unsigned-byte 32) dst) (type (integer 0 255) r g b alpha)
            (optimize (speed 3) (safety 0)))
-  (let* ((inverse (- 255 alpha))
+  (let ((inverse (- 255 alpha))
          (dr (ldb (byte 8 16) dst)) (dg (ldb (byte 8 8) dst)) (db (ldb (byte 8 0) dst)))
     (logior (ash (floor (+ (* r alpha) (* dr inverse) 127) 255) 16)
             (ash (floor (+ (* g alpha) (* dg inverse) 127) 255) 8)
@@ -61,7 +61,7 @@
 
 (defun canvas-fill-rect (canvas x y w h r g b &optional (a 1))
   "Fill the rectangle with the color R,G,B (0..255) at opacity A (0..1)."
-  (let* ((pixels (canvas-pixels canvas))
+  (let ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (x0 (max (canvas-clip-x0 canvas) (round x)))
          (y0 (max (canvas-clip-y0 canvas) (round y)))
@@ -120,7 +120,7 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
 (defun canvas-draw-text (canvas font string start end x baseline r g b &optional (a 1))
   "Draw STRING[START,END) in FONT with its origin at X and BASELINE."
   (declare (string string) (fixnum start end))
-  (let* ((pixels (canvas-pixels canvas))
+  (let ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (cx0 (canvas-clip-x0 canvas)) (cy0 (canvas-clip-y0 canvas))
          (cx1 (canvas-clip-x1 canvas)) (cy1 (canvas-clip-y1 canvas))
@@ -141,7 +141,7 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
               ((glyph-color glyph)
                (draw-color-glyph canvas glyph sized gx0 gy0))
               (t
-               (let* ((gw (glyph-width glyph)) (gh (glyph-rows glyph))
+               (let ((gw (glyph-width glyph)) (gh (glyph-rows glyph))
                       (gx (+ (round gx0) (glyph-left glyph)))
                       (gy (- gy0 (glyph-top glyph))))
                  (declare (fixnum gw gh gx gy)
@@ -184,7 +184,7 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
                                      (r (aref source (+ o 2))) (a (aref source (+ o 3))))
                                 (when (plusp a)
                                   ;; premultiplied source over the destination
-                                  (let* ((dst (aref pixels (+ (* py width) px)))
+                                  (let ((dst (aref pixels (+ (* py width) px)))
                                          (inverse (- 255 a)))
                                     (setf (aref pixels (+ (* py width) px))
                                           (logior
@@ -460,7 +460,7 @@ left out (a border ring, or the box that casts a shadow)."
              (fixnum width x0 y0 x1 y1) (double-float x y w h cx cy hw hh soft opacity))
     (when (and (> w 0) (> h 0) (< x0 x1) (< y0 y1))
       (multiple-value-bind (rtl rtr rbr rbl) (clamp-radii w h radii)
-        (let* ((ix 0d0) (iy 0d0) (ihw 0d0) (ihh 0d0)
+        (let ((ix 0d0) (iy 0d0) (ihw 0d0) (ihh 0d0)
                (itl 0d0) (itr 0d0) (ibr 0d0) (ibl 0d0)
                (has-inner nil))
           (declare (double-float ix iy ihw ihh itl itr ibr ibl))
@@ -519,7 +519,7 @@ that it adds to its coordinates."
          (e (coerce e 'double-float)) (f (coerce f 'double-float))
          (det (- (* a d) (* b c))))
     (when (< (abs det) 1d-9) (return-from canvas-draw-transformed canvas))
-    (let* ((ia (/ d det)) (ic (/ (- c) det)) (ib (/ (- b) det)) (id (/ a det))
+    (let ((ia (/ d det)) (ic (/ (- c) det)) (ib (/ (- b) det)) (id (/ a det))
            (itx (/ (- (* c f) (* d e)) det)) (ity (/ (- (* b e) (* a f)) det)))
       (multiple-value-bind (tx0 ty0 tx1 ty1) (transform-bounds a b c d e f x y (+ x w) (+ y h))
         (let ((px0 (max (canvas-clip-x0 canvas) (floor tx0)))
@@ -638,7 +638,7 @@ PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
       (destructuring-bind (saved x0 y0 lw lh x y w h radii opacity) layer
         (declare (type (simple-array (unsigned-byte 32) (*)) saved)
                  (fixnum x0 y0 lw lh) (double-float x y w h))
-        (let* ((pixels (canvas-pixels canvas))
+        (let ((pixels (canvas-pixels canvas))
                (width (canvas-width canvas))
                (rounded (and radii (some #'plusp radii)))
                (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
@@ -809,3 +809,35 @@ needs them (SPACED-ARC-FLAGS)."
                   (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
                   (make-image :width w :height h :data pixels)))))))
     (error () nil)))
+
+;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
+
+(defun canvas-coverage (canvas)
+  "How dark each pixel of CANVAS is (255 - blue): what was drawn in black
+on white, as coverage octets."
+  (let ((pixels (canvas-pixels canvas)))
+   (let ((out (make-array (length pixels) :element-type '(unsigned-byte 8))))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels))
+    (dotimes (i (length pixels) out)
+      (setf (aref out i) (- 255 (ldb (byte 8 0) (aref pixels i))))))))
+
+(defun image-rgba-octets (image)
+  "The pixels of IMAGE as RGBA octets (not premultiplied), or NIL."
+  (let ((data (image-data image)))
+    (when (typep data '(simple-array (unsigned-byte 32) (*)))
+      (let ((out (make-array (* 4 (length data)) :element-type '(unsigned-byte 8))))
+        (dotimes (i (length data) out)
+          (let ((p (aref data i)))
+            (setf (aref out (* 4 i)) (ldb (byte 8 16) p)
+                  (aref out (+ 1 (* 4 i))) (ldb (byte 8 8) p)
+                  (aref out (+ 2 (* 4 i))) (ldb (byte 8 0) p)
+                  (aref out (+ 3 (* 4 i))) (ldb (byte 8 24) p))))))))
+
+(defun make-image-from-rgba (width height octets)
+  "An IMAGE of the RGBA octets (not premultiplied) WIDTH x HEIGHT."
+  (let ((pixels (make-array (* width height) :element-type '(unsigned-byte 32))))
+    (dotimes (i (* width height))
+      (setf (aref pixels i)
+            (logior (ash (aref octets (+ 3 (* 4 i))) 24) (ash (aref octets (* 4 i)) 16)
+                    (ash (aref octets (+ 1 (* 4 i))) 8) (aref octets (+ 2 (* 4 i))))))
+    (make-image :width width :height height :data pixels)))

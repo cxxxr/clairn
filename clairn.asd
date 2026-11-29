@@ -223,11 +223,24 @@
   :serial t
   :components ((:file "paint")))
 
+;;; ---- the 2D context of <canvas>
+
+(defsystem "clairn/canvas"
+  :description "Bitmaps and the 2D context of <canvas>: paths, strokes, text, images"
+  :depends-on ("clairn/core" "clairn/css")
+  :pathname "src/canvas/"
+  :serial t
+  :components ((:file "package")
+               (:file "raster")
+               (:file "path")
+               (:file "context")
+               (:file "png")))
+
 ;;; ---- scripting: the DOM and the Web APIs for JavaScript
 
 (defsystem "clairn/script"
   :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js")
+  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js" "clairn/canvas")
   :pathname "src/script/"
   :serial t
   :components ((:file "package")
@@ -248,7 +261,8 @@
                (:file "loader")
                (:file "worker")
                (:file "interaction")
-               (:file "editing")))
+               (:file "editing")
+               (:file "canvas")))
 
 (defsystem "clairn/script-tests"
   :depends-on ("clairn/script")
@@ -260,7 +274,8 @@
                (:file "window")
                (:file "traversal")
                (:file "worker")
-               (:file "streams")))
+               (:file "streams")
+               (:file "canvas")))
 
 ;;; ---- the browser
 

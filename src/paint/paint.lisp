@@ -29,7 +29,7 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image* #:*frame-items*))
+           #:*image-for-url* #:*svg-image* #:*frame-items* #:*canvas-image*))
 
 (in-package :clairn.paint)
 
@@ -37,6 +37,9 @@
 
 (defvar *image-for-url* nil
   "A function of a URL string that returns the decoded image, or NIL.")
+
+(defvar *canvas-image* nil
+  "A function of a <canvas> element that returns the image of its bitmap, or NIL.")
 
 (defvar *frame-items* nil
   "A function of an iframe element: the display list of the document it
@@ -646,6 +649,11 @@ of the table BOX is at X, Y)."
                (eq (clairn.dom:element-namespace (box-node box)) :svg))
       ;; inline SVG is rasterized at the size of the box
       (setf image (funcall *svg-image* (box-node box) style cw ch)))
+    (when (and (null image) *canvas-image*
+               (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
+               (eq (clairn.dom:element-namespace (box-node box)) :html)
+               (string= (clairn.dom:element-local-name (box-node box)) "canvas"))
+      (setf image (funcall *canvas-image* (box-node box))))
     (when (visible-p style)
       (cond
         ((and (null image) *frame-items* (> cw 0) (> ch 0)
