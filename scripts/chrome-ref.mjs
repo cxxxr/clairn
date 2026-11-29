@@ -46,10 +46,9 @@ const scripts = {
       return JSON.stringify(o); }).join('\\n'); })()`,
   rects: `(() => { const label = ${label};
     return [...document.querySelectorAll('*')].map((e, i) => {
-      // (what is inside content-visibility: hidden is not rendered: no box)
-      let skipped = false;
-      for (let p = e.parentElement; p && !skipped; p = p.parentElement)
-        skipped = getComputedStyle(p).contentVisibility === 'hidden';
+      // (what is inside content-visibility: hidden, such as a closed <details>, is not rendered: no box)
+      // (as checkVisibility tells; an element that is display: none has no rects anyway)
+      const skipped = !e.checkVisibility();
       const r = skipped ? { x: -scrollX, y: -scrollY, width: 0, height: 0 } : e.getBoundingClientRect();
       const round = (x) => Math.round(x * 100) / 100;
       return JSON.stringify({ i, el: label(e), x: round(r.x + scrollX), y: round(r.y + scrollY),

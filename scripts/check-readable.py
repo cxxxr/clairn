@@ -73,7 +73,8 @@ expr = '''window.__visibleText = (() => {
     if (!n.data.trim()) { out.push(' '); continue; }   // (white space between two elements)
     range.selectNodeContents(n);
     if (![...range.getClientRects()].some((r) => r.width > 0 && r.height > 0)) continue;
-    if (getComputedStyle(e).visibility !== 'visible' || isClipped(e)) continue;
+    // (checkVisibility: not inside content-visibility: hidden, such as a closed <details>)
+    if (!e.checkVisibility() || getComputedStyle(e).visibility !== 'visible' || isClipped(e)) continue;
     let block = e;
     while (block && /^(inline|contents)$/.test(getComputedStyle(block).display)) block = block.parentElement;
     out.push((block === lastBlock ? '' : '\\n') + n.data);
