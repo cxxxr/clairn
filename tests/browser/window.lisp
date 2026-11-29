@@ -435,3 +435,67 @@
         (clairn.browser::browser-run-loop browser)
         (is-equal "false" (browser-js browser "String(d.open)"))
         (is-equal #xFF0000 (color-at 5 5))))))
+
+;;; ---- focus and the keyboard
+
+(defun click-element (browser selector)
+  "Click the middle of the element SELECTOR with the mouse, as the user does."
+  (let ((element (clairn.browser::shown-element browser selector)))
+    (multiple-value-bind (x y) (clairn.browser::element-center browser element)
+      (clairn.browser:browser-event browser (list :mouse-move x y))
+      (clairn.browser:browser-event browser (list :mouse-down x y 1)))
+    (clairn.browser::browser-run-loop browser)))
+
+(defun press-key (browser name &key ctrl alt shift)
+  (clairn.browser:browser-event browser (list :key name ctrl alt shift))
+  (clairn.browser::browser-run-loop browser))
+
+(defun active-id (browser)
+  (browser-js browser "document.activeElement.id"))
+
+#-clysm
+(deftest a-fragment-link-focuses-its-target-or-nothing
+  ;; as Chrome: the click focuses the link; the navigation to the fragment
+  ;; focuses the target when it can be focused, and otherwise takes the
+  ;; focus away and makes Tab go on from the target
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><a href='#t1' id=l1>1</a> <a href='#t2' id=l2>2</a> <a href='#none' id=l3>3</a><div style='height:1500px'></div><div id=t1>t1</div><div id=t2 tabindex=-1>t2</div><input id=t3><div style='height:1500px'></div>")))
+    (click-element browser "#l1")
+    (is-equal "#t1" (browser-js browser "location.hash"))
+    (is-equal "" (active-id browser))
+    (press-key browser :tab)
+    (is-equal "t3" (active-id browser))
+    (click-element browser "#l2")
+    (is-equal "t2" (active-id browser))
+    (click-element browser "#l3")
+    (is-equal "l3" (active-id browser))))
+
+#-clysm
+(deftest tab-goes-to-what-the-user-can-reach
+  ;; as Chrome (HTML: the sequential navigation order): positive tabindex
+  ;; first; not what is not rendered (display: none, visibility: hidden, a
+  ;; closed details) nor what is inert; a radio group is one stop (its
+  ;; checked button, or the first one)
+  (let ((browser (open-test-browser
+                  "<a href='#1' id=s>start</a> <span tabindex=3 id=t3>t3</span><span tabindex=1 id=t1a>t1a</span><span tabindex=1 id=t1b>t1b</span><span tabindex=x id=tx>tx</span><div tabindex=0 id=d0>d0</div>
+<button id=dn style='display:none'>dn</button><div style='display:none'><a href='#2' id=dnp>p</a></div><button id=dis disabled>dis</button>
+<div style='visibility:hidden'><a href='#3' id=vh>vh</a><span style='visibility:visible'><a href='#v' id=vis>vis</a></span></div>
+<details><summary id=sum>sum</summary><a href='#4' id=det>det</a></details><div inert><a href='#5' id=in>in</a></div>
+<input type=radio name=g id=g1><input type=radio name=g id=g2><input type=radio name=g id=g3>
+<input type=radio name=h id=h1><input type=radio name=h id=h2 checked><input type=radio id=n1>
+<p id=text>text</p><a href='#6' id=e>end</a>")))
+    (flet ((tabs (n &optional shift)
+             (format nil "~{~A~^ ~}"
+                     (loop repeat n
+                           collect (progn (press-key browser :tab :shift shift)
+                                          (active-id browser))))))
+      (is-equal "t1a t1b t3 s d0 vis sum g1 h2 n1 e" (tabs 11))
+      (browser-js browser "t3.focus(), t3.blur()")
+      ;; Tab goes on from the element that was focused, or the one clicked
+      (is-equal "t1b t1a" (tabs 2 t))
+      (click-element browser "#text")
+      (is-equal "e" (tabs 1))
+      (click-element browser "#text")
+      (is-equal "n1 h2 g1 sum" (tabs 4 t))
+      ;; focus() does nothing to what cannot be focused
+      (is-equal "sum" (browser-js browser "dn.focus(), vh.focus(), det.focus(), document.getElementById('in').focus(), document.activeElement.id")))))

@@ -185,6 +185,12 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
 
 ;;; ---- focus
 
+(defun tabindex-value (element)
+  "The integer of the tabindex attribute of ELEMENT, or NIL (none, or not
+an integer)."
+  (let ((value (get-attribute element "tabindex")))
+    (and value (parse-integer value :junk-allowed t))))
+
 (defun focusable-p (element)
   (and (element-p element)
        (not (inert-p element))
@@ -192,11 +198,25 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
                 (not (control-disabled-p element))
                 (not (and (html-named-p element "input") (string= (input-type element) "hidden"))))
            (and (html-named-p element "a" "area") (has-attribute element "href"))
-           (has-attribute element "tabindex")
+           (tabindex-value element)
            (let ((v (get-attribute element "contenteditable")))
              (and v (not (ascii-equal v "false"))))
            (summary-details element)
            (html-named-p element "iframe"))))
+
+(defun focus-rendered-p (element)
+  "True when the user can reach ELEMENT to focus it: it is rendered (it has
+a box and is visible) and not inert.  Without a layout (a window with no
+browser), only display: none counts."
+  (flush-layout)
+  (and (not (inert-p element))
+       (let ((style (element-style element))
+             (root (document-element (node-owner element))))
+         (cond ((html-named-p element "area") t)
+               ((and root (element-box root))
+                (and (element-box element) style
+                     (eq (svref style clairn.css:+visibility+) :visible)))
+               (t (or (null style) (not (eq (svref style clairn.css:+display+) :none))))))))
 
 (defun text-control-p (element)
   "True when the user can type into ELEMENT."
@@ -238,6 +258,7 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
                                      :fields (list "relatedTarget" (wrap element)))))
       (when (and element (null (window-focus window)) (connected-p element))
         (setf (window-focus window) element)
+        (set-focus-start element)
         (setf (element-state element)
               (logior (element-state element) clairn.css:+state-focus+
                       (if (text-control-p element) clairn.css:+state-focus-visible+ 0)))
@@ -249,8 +270,33 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
         (fire-event element "focusin" :iface "FocusEvent" :bubbles t :composed t
                                       :fields (list "relatedTarget" (wrap old)))))))
 
+(defun set-focus-start (node)
+  "The sequential focus navigation starting point is NODE now (HTML): Tab
+goes on from there when nothing is focused."
+  (setf (wdata :focus-start *window*) node))
+
+(defun focus-start (window)
+  "The sequential focus navigation starting point of WINDOW, or NIL."
+  (let ((node (wdata :focus-start window)))
+    (and node (connected-p node) node)))
+
+(defun focus-fragment-target (window element)
+  "A navigation to a fragment went to ELEMENT (as HTML and Chrome): it is
+focused when it can be; otherwise nothing is, and Tab goes on from it."
+  (with-window (window)
+    (cond ((and (focusable-p element) (focus-rendered-p element))
+           (focus-element-1 element))
+          (t
+           (focus-element-1 nil)
+           (set-focus-start element)))))
+
+(defun focus-if-focusable (element)
+  "element.focus(): nothing happens when ELEMENT cannot be focused."
+  (when (and (focusable-p element) (focus-rendered-p element))
+    (focus-element-1 element)))
+
 (defun focus-element (window element)
-  (with-window (window) (focus-element-1 element)))
+  (with-window (window) (focus-if-focusable element)))
 
 (defun blur-focused (window)
   (with-window (window) (focus-element-1 nil)))
@@ -299,6 +345,7 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
                  (apply #'dispatch-mouse-event window type target x y
                         :ctrl ctrl :shift shift :alt alt :meta meta args)))
           (set-active-chain window target)
+          (set-focus-start target)
           (mouse "pointerdown" :buttons 1)
           (when (mouse "mousedown" :buttons 1 :detail count)
             ;; focus the nearest focusable ancestor
@@ -610,12 +657,69 @@ DELETE: :back or :forward removes the character next to a collapsed caret."
             (synthetic-click button)
             (request-submit form nil))))))
 
-(defun focus-order (document)
-  (find-elements document
-                 (lambda (e)
-                   (and (focusable-p e)
-                        (not (equal (get-attribute e "tabindex") "-1"))
-                        (element-style e)))))
+(defun sequential-focus-p (element)
+  "True when Tab can go to ELEMENT: it is focusable and rendered, and its
+tabindex is not negative."
+  (and (focusable-p element)
+       (let ((index (tabindex-value element))) (or (null index) (>= index 0)))
+       (focus-rendered-p element)))
+
+(defun radio-stop-p (element current)
+  "False for a radio button that Tab passes by, the focus being on CURRENT
+(as Chrome): another radio button of the group of CURRENT; in a group, the
+checked button, or the first one when none is, is the only stop."
+  (or (not (and (html-named-p element "input") (string= (input-type element) "radio")))
+      (let ((group (radio-group element)))
+        (and (not (member current group))
+             (cond ((control-checked-p element) t)
+                   ((some #'control-checked-p group) nil)
+                   (t (eq element
+                          (find-element (or (control-form element) (node-root element))
+                                        (lambda (e) (or (eq e element) (member e group)))))))))))
+
+(defun positive-tabindex-p (element)
+  (plusp (or (tabindex-value element) 0)))
+
+(defun focus-order (document &optional current)
+  "The elements that Tab goes to in DOCUMENT, in their order (HTML: the
+sequential navigation order): those with a positive tabindex by it, then
+the others in tree order.  CURRENT (the focused element) is in it too."
+  (flush-layout)
+  (let* ((all (find-elements document
+                             (lambda (e)
+                               (or (eq e current)
+                                   (and (sequential-focus-p e) (radio-stop-p e current))))))
+         (positive (stable-sort (remove-if-not #'positive-tabindex-p all) #'<
+                                :key #'tabindex-value)))
+    (append positive (remove-if #'positive-tabindex-p all))))
+
+(defun next-focus (document current start backward)
+  "Where Tab (BACKWARD: Shift+Tab) goes from START, the focused element
+CURRENT or the sequential focus navigation starting point, or NIL.  After
+the last one, it goes round to the first."
+  (let* ((order (focus-order document current))
+         (order (if backward (reverse order) order))
+         (tail (and start (member start order))))
+    (cond ((null order) nil)
+          (tail (or (second tail) (first order)))
+          ((null start) (first order))
+          (t
+           ;; a starting point that is not in the order: the next one after
+           ;; it (before it) in tree order, among those of tabindex 0
+           (let ((index (make-hash-table :test 'eq))
+                 (i 0)
+                 (element (event-target-element start)))
+             (do-descendants (e document)
+               (when (element-p e) (setf (gethash e index) (incf i))))
+             (let ((at (gethash element index)))
+               (or (and at
+                        (find-if (lambda (e)
+                                   (and (not (positive-tabindex-p e))
+                                        (if backward
+                                            (< (gethash e index) at)
+                                            (> (gethash e index) at))))
+                                 order))
+                   (first order))))))))
 
 (defun user-key (window key &key ctrl shift alt meta)
   "The user pressed KEY (a keyword such as :return, :backspace, :tab).
@@ -704,9 +808,8 @@ True when the page took the key (the window should not use it)."
                     (synthetic-click target)
                     (setf handled t))))
             (:tab
-             (let* ((order (focus-order (window-document window)))
-                    (order (if shift (reverse order) order))
-                    (next (or (and target (second (member target order))) (first order))))
+             (let ((next (next-focus (window-document window) target
+                                     (or target (focus-start window)) shift)))
                (when next
                  (focus-element-1 next)
                  (setf handled t))))

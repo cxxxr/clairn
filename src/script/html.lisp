@@ -571,7 +571,7 @@ value; NIL when layout should use the attributes."
           ((clairn.js:value-to-boolean v) (set-attribute e "hidden" ""))
           (t (remove-attribute e "hidden"))))
   (:method "click" :void (e) (unless (control-disabled-p e) (synthetic-click e)))
-  (:method "focus" :void (e) (unless (inert-p e) (focus-element-1 e)))
+  (:method "focus" :void (e) (focus-if-focusable e))
   (:method "blur" :void (e) (when (eq e (window-focus *window*)) (focus-element-1 nil)))
   (:method "attachInternals" :any (e) (call-helper "makeInternals" (wrap e)))
   (:method "showPopover" :void (e) nil)

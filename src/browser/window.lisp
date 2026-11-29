@@ -170,6 +170,15 @@ shown loaded, applied now that the page has its history entry."
              (set-scroll browser y)))
           ((zerop (length fragment)) (set-scroll browser 0d0)))))
 
+(defun focus-fragment-target (browser fragment)
+  "As Chrome: the target of a fragment is focused when it can be; otherwise
+the focus (of the link that was clicked) goes, and Tab goes on from the
+target.  Nothing changes when there is no target."
+  (let ((target (fragment-target browser fragment))
+        (window (browser-window browser)))
+    (when (and target window)
+      (clairn.script:focus-fragment-target window target))))
+
 (defun browser-load (browser url-string scroll-y &rest request)
   "Show the page at URL-STRING.  True when it could be loaded.  REQUEST:
 :method, :body and :content-type of a form submission."
@@ -225,7 +234,8 @@ shown loaded, applied now that the page has its history entry."
               (browser-hover browser) nil
               (browser-url-text browser) (browser-url browser))
         (cond (scroll-y (set-scroll browser scroll-y))
-              (fragment (scroll-to-fragment browser fragment))
+              (fragment (scroll-to-fragment browser fragment)
+                        (focus-fragment-target browser fragment))
               (script-y (set-scroll browser script-y script-x)))
         t)
     (error (e)

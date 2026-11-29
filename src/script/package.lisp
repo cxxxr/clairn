@@ -64,7 +64,7 @@
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
-   #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused
+   #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:notify-scroll #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames

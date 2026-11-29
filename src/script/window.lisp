@@ -80,7 +80,8 @@
 (defun scroll-to-fragment (fragment)
   "Scroll to the element that FRAGMENT (as in the URL, percent-encoded)
 indicates: the element with that id, or the a element with that name; the
-top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
+top of the document for \"\" and \"top\".  The element is focused when it
+can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
   (let* ((document (window-document *window*))
          (decoded (clairn.url:percent-decode-to-string fragment))
          (target
@@ -101,7 +102,10 @@ top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
                    (progn (flush-layout)
                           (nth-value 1 (funcall (host-element-rect host) target))))))
         (funcall (host-scroll-to host)
-                 (nth-value 0 (funcall (host-scroll-position host))) y)))))
+                 (nth-value 0 (funcall (host-scroll-position host))) y)))
+    ;; the focusing steps for the target, and Tab goes on from it
+    (when (element-p target)
+      (focus-fragment-target *window* target))))
 
 (defun navigate-to (string &key replace)
   "location.href = STRING and the like."
