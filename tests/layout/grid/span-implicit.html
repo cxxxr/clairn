@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>span-implicit</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { grid-template-columns: 100px 100px; grid-auto-columns: 50px; grid-auto-rows: 30px; gap: 4px; }
+</style></head><body>
+<div class="g"><div class="a" style="grid-column: span 3">1</div><div class="b">2</div><div class="c" style="grid-column: 2 / span 3">3</div><div class="d" style="grid-row: -1 / span 2">4</div><div class="e" style="grid-row: span 2; grid-column: 1">5</div></div>
+</body></html>

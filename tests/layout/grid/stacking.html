@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>stacking</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.g { width: 300px; } .g > * { grid-area: 1 / 1; }
+</style></head><body>
+<div class="g"><div class="a" style="height: 100px">back</div><div class="b" style="align-self: end; justify-self: end">front</div><div class="c" style="place-self: center">mid</div></div>
+</body></html>

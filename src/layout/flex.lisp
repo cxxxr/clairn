@@ -205,6 +205,60 @@ or NIL when it has none."
   (and (box-style box)
        (member (sref (box-style box) +position+) '(:absolute :fixed))))
 
+(defun note-positioned-child (box child horizontal vertical x y width height)
+  "Note the absolutely positioned CHILD of the flex or grid container BOX.
+Its static position is that of a sole item aligned HORIZONTAL and VERTICAL
+(:start, :center or :end) in the rectangle X, Y, WIDTH, HEIGHT of BOX's
+coordinates; HEIGHT may be NIL."
+  (declare (ignore box))
+  (note-positioned child x y)
+  (setf (getf (box-plist child) :static-alignment)
+        (list horizontal vertical width height)))
+
+(defun static-alignment-offset (box horizontal)
+  "How far the static position of the absolutely positioned BOX, now laid
+out, moves for the alignment of its flex or grid container."
+  (let ((alignment (getf (box-plist box) :static-alignment)))
+    (if (null alignment)
+        0d0
+        (destructuring-bind (h v width height) alignment
+          (let* ((mode (if horizontal h v))
+                 (space (if horizontal width height))
+                 (outer (if horizontal
+                            (+ (box-width box) (box-margin-left box) (box-margin-right box))
+                            (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
+            (if (null space)
+                0d0
+                (case mode
+                  (:center (/ (- space outer) 2))
+                  (:end (- space outer))
+                  (t 0d0))))))))
+
+(defun flex-static-alignment (box child)
+  "The horizontal and vertical alignment of the static position of the
+absolutely positioned CHILD of the flex container BOX."
+  (let* ((style (box-style box))
+         (direction (sref style +flex-direction+))
+         (row (member direction '(:row :row-reverse)))
+         (reverse (member direction '(:row-reverse :column-reverse)))
+         (main (let ((j (sref style +justify-content+)))
+                 (case j
+                   ((:center :space-around :space-evenly) :center)
+                   (:flex-end (if reverse :start :end))
+                   (:end :end)
+                   (:start :start)
+                   (t (if reverse :end :start)))))
+         (cross (let ((a (sref (box-style child) +align-self+))
+                      (wrap-reverse (eq (sref style +flex-wrap+) :wrap-reverse)))
+                  (when (eq a :auto) (setf a (sref style +align-items+)))
+                  (case a
+                    (:center :center)
+                    (:flex-end (if wrap-reverse :start :end))
+                    (:end :end)
+                    (:start :start)
+                    (t (if wrap-reverse :end :start))))))
+    (if row (values main cross) (values cross main))))
+
 (defun gap-px (value basis)
   (if (keywordp value)
       0d0
@@ -425,7 +479,10 @@ column container; FI-CROSS is the width of its border box."
       (cond
         ((eq (box-kind child) :marker))
         ((absolutely-positioned-p child)
-         (note-positioned child (box-content-x box) (box-content-y box)))
+         (multiple-value-bind (horizontal vertical) (flex-static-alignment box child)
+           (note-positioned-child box child horizontal vertical
+                                  (box-content-x box) (box-content-y box)
+                                  content-width definite-height)))
         (t
          (resolve-edges child content-width)
          (let* ((style (box-style child))
@@ -534,9 +591,11 @@ column container; FI-CROSS is the width of its border box."
     items))
 
 (defun flex-cross-size-auto-p (fi row definite-height)
-  (let ((v (sref (fi-style fi) (if row +height+ +width+))))
-    (or (eq v :auto)
-        (and row (percentish-p v) (null definite-height)))))
+  "True when the cross size property of FI is auto, so that it stretches.
+(A percentage of an indefinite height is laid out as auto but does not
+stretch.)"
+  (declare (ignore definite-height))
+  (eq (sref (fi-style fi) (if row +height+ +width+)) :auto))
 
 (defun layout-flex-contents (box content-width definite-height min-height max-height)
   "Lay out the items of the flex container BOX, whose content box is
@@ -743,6 +802,12 @@ of the content."
                (child (fi-box fi)))
           (setf (box-baseline box)
                 (+ (box-y child) (or (box-first-baseline child) (box-height child))))))
+      ;; the static positions of absolutely positioned children refer to
+      ;; the final height
+      (dolist (child (box-children box))
+        (let ((alignment (getf (box-plist child) :static-alignment)))
+          (when alignment
+            (setf (fourth alignment) (if row container-cross inner-main)))))
       (if row total content-main))))
 
 (defun layout-flex-box (box cb-width cb-height fctx bfc-x bfc-y &optional shrink border-width)

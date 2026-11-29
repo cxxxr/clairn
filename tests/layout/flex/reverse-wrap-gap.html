@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>reverse-wrap-gap</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.f { display: flex; flex-flow: row-reverse wrap; gap: 6px 10px; width: 250px; background: #eee; } .f > div { width: 70px; height: 30px; } .g2 { flex-flow: column-reverse wrap-reverse; height: 120px; margin-top: 5px; }
+</style></head><body>
+<div class="f"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div><div class="f g2"><div class="a">1</div><div class="b">2</div><div class="c">3</div><div class="d">4</div><div class="e">5</div></div>
+</body></html>

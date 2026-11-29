@@ -838,6 +838,23 @@ result are those of LAYOUT-FLEX-CONTENTS."
                         (box-margin-top child) (gi-mt gi) (box-margin-bottom child) (gi-mb gi)
                         (box-x child) (+ (box-content-x box) area-x dx (gi-ml gi))
                         (box-y child) (+ (box-content-y box) area-y dy (gi-mt gi)))))))))
+      ;; absolutely positioned children: the static position is that of
+      ;; an item whose area is the padding box
+      (dolist (child (box-children box))
+        (when (and (absolutely-positioned-p child)
+                   (getf (box-plist child) :static-x))
+          (flet ((mode (self items)
+                   (let ((v (sref (box-style child) self)))
+                     (when (eq v :auto) (setf v (sref style items)))
+                     (case v
+                       (:center :center)
+                       ((:end :flex-end) :end)
+                       (t :start)))))
+            (setf (getf (box-plist child) :static-alignment)
+                  (list (mode +justify-self+ +justify-items+) (mode +align-self+ +align-items+)
+                        (+ content-width (box-padding-left box) (box-padding-right box))
+                        (+ container-height (box-padding-top box)
+                           (box-padding-bottom box)))))))
       ;; the baseline: that of the first item of the first row
       (let ((first nil))
         (dolist (gi items)

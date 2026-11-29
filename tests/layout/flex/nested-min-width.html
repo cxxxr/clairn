@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>nested-min-width</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; } .c { background: #66e; } .d { background: #cc5; } .e { background: #5cc; }
+.box { width: 60px; height: 40px; }
+.g { display: grid; background: #eee; }
+.f { display: flex; width: 300px; background: #eee; } .main { flex: 1; min-width: 0; display: flex; } .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0 } .side { flex: none; width: 80px; }
+</style></head><body>
+<div class="f"><div class="main a"><div class="trunc">A very long line of text that does not fit and must be cut</div><div class="d">x</div></div><div class="side b">side</div></div><div class="f"><div class="main a" style="min-width: auto"><div style="white-space: nowrap">A very long line of text that does not fit</div></div><div class="side b">side</div></div>
+</body></html>
