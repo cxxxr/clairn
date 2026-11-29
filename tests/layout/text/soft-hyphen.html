@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>soft-hyphen</title>
+<style>
+/* A line that breaks at a soft hyphen (&shy;) ends with a hyphen, which
+   must fit in the line (else the line breaks earlier); with hyphens: none
+   a soft hyphen is no place to break. */
+body { margin: 8px; font: 20px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; }
+span { background: #def; }
+.w1 { width: 130px; }
+.w2 { width: 180px; }
+.none { hyphens: none; }
+</style></head><body>
+<div class="w1">extra&shy;ordi&shy;narily</div>
+<div class="w1"><span>extra&shy;ordinary</span> words</div>
+<div class="w2">a b c extra&shy;ordinarily long</div>
+<div class="w2">some text&shy;ual con&shy;tent and more con&shy;tent here</div>
+<div class="w1 none">extra&shy;ordinary</div>
+<div class="w1">a&shy;b&shy;c&shy;d&shy;e&shy;f&shy;g&shy;h&shy;i&shy;j&shy;k&shy;l&shy;m&shy;n</div>
+</body></html>

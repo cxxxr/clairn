@@ -1309,3 +1309,29 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
       (is-equal "2 1" (browser-js browser "s.selectedIndex + ' ' + changes"))
       (is-equal #xcecece (pixel 30 (+ 131 34 14)))
       (is-equal #xffffff (pixel 30 (+ 131 17 14))))))
+
+#-clysm
+(deftest a-line-broken-at-a-soft-hyphen-ends-with-a-hyphen
+  ;; a line that breaks at a soft hyphen shows a hyphen (it was not
+  ;; drawn), outside the inline boxes as in Chrome; with hyphens: none
+  ;; the word is not broken there
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:20px/30px sans-serif'><div style='width:130px'><span id=s>extra&shy;ordinary&shy;ily</span></div><span id=e>extra</span><div style='width:130px;hyphens:none'><span id=n>extra&shy;ordinary</span></div>"))
+         (canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
+                                              (clairn.browser:browser-height browser)))
+         (pixels (progn (clairn.browser:browser-draw browser canvas)
+                        (clairn.platform:canvas-pixels canvas)))
+         (dark nil))
+    (is-equal "2 true 1"
+              (browser-js browser "var r = s.getClientRects();
+[r.length, Math.abs(r[0].width - e.getBoundingClientRect().width) < 1, n.getClientRects().length].join(' ')"))
+    ;; something is drawn on the first line after "extra" (about 46 px)
+    (loop for y from 0 below 30
+          do (loop for x from 50 below 130
+                   do (when (< (ldb (byte 8 8)
+                                    (aref pixels (+ (* (+ y clairn.browser::+toolbar-height+)
+                                                       (clairn.platform:canvas-width canvas))
+                                                    x)))
+                               128)
+                        (setf dark t))))
+    (is dark)))

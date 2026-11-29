@@ -20,7 +20,10 @@
   (descent nil)
   ;; of a fullwidth bracket or comma set half-width next to another one
   ;; (text-spacing-trim): :open (drawn half an em to the left) or :close
-  (trim nil))
+  (trim nil)
+  ;; of the hyphen shown where a line breaks at a soft hyphen: the string
+  ;; drawn (START = END)
+  (text nil))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -260,6 +263,8 @@ white space as its white-space property says."
          (wrap (and (not (member white-space '(:nowrap :pre)))
                     (not (eq (sref style +text-wrap-mode+) :nowrap))))
          (word-break (sref style +word-break+))
+         ;; hyphens: none: a soft hyphen is no place to break
+         (soft-hyphens (not (eq (sref style +hyphens+) :none)))
          ;; T: may be split anywhere; :OVERFLOW: only when it does not
          ;; fit otherwise, which the min-content width does not count
          ;; (overflow-wrap: break-word)
@@ -391,6 +396,7 @@ white space as its white-space property says."
                ;; the chws feature, as the canvas of clysm applies it, would
                ;; trim the pair once more)
                (when (and *last-char*
+                          (or soft-hyphens (/= (char-code *last-char*) #xAD))
                           (break-between-p *last-char* c word-break
                                            (eq (sref style +line-break+) :strict)))
                  (end-part (and (not trim) c))
@@ -773,6 +779,25 @@ relative to the content box at CONTENT-Y; its fragments are not.)"
               (when (eq (frag-kind f) :atomic)
                 (incf (box-y (frag-box f)) shift)))))))))
 
+(defun soft-hyphen-end (segment)
+  "When the word SEGMENT ends with a soft hyphen (its last text does), the
+hyphen part to show after it at the end of a line, or NIL."
+  (when (eq (seg-kind segment) :word)
+    (let ((text (find :text (seg-parts segment) :key #'part-kind :from-end t)))
+      (when text
+        (let* ((box (part-box text))
+               (string (box-text box))
+               (end (part-end text)))
+          (when (and string (> end (part-start text))
+                     (= (char-code (char string (1- end))) #xAD))
+            (let* ((font (box-font box))
+                   (hyphen (string (code-char #x2010)))
+                   (part (make-part :text box end end
+                                    (+ (clairn.platform:text-width font hyphen)
+                                       (px (sref (box-style box) +letter-spacing+) 0d0)))))
+              (setf (part-text part) hyphen)
+              part)))))))
+
 (defun build-lines (box segments content-width fctx definite-height cx cy
                     &key nowrap ruby)
   "Put SEGMENTS on lines for the block container BOX, whose content box
@@ -804,6 +829,7 @@ Returns the lines; their coordinates are relative to the content box."
                (every (lambda (s) (and (eq (seg-kind s) :space) (not (seg-preserve s))))
                       (pl-segments current)))
              (finish-line (forced)
+               (unless forced (hyphenate-line-end))
                (multiple-value-bind (left right) (available-edges)
                  (let ((line (make-line-from-segments
                               box (reverse (pl-segments current))
@@ -819,7 +845,27 @@ Returns the lines; their coordinates are relative to the content box."
                (setf current (make-pending-line) first-line nil))
              (add (segment)
                (push segment (pl-segments current))
-               (incf (pl-width current) (seg-width segment))))
+               (incf (pl-width current) (seg-width segment)))
+             (hyphenate-line-end ()
+               ;; a line that breaks at a soft hyphen ends with a hyphen;
+               ;; when the hyphen does not fit, the line breaks earlier
+               (loop
+                 (let* ((last (first (pl-segments current)))
+                        (hyphen (and last (soft-hyphen-end last))))
+                   (unless hyphen (return))
+                   (cond ((or (<= (+ (pl-width current) (part-width hyphen))
+                                  (+ (available-width) 0.01d0))
+                              (notany (lambda (s) (eq (seg-kind s) :word))
+                                      (rest (pl-segments current))))
+                          (let ((hyphenated (copy-segment last)))
+                            (setf (seg-parts hyphenated) (append (seg-parts last) (list hyphen)))
+                            (incf (seg-width hyphenated) (part-width hyphen))
+                            (incf (pl-width current) (part-width hyphen))
+                            (setf (first (pl-segments current)) hyphenated))
+                          (return))
+                         (t
+                          (push (pop (pl-segments current)) queue)
+                          (decf (pl-width current) (seg-width (first queue)))))))))
       (loop
         (when (null queue) (return))
         (let ((segment (pop queue)))
@@ -1003,7 +1049,8 @@ CONTAINER): positions the fragments and aligns them."
          (below (if *quirks* 0d0 (+ strut-descent (leading-under half-leading))))
          (top-aligned '()) (bottom-aligned '())
          (root-text nil) (text-parents '())
-         (has-content nil))
+         (has-content nil)
+         (hyphen nil))
     ;; drop collapsible spaces at the end of the line
     (let* ((reversed (reverse segments))
            ;; also those before a forced break
@@ -1040,6 +1087,8 @@ CONTAINER): positions the fragments and aligns them."
                  (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) shift)
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
+                          (null (part-text part))
+                          (null (frag-text previous))
                           ;; (punctuation set half-width is drawn alone)
                           (null (part-trim part))
                           (null (frag-trim previous))
@@ -1054,7 +1103,8 @@ CONTAINER): positions the fragments and aligns them."
                                       :width (part-width part) :height (+ ascent descent)
                                       :baseline (- shift)
                                       :start (part-start part) :end (part-end part)
-                                      :font font :trim (part-trim part))
+                                      :font font :trim (part-trim part)
+                                      :text (part-text part))
                            frags))
                  (incf pen (part-width part))))
              (open-box (box first-p)
@@ -1197,16 +1247,20 @@ CONTAINER): positions the fragments and aligns them."
           ((:word :space :tab)
            (dolist (part (seg-parts segment))
              (ecase (part-kind part)
-               (:text (if (and (eq (seg-kind segment) :tab))
-                          (progn (setf has-content t root-text t)
-                                 (incf pen (part-width part)))
-                          (text-frag part)))
+               (:text (cond ((eq (seg-kind segment) :tab)
+                             (setf has-content t root-text t)
+                             (incf pen (part-width part)))
+                            ;; (the hyphen at the end of the line is
+                            ;; outside the inline boxes, as in Chrome)
+                            ((part-text part) (setf hyphen part))
+                            (t (text-frag part))))
                (:open (open-box (part-box part) t))
                (:close (close-box (part-box part) t))
                (:atomic (atomic part)))))))
       ;; inline boxes still open continue on the next line
       (let ((still-open (mapcar #'first open)))
         (dolist (box still-open) (close-box box nil))
+        (when hyphen (text-frag hyphen))
         ;; (also after a forced break: more of them follows)
         (setf (getf (box-plist container) :open-inlines) still-open)))
     (when (and *quirks* root-text)
