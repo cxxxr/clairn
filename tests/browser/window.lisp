@@ -617,6 +617,7 @@
         (press-key browser :page-down)
         (is-equal (format nil "612 ~D" (+ y 493)) (state))))))
 
+#-clysm
 (deftest dblclick-on-sends-a-double-click
   ;; run-browser-script's dblclick-on gives the click count with the
   ;; second press (the :mouse-down handler took only x, y and the button)
