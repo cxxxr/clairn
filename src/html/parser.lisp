@@ -125,6 +125,7 @@
   ;; -- tree builder
   (document nil)
   (scripting nil)
+  (shadow-roots nil)           ; allow declarative shadow roots
   (script-hook nil)            ; function (script-element parser), or NIL
   (mode :initial)
   (original-mode nil)

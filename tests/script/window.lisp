@@ -261,3 +261,16 @@
     "log.join()" "a-load,a-listener,win"
     "var e = new Image(); e.onerror = () => log.push('e-err'); e.onload = () => log.push('e-load'); e.src = ''; log = []; 'x'" "x"
     "log.join() + ' ' + e.complete + ' ' + new Image().complete" "e-err true true"))
+
+(deftest declarative-shadow-dom
+  (js-all "<!doctype html><body><div id=host><template shadowrootmode=open><p id=in>shadow <slot></slot></p></template><b>light</b></div><div id=c><template shadowrootmode=closed><i>x</i></template></div></body>"
+    "var host = document.getElementById('host'), root = host.shadowRoot; root.mode + root.host.id + root.innerHTML + ',' + host.innerHTML + ',' + document.querySelectorAll('template').length + ',' + document.getElementById('c').shadowRoot"
+    "openhost<p id=\"in\">shadow <slot></slot></p>,<b>light</b>,0,null"
+    "root.getElementById('in').isConnected + ',' + (root.getElementById('in').getRootNode() === root)" "true,true"
+    ;; attachShadow with the same mode takes over the declarative root, emptied
+    "var r2 = host.attachShadow({mode: 'open'}); (r2 === root) + ',' + r2.childNodes.length" "true,0"
+    "try { host.attachShadow({mode: 'open'}); 'no' } catch (e) { e.name }" "NotSupportedError"
+    "try { document.getElementById('c').attachShadow({mode: 'open'}); 'no' } catch (e) { e.name }" "NotSupportedError"
+    ;; innerHTML does not make declarative shadow roots
+    "var d = document.createElement('div'); d.innerHTML = '<div><template shadowrootmode=open>x</template></div>'; d.firstChild.shadowRoot + ',' + d.querySelectorAll('template').length" "null,1"
+    "new DOMParser().parseFromString('<div><template shadowrootmode=open>x</template></div>', 'text/html').querySelectorAll('template').length" "1"))

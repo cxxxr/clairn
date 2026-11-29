@@ -163,8 +163,18 @@ scrolled before that."
   (getf (node-plist element) :shadow-root))
 
 (defun attach-shadow (element mode)
-  (when (element-shadow-root element)
-    (dom-throw "NotSupportedError" "The element already has a shadow root"))
+  (let ((root (element-shadow-root element)))
+    (when root
+      ;; a declarative shadow root (<template shadowrootmode>) of the same
+      ;; mode is emptied and returned (the custom element takes it over)
+      (unless (and (getf (node-plist root) :declarative)
+                   (equal (getf (node-plist root) :shadow-mode) mode))
+        (dom-throw "NotSupportedError" "The element already has a shadow root"))
+      (loop while (node-first-child root)
+            do (remove-child root (node-first-child root)))
+      (setf (getf (node-plist root) :declarative) nil)
+      (when (in-main-document-p element) (invalidate :tree element))
+      (return-from attach-shadow root)))
   (let ((root (make-document-fragment (node-document element))))
     (setf (document-fragment-host root) element
           (getf (node-plist root) :shadow-mode) mode

@@ -311,6 +311,47 @@ place, joining them to the text node there."
 (defun insert-html-element (p tok)
   (insert-element p (token-name tok) (token-attributes tok)))
 
+(defun valid-shadow-host-p (element)
+  "ELEMENT may have a shadow root attached (the DOM Standard: attachShadow)."
+  (and (eq (element-namespace element) :html)
+       (let ((name (element-local-name element)))
+         (or (and (find #\- name) (not (eq name (nm "annotation-xml")))
+                  (not (some #'ascii-upper-p name)))
+             (name-in name "article" "aside" "blockquote" "body" "div" "footer"
+                      "h1" "h2" "h3" "h4" "h5" "h6" "header" "main" "nav" "p"
+                      "section" "span")))))
+
+(defun insert-template (p tok)
+  "Insert the template element of the start tag TOK.  With a shadowrootmode
+attribute it is a declarative shadow root: the adjusted current node gets a
+shadow root, the template is not inserted, and its contents (where the
+children go) are the shadow root."
+  (let* ((attributes (token-attributes tok))
+         (mode-attr (find (nm "shadowrootmode") attributes :key #'attr-name))
+         (mode (and mode-attr (ascii-downcase (attr-value mode-attr))))
+         (host (adjusted-current-node p)))
+    (if (or (not (parser-shadow-roots p))
+            (not (member mode '("open" "closed") :test #'string=))
+            (eq host (lastcar (parser-open p)))
+            (not (element-p host))
+            (not (valid-shadow-host-p host))
+            (getf (node-plist host) :shadow-root))
+        (insert-html-element p tok)
+        (let ((template (create-element p (token-name tok) :html attributes))
+              (root (make-document-fragment (parser-document p))))
+          (flet ((flag (name)
+                   (and (find (intern-name name) attributes :key #'attr-name) t)))
+            (setf (document-fragment-host root) host
+                  (getf (node-plist root) :shadow-mode) mode
+                  (getf (node-plist root) :declarative) t
+                  (getf (node-plist root) :clonable) (flag "shadowrootclonable")
+                  (getf (node-plist root) :serializable) (flag "shadowrootserializable")
+                  (getf (node-plist root) :delegates-focus) (flag "shadowrootdelegatesfocus")
+                  (getf (node-plist host) :shadow-root) root
+                  (element-template-content template) root))
+          (push template (parser-open p))
+          template))))
+
 ;;; ---- attributes of foreign elements
 
 (defun make-name-map (names)
@@ -767,7 +808,7 @@ xlink:, xml: and xmlns attributes their namespace."
             (setf (parser-frameset-ok p) nil
                   (parser-mode p) :in-template)
             (push :in-template (parser-template-modes p))
-            (insert-html-element p tok)
+            (insert-template p tok)
             nil)
            ((eq name (nm "head")) nil)
            (t (anything-else)))))
@@ -1795,11 +1836,13 @@ xlink:, xml: and xmlns attributes their namespace."
 
 ;;; ---- entry points
 
-(defun make-parser (string &key url scripting encoding script-hook document)
+(defun make-parser (string &key url scripting encoding script-hook document
+                            (shadow-roots t))
   "A parser for the HTML document in STRING.  RUN-PARSER parses it into
 PARSER-DOCUMENT.  SCRIPT-HOOK, when given, is called with a script element
 and the parser at the end tag of each script element; it may call
-INSERT-INPUT (document.write)."
+INSERT-INPUT (document.write).  SHADOW-ROOTS allows declarative shadow
+roots (<template shadowrootmode>)."
   (let ((input (preprocess-input string))
         (document (or document (make-document :url url))))
     (when encoding (setf (document-encoding document) encoding))
@@ -1807,6 +1850,7 @@ INSERT-INPUT (document.write)."
                   :handler #'tree-construction
                   :document document
                   :scripting scripting
+                  :shadow-roots shadow-roots
                   :script-hook script-hook)))
 
 (defun make-fragment-parser (string context &key scripting script-hook)
@@ -1847,12 +1891,13 @@ its context (the HTML fragment parsing algorithm)."
   (flush-text parser)
   parser)
 
-(defun parse-html (string &key url scripting encoding script-hook)
+(defun parse-html (string &key url scripting encoding script-hook (shadow-roots t))
   "Parse the HTML document in STRING and return the CLAIRN.DOM:DOCUMENT.
-SCRIPTING is the scripting flag (it changes how noscript is parsed)."
+SCRIPTING is the scripting flag (it changes how noscript is parsed).
+SHADOW-ROOTS allows declarative shadow roots (<template shadowrootmode>)."
   (parser-document
    (run-parser (make-parser string :url url :scripting scripting :encoding encoding
-                                   :script-hook script-hook))))
+                                   :script-hook script-hook :shadow-roots shadow-roots))))
 
 (defun parse-html-fragment (string context-element &key scripting script-hook)
   "Parse STRING as the children of CONTEXT-ELEMENT (as innerHTML does) and

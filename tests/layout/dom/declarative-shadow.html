@@ -1,0 +1,9 @@
+<!doctype html>
+<style>
+  body { margin: 8px; font: 16px sans-serif; }
+  .host { display: block; border: 1px solid #888; margin: 4px 0; }
+  b { display: inline-block; width: 50px; height: 20px; background: #ccf; }
+</style>
+<div class="host" id="a"><template shadowrootmode="open"><style>:host { padding: 10px } .in { height: 36px; background: #fcc }</style><div class="in"></div><slot></slot></template><b>light</b></div>
+<my-card class="host" id="c"><template shadowrootmode="closed"><style>div { display: flex; gap: 6px } ::slotted(*) { width: 80px }</style><div><slot name="x"></slot><span style="width: 30px; height: 30px; background: #cfc; display: block"></span></div></template><b slot="x">x</b><b>unslotted</b></my-card>
+<div class="host" id="n"><template shadowrootmode="nope"><div style="height: 40px">ignored</div></template><b>plain</b></div>

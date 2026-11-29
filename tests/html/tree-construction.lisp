@@ -129,3 +129,41 @@
   (let ((div (make-element (make-document) "div")))
     (is-equal "<p>a</p><p>b</p>"
               (inner-html (parse-html-fragment "<p>a<p>b" div)))))
+
+(deftest declarative-shadow-roots
+  (flet ((shadow-of (element) (getf (node-plist element) :shadow-root)))
+    (let* ((document (parse-html "<div id=h><template shadowrootmode=open><p>in</p><slot></slot></template><b>light</b></div><span id=c><template shadowrootmode=CLOSED>x</template></span><div id=n><template shadowrootmode=bad>t</template></div>"))
+           (host (get-element-by-id document "h"))
+           (root (shadow-of host)))
+      ;; the template is not inserted; its contents are the shadow root
+      (is-equal "<b>light</b>" (inner-html host))
+      (is (document-fragment-p root))
+      (is (eq host (document-fragment-host root)))
+      (is-equal "open" (getf (node-plist root) :shadow-mode))
+      (is-equal "<p>in</p><slot></slot>" (inner-html root))
+      (is-equal "closed" (getf (node-plist (shadow-of (get-element-by-id document "c"))) :shadow-mode))
+      ;; an invalid mode makes an ordinary template
+      (let ((n (get-element-by-id document "n")))
+        (is (null (shadow-of n)))
+        (is-equal "<template shadowrootmode=\"bad\">t</template>" (inner-html n))))
+    ;; a second declarative shadow root, and elements that cannot be hosts,
+    ;; make ordinary templates
+    (let* ((document (parse-html "<div id=h><template shadowrootmode=open>a</template><template shadowrootmode=open>b</template></div><a id=a><template shadowrootmode=open>c</template></a>"))
+           (host (get-element-by-id document "h")))
+      (is-equal "a" (text-content (shadow-of host)))
+      (is-equal "<template shadowrootmode=\"open\">b</template>" (inner-html host))
+      (is (null (shadow-of (get-element-by-id document "a")))))
+    ;; custom elements can be hosts; nested shadow roots
+    (let* ((document (parse-html "<x-a id=x><template shadowrootmode=open><x-b id=y><template shadowrootmode=open><i>deep</i></template></x-b></template></x-a>"))
+           (outer (shadow-of (get-element-by-id document "x")))
+           (inner-host (node-first-child outer)))
+      (is-equal "" (inner-html inner-host))
+      (is-equal "<i>deep</i>" (inner-html (shadow-of inner-host))))
+    ;; fragment parsing (innerHTML) and documents with SHADOW-ROOTS nil do
+    ;; not make shadow roots
+    (let ((div (make-element (make-document) "div")))
+      (is-equal "<div><template shadowrootmode=\"open\">x</template></div>"
+                (inner-html (parse-html-fragment "<div><template shadowrootmode=open>x</template></div>" div))))
+    (is (null (shadow-of (node-first-child
+                       (document-body (parse-html "<div><template shadowrootmode=open>x</template></div>"
+                                                  :shadow-roots nil))))))))

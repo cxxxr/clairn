@@ -332,7 +332,8 @@
 
 (defun parse-document-from-string (markup type)
   (let* ((window *window*)
-         (document (clairn.html:parse-html markup :url (document-url (window-document window)))))
+         (document (clairn.html:parse-html markup :url (document-url (window-document window))
+                                                :shadow-roots nil)))
     (setf (document-content-type document) type)
     (unless (string= type "text/html")
       (setf (getf (node-plist document) :xml) t))
