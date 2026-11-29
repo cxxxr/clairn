@@ -230,3 +230,15 @@
     (is-equal "list-item" (cv d "li" "display"))
     (is-equal "rgb(255, 0, 0)" (cv d "f" "color"))
     (is-equal "24px" (cv d "f" "font-size"))))
+
+(deftest table-resets-webkit-text-align
+  ;; <center> gives -webkit-center; tables reset it to start (Chrome's StyleAdjuster)
+  (let ((d (styled "<!doctype html><center id=c><table id=t><tr><td id=td>x<table id=t2><tr><td id=td2>y</table></table><p id=p>p</p></center>
+<div style='text-align: center'><table id=t3><tr><td>z</table></div>")))
+    (is-equal "-webkit-center" (cv d "c" "text-align"))
+    (is-equal "start" (cv d "t" "text-align"))
+    (is-equal "start" (cv d "td" "text-align"))
+    (is-equal "start" (cv d "td2" "text-align"))
+    (is-equal "-webkit-center" (cv d "p" "text-align"))
+    ;; plain center is kept
+    (is-equal "center" (cv d "t3" "text-align"))))

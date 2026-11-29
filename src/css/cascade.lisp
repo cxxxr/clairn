@@ -242,7 +242,7 @@ name if it has layer() (\"\" for an anonymous layer)."
     (clairn.dom:do-descendants (d root)
       (when (and (clairn.dom:element-p d)
                  (string= (clairn.dom:element-local-name d) "style"))
-        (let* ((text (clairn.dom:text-content d))
+        (let ((text (clairn.dom:text-content d))
                (cache (getf (clairn.dom:node-plist d) :sheet-cache)))
           (unless (and cache (stringp (car cache)) (string= (car cache) text))
             (setf cache (cons text (parse-stylesheet text :owner d))
@@ -737,7 +737,7 @@ below the important ones (the values of a keyframe of an animation)."
                           (pair (assoc prop expanded)))
                      (if pair (cdr pair) :unset)))
                  (compute (i)
-                   (let* ((prop (svref *props* i))
+                   (let ((prop (svref *props* i))
                           (specified (svref cascaded i)))
                      (when (pending-p specified)
                        (setf specified (resolve-pending specified prop)))
@@ -809,6 +809,14 @@ below the important ones (the values of a keyframe of an animation)."
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
       (fix-up-style style parent root pseudo)
+      ;; tables reset the -webkit- alignments (from <center> and align) to
+      ;; start, as Chrome's StyleAdjuster does: they center the table, not its cells
+      (when (and (not pseudo)
+                 (member (svref style +text-align+)
+                         '(:-webkit-center :-webkit-left :-webkit-right))
+                 (clairn.dom:html-element-p element)
+                 (string= (clairn.dom:element-local-name element) "table"))
+        (setf (svref style +text-align+) :start))
       style)))
 
 (defun blockify (display)
@@ -1106,7 +1114,7 @@ True when a style (or the set of rules for a pseudo-element) changed."
       (loop while node
             do (let ((skip nil))
                  (when (clairn.dom:element-p node)
-                   (let* ((old (clairn.dom:element-style node))
+                   (let ((old (clairn.dom:element-style node))
                           (old-pseudo (getf (clairn.dom:node-plist node) :pseudo-entries))
                           (style (compute-element-style engine node (parent-style-of node))))
                      (unless (and (equalp old style)
