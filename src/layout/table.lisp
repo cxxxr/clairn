@@ -364,14 +364,50 @@ as 0 (the caller decides)."
             (setf (tg-columns g) (nreverse columns)
                   (tg-col-box g) col-box
                   (tg-colgroup-box g) colgroup-box)))
-        (setf (tg-ncols g) ncols)
-        ;; the slots as one vector
-        (let ((flat (make-array (* nrows ncols) :initial-element nil)))
-          (dotimes (r nrows)
-            (let ((v (aref slots r)))
-              (dotimes (c (fill-pointer v))
-                (setf (aref flat (+ (* r ncols) c)) (aref v c)))))
-          (setf (tg-slots g) flat))))
+        ;; a column in which no cell starts (cells only span it) and that
+        ;; has no column box is merged away: it has no width and no spacing
+        (let ((keep (make-array ncols :initial-element nil))
+              (index (make-array (1+ ncols) :initial-element 0))
+              (kept 0))
+          (dolist (cell (tg-cells g))
+            (setf (aref keep (tc-col cell)) t))
+          (dotimes (i ncols)
+            (when (or (aref (tg-col-box g) i) (aref (tg-colgroup-box g) i))
+              (setf (aref keep i) t))
+            (setf (aref index i) kept)
+            (when (aref keep i) (incf kept)))
+          (setf (aref index ncols) kept)
+          (when (< kept ncols)
+            (flet ((remap (start span)
+                     ;; the new start and span of the columns START..START+SPAN
+                     (let ((s (aref index (min start ncols)))
+                           (e (aref index (min (+ start span) ncols))))
+                       (values s (- e s)))))
+              (dolist (cell (tg-cells g))
+                (multiple-value-bind (start span) (remap (tc-col cell) (tc-colspan cell))
+                  (setf (tc-col cell) start
+                        (tc-colspan cell) (max 1 span))))
+              (dolist (entry (tg-columns g))
+                (multiple-value-bind (start span) (remap (second entry) (third entry))
+                  (setf (second entry) start
+                        (third entry) span)))
+              (let ((col-box (make-array kept :initial-element nil))
+                    (colgroup-box (make-array kept :initial-element nil)))
+                (dotimes (i ncols)
+                  (when (aref keep i)
+                    (setf (aref col-box (aref index i)) (aref (tg-col-box g) i)
+                          (aref colgroup-box (aref index i)) (aref (tg-colgroup-box g) i))))
+                (setf (tg-col-box g) col-box
+                      (tg-colgroup-box g) colgroup-box))))
+          ;; the slots as one vector
+          (let ((flat (make-array (* nrows kept) :initial-element nil)))
+            (dotimes (r nrows)
+              (let ((v (aref slots r)))
+                (dotimes (c (fill-pointer v))
+                  (when (aref keep c)
+                    (setf (aref flat (+ (* r kept) (aref index c))) (aref v c))))))
+            (setf (tg-slots g) flat))
+          (setf (tg-ncols g) kept))))
     (when (tg-collapsed g)
       (resolve-collapsed-borders g))
     g))
@@ -616,7 +652,8 @@ width (or NIL), and whether its width is fixed."
              (let ((p (coerce (pct-value width) 'double-float)))
                (when (plusp p) (setf pct p)))))
       (when (floatp max-width)
-        (setf max (max min (min max (outer max-width))))))
+        (setf min (min min (outer max-width))
+              max (max min (min max (outer max-width))))))
     (values min max pct fixed)))
 
 (defun distribute-columns (target mins maxs pcts fixed start end)
@@ -914,7 +951,12 @@ then percentage widths of the columns make the maximum larger."
          (style-edges (horizontal-padding-border (box-style box)))
          (edges (if (tg-collapsed g) (+ (tg-bl g) (tg-br g)) style-edges))
          (captions (table-caption-min-width g)))
-    (multiple-value-bind (min max) (table-grid-min-max g)
+    ;; percentages of the columns make the table wider, except inside a
+    ;; table cell
+    (multiple-value-bind (min max)
+        (table-grid-min-max g (do ((b (box-parent box) (box-parent b)))
+                                  ((null b) t)
+                                (when (eq (box-kind b) :table-cell) (return nil))))
       ;; the callers add the padding and border of the style
       (values (max 0d0 (- (max (+ min edges) captions) style-edges))
               (max 0d0 (- (max (+ max edges) captions) style-edges))))))

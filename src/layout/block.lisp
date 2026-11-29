@@ -286,7 +286,9 @@ body and of table cells are ignored."
 (defun quirky-margin-p (box bit)
   "True when the margin of BOX (BIT 1: top, 2: bottom) is a default of the
 user-agent style sheet."
-  (logtest bit (sref (box-style box) +-clairn-quirky-margins+)))
+  (and (logtest bit (sref (box-style box) +-clairn-quirky-margins+))
+       ;; (the margins of hr are not in the quirky unit)
+       (not (html-element-named (box-node box) "hr"))))
 
 (defun collapsed-top-margin (box cb-width &optional ignore-quirky)
   "The top margin of BOX collapsed with those of the in-flow descendants
@@ -490,19 +492,21 @@ Returns the height of the content."
                 (offset (if (and at-top collapse-top)
                             0d0
                             (margin-value (margin-merge pending top))))
-                (child-y (+ y offset)))
+                (child-y (+ y offset))
+                (has-clearance nil))
            ;; clearance
            (unless (eq clear :none)
              (let ((cleared (- (clear-y fctx clear (+ cy child-y)) cy)))
                (when (> cleared child-y)
-                 (setf child-y cleared))))
+                 (setf child-y cleared
+                       has-clearance t))))
            (let ((shift (layout-block-level child content-width definite-height fctx
                                             cx (+ cy child-y))))
              (incf child-y shift)
              (setf (box-x child) (+ content-x (box-x child))
                    (box-y child) (+ content-y child-y))
              (cond
-               ((empty-block-p child)
+               ((and (empty-block-p child) (not has-clearance))
                 ;; its margins collapse through it
                 (setf pending (margin-merge (margin-merge pending top)
                                             (margin-add (make-margin)

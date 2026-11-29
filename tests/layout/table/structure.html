@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<title>row groups, misnested, relative</title>
+<table border="1"><tfoot><tr><td>foot (first in source)</td></tr></tfoot><tbody><tr><td>body 1</td></tr></tbody><thead><tr><th>head (last in source)</th></tr></thead><tbody><tr><td>body 2</td></tr></tbody></table>
+<table border="1"><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>only one</td></tr><tr><td rowspan="5">overlong rowspan</td><td colspan="9">overlong colspan</td></tr></table>
+<table border="1"><tr><td rowspan="2">1</td><td rowspan="2">2</td></tr><tr><td>3</td></tr><tr><td>4</td><td>5</td><td>6</td></tr></table>
+<table border="1" style="position:relative; left:20px"><tr><td style="position:relative; top:5px">relative</td><td><div style="position:absolute; right:0; bottom:0; width:10px; height:10px; background:red"></div>abs child</td></tr></table>
+<table border="1" width="300"><tr><td style="vertical-align:top">top<div style="height:60px"></div></td><td style="vertical-align:bottom">bottom</td><td style="vertical-align:middle"><div style="float:right">float</div>mid</td></tr></table>
+<table border="1"><tr><td><div style="width:100px; height:30px; background:#ccc"></div></td><td><div style="width:50%; height:30px; background:#ccc">half</div></td></tr></table>
+<table border="1" style="margin-top:20px; margin-bottom:20px"><tr><td>margins</td></tr></table>
+<p style="margin:10px 0">para</p>

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<title>widths: spans, percentages, shrink to fit</title>
+<style>td { border: 1px solid #888 }</style>
+<table width="600"><tr><td colspan="2" width="400">span of 400</td><td>c</td></tr><tr><td>a</td><td>bbbbbbbb bbbb</td><td>c</td></tr></table>
+<table><tr><td colspan="2">a wide spanning cell with a lot of text in it</td></tr><tr><td>a</td><td>b</td></tr></table>
+<table><tr><td colspan="2">a wide spanning cell with a lot of text in it</td></tr><tr><td width="50">a</td><td>b</td></tr></table>
+<table><tr><td colspan="2">a wide spanning cell with a lot of text in it</td></tr><tr><td width="30%">a</td><td>b</td></tr></table>
+<table width="500"><tr><td colspan="2" width="60%">sixty percent</td><td>c</td></tr><tr><td>a</td><td>b</td><td>c</td></tr></table>
+<table width="100%"><tr><td width="1%">tiny</td><td>rest of the row gets all remaining space</td><td width="1%" nowrap>also tiny but nowrap</td></tr></table>
+<table><tr><td width="60%">sixty</td><td width="60%">sixty again</td><td>auto</td></tr></table>
+<div style="float:left; border:1px solid"><table><tr><td>table in a float</td><td width="50%">half</td></tr></table></div>
+<div style="clear:both"></div>
+<div style="width:200px; border:1px solid red"><table><tr><td>Overflowing_unbreakable_content_wider_than_container</td><td>second_long_word_here</td></tr></table></div>
+<table style="min-width:300px"><tr><td>min-width</td></tr></table>
+<table style="max-width:150px"><tr><td>max-width limits this table to one hundred and fifty pixels</td></tr></table>
+<table style="width:300px"><tr><td style="box-sizing:border-box; width:100px; padding:10px">border-box</td><td style="width:100px; padding:10px">content-box</td><td>auto</td></tr></table>
+<table style="width:300px; margin:10px 30px; padding:7px; border:2px solid"><tr><td style="min-width:120px">min</td><td style="max-width:40px">max width cell here</td></tr></table>
+<table width="400"><tr><td></td><td>one</td><td></td><td>two</td></tr></table>
+<table width="400"><tr><td width="100"></td><td width="100">all fixed</td></tr></table>
+<table width="400"><tr><td width="10%"></td><td width="20%">all percent</td></tr></table>

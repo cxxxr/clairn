@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<title>border-collapse 2</title>
+<style>
+table { border-collapse: collapse; margin-bottom: 8px }
+.w { border: 1px solid #a2a9b1; background: #f8f9fa }
+.w th, .w td { border: 1px solid #a2a9b1; padding: 0.2em 0.4em }
+.w th { background: #eaecf0 }
+.rows tr { border-bottom: 2px solid #333 }
+.rows td { padding: 4px }
+.h td { border: 5px solid red } .h td.x { border: hidden }
+.o { border: 6px double green } .o td { border: 1px dotted blue }
+</style>
+<table class="w"><caption>wikitable</caption><tr><th>Header 1</th><th>Header 2</th><th>Header 3</th></tr><tr><td>cell</td><td rowspan="2">rowspan</td><td>c</td></tr><tr><td colspan="1">x</td><td>y</td></tr></table>
+<table class="w" style="width:60%"><tr><th>A</th><td>some text that is longer</td></tr><tr><th>B</th><td>b</td></tr></table>
+<table class="rows"><tr><td>row borders</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>
+<table class="h"><tr><td>a</td><td class="x">hidden</td><td>c</td></tr></table>
+<table class="o"><tr><td>a</td><td>b</td></tr></table>
+<table border="1" cellspacing="5" cellpadding="3"><tr><td>attr border</td><td>b</td></tr></table>
+<table class="w" style="float:right"><tr><td>floated infobox</td></tr><tr><td>second row</td></tr></table>
+<p>Text beside the floated table.</p>
