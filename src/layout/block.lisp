@@ -691,18 +691,55 @@ in its container's coordinates."
         (getf (box-plist box) :static-y) static-y)
   (push box *positioned*))
 
+(defun raw-keywords (value)
+  "The identifiers of a property kept as it is (p-raw), as lowercase strings."
+  (and (consp value) (eq (car value) :raw)
+       (loop for v in (cdr value)
+             when (ident-p v) collect (ascii-downcase (ident-name v)))))
+
+(defun fixed-containing-block-p (box)
+  "True when BOX is the containing block of the boxes inside it with
+position: fixed (and absolute): it has a transform, a filter (but not
+the root element), a perspective, contain: paint (layout, strict,
+content), or will-change for one of them."
+  (let ((style (box-style box)))
+    (and style (box-node box) (box-parent box)
+         (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
+         (or (consp (sref style +transform+))
+             (consp (sref style +translate+))
+             (let ((perspective (sref style +perspective+)))
+               (and (consp perspective)
+                    (not (equal (raw-keywords perspective) '("none")))))
+             (let ((filter (sref style +filter+)))
+               (and (consp filter) (box-parent (box-parent box))
+                    (not (equal (raw-keywords filter) '("none")))))
+             (intersection (raw-keywords (sref style +contain+))
+                           '("paint" "layout" "strict" "content") :test #'string=)
+             (intersection (raw-keywords (sref style +will-change+))
+                           '("transform" "translate" "filter" "perspective")
+                           :test #'string=)))))
+
+(defun fixed-containing-block (box)
+  "The nearest ancestor of the fixed BOX that is its containing block, or
+NIL when that is the viewport."
+  (do ((b (box-parent box) (box-parent b)))
+      ((null b) nil)
+    (when (fixed-containing-block-p b) (return b))))
+
 (defun containing-block-of-positioned (box)
   "The box whose padding box is the containing block of the absolutely
 positioned BOX."
   (if (eq (sref (box-style box) +position+) :fixed)
-      (do ((b box (box-parent b)))
-          ((null (box-parent b)) b))
+      (or (fixed-containing-block box)
+          (do ((b box (box-parent b)))
+              ((null (box-parent b)) b)))
       (do ((b (box-parent box) (box-parent b)))
           ((null b) nil)
         (when (or (null (box-parent b))
                   (and (box-style b)
                        (or (not (eq (sref (box-style b) +position+) :static))
-                           (not (eq (sref (box-style b) +transform+) :none)))
+                           (not (eq (sref (box-style b) +transform+) :none))
+                           (fixed-containing-block-p b))
                        (not (member (box-kind b) '(:inline :text)))))
           (return b)))))
 

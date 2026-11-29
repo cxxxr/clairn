@@ -6,12 +6,18 @@
   "True when BOX is position: fixed."
   (and (box-style box) (eq (sref (box-style box) +position+) :fixed)))
 
+(defun viewport-fixed-p (box)
+  "True when BOX is position: fixed and its containing block is the
+viewport (no ancestor with a transform, a filter ... is)."
+  (and (fixed-box-p box) (box-parent box) (null (fixed-containing-block box))))
+
 (defun inside-fixed-p (box)
-  "True when BOX or one of its ancestors is position: fixed: BOX is drawn
-relative to the viewport, and does not move when the page scrolls."
+  "True when BOX or one of its ancestors is position: fixed relative to
+the viewport: BOX is drawn relative to the viewport, and does not move
+when the page scrolls."
   (do ((b box (box-parent b)))
       ((null b) nil)
-    (when (fixed-box-p b) (return t))))
+    (when (viewport-fixed-p b) (return t))))
 
 (defun element-rect (element &key (scroll-y 0d0))
   "x, y, width, height of ELEMENT's border box in page coordinates with
@@ -314,7 +320,7 @@ ones), wherever they are in the box's subtree."
                      (by (+ oy (box-y box)
                             ;; a fixed box (not inside another): it stays
                             ;; in the viewport
-                            (if (and (fixed-box-p box) (box-parent box)
+                            (if (and (viewport-fixed-p box)
                                      (not (inside-fixed-p (box-parent box))))
                                 scroll-y
                                 0d0))))

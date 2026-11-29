@@ -22,6 +22,15 @@
     (clairn.browser::browser-run-loop browser)
     browser))
 
+(defun window-pixel (browser x y)
+  "The color #xRRGGBB that the window draws at X, Y of the page area."
+  (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
+                                             (clairn.browser:browser-height browser))))
+    (clairn.browser:browser-draw browser canvas)
+    (aref (clairn.platform:canvas-pixels canvas)
+          (+ (* (+ y clairn.browser::+toolbar-height+) (clairn.platform:canvas-width canvas))
+             x))))
+
 (defun browser-js (browser source)
   (clairn.browser:page-eval (clairn.browser:browser-page browser) source))
 
@@ -84,6 +93,26 @@
                             (setf node (clairn.dom:node-parent node)))
                           (and node (clairn.dom:get-attribute node "id"))))
                       '((65 380) (85 75))))))
+
+#-clysm
+(deftest fixed-box-in-a-transformed-box-scrolls-with-the-page
+  ;; an ancestor with a transform, a filter, contain: paint, will-change:
+  ;; transform or a perspective is the containing block of a fixed box:
+  ;; the box is placed in it and scrolls with the page (it stayed in the
+  ;; viewport).  Its offsetParent is that ancestor, as in Chrome.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:300px'></div><div id=t style='transform:translateX(0);height:100px'><div id=f style='position:fixed;top:10px;left:20px;width:50px;height:30px;background:red'></div></div><div id=g style='filter:blur(0);height:100px'><div id=gf style='position:fixed;bottom:0;left:0;width:50px;height:30px'></div></div><div id=c style='contain:paint;height:100px'><div id=cf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div id=w style='will-change:transform;height:100px'><div id=wf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div id=p style='perspective:100px;height:100px'><div id=pf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div style='height:3000px'></div>")))
+    (clairn.browser:browser-event browser '(:wheel 0 200))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "200 110 20 270 300 400 500 f t 10"
+              (browser-js browser "[scrollY, f.getBoundingClientRect().top, f.getBoundingClientRect().left, gf.getBoundingClientRect().top, cf.getBoundingClientRect().top, wf.getBoundingClientRect().top, pf.getBoundingClientRect().top, document.elementFromPoint(30, 115).id, f.offsetParent.id, f.offsetTop].join(' ')"))
+    ;; a click in the window, and the painting: the red box is where
+    ;; the page has it
+    (is-equal "f"
+              (clairn.dom:get-attribute
+               (clairn.browser::node-at browser 30 (+ clairn.browser::+toolbar-height+ 115))
+               "id"))
+    (is-equal #xFF0000 (window-pixel browser 30 115))))
 
 #-clysm
 (deftest following-a-fragment-link-scrolls-to-its-target

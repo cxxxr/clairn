@@ -447,7 +447,7 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
          (negative (remove-if-not (lambda (b) (minusp (z-index-of b))) positioned))
          (others (stable-sort (remove-if (lambda (b) (minusp (z-index-of b))) positioned)
                               #'< :key #'z-index-of))
-         (fixed (and style (eq (sref style +position+) :fixed)))
+         (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
          (translucent nil) (scaled nil))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))

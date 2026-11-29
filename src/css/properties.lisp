@@ -851,6 +851,7 @@ list (x y)."
   ("mask-repeat" nil '((:repeat . :repeat)) (p-comma-list #'p-bg-repeat))
   ("will-change" nil :auto #'p-raw)
   ("contain" nil :none #'p-raw)
+  ("perspective" nil :none #'p-raw)
   ("isolation" nil :auto (p-kw :auto :isolate))
   ("mix-blend-mode" nil :normal (lambda (values) (value-keyword (single values))))
   ("column-count" nil :auto #'p-columns-count)

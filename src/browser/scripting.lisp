@@ -248,14 +248,12 @@
     (let* ((style (clairn.layout:box-style box))
            (out-of-flow (and style (member (svref style clairn.css:+position+)
                                            '(:absolute :fixed))))
-           (cb (do ((p (clairn.layout:box-parent box) (clairn.layout:box-parent p)))
-                   ((null p) nil)
-                 (let ((ps (clairn.layout:box-style p)))
-                   (when (if out-of-flow
-                             (or (null (clairn.layout:box-parent p))
-                                 (and ps (not (eq (svref ps clairn.css:+position+) :static))))
-                             (not (member (clairn.layout:box-kind p) '(:inline :text))))
-                     (return p))))))
+           (cb (if out-of-flow
+                   (clairn.layout:containing-block-of-positioned box)
+                   (do ((p (clairn.layout:box-parent box) (clairn.layout:box-parent p)))
+                       ((null p) nil)
+                     (unless (member (clairn.layout:box-kind p) '(:inline :text))
+                       (return p))))))
       (append
        ;; the offsets of the margin box from the padding box of the containing block
        (and cb out-of-flow
@@ -319,15 +317,17 @@
       (cond
         ((eq kind :fixed) (and box (clairn.layout:inside-fixed-p box)))
         ((eq kind :offset-parent)
-         ;; (none for a fixed element)
+         ;; (none for an element fixed to the viewport; an ancestor with
+         ;; a transform, a filter ... is one, as in Chrome)
          (and box (not (eq element root)) (not (eq element (clairn.dom:document-body document)))
-              (let ((style (clairn.dom:element-style element)))
-                (not (and style (eq (svref style clairn.css:+position+) :fixed))))
+              (not (clairn.layout:viewport-fixed-p box))
               (or (do ((p (clairn.dom:node-parent element) (clairn.dom:node-parent p)))
                       ((not (clairn.dom:element-p p)) nil)
-                    (let ((style (clairn.dom:element-style p)))
+                    (let ((style (clairn.dom:element-style p))
+                          (pbox (clairn.dom:element-box p)))
                       (when (and style
-                                 (not (eq (svref style clairn.css:+position+) :static)))
+                                 (or (not (eq (svref style clairn.css:+position+) :static))
+                                     (and pbox (clairn.layout:fixed-containing-block-p pbox))))
                         (return p))))
                   (clairn.dom:document-body document))))
         ((eq element root)
