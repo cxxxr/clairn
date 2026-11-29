@@ -110,7 +110,10 @@ position changed."
   "Connect what the scripts of PAGE ask for (navigation, history, scrolling) to BROWSER."
   (setf (page-hooks page)
         (list :navigate (lambda (url &rest keys)
-                          (setf (browser-pending browser) (list* :navigate url keys))
+                          ;; (the page that navigates is the referrer)
+                          (setf (browser-pending browser)
+                                (list* :navigate url
+                                       (append keys (list :referrer (page-url page)))))
                           (clairn.platform:schedule-tick 0))
               :scroll-to (lambda (x y)
                            (when (eq page (browser-page browser))
@@ -195,7 +198,8 @@ target.  Nothing changes when there is no target."
 
 (defun browser-load (browser url-string scroll-y &rest request)
   "Show the page at URL-STRING.  True when it could be loaded.  REQUEST:
-:method, :body and :content-type of a form submission."
+:method, :body and :content-type of a form submission, :referrer (the URL
+of the page that navigates)."
   (handler-case
       (let* ((url (or (clairn.url:parse-url url-string)
                       (error "~S is not a URL" url-string)))
@@ -204,7 +208,8 @@ target.  Nothing changes when there is no target."
              (script-y nil)            ; where the scripts scrolled while the page loaded
              (script-x 0d0))
         (cond
-          ((and current (clairn.url:url-fragment url) (null request)
+          ((and current (clairn.url:url-fragment url)
+                (loop for (key) on request by #'cddr always (eq key :referrer))
                 (clairn.url:url-equal url (page-url current) :fragment nil))
            ;; the same document: only scroll
            (setf (page-url current) url))
@@ -961,9 +966,11 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
          ;; (a middle click opens a link in a new tab in Chrome: not here)
          (let ((link (getf press :link)))
            (when (and link (= button 1) (equal link (link-at browser x y)))
-             (if (getf press :download)
-                 (browser-navigate browser link :download (getf press :download))
-                 (browser-navigate browser link))
+             (let ((referrer (and (browser-page browser) (page-url (browser-page browser)))))
+               (if (getf press :download)
+                   (browser-navigate browser link :download (getf press :download)
+                                                  :referrer referrer)
+                   (browser-navigate browser link :referrer referrer)))
              t)))
         (t nil)))))
 

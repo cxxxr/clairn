@@ -265,3 +265,51 @@
             (response-header (fetch "data:;charset=utf-8,x") "content-type"))
   (is-equal "text/plain;charset=US-ASCII" (response-header (fetch "data:foo,x") "content-type"))
   (is-equal :error (data-url-body "data:text/plain")))
+
+(deftest referer-under-the-default-policy
+  ;; strict-origin-when-cross-origin: the URL to the same origin (without the
+  ;; fragment and the credentials), the origin to another, none to http
+  (is-equal '(nil "https://example.com/" "https://example.com/a/?q" nil)
+            (list (request-referrer "https://example.com/a/" "http://example.com/x")
+                  (request-referrer "https://example.com/a/#f" "https://other.org/x")
+                  (request-referrer "https://u:p@example.com/a/?q#f" "https://example.com/y")
+                  (request-referrer "file:///tmp/a.html" "https://example.com/y")))
+  (is-equal "http://example.com/" (request-referrer "http://example.com/a" "https://example.com/b")))
+
+(defun header-of (name headers)
+  (cdr (assoc name headers :test #'string=)))
+
+(deftest request-headers-by-destination
+  (flet ((accept (destination)
+           (header-of "Accept" (request-headers "https://example.com/x"
+                                                :destination destination))))
+    (is-equal "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+              (accept :document))
+    (is-equal "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8" (accept :image))
+    (is-equal "text/css,*/*;q=0.1" (accept :style))
+    (is-equal "*/*" (accept :empty))
+    (is-equal "*/*" (accept :script)))
+  ;; an Accept that the request has is kept
+  (is-equal '(("Accept" . "application/json"))
+            (request-headers "https://example.com/x" :headers '(("Accept" . "application/json"))
+                                                     :destination :empty))
+  ;; a typed URL has no Referer
+  (is-equal nil (header-of "Referer" (request-headers "https://example.com/x")))
+  (is-equal "https://example.com/page"
+            (header-of "Referer" (request-headers "https://example.com/x" :destination :image
+                                                  :referrer "https://example.com/page#top"))))
+
+(deftest request-headers-origin
+  (flet ((origin (url &rest keys)
+           (header-of "Origin" (apply #'request-headers url :referrer "https://example.com/page"
+                                      keys))))
+    ;; fetch() and XMLHttpRequest: to another origin, or not GET or HEAD
+    (is-equal nil (origin "https://example.com/api" :destination :empty))
+    (is-equal "https://example.com" (origin "https://api.example.com/x" :destination :empty))
+    (is-equal "https://example.com" (origin "https://example.com/api" :destination :empty
+                                                                      :method "POST"))
+    ;; a form that posts, an image
+    (is-equal "https://example.com" (origin "https://example.com/post" :method "POST"))
+    (is-equal "null" (origin "http://example.com/post" :method "POST"))
+    (is-equal nil (origin "https://other.org/i.png" :destination :image))
+    (is-equal nil (origin "https://other.org/" :method "GET"))))

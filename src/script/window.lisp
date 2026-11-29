@@ -763,16 +763,6 @@ replaces the window that the frame had."
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
   "The headers of the request for the document of an iframe.")
 
-(defun request-referrer (from to)
-  "The Referer header of a request for the URL TO from a document at the URL
-FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
-  (let ((scheme (and from (clairn.url:url-scheme from))))
-    (cond ((not (member scheme '("http" "https") :test #'string=)) nil)
-          ((and (string= scheme "https") (string= (clairn.url:url-scheme to) "http")) nil)
-          ((string= (clairn.url:url-origin from) (clairn.url:url-origin to))
-           (clairn.url:url-string from :fragment nil))
-          (t (concat (clairn.url:url-origin from) "/")))))
-
 (defun load-frame-url (element url-string)
   "Navigate the iframe ELEMENT of the current window to URL-STRING."
   (let ((parent *window*)
@@ -793,16 +783,15 @@ FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
        (frame-window element)
        (queue-task (lambda () (fire-frame-load element))))
       (t
-       (let* ((fetch (host-fetch (window-host parent)))
-              (referrer (request-referrer (document-url (window-document parent)) url))
-              (headers (append *frame-request-headers*
-                               (and referrer (list (cons "Referer" referrer))))))
+       (let ((fetch (host-fetch (window-host parent))))
          (clairn.loop:start-async
           (window-loop parent)
           ;; (Fetch) the destination and the referrer of the request: servers
           ;; answer an iframe differently (MDN's runner.html is a warning
           ;; page at the top level, and forbidden without a Referer)
-          (lambda () (funcall fetch url-string :cache t :headers headers))
+          (lambda () (funcall fetch url-string :cache t :headers *frame-request-headers*
+                                                :referrer (document-url (window-document parent))
+                                                :destination :iframe))
           (lambda (&optional status reason headers body final)
             (declare (ignore reason))
             (unless (or (window-closed parent)

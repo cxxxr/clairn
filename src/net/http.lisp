@@ -10,7 +10,7 @@
            #:prescan-meta-charset #:content-type-charset #:content-type-mime
            #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
            #:response-encoding #:cookie-header-for #:store-cookie
-           #:*fetch-hook* #:data-url-response
+           #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:*profile-directory* #:profile-directory #:default-profile-directory
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))
@@ -57,7 +57,7 @@
               (unless (assoc "User-Agent" headers :test #'ascii-equal)
                 (line "User-Agent: ~A" *user-agent*))
               (unless (assoc "Accept" headers :test #'ascii-equal)
-                (line "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
+                (line "Accept: */*"))
               (line "Accept-Language: ~A" *accept-language*)
               (line "Accept-Encoding: gzip, deflate, br")
               (line "Connection: close")

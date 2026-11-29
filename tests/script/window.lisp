@@ -175,8 +175,8 @@
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache)
-                         (declare (ignore cache))
+                :fetch (lambda (url &key method headers body cache referrer destination)
+                         (declare (ignore cache referrer destination))
                          (push (list url method (cdr (assoc "Content-Type" headers :test #'string=))
                                      (and body (length body)))
                                requests)
@@ -189,15 +189,15 @@
     (is-equal '(("https://example.com/log?x=1" "POST" "text/plain;charset=UTF-8" 3)) requests)))
 
 (deftest iframe-request-says-its-destination
-  ;; Sec-Fetch-Dest: iframe and the Referer (MDN's runner.html is a warning
+  ;; Sec-Fetch-Dest: iframe and the referrer (MDN's runner.html is a warning
   ;; page without the one and forbidden without the other)
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache)
+                :fetch (lambda (url &key method headers body cache referrer destination)
                          (declare (ignore method body cache))
                          (push (list url (cdr (assoc "Sec-Fetch-Dest" headers :test #'string=))
-                                     (cdr (assoc "Referer" headers :test #'string=)))
+                                     (clairn.url:url-string referrer) destination)
                                requests)
                          (values 200 "OK" '(("content-type" . "text/html"))
                                  (clairn.util:string-to-utf8 "<!doctype html><p>in frame")
@@ -205,14 +205,7 @@
          (window (clairn.script:make-window document :host host)))
     (clairn.script:load-document-with-scripts window "<!doctype html><body><iframe src=f.html></iframe></body>")
     (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
-    (is-equal '(("https://example.com/a/f.html" "iframe" "https://example.com/a/")) requests)
-    (is-equal '(nil "https://example.com/" "https://example.com/a/?q")
-              (list (clairn.script::request-referrer (clairn.url:parse-url "https://example.com/a/")
-                                                     (clairn.url:parse-url "http://example.com/x"))
-                    (clairn.script::request-referrer (clairn.url:parse-url "https://example.com/a/#f")
-                                                     (clairn.url:parse-url "https://other.org/x"))
-                    (clairn.script::request-referrer (clairn.url:parse-url "https://example.com/a/?q#f")
-                                                     (clairn.url:parse-url "https://example.com/y"))))
+    (is-equal '(("https://example.com/a/f.html" "iframe" "https://example.com/a/" :iframe)) requests)
     (is-equal "in frame" (js window "document.querySelector('iframe').contentDocument.body.textContent"))))
 
 (deftest form-submission-sends-crlf-line-breaks

@@ -153,7 +153,9 @@ the error event of the Worker object."
         (let ((fetch (host-fetch (window-host parent))))
           (clairn.loop:start-async
            (window-loop parent)
-           (lambda () (funcall fetch url :cache t))
+           (lambda () (funcall fetch url :cache t
+                               :referrer (document-url (window-document parent))
+                               :destination :script))
            (lambda (&optional status reason headers body final)
              (declare (ignore reason))
              (unless (or (window-closed parent) (worker-terminated worker))

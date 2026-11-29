@@ -53,10 +53,11 @@
 
 (defun clear-resource-cache () (clrhash *resource-cache*))
 
-(defun fetch-resource (url &key referrer headers site-for-cookies)
+(defun fetch-resource (url &key referrer headers site-for-cookies (destination :document))
   "The response for URL (a string or URL), from the cache when there.
 NIL when the request fails.  HEADERS (an alist) are sent and are part of the key.
-SITE-FOR-COOKIES is as for clairn.net:fetch (part of the key when of another site)."
+REFERRER and DESTINATION are as for clairn.net:fetch.  SITE-FOR-COOKIES is as
+for clairn.net:fetch (part of the key when of another site)."
   (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
          (key (and url (clairn.url:url-string url :fragment nil))))
     (when (and key headers)
@@ -72,7 +73,8 @@ SITE-FOR-COOKIES is as for clairn.net:fetch (part of the key when of another sit
                            (when *log-fetches*
                              (format *error-output* "~&; fetch ~A~%" key))
                            (clairn.net:fetch url :referrer referrer :headers headers
-                                                    :site-for-cookies site-for-cookies))
+                                                    :site-for-cookies site-for-cookies
+                                                    :destination destination))
                        (error (e)
                          (when *log-fetches*
                            (format *error-output* "~&; fetch failed ~A: ~A~%" key e))
@@ -160,7 +162,8 @@ SITE-FOR-COOKIES is as for clairn.net:fetch (part of the key when of another sit
              (clairn.platform:pmap
               (lambda (import)
                 (let* ((url (clairn.url:parse-url (cdr import) base))
-                       (response (and url (fetch-resource url))))
+                       (response (and url (fetch-resource url :referrer base
+                                                                  :destination :style))))
                   (and response
                        (< (clairn.net:response-status response) 400)
                        (let* ((clairn.css:*base-url* url)
@@ -191,7 +194,8 @@ fetched (several at a time)."
                              (let ((url (link-url link base)))
                                (and url
                                     (not (cached-link-sheet link url))
-                                    (fetch-resource url))))
+                                    (fetch-resource url :referrer (clairn.dom:document-url document)
+                                                        :destination :style))))
                            links)
           do (setf (gethash link responses) response))
     (let ((sheets '()))
@@ -488,23 +492,31 @@ Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
     (setf (clairn.dom:document-url document) url)
     (finish-page page)))
 
+(defvar *document-referrer* nil
+  "While LOAD-PAGE makes its page: the Referer that the request for the
+document had (document.referrer), or NIL.")
+
 (defun load-page (url &key (width 1280) (height 720) scripting method body content-type
-                          download)
+                          download referrer)
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
 event loop of the page (RUN-PAGE-LOOP, or the ticks of the window).
 Signals DOWNLOAD-RESPONSE when the response is a file to save, or when
-DOWNLOAD (a link's download attribute: T or a file name) says so."
+DOWNLOAD (a link's download attribute: T or a file name) says so.
+REFERRER: the URL of the page that navigates (a link, a form, a script),
+NIL for a URL that the user gave."
   ;; pages that run scripts are fetched the way scripts see the browser
   ;; (navigator.userAgent): sites choose what they send by it
   (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
   (let* ((response (if (or body (and method (string/= method "GET")))
-                       (clairn.net:fetch url :method method :body body
+                       (clairn.net:fetch url :method method :body body :referrer referrer
                                              :headers (and content-type
                                                            (list (cons "Content-Type"
                                                                        content-type))))
-                       (clairn.net:fetch url)))
-         (final (clairn.net:response-url response)))
+                       (clairn.net:fetch url :referrer referrer)))
+         (final (clairn.net:response-url response))
+         (*document-referrer* (and referrer final
+                                   (clairn.net:request-referrer referrer final))))
     (when download
       (error 'download-response
              :response response
@@ -520,6 +532,8 @@ DOWNLOAD (a link's download attribute: T or a file name) says so."
                               :scripting scripting)))
         (setf (clairn.dom:document-url document) final
               (clairn.dom:document-encoding document) encoding)
+        (when *document-referrer*
+          (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         (finish-page page)))))
 
 ;;; ---- layout
@@ -718,13 +732,18 @@ unless the anchor went or the styles around it changed."
 (defvar *image-cache* (make-hash-table :test 'equal)
   "URL string -> decoded image, or :failed.")
 
-(defun fetch-image (url-string)
-  "The decoded image at URL-STRING (cached), or NIL."
+(defun fetch-image-resource (url-string referrer)
+  "The response for the image at URL-STRING, requested by the document at REFERRER."
+  (fetch-resource url-string :referrer referrer :destination :image))
+
+(defun fetch-image (url-string &key referrer)
+  "The decoded image at URL-STRING (cached), or NIL.  REFERRER: the URL of
+the document that shows it."
   (let ((cached (gethash url-string *image-cache*)))
     (cond ((eq cached :failed) nil)
           (cached cached)
           (t
-           (let* ((response (fetch-resource url-string))
+           (let* ((response (fetch-image-resource url-string referrer))
                   (image (and response
                               (< (clairn.net:response-status response) 400)
                               (handler-case
@@ -794,8 +813,9 @@ layout knows their sizes."
                   (pushnew url urls :test #'string=))))))))
     (let ((new (remove-if (lambda (url) (gethash url *image-cache*)) urls)))
       ;; the files are fetched several at a time, then decoded one by one
-      (clairn.platform:pmap #'fetch-resource new)
-      (dolist (url new) (fetch-image url)))
+      (let ((referrer (clairn.dom:document-url document)))
+        (clairn.platform:pmap (lambda (url) (fetch-image-resource url referrer)) new)
+        (dolist (url new) (fetch-image url :referrer referrer))))
     page))
 
 (defun page-image (page element)

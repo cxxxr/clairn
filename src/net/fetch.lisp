@@ -438,14 +438,76 @@ The query is part of the body; the fragment is not."
 (defvar *fetch-hook* nil
   "When true, a function called with the URL string of each request (for logs).")
 
+(defun as-url (url)
+  (if (stringp url) (parse-url url) url))
+
+(defun request-referrer (from to)
+  "The Referer header of a request for the URL TO from a document (or style
+sheet) at the URL FROM, under the default Referrer Policy
+strict-origin-when-cross-origin: the whole URL to the same origin, the
+origin to another, nothing from https to http.  NIL when none is sent."
+  (let* ((from (and from (as-url from)))
+         (to (as-url to))
+         (scheme (and from (url-scheme from))))
+    (cond ((not (member scheme '("http" "https") :test #'string=)) nil)
+          ((and (potentially-trustworthy-url-p from)
+                (not (potentially-trustworthy-url-p to)))
+           nil)
+          ((string= (url-origin from) (url-origin to))
+           (let ((url (copy-url from)))
+             (setf (url-username url) "" (url-password url) "")
+             (url-string url :fragment nil)))
+          (t (concat (url-origin from) "/")))))
+
+(defparameter *accept-headers*
+  ;; as Chrome (AVIF left out: it is not decoded)
+  '((:document . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    (:iframe . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+    (:image . "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+    (:style . "text/css,*/*;q=0.1"))
+  "The Accept header of a request for each destination; */* for the others
+(scripts, fonts, fetch() and XMLHttpRequest).")
+
+(defun request-headers (url &key (method "GET") headers referrer (destination :document))
+  "The headers of a request for URL: HEADERS, then Accept (unless HEADERS
+have one), Referer and Origin.  REFERRER is the URL of the document that
+makes the request (NIL for one that the user typed).  DESTINATION is
+:document, :iframe, :image, :style, :script, :font or :empty (fetch() and
+XMLHttpRequest, which are CORS requests: Origin goes to another origin)."
+  (let* ((url (as-url url))
+         (client (and referrer (as-url referrer)))
+         (client-origin (and client (url-origin client)))
+         (referer (and client (request-referrer client url)))
+         (origin
+           (and client-origin (string/= client-origin "null")
+                (cond ((and (eq destination :empty)
+                            (string/= client-origin (url-origin url)))
+                       client-origin)
+                      ((member method '("GET" "HEAD") :test #'string=) nil)
+                      ;; (Fetch) a request that is neither GET nor HEAD: its
+                      ;; origin, "null" where the policy sends no referrer
+                      ((eq destination :empty) client-origin)
+                      ((and (potentially-trustworthy-url-p client)
+                            (not (potentially-trustworthy-url-p url)))
+                       "null")
+                      (t client-origin)))))
+    (append headers
+            (and (not (assoc "Accept" headers :test #'ascii-equal))
+                 (list (cons "Accept" (or (cdr (assoc destination *accept-headers*)) "*/*"))))
+            (and referer (list (cons "Referer" referer)))
+            (and origin (list (cons "Origin" origin))))))
+
 (defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
-                        site-for-cookies)
+                        site-for-cookies (destination :document))
   "Fetch URL (a string or URL), following redirects.  The final RESPONSE.
-SITE-FOR-COOKIES is the URL of the top-level document of a subresource request
-(SameSite cookies are not sent to another site), or NIL."
+REFERRER (a URL or string) is the document that makes the request, and
+DESTINATION what it is for (see REQUEST-HEADERS): they give Referer, Origin
+and Accept.  SITE-FOR-COOKIES is the URL of the top-level document of a
+subresource request (SameSite cookies are not sent to another site), or NIL."
   (let ((url (if (stringp url)
                  (or (parse-url url) (http-error "invalid URL ~S" url))
-                 url)))
+                 url))
+        (referrer (and referrer (as-url referrer))))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
       (cond
@@ -460,9 +522,11 @@ SITE-FOR-COOKIES is the URL of the top-level document of a subresource request
          (return (make-response :status 200 :reason "OK" :url url
                                 :headers '(("content-type" . "text/html;charset=utf-8"))))))
       (let* ((cookie (cookie-header-for url :site-for-cookies site-for-cookies))
-             (request-headers (append headers
-                                      (and cookie (list (cons "Cookie" cookie)))
-                                      (and referrer (list (cons "Referer" referrer)))))
+             ;; (the Referer of each request of the redirects is for its URL)
+             (request-headers (append (request-headers url :method method :headers headers
+                                                           :referrer referrer
+                                                           :destination destination)
+                                      (and cookie (list (cons "Cookie" cookie)))))
              (response (http-request url :method method :headers request-headers :body body))
              (status (response-status response)))
         (dolist (set-cookie (response-headers-all response "set-cookie"))

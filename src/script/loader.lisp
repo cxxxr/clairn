@@ -52,7 +52,8 @@
 (defun fetch-script (url &optional element)
   "The text of the script at URL (a string), or NIL.  Blocks."
   (multiple-value-bind (status reason headers body)
-      (funcall (host-fetch (window-host *window*)) url :cache t)
+      (funcall (host-fetch (window-host *window*)) url :cache t
+               :referrer (document-url (window-document *window*)) :destination :script)
     (declare (ignore reason))
     (and status (< status 400) body
          (decode-script body headers element))))
@@ -315,7 +316,9 @@ the page was left, given back to the form controls in a task."
                        (append (wdata :ordered-scripts window) (list entry))))
                (clairn.loop:start-async
                 (window-loop window)
-                (lambda () (funcall fetch url :cache t))
+                (lambda () (funcall fetch url :cache t
+                                    :referrer (document-url (window-document window))
+                                    :destination :script))
                 (lambda (&optional status reason headers body &rest more)
                   (declare (ignore reason more))
                   (unless (window-closed window)

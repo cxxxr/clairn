@@ -180,7 +180,9 @@ style, the best faces whose unicode-range has a character of the text."
                                chosen))
                (new (subseq new 0 (min *web-font-limit* (length new))))
                (responses (clairn.platform:pmap
-                           (lambda (face) (fetch-resource (font-source-url face)))
+                           (lambda (face)
+                             (fetch-resource (font-source-url face)
+                                             :referrer (page-url page) :destination :font))
                            new)))
           (loop for face in new
                 for response in responses

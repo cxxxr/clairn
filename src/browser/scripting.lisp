@@ -427,17 +427,21 @@ breaks (see the textarea wrapping transformation in clairn.script)."
              (:scroll-height (max client-height (clairn.layout:box-scroll-height box)
                                   (nth-value 1 (clairn.layout:box-scroll-extent box)))))))))))
 
-(defun script-fetch (url &key (method "GET") headers body cache site-for-cookies)
+(defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
+                          (destination :empty))
   "The fetch of the host interface: status, reason, headers, body, final URL.
-SITE-FOR-COOKIES is the URL of the page (see clairn.net:fetch)."
+SITE-FOR-COOKIES is the URL of the page; REFERRER (the document that makes
+the request) and DESTINATION are as for clairn.net:fetch."
   (let ((response (if (and cache (string= method "GET") (null body))
-                      (fetch-resource url :headers headers :site-for-cookies site-for-cookies)
+                      (fetch-resource url :headers headers :site-for-cookies site-for-cookies
+                                          :referrer referrer :destination destination)
                       (handler-case
                           (progn
                             (when *log-fetches*
                               (format *error-output* "~&; fetch ~A ~A~%" method url))
                             (clairn.net:fetch url :method method :headers headers :body body
-                                                  :site-for-cookies site-for-cookies))
+                                                  :site-for-cookies site-for-cookies
+                                                  :referrer referrer :destination destination))
                         (error () nil)))))
     (and response
          (values (clairn.net:response-status response)
@@ -456,14 +460,17 @@ CALLBACK gets its URL and natural size (NIL when it fails)."
   (let ((url (handler-case (element-image-url (page-document page) element) (error () nil))))
     (flet ((finish (&rest ignore)
              (declare (ignore ignore))
-             (let ((image (and url (fetch-image url))))
+             (let ((image (and url (fetch-image url :referrer (page-url page)))))
                (funcall callback url
                         (and image (clairn.platform:image-width image))
                         (and image (clairn.platform:image-height image))))))
       (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
           (finish)
           (clairn.loop:start-async (page-loop page)
-                                   (lambda () (fetch-resource url) nil)
+                                   (lambda ()
+                                     (fetch-resource url :referrer (page-url page)
+                                                         :destination :image)
+                                     nil)
                                    #'finish)))))
 
 (defvar *restore-form-state* nil
@@ -615,7 +622,8 @@ when ELEMENT is inside a fixed box."
                  (let ((f (hook :navigate)))
                    (if f
                        (apply f url keys)
-                       (setf (getf (page-data page) :pending-navigation) (cons url keys)))))
+                       (setf (getf (page-data page) :pending-navigation)
+                             (list* url (append keys (list :referrer (page-url page))))))))
      :history-push (lambda (url replace state)
                      (let ((f (hook :history-push)))
                        (if f
@@ -727,6 +735,8 @@ content box; NIL when the frame has no document of its own."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        (when *document-referrer*
+          (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         ;; an engine from the start: scripts may ask for styles while the
         ;; document is still being parsed
         (setf (page-engine page)
@@ -741,7 +751,11 @@ content box; NIL when the frame has no document of its own."
         (handler-case
             (clairn.script:load-document-with-scripts
              window text :encoding encoding :form-state *restore-form-state*
-             :prefetch (lambda (urls) (clairn.platform:pmap #'fetch-resource urls)))
+             :prefetch (lambda (urls)
+                         (clairn.platform:pmap
+                          (lambda (url)
+                            (fetch-resource url :referrer final :destination :script))
+                          urls)))
           (error (e)
             (format *error-output* "~&; error while loading scripts: ~A~%" e)))
         (setf (page-sheets-dirty page) t)

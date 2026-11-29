@@ -3,12 +3,14 @@
 
 (in-package :clairn.script)
 
-(defun default-fetch (url &key (method "GET") headers body cache)
+(defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty))
   "Fetch with clairn.net.  Five values: status, reason, headers (alist),
-body (octets), final URL string; NIL when the request fails."
+body (octets), final URL string; NIL when the request fails.  REFERRER and
+DESTINATION are as for clairn.net:fetch."
   (declare (ignore cache))
   (let ((response (handler-case
-                      (clairn.net:fetch url :method method :headers headers :body body)
+                      (clairn.net:fetch url :method method :headers headers :body body
+                                            :referrer referrer :destination destination)
                     (error () nil))))
     (and response
          (values (clairn.net:response-status response)
@@ -53,7 +55,9 @@ body (octets), final URL string; NIL when the request fails."
          (body (value-octets body))
          (fetch (host-fetch (window-host window))))
     (flet ((request ()
-             (funcall fetch resolved :method method :headers headers :body body)))
+             (funcall fetch resolved :method method :headers headers :body body
+                                     :referrer (document-url (window-document window))
+                                     :destination :empty)))
       (cond
         (sync
          (multiple-value-bind (status reason response-headers response-body final) (request)
