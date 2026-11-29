@@ -1079,6 +1079,10 @@ itself drags.  True when the window has to be drawn again."
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
             nil)
+           ((and ctrl (not alt) (member name '(:c :x :v :a)) (browser-window browser))
+            ;; the clipboard, and select all
+            (clairn.script:user-clipboard-key (browser-window browser) name)
+            (take-selection-redraw browser))
            ((key-scroll-container browser name shift) t)
            (t
             (case name

@@ -33,6 +33,9 @@
     setTitle(title) { ipcRenderer.send('clairn-title', title); },
     // (tests wait for this: an event was handled and the window drawn)
     idle() { ipcRenderer.send('clairn-idle'); },
+    // (the system clipboard; null when the shell has none)
+    readClipboard() { try { return require('electron').clipboard.readText(); } catch (e) { return null; } },
+    writeClipboard(text) { try { require('electron').clipboard.writeText(text); } catch (e) {} },
     screen: document.getElementById('screen'),
     systemUi: info.systemUi || 'sans-serif',
   };

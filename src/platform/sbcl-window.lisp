@@ -29,6 +29,25 @@
         ((= sym #x4000003E) :f5)
         (t nil)))
 
+(defvar *clipboard* "" "The clipboard when no window runs (SDL's needs its video).")
+
+(defun clipboard-text ()
+  "The text on the clipboard: the system's while the window runs."
+  (if *window*
+      (let ((p (cffi:foreign-funcall "SDL_GetClipboardText" :pointer)))
+        (if (cffi:null-pointer-p p)
+            ""
+            (prog1 (cffi:foreign-string-to-lisp p :encoding :utf-8)
+              (cffi:foreign-funcall "SDL_free" :pointer p :void))))
+      *clipboard*))
+
+(defun set-clipboard-text (text)
+  (setf *clipboard* text)
+  (when *window*
+    (cffi:with-foreign-string (p text :encoding :utf-8)
+      (cffi:foreign-funcall "SDL_SetClipboardText" :pointer p :int)))
+  text)
+
 (defun sdl-modifiers ()
   "The modifier keys held now: (ctrl shift alt meta)."
   (let ((mod (cffi:foreign-funcall "SDL_GetModState" :int)))

@@ -2305,7 +2305,12 @@
     },
     connection: { effectiveType: "4g", downlink: 10, rtt: 50, saveData: false, addEventListener: noop, removeEventListener: noop },
     permissions: { query: () => Promise.resolve({ state: "denied", addEventListener: noop, removeEventListener: noop }) },
-    clipboard: { writeText: () => Promise.reject(new DOMException("Not allowed", "NotAllowedError")), readText: () => Promise.reject(new DOMException("Not allowed", "NotAllowedError")) },
+    // (the browser's clipboard: clipboard-text of src/platform)
+    clipboard: {
+      writeText: (text) => { $host.clipboardWrite(String(text)); return Promise.resolve(); },
+      readText: () => Promise.resolve($host.clipboardRead()),
+      addEventListener: noop, removeEventListener: noop,
+    },
     storage: { estimate: () => Promise.resolve({ quota: 1e9, usage: 0 }), persist: () => Promise.resolve(false), persisted: () => Promise.resolve(false) },
     locks: { request: (name, a, b) => Promise.resolve((typeof a === "function" ? a : b)({ name, mode: "exclusive" })) },
     mediaSession: { metadata: null, setActionHandler: noop, playbackState: "none" },
@@ -2625,6 +2630,13 @@
     setDragImage() {}
   }
   def("DataTransfer", DataTransfer);
+  // the clipboardData of copy, cut and paste (TEXT: what is pasted, or null)
+  helpers.makeClipboardData = (text) => {
+    const d = new DataTransfer();
+    if (text !== null) d.setData("text/plain", text);
+    return d;
+  };
+  helpers.clipboardDataText = (d) => d._data.has("text/plain") ? d._data.get("text/plain") : null;
   class CustomStateSet extends Set {}
   def("CustomStateSet", CustomStateSet);
   class DOMMatrix {

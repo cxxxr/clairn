@@ -1677,3 +1677,76 @@ when the drag changed its value."
       (when (and element (connected-p element)
                  (not (string= before (control-value element))))
         (fire-event element "change" :bubbles t)))))
+
+;;; ---- the clipboard: Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+A
+
+(defun control-selected-text (element)
+  "The text selected in the text control ELEMENT (\"\" for a password)."
+  (if (and (html-named-p element "input") (string= (input-type element) "password"))
+      ""
+      (multiple-value-bind (start end) (selection-range element)
+        (lisp-string (subseq (js-string (control-value element)) (min start end)
+                             (max start end))))))
+
+(defun clipboard-event-target (window control)
+  "Where copy, cut and paste go: the focused text control, else the element
+where the selection starts, else the body."
+  (or control
+      (let* ((object (wdata :selection window))
+             (r (and object (selection-state-range (unwrap object))))
+             (node (and r (dom-range-start-node r))))
+        (loop while (and node (not (element-p node)))
+              do (setf node (node-parent node)))
+        (and node (connected-p node) node))
+      (document-body (window-document window))
+      (document-element (window-document window))))
+
+(defun fire-clipboard-event (target type text)
+  "Dispatch the ClipboardEvent TYPE at TARGET with a clipboardData that has
+TEXT (or nothing).  The event (canceled or not) and its clipboardData."
+  (let* ((data (call-helper "makeClipboardData" (if text (js-string text) :null)))
+         (event (make-js-event "ClipboardEvent" type :bubbles t :cancelable t :composed t
+                                                     :fields (list "clipboardData" data))))
+    (values (dispatch-event target event) data)))
+
+(defun user-clipboard-key (window key)
+  "Ctrl and KEY (:c copy, :x cut, :v paste, :a select all) that the page
+did not take: copy, cut and paste fire, and unless the page cancels them,
+the selection (of the focused text control, else of the document) goes
+to the clipboard, is cut from the control, or the clipboard is pasted
+into it; a canceled copy puts on the clipboard what the page set with
+clipboardData.setData.  True when something was done."
+  (with-window (window)
+    (let* ((focus (focused-element window))
+           (control (and focus (html-named-p focus "input" "textarea") focus))
+           (editable (and control (text-control-p control))))
+      (case key
+        ((:c :x)
+         (let ((text (if control (control-selected-text control) (selection-string window)))
+               (type (if (eq key :c) "copy" "cut")))
+           (multiple-value-bind (proceed data)
+               (fire-clipboard-event (clipboard-event-target window control) type nil)
+             (cond ((not proceed)
+                    (let ((set (call-helper "clipboardDataText" data)))
+                      (when (stringp set)
+                        (clairn.platform:set-clipboard-text (lisp-string set)))))
+                   ((plusp (length text))
+                    (clairn.platform:set-clipboard-text text)
+                    (when (and (eq key :x) editable)
+                      (replace-selection control "" "deleteByCut" nil)))))
+           t))
+        (:v
+         (let ((text (clairn.platform:clipboard-text)))
+           (when (and (fire-clipboard-event (clipboard-event-target window control) "paste" text)
+                      editable (connected-p control))
+             (let ((text (if (html-named-p control "input")
+                             ;; (a line of text: no line breaks)
+                             (remove-if (lambda (c) (member (char-code c) '(10 13))) text)
+                             text)))
+               (when (plusp (length text))
+                 (replace-selection control text "insertFromPaste" text))))
+           t))
+        (:a
+         (unless control
+           (user-select-all window)
+           t))))))

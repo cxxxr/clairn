@@ -1147,3 +1147,16 @@
                 "pointerdown:d:0:1CSA mousedown:d:0:1CSA pointerup:d:0:0CSA mouseup:d:0:0CSA click:d:0:0CSA"
                 "none" "#x")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest copy-the-selection-and-select-all
+  ;; Ctrl+C copies what was selected with the mouse (as Chrome), Ctrl+V
+  ;; pastes it into the focused field; Ctrl+A outside a field selects the page
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0;font:16px sans-serif'><p id=p style='margin:0'>hello world</p><input id=t><script>log = []; addEventListener('copy', e => log.push('copy:' + e.target.id))</script>"
+                '("drag 2 46 40 46" "key Ctrl+C" "focus-on #t" "key Ctrl+V"
+                  "eval log.join() + ' ' + t.value"
+                  "eval document.activeElement.blur(); 1" "key Ctrl+A"
+                  "eval JSON.stringify(getSelection().toString())"))))
+    (is (member "copy:p hello" lines :test #'string=))
+    (is (member "\"hello world\"" lines :test #'string=))))

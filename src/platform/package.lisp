@@ -26,6 +26,7 @@
            #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
+           #:clipboard-text #:set-clipboard-text
            ;; things that happen later
            #:run-async #:post #:take-posted #:wait-for-posted #:schedule-tick
            #:run-shell-command))

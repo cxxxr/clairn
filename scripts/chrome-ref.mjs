@@ -220,8 +220,11 @@ try {
       const [key, code, vk, text] = k;
       const common = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers: mods };
       const t = (mods & 3) ? undefined : text;
+      // (the editing commands of the shortcuts are not run without being named)
+      const command = (mods & 2) && { c: 'copy', x: 'cut', v: 'paste', a: 'selectAll' }[base.toLowerCase()];
       await send('Input.dispatchKeyEvent', { type: t ? 'keyDown' : 'rawKeyDown', ...common,
-                                             ...(t ? { text: t, unmodifiedText: t } : {}) }, sessionId);
+                                             ...(t ? { text: t, unmodifiedText: t } : {}),
+                                             ...(command ? { commands: [command] } : {}) }, sessionId);
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...common }, sessionId);
     };
     // the middle of the first matching element with an area, brought into view (as Clairn)

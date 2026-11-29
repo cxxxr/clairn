@@ -511,6 +511,20 @@ of the host, or NIL when it cannot be decoded."
          (intern (string (char-upcase (char key 0))) :keyword))
         (t nil)))
 
+(defvar *clipboard* "" "The clipboard without the Electron shell.")
+
+(defun clipboard-text ()
+  "The text on the clipboard: the system's in the Electron shell."
+  (let* ((host (host))
+         (text (and host (js:call host "readClipboard"))))
+    (if (stringp text) text *clipboard*)))
+
+(defun set-clipboard-text (text)
+  (setf *clipboard* text)
+  (let ((host (host)))
+    (when host (js:call host "writeClipboard" text)))
+  text)
+
 (defun platform-button (button)
   "The button number of the window events (1 left, 2 middle, 3 right, 4
 back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."

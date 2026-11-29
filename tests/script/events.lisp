@@ -554,3 +554,21 @@ third</textarea><input id=i value='hello big world'></body>"))
     (clairn.script:user-mouse-down w a 5 5 :count 2)
     (clairn.script:user-mouse-up w a 5 5 :count 2)
     (is-equal "mousedown:a:2 mouseup:a:2 click:a:2 dblclick:a:2" (js w "log.splice(0).join(' ')"))))
+
+(deftest clipboard-copy-cut-paste
+  ;; Ctrl+C, X, V: copy, cut and paste fire with clipboardData; the page
+  ;; may cancel them or put its own text; navigator.clipboard
+  (let* ((w (make-test-window "<!doctype html><body><input id=t value='abcdef'><textarea id=ta></textarea><script>var log = []; for (const t of ['copy', 'cut', 'paste']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + JSON.stringify(e.clipboardData.getData('text/plain'))))</script></body>")))
+    (js w "t.focus(); t.setSelectionRange(1, 3)")
+    (clairn.script:user-clipboard-key w :x)
+    (is-equal "cut:t:\"\" adef" (js w "log.splice(0).join(' ') + ' ' + t.value"))
+    (js w "ta.focus()")
+    (clairn.script:user-clipboard-key w :v)
+    (is-equal "paste:ta:\"bc\" bc" (js w "log.splice(0).join(' ') + ' ' + ta.value"))
+    (js w "addEventListener('copy', e => { e.preventDefault(); e.clipboardData.setData('text/plain', 'mine') }, {once: true}); t.focus(); t.setSelectionRange(0, 2)")
+    (clairn.script:user-clipboard-key w :c)
+    (js w "addEventListener('paste', e => e.preventDefault(), {once: true}); ta.focus()")
+    (clairn.script:user-clipboard-key w :v)
+    (is-equal "copy:t:\"\" paste:ta:\"mine\" bc" (js w "log.splice(0).join(' ') + ' ' + ta.value"))
+    (js w "navigator.clipboard.writeText('from js').then(() => navigator.clipboard.readText()).then(s => log.push(s))")
+    (is-equal "from js" (js w "log.join()"))))

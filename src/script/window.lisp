@@ -393,6 +393,11 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
 
 ;;; ---- natives used by the prelude
 
+(defnative "clipboardRead" () (js-string (clairn.platform:clipboard-text)))
+(defnative "clipboardWrite" ((text :str))
+  (clairn.platform:set-clipboard-text text)
+  :undefined)
+
 (defnative "now" () (js-number (- (now-ms) (window-start-time *window*))))
 (defnative "timeOrigin" () (js-number (window-start-time *window*)))
 (defnative "userAgent" () (js-string (host-user-agent (window-host *window*))))
