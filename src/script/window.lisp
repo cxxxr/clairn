@@ -623,7 +623,7 @@ replaces the window that the frame had."
                    (make-host :fetch (host-fetch (window-host parent))
                               :user-agent (host-user-agent (window-host parent))))))
     (when old
-      (setf (window-closed old) t)
+      (destroy-window old)
       (setf (wdata :frames parent) (remove old (wdata :frames parent))))
     ;; the frame navigates itself; it has no history or title of its own
     (setf (host-navigate host)
@@ -765,10 +765,13 @@ replaces the window that the frame had."
                when w collect w))))
 
 (defun destroy-window (window)
-  "The page is left: its timers and tasks no longer run."
+  "The page is left: its timers and tasks no longer run, nor do those of
+its workers and frames."
   (setf (window-closed window) t)
   (dolist (worker (wdata :workers window))
     (terminate-worker worker))
+  (dolist (frame (wdata :frames window))
+    (unless (window-closed frame) (destroy-window frame)))
   (clairn.js:forget-finished-calls)
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))

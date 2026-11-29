@@ -789,3 +789,23 @@
       (browser-js browser "d.showModal(); 1")
       (is-equal "d2 body d1 d2 body d1" (tabs 6))
       (is-equal "body d2 d1 body" (tabs 4 t)))))
+
+#-clysm
+(deftest workers-of-a-frame-end-with-its-window
+  ;; the workers that a frame started are terminated when the window of
+  ;; the frame goes: the frame is removed, or navigates to another document
+  (let* ((browser (open-test-browser
+                   "<iframe id=f srcdoc=\"<script>var w = new Worker('data:text/javascript,setInterval(() => postMessage(1), 1)'); w.onmessage = () => parent.n = (parent.n || 0) + 1</script>\"></iframe><iframe id=g srcdoc=\"<script>var w = new Worker('data:text/javascript,1')</script>\"></iframe>"))
+         (window (clairn.browser::page-window (clairn.browser:browser-page browser))))
+    (flet ((frame-workers (id)
+             (let* ((e (clairn.dom:get-element-by-id (clairn.script:window-document window) id))
+                    (w (getf (clairn.dom:node-plist e) :content-window)))
+               (gethash :workers (clairn.script:window-data w)))))
+      (let ((wf (frame-workers "f")) (wg (frame-workers "g")))
+        (is-equal 1 (length wf))
+        (is-equal 1 (length wg))
+        (is-equal "true" (browser-js browser "String(n > 0)"))
+        (browser-js browser "f.remove(); g.srcdoc = 'other'; 1")
+        (clairn.browser::browser-run-loop browser)
+        (is (clairn.script::worker-terminated (first wf)))
+        (is (clairn.script::worker-terminated (first wg)))))))
