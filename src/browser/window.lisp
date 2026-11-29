@@ -256,6 +256,21 @@
     (setf (browser-url-focus browser) nil)
     (browser-navigate browser url)))
 
+(defvar *pointer* nil "The last known position of the pointer in the window: (x . y).")
+
+(defun scroll-container-under-pointer (browser dx dy)
+  "Scroll the innermost scroll container under the pointer that can still
+scroll by DX, DY.  True when one did (the page is painted again)."
+  (let ((page (browser-page browser)))
+    (when (and page *pointer* (page-boxes page) (>= (cdr *pointer*) +toolbar-height+))
+      (dolist (box (clairn.layout:scroll-container-at
+                    (page-boxes page) (car *pointer*)
+                    (+ (- (cdr *pointer*) +toolbar-height+) (browser-scroll-y browser)))
+                   nil)
+        (when (clairn.layout:scroll-box-by box dx dy)
+          (paint-page page)
+          (return t))))))
+
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
 :QUIT when the window is to be closed."
@@ -266,14 +281,18 @@
       (:init t)
       (:resize (browser-resize browser (second event) (third event)))
       (:wheel
-       ;; (:wheel dx dy): positive dy scrolls down, in px
-       (set-scroll browser (+ (browser-scroll-y browser) (third event))))
+       ;; (:wheel dx dy): positive dy scrolls down, in px.  A scroll container
+       ;; under the pointer scrolls first; when it is at its end, the page does.
+       (or (scroll-container-under-pointer browser (second event) (third event))
+           (set-scroll browser (+ (browser-scroll-y browser) (third event)))))
       (:mouse-move
+       (setf *pointer* (cons (second event) (third event)))
        (let ((link (link-at browser (second event) (third event))))
          (unless (equal link (browser-hover browser))
            (setf (browser-hover browser) link)
            t)))
       (:mouse-down
+       (setf *pointer* (cons (second event) (third event)))
        (destructuring-bind (x y &optional (button 1)) (rest event)
          (cond
            ((< y +toolbar-height+)

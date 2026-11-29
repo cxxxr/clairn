@@ -83,6 +83,82 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
          (not (member (box-kind box) '(:text :marker :br :viewport)))
          (not (eq (sref style +position+) :static)))))
 
+;;; ---- scroll containers
+
+(defun box-scrollable-p (box)
+  "True when BOX is a scroll container the user can scroll (overflow auto
+or scroll on an element)."
+  (let ((style (box-style box)) (node (box-node box)))
+    (and style node (null (box-pseudo box)) (element-p node)
+         (not (getf (box-plist box) :no-clip))
+         (not (member (box-kind box) '(:viewport :text :inline)))
+         (or (member (sref style +overflow-y+) '(:auto :scroll))
+             (member (sref style +overflow-x+) '(:auto :scroll))))))
+
+(defun box-scroll-extent (box)
+  "The width and height of the content of the scroll container BOX,
+measured from the top left of its padding box."
+  (let ((right 0d0) (bottom 0d0)
+        (left-edge (box-border-left box)) (top-edge (box-border-top box)))
+    (labels ((note (x y w h)
+               (setf right (max right (+ x w)) bottom (max bottom (+ y h))))
+             (walk (b ox oy)
+               (let* ((inline (eq (box-kind b) :inline))
+                      (bx (if inline ox (+ ox (box-x b))))
+                      (by (if inline oy (+ oy (box-y b)))))
+                 (unless (member (box-kind b) '(:text :br))
+                   (unless inline (note bx by (box-width b) (box-height b)))
+                   (unless (box-clips-p b)
+                     (dolist (line (box-lines b))
+                       (note (+ bx (line-x line)) (+ by (line-y line))
+                             (line-width line) (line-height line)))
+                     (dolist (child (box-children b)) (walk child bx by)))))))
+      (dolist (line (box-lines box))
+        (note (line-x line) (line-y line) (line-width line) (line-height line)))
+      (dolist (child (box-children box)) (walk child 0d0 0d0)))
+    (values (max 0d0 (+ (- right left-edge) (box-padding-right box)))
+            (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box))))))
+
+(defun scroll-box-by (box dx dy)
+  "Scroll the content of the scroll container BOX by DX, DY px, as far as
+it goes.  True when the scroll position changed."
+  (multiple-value-bind (content-width content-height) (box-scroll-extent box)
+    (multiple-value-bind (sx sy) (box-scroll-offset box)
+      (let* ((style (box-style box))
+             (view-width (- (box-width box) (box-border-left box) (box-border-right box)))
+             (view-height (- (box-height box) (box-border-top box) (box-border-bottom box)))
+             (max-x (if (member (sref style +overflow-x+) '(:auto :scroll))
+                        (max 0d0 (- content-width view-width))
+                        0d0))
+             (max-y (if (member (sref style +overflow-y+) '(:auto :scroll))
+                        (max 0d0 (- content-height view-height))
+                        0d0))
+             (nx (max 0d0 (min max-x (+ sx dx))))
+             (ny (max 0d0 (min max-y (+ sy dy)))))
+        (unless (and (= nx sx) (= ny sy))
+          (setf (getf (clairn.dom:node-plist (box-node box)) :scroll) (cons nx ny))
+          t)))))
+
+(defun scroll-container-at (viewport x y)
+  "The scroll containers at the page coordinates X, Y, innermost first."
+  (let ((found '())
+        (x (coerce x 'double-float)) (y (coerce y 'double-float)))
+    (labels ((walk (box ox oy)
+               (let* ((inline (eq (box-kind box) :inline))
+                      (bx (if inline ox (+ ox (box-x box))))
+                      (by (if inline oy (+ oy (box-y box)))))
+                 (unless (member (box-kind box) '(:text :br))
+                   (let ((inside (or inline
+                                     (and (>= x bx) (< x (+ bx (box-width box)))
+                                          (>= y by) (< y (+ by (box-height box)))))))
+                     (when (and inside (box-scrollable-p box)) (push box found))
+                     (when (or inside (not (box-clips-p box)))
+                       (multiple-value-bind (sx sy) (box-scroll-offset box)
+                         (dolist (child (box-children box))
+                           (walk child (- bx sx) (- by sy))))))))))
+      (walk viewport 0d0 0d0))
+    found))
+
 (defun hit-test (viewport x y)
   "The DOM node drawn topmost at the page coordinates X, Y, or NIL."
   (let ((x (coerce x 'double-float)) (y (coerce y 'double-float)))
@@ -140,6 +216,7 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
                (let* ((bx (+ ox (box-x box))) (by (+ oy (box-y box)))
                       (in (inside bx by (box-width box) (box-height box))))
                  (unless (and (box-clips-p box) (not in))
-                   (or (hit-children box bx by)
+                   (or (multiple-value-bind (sx sy) (box-scroll-offset box)
+                         (hit-children box (- bx sx) (- by sy)))
                        (and in (hittable box) (box-node box)))))))
       (hit-box viewport 0d0 0d0))))

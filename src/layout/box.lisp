@@ -30,7 +30,9 @@
    #:element-rect #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
-   #:box-content-x #:box-content-y #:text-box-string))
+   #:box-content-x #:box-content-y #:text-box-string
+   #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:scroll-container-at
+   #:box-scrollable-p))
 
 (in-package :clairn.layout)
 
@@ -139,32 +141,59 @@
 (defun box-content-x (box) (+ (box-border-left box) (box-padding-left box)))
 (defun box-content-y (box) (+ (box-border-top box) (box-padding-top box)))
 
+(defun box-scroll-offset (box)
+  "How far the content of the scroll container BOX is scrolled: x and y
+in px (kept on its element, so that it survives a new layout)."
+  (let* ((node (box-node box))
+         (scroll (and node (null (box-pseudo box)) (clairn.dom:element-p node)
+                      (getf (clairn.dom:node-plist node) :scroll))))
+    (if scroll
+        (values (car scroll) (cdr scroll))
+        (values 0d0 0d0))))
+
 (defun box-absolute-position (box)
   "The page coordinates of the top left corner of BOX's border box."
   (let ((x (box-x box)) (y (box-y box)))
     (do ((c (box-container box) (box-container c)))
         ((null c) (values x y))
-      (incf x (box-x c))
-      (incf y (box-y c)))))
+      (multiple-value-bind (sx sy) (box-scroll-offset c)
+        (incf x (- (box-x c) sx))
+        (incf y (- (box-y c) sy))))))
 
 (defun box-absolute-rect (box)
   "x, y, width and height of BOX's border box in page coordinates.  For an
 inline box: the bounding box of its fragments."
   (cond
     ((member (box-kind box) '(:inline :text :br))
-     (let ((container (box-container box))
+     (let ((continuations (getf (box-plist box) :continuations))
            (x0 nil) (y0 nil) (x1 nil) (y1 nil))
        (labels ((add (x y w h)
                   (setf x0 (if x0 (min x0 x) x) y0 (if y0 (min y0 y) y)
                         x1 (if x1 (max x1 (+ x w)) (+ x w))
                         y1 (if y1 (max y1 (+ y h)) (+ y h))))
-                (walk (b)
-                  (dolist (f (box-fragments b))
-                    (add (frag-x f) (frag-y f) (frag-width f) (frag-height f)))))
-         (walk box)
-         (if (and x0 container)
-             (multiple-value-bind (cx cy) (box-absolute-position container)
-               (values (+ cx x0) (+ cy y0) (- x1 x0) (- y1 y0)))
+                (add-fragments (b skip-empty)
+                  (let ((container (box-container b)))
+                    (when (and container (box-fragments b))
+                      (multiple-value-bind (cx cy) (box-absolute-position container)
+                        (dolist (f (box-fragments b))
+                          (unless (and skip-empty (not (plusp (frag-width f))))
+                            (add (+ cx (frag-x f)) (+ cy (frag-y f))
+                                 (frag-width f) (frag-height f)))))))))
+         (add-fragments box (and continuations t))
+         ;; an inline box broken around block-level boxes: its other pieces,
+         ;; and for each block the anonymous block around it (as wide as
+         ;; the container)
+         (dolist (c continuations)
+           (if (eq (box-kind c) :inline)
+               (add-fragments c t)
+               (let ((container (box-container c)))
+                 (if container
+                     (multiple-value-bind (cx cy) (box-absolute-position container)
+                       (add (+ cx (box-content-x container)) (+ cy (box-y c))
+                            (box-content-width container) (box-height c)))
+                     (add (box-x c) (box-y c) (box-width c) (box-height c))))))
+         (if x0
+             (values x0 y0 (- x1 x0) (- y1 y0))
              (values 0d0 0d0 0d0 0d0)))))
     (t
      (multiple-value-bind (x y) (box-absolute-position box)

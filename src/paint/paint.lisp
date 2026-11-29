@@ -460,18 +460,42 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
                       (mapcar (lambda (r) (max 0d0 (- r inset))) clip-radii))
                     1)
               (emit :clip cx cy cw ch)))
-        (cond ((member (box-kind box) '(:replaced :inline-replaced))
-               (paint-replaced box x y))
-              (t
-               (paint-contents box x y :backgrounds)
-               (when (getf (box-plist box) :collapsed-borders)
-                 (paint-collapsed-borders box x y))
-               (paint-contents box x y :floats)
-               (paint-contents box x y :inline)))
-        (when clip (emit (if clip-radii :unlayer :unclip))))
+        ;; the content of a scroll container is shifted by its scroll position
+        (multiple-value-bind (sx sy) (if clip (box-scroll-offset box) (values 0d0 0d0))
+          (let ((ox x) (oy y))
+            (setf x (- x sx) y (- y sy))
+            (cond ((member (box-kind box) '(:replaced :inline-replaced))
+                   (paint-replaced box x y))
+                  (t
+                   (paint-contents box x y :backgrounds)
+                   (when (getf (box-plist box) :collapsed-borders)
+                     (paint-collapsed-borders box x y))
+                   (paint-contents box x y :floats)
+                   (paint-contents box x y :inline)))
+            (when clip
+              ;; positioned boxes inside are clipped and scrolled too
+              (paint-positioned others)
+              (setf others '())
+              (when (box-scrollable-p box) (paint-scrollbar box ox oy sy))
+              (emit (if clip-radii :unlayer :unclip)))
+            (setf x ox y oy))))
       (paint-positioned others)
       (when translucent (emit :unlayer)))
     (when fixed (emit :unfixed))))
+
+(defun paint-scrollbar (box x y scroll-y)
+  "A thumb at the right edge of the scroll container BOX when its content
+is taller than it."
+  (multiple-value-bind (content-width content-height) (box-scroll-extent box)
+    (declare (ignore content-width))
+    (let ((view (- (box-height box) (box-border-top box) (box-border-bottom box))))
+      (when (and (> content-height (+ view 1)) (> view 20)
+                 (member (sref (box-style box) +overflow-y+) '(:auto :scroll)))
+        (let* ((thumb (max 16d0 (* view (/ view content-height))))
+               (top (+ y (box-border-top box)
+                       (* (- view thumb) (/ scroll-y (- content-height view))))))
+          (emit :rrect (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb
+                (make-color 120 120 120 0.5d0) (list 2.5d0 2.5d0 2.5d0 2.5d0)))))))
 
 (defun paint-contents (box x y phase)
   "Paint one PHASE of the contents of BOX (border box at X, Y)."
