@@ -575,6 +575,29 @@ scroll by DX, DY.  True when one did (the page is painted again)."
     (and page
          (ignore-errors (clairn.css:query-selector (page-document page) selector)))))
 
+(defun shown-element (browser selector)
+  "The first element matching SELECTOR that has a box with an area (what
+a user could click), scrolled into view."
+  (let* ((page (browser-page browser))
+         (element
+           (and page
+                (find-if (lambda (e)
+                           (and (clairn.dom:element-box e)
+                                (multiple-value-bind (x y w h) (clairn.layout:element-rect e)
+                                  (declare (ignore x y))
+                                  (and (plusp w) (plusp h)))))
+                         (ignore-errors
+                          (clairn.css:query-selector-all (page-document page) selector))))))
+    (when element
+      (multiple-value-bind (x y w h) (clairn.layout:element-rect element)
+        (declare (ignore x w))
+        (let ((middle (+ y (/ h 2)))
+              (top (browser-scroll-y browser))
+              (area (page-area-height browser)))
+          (unless (< top middle (+ top area))
+            (set-scroll browser (- middle (/ area 2)))))))
+    element))
+
 (defun element-center (browser element)
   "The window position of the middle of ELEMENT."
   (multiple-value-bind (x y w h) (clairn.layout:element-rect element)
@@ -605,7 +628,7 @@ Returns the browser."
           ((string= name "click")
            (browser-event browser (list :mouse-down (first numbers) (second numbers) 1)))
           ((member name '("click-on" "dblclick-on" "hover-on") :test #'string=)
-           (let ((element (selected-element browser rest)))
+           (let ((element (or (shown-element browser rest) (selected-element browser rest))))
              (if (and element (clairn.dom:element-box element))
                  (multiple-value-bind (x y) (element-center browser element)
                    (browser-event browser (list :mouse-move x y))

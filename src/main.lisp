@@ -124,8 +124,7 @@
 
 (define-command "boxes" (url &optional (width "1280") (height "720"))
   "boxes URL [WIDTH HEIGHT]: print the box tree after layout"
-  (let ((page (clairn.browser:load-page url :width (parse-integer width)
-                                            :height (parse-integer height))))
+  (let ((page (load-page* url :width (parse-integer width) :height (parse-integer height))))
     (clairn.layout:dump-boxes (clairn.browser:layout-page page))))
 
 (define-command "screenshot" (url file &optional (width "1280") (height "720") (full ""))

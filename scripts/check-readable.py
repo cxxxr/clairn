@@ -46,10 +46,42 @@ if not page[0]:
     print('clairn failed:', shown.stderr[-400:])
     sys.exit(2)
 
-# (the contents of a closed <details> are not shown, though Chrome lays them out)
-expr = '''document.querySelectorAll('details:not([open]) > :not(summary)').forEach((e) => e.remove()),
+# The text that Chrome shows: the text nodes that have boxes, are not
+# clipped to nothing by an ancestor (text for screen readers, collapsed
+# menus), not moved off the page and not an unselected <option>.  (Nothing
+# is removed from the page: scripts may react to that.)
+expr = '''window.__visibleText = (() => {
+  const out = []; let lastBlock = null;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const clipped = new Map();
+  const isClipped = (e) => {
+    if (!e || e === document.documentElement) return false;
+    if (clipped.has(e)) return clipped.get(e);
+    const r = e.getBoundingClientRect(), c = getComputedStyle(e);
+    const v = ((r.width <= 1.5 || r.height <= 1.5) && c.overflowX !== 'visible' && c.display !== 'inline') ||
+              (c.position === 'absolute' && (r.right < -500 || r.bottom + scrollY < -500)) ||
+              (e.localName === 'option' && !e.selected && !(e.closest('select') || {}).multiple) ||
+              Number(c.opacity) === 0 ||
+              isClipped(e.parentElement);
+    clipped.set(e, v);
+    return v;
+  };
+  for (let n; (n = walker.nextNode());) {
+    const e = n.parentElement;
+    if (!e || !n.data.trim()) continue;
+    range.selectNodeContents(n);
+    if (![...range.getClientRects()].some((r) => r.width > 0 && r.height > 0)) continue;
+    if (getComputedStyle(e).visibility !== 'visible' || isClipped(e)) continue;
+    let block = e;
+    while (block && /^(inline|contents)$/.test(getComputedStyle(block).display)) block = block.parentElement;
+    out.push((block === lastBlock ? '' : '\\n') + n.data);
+    lastBlock = block;
+  }
+  return out.join('');
+})(),
 JSON.stringify({
-  text: document.body.innerText,
+  text: window.__visibleText,
   images: [...document.images].filter((i) => i.naturalWidth > 0 && i.getClientRects().length > 0 && i.getBoundingClientRect().width > 0).length,
   links: [...document.querySelectorAll('a[href]')].filter((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length,
   height: document.documentElement.scrollHeight })'''
@@ -61,6 +93,8 @@ ref = json.loads(chrome.stdout)
 # be cut where an element starts)
 ordered = sorted(texts, key=lambda t: (t[1] + t[3] // 2, t[0]))
 runs, previous = [], None
+# (text that is clipped away entirely is not shown: text for screen readers)
+ordered = [t for t in ordered if t[4] > 0]
 for t in ordered:
     if previous and abs((t[1] + t[3] / 2) - (previous[1] + previous[3] / 2)) < max(t[3], previous[3]) / 2 \
        and abs(t[0] - (previous[0] + previous[2])) <= 1.5:
@@ -78,6 +112,7 @@ covered = total - sum(missing.values())
 
 # overlap: two text rectangles that share more than 60% of the smaller one
 overlaps = 0
+texts = [t for t in texts if t[4] > 0]
 texts.sort(key=lambda t: t[1])
 for i, a in enumerate(texts):
     for b in texts[i + 1:]:
@@ -102,12 +137,19 @@ def report(name, good, detail):
     ok = ok and good
     print('%-8s %s  %s' % (name, 'ok  ' if good else 'FAIL', detail))
 
-report('text', total == 0 or covered >= 0.985 * total,
+# (with scripts, the two loads do not carry exactly the same articles)
+report('text', total == 0 or covered >= (0.97 if js else 0.985) * total,
        '%d of %d words shown (%.1f%%)%s' % (covered, total, 100.0 * covered / max(total, 1),
                                             '' if not missing else '; missing e.g. ' + ' '.join(list(missing)[:8])))
 report('overlap', overlaps <= max(2, len(texts) // 200), '%d overlapping pairs among %d texts' % (overlaps, len(texts)))
 report('hidden', len(hidden) <= max(2, len(texts) // 100), '%d texts cut off or outside' % len(hidden))
 report('images', len(images) >= ref['images'] * 0.9 - 1, '%d drawn, Chrome displays %d' % (len(images), ref['images']))
-report('links', abs(len(links) - ref['links']) <= max(2, ref['links'] * 0.05), '%d with a box, Chrome %d' % (len(links), ref['links']))
-report('height', abs(page[1] - ref['height']) <= max(40, 0.1 * ref['height']), 'page height %d, Chrome %d' % (page[1], ref['height']))
+# With scripts, a page is not the same on every load: advertisements that the
+# (headless) reference Chrome is not served add links and height to ours.
+report('links', (len(links) >= ref['links'] * 0.95 - 2 and len(links) <= ref['links'] * 1.3 + 2) if js
+       else abs(len(links) - ref['links']) <= max(2, ref['links'] * 0.05),
+       '%d with a box, Chrome %d' % (len(links), ref['links']))
+report('height', (0.9 * ref['height'] - 40 <= page[1] <= 1.4 * ref['height'] + 40) if js
+       else abs(page[1] - ref['height']) <= max(40, 0.1 * ref['height']),
+       'page height %d, Chrome %d' % (page[1], ref['height']))
 sys.exit(0 if ok else 1)

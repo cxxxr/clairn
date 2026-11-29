@@ -1,0 +1,44 @@
+#!/bin/sh
+# M7: the target sites can be viewed with their scripts running, on SBCL and
+# clysm.  For each site:
+#   readable  scripts/check-readable.py --js (the text Chrome shows is shown,
+#             nothing overlaps or is cut off, images and links are there)
+#   layout    scripts/layout-diff --js --relative: the border boxes of the
+#             elements against Chrome's, at least 85 % agreeing.  (The pages
+#             are not the same on every load: advertisements and news differ.)
+#   follow    a link of the page is clicked (by its selector) and the browser
+#             arrives at another page, then goes back
+#   scripts/check-m7-sites [sbcl|clysm]...
+# TodoMVC is checked by scripts/check-m7.
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# = 0 ] && set -- sbcl clysm
+status=0
+quiet='^;\|^[0-9]*: \|^    at \|^\[\(error\|warn\|log\|info\)\]\|^https://goo\.gle'
+
+site() {   # site IMPL URL LINK-SELECTOR
+  echo "== $1 $2"
+  python3 "$here/check-readable.py" "$2" "$1" --js 2>&1 | grep -v "$quiet" | grep -v 'ok  ' && status=1
+  result=$("$here/layout-diff" "$2" --js --relative $( [ "$1" = clysm ] && echo --clysm ) 2>/dev/null | tail -1)
+  percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
+  if [ -n "$percent" ] && [ "${percent%.*}" -ge 85 ]; then
+    echo "layout   ok    $result"
+  else
+    echo "layout   FAIL  $result"; status=1
+  fi
+  followed=$("$here/clairn-$1" open "$2" "click-on $3" "wait 3000" print-url back print-url 2>/dev/null |
+             grep '^url ' | tr '\n' ' ')
+  first=$(echo "$followed" | awk '{print $2}'); second=$(echo "$followed" | awk '{print $4}')
+  if [ -n "$first" ] && [ "$first" != "$2" ] && [ "$second" = "$2" ]; then
+    echo "follow   ok    $first, and back"
+  else
+    echo "follow   FAIL  $followed"; status=1
+  fi
+}
+
+for impl in "$@"; do
+  site "$impl" https://www.nhk.or.jp/ 'a[href*="/nhkone/"]'
+  site "$impl" https://github.com/cxxxr/clysm 'a[href$="/clysm/issues"]'
+  site "$impl" https://www.yahoo.co.jp/ 'a[href*="news.yahoo.co.jp/pickup"]'
+  site "$impl" https://zenn.dev/ 'a[href^="/topics"], a[href*="/articles/"]'
+done
+exit $status

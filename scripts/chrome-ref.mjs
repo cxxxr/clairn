@@ -107,6 +107,19 @@ try {
   await send('Page.enable', {}, sessionId);
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
+  // requests in flight, for pages that scripts build
+  let inflight = 0, lastNetwork = Date.now();
+  if (!nojs) {
+    await send('Network.enable', {}, sessionId);
+    const open = new Set();
+    listeners.push((msg) => {
+      if (msg.sessionId !== sessionId || !msg.params) return;
+      if (msg.method === 'Network.requestWillBeSent') open.add(msg.params.requestId);
+      else if (msg.method === 'Network.loadingFinished' || msg.method === 'Network.loadingFailed') open.delete(msg.params.requestId);
+      else return;
+      inflight = open.size; lastNetwork = Date.now();
+    });
+  }
   const loaded = waitFor('Page.loadEventFired', sessionId, 20000);
   // (not awaited: navigating to a host that does not answer never returns)
   send('Page.navigate', { url }, sessionId).catch(() => {});
@@ -117,7 +130,9 @@ try {
     // changed for 2 s (at most 20 s)
     let last = -1, since = Date.now();
     const start = Date.now();
-    while (Date.now() - start < 20000 && Date.now() - since < 2000) {
+    // ... and no request has started or ended for 1.5 s (a few may stay open)
+    while (Date.now() - start < 20000 &&
+           (Date.now() - since < 2000 || Date.now() - lastNetwork < 1500)) {
       const { result } = await send('Runtime.evaluate',
         { expression: 'document.getElementsByTagName("*").length', returnByValue: true }, sessionId);
       if (result.value !== last) { last = result.value; since = Date.now(); }
