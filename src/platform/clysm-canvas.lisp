@@ -239,6 +239,16 @@
   "The name of the family used when a style names no installed font."
   "sans-serif")
 
+(defvar *system-ui-family* nil)
+
+(defun system-ui-family ()
+  "The family that system-ui stands for (the shell asks fontconfig)."
+  (or *system-ui-family*
+      (setf *system-ui-family*
+            (let* ((host (host))
+                   (name (and host (js:get host "systemUi"))))
+              (if (and (stringp name) (plusp (length name))) name "sans-serif")))))
+
 (defun css-font-string (families size weight italic)
   (with-output-to-string (out)
     (when italic (write-string "italic " out))
@@ -249,9 +259,17 @@
           (format out "~Dpx " whole)
           (format out "~D.~3,'0Dpx " whole fraction)))
     (let ((first t))
-      (dolist (family (or families '(:standard)))
+      ;; (generic families that Chrome on Linux does not know are left out,
+      ;; as on SBCL: the next family is used)
+      (dolist (family (or (remove-if (lambda (f)
+                                       (member f '(:ui-sans-serif :ui-serif :ui-monospace
+                                                   :ui-rounded :math :fangsong)))
+                                     families)
+                          '(:standard)))
         (if first (setf first nil) (write-string ", " out))
         (cond ((eq family :standard) (write-string "\"clairn standard font\"" out))
+              ((eq family :system-ui)
+               (format out "\"~A\"" (system-ui-family)))
               ((keywordp family) (write-string (string-downcase (symbol-name family)) out))
               (t (write-char #\" out)
                  (loop for c across family

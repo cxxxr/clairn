@@ -61,6 +61,9 @@ app.whenReady().then(() => {
   ipcMain.on('clairn-args', (event) => {
     event.returnValue = {
       args,
+      // system-ui is the family that fontconfig gives for sans-serif, as on SBCL
+      // and in Chrome without a desktop's settings
+      systemUi: fcFamily('sans-serif'),
       wasm: process.env.CLAIRN_WASM || path.join(__dirname, '..', 'build', 'clairn.wasm'),
       clysmRoot: process.env.CLYSM_ROOT || path.join(process.env.HOME, 'src', 'clysm'),
       cwd: process.cwd(),

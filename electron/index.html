@@ -34,6 +34,7 @@
     // (tests wait for this: an event was handled and the window drawn)
     idle() { ipcRenderer.send('clairn-idle'); },
     screen: document.getElementById('screen'),
+    systemUi: info.systemUi || 'sans-serif',
   };
   window.addEventListener('error', (e) => { write(`error: ${e.message}\n`, 2); });
   window.addEventListener('unhandledrejection', (e) => {
