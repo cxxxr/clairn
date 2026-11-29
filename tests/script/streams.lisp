@@ -1,0 +1,86 @@
+;;;; Streams: ReadableStream (default and byte controllers, readers, tee,
+;;;; pipes, async iteration), WritableStream, TransformStream, the queuing
+;;;; strategies, TextEncoderStream and TextDecoderStream, and the bodies of
+;;;; Response, Request, Blob and fetch as streams.
+
+(in-package :clairn.script.tests)
+
+(defparameter *streams-helpers*
+  "var out = [];
+   var collect = async (rs) => { const a = []; for await (const c of rs) a.push(typeof c === 'string' ? c : Array.from(c).join('.')); return a.join('|'); };
+   'x'")
+
+(deftest readable-stream-source
+  (js-all "<!doctype html><body></body>"
+    *streams-helpers* "x"
+    ;; start, enqueue and close of the underlying source (the minimal stream ignored them)
+    "let ctl; const rs = new ReadableStream({ start(c) { ctl = c; } }); ctl.enqueue('a'); ctl.enqueue('b'); ctl.close(); collect(rs).then(v => out.push(v)); 'x'" "x"
+    "out.join()" "a|b"
+    "out = []; let i = 0; collect(new ReadableStream({ pull(c) { if (i < 3) c.enqueue('p' + i++); else c.close(); } })).then(v => out.push(v)); 'x'" "x"
+    "out.join()" "p0|p1|p2"
+    "let c2; new ReadableStream({ start(x) { c2 = x; } }, { highWaterMark: 3 }); const a = [c2.desiredSize]; c2.enqueue(1); a.push(c2.desiredSize); c2.close(); a.push(c2.desiredSize); a.join()" "3,2,2"
+    "out = []; new ReadableStream({ start(c) { c.error(new RangeError('x')); } }).getReader().read().catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "RangeError"
+    "const r3 = new ReadableStream(); const rd = r3.getReader(); const l = [r3.locked]; rd.releaseLock(); l.push(r3.locked); try { r3.getReader(); r3.getReader(); } catch (e) { l.push(e.name); } l.join()" "true,false,TypeError"
+    "out = []; let why; const r4 = new ReadableStream({ cancel(r) { why = r; } }); r4.cancel('because').then(() => r4.getReader().read()).then(r => out.push(why + r.done)); 'x'" "x"
+    "out.join()" "becausetrue"
+    "out = []; const [t1, t2] = new ReadableStream({ start(c) { c.enqueue('a'); c.enqueue('b'); c.close(); } }).tee(); collect(t1).then(v => collect(t2).then(w => out.push(v + '/' + w))); 'x'" "x"
+    "out.join()" "a|b/a|b"
+    "out = []; collect(ReadableStream.from(['x', 'y'])).then(v => out.push(v)); 'x'" "x"
+    "out.join()" "x|y"
+    "out = []; let canceled = false; const r5 = new ReadableStream({ pull(c) { c.enqueue('z'); }, cancel() { canceled = true; } }); (async () => { for await (const c of r5) break; out.push(canceled + ',' + r5.locked); })(); 'x'" "x"
+    "out.join()" "true,false"
+    "const e = []; for (const f of [() => new ReadableStream(null), () => new ReadableStream({ type: 'x' }), () => new ReadableStream({}, { highWaterMark: -1 }), () => new ReadableStreamDefaultController()]) { try { f(); e.push('ok'); } catch (x) { e.push(x.name); } } e.join()" "TypeError,TypeError,RangeError,TypeError"
+    "const s = new CountQueuingStrategy({ highWaterMark: 4 }); s.highWaterMark + ',' + s.size() + ',' + new ByteLengthQueuingStrategy({ highWaterMark: 1 }).size(new Uint8Array(5))" "4,1,5"))
+
+(deftest readable-byte-stream
+  (js-all "<!doctype html><body></body>"
+    *streams-helpers* "x"
+    "out = []; (async () => { const rs = new ReadableStream({ type: 'bytes', start(c) { c.enqueue(new Uint8Array([1, 2, 3, 4, 5])); c.close(); } }); const r = rs.getReader({ mode: 'byob' }); let res = await r.read(new Uint8Array(2)); out.push(Array.from(res.value).join('.') + res.done); res = await r.read(new Uint8Array(4)); out.push(Array.from(res.value).join('.') + res.done); res = await r.read(new Uint8Array(4)); out.push(res.value.length + '' + res.done); })(); 'x'" "x"
+    "out.join()" "1.2false,3.4.5false,0true"
+    "out = []; new ReadableStream({ type: 'bytes', pull(c) { const v = c.byobRequest.view; v[0] = 9; v[1] = 8; c.byobRequest.respond(2); c.close(); } }).getReader({ mode: 'byob' }).read(new Uint8Array(4)).then(res => out.push(Array.from(res.value).join('.') + res.done)); 'x'" "x"
+    "out.join()" "9.8false"
+    "out = []; new ReadableStream({ type: 'bytes', autoAllocateChunkSize: 8, pull(c) { c.byobRequest.view[0] = 7; c.byobRequest.respond(1); c.close(); } }).getReader().read().then(res => out.push(res.value.constructor.name + res.value.length + res.value[0])); 'x'" "x"
+    "out.join()" "Uint8Array17"
+    "out = []; const [b1, b2] = new ReadableStream({ type: 'bytes', start(c) { c.enqueue(new Uint8Array([1, 2])); c.close(); } }).tee(); b1.getReader({ mode: 'byob' }).read(new Uint8Array(4)).then(r => collect(b2).then(v => out.push(Array.from(r.value).join('.') + '/' + v))); 'x'" "x"
+    "out.join()" "1.2/1.2"))
+
+(deftest writable-and-transform-streams
+  (js-all "<!doctype html><body></body>"
+    *streams-helpers* "x"
+    "out = []; const got = []; new ReadableStream({ start(c) { c.enqueue(1); c.enqueue(2); c.close(); } }).pipeTo(new WritableStream({ write(ch) { got.push(ch); }, close() { got.push('closed'); } })).then(() => out.push(got.join())); 'x'" "x"
+    "out.join()" "1,2,closed"
+    "out = []; const ts = new TransformStream({ transform(ch, c) { c.enqueue(ch.toUpperCase()); }, flush(c) { c.enqueue('!'); } }); collect(new ReadableStream({ start(c) { c.enqueue('ab'); c.enqueue('cd'); c.close(); } }).pipeThrough(ts)).then(v => out.push(v)); 'x'" "x"
+    "out.join()" "AB|CD|!"
+    "out = []; const log = []; const w = new WritableStream({ write(c) { log.push('w' + c); return new Promise(r => setTimeout(r, 5)); }, close() { log.push('c'); } }, { highWaterMark: 2 }).getWriter(); log.push(w.desiredSize); w.write(1); log.push(w.desiredSize); w.write(2); w.write(3); log.push(w.desiredSize); w.close().then(() => { log.push(w.desiredSize); out.push(log.join()); }); 'x'" "x"
+    "out.join()" "2,1,-1,w1,w2,w3,c,0"
+    "out = []; let why; const ws = new WritableStream({ abort(r) { why = r; } }); ws.abort('stop').then(() => ws.getWriter().write(1)).catch(e => out.push(why + ':' + e)); 'x'" "x"
+    "out.join()" "stop:stop"
+    "out = []; const w2 = new WritableStream({ write() { throw new TypeError('bad'); } }).getWriter(); w2.write(1).catch(e => w2.closed.catch(e2 => out.push(e.message + e2.message))); 'x'" "x"
+    "out.join()" "badbad"
+    "out = []; const ac = new AbortController(); const p = new ReadableStream({ pull() { return new Promise(() => {}); } }).pipeTo(new WritableStream(), { signal: ac.signal }); ac.abort(); p.catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "AbortError"
+    "out = []; const tes = new TextEncoderStream(); const tw = tes.writable.getWriter(); tw.write('\\u3042'); tw.write('\\ud83d'); tw.write('\\ude00'); tw.close(); collect(tes.readable).then(v => out.push(v)); 'x'" "x"
+    "out.join()" "227.129.130|240.159.152.128"
+    "out = []; const tds = new TextDecoderStream(); const dw = tds.writable.getWriter(); const bs = new TextEncoder().encode('\\u65e5\\u672c'); dw.write(bs.slice(0, 2)); dw.write(bs.slice(2)); dw.close(); collect(tds.readable).then(v => out.push(tds.encoding + ':' + (v === '\\u65e5\\u672c'))); 'x'" "x"
+    "out.join()" "utf-8:true"))
+
+(deftest bodies-as-streams
+  (js-all "<!doctype html><body></body>"
+    *streams-helpers* "x"
+    ;; new Response(readableStream) reads the stream (it gave an empty body)
+    "out = []; const enc = new TextEncoder(); new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode('xy')); c.enqueue(enc.encode('z')); c.close(); } })).text().then(t => out.push(t)); 'x'" "x"
+    "out.join()" "xyz"
+    "out = []; const r = new Response('hello'); const b = r.body; const a = [b === r.body, b instanceof ReadableStream, r.bodyUsed]; b.getReader().read().then(c => { a.push(c.value.constructor.name, r.bodyUsed); return r.text(); }).catch(e => { a.push(e.name); out.push(a.join()); }); 'x'" "x"
+    "out.join()" "true,true,false,Uint8Array,true,TypeError"
+    "out = []; const r2 = new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([97, 98])); c.close(); } })); const r3 = r2.clone(); r2.text().then(t => r3.text().then(u => out.push(t + u + r2.bodyUsed))); 'x'" "x"
+    "out.join()" "ababtrue"
+    "out = []; new Response(new Blob(['blob', '!']).stream()).text().then(t => out.push(t)); 'x'" "x"
+    "out.join()" "blob!"
+    "out = []; fetch('data:text/plain,abc').then(r => { const rd = r.body.getReader(); return rd.read().then(c => rd.read().then(d => out.push(new TextDecoder().decode(c.value) + d.done))); }); 'x'" "x"
+    "out.join()" "abctrue"
+    "out = []; new Request('https://example.com/', { method: 'POST', body: new ReadableStream({ start(c) { c.enqueue(new Uint8Array([104, 105])); c.close(); } }), duplex: 'half' }).text().then(t => out.push(t)); 'x'" "x"
+    "out.join()" "hi"
+    ;; reading a body takes a task, as in browsers: the stream read first finishes first
+    "out = []; let ctl; const rs = new ReadableStream({ start(c) { ctl = c; } }); ctl.enqueue('a'); ctl.close(); (async () => { const rd = rs.getReader(); let s = ''; for (;;) { const { done, value } = await rd.read(); if (done) break; s += value; } out.push('rs:' + s); })(); new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([120])); c.close(); } })).text().then(t => out.push('resp:' + t)); 'x'" "x"
+    "out.join()" "rs:a,resp:x"))

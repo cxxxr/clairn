@@ -256,7 +256,8 @@
                (:file "events")
                (:file "window")
                (:file "traversal")
-               (:file "worker")))
+               (:file "worker")
+               (:file "streams")))
 
 ;;; ---- the browser
 
