@@ -330,6 +330,15 @@
       (key :e)
       (key :l)
       (is-equal "elder" (js w "s.value"))
+      ;; letters as text (the window sends a letter as a key and as text:
+      ;; it counts once)
+      (fresh)
+      (clairn.script:user-type-text w "c")
+      (is-equal "cherry" (js w "s.value"))
+      (fresh)
+      (key :b)
+      (clairn.script:user-type-text w "b")
+      (is-equal "blueberry" (js w "s.value"))
       ;; the open list
       (js w "s.value = 'apple'; log = []")
       (is (key :return))

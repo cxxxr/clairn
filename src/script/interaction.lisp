@@ -653,16 +653,19 @@ NIL when it finds nothing, or a disabled option."
       (:end (next-valid-option options (length options) -1 1))
       (:page-up (next-valid-option options index -1 3))
       (:page-down (next-valid-option options index 1 3))
-      (t (let ((name (and (keywordp key) (symbol-name key))))
-           (when (and name (= (length name) 1)
-                      (or (ascii-alpha-p (char name 0)) (ascii-digit-p (char name 0))))
-             (type-ahead-option select options current (char name 0))))))))
+      (t (let ((c (key-character key)))
+           (when c (type-ahead-option select options current c)))))))
+
+(defun key-character (key)
+  "The letter or digit of KEY (a keyword such as :c, or a character), or NIL."
+  (let ((c (cond ((characterp key) key)
+                 ((and (keywordp key) (= (length (symbol-name key)) 1))
+                  (ascii-downcase-char (char (symbol-name key) 0))))))
+    (and c (ascii-alphanumeric-p c) c)))
 
 (defun select-navigation-key-p (key)
   (or (member key '(:up :down :home :end :page-up :page-down))
-      (and (keywordp key) (= (length (symbol-name key)) 1)
-           (let ((c (char (symbol-name key) 0)))
-             (or (ascii-alpha-p c) (ascii-digit-p c))))))
+      (key-character key)))
 
 (defun select-key (window select key)
   "A key on the focused drop-down SELECT (as Chrome).  Closed, the keys
@@ -671,6 +674,9 @@ move the highlight of the list; Enter or Space chooses it and closes the
 list, and so do Escape and Tab.  True when the key was for the select."
   (let ((open (eq (open-select window) select)))
     (cond ((select-navigation-key-p key)
+           (when (keywordp key)
+             ;; (the window may send the same letter again as text)
+             (setf (wdata :select-typed window) (key-character key)))
            (if open
                (let ((next (select-key-option select key (select-highlight select))))
                  (when next (set-select-highlight select next)))
@@ -1179,9 +1185,17 @@ DELETE: :back or :forward removes the character next to a collapsed caret,
                  (when (and (dispatch-key-event window "keydown" c)
                             (dispatch-key-event window "keypress" c))
                    (let ((target (focused-element window)))
-                     (when (and target (text-control-p target))
-                       (setf handled t)
-                       (replace-selection target (string c) "insertText" (string c)))))
+                     (cond ((and target (text-control-p target))
+                            (setf handled t)
+                            (replace-selection target (string c) "insertText" (string c)))
+                           ((and target (html-named-p target "select")
+                                 (not (has-attribute target "multiple"))
+                                 (not (control-disabled-p target)) (key-character c))
+                            ;; type-ahead, unless the key already did it
+                            (setf handled t)
+                            (if (eql (wdata :select-typed window) (ascii-downcase-char c))
+                                (setf (wdata :select-typed window) nil)
+                                (select-key window target c))))))
                  (when target (setf handled (or handled (text-control-p target))))
                  (dispatch-key-event window "keyup" c)))
       handled)))
@@ -1309,6 +1323,7 @@ there is one."
 True when the page took the key (the window should not use it)."
   (with-window (window)
     (keyboard-input window)
+    (setf (wdata :select-typed window) nil)
     (let* ((target (focused-element window))
            (proceed (dispatch-key-event window "keydown" key :ctrl ctrl :shift shift
                                                               :alt alt :meta meta))
