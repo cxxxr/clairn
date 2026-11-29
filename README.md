@@ -61,6 +61,19 @@ scripts/test-clysm           # テスト(clysm)
 | M6 レイアウト | `scripts/check-m6`(`scripts/layout-diff URL`) | 全要素の矩形を Chrome の `getBoundingClientRect` と比べる(JavaScript なし) |
 | M7 JavaScript | `scripts/check-m7`、`scripts/check-m7-sites` | TodoMVC の追加、完了、削除。NHK、GitHub、Yahoo! JAPAN、Zenn を JavaScript ありで Chrome と比べる(読める、配置、リンクをたどって戻る) |
 
+### 確認の結果(2026-11-29、clysm と SBCL の両方)
+
+| | 結果 |
+|---|---|
+| M1 取得 | 4 ページとも取得できる |
+| M2 パース | html5lib-tests のトークナイザ 7032 件、tree construction 1784 件をパス |
+| M3 スタイル | 3 サイトの全要素の計算済みスタイルが Chrome と一致(差分 0) |
+| M4 表示、M5 閲覧 | 対象の全ページで「読める」の確認をパス。リンク、スクロール、戻る、進むがウィンドウで動く |
+| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、Hacker News 99.6%、paulgraham 100%、lisp-lang 97%、lem-project 98%、common-lisp.net 100%、Wikipedia 98%。`www.gnu.org` は確認した環境から接続できなかった |
+| M7 JavaScript | TodoMVC(ES6、React)の追加、完了、削除が Chrome と同じ結果。JavaScript ありで NHK 99%、GitHub 97%、Yahoo! JAPAN 86〜89%、Zenn 99%(Yahoo! は読み込みごとに広告と記事が変わる)。どのサイトも「読める」をパスし、リンクをたどって戻れる |
+
+最終のゴールの 4 サイト(Wikipedia、GitHub、Yahoo! JAPAN、Zenn のトップと記事)は、`scripts/check-m7-sites` で clysm と SBCL の両方が「読める」「配置が同じ」「たどれる」をパスする。
+
 `scripts/chrome-ref.mjs` は、Chrome の計算済みスタイル、矩形、スクリーンショットを DevTools プロトコルで取る。環境変数 `CLAIRN_CACHE` にディレクトリを指定すると、取得した応答をそこに置いて使い回す(開発用)。
 
 ## ソース
