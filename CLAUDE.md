@@ -55,7 +55,7 @@ scripts/wpt-run                                   # WPT の一部(dom/)を実行
 
 ## 共有パッケージの名前
 
-多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
+多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。`scripts/lint` は [Mallet](https://github.com/cxxxr/mallet)(`mallet` が PATH にあれば)も `.mallet.lisp` の設定で実行する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
 
 ## Chrome との比較
 
@@ -77,4 +77,4 @@ node scripts/chrome-ref.mjs eval URL 'JS の式'                        # Chrome
 
 `python3 scripts/explore.py URL --out DIR` が、スクロール、ページ内リンク、リンクと戻るを Clairn と Chrome に同じ入力で行い、
 URL、スクロール、見えている部分、箱の動き、ちらつき(Clairn が入力なしに描き直して箱が動く)を比べる。手順は
-`.claude/skills/explore-bugs/SKILL.md`。`open` のコマンドに `record-frames on` を入れると、ウィンドウが描く絵を順に出す。
+`.claude/skills/explore-bugs/SKILL.md`。見つかった不具合とその状態は `docs/known-bugs.md` で管理する(探す前に読み、直したら更新する)。`open` のコマンドに `record-frames on` を入れると、ウィンドウが描く絵を順に出す。
