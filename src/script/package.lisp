@@ -21,6 +21,7 @@
 ;;;;   net          XMLHttpRequest and fetch (the natives under the prelude)
 ;;;;   prelude      the parts of the Web APIs that are written in JavaScript
 ;;;;   loader       running scripts while parsing; the life cycle of a document
+;;;;   worker       dedicated workers: a realm of their own on the page's loop
 ;;;;   interaction  default actions and the events of the user's input
 
 (defpackage :clairn.script

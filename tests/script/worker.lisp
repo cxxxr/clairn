@@ -1,0 +1,64 @@
+;;;; Dedicated workers: a realm of their own, messages both ways, errors.
+
+(in-package :clairn.script.tests)
+
+(defparameter *worker-page*
+  "<!doctype html><body><script>
+var log = [];
+function mk(src, opts) { return new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})), opts); }
+function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.data : JSON.stringify(e.data)); w.onerror = e => log.push('error:' + e.type); return w; }
+</script></body>")
+
+(deftest worker-global-scope
+  (js-all *worker-page*
+    "var w = listen(mk(\"onmessage = e => postMessage({echo: e.data.n * 2, self: self === globalThis, win: typeof window, doc: typeof document, imp: typeof importScripts, scope: self instanceof WorkerGlobalScope, ded: self instanceof DedicatedWorkerGlobalScope, tag: Object.prototype.toString.call(self), et: self instanceof EventTarget, loc: location.protocol + (location instanceof WorkerLocation), nav: typeof navigator.userAgent, name: self.name, kinds: [typeof setTimeout, typeof fetch, typeof TextEncoder, typeof URL, typeof console.log, typeof structuredClone, typeof addEventListener, typeof close, typeof Worker].join()})\", {name: 'nm'})); w.postMessage({n: 21}); log.length" "0"
+    "log.join()" "{\"echo\":42,\"self\":true,\"win\":\"undefined\",\"doc\":\"undefined\",\"imp\":\"function\",\"scope\":true,\"ded\":true,\"tag\":\"[object DedicatedWorkerGlobalScope]\",\"et\":true,\"loc\":\"blob:true\",\"nav\":\"string\",\"name\":\"nm\",\"kinds\":\"function,function,function,function,function,function,function,function,function\"}"
+    "typeof window + typeof document + (globalThis === window)" "objectobjecttrue"))
+
+(deftest worker-messages
+  (js-all *worker-page*
+    ;; messages posted before the script ran come after it, in order
+    "log = []; var w = listen(mk(\"postMessage('ready'); self.addEventListener('message', e => postMessage('got' + e.data + (e instanceof MessageEvent)))\")); w.postMessage('a'); w.postMessage('b'); log.length" "0"
+    "log.join()" "ready,gotatrue,gotbtrue"
+    ;; the page gets a copy made in its own realm, the worker one made in its realm
+    "log = []; var w2 = mk(\"onmessage = e => postMessage({proto: Object.getPrototypeOf(e.data) === Object.prototype, arr: e.data.list instanceof Array, d: e.data.d instanceof Date, m: e.data.m.get('k'), list: e.data.list})\"); w2.onmessage = e => log.push((Object.getPrototypeOf(e.data) === Object.prototype) + ',' + (e.data.list instanceof Array) + ',' + JSON.stringify(e.data)); w2.postMessage({list: [1, 2], d: new Date(0), m: new Map([['k', 'v']])}); 'x'" "x"
+    "log.join()" "true,true,{\"proto\":true,\"arr\":true,\"d\":true,\"m\":\"v\",\"list\":[1,2]}"
+    ;; what cannot be cloned throws in the sender
+    "try { w.postMessage(() => 1); 'no' } catch (e) { e.name }" "DataCloneError"
+    ;; transferred ArrayBuffer and MessagePort
+    "log = []; var w3 = listen(mk(\"onmessage = e => { if (e.ports.length) e.ports[0].postMessage('via port'); else postMessage(e.data.byteLength + ',' + (e.data instanceof ArrayBuffer)) }\")); var b = new ArrayBuffer(8); w3.postMessage(b, [b]); var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w3.postMessage('p', [mc.port2]); b.byteLength" "0"
+    "log.join()" "8,true,via port"))
+
+(deftest worker-apis
+  (js-all *worker-page*
+    "log = []; listen(mk(\"setTimeout(() => postMessage(new TextEncoder().encode('h\\u00e9').length + new TextDecoder().decode(new Uint8Array([104, 105]))), 5); Promise.resolve().then(() => postMessage('micro')); fetch('data:text/plain,hello').then(r => r.text()).then(t => postMessage('fetched ' + t)); postMessage('sync')\")); 'x'" "x"
+    "log.join()" "sync,micro,fetched hello,3hi"
+    "log = []; listen(mk(\"var before = 1; importScripts('data:text/javascript,var imported = before + 1', URL.createObjectURL(new Blob(['imported *= 10']))); postMessage('imported ' + imported); try { importScripts('blob:https://example.com/none') } catch (e) { postMessage(e.name) }\")); 'x'" "x"
+    "log.join()" "imported 20,NetworkError"
+    "log = []; listen(mk(\"import('data:text/javascript,export default 5').then(m => postMessage('module ' + m.default + ' ' + typeof import.meta.url))\", {type: 'module'})); 'x'" "x"
+    "log.join()" "module 5 string"
+    "log = []; listen(new Worker('data:text/javascript,postMessage(location.protocol)')); 'x'" "x"
+    "log.join()" "data:"))
+
+(deftest worker-errors
+  (js-all *worker-page*
+    "log = []; var w = mk(\"throw new Error('boom')\"); w.onerror = e => log.push(e.type + ',' + (e instanceof ErrorEvent) + ',' + e.message + ',' + (e.filename.slice(0, 5))); 'x'" "x"
+    "log.join()" "error,true,Uncaught Error: boom,blob:"
+    ;; an error in a later task; one that the worker cancels does not reach the page
+    "log = []; var w2 = listen(mk(\"onmessage = e => { if (e.data === 'quiet') self.addEventListener('error', ev => ev.preventDefault()); throw new TypeError('in ' + e.data) }\")); w2.addEventListener('error', e => log.push(e.message)); w2.postMessage('loud'); 'x'" "x"
+    "log.join()" "error:error,Uncaught TypeError: in loud"
+    "log = []; w2.postMessage('quiet'); 'x'" "x"
+    "log.length" "0"
+    ;; a script that cannot be fetched: a simple error event
+    "log = []; var u = URL.createObjectURL(new Blob(['postMessage(1)'])); URL.revokeObjectURL(u); var w3 = new Worker(u); w3.onerror = e => log.push(e.type + ',' + (e instanceof ErrorEvent)); 'x'" "x"
+    "log.join()" "error,false"
+    "try { new Worker('http://[bad') } catch (e) { e.name }" "SyntaxError"
+    "try { new Worker('data:,', {type: 'shared'}) } catch (e) { e.name }" "TypeError"))
+
+(deftest worker-terminate
+  (js-all *worker-page*
+    "log = []; var w = mk(\"var n = 0; setInterval(() => postMessage('tick' + n++), 1)\"); w.onmessage = e => { log.push(e.data); w.terminate() }; 'x'" "x"
+    "log.join()" "tick0"
+    "log = []; var w2 = listen(mk(\"onmessage = e => { postMessage('last'); close(); setTimeout(() => postMessage('never'), 0) }\")); w2.postMessage(1); 'x'" "x"
+    "log.join()" "last"
+    "w2.postMessage(2); log.join()" "last"))

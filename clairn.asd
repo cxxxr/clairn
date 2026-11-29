@@ -242,6 +242,7 @@
                (:file "net")
                (:file "prelude-source")
                (:file "loader")
+               (:file "worker")
                (:file "interaction")))
 
 (defsystem "clairn/script-tests"
@@ -252,7 +253,8 @@
                (:file "dom")
                (:file "events")
                (:file "window")
-               (:file "traversal")))
+               (:file "traversal")
+               (:file "worker")))
 
 ;;; ---- the browser
 

@@ -589,7 +589,10 @@ outermost entry, the microtasks run afterwards."
     (console-output :error (concat "Uncaught " text))
     (unless *reporting-exception*
       (let ((*reporting-exception* t))
-        (fire-error-event window value text)))
+        ;; in a worker, an error that its global did not cancel goes on to
+        ;; the Worker object of the page (worker.lisp)
+        (when (and (fire-error-event window value text) (wdata :worker window))
+          (worker-error-to-parent (wdata :worker window) value))))
     nil))
 
 (defun report-js-condition (condition)
@@ -599,4 +602,6 @@ outermost entry, the microtasks run afterwards."
                   (js-condition-message condition))))
     (push text (window-errors window))
     (console-output :error (concat "Uncaught " text))
+    (when (wdata :worker window)
+      (worker-error-to-parent (wdata :worker window) (js-condition-value condition)))
     nil))

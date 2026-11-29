@@ -623,12 +623,88 @@
     close() { const s = channels.get(this.name); if (s) s.delete(this); }
   }
   handlers(BroadcastChannel, ["message", "messageerror"]);
+  // postMessage(message, transfer) of workers: the clone made in the
+  // realm of the sender (the receiver copies it into its own realm), and
+  // the transferred ports, which go as they are
+  const prepareMessage = (message, transfer) => {
+    let list = transfer;
+    if (list !== null && typeof list === "object" && typeof list[Symbol.iterator] !== "function") list = list.transfer;
+    list = list === undefined || list === null ? [] : Array.from(list);
+    const buffers = [], ports = [];
+    for (const t of list) (t instanceof MessagePort ? ports : buffers).push(t);
+    return [G.structuredClone(message, { transfer: buffers }), ports];
+  };
+  // a dedicated worker (src/script/worker.lisp): its script runs in a realm
+  // of its own, on the event loop of the page
   class Worker extends EventTarget {
-    constructor(url) { super(); this._url = String(url); }
-    postMessage() {}
-    terminate() {}
+    constructor(url, options) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
+      const resolved = $host.resolveURL(String(url));
+      if (resolved === null) throw new DOMException("Failed to construct 'Worker': The URL '" + String(url) + "' is invalid.", "SyntaxError");
+      const opts = options === undefined || options === null ? {} : options;
+      const type = opts.type === undefined ? "classic" : String(opts.type);
+      if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
+      const blob = resolved.startsWith("blob:") ? blobURLs.get(resolved) : undefined;
+      const source = blob ? $host.decodeText(blob._bytes, "utf-8") : undefined;
+      const onEvent = (kind, a, b, c, d) => {
+        if (kind === "message") fire(this, "message", { data: G.structuredClone(a), ports: Array.from(b) }, G.MessageEvent);
+        else if (kind === "error") fire(this, "error", { message: a, filename: b, lineno: c, colno: d, cancelable: true }, G.ErrorEvent);
+        else fire(this, "error");
+      };
+      this._id = $host.workerStart(resolved, source, type, opts.name === undefined ? "" : String(opts.name), onEvent);
+    }
+    postMessage(message, transfer) {
+      const [data, ports] = prepareMessage(message, transfer);
+      $host.workerPost(this._id, data, ports);
+    }
+    terminate() { $host.workerTerminate(this._id); }
   }
   handlers(Worker, ["message", "messageerror", "error"]);
+  // the global of a worker: called in the realm of the worker once the
+  // members of windows that workers lack are gone
+  helpers.workerScope = (href) => {
+    class WorkerGlobalScope extends EventTarget {
+      constructor() { throw new TypeError("Illegal constructor"); }
+    }
+    class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+    def("WorkerGlobalScope", WorkerGlobalScope);
+    def("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
+    Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
+    class WorkerLocation {
+      constructor() { throw new TypeError("Illegal constructor"); }
+      toString() { return this.href; }
+    }
+    for (const p of ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash"])
+      Object.defineProperty(WorkerLocation.prototype, p, { get() { return this._url[p]; }, enumerable: true, configurable: true });
+    def("WorkerLocation", WorkerLocation);
+    const location = Object.create(WorkerLocation.prototype);
+    Object.defineProperty(location, "_url", { value: new URL(href) });
+    Object.defineProperty(G, "location", { get: () => location, configurable: true, enumerable: true });
+    const methods = {
+      postMessage(message, transfer) {
+        const [data, ports] = prepareMessage(message, transfer);
+        $host.workerPostMessage(data, ports);
+      },
+      close() { $host.workerClose(); },
+      importScripts(...urls) {
+        const resolved = urls.map((u) => {
+          const r = $host.resolveURL(String(u));
+          if (r === null) throw new DOMException("Failed to execute 'importScripts': The URL '" + String(u) + "' is invalid.", "SyntaxError");
+          return r;
+        });
+        for (const url of resolved) {
+          const xhr = new XMLHttpRequest();
+          xhr.open("GET", url, false);
+          try { xhr.send(); } catch (e) { xhr._failed = true; }
+          if (xhr._failed || xhr.status === 0 || xhr.status >= 400)
+            throw new DOMException("Failed to execute 'importScripts': The script at '" + url + "' failed to load.", "NetworkError");
+          (0, eval)(xhr.responseText);
+        }
+      },
+    };
+    for (const name in methods) Object.defineProperty(G, name, { value: methods[name], writable: true, configurable: true, enumerable: true });
+  };
   class WebSocket extends EventTarget {
     constructor(url, protocols) {
       super();

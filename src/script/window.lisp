@@ -505,7 +505,9 @@ top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
 
 (defvar *prelude-function* nil "Set by prelude.lisp: (lambda (window host-object)).")
 
-(defun install-global (window)
+(defun install-global (window &optional worker)
+  "The members of Window as own properties of the global object of WINDOW.
+WORKER: the global of a worker, which has no window, frames or opener."
   (let* ((global (window-js window))
          (iface (gethash "Window" *ifaces*))
          (proto (host-class-prototype (wclass "Window" window))))
@@ -519,18 +521,19 @@ top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
           (:method (define-method global name b a)
            (delete-property proto name))
           ((:static :static-get :const) nil))))
-    (dolist (name '("window" "self" "frames" "parent" "top"))
+    (dolist (name (if worker '("self") '("window" "self" "frames" "parent" "top")))
       (define-property global name global :enumerable t
                                           :writable (not (string= name "window"))
                                           :configurable (not (string= name "window"))))
-    (define-property global "opener" :null :enumerable t)
-
-    (setf (realm-hook (window-realm window) :global-missing) #'window-named-property)))
+    (unless worker
+      (define-property global "opener" :null :enumerable t)
+      (setf (realm-hook (window-realm window) :global-missing) #'window-named-property))))
 
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
-                               parent)
+                               parent worker)
   "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
-PARENT: the window of which this one is a frame."
+PARENT: the window of which this one is a frame.  WORKER: the window is the
+global of a worker (worker.lisp) on LOOP, which belongs to its page."
   (let* ((realm (make-realm))
          (window (%make-window :realm realm :document document :loop loop :host host
                                :url (or url (document-url document))
@@ -538,14 +541,15 @@ PARENT: the window of which this one is a frame."
     (setf (window-js window) (global-object realm))
     (with-window (window)
       (install-interfaces window)
-      (install-global window)
+      (install-global window worker)
       (let ((host-object (make-js-object)))
         (dolist (native *natives*)
           (define-method host-object (first native) (third native) (second native)))
         (when *prelude-function*
           (funcall *prelude-function* window host-object)))
       (install-realm-hooks window))
-    (cond (parent
+    (cond (worker)
+          (parent
            (setf (wdata :parent-window window) parent)
            (push window (wdata :frames parent))
            (with-window (window)
@@ -728,6 +732,8 @@ replaces the window that the frame had."
 (defun destroy-window (window)
   "The page is left: its timers and tasks no longer run."
   (setf (window-closed window) t)
+  (dolist (worker (wdata :workers window))
+    (terminate-worker worker))
   (clairn.js:forget-finished-calls)
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))
