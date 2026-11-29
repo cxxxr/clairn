@@ -110,14 +110,21 @@ position changed."
               :scroll-to (lambda (x y)
                            (when (eq page (browser-page browser))
                              (set-scroll browser y x)))
-              :history-push (lambda (url replace state)
-                              (when (eq page (browser-page browser))
-                                (history-push-state browser page url replace state)))
               :history-go (lambda (delta)
                             (setf (browser-pending browser) (list :go delta))
                             (clairn.platform:schedule-tick 0))
-              :history-length (lambda () (length (browser-history browser)))
               :redraw (lambda () (clairn.platform:schedule-tick 0)))))
+
+(defun install-history-hooks (browser page)
+  "Connect pushState and history.length of PAGE's scripts to the session
+history, once PAGE has its entry.  Until then (a script that runs as the
+window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
+  (setf (getf (page-hooks page) :history-push)
+        (lambda (url replace state)
+          (when (eq page (browser-page browser))
+            (history-push-state browser page url replace state)))
+        (getf (page-hooks page) :history-length)
+        (lambda () (length (browser-history browser)))))
 
 (defun history-push-state (browser page url replace state)
   "pushState, replaceState or a new fragment: the URL changes, the document stays."
@@ -141,6 +148,8 @@ position changed."
 shown loaded, applied now that the page has its history entry."
   (let ((page (browser-page browser)))
     (when page
+      (when (page-window page)
+        (install-history-hooks browser page))
       (let ((changes (getf (page-data page) :load-history)))
         (remf (page-data page) :load-history)
         (loop for (url replace state) in changes

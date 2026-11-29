@@ -685,3 +685,21 @@
     (is-equal "zz|||true|true|b|x+y|l1\\nl2|h0|"
               (browser-js browser "JSON.stringify(V()).slice(1, -1)"))
     (is-equal "0" (browser-js browser "E"))))
+
+#-clysm
+(deftest push-state-before-the-page-has-its-entry-acts-on-its-own-entry
+  ;; a script that runs while the window shows the new page, before the
+  ;; page has its history entry (here a scroll listener, as the window
+  ;; scrolls to the fragment): its pushState comes after the page's entry,
+  ;; not after the entry that was left
+  (let ((browser (open-test-browser "<p>a</p>")))
+    (clairn.browser:browser-navigate
+     browser (clairn.util:concat (test-data-url "<body style='margin:0'><div style='height:2000px'></div><p id=t style='height:2000px'>b</p><script>addEventListener('scroll', () => { if (!window.done) { done = 1; history.pushState(null, '', '#s') } })</script>") "#t"))
+    (clairn.browser::browser-run-loop browser)
+    (let ((history (clairn.browser::browser-history browser)))
+      (is-equal 3 (length history))
+      (is-equal 2 (clairn.browser::browser-index browser))
+      (is (search "<p>a" (first (aref history 0))))
+      (is (clairn.util:string-suffix-p "#t" (first (aref history 1))))
+      (is (clairn.util:string-suffix-p "#s" (first (aref history 2))))
+      (is-equal "3 #s" (browser-js browser "history.length + ' ' + location.hash")))))
