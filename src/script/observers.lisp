@@ -58,8 +58,33 @@
     (setf (mobserver-records observer) '())
     (js-list (mapcar #'record-object records))))
 
+(defun add-transient-registrations (parent child)
+  "CHILD leaves PARENT: the observers of the subtrees it was in go on
+seeing what happens inside it until their records are delivered."
+  (do ((node parent (node-parent node)))
+      ((null node))
+    (let ((plist (node-plist node)))
+      (when plist
+        (dolist (r (getf plist :mo-registrations))
+          (when (and (registration-subtree r)
+                     (not (find (registration-observer r) (node-registrations child)
+                                :key #'registration-observer)))
+            (let ((transient (copy-registration r)))
+              (setf (registration-node transient) child)
+              (push transient (getf (node-plist child) :mo-registrations))
+              (push transient (wdata :transient-registrations)))))))))
+
+(defun remove-transient-registrations (window)
+  (dolist (r (wdata :transient-registrations window))
+    (let ((node (registration-node r)))
+      (setf (getf (node-plist node) :mo-registrations)
+            (remove r (getf (node-plist node) :mo-registrations)))))
+  (setf (wdata :transient-registrations window) '()))
+
 (defun deliver-mutation-records (window)
   (setf (wdata :mo-scheduled window) nil)
+  (when (wdata :transient-registrations window)
+    (remove-transient-registrations window))
   (dolist (observer (reverse (wdata :observers window)))
     (when (mobserver-records observer)
       (let ((records (take-records observer)))
@@ -103,6 +128,7 @@
                         :next (node-next-sibling child)))))
 
 (defun observe-remove (parent child previous next)
+  (add-transient-registrations parent child)
   (when *mutation-batch*
     (let ((entry (batch-entry parent)))
       (unless (second entry) (setf (fourth entry) previous))
@@ -196,7 +222,18 @@
 
 (defstruct definition
   name constructor prototype observed connected disconnected adopted attribute-changed
-  extends)
+  extends connected-move)
+
+(defun custom-element-moved (element)
+  "ELEMENT was moved with moveBefore: connectedMoveCallback, or else the
+callbacks of a removal and an insertion."
+  (let ((definition (getf (node-plist element) :custom-definition)))
+    (when definition
+      (cond ((definition-connected-move definition)
+             (call-lifecycle (definition-connected-move definition) element))
+            (t
+             (call-lifecycle (definition-disconnected definition) element)
+             (call-lifecycle (definition-connected definition) element))))))
 
 (defun custom-element-table ()
   (or (wdata :custom-elements)
@@ -332,6 +369,7 @@
                             :observed observed :connected (callback "connectedCallback")
                             :disconnected (callback "disconnectedCallback")
                             :adopted (callback "adoptedCallback")
+                            :connected-move (callback "connectedMoveCallback")
                             :attribute-changed changed :extends extends)))
           (setf (gethash name table) definition)
           ;; upgrade the elements that are in the document

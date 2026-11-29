@@ -149,3 +149,14 @@
       "a.gap + '|' + getComputedStyle(document.getElementById('b')).gap + '|' + a.backgroundPosition + '|' + a.transform" "normal|4px 8px|0% 0%|none"
       "var bb = getComputedStyle(document.getElementById('b'), '::before'); bb.content + '|' + bb.color + '|' + bb.display" "\"x\"|rgb(1, 2, 3)|inline"
       "var db = getComputedStyle(document.getElementById('b'), '::after'); db.content + '|' + db.color + '|' + db.display + '|' + db.width" "none|rgb(9, 8, 7)|inline|auto")))
+
+(deftest move-before-and-transient-observers
+  (js-all "<!doctype html><body><div id=a><x-m id=m></x-m><input id=i></div><div id=b></div></body>"
+    "var log = []; customElements.define('x-m', class extends HTMLElement { connectedCallback() { log.push('c') } disconnectedCallback() { log.push('d') } connectedMoveCallback() { log.push('m') } }); var a = document.getElementById('a'), b = document.getElementById('b'), m = document.getElementById('m'), i = document.getElementById('i'); i.focus(); log.join()" "c"
+    "b.moveBefore(m, null); b.moveBefore(i, m); log.join() + '|' + b.children.length + b.firstChild.id + '|' + (document.activeElement === i)" "c,m|2i|true"
+    "try { b.moveBefore(document.createElement('p'), null) } catch (e) { e.name }" "HierarchyRequestError"
+    "try { b.moveBefore(m, a) } catch (e) { e.name }" "NotFoundError"
+    "var seen = []; var mo = new MutationObserver(rs => rs.forEach(r => seen.push(r.type + (r.target.id || r.target.nodeName)))); mo.observe(a, {subtree: true, childList: true, attributes: true}); var p = document.createElement('p'); p.id = 'p'; a.appendChild(p); a.removeChild(p); p.setAttribute('k', '1'); seen.length" "0"
+    "seen.join()" "childLista,childLista,attributesp"
+    "p.setAttribute('k', '2'); 0" "0"
+    "seen.length" "3"))
