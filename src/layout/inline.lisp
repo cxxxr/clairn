@@ -152,18 +152,46 @@ other scripts draw some of it and reach further than FONT; else NIL.
 (defvar *previous-text-depth* nil
   "How deeply the text collected last is nested in inline boxes, or NIL.")
 (defvar *previous-text-wrap* t "Whether that text may wrap.")
+(defvar *previous-content-box* nil
+  "The text or atomic box collected last, or NIL.")
+
+(defun style-wraps-p (style)
+  (and (not (member (sref style +white-space+) '(:nowrap :pre)))
+       (not (eq (sref style +text-wrap-mode+) :nowrap))))
+
+(defun wrap-between-p (previous box default)
+  "May a line break between the boxes PREVIOUS and BOX (text or atomic
+inlines)?  The white-space of their nearest common ancestor decides.
+DEFAULT when there is no PREVIOUS."
+  (if (null previous)
+      default
+      (do ((b (box-parent box) (box-parent b)))
+          ((null b) default)
+        (when (do ((a (box-parent previous) (box-parent a)))
+                  ((null a) nil)
+                (when (eq a b) (return t)))
+          (return (or (null (box-style b)) (style-wraps-p (box-style b))))))))
 (defvar *word-splittable* nil)
 (defvar *word-breakable* t)
 
-(defun flush-word ()
+(defun flush-word (&optional carry-opens)
+  "End the word being collected.  CARRY-OPENS: a line may break here, in
+front of text; the inline boxes that were entered since the last text
+begin with that text, in the next word."
   (when *word-parts*
-    (let ((parts (nreverse *word-parts*)) (width 0d0))
-      (dolist (p parts) (incf width (part-width p)))
-      (push (make-segment :kind :word :parts parts :width width
-                          :breakable *word-breakable* :wrap *word-wrap*
-                          :splittable *word-splittable*)
-            *segments*))
-    (setf *word-parts* nil *word-has-text* nil *word-breakable* t)))
+    (let ((carried '()))
+      (when (and carry-opens *word-has-text*)
+        (loop while (and *word-parts* (eq (part-kind (first *word-parts*)) :open))
+              do (push (pop *word-parts*) carried)))
+      (when *word-parts*
+        (let ((parts (nreverse *word-parts*)) (width 0d0))
+          (dolist (p parts) (incf width (part-width p)))
+          (push (make-segment :kind :word :parts parts :width width
+                              :breakable *word-breakable* :wrap *word-wrap*
+                              :splittable *word-splittable*)
+                *segments*)))
+      ;; (CARRIED is oldest first; the parts are kept newest first)
+      (setf *word-parts* (reverse carried) *word-has-text* nil *word-breakable* t))))
 
 (defun inline-edge-widths (box cb-width)
   "Resolve the edges of the inline BOX; returns the widths of its start
@@ -244,12 +272,10 @@ white space as its white-space property says."
                ;; May a line break between the previous text and this box's?
                ;; The white-space of their common ancestor decides: that of
                ;; the box that is less deeply nested.
-               (cond ((null *previous-text-depth*) wrap)
-                     ((< *previous-text-depth* depth) *previous-text-wrap*)
-                     ((> *previous-text-depth* depth) wrap)
-                     (t (and wrap *previous-text-wrap*))))
+               (wrap-between-p *previous-content-box* box wrap))
              (note-text-context ()
-               (setf *previous-text-depth* depth *previous-text-wrap* wrap))
+               (setf *previous-text-depth* depth *previous-text-wrap* wrap
+                     *previous-content-box* box))
              (emit-space (preserved)
                (end-part)
                (flush-word)
@@ -305,7 +331,7 @@ white space as its white-space property says."
              ;; a break opportunity between the previous character and this one
              (when (and *last-char* (break-between-p *last-char* c word-break))
                (end-part c)
-               (flush-word))
+               (flush-word t))
              (vector-push-extend c out)
              (setf *last-char* c *after-space* nil)))))
       (end-part))
@@ -360,10 +386,9 @@ white space as its white-space property says."
                             ((or (null b) (not (eq (box-kind b) :inline))) d)
                           (incf d)))))
           (unless *word-has-text*
-            (setf *word-wrap* (cond ((null *previous-text-depth*) wrap)
-                                    ((< *previous-text-depth* depth) *previous-text-wrap*)
-                                    (t wrap))))
-          (setf *previous-text-depth* depth *previous-text-wrap* wrap))
+            (setf *word-wrap* (wrap-between-p *previous-content-box* box wrap)))
+          (setf *previous-text-depth* depth *previous-text-wrap* wrap
+                *previous-content-box* box))
         (setf *word-has-text* t
               *last-char* (code-char #x3042)   ; behaves like an ideograph
               *after-space* nil))))
@@ -391,7 +416,7 @@ white space as its white-space property says."
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
-        (*previous-text-depth* nil) (*previous-text-wrap* t))
+        (*previous-text-depth* nil) (*previous-text-wrap* t) (*previous-content-box* nil))
     (dolist (child (box-children box))
       (collect-inline-child child cb-width))
     (flush-word)

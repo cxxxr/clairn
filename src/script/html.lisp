@@ -499,7 +499,7 @@ value; NIL when layout should use the attributes."
     "pointermove" "pointerout" "pointerover" "pointerup" "progress" "ratechange" "reset"
     "resize" "scroll" "scrollend" "securitypolicyviolation" "seeked" "seeking" "select"
     "selectionchange" "selectstart" "slotchange" "stalled" "submit" "suspend" "timeupdate"
-    "toggle" "touchcancel" "touchend" "touchmove" "touchstart" "transitioncancel"
+    "toggle" "transitioncancel"
     "transitionend" "transitionrun" "transitionstart" "animationend" "animationiteration"
     "animationstart" "volumechange" "waiting" "wheel" "readystatechange"
     "fullscreenchange" "fullscreenerror" "gotpointercapture" "lostpointercapture"))
