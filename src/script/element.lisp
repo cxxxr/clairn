@@ -105,7 +105,14 @@
   (:get "adoptedStyleSheets" :any (r)
     (or (getf (node-plist r) :adopted-sheets)
         (setf (getf (node-plist r) :adopted-sheets) (js-list '()))))
-  (:set "adoptedStyleSheets" (r v) (setf (getf (node-plist r) :adopted-sheets) v))
+  (:set "adoptedStyleSheets" (r v)
+    (setf (getf (node-plist r) :adopted-sheets) v
+          ;; what the style engine reads (clairn.css: shadow-root-sheets)
+          (getf (node-plist r) :adopted-css-sheets)
+          (loop for o in (ignore-errors (js-array-to-list v))
+                for sheet = (unwrap o)
+                when (clairn.css::stylesheet-p sheet) collect sheet))
+    (when (in-main-document-p r) (invalidate :sheets nil)))
   (:method "getSelection" :any (r) :null)
   (:method "elementFromPoint" :any (r) :null))
 

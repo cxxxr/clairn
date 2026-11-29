@@ -201,6 +201,97 @@ name if it has layer() (\"\" for an anonymous layer)."
         (setf (index-font-faces index) (nreverse (index-font-faces index)))
         (setf (engine-index engine) index))))
 
+;;; ---- the rules of shadow trees
+;;;
+;;; The elements of a shadow tree see the user agent sheet and the style
+;;; sheets of their own tree (its <style> elements, and what clairn.script
+;;; puts under :ADOPTED-CSS-SHEETS in the plist of the root), not those of
+;;; the document.
+
+(defvar *shadow-scope-index* nil
+  "The rule index for the elements of the shadow tree being styled, or NIL.")
+
+(defun shadow-root-sheets (root)
+  "The style sheets of the shadow tree under ROOT (parsed once per text)."
+  (let ((sheets '()))
+    (clairn.dom:do-descendants (d root)
+      (when (and (clairn.dom:element-p d)
+                 (string= (clairn.dom:element-local-name d) "style"))
+        (let* ((text (clairn.dom:text-content d))
+               (cache (getf (clairn.dom:node-plist d) :sheet-cache)))
+          (unless (and cache (stringp (car cache)) (string= (car cache) text))
+            (setf cache (cons text (parse-stylesheet text :owner d))
+                  (getf (clairn.dom:node-plist d) :sheet-cache) cache))
+          (push (cdr cache) sheets))))
+    (append (nreverse sheets)
+            (copy-list (getf (clairn.dom:node-plist root) :adopted-css-sheets)))))
+
+(defun build-rule-index (engine sheets)
+  (let ((index (make-rule-index))
+        (*media-width* (engine-width engine))
+        (*media-height* (engine-height engine)))
+    (dolist (sheet sheets)
+      (unless (or (stylesheet-disabled sheet)
+                  (not (media-matches-p (stylesheet-media sheet))))
+        (index-rules index (stylesheet-rules sheet)
+                     (ecase (stylesheet-origin sheet)
+                       (:user-agent 0) (:user 1) (:author 3))
+                     +unlayered+ nil)))
+    index))
+
+(defvar *ua-only-index* nil "(engine generation . index): the index of the user agent sheets alone.")
+
+(defun shadow-root-index (engine root)
+  "The rule index for the shadow tree under ROOT (cached until its sheets
+or the engine change)."
+  (let ((sheets (shadow-root-sheets root)))
+    (if (null sheets)
+        (if (and *ua-only-index* (eq (first *ua-only-index*) engine)
+                 (eql (second *ua-only-index*) (engine-generation engine)))
+            (third *ua-only-index*)
+            (let ((index (build-rule-index engine (engine-ua-sheets engine))))
+              (setf *ua-only-index* (list engine (engine-generation engine) index))
+              index))
+        (let ((cache (getf (clairn.dom:node-plist root) :shadow-index)))
+          (if (and cache (eq (first cache) engine)
+                   (eql (second cache) (engine-generation engine))
+                   (equal (third cache) sheets))
+              (fourth cache)
+              (let ((index (build-rule-index engine (append (engine-ua-sheets engine) sheets))))
+                (setf (getf (clairn.dom:node-plist root) :shadow-index)
+                      (list engine (engine-generation engine) sheets index))
+                index))))))
+
+(defun element-shadow-root (element)
+  (let ((plist (clairn.dom:node-plist element)))
+    (and plist (getf plist :shadow-root))))
+
+(defun host-scoped-entries (engine host element)
+  "The entries of the shadow tree of HOST that match ELEMENT (the host
+itself, or one of its children) only because of :host or ::slotted()."
+  (let* ((root (element-shadow-root host))
+         (sheets (and root (shadow-root-sheets root))))
+    (and sheets
+         (let ((index (shadow-root-index engine root)))
+           (remove-if (lambda (entry)
+                        (or (zerop (entry-origin entry))
+                            (let ((*shadow-host* nil))
+                              (matches-csel-p (entry-csel entry) element))))
+                      (let ((*shadow-host* host))
+                        (matching-entries index element)))))))
+
+(defun assigned-slot-style (host child)
+  "The style of the slot of HOST's shadow tree that the child CHILD of HOST
+is assigned to, or NIL."
+  (let ((root (element-shadow-root host))
+        (name (or (and (clairn.dom:element-p child) (clairn.dom:get-attribute child "slot")) "")))
+    (and root
+         (clairn.dom:do-descendants (d root)
+           (when (and (clairn.dom:element-p d)
+                      (string= (clairn.dom:element-local-name d) "slot")
+                      (string= (or (clairn.dom:get-attribute d "name") "") name))
+             (return (clairn.dom:element-style d)))))))
+
 (defun font-face-rules (engine) (index-font-faces (ensure-index engine)))
 (defun keyframes-rules (engine) (index-keyframes (ensure-index engine)))
 
@@ -746,9 +837,17 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
 
 (defun compute-element-style (engine element parent-style)
   "Compute and store the style of ELEMENT.  Returns the style."
-  (let* ((index (ensure-index engine))
+  (let* ((index (or *shadow-scope-index* (ensure-index engine)))
          (*quirks-mode* (eq (clairn.dom:document-mode (engine-document engine)) :quirks))
-         (entries (matching-entries index element))
+         (parent (clairn.dom:node-parent element))
+         (slotted (and (clairn.dom:element-p parent) (element-shadow-root parent)))
+         (parent-style (or (and slotted (assigned-slot-style parent element)) parent-style))
+         (entries (append (matching-entries index element)
+                          ;; :host rules of its own shadow tree, ::slotted() rules
+                          ;; of the shadow tree of its parent
+                          (and (element-shadow-root element)
+                               (host-scoped-entries engine element element))
+                          (and slotted (host-scoped-entries engine parent element))))
          (own '()) (pseudo-entries '()))
     (dolist (entry entries)
       (if (csel-pseudo-element (entry-csel entry))
@@ -813,9 +912,10 @@ descendants of display:none elements get no style."
 (defun style-shadow-tree (engine shadow-root host-style)
   "Compute the styles of the elements of the shadow tree under SHADOW-ROOT
 (a document fragment that clairn.script attaches to its host).  They inherit
-from the host; the rules of the document apply to them (an approximation:
-style sheets inside shadow trees are not scoped yet)."
-  (let ((node (clairn.dom:node-first-child shadow-root)))
+from the host and see only the rules of their own tree."
+  (let ((node (clairn.dom:node-first-child shadow-root))
+        (*shadow-scope-index* (shadow-root-index engine shadow-root))
+        (*shadow-host* (clairn.dom:document-fragment-host shadow-root)))
     (loop while node
           do (let ((skip nil))
                (when (clairn.dom:element-p node)

@@ -96,8 +96,8 @@
   (:const "NONE" 0) (:const "CAPTURING_PHASE" 1) (:const "AT_TARGET" 2)
   (:const "BUBBLING_PHASE" 3)
   (:get "type" :str (e) (event-type e))
-  (:get "target" :any (e) (wrap-target (event-target e)))
-  (:get "srcElement" :any (e) (wrap-target (event-target e)))
+  (:get "target" :any (e) (wrap-target (visible-target e)))
+  (:get "srcElement" :any (e) (wrap-target (visible-target e)))
   (:get "currentTarget" :any (e) (wrap-target (event-current-target e)))
   (:get "eventPhase" :num (e) (event-phase e))
   (:get "bubbles" :bool (e) (event-bubbles e))
@@ -115,13 +115,59 @@
     (setf (event-stop e) t (event-stop-now e) t))
   (:method "preventDefault" :void (e) (event-prevent-default e))
   (:method "composedPath" :any (e)
-    (js-list (if (event-dispatching e) (mapcar #'wrap-target (event-path e)) '())))
+    (js-list (if (event-dispatching e)
+                 (let ((current (event-current-target e)))
+                   (loop for p in (event-path e)
+                         unless (hidden-from-p p current)
+                           collect (wrap-target p)))
+                 '())))
   (:method "initEvent" :void (e (type :str) &optional (bubbles :bool) (cancelable :bool))
     (unless (event-dispatching e)
       (setf (event-type e) (intern-name type) (event-bubbles e) bubbles
             (event-cancelable e) cancelable (event-initialized e) t
             (event-canceled e) nil (event-stop e) nil (event-stop-now e) nil
             (event-trusted e) nil (event-target e) nil))))
+
+(defun shadow-root-of (node)
+  "The shadow root in whose tree the node NODE is, or NIL."
+  (and (node-p node)
+       (let ((root (node-root node)))
+         (and (document-fragment-p root) (document-fragment-host root) root))))
+
+(defun shadow-including-ancestor-p (ancestor node)
+  "True when ANCESTOR is NODE or an ancestor of it, going on from shadow roots to their hosts."
+  (loop while node
+        do (when (eq node ancestor) (return t))
+           (setf node (or (node-parent node)
+                          (and (document-fragment-p node) (document-fragment-host node))))))
+
+(defun retarget (target against)
+  "The DOM Standard's retargeting: TARGET as it is seen from AGAINST (the
+host, when TARGET is inside a shadow tree that AGAINST is not in)."
+  (if (node-p target)
+      (loop
+        (let ((root (shadow-root-of target)))
+          (when (or (null root)
+                    (and (node-p against) (shadow-including-ancestor-p root against)))
+            (return target))
+          (setf target (document-fragment-host root))))
+      target))
+
+(defun visible-target (event)
+  (let ((target (event-target event)))
+    (if (event-dispatching event)
+        (retarget target (event-current-target event))
+        (retarget target nil))))
+
+(defun hidden-from-p (node current)
+  "True when NODE is inside a closed shadow tree that CURRENT is not in."
+  (and (node-p node)
+       (loop for root = (shadow-root-of node) then (shadow-root-of (document-fragment-host root))
+             while root
+             do (when (and (equal (getf (node-plist root) :shadow-mode) "closed")
+                           (not (and (node-p current)
+                                     (shadow-including-ancestor-p root current))))
+                  (return t)))))
 
 (defun event-prevent-default (event)
   (when (and (event-cancelable event) (not (event-in-passive event)))
@@ -203,6 +249,16 @@
             (if (= axis 0) (- (+ client sx) x) (- (+ client sy) y))))
         client)))
 
+(defun visible-related-target (event)
+  (let* ((value (event-field event "relatedTarget" :null))
+         (node (unwrap-node value)))
+    (if (and node (event-dispatching event))
+        (wrap (retarget node (event-current-target event)))
+        value)))
+
+(definterface "MouseEvent" ()
+  (:get "relatedTarget" :any (e) (visible-related-target e)))
+
 (define-event-interface "PointerEvent" "MouseEvent"
   ("pointerId" :num 0) ("width" :num 1) ("height" :num 1) ("pressure" :num 0)
   ("tangentialPressure" :num 0) ("tiltX" :num 0) ("tiltY" :num 0) ("twist" :num 0)
@@ -234,6 +290,8 @@
 (definterface "InputEvent" ()
   (:method "getTargetRanges" :any (e) (js-list '())))
 (define-event-interface "FocusEvent" "UIEvent" ("relatedTarget" :any :null))
+(definterface "FocusEvent" ()
+  (:get "relatedTarget" :any (e) (visible-related-target e)))
 (define-event-interface "CompositionEvent" "UIEvent" ("data" :str ""))
 (define-event-interface "TouchEvent" "UIEvent"
   ("touches" :any :null) ("targetTouches" :any :null) ("changedTouches" :any :null)
@@ -505,14 +563,16 @@ handlers that belong to the window follow at once."
     (node (node-parent data))
     (t nil)))
 
-(defun invoke-listeners (data event phase)
+(defun invoke-listeners (data event phase &optional at-target)
   (let ((type (event-type event)))
     (when (or (element-p data) (window-p data))
       (ensure-attribute-handler data type))
     (let ((listeners (listeners-of data)))
       (when listeners
         (setf (event-current-target event) data
-              (event-phase event) (if (eq phase :target) 2 (if (eq phase :capture) 1 3)))
+              (event-phase event) (if (or at-target (eq phase :target))
+                                      2
+                                      (if (eq phase :capture) 1 3)))
         (dolist (l listeners)
           (when (and (eq (listener-type l) type)
                      (not (listener-removed l))
@@ -524,6 +584,12 @@ handlers that belong to the window follow at once."
             (call-listener data l event)
             (when (event-stop-now event) (return))))))))
 
+(defun host-of-target-p (node target)
+  "True when NODE is a shadow host for which TARGET is retargeted to NODE itself."
+  (and (element-p node) (node-p target)
+       (getf (node-plist node) :shadow-root)
+       (eq (retarget target node) node)))
+
 (defun call-listener (data listener event)
   (let ((callback (listener-callback listener))
         (this (wrap-target data))
@@ -531,7 +597,8 @@ handlers that belong to the window follow at once."
     (setf (event-in-passive event) (listener-passive listener))
     (js-entry
       (let ((previous (wdata :current-event window)))
-        (setf (wdata :current-event window) event)
+        ;; window.event is undefined for the listeners inside shadow trees
+        (setf (wdata :current-event window) (if (shadow-root-of data) nil event))
         (unwind-protect
              (cond
                ((and (listener-handler listener) (window-p data)
@@ -584,13 +651,15 @@ handlers that belong to the window follow at once."
     (when (rest path)
       (dolist (p (reverse (rest path)))
         (when (event-stop event) (return))
-        (invoke-listeners p event :capture)))
+        (invoke-listeners p event :capture (host-of-target-p p target))))
     (unless (event-stop event)
       (invoke-listeners target event :target))
-    (when (event-bubbles event)
-      (dolist (p (rest path))
-        (when (event-stop event) (return))
-        (invoke-listeners p event :bubble)))
+    ;; a host of the target's shadow tree is a target too: its listeners
+    ;; run also when the event does not bubble
+    (dolist (p (rest path))
+      (when (event-stop event) (return))
+      (cond ((host-of-target-p p target) (invoke-listeners p event :bubble t))
+            ((event-bubbles event) (invoke-listeners p event :bubble))))
     (setf (event-phase event) 0
           (event-current-target event) nil
           (event-dispatching event) nil

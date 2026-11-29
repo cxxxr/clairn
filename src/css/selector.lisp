@@ -31,6 +31,22 @@ ignoring ASCII case.")
 
 (defvar *scope-element* nil "What :scope matches (NIL: the root element).")
 
+(defvar *shadow-host* nil
+  "While the rules of a shadow tree are matched: its host, which :host
+matches and whose children ::slotted() matches.")
+(export '*shadow-host*)
+
+(defun selector-parent (element)
+  "The parent of ELEMENT for combinators: inside the shadow tree of
+*SHADOW-HOST* the parent of a top-level element is the host, and the host
+has none."
+  (cond ((eq element *shadow-host*) nil)
+        (t (let ((parent (clairn.dom:node-parent element)))
+             (if (and *shadow-host* parent (clairn.dom:document-fragment-p parent)
+                      (eq (clairn.dom:document-fragment-host parent) *shadow-host*))
+                 *shadow-host*
+                 parent)))))
+
 (defstruct compound
   (tag nil)                  ; interned local name, or NIL for any
   (id nil)                   ; string or NIL
@@ -273,6 +289,14 @@ NIL when it is not known or malformed."
                 (incf (sp-b state) (ldb (byte 10 10) s))
                 (incf (sp-c state) (ldb (byte 10 0) s))))
             (lambda (e) (matches-selector-list-p list e))))
+         ((string= name "host")
+          ;; :host(selector): the host of the shadow tree, when it matches
+          (let ((list (parse-selector-list args)))
+            (when (eq list :invalid) (return-from parse-pseudo-class nil))
+            (incf (sp-b state))
+            (lambda (e)
+              (and *shadow-host* (eq e *shadow-host*)
+                   (let ((*shadow-host* nil)) (matches-selector-list-p list e))))))
          ((string= name "not")
           (let ((list (parse-selector-list args :parent (sp-parent state))))
             (when (eq list :invalid) (return-from parse-pseudo-class nil))
@@ -338,10 +362,11 @@ NIL when it is not known or malformed."
                                                         :test #'string=))
                                      (return (ascii-downcase v)))))))
                         (equal d dir))))))
-         ((member name '("host" "host-context" "state" "current" "nth-col" "nth-last-col")
+         ((member name '("host-context" "state" "current" "nth-col" "nth-last-col")
                   :test #'string=)
           (simple (constantly nil)))
          (t nil)))
+      ((string= name "host") (simple (lambda (e) (and *shadow-host* (eq e *shadow-host*)))))
       ((string= name "hover") (state-test +state-hover+))
       ((string= name "active") (state-test +state-active+))
       ((string= name "focus") (state-test +state-focus+))
@@ -494,6 +519,16 @@ Returns the compound and the remaining values; NIL when malformed."
                                   ((ident-p item) (ascii-downcase (ident-name item)))
                                   (t (fail)))))
                  (cond
+                   ((and double fn (string= name "slotted"))
+                    ;; ::slotted(compound): a child of the host that matches
+                    (let ((list (parse-selector-list (fn-args item))))
+                      (when (eq list :invalid) (fail))
+                      (incf (sp-c state))
+                      (add-test (lambda (e)
+                                  (and *shadow-host*
+                                       (eq (clairn.dom:node-parent e) *shadow-host*)
+                                       (let ((*shadow-host* nil))
+                                         (matches-selector-list-p list e)))))))
                    ((or double
                         (and (not fn)
                              (member name '("before" "after" "first-line" "first-letter")
@@ -677,12 +712,12 @@ the remaining compounds leftwards from ELEMENT."
              (combinator (compound-combinator compound)))
         (ecase combinator
           (:child
-           (let ((parent (clairn.dom:node-parent element)))
+           (let ((parent (selector-parent element)))
              (and (clairn.dom:element-p parent)
                   (matches-compound-p compound parent)
                   (match-rest (rest compounds) parent))))
           (:descendant
-           (do ((ancestor (clairn.dom:node-parent element) (clairn.dom:node-parent ancestor)))
+           (do ((ancestor (selector-parent element) (selector-parent ancestor)))
                ((not (clairn.dom:element-p ancestor)) nil)
              (when (and (matches-compound-p compound ancestor)
                         (match-rest (rest compounds) ancestor))

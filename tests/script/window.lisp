@@ -127,3 +127,15 @@
     "loads + g.contentDocument.body.innerHTML" "2<u>third</u>"
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
+
+(deftest shadow-scoping-and-retargeting
+  (js-all "<!doctype html><style>p { color: red }</style><body><div id=host><b>light</b></div><div id=closed></div></body>"
+    "var host = document.getElementById('host'), root = host.attachShadow({mode: 'open'}); root.innerHTML = '<style>:host { display: block } p { margin-top: 7px }</style><p id=in>in</p><slot></slot>'; var inner = root.getElementById('in'); var log = []; host.addEventListener('ping', e => log.push('host:' + e.target.id + e.eventPhase + (e.composedPath()[0] === inner))); inner.addEventListener('ping', e => log.push('inner:' + e.target.id + e.eventPhase + (window.event === undefined))); document.addEventListener('ping', e => log.push('doc:' + e.target.id + (window.event === e))); inner.dispatchEvent(new Event('ping', {bubbles: true, composed: true})); log.join()"
+    "inner:in2true,host:host2true,doc:hosttrue"
+    "log = []; inner.dispatchEvent(new Event('ping', {composed: true})); inner.dispatchEvent(new Event('ping', {bubbles: true})); log.join()" "inner:in2true,host:host2true,inner:in2true"
+    "var c = document.getElementById('closed'), cr = c.attachShadow({mode: 'closed'}); cr.innerHTML = '<i id=ci>x</i>'; var seen; c.addEventListener('ping', e => seen = e.composedPath().length + ':' + (e.composedPath()[0] === c) + ':' + e.target.id); cr.firstChild.dispatchEvent(new Event('ping', {bubbles: true, composed: true})); seen + ',' + c.shadowRoot" "5:true:closed,null"
+    "var related; host.addEventListener('mouseover', e => related = e.relatedTarget.id); document.body.dispatchEvent(new MouseEvent('mouseover', {relatedTarget: inner})); host.dispatchEvent(new MouseEvent('mouseover', {relatedTarget: cr.firstChild, bubbles: true})); related" "closed")
+  (when (fonts-available-p)
+    (js-all "<!doctype html><style>p { color: rgb(255, 0, 0) } .t { font-size: 30px }</style><body><p id=out>doc</p><div id=host class=big><b slot=t>slotted</b></div></body>"
+      "var host = document.getElementById('host'), root = host.attachShadow({mode: 'open'}); root.innerHTML = '<style>:host { display: block; border: 2px solid blue } :host(.big) p { font-weight: bold } p { color: rgb(0, 0, 255) } ::slotted(b) { text-decoration: underline } :host > h2 { font-size: 10px }</style><h2>h <slot name=t></slot></h2><p class=t>shadow</p>'; var g = (e, p) => getComputedStyle(e)[p], sp = root.querySelector('p'); [g(sp, 'color'), g(sp, 'fontWeight'), g(sp, 'fontSize'), g(host, 'display'), g(host, 'borderTopWidth'), g(root.querySelector('h2'), 'fontSize'), g(host.firstChild, 'textDecorationLine'), g(host.firstChild, 'fontSize'), g(document.getElementById('out'), 'color')].join('|')"
+      "rgb(0, 0, 255)|700|16px|block|2px|10px|underline|10px|rgb(255, 0, 0)")))
