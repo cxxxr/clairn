@@ -586,6 +586,10 @@ when the window is closed."
   "True: the host's SVG renderer follows <use>."
   t)
 
+(defun svg-text-supported-p ()
+  "True: the host's SVG renderer draws <text>."
+  t)
+
 (defun text-control-width (font size)
   "The content width in px of a one-line text field that shows SIZE
 characters of FONT."

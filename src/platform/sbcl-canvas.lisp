@@ -594,6 +594,10 @@ left out (a border ring, or the box that casts a shadow)."
   "False: the rasterizer does not follow <use> (the caller expands them)."
   nil)
 
+(defun svg-text-supported-p ()
+  "False: the rasterizer does not draw <text> (the caller draws it)."
+  nil)
+
 (defun spaced-arc-flags (data)
   "The SVG path DATA with the two flags of every elliptical arc set apart
 by spaces.  (\"a5 5 0 110-10\" is valid and common in minified files; the

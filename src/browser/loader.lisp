@@ -318,8 +318,11 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
                   (image (and response
                               (< (clairn.net:response-status response) 400)
                               (ignore-errors
-                               (clairn.platform:decode-image
-                                (expand-svg-file (clairn.net:response-body response)))))))
+                               (let ((body (clairn.net:response-body response)))
+                                 ;; (svg-text.lisp)
+                                 (add-svg-file-text
+                                  (clairn.platform:decode-image (expand-svg-file body))
+                                  body))))))
              (setf (gethash url-string *image-cache*) (or image :failed))
              image)))))
 
@@ -439,7 +442,14 @@ layout knows their sizes."
             (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
             (setf (gethash key *svg-cache*)
                   (ignore-errors
-                   (clairn.platform:decode-svg (string-to-utf8 text) width height))))))))
+                   (let ((image (clairn.platform:decode-svg (string-to-utf8 text) width height)))
+                     (when (and image (not (clairn.platform:svg-text-supported-p))
+                                (svg-has-text-p element))
+                       ;; (the root's fill and color come from CSS, as above)
+                       (draw-svg-text image element
+                                      :fill (if (clairn.css:color-p fill) fill nil)
+                                      :color (svref style clairn.css:+color+)))
+                     image))))))))
 
 (setf clairn.layout:*frame-hit-test*
       (lambda (element x y)

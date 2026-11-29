@@ -173,17 +173,23 @@ with a viewBox (and the svg has none): that viewBox."
         (let ((target (svg-use-target (clairn.dom:node-document element) use)))
           (and target (clairn.dom:get-attribute target "viewBox")))))))
 
-(defun svg-file-with-uses-expanded (octets)
-  "The SVG file in OCTETS read by the HTML parser (as an <svg> element in
-a body) and written again with every <use> replaced; NIL on failure."
+(defun svg-file-element (octets)
+  "The <svg> element of the SVG file in OCTETS, read by the HTML parser
+(as an <svg> element in a body); NIL on failure."
   (ignore-errors
    (let* ((text (clairn.encoding:decode-utf8 octets))
           (start (search "<svg" text))
           (document (clairn.html:parse-html
-                     (concat "<!DOCTYPE html><body>" (subseq text start))))
-          (element (clairn.dom:find-element
-                    document
-                    (lambda (e) (string= (clairn.dom:element-local-name e) "svg")))))
+                     (concat "<!DOCTYPE html><body>" (subseq text start)))))
+     (clairn.dom:find-element
+      document
+      (lambda (e) (string= (clairn.dom:element-local-name e) "svg"))))))
+
+(defun svg-file-with-uses-expanded (octets)
+  "The SVG file in OCTETS written again with every <use> replaced; NIL on
+failure."
+  (ignore-errors
+   (let ((element (svg-file-element octets)))
      (when element
        (let ((markup (svg-markup element)))
          (string-to-utf8

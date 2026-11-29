@@ -269,7 +269,8 @@
                              (:file "scripting")
                              (:file "window")
                              (:file "fonts")
-                             (:file "media")))
+                             (:file "media")
+                             (:file "svg-text")))
                (:file "main")
                (:file "check")))
 
@@ -279,4 +280,5 @@
   :pathname "tests/browser/"
   :serial t
   :components ((:file "window")
-               (:file "canvas")))
+               (:file "canvas")
+               (:file "svg-text")))
