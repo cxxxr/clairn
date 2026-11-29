@@ -1750,3 +1750,50 @@ clipboardData.setData.  True when something was done."
          (unless control
            (user-select-all window)
            t))))))
+
+;;; ---- the caret and the selection of a text control, with the mouse
+
+(defun control-units-offset (element chars)
+  "The UTF-16 offset of the character CHARS of the value of ELEMENT."
+  (let ((value (control-value element)))
+    (length (js-string (subseq value 0 (min chars (length value)))))))
+
+(defun user-control-select-at (window element chars &key extend word)
+  "The user pressed the main button at the character CHARS of the value of
+the text control ELEMENT: the caret goes there (EXTEND, Shift: the
+selection goes from its anchor to there; WORD, a double click: the word
+there is selected)."
+  (with-window (window)
+    (let ((at (control-units-offset element chars)))
+      (multiple-value-bind (start end) (selection-range element)
+        (cond
+          (extend
+           (let ((anchor (if (eq (getf (node-plist element) :selection-direction) :backward)
+                             end start)))
+             (setf (wdata :control-anchor window) (cons element anchor))
+             (extend-selection element anchor at)))
+          (word
+           (let ((value (control-value element)))
+             (multiple-value-bind (ws we) (word-bounds value chars)
+               (set-caret element (control-units-offset element ws)
+                          (control-units-offset element we))
+               (setf (wdata :control-anchor window)
+                     (cons element (control-units-offset element ws))))))
+          (t
+           (setf (wdata :control-anchor window) (cons element at))
+           (set-caret element at)))
+        (fire-event element "selectionchange" :bubbles t)))))
+
+(defun user-control-select-to (window element chars)
+  "The pointer moved with the button held after a press in the text
+control ELEMENT: the selection goes from where it was pressed to the
+character CHARS."
+  (with-window (window)
+    (let ((anchor (wdata :control-anchor window)))
+      (when (and anchor (eq (car anchor) element))
+        (let ((at (control-units-offset element chars)))
+          (multiple-value-bind (start end) (selection-range element)
+            (extend-selection element (cdr anchor) at)
+            (multiple-value-bind (new-start new-end) (selection-range element)
+              (unless (and (= start new-start) (= end new-end))
+                (fire-event element "selectionchange" :bubbles t)))))))))

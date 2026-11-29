@@ -728,6 +728,25 @@ color of the highlight with the text showing through)."
                                             (+ (- y (browser-scroll-y browser)) +toolbar-height+)
                                             w h 51 144 255 0.4d0))))))
 
+(defun draw-control-selection (browser canvas)
+  "The text selected in the focused text control is highlighted."
+  (let* ((window (browser-window browser))
+         (control (and window (clairn.script:focused-element window))))
+    (when (and control (clairn.script:text-control-p control)
+               (clairn.dom:element-box control))
+      (let* ((plist (clairn.dom:node-plist control))
+             (start (getf plist :selection-start)) (end (getf plist :selection-end)))
+        (when (and (integerp start) (integerp end) (< start end))
+          (dolist (rect (clairn.layout:control-selection-rects
+                         control (control-shown-text control) start end
+                         :scroll-x (browser-scroll-x browser)
+                         :scroll-y (browser-scroll-y browser)))
+            (destructuring-bind (x y w h) rect
+              (clairn.platform:canvas-fill-rect
+               canvas (- x (browser-scroll-x browser))
+               (+ (- y (browser-scroll-y browser)) +toolbar-height+)
+               w h 51 144 255 0.4d0))))))))
+
 (defun browser-draw (browser canvas)
   "Draw the window's contents on CANVAS."
   (let ((width (browser-width browser)) (height (browser-height browser))
@@ -744,6 +763,7 @@ color of the highlight with the text showing through)."
                                              :scroll-y (browser-scroll-y browser)
                                              :origin-y (coerce +toolbar-height+ 'double-float))))
     (draw-selection browser canvas)
+    (draw-control-selection browser canvas)
     (clairn.platform:canvas-pop-clip canvas)
     (draw-select-list browser canvas)
     (draw-scrollbar browser canvas)
@@ -876,8 +896,9 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                     (= button 1)
                     (eq window (browser-window browser)))
            ;; the default action of the press: a selection starts
-           (when (start-selection browser node x y count shift)
-             (setf (getf (browser-press browser) :select) t)))
+           (let ((select (start-selection browser node x y count shift)))
+             (when select
+               (setf (getf (browser-press browser) :select) select))))
          (or was-focused (take-selection-redraw browser))))
       (t
        ;; without scripts: a link is followed when the button is released on it
@@ -962,10 +983,15 @@ True when a selection is being made (dragging changes it)."
     (cond
       ((null window) nil)
       (control
-       ;; a control has its own selection
+       ;; a text control has its own selection: the caret goes where it
+       ;; was pressed (the control is what is dragged over)
        (when (clairn.script:text-control-p control)
-         (clairn.script:user-select-none window))
-       nil)
+         (clairn.script:user-select-none window)
+         (let ((index (control-index browser control x y)))
+           (when index
+             (clairn.script:user-control-select-at window control index
+                                                   :extend shift :word (eql count 2))
+             control))))
       ((and node (user-select-none-p node)) nil)
       (t
        (multiple-value-bind (text offset) (page-text-position browser x y)
@@ -974,6 +1000,30 @@ True when a selection is being made (dragging changes it)."
                                                                   :word (eql count 2))
                 t)
                ((not shift) (clairn.script:user-select-none window) nil)))))))
+
+(defun control-index (browser control x y)
+  "The character of the value of the text control CONTROL nearest to the
+window position X, Y, or NIL."
+  (multiple-value-bind (shown caret) (control-shown-text control)
+    (let ((index (clairn.layout:control-text-index control shown
+                                                  (+ x (browser-scroll-x browser))
+                                                  (+ (- y +toolbar-height+)
+                                                     (browser-scroll-y browser))
+                                                  :scroll-x (browser-scroll-x browser)
+                                                  :scroll-y (browser-scroll-y browser))))
+      (and index (if (and caret (> index caret)) (1- index) index)))))
+
+(defun control-shown-text (control)
+  "The text that the text control CONTROL shows, and where the caret is in
+it: while it has the focus, a caret (\"|\") where its selection ends
+(clairn.layout::script-control-value)."
+  (let* ((value (clairn.script:control-value control))
+         (caret (let ((end (getf (clairn.dom:node-plist control) :selection-end)))
+                  (and (plusp (length value))
+                       (logtest (clairn.dom:element-state control) clairn.css:+state-focus+)
+                       (if (and (integerp end) (<= 0 end (length value))) end (length value))))))
+    (values (if caret (concat (subseq value 0 caret) "|" (subseq value caret)) value)
+            caret)))
 
 (defun take-selection-redraw (browser)
   "True when the selection of the page changed since it was last drawn."
@@ -987,11 +1037,17 @@ itself drags.  True when the window has to be drawn again."
     (case (getf press :kind)
       (:scrollbar (drag-thumb browser press x y))
       (:page
-       (when (and (getf press :select) (eq (getf press :page) (browser-page browser)))
-         (multiple-value-bind (text offset) (page-text-position browser x y)
-           (when text
-             (clairn.script:user-select-to (browser-window browser) text offset)
-             (take-selection-redraw browser)))))
+       (let ((select (getf press :select)))
+         (when (and select (eq (getf press :page) (browser-page browser)))
+           (if (eq select t)
+               (multiple-value-bind (text offset) (page-text-position browser x y)
+                 (when text
+                   (clairn.script:user-select-to (browser-window browser) text offset)
+                   (take-selection-redraw browser)))
+               (let ((index (control-index browser select x y)))
+                 (when index
+                   (clairn.script:user-control-select-to (browser-window browser) select index)
+                   t))))))
       (t nil))))
 
 (defun browser-event (browser event)

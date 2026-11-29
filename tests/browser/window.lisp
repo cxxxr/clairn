@@ -1160,3 +1160,26 @@
                   "eval JSON.stringify(getSelection().toString())"))))
     (is (member "copy:p hello" lines :test #'string=))
     (is (member "\"hello world\"" lines :test #'string=))))
+
+#-clysm
+(deftest pressing-and-dragging-in-a-text-field
+  ;; as Chrome: the caret goes where the field is pressed (not to the
+  ;; end), a drag selects (selectionchange at the field), a double click
+  ;; selects a word, in a textarea across lines; the selection is painted
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0;font:16px sans-serif'><input id=t value='hello world again' style='margin:0;width:300px;font:16px sans-serif;padding:0 2px;border:1px solid'><br><textarea id=ta style='margin:0;width:300px;height:60px;font:16px sans-serif'>first line%0Asecond line</textarea><script>n = 0; t.addEventListener('selectionchange', () => n++)</script>"
+                '("click 40 46" "eval t.selectionStart + ',' + t.selectionEnd"
+                  "drag 10 46 80 46"
+                  "eval t.selectionStart + ',' + t.selectionEnd + ',' + t.selectionDirection + ',' + (n > 0)"
+                  "mouse-down 60 46" "mouse-up 60 46" "mouse-down 60 46 count=2"
+                  "mouse-up 60 46 count=2" "eval t.selectionStart + ',' + t.selectionEnd"
+                  "drag 20 70 40 90"
+                  "eval ta.selectionStart + ',' + ta.selectionEnd"))))
+    (is-equal '("5,5" "1,10,forward,true" "6,11" "3,15")
+              (remove "" lines :test #'string=)))
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px sans-serif'><input id=t value='hello world' style='margin:0;width:300px;font:16px sans-serif'>")))
+    (clairn.browser:browser-event browser '(:mouse-down 4 46 1 1))
+    (clairn.browser:browser-event browser '(:mouse-move 70 46))
+    (clairn.browser:browser-event browser '(:mouse-up 70 46 1))
+    (is (/= #xFFFFFF (window-pixel browser 30 4)))))

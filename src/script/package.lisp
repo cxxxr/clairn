@@ -66,7 +66,7 @@
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
    #:user-select-all #:selection-node-span #:selection-string #:take-selection-dirty
-   #:has-selection-p #:user-clipboard-key
+   #:has-selection-p #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:notify-scroll #:note-element-scroll #:notify-resize #:notify-popstate #:notify-layout-done

@@ -418,11 +418,11 @@ and the box itself (see STACKING-LAYERS)."
 
 ;;; ---- positions in the text (selections made with the mouse)
 
-(defun text-offset-map (box)
+(defun text-offset-map (box &optional (raw (clairn.dom:text-data (box-node box))))
   "For the text box BOX of a text node: a vector that gives, for each
 index of the text that layout kept (BOX-TEXT, white space collapsed), the
-index in the text of the node; one more entry for the end."
-  (let* ((raw (clairn.dom:text-data (box-node box)))
+index in the text of the node (or in RAW); one more entry for the end."
+  (let* (
          (text (or (box-text box) ""))
          (map (make-array (1+ (length text)) :initial-element (length raw)))
          (i 0) (j 0))
@@ -506,6 +506,30 @@ under the point, else in its ancestors."
                (setf element (do ((n (node-parent element) (node-parent n)))
                                  ((or (null n) (and (element-p n) (element-box n))) n)))))))
 
+(defun box-span-rects (box map from to scroll-x scroll-y)
+  "The rectangles (x y w h, page coordinates) of the part FROM to TO of
+the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
+  (flet ((processed (raw)
+           (or (position-if (lambda (r) (>= r raw)) map) (1- (length map)))))
+    (let ((start (processed from)) (end (processed to)) (rects '()))
+      (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+        (dolist (frag (box-fragments box))
+          (when (and (eq (frag-kind frag) :text)
+                     (< (max start (frag-start frag)) (min end (frag-end frag))))
+            (let* ((font (frag-font frag)) (text (box-text box))
+                   (s (max start (frag-start frag)))
+                   (e (min end (frag-end frag)))
+                   (left (if (and font (> s (frag-start frag)))
+                             (clairn.platform:text-width font text (frag-start frag) s)
+                             0d0))
+                   (right (if (and font (< e (frag-end frag)))
+                              (clairn.platform:text-width font text (frag-start frag) e)
+                              (frag-width frag))))
+              (push (list (+ ox (frag-x frag) left) (+ oy (frag-y frag))
+                          (- right left) (frag-height frag))
+                    rects)))))
+      (nreverse rects))))
+
 (defun text-selection-rects (viewport span &key (scroll-x 0d0) (scroll-y 0d0))
   "The rectangles (x y w h, page coordinates) of the selected text.  SPAN
 is called with each text node that is drawn: it gives the selected part
@@ -515,24 +539,39 @@ of its data (start and end, in characters) or NIL."
       (when (selectable-text-box-p box)
         (multiple-value-bind (from to) (funcall span (box-node box))
           (when (and from (< from to))
-            (let ((map (text-offset-map box)))
-              (flet ((processed (raw)
-                       (or (position-if (lambda (r) (>= r raw)) map) (1- (length map)))))
-                (let ((start (processed from)) (end (processed to)))
-                  (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
-                    (dolist (frag (box-fragments box))
-                      (when (and (eq (frag-kind frag) :text)
-                                 (< (max start (frag-start frag)) (min end (frag-end frag))))
-                        (let* ((font (frag-font frag)) (text (box-text box))
-                               (s (max start (frag-start frag)))
-                               (e (min end (frag-end frag)))
-                               (left (if (and font (> s (frag-start frag)))
-                                         (clairn.platform:text-width font text (frag-start frag) s)
-                                         0d0))
-                               (right (if (and font (< e (frag-end frag)))
-                                          (clairn.platform:text-width font text (frag-start frag) e)
-                                          (frag-width frag))))
-                          (push (list (+ ox (frag-x frag) left) (+ oy (frag-y frag))
-                                      (- right left) (frag-height frag))
-                                rects))))))))))))
+            (setf rects (revappend (box-span-rects box (text-offset-map box) from to
+                                                   scroll-x scroll-y)
+                                   rects))))))
     (nreverse rects)))
+
+(defun control-selection-rects (element raw from to &key (scroll-x 0d0) (scroll-y 0d0))
+  "The rectangles of the part FROM to TO of RAW, the text that the form
+control ELEMENT shows."
+  (let ((rects '()))
+    (when (and (element-box element) (< from to))
+      (do-boxes (box (element-box element))
+        (when (and (eq (box-kind box) :text) (box-fragments box))
+          (setf rects (append rects (box-span-rects box (text-offset-map box raw) from to
+                                                    scroll-x scroll-y))))))
+    rects))
+
+(defun control-text-index (element raw x y &key (scroll-x 0d0) (scroll-y 0d0))
+  "The index in RAW, the text that the form control ELEMENT shows (its
+value), nearest to the page coordinates X, Y: where the caret goes when
+the user presses there.  NIL when the control shows no text."
+  (let ((x (coerce x 'double-float)) (y (coerce y 'double-float))
+        (best nil) (best-box nil) (best-fx 0d0) (best-dy 0d0) (best-dx 0d0))
+    (when (element-box element)
+      (do-boxes (box (element-box element))
+        (when (and (eq (box-kind box) :text) (box-fragments box))
+          (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+            (dolist (frag (box-fragments box))
+              (when (eq (frag-kind frag) :text)
+                (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
+                  (let ((dy (cond ((< y fy) (- fy y)) ((>= y (+ fy fh)) (- y (+ fy fh))) (t 0d0)))
+                        (dx (cond ((< x fx) (- fx x)) ((> x (+ fx fw)) (- x (+ fx fw))) (t 0d0))))
+                    (when (or (null best) (< dy best-dy) (and (= dy best-dy) (< dx best-dx)))
+                      (setf best frag best-box box best-fx fx best-dy dy best-dx dx)))))))))
+      (when best
+        (min (length raw)
+             (aref (text-offset-map best-box raw) (frag-offset-at best-box best x best-fx)))))))
