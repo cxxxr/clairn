@@ -767,25 +767,26 @@ a user could click), scrolled into view."
             (let ((names (split-ascii-whitespace (or classes ""))))
               (subseq names 0 (min 2 (length names)))))))
 
-(defun frame-snapshot (browser)
+(defun frame-snapshot (browser ids)
   "The elements that the page area shows: a list of (index label x y w h),
-X Y relative to the page area; INDEX is the place of the element in
-document order."
+X Y relative to the page area.  INDEX names the element: IDS (an EQ hash
+table) keeps the index of each element met, so that an element has the
+same index in each picture (the place in document order changes when
+elements are inserted before it)."
   (let* ((page (browser-page browser))
          (top (browser-scroll-y browser))
          (bottom (+ top (page-area-height browser)))
-         (index 0)
          (out '()))
     (when (and page (page-boxes page))
       (clairn.dom:do-descendants (node (page-document page))
-        (when (clairn.dom:element-p node)
-          (incf index)
-          (when (clairn.dom:element-box node)
-            (multiple-value-bind (x y w h) (clairn.layout:element-rect node :scroll-y top)
-              (when (and (plusp w) (plusp h) (< y bottom) (> (+ y h) top))
-                (push (list index (element-label node) (round x) (round (- y top))
-                            (round w) (round h))
-                      out)))))))
+        (when (and (clairn.dom:element-p node) (clairn.dom:element-box node))
+          (multiple-value-bind (x y w h) (clairn.layout:element-rect node :scroll-y top)
+            (when (and (plusp w) (plusp h) (< y bottom) (> (+ y h) top))
+              (push (list (or (gethash node ids)
+                              (setf (gethash node ids) (1+ (hash-table-count ids))))
+                          (element-label node) (round x) (round (- y top))
+                          (round w) (round h))
+                    out))))))
     (nreverse out)))
 
 (defun print-frame (step number frame)
@@ -806,9 +807,10 @@ each picture that differs from the one before (\"frame STEP N SCROLL-Y
 without input is a flicker."
   (let ((start (clairn.platform:current-time-ms))
         (last nil)
-        (number 0))
+        (number 0)
+        (ids (make-hash-table :test #'eq)))
     (flet ((snap ()
-             (let ((frame (cons (browser-scroll-y browser) (frame-snapshot browser))))
+             (let ((frame (cons (browser-scroll-y browser) (frame-snapshot browser ids))))
                (unless (equal frame last)
                  (print-frame step number frame)
                  (setf last frame)

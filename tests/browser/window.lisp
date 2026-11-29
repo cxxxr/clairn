@@ -134,6 +134,30 @@
     (dolist (frame frames)
       (is (search "\"nav#side\",0,0,800,50]" frame)))))
 
+(defun script-output (url commands)
+  (let ((clairn.script:*console-to-stderr* nil))
+    (clairn.util:split-string
+     (with-output-to-string (*standard-output*)
+       (clairn.browser:run-browser-script url commands :width 800 :height 600))
+     #\Newline)))
+
+#-clysm
+(deftest record-frames-names-an-element-the-same-in-each-picture
+  ;; an element inserted before a box does not take the box's index
+  ;; (scripts/explore.py matches the boxes of the pictures by it: the
+  ;; footer of a page that scripts build was taken for the header)
+  (let* ((lines (script-output
+                 "data:text/html,<body style='margin:0'><div id=w><p class=x style='margin:0;height:20px'>b</p></div><button id=b>go</button><script>b.onclick = () => setTimeout(() => w.insertAdjacentHTML('afterbegin', '<p class=x style=margin:0;height:20px>a</p>'), 100)</script>"
+                 '("record-frames on" "click-on #b")))
+         (frames (remove-if-not (lambda (line) (clairn.util:string-prefix-p "frame 2 " line))
+                                lines))
+         (first-frame (first frames))
+         (start (search ",\"p.x\",0,0,800,20]" first-frame))
+         (index (subseq first-frame (1+ (position #\[ first-frame :end start :from-end t)) start)))
+    (is (< 1 (length frames)))
+    ;; the first p.x is pushed down by the new one, and keeps its index
+    (is (search (format nil "[~A,\"p.x\",0,20,800,20]" index) (car (last frames))))))
+
 #-clysm
 (deftest history-state-set-while-the-page-loads-is-kept
   ;; replaceState and pushState of the scripts that run while the page

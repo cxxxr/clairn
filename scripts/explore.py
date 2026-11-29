@@ -10,7 +10,9 @@ to Clairn and to Chrome, and after each step the two are compared:
   moved      a box moved in the document unlike in Chrome (position: sticky
              or fixed that does not stick, a box that scripts move)
   flicker    Clairn only: after the input, without another input, a box of
-             the window moved (it is drawn in one place, then in another)
+             the window moved (it is drawn in one place, then in another);
+             after a step that loads another document, only a box that
+             moves and comes back (the page is drawn while it is built)
 
 Layout that differs from Chrome from the start does not count: the boxes
 are compared by how they move from the first step on.
@@ -169,13 +171,9 @@ def keyed(state):
 
 
 def frame_keyed(boxes):
-    """(label, n) -> box of a frame of Clairn: the Nth box of that label."""
-    out, count = {}, {}
-    for b in boxes:
-        n = count.get(b[1], 0)
-        count[b[1]] = n + 1
-        out[(b[1], n)] = b
-    return out
+    """index -> box of a frame of Clairn ([index, label, x, y, w, h]): the
+    same element has the same index in all the pictures of a step."""
+    return {b[0]: b for b in boxes}
 
 
 def document_url(url):
@@ -263,28 +261,45 @@ def compare(actions, chrome, clairn):
                     element=key)
         # Clairn's pictures after the input: a box that moves without input
         frames = clairn['frames'].get(k, [])
+        # (a step that loads another document: the page is built while the
+        # pictures are taken, by its scripts and late resources, and boxes
+        # are pushed down as what is above them arrives.  Chrome too paints
+        # a page while it loads (it may also restore the page from its
+        # back/forward cache and show it whole).  Only a box that moves
+        # away and comes back flickers then.)
+        loading = document_url(r['url']) != document_url(rp['url'])
         if len(frames) > 1:
             first_scroll, first = frames[0]
-            # (the boxes are matched by label and how-manieth of that label:
-            # the index in document order shifts when elements come or go)
+            # (the boxes are matched by the index that Clairn gives each
+            # element in the pictures of a step: by label and place in
+            # document order, an element inserted before one takes its name)
             start = frame_keyed(first)
-            jumps = {}
+            tracks = {}
             for scroll, boxes in frames[1:]:
                 if scroll != first_scroll:
                     continue
                 for key, b in frame_keyed(boxes).items():
-                    s = start.get(key)
-                    if s and abs(b[3] - s[3]) > MOVE:
-                        jumps.setdefault(key, [s[3]]).append(b[3])
+                    if key in start:
+                        tracks.setdefault(key, [start[key][3]]).append(b[3])
+            jumps = {}
+            for key, ys in tracks.items():
+                away = [i for i, y in enumerate(ys) if abs(y - ys[0]) > MOVE]
+                if not away:
+                    continue
+                if loading and not any(abs(y - ys[0]) <= MOVE for y in ys[away[0]:]):
+                    continue
+                jumps[key] = ys
             items = sorted(((key, start[key], ys) for key, ys in jumps.items()),
                            key=lambda j: -j[1][4] * j[1][5])
             said = set()
             for key, s, ys in outermost(items, lambda j: (j[1][2], j[1][3], j[1][4], j[1][5]))[:8]:
-                text = '%s was drawn at y %s, then at y %s (%d pictures after the input)' \
-                    % (key[0], s[3], ', '.join(str(y) for y in ys[1:]), len(frames))
+                shown = [ys[0]] + [y for i, y in enumerate(ys[1:], 1) if y != ys[i - 1]]
+                text = '%s was drawn at y %s, then at y %s (%d pictures after the input%s)' \
+                    % (s[1], shown[0], ', '.join(str(y) for y in shown[1:]), len(frames),
+                       ', while the page loaded' if loading else '')
                 if text not in said:
                     said.add(text)
-                    add('flicker', text, element=key[0])
+                    add('flicker', text, element=s[1])
     return findings
 
 
