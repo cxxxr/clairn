@@ -303,6 +303,11 @@ for each parent (see observers.lisp).")
                  (sheet-owner-connected element)))
               ((string= local "script")
                (when (string= name "src") (script-connected element))))))
+    (when (and (> (length name) 2) (char= (char name 0) #\o) (char= (char name 1) #\n)
+               (member (element-local-name element) '("body" "frameset") :test #'string=)
+               (eq (element-namespace element) :html)
+               (main-document-p (node-document element)))
+      (body-handler-attribute-changed element name new))
     (when (and (null new) (getf (node-plist element) :attr-wrappers))
       ;; the Attr objects of removed attributes lose their owner
       (setf (getf (node-plist element) :attr-wrappers)
@@ -771,7 +776,7 @@ like) stands for."
     (:parent "CharacterData" :type text
      :constructor (lambda (new-target args)
                     (let ((n (make-text (window-document *window*)
-                                        (if (plusp (length args)) (str (arg args 0)) ""))))
+                                        (if (eq (arg args 0) :undefined) "" (str (arg args 0))))))
                       (setf (node-js n) (instance-for new-target "Text" n)))))
   (:get "wholeText" :str (n)
     (let ((first n))
@@ -799,7 +804,7 @@ like) stands for."
     (:parent "CharacterData" :type comment
      :constructor (lambda (new-target args)
                     (let ((n (make-comment (window-document *window*)
-                                           (if (plusp (length args)) (str (arg args 0)) ""))))
+                                           (if (eq (arg args 0) :undefined) "" (str (arg args 0))))))
                       (setf (node-js n) (instance-for new-target "Comment" n))))))
 
 (definterface "ProcessingInstruction" (:parent "CharacterData" :type processing-instruction)
@@ -885,7 +890,12 @@ like) stands for."
   (:method "getElementsByClassName" :any (d (names :str)) (class-name-collection d names))
   (:method "createElement" :node (d (name :str) &optional options)
     (check-name name :element)
-    (let ((e (create-element d (if (html-document-p d) (ascii-downcase name) name))))
+    (let ((e (create-element d (if (html-document-p d) (ascii-downcase name) name)
+                             ;; the HTML namespace in HTML and XHTML documents only
+                             (if (or (html-document-p d)
+                                     (equal (document-content-type d) "application/xhtml+xml"))
+                                 :html
+                                 :none))))
       (let ((is (if (js-object-p options) (dict-get options "is") :undefined)))
         (unless (eq is :undefined)
           (setf (getf (node-plist e) :is) (str is))

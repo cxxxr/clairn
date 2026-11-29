@@ -367,8 +367,13 @@ through addEventListener or an on* property."
   (find-if (lambda (l) (and (listener-handler l) (eq (listener-type l) type)))
            (listeners-of data)))
 
+(defvar *forwarding-element* nil
+  "The body or frameset element through which a handler of the window is
+being read or set (its content attribute is the one to compile).")
+
 (defun set-handler (data type value)
   "Set the event handler (the on* property) of DATA for TYPE."
+  (setf *forwarding-element* nil)
   (let* ((type (intern-name type))
          (l (handler-listener data type)))
     (cond ((callable-p value)
@@ -400,8 +405,9 @@ has one that is not compiled yet."
   (let ((element (cond ((element-p data) data)
                        ((and (window-p data)
                              (member type *window-reflecting-handlers* :test #'string=))
-                        (let ((doc (window-document data)))
-                          (and doc (document-body doc))))
+                        (or (shiftf *forwarding-element* nil)
+                            (let ((doc (window-document data)))
+                              (and doc (document-body doc)))))
                        (t nil))))
     (when (and element (element-attributes element))
       (let ((source (get-attribute element (concat "on" type))))
@@ -411,6 +417,17 @@ has one that is not compiled yet."
               (let ((f (compile-handler-attribute source)))
                 (set-handler data type (or f :null))
                 (push (cons type source) (getf (node-plist element) :attr-handlers))))))))))
+
+(defun body-handler-attribute-changed (element name new)
+  "An on* attribute of a body or frameset element was set or removed: the
+handlers that belong to the window follow at once."
+  (let ((type (subseq name 2))
+        (window *window*))
+    (when (member type *window-reflecting-handlers* :test #'string=)
+      (cond (new
+             (setf *forwarding-element* element)
+             (ensure-attribute-handler window (intern-name type)))
+            (t (set-handler window type :null))))))
 
 (defun get-handler (data type)
   (let ((type (intern-name type)))

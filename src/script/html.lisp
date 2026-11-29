@@ -438,8 +438,10 @@ value; NIL when layout should use the attributes."
                        ((text-p child)
                         (let* ((style (and (element-p node) (element-style node)))
                                (ws (if style (svref style clairn.css:+white-space+) :normal)))
-                          (emit (text-data child) (not (member ws '(:pre :pre-wrap :pre-line
-                                                                    :break-spaces))))))
+                          (unless (and style
+                                       (not (eq (svref style clairn.css:+visibility+) :visible)))
+                            (emit (text-data child) (not (member ws '(:pre :pre-wrap :pre-line
+                                                                      :break-spaces)))))))
                        ((element-p child)
                         (let* ((style (element-style child))
                                (display (and style (svref style clairn.css:+display+)))
@@ -605,9 +607,20 @@ value; NIL when layout should use the attributes."
   "HTMLDirectoryElement" "HTMLFrameSetElement" "HTMLFrameElement" "HTMLMarqueeElement"
   "HTMLParamElement")
 
-(define-event-handlers "HTMLBodyElement"
-  '("afterprint" "beforeprint" "beforeunload" "hashchange" "languagechange" "message"
-    "offline" "online" "pagehide" "pageshow" "popstate" "storage" "unload"))
+;; the handlers of body (and frameset) that belong to the window
+(dolist (iface '("HTMLBodyElement" "HTMLFrameSetElement"))
+  (define-event-handlers
+      iface
+      '("afterprint" "beforeprint" "beforeunload" "hashchange" "languagechange" "message"
+        "messageerror" "offline" "online" "pagehide" "pageshow" "popstate" "rejectionhandled"
+        "storage" "unhandledrejection" "unload" "blur" "error" "focus" "load" "resize" "scroll")
+    (lambda (this)
+      (let ((d (this-data this)))
+        (cond ((not (element-p d)) (illegal-invocation))
+              ((main-document-p (node-document d))
+               (setf *forwarding-element* d)
+               *window*)
+              (t d))))))
 (define-reflections "HTMLBodyElement" ("bgColor") ("text") ("link") ("vLink") ("aLink") ("background"))
 (define-reflections "HTMLDivElement" ("align"))
 (define-reflections "HTMLParagraphElement" ("align"))
