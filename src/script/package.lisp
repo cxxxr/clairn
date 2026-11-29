@@ -87,7 +87,7 @@ nothing, so that a window works without a browser."
   ;; layout must be up to date now (called before a layout-dependent answer)
   (flush-layout (lambda ()))
   ;; (kind node &optional detail): the page changed.  KIND: :tree :style :text
-  ;; :sheets :state :control :viewport, and :attribute (DETAIL: its name)
+  ;; :sheets :state :control :viewport :scroll, and :attribute (DETAIL: its name)
   (invalidate (lambda (kind node &optional detail) (declare (ignore kind node detail))))
   ;; (element) -> x y width height of the border box, in page coordinates
   ;; (the viewport position plus the scroll: a box inside a fixed box
@@ -101,6 +101,9 @@ nothing, so that a window works without a browser."
   (viewport-size (lambda () (values 1280 720)))
   (scroll-position (lambda () (values 0 0)))
   (scroll-to (lambda (x y) (declare (ignore x y))))
+  ;; (element): scroll ELEMENT into view, as focusing does (the scroll
+  ;; containers around it, then the page), only as far as needed
+  (reveal (lambda (element) (declare (ignore element))))
   (hit-test (lambda (x y) (declare (ignore x y)) nil))
   ;; (url-string &key replace method body content-type) : go to another page
   (navigate (lambda (url &key replace method body content-type)

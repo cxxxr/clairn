@@ -499,3 +499,30 @@
       (is-equal "n1 h2 g1 sum" (tabs 4 t))
       ;; focus() does nothing to what cannot be focused
       (is-equal "sum" (browser-js browser "dn.focus(), vh.focus(), det.focus(), document.getElementById('in').focus(), document.activeElement.id")))))
+
+#-clysm
+(deftest focus-scrolls-the-element-into-view-if-needed
+  ;; as Chrome: Tab and focus() scroll the scroll container around the
+  ;; element and the page so that the element is in the middle, unless it
+  ;; is in view already; preventScroll does not scroll
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><a href='#1' id=a>a</a><div id=box style='height:200px;overflow:auto'><div style='height:500px'></div><a href='#2' id=b style='display:block;height:20px'>b</a><div style='height:500px'></div></div><div style='height:1000px'></div><a href='#3' id=c style='display:block;height:20px'>c</a><div style='height:1000px'></div><a href='#4' id=d style='display:block;height:20px'>d</a>")))
+    (flet ((middle (id)
+             (browser-js browser (format nil "(r => String(Math.round(r.top + r.height / 2)))(document.getElementById('~A').getBoundingClientRect())" id))))
+      (press-key browser :tab)
+      (is-equal "a 0 0" (browser-js browser "[document.activeElement.id, scrollY, box.scrollTop].join(' ')"))
+      (press-key browser :tab)
+      ;; the box scrolls (the middle of b in the middle of the box)
+      (is-equal "b 0 410" (browser-js browser "[document.activeElement.id, scrollY, box.scrollTop].join(' ')"))
+      (press-key browser :tab)
+      (is-equal "282" (middle "c"))     ; the page area is 564 px high
+      ;; in view already: no scroll
+      (browser-js browser "c.blur(), scrollBy(0, 100), c.focus()")
+      (is-equal "182" (middle "c"))
+      (is-equal "0" (browser-js browser "String((scrollTo(0, 0), d.focus({preventScroll: true}), scrollY))"))
+      (is-equal "d" (active-id browser))
+      (browser-js browser "c.focus()")
+      (is-equal "282" (middle "c"))
+      ;; scrollTop of a scroll container: what the user scrolled; a script
+      ;; scrolls it as far as it goes
+      (is-equal "820 300" (browser-js browser "box.scrollTop = 5000; box.scrollTop + ' ' + (box.scrollTop = 300, box.scrollTop)")))))

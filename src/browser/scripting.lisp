@@ -170,6 +170,7 @@
     (:tree (note-restyle-root page kind node)
      (setf (page-layout-dirty page) t))
     ((:attribute :state :style) (note-restyle-root page kind node))
+    (:scroll (setf (page-paint-dirty page) t))   ; a scroll container scrolled
     (t (setf (page-style-dirty page) t)))
   (request-redraw page))
 
@@ -388,6 +389,55 @@ the session before it, its own and those its pushState added."
             do (setf index (1+ index) length (1+ index)))
     length))
 
+(defun center-if-needed (start size view view-size)
+  "Where a view VIEW-SIZE long, now at VIEW, is to be to show START..START
++ SIZE, as Chrome scrolls a focused element into view (center if needed):
+NIL when it is shown whole; its nearest edge when it is shown in part; its
+middle in the middle when it is not shown."
+  (let ((end (+ start size)) (view-end (+ view view-size)))
+    (cond ((and (>= start view) (<= end view-end)) nil)
+          ((or (>= start view-end) (<= end view))
+           (- (+ start (/ size 2)) (/ view-size 2)))
+          ((>= size view-size) start)
+          ((< start view) start)
+          (t (- end view-size)))))
+
+(defun reveal-element (page element)
+  "Scroll the scroll containers around ELEMENT and the page so that it is
+in view, only as far as needed (CENTER-IF-NEEDED)."
+  (page-flush page)
+  (let ((box (clairn.dom:element-box element))
+        (scrolled nil))
+    (when (and box (not (clairn.layout:inside-fixed-p box)))
+      (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
+          ((null c))
+        (when (clairn.layout:box-scrollable-p c)
+          (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
+            (multiple-value-bind (cx cy) (clairn.layout:box-absolute-position c)
+              (let* ((vx (+ cx (clairn.layout:box-border-left c)))
+                     (vy (+ cy (clairn.layout:box-border-top c)))
+                     (vw (- (clairn.layout:box-width c) (clairn.layout:box-border-left c)
+                            (clairn.layout:box-border-right c)))
+                     (vh (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
+                            (clairn.layout:box-border-bottom c)))
+                     (nx (center-if-needed x w vx vw))
+                     (ny (center-if-needed y h vy vh)))
+                (when (clairn.layout:scroll-box-by c (if nx (- nx vx) 0d0) (if ny (- ny vy) 0d0))
+                  (setf scrolled t)))))))
+      (when scrolled (setf (page-paint-dirty page) t))
+      (multiple-value-bind (x y w h)
+          (clairn.layout:element-rect element :scroll-x (page-scroll-x page)
+                                              :scroll-y (page-scroll-y page))
+        (let ((nx (center-if-needed x w (page-scroll-x page) (page-width page)))
+              (ny (center-if-needed y h (page-scroll-y page) (page-height page))))
+          (when (or nx ny)
+            (let ((f (page-hook page :scroll-to))
+                  (sx (max 0d0 (or nx (page-scroll-x page))))
+                  (sy (max 0d0 (or ny (page-scroll-y page)))))
+              (if f
+                  (funcall f sx sy)
+                  (setf (page-scroll-x page) sx (page-scroll-y page) sy)))))))))
+
 (defun make-page-host (page)
   (flet ((hook (name) (page-hook page name)))
     (clairn.script:make-host
@@ -405,6 +455,7 @@ the session before it, its own and those its pushState added."
                         (funcall f x y)
                         (setf (page-scroll-x page) (max 0d0 (coerce x 'double-float))
                               (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
+     :reveal (lambda (element) (reveal-element page element))
      :hit-test (lambda (x y)
                  (and (page-boxes page)
                       (clairn.layout:hit-test (page-boxes page) (+ x (page-scroll-x page))

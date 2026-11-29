@@ -75,6 +75,29 @@
     (funcall (host-flush-layout host))
     (funcall (host-element-metric host) element kind)))
 
+(defun element-scroll (element)
+  "How far the content of ELEMENT is scrolled: (x . y) in px (the layout
+keeps it there, and the user's scrolling changes it)."
+  (or (getf (node-plist element) :scroll) (cons 0d0 0d0)))
+
+(defun set-element-scroll (element x y)
+  "element.scrollTop = ... : as far as the content goes; nothing for an
+element whose overflow is visible."
+  (flush-layout)
+  (let ((style (element-style element)))
+    (when (and style
+               (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
+                         (eq (svref style clairn.css:+overflow-y+) :visible))))
+      (flet ((clamp (v most)
+               (let ((v (if (realp v) v 0)))
+                 (coerce (max 0 (min (round v) (max 0 most))) 'double-float))))
+        (let ((new (cons (clamp x (- (metric element :scroll-width) (metric element :client-width)))
+                         (clamp y (- (metric element :scroll-height)
+                                     (metric element :client-height))))))
+          (unless (equal new (element-scroll element))
+            (setf (getf (node-plist element) :scroll) new)
+            (invalidate :scroll element)))))))
+
 (defun round-px (x)
   (if (integerp x) x (values (round x))))
 
@@ -265,21 +288,21 @@
   (:get "scrollTop" :num (e)
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
         (round-px (nth-value 1 (funcall (host-scroll-position (window-host *window*)))))
-        (getf (node-plist e) :scroll-top 0)))
+        (round-px (cdr (element-scroll e)))))
   (:set "scrollTop" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
         (funcall (host-scroll-to (window-host *window*))
                  (nth-value 0 (funcall (host-scroll-position (window-host *window*)))) v)
-        (setf (getf (node-plist e) :scroll-top) (max 0 (round-px v)))))
+        (set-element-scroll e (car (element-scroll e)) v)))
   (:get "scrollLeft" :num (e)
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
         (round-px (nth-value 0 (funcall (host-scroll-position (window-host *window*)))))
-        (getf (node-plist e) :scroll-left 0)))
+        (round-px (car (element-scroll e)))))
   (:set "scrollLeft" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
         (funcall (host-scroll-to (window-host *window*))
                  v (nth-value 1 (funcall (host-scroll-position (window-host *window*)))))
-        (setf (getf (node-plist e) :scroll-left) (max 0 (round-px v)))))
+        (set-element-scroll e v (cdr (element-scroll e)))))
   (:get "scrollWidth" :num (e) (round-px (metric e :scroll-width)))
   (:get "scrollHeight" :num (e) (round-px (metric e :scroll-height)))
   (:get "clientTop" :num (e) (round-px (metric e :client-top)))

@@ -239,8 +239,11 @@ browser), only display: none counts."
         (setf (getf (node-plist element) :committed-value) value)
         (fire-event element "change" :bubbles t)))))
 
-(defun focus-element-1 (element)
-  "Move the focus to ELEMENT (NIL: nowhere), with the focus events."
+(defun focus-element-1 (element &key scroll)
+  "Move the focus to ELEMENT (NIL: nowhere), with the focus events.
+SCROLL: ELEMENT is scrolled into view if it is not (Tab, focus())."
+  (when (and scroll element (connected-p element))
+    (funcall (host-reveal (window-host *window*)) element))
   (let* ((window *window*)
          (old (window-focus window)))
     (unless (eq old element)
@@ -290,10 +293,10 @@ focused when it can be; otherwise nothing is, and Tab goes on from it."
            (focus-element-1 nil)
            (set-focus-start element)))))
 
-(defun focus-if-focusable (element)
+(defun focus-if-focusable (element &optional (scroll t))
   "element.focus(): nothing happens when ELEMENT cannot be focused."
   (when (and (focusable-p element) (focus-rendered-p element))
-    (focus-element-1 element)))
+    (focus-element-1 element :scroll scroll)))
 
 (defun focus-element (window element)
   (with-window (window) (focus-if-focusable element)))
@@ -811,7 +814,7 @@ True when the page took the key (the window should not use it)."
              (let ((next (next-focus (window-document window) target
                                      (or target (focus-start window)) shift)))
                (when next
-                 (focus-element-1 next)
+                 (focus-element-1 next :scroll t)
                  (setf handled t))))
             (:escape
              (let ((modal (blocking-modal (window-document window))))
