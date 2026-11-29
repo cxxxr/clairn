@@ -74,10 +74,24 @@ width with padding, border and margins, or its fixed width."
     ((:grid :inline-grid) (grid-intrinsic-widths box))
     (:ruby (layout-ruby box 0d0) (values (box-width box) (box-width box)))
     (t
-     (cond ((null (box-children box)) (values 0d0 0d0))
+     (cond ((getf (box-plist box) :field-size)
+            ;; a text field: its intrinsic width (it can shrink when its
+            ;; width is a percentage, like an image)
+            (let ((w (text-field-width box)))
+              (values (if (or (pct-p (sref (box-style box) +width+))
+                              (pct-p (sref (box-style box) +max-width+)))
+                          0d0
+                          w)
+                      w)))
+           ((null (box-children box)) (values 0d0 0d0))
            ((has-inline-content-p box) (inline-intrinsic-widths box))
            (t (values (block-children-intrinsic box :min)
                       (block-children-intrinsic box :max)))))))
+
+(defun text-field-width (box)
+  "The intrinsic content width of the text field BOX."
+  (clairn.platform:text-control-width (style-font (box-style box))
+                                      (getf (box-plist box) :field-size)))
 
 (defun ensure-intrinsic (box)
   (unless (box-min-content box)

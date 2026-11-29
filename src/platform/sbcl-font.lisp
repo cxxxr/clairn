@@ -625,6 +625,29 @@ per em), so advances are exact and are scaled to px here."
              (incf width (shaped-advance g)))
            width))))
 
+(defun text-control-width (font size)
+  "The content width in px of a one-line text field that shows SIZE
+characters of FONT, as Chrome sizes it: SIZE average characters (OS/2
+xAvgCharWidth) and the difference between the widest and the average one.
+Fonts whose average is that of full-width characters (CJK fonts) count
+the width of \"0\" instead."
+  (let* ((face (sized-face-face (first (font-data-faces (font-data font)))))
+         (pointer (face-pointer face))
+         (os2 (%ft-get-sfnt-table pointer 2))
+         (scale (/ (font-size font) (face-units-per-em face)))
+         (zero (char-width font #\0))
+         (average (if (and (not (cffi:null-pointer-p os2))
+                           (plusp (cffi:mem-ref os2 :int16 2)))
+                      (* scale (cffi:mem-ref os2 :int16 2))
+                      0d0)))
+    (if (or (not (face-scalable face)) (zerop average)
+            (and (plusp zero) (> average (* 1.7d0 zero))))
+        (fceiling (* size zero))
+        (let ((average (fround average))
+              (widest (fround (* scale (- (cffi:mem-ref pointer :long 120)
+                                          (cffi:mem-ref pointer :long 104))))))
+          (+ (* size average) (if (plusp widest) (- widest average) 0d0))))))
+
 (defun text-extent (font string &optional (start 0) (end (length string)))
   "How far the glyphs of STRING[START,END) reach above and below the
 baseline: the largest ascent and descent of the faces that draw it (the

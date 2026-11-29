@@ -958,7 +958,15 @@ CONTAINER): positions the fragments and aligns them."
         (setf below (- height above)))
       (unless has-content
         ;; a line with nothing in it (only edges of empty inline boxes)
-        (when (or (null frags) (zerop pen)) (setf height 0d0 above 0d0 below 0d0)))
+        (when (or (null frags) (zerop pen))
+          (setf height 0d0 above 0d0 below 0d0)
+          ;; an inline box that only ends here (after a final line break)
+          ;; has no fragment on this line
+          (setf frags (delete-if (lambda (f)
+                                   (and (eq (frag-kind f) :inline)
+                                        (not (frag-first-p f))
+                                        (zerop (frag-width f))))
+                                 frags))))
       ;; horizontal alignment
       (let* ((align (sref style +text-align+))
              (free (max 0d0 (- available pen)))

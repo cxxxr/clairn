@@ -41,6 +41,19 @@
     return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.actualBoundingBoxAscent,
             mc.measureText(' ').width, gap, mc.measureText('H').actualBoundingBoxAscent];
   },
+  controlWidth(font, size) {
+    // the content width of a one-line text field: the host's own
+    if (typeof document === 'undefined' || !document.body) return -1;
+    if (!this.inputProbe) {
+      const input = document.createElement('input');
+      input.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;top:0;padding:0;border:0;box-sizing:content-box';
+      document.body.appendChild(input);
+      this.inputProbe = input;
+    }
+    this.inputProbe.style.font = font;
+    this.inputProbe.size = size;
+    return this.inputProbe.getBoundingClientRect().width;
+  },
   extent(font, text) {
     // ascent and descent of a line of TEXT: larger than the font's own
     // when fallback fonts draw it.  The page's own text layout gives them.
@@ -568,6 +581,14 @@ when the window is closed."
         (js:await close)
         (setf *tick-function* nil *wake-window* nil))
       nil)))
+
+(defun text-control-width (font size)
+  "The content width in px of a one-line text field that shows SIZE
+characters of FONT."
+  (let ((width (js:call (gfx) "controlWidth" (font-data-css (font-data font)) size)))
+    (if (and (realp width) (plusp width))
+        (coerce width 'double-float)
+        (* (font-size font) (+ (* size 0.6d0) 1.275d0)))))
 
 (defun text-extent (font string &optional (start 0) (end (length string)))
   "How far the glyphs of STRING[START,END) reach above and below the

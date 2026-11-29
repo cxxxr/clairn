@@ -461,6 +461,15 @@ to PARENT."
                      (setf (getf (box-plist marker) :inside)
                            (eq (sref style +list-style-position+) :inside))
                      (add-child box marker)))))
+             ;; a one-line text field is as wide as SIZE characters
+             (when (and (html-element-named element "input")
+                        (member (ascii-downcase (or (get-attribute element "type") "text"))
+                                '("text" "search" "email" "url" "tel" "password" "number" "")
+                                :test #'string=))
+               (let ((size (let ((s (get-attribute element "size")))
+                             (and s (parse-integer s :junk-allowed t)))))
+                 (setf (getf (box-plist box) :field-size)
+                       (if (and size (plusp size)) size 20))))
              (cond
                (control-text
                 (cond ((plusp (length control-text))

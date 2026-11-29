@@ -425,12 +425,7 @@ ELEMENT."
               (rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
           (add "width" (make-calc (list :+ (make-dim (max 1 cols) :ch) 15d0)))
           (add "height" (make-dim (max 1 rows) :lh))))
-      (when (is "input")
-        (let ((type (ascii-downcase (or (attr "type") "text"))))
-          (when (member type '("text" "search" "email" "url" "tel" "password" "number" "")
-                        :test #'string=)
-            ;; the size attribute: that many average characters wide
-            (let ((size (or (and (attr "size") (parse-integer (attr "size") :junk-allowed t))
-                            20)))
-              (add "width" (make-dim (+ (* (max 1 size) 0.6d0) 1.275d0) :em)))))))
+      ;; (the width of a text input comes from its size attribute and its
+      ;; font: an intrinsic width, in the layout)
+      )
     hints))
