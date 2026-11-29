@@ -27,7 +27,7 @@
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text
    #:frag-font
    #:layout-document #:*frame-hit-test* #:apply-sticky-positions #:box-paint-scale #:box-transform-matrix #:build-box-tree #:box-absolute-position #:box-absolute-rect
-   #:element-rect #:inside-fixed-p #:viewport-fixed-p #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
+   #:element-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-fixed-escapes #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
@@ -151,14 +151,26 @@ in px (kept on its element, so that it survives a new layout)."
         (values (car scroll) (cdr scroll))
         (values 0d0 0d0))))
 
+(defun fixed-scroll-limit (box)
+  "When BOX is position: fixed: its containing block (or :viewport), up to
+which the scroll containers around BOX do not move it.  Else NIL."
+  (and (box-style box) (box-parent box)
+       (eq (sref (box-style box) +position+) :fixed)
+       (or (fixed-containing-block box) :viewport)))
+
 (defun box-absolute-position (box)
-  "The page coordinates of the top left corner of BOX's border box."
-  (let ((x (box-x box)) (y (box-y box)))
+  "The page coordinates of the top left corner of BOX's border box.  The
+scroll containers between a fixed box and its containing block do not
+move it."
+  (let ((x (box-x box)) (y (box-y box))
+        (limit (fixed-scroll-limit box)))
     (do ((c (box-container box) (box-container c)))
         ((null c) (values x y))
-      (multiple-value-bind (sx sy) (box-scroll-offset c)
+      (when (eq c limit) (setf limit nil))
+      (multiple-value-bind (sx sy) (if limit (values 0d0 0d0) (box-scroll-offset c))
         (incf x (- (box-x c) sx))
-        (incf y (- (box-y c) sy))))))
+        (incf y (- (box-y c) sy)))
+      (unless limit (setf limit (fixed-scroll-limit c))))))
 
 (defun box-absolute-rect (box)
   "x, y, width and height of BOX's border box in page coordinates.  For an

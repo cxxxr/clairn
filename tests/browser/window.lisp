@@ -115,6 +115,28 @@
     (is-equal #xFF0000 (window-pixel browser 30 115))))
 
 #-clysm
+(deftest fixed-box-in-a-scroll-container-stays-in-the-viewport
+  ;; a fixed box inside a scroll container (and in a positioned box in
+  ;; it): the container neither scrolls nor clips it.  It moved up with
+  ;; the content of the container and was clipped away.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:100px'></div><div id=s style='overflow:auto;height:200px;width:300px'><div style='height:50px'></div><div id=f style='position:fixed;top:400px;left:400px;width:50px;height:30px;background:red'><div id=fa style='position:absolute;top:5px;left:5px;width:10px;height:10px'></div></div><div id=r style='position:relative'><div id=rf style='position:fixed;top:450px;left:500px;width:50px;height:30px;background:blue'></div></div><div style='height:2000px'></div></div><div style='height:3000px'></div>")))
+    ;; the wheel over the container scrolls it, then the page
+    (clairn.browser:browser-event browser (list :mouse-move 100 (+ clairn.browser::+toolbar-height+ 150)))
+    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (clairn.browser:browser-event browser (list :mouse-move 700 (+ clairn.browser::+toolbar-height+ 550)))
+    (clairn.browser:browser-event browser '(:wheel 0 150))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "150 400 405 450 f rf 400 3300"
+              (browser-js browser "[scrollY, f.getBoundingClientRect().top, fa.getBoundingClientRect().top, rf.getBoundingClientRect().top, document.elementFromPoint(420, 420).id, document.elementFromPoint(510, 460).id, f.offsetTop, document.documentElement.scrollHeight].join(' ')"))
+    (is-equal "f"
+              (clairn.dom:get-attribute
+               (clairn.browser::node-at browser 440 (+ clairn.browser::+toolbar-height+ 420))
+               "id"))
+    (is-equal '(#xFF0000 #x0000FF)
+              (list (window-pixel browser 440 420) (window-pixel browser 540 470)))))
+
+#-clysm
 (deftest following-a-fragment-link-scrolls-to-its-target
   ;; the id is not ASCII: the URL has it percent-encoded
   (let ((browser (open-test-browser

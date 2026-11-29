@@ -36,6 +36,14 @@
   "A function of an iframe element: the display list of the document it
 shows, laid out for the content box of the iframe, or NIL.")
 
+(defvar *escaped-fixed* nil
+  "The fixed boxes that a clipping box around them does not clip nor
+scroll, and the clipping boxes that paint them: the values of
+clairn.layout:fixed-escapes.")
+
+(defvar *escaped-painting* nil
+  "The escaped fixed box being painted by its clipping box.")
+
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
 returns the element rasterized to an image, or NIL.")
@@ -258,6 +266,15 @@ X, Y) are painted behind each cell."
           (when (and style (visible-p style))
             (paint-background style x y (box-width cell) (box-height cell))))))))
 
+(defun paint-escaped-fixed (box)
+  "Paint the fixed boxes inside the clipping BOX that it does not clip
+nor scroll (their containing block is outside it)."
+  (when (cdr *escaped-fixed*)
+    (dolist (fixed (reverse (gethash box (cdr *escaped-fixed*))))
+      (multiple-value-bind (x y) (box-absolute-position fixed)
+        (let ((*escaped-painting* fixed))
+          (paint-atomic fixed x y))))))
+
 (defun paint-collapsed-borders (box x y)
   "The borders of a table in the collapsing border model (the border box
 of the table BOX is at X, Y)."
@@ -442,6 +459,10 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
 
 (defun paint-atomic (box x y)
   "Paint BOX and everything in it; its border box is at X, Y."
+  (when (and (car *escaped-fixed*) (not (eq box *escaped-painting*))
+             (gethash box (car *escaped-fixed*)))
+    ;; painted by the clipping box around it (PAINT-ESCAPED-FIXED)
+    (return-from paint-atomic nil))
   (let* ((style (box-style box))
          (positioned (collect-positioned box))
          (negative (remove-if-not (lambda (b) (minusp (z-index-of b))) positioned))
@@ -497,7 +518,8 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
               (paint-positioned others)
               (setf others '())
               (when (box-scrollable-p box) (paint-scrollbar box ox oy sy))
-              (emit (if clip-radii :unlayer :unclip)))
+              (emit (if clip-radii :unlayer :unclip))
+              (paint-escaped-fixed box))
             (setf x ox y oy))))
       (paint-positioned others)
       (when translucent (emit :unlayer)))
@@ -616,6 +638,7 @@ when the root has none.  Returns the color and the box it came from."
   "The display list of the page whose box tree is VIEWPORT."
   (let ((*items* (make-array 256 :adjustable t :fill-pointer 0))
         (*propagated* nil)
+        (*escaped-fixed* (viewport-fixed-escapes viewport))
         (root (first (box-children viewport))))
     (when root
       (multiple-value-bind (style box) (canvas-background viewport)

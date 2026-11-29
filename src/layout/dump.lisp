@@ -104,8 +104,7 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
                       (by (if inline oy (+ oy (box-y box))))
                       (style (box-style box)))
                  (unless (or (member (box-kind box) '(:text :br))
-                             (and style (box-node box)
-                                  (eq (sref style +position+) :fixed)))
+                             (and style (box-node box) (viewport-fixed-p box)))
                    (unless inline
                      (note bx by (box-width box) (box-height box)))
                    (unless (box-clips-p box)
@@ -124,6 +123,38 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
          (not (getf (box-plist box) :no-clip))
          (or (not (eq (sref style +overflow-x+) :visible))
              (not (eq (sref style +overflow-y+) :visible))))))
+
+(defun fixed-escapes (root)
+  "The fixed boxes under ROOT that a clipping box around them (overflow
+other than visible) does not clip nor scroll, being between the fixed box
+and its containing block.  Two hash tables, or NIL when there are none:
+for each such fixed box, the outermost of those clipping boxes, which
+paints it after its content; for each of those clipping boxes, the list
+of the fixed boxes it paints so, the last in tree order first."
+  (let ((outer nil) (inner nil))
+    (do-boxes (box root)
+      (when (and (box-style box) (box-parent box) (box-node box)
+                 (eq (sref (box-style box) +position+) :fixed))
+        (let ((cb (fixed-containing-block box)) (clip nil))
+          ;; up to the containing block, or to a fixed box (which BOX moves with)
+          (do ((b (box-parent box) (box-parent b)))
+              ((or (null b) (eq b cb)
+                   (and (box-style b) (eq (sref (box-style b) +position+) :fixed))))
+            (when (box-clips-p b) (setf clip b)))
+          (when clip
+            (unless outer
+              (setf outer (make-hash-table :test #'eq) inner (make-hash-table :test #'eq)))
+            (setf (gethash box outer) clip)
+            (push box (gethash clip inner))))))
+    (values outer inner)))
+
+(defun viewport-fixed-escapes (viewport)
+  "FIXED-ESCAPES of the box tree VIEWPORT, as a cons, kept on it (a new
+layout makes a new tree)."
+  (let ((cached (getf (box-plist viewport) :fixed-escapes)))
+    (or cached
+        (setf (getf (box-plist viewport) :fixed-escapes)
+              (multiple-value-call #'cons (fixed-escapes viewport))))))
 
 (defun box-positioned-p (box)
   (let ((style (box-style box)))
@@ -147,6 +178,14 @@ or scroll on an element)."
          (or (member (sref style +overflow-y+) '(:auto :scroll))
              (member (sref style +overflow-x+) '(:auto :scroll))))))
 
+(defun fixed-outside-p (fixed box)
+  "True when FIXED is position: fixed and its containing block is outside
+BOX (BOX does not clip nor scroll it)."
+  (and (fixed-box-p fixed) (box-node fixed)
+       (do ((b (fixed-containing-block fixed) (box-parent b)))
+           ((null b) t)
+         (when (eq b box) (return nil)))))
+
 (defun box-scroll-extent (box)
   "The width and height of the content of the scroll container BOX,
 measured from the top left of its padding box."
@@ -158,7 +197,9 @@ measured from the top left of its padding box."
                (let* ((inline (eq (box-kind b) :inline))
                       (bx (if inline ox (+ ox (box-x b))))
                       (by (if inline oy (+ oy (box-y b)))))
-                 (unless (member (box-kind b) '(:text :br))
+                 (unless (or (member (box-kind b) '(:text :br))
+                             ;; (a fixed box that BOX does not scroll)
+                             (fixed-outside-p b box))
                    (unless inline (note bx by (box-width b) (box-height b)))
                    (unless (box-clips-p b)
                      (dolist (line (box-lines b))
@@ -224,7 +265,16 @@ then the inline content, then the blocks (the later ones over the earlier
 ones), wherever they are in the box's subtree."
   (let ((x (coerce x 'double-float)) (y (coerce y 'double-float))
         (scroll-y (coerce scroll-y 'double-float)))
-    (labels ((inside (bx by w h)
+    (destructuring-bind (escaped . escapees) (viewport-fixed-escapes viewport)
+    (labels ((hit-escaped (box)
+               ;; the fixed boxes inside the clipping BOX that it does not
+               ;; clip nor scroll: drawn over its content
+               (and escapees
+                    (dolist (fixed (gethash box escapees) nil)
+                      (multiple-value-bind (fx fy) (box-absolute-position fixed)
+                        (let ((found (hit-box fixed (- fx (box-x fixed)) (- fy (box-y fixed)))))
+                          (when found (return found)))))))
+             (inside (bx by w h)
                (and (>= x bx) (< x (+ bx w)) (>= y by) (< y (+ by h))))
              (hittable (box)
                (let ((style (box-style box)))
@@ -287,7 +337,9 @@ ones), wherever they are in the box's subtree."
                              ;; relative to the same container)
                              (hit-phase child cx cy which))
                             ((box-positioned-p child)
-                             (and (eq which :positioned) (hit-box child cx cy)))
+                             (and (eq which :positioned)
+                                  (not (and escaped (gethash child escaped)))
+                                  (hit-box child cx cy)))
                             ((floating child)
                              (and (eq which :float) (hit-box child cx cy)))
                             ((and (inline-level-p child)
@@ -299,11 +351,13 @@ ones), wherever they are in the box's subtree."
                                (unscaled child bx by
                                  (lambda ()
                                    (let ((in (inside bx by (box-width child) (box-height child))))
-                                     (unless (and (box-clips-p child) (not in))
+                                     (or
+                                      (and (eq which :positioned) (hit-escaped child))
+                                      (unless (and (box-clips-p child) (not in))
                                        (or (multiple-value-bind (sx sy) (box-scroll-offset child)
                                              (hit-phase child (- bx sx) (- by sy) which))
                                            (and (eq which :block) in (hittable child)
-                                                (box-node child))))))))))))
+                                                (box-node child)))))))))))))
                     (when found (return found))))))
              (unscaled (box bx by fn)
                ;; FN with the point X, Y where it is before the transform
@@ -328,7 +382,9 @@ ones), wherever they are in the box's subtree."
              (hit-box-1 (box bx by)
                ;; everything of BOX, in the order of the phases
                (let* ((in (inside bx by (box-width box) (box-height box))))
-                 (unless (and (box-clips-p box) (not in))
+                 (or
+                  (hit-escaped box)
+                  (unless (and (box-clips-p box) (not in))
                    (or (and in *frame-hit-test*
                             (member (box-kind box) '(:replaced :inline-replaced))
                             (element-p (box-node box))
@@ -343,5 +399,5 @@ ones), wherever they are in the box's subtree."
                                (hit-phase box cx cy :float)
                                (hit-phase box cx cy :inline)
                                (hit-phase box cx cy :block))))
-                       (and in (hittable box) (box-node box)))))))
-      (hit-box viewport 0d0 0d0))))
+                       (and in (hittable box) (box-node box))))))))
+      (hit-box viewport 0d0 0d0)))))
