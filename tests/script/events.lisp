@@ -223,3 +223,73 @@
       (clairn.script:user-key w :a :ctrl t)
       (clairn.script:user-type-text w "x")
       (is-equal "x" (js w "t.value")))))
+
+(defparameter *popover-page*
+  "<!doctype html><body><button id=b1 popovertarget=p1>t1</button><form><button id=b2 popovertarget=p2 popovertargetaction=show>t2</button></form><input type=button id=b3 popovertarget=p1 popovertargetaction=hide value=h><div id=p1 popover>popover one <input id=in1 autofocus><div id=p1c popover>child</div></div><div id=p2 popover=manual>manual</div><div id=p3 popover=hint>hint</div><div id=p4 popover=bogus>bogus</div><div id=outside>outside</div><script>var log = []; function st() { return ['p1', 'p1c', 'p2', 'p3'].map(i => i + '=' + document.getElementById(i).matches(':popover-open')).join(',') } for (const p of [p1, p1c, p2, p3]) for (const t of ['beforetoggle', 'toggle']) p.addEventListener(t, e => log.push(p.id + ':' + t + ':' + e.oldState + '>' + e.newState));</script>")
+
+(deftest popover-show-hide-toggle-and-events
+  ;; as Chrome: the popover attribute (auto, manual, hint), showPopover(),
+  ;; hidePopover(), togglePopover(), :popover-open, the events, and which
+  ;; popovers an auto or hint popover closes
+  (js-all *popover-page*
+    "[p1.popover, p2.popover, p3.popover, p4.popover, outside.popover, b1.popoverTargetElement.id, b1.popoverTargetAction, b3.popoverTargetAction].join()"
+    "auto,manual,hint,manual,,p1,toggle,hide"
+    "p1.showPopover(); var r = [document.activeElement.id]; try { p1.showPopover(); r.push('ok') } catch (e) { r.push(e.name) } try { outside.showPopover() } catch (e) { r.push(e.name) } r.join()"
+    "in1,ok,NotSupportedError"
+    "p1c.showPopover(); r = [st()]; p2.showPopover(); r.push(st()); p3.showPopover(); r.push(st()); r.join(' ')"
+    "p1=true,p1c=true,p2=false,p3=false p1=true,p1c=true,p2=true,p3=false p1=true,p1c=true,p2=true,p3=true"
+    "log.join(' ')"
+    "p1:beforetoggle:closed>open p1:toggle:closed>open p1c:beforetoggle:closed>open p2:beforetoggle:closed>open p3:beforetoggle:closed>open p1c:toggle:closed>open p2:toggle:closed>open p3:toggle:closed>open"
+    "log = []; [p2.togglePopover(), p2.togglePopover(true), p2.togglePopover(true)].join()"
+    "false,true,true"
+    "p1.hidePopover(); st()"
+    "p1=false,p1c=false,p2=true,p3=true"
+    "log.join(' ')"
+    "p2:beforetoggle:open>closed p2:beforetoggle:closed>open p2:toggle:open>open p1c:beforetoggle:open>closed p1:beforetoggle:open>closed p1c:toggle:open>closed p1:toggle:open>closed"
+    ;; a hint leaves the auto popovers open; an auto popover closes the hints
+    "p2.hidePopover(); p3.hidePopover(); p1.showPopover(); p3.showPopover(); r = [st()]; p1.hidePopover(); r.push(st()); p1.showPopover(); r.push(st()); r.join(' ')"
+    "p1=true,p1c=false,p2=false,p3=true p1=false,p1c=false,p2=false,p3=true p1=true,p1c=false,p2=false,p3=false"
+    ;; a beforetoggle listener cancels the opening
+    "p1.hidePopover(); p2.addEventListener('beforetoggle', e => e.preventDefault(), {once: true}); p2.showPopover(); st()"
+    "p1=false,p1c=false,p2=false,p3=false"
+    ;; a showing popover that leaves the document is hidden
+    "p2.showPopover(); var pp = p2; pp.remove(); document.body.append(pp); [pp.matches(':popover-open'), pp.popover].join()"
+    "false,manual"))
+
+(deftest popover-buttons-and-light-dismiss
+  ;; as Chrome: popovertarget buttons show, hide and toggle (not a submit
+  ;; button of a form); Escape and a click outside hide the auto popovers
+  ;; above the one clicked (pointerup), a click on the button that shows
+  ;; it does not
+  (let* ((w (make-test-window *popover-page*))
+         (document (clairn.script:window-document w)))
+    (flet ((click (id)
+             (clairn.script:user-click w (clairn.dom:get-element-by-id document id) 5 5)
+             (js w "1")))
+      (click "b1")
+      (is-equal "p1=true,p1c=false,p2=false,p3=false in1" (js w "st() + ' ' + document.activeElement.id"))
+      (click "b1")
+      (is-equal "p1=false,p1c=false,p2=false,p3=false b1" (js w "st() + ' ' + document.activeElement.id"))
+      (click "b1")
+      (js w "p1c.showPopover()")
+      (click "p1")
+      (is-equal "p1=true,p1c=false,p2=false,p3=false" (js w "st()"))
+      (js w "p1c.showPopover()")
+      (click "p1c")
+      (is-equal "p1=true,p1c=true,p2=false,p3=false" (js w "st()"))
+      (click "outside")
+      (is-equal "p1=false,p1c=false,p2=false,p3=false" (js w "st()"))
+      ;; a manual popover stays
+      (js w "p2.showPopover(); p1.showPopover()")
+      (click "outside")
+      (is-equal "p1=false,p1c=false,p2=true,p3=false" (js w "st()"))
+      (js w "p1.showPopover()")
+      (clairn.script:user-key w :escape)
+      (is-equal "p1=false,p1c=false,p2=true,p3=false" (js w "st()"))
+      (clairn.script:user-key w :escape)
+      (is-equal "p1=false,p1c=false,p2=true,p3=false" (js w "st()"))
+      (is-equal "p1=false,p1c=false,p2=false,p3=false"
+                (js w "p2.hidePopover(); b3.click(); p1.showPopover(); b3.click(); st()"))
+      ;; the submit button of a form submits it
+      (is-equal "p1=false,p1c=false,p2=false,p3=false"
+                (js w "document.forms[0].onsubmit = e => e.preventDefault(); b2.click(); st()")))))

@@ -78,7 +78,9 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
              ((string= type "reset")
               (let ((form (control-form element)))
                 (when (and form (fire-event form "reset" :bubbles t :cancelable t))
-                  (reset-form form)))))))
+                  (reset-form form)))))
+       (unless (member type '("checkbox" "radio") :test #'string=)
+         (popover-target-activation element (event-target event)))))
     ((html-named-p element "label")
      (let ((control (label-control element))
            (target (event-target event)))
@@ -493,13 +495,16 @@ ring now, and so do those that scripts focus."
   "The user pressed and released the main button at NODE (viewport
 coordinates X, Y).  Dispatches the events and runs the default actions."
   (with-window (window)
-    (let ((target (event-target-element node)))
+    (let ((target (event-target-element node))
+          (popover-down nil))
       (when (and target (not (inert-p target)))
         (flet ((mouse (type &rest args)
                  (apply #'dispatch-mouse-event window type target x y
                         :ctrl ctrl :shift shift :alt alt :meta meta args)))
           (set-active-chain window target)
           (set-focus-start target)
+          (setf popover-down (and (light-dismiss-pending-p (window-document window))
+                                  (popover-pointer-target (window-document window) target)))
           (mouse "pointerdown" :buttons 1)
           (when (mouse "mousedown" :buttons 1 :detail count)
             ;; focus the nearest focusable ancestor
@@ -516,6 +521,11 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
                 (focus-element-1 element
                                  :visible (and element (text-control-p element))))))
           (mouse "pointerup")
+          ;; light dismiss: the auto popovers above the one pressed close
+          (let ((document (window-document window)))
+            (when (light-dismiss-pending-p document)
+              (popover-light-dismiss document popover-down
+                                     (popover-pointer-target document target))))
           (mouse "mouseup" :detail count)
           ;; a disabled control gets no click from the user
           (when (and (connected-p target)
@@ -1066,7 +1076,10 @@ True when the page took the key (the window should not use it)."
                       (invalidate :control (wdata :open-select window))
                       (setf (wdata :open-select window) nil)
                       (setf handled t))
-                     ;; a close request: the topmost modal dialog is canceled
+                     ;; a close request: the topmost auto popover is hidden,
+                     ;; or the topmost modal dialog is canceled
+                     ((popover-close-request (window-document window))
+                      (setf handled t))
                      (modal
                       (dialog-cancel modal)
                       (setf handled t))

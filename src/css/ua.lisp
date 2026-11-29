@@ -14,7 +14,6 @@ summary, optgroup, option { display: block }
 [hidden]:not([hidden=until-found i]), area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
 script, style, template, title { display: none }
 [hidden=until-found i] { content-visibility: hidden }
-[popover]:not(:popover-open) { display: none }
 dialog:not([open]) { display: none }
 input[type=hidden i] { display: none !important }
 slot { display: contents }
@@ -147,6 +146,11 @@ dialog:modal { overflow: auto; position: fixed; top: 0; bottom: 0;
                max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
 dialog::backdrop { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
                    background: rgba(0, 0, 0, 0.1) }
+[popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content;
+            height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto;
+            color: canvastext; background-color: canvas }
+[popover]:not(:popover-open):not(dialog[open]) { display: none }
+dialog:popover-open { display: block }
 noscript { display: none }
 img[align=left i] { float: left }
 img[align=right i] { float: right }

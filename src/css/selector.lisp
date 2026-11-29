@@ -433,12 +433,15 @@ NIL when it is not known or malformed."
       ((string= name "defined") (simple (constantly t)))
       ((string= name "open")
        (simple (lambda (e) (clairn.dom:has-attribute e "open"))))
+      ((string= name "popover-open")
+       ;; a popover that is showing (clairn.script marks it)
+       (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :popover-open) t))))
       ((string= name "modal")
        ;; a dialog opened with showModal() (clairn.script marks it)
        (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :modal) t))))
       ((member name '("indeterminate" "valid" "invalid" "in-range" "out-of-range"
                       "user-valid" "user-invalid" "autofill" "-webkit-autofill"
-                      "fullscreen" "popover-open" "picture-in-picture"
+                      "fullscreen" "picture-in-picture"
                       "playing" "paused" "target-within" "host" "past" "future"
                       "current" "local-link" "blank" "closed" "muted" "seeking"
                       "buffering" "stalled" "volume-locked" "active-view-transition"

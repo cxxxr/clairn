@@ -588,14 +588,33 @@ value; NIL when layout should use the attributes."
     (focus-if-focusable e (not (dict-bool options "preventScroll"))))
   (:method "blur" :void (e) (when (eq e (window-focus *window*)) (focus-element-1 nil)))
   (:method "attachInternals" :any (e) (call-helper "makeInternals" (wrap e)))
-  (:method "showPopover" :void (e) nil)
-  (:method "hidePopover" :void (e) nil)
-  (:method "togglePopover" :bool (e) nil))
+  (:get "popover" :any (e)
+    (let ((state (popover-state e)))
+      (if state (js-string (ascii-downcase (symbol-name state))) :null)))
+  (:set "popover" (e v)
+    (if (eq v :null) (remove-attribute e "popover") (set-attribute e "popover" (str v))))
+  (:method "showPopover" :void (e &optional options)
+    (let ((source (unwrap-node (dict-get options "source"))))
+      (show-popover e (and (element-p source) source))))
+  (:method "hidePopover" :void (e) (hide-popover e :focus-previous t :fire-events t :throw t))
+  (:method "togglePopover" :bool (e &optional options)
+    (let ((force (cond ((eq options :undefined) :undefined)
+                       ((js-object-p options) (dict-get options "force"))
+                       (t options))))
+      (unless (popover-state e)
+        (dom-throw "NotSupportedError" "The element is not a popover"))
+      (cond ((and (popover-showing-p e)
+                  (or (eq force :undefined) (not (value-to-boolean force))))
+             (hide-popover e :focus-previous t :fire-events t :throw t))
+            ((and (not (popover-showing-p e))
+                  (or (eq force :undefined) (value-to-boolean force)))
+             (show-popover e nil)))
+      (popover-showing-p e))))
 
 (define-reflections "HTMLElement"
   ("title") ("lang") ("dir") ("accessKey") ("draggable" "draggable" :bool)
   ("translate" "translate" :bool) ("spellcheck" "spellcheck" :bool) ("inert" "inert" :bool)
-  ("autofocus" "autofocus" :bool) ("enterKeyHint") ("inputMode") ("popover")
+  ("autofocus" "autofocus" :bool) ("enterKeyHint") ("inputMode")
   ("autocapitalize"))
 (define-event-handlers "HTMLElement" *global-event-handlers*)
 (define-event-handlers "Document" *global-event-handlers*)
@@ -1021,6 +1040,236 @@ close(), a form with method=dialog and the Escape key."
         (close-dialog e (if (eq value :undefined) nil (str value)))))))
 (define-reflections "HTMLDialogElement" ("open" "open" :bool))
 
+;;; ---- popovers (HTML Standard, "the popover attribute")
+
+(defun popover-state (element)
+  ":auto, :manual or :hint (the popover attribute of ELEMENT), or NIL."
+  (let ((v (and (eq (element-namespace element) :html) (get-attribute element "popover"))))
+    (cond ((null v) nil)
+          ((or (string= v "") (ascii-equal v "auto")) :auto)
+          ((ascii-equal v "hint") :hint)
+          (t :manual))))
+
+(defun popover-showing-p (element)
+  (and (getf (node-plist element) :popover-open) t))
+
+(defun popover-stack (document kind)
+  "The showing popovers of DOCUMENT of KIND (:auto or :hint), lowest first."
+  (getf (node-plist document) (if (eq kind :hint) :hint-popovers :auto-popovers)))
+
+(defun (setf popover-stack) (list document kind)
+  (setf (getf (node-plist document) (if (eq kind :hint) :hint-popovers :auto-popovers))
+        list))
+
+(defun popover-kind (element)
+  (getf (node-plist element) :popover-kind))
+
+(defun popover-light-dismissable-p (element)
+  (and (popover-showing-p element)
+       (member (popover-kind element) '(:auto :hint))
+       t))
+
+(defun nearest-open-popover (node)
+  "The nearest inclusive ancestor of NODE that is a showing auto or hint
+popover, or NIL."
+  (do ((n node (if (and (document-fragment-p n) (document-fragment-host n))
+                   (document-fragment-host n)
+                   (node-parent n))))
+      ((null n) nil)
+    (when (and (element-p n) (popover-light-dismissable-p n))
+      (return n))))
+
+(defun highest-in-stacks (document candidates)
+  "Of CANDIDATES, the one highest in the popover stacks of DOCUMENT, or NIL."
+  (let ((stack (append (popover-stack document :auto) (popover-stack document :hint)))
+        (best nil) (best-index -1))
+    (dolist (c candidates best)
+      (let ((i (and c (position c stack))))
+        (when (and i (> i best-index))
+          (setf best c best-index i))))))
+
+(defun popover-invoker-of (node)
+  "The nearest inclusive ancestor of NODE that is a button with a popovertarget."
+  (do ((n node (node-parent n)))
+      ((not (element-p n)) nil)
+    (when (popover-target-element n) (return n))))
+
+(defun hide-popovers-above (document ancestor &key (focus-previous t) (fire-events t)
+                                                    (hints t))
+  "Hide the popovers of DOCUMENT above ANCESTOR (all of them when ANCESTOR
+is NIL; only the hint popovers when it is :HINTS), topmost first (HTML:
+\"hide all popovers until\").  Above an auto popover are the hint popovers
+and the auto popovers after it."
+  (flet ((hide-stack (kind)
+           (loop
+             (let* ((stack (popover-stack document kind))
+                    (top (car (last stack))))
+               (when (or (null top) (eq top ancestor))
+                 (return))
+               (hide-popover top :focus-previous focus-previous :fire-events fire-events)
+               (when (eq top (car (last (popover-stack document kind))))
+                 ;; (a listener showed it again)
+                 (return))))))
+    (when (or hints (and ancestor (eq (popover-kind ancestor) :hint)))
+      (hide-stack :hint))
+    (unless (or (eq ancestor :hints) (and ancestor (eq (popover-kind ancestor) :hint)))
+      (hide-stack :auto))))
+
+(defun check-popover-validity (element expect-showing throw)
+  "True when ELEMENT can be shown (EXPECT-SHOWING false) or hidden."
+  (flet ((fail (name message)
+           (if throw
+               (dom-throw name message)
+               (return-from check-popover-validity nil))))
+    (unless (popover-state element) (fail "NotSupportedError" "The element is not a popover"))
+    (unless (eq (popover-showing-p element) expect-showing)
+      (return-from check-popover-validity nil))
+    (unless (or expect-showing (connected-p element))
+      (fail "InvalidStateError" "The popover is not in a document"))
+    (when (and (not expect-showing)
+               (html-named-p element "dialog") (has-attribute element "open"))
+      (fail "InvalidStateError" "The dialog is open"))
+    t))
+
+(defun show-popover (element invoker)
+  "showPopover() and the buttons with popovertarget."
+  (unless (check-popover-validity element nil t)
+    (return-from show-popover nil))
+  (let ((document (node-document element)))
+    (unless (and (fire-beforetoggle element "closed" "open" :cancelable t)
+                 (check-popover-validity element nil nil))
+      (return-from show-popover nil))
+    (let ((kind (popover-state element)))
+      (when (member kind '(:auto :hint))
+        (let ((ancestor (highest-in-stacks
+                         document
+                         (list (nearest-open-popover (node-parent element))
+                               (and invoker (nearest-open-popover invoker))
+                               (and invoker (popover-target-element invoker))))))
+          (cond ((eq kind :auto)
+                 ;; (an auto popover closes the hints, and the auto popovers
+                 ;; that are not its ancestors)
+                 (hide-popovers-above document (and ancestor (eq (popover-kind ancestor) :auto)
+                                                    ancestor)))
+                ((null ancestor) (hide-popovers-above document :hints))
+                (t (hide-popovers-above document ancestor))))
+        (unless (check-popover-validity element nil nil)
+          (return-from show-popover nil))
+        (setf (popover-stack document kind)
+              (append (popover-stack document kind) (list element))))
+      (setf (getf (node-plist element) :popover-open) t
+            (getf (node-plist element) :popover-kind) kind
+            (getf (node-plist element) :popover-invoker) invoker
+            (getf (node-plist element) :previously-focused) (window-focus *window*))
+      (setf (getf (node-plist document) :top-layer)
+            (append (remove element (top-layer document)) (list element)))
+      (invalidate :state element)
+      ;; the popover focusing steps: its control with autofocus
+      (let ((control (if (has-attribute element "autofocus")
+                         element
+                         (find-element element (lambda (e)
+                                                 (and (has-attribute e "autofocus")
+                                                      (focusable-p e)))))))
+        (when control (focus-element-1 control)))
+      (queue-toggle-event element "closed" "open"))))
+
+(defun remove-popover-from-top-layer (element)
+  (let ((document (node-document element))
+        (kind (popover-kind element)))
+    (when (member kind '(:auto :hint))
+      (setf (popover-stack document kind) (remove element (popover-stack document kind))))
+    (setf (getf (node-plist document) :top-layer)
+          (remove element (getf (node-plist document) :top-layer)))
+    (setf (getf (node-plist element) :popover-open) nil
+          (getf (node-plist element) :popover-invoker) nil)))
+
+(defun hide-popover (element &key focus-previous fire-events throw)
+  "hidePopover(), light dismiss and the buttons with popovertarget."
+  (unless (check-popover-validity element t throw)
+    (return-from hide-popover nil))
+  (let ((document (node-document element)))
+    (when (member element (popover-stack document (popover-kind element)))
+      ;; the popovers above it first
+      ;; (as Chrome: the hint popovers stay when an auto popover is hidden)
+      (hide-popovers-above document element :focus-previous focus-previous
+                                            :fire-events fire-events :hints nil))
+    (when fire-events
+      (fire-beforetoggle element "open" "closed")
+      (unless (popover-showing-p element) (return-from hide-popover nil)))
+    (let ((previous (getf (node-plist element) :previously-focused)))
+      (remove-popover-from-top-layer element)
+      (setf (getf (node-plist element) :previously-focused) nil)
+      (invalidate :state element)
+      (when fire-events (queue-toggle-event element "open" "closed"))
+      (when (and focus-previous previous (connected-p previous)
+                 (let ((focus (window-focus *window*)))
+                   (and focus (contains-p element focus))))
+        (focus-element-1 previous)))))
+
+(defun popover-disconnected (element)
+  "A showing popover left the document: it is hidden without events."
+  (dolist (kind '(:hint :auto))
+    (let ((stack (popover-stack (node-document element) kind)))
+      (when (member element stack)
+        (dolist (above (reverse (cdr (member element stack))))
+          (remove-popover-from-top-layer above)
+          (invalidate :state above)))))
+  (remove-popover-from-top-layer element))
+
+(defun popover-target-element (node)
+  "The popover that the button NODE shows or hides (popovertarget), or NIL."
+  (when (and (html-named-p node "button" "input")
+             (has-attribute node "popovertarget")
+             (or (html-named-p node "button")
+                 (member (input-type node) '("button" "submit" "reset" "image") :test #'string=))
+             (not (control-disabled-p node))
+             (not (and (control-form node)
+                       (member (button-type node) '("submit" "image") :test #'string=))))
+    (let ((target (get-element-by-id (node-root node) (get-attribute node "popovertarget"))))
+      (and target (popover-state target) target))))
+
+(defun popover-target-activation (node event-target)
+  "What a click on the button NODE does to its popovertarget."
+  (let ((popover (popover-target-element node)))
+    (when (and popover
+               ;; (a click inside the open popover that does not come from
+               ;; the button)
+               (not (and (popover-showing-p popover) (node-p event-target)
+                         (not (contains-p node event-target))
+                         (contains-p popover event-target))))
+      (let ((action (ascii-downcase (or (get-attribute node "popovertargetaction") ""))))
+        (cond ((and (popover-showing-p popover) (not (string= action "show")))
+               (hide-popover popover :focus-previous t :fire-events t))
+              ((and (not (popover-showing-p popover)) (not (string= action "hide")))
+               (show-popover popover node)))))))
+
+(defun popover-close-request (document)
+  "Escape: hide the topmost auto or hint popover when it is above the modal
+dialogs.  True when it did."
+  (let ((top (car (last (remove-if-not (lambda (e) (or (getf (node-plist e) :modal)
+                                                        (popover-light-dismissable-p e)))
+                                       (top-layer document))))))
+    (when (and top (popover-light-dismissable-p top))
+      (hide-popover top :focus-previous t :fire-events t)
+      t)))
+
+(defun popover-pointer-target (document node)
+  "The popover that a press on NODE keeps open (light dismiss), or NIL."
+  (let ((invoker (popover-invoker-of node)))
+    (highest-in-stacks document
+                       (list (nearest-open-popover node)
+                             (and invoker (popover-target-element invoker))
+                             (and invoker (nearest-open-popover invoker))))))
+
+(defun light-dismiss-pending-p (document)
+  (or (popover-stack document :auto) (popover-stack document :hint)))
+
+(defun popover-light-dismiss (document down up)
+  "The user pressed where the popover DOWN is kept open and released where
+UP is (as POPOVER-POINTER-TARGET): hide the popovers above it."
+  (when (and (light-dismiss-pending-p document) (eq down up))
+    (hide-popovers-above document up)))
+
 ;;; ---- forms
 
 (defun labels-of (element)
@@ -1156,11 +1405,30 @@ close(), a form with method=dialog and the Escape key."
     (let ((type (ascii-downcase (or (get-attribute e "type") "submit"))))
       (if (member type '("submit" "reset" "button") :test #'string=) type "submit")))
   (:set "type" (e (v :str)) (set-attribute e "type" v)))
+(defun define-popover-target-members (iface)
+  (add-member iface :getter "popoverTargetElement"
+              (lambda (this)
+                (let* ((e (this-data this))
+                       (id (get-attribute e "popovertarget"))
+                       (target (and id (get-element-by-id (node-root e) id))))
+                  (if (and target (popover-state target)) (wrap target) :null))))
+  (add-member iface :setter "popoverTargetElement"
+              (lambda (this v)
+                (let ((e (this-data this)) (target (unwrap-node v)))
+                  (if (and (element-p target) (element-id target))
+                      (set-attribute e "popovertarget" (element-id target))
+                      (remove-attribute e "popovertarget"))
+                  :undefined))))
+(define-popover-target-members "HTMLButtonElement")
+(define-popover-target-members "HTMLInputElement")
+(define-reflections "HTMLInputElement"
+  ("popoverTargetAction" "popovertargetaction" :enum ("toggle" "show" "hide")))
 (define-reflections "HTMLButtonElement"
   ("name") ("value") ("disabled" "disabled" :bool) ("formAction" "formaction" :url)
   ("formMethod" "formmethod") ("formEnctype" "formenctype") ("formTarget" "formtarget")
-  ("formNoValidate" "formnovalidate" :bool) ("popoverTargetAction" "popovertargetaction")
-  ("command") )
+  ("formNoValidate" "formnovalidate" :bool)
+  ("popoverTargetAction" "popovertargetaction" :enum ("toggle" "show" "hide"))
+  ("command"))
 (define-control-members "HTMLButtonElement")
 
 (defun options-collection (select)

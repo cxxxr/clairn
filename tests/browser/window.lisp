@@ -752,3 +752,21 @@
     (browser-js browser "d.open = true; 1")
     (clairn.browser::browser-run-loop browser)
     (is-equal "true" (browser-js browser "String(d.offsetHeight > s.offsetHeight + c.offsetHeight)"))))
+
+#-clysm
+(deftest a-popover-is-drawn-in-the-top-layer
+  ;; as Chrome: a closed popover has no box; a showing one is fixed in the
+  ;; middle of the viewport (inset 0, margin auto, fit-content) above the
+  ;; page, with a border and a padding of 0.25em, and stays there when
+  ;; the page scrolls
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='position:relative;z-index:10;height:3000px;background:#ff0000'><div id=p popover style='width:200px;height:100px'>pop</div></div>")))
+    (is-equal "0" (browser-js browser "String(p.offsetHeight)"))
+    (browser-js browser "p.showPopover(); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "{\"x\":293,\"y\":225,\"width\":214,\"height\":114} solid 3px 4px p"
+              (browser-js browser "var r = p.getBoundingClientRect(); var cs = getComputedStyle(p); JSON.stringify({x: r.x, y: r.y, width: r.width, height: r.height}) + ' ' + cs.borderTopStyle + ' ' + cs.borderTopWidth + ' ' + cs.paddingTop + ' ' + document.elementFromPoint(400, 300).id"))
+    (is-equal #xFFFFFF (window-pixel browser 300 300))
+    (clairn.browser:browser-event browser '(:wheel 0 500))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "225 p" (browser-js browser "p.getBoundingClientRect().y + ' ' + document.elementFromPoint(400, 300).id"))))
