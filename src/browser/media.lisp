@@ -172,3 +172,33 @@ with a viewBox (and the svg has none): that viewBox."
       (when use
         (let ((target (svg-use-target (clairn.dom:node-document element) use)))
           (and target (clairn.dom:get-attribute target "viewBox")))))))
+
+(defun svg-file-with-uses-expanded (octets)
+  "The SVG file in OCTETS read by the HTML parser (as an <svg> element in
+a body) and written again with every <use> replaced; NIL on failure."
+  (ignore-errors
+   (let* ((text (clairn.encoding:decode-utf8 octets))
+          (start (search "<svg" text))
+          (document (clairn.html:parse-html
+                     (concat "<!DOCTYPE html><body>" (subseq text start))))
+          (element (clairn.dom:find-element
+                    document
+                    (lambda (e) (string= (clairn.dom:element-local-name e) "svg")))))
+     (when element
+       (let ((markup (svg-markup element)))
+         (string-to-utf8
+          ;; (the root needs its namespace again)
+          (if (search "xmlns=" markup :end2 (or (position #\> markup) 0))
+              markup
+              (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4)))))))))
+
+(defun expand-svg-file (octets)
+  "The SVG file in OCTETS with every <use> replaced by what it refers to,
+when the platform's rasterizer does not do that itself; else OCTETS."
+  (let ((use (map '(vector (unsigned-byte 8)) #'char-code "<use"))
+        (svg (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
+    (if (and (not (clairn.platform:svg-use-supported-p))
+             (search svg octets :end2 (min (length octets) 1024))
+             (search use octets))
+        (or (svg-file-with-uses-expanded octets) octets)
+        octets)))

@@ -582,6 +582,10 @@ when the window is closed."
         (setf *tick-function* nil *wake-window* nil))
       nil)))
 
+(defun svg-use-supported-p ()
+  "True: the host's SVG renderer follows <use>."
+  t)
+
 (defun text-control-width (font size)
   "The content width in px of a one-line text field that shows SIZE
 characters of FONT."

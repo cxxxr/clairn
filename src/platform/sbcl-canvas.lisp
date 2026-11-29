@@ -216,6 +216,8 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
 IMAGE whose data is a vector of #xAARRGGBB pixels (not premultiplied), or
 NIL when it cannot be decoded."
   (ensure-sdl-image)
+  (when (svg-octets-p octets)
+    (setf octets (svg-for-rasterizer octets)))
   (when (plusp (length octets))
     (handler-case
         (cffi:with-foreign-object (buffer :uint8 (length octets))
@@ -578,9 +580,87 @@ left out (a border ring, or the box that casts a shadow)."
                                                    (min 255 alpha))))))))))
     canvas))
 
+(defun svg-octets-p (octets)
+  "True when the file in OCTETS looks like an SVG document."
+  (let ((tag (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
+    (search tag octets :end2 (min (length octets) 1024))))
+
+(defun svg-use-supported-p ()
+  "False: the rasterizer does not follow <use> (the caller expands them)."
+  nil)
+
+(defun spaced-arc-flags (data)
+  "The SVG path DATA with the two flags of every elliptical arc set apart
+by spaces.  (\"a5 5 0 110-10\" is valid and common in minified files; the
+rasterizer reads the flags as part of a number.)"
+  (declare (string data))
+  (if (not (find-if (lambda (c) (char-equal c #\a)) data))
+      data
+      (with-output-to-string (out)
+        (let ((i 0) (n (length data)) (command nil) (argument 0))
+          (flet ((separator-p (c) (or (char= c #\,) (char= c #\Space) (char= c #\Tab)
+                                      (char= c #\Newline) (char= c #\Return)))
+                 (number-end (start)
+                   ;; the end of the number that starts at START
+                   (let ((j start) (dot nil))
+                     (when (and (< j n) (find (char data j) "+-")) (incf j))
+                     (loop while (< j n)
+                           do (let ((c (char data j)))
+                                (cond ((digit-char-p c) (incf j))
+                                      ((and (char= c #\.) (not dot)) (setf dot t) (incf j))
+                                      ((and (char-equal c #\e) (< (1+ j) n)
+                                            (or (digit-char-p (char data (1+ j)))
+                                                (find (char data (1+ j)) "+-")))
+                                       (incf j 2) (setf dot t))
+                                      (t (return)))))
+                     j)))
+            (loop while (< i n)
+                  do (let ((c (char data i)))
+                       (cond
+                         ((alpha-char-p c)
+                          (setf command c argument 0)
+                          (write-char c out) (incf i))
+                         ((separator-p c) (write-char #\Space out) (incf i))
+                         ((and command (char-equal command #\a))
+                          (cond ((member (mod argument 7) '(3 4))
+                                 ;; a flag: one character
+                                 (write-char c out) (write-char #\Space out) (incf i))
+                                (t (let ((end (max (1+ i) (number-end i))))
+                                     (write-string data out :start i :end end)
+                                     (write-char #\Space out)
+                                     (setf i end))))
+                          (incf argument))
+                         (t (write-char c out) (incf i))))))))))
+
+(defun svg-for-rasterizer (octets)
+  "The SVG document in OCTETS with its path data written as the rasterizer
+needs them (SPACED-ARC-FLAGS)."
+  (let ((text (map 'string #'code-char octets)) (changed nil))
+    (let ((result
+            (with-output-to-string (out)
+              (let ((start 0))
+                (loop
+                  (let* ((at (search " d=" text :start2 start))
+                         (quote (and at (< (+ at 3) (length text)) (char text (+ at 3))))
+                         (end (and quote (find quote "\"'")
+                                   (position quote text :start (+ at 4)))))
+                    (unless end
+                      (write-string text out :start start)
+                      (return))
+                    (let* ((data (subseq text (+ at 4) end))
+                           (spaced (spaced-arc-flags data)))
+                      (unless (eq spaced data) (setf changed t))
+                      (write-string text out :start start :end (+ at 4))
+                      (write-string spaced out)
+                      (setf start end))))))))
+      (if changed
+          (map '(simple-array (unsigned-byte 8) (*)) #'char-code result)
+          octets))))
+
 (defun decode-svg (octets width height)
   "Rasterize the SVG document in OCTETS at WIDTH x HEIGHT px."
   (ensure-sdl-image)
+  (setf octets (svg-for-rasterizer octets))
   (handler-case
       (cffi:with-foreign-object (buffer :uint8 (length octets))
         (dotimes (i (length octets))

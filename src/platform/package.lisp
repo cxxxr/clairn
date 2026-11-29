@@ -21,7 +21,7 @@
            #:canvas-fill-rect #:canvas-draw-text #:canvas-draw-image #:canvas-push-clip
            #:canvas-pop-clip #:canvas-save-png #:canvas-fill-gradient
            #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
-           #:decode-svg
+           #:decode-svg #:svg-use-supported-p
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
            ;; things that happen later

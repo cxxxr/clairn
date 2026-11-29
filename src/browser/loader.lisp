@@ -314,7 +314,7 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
                               (< (clairn.net:response-status response) 400)
                               (ignore-errors
                                (clairn.platform:decode-image
-                                (clairn.net:response-body response))))))
+                                (expand-svg-file (clairn.net:response-body response)))))))
              (setf (gethash url-string *image-cache*) (or image :failed))
              image)))))
 
