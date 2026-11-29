@@ -865,3 +865,51 @@
     (is-equal "500 0" (browser-js browser "box.scrollTop + ' ' + scrollX"))
     (click-element browser "#l1")
     (is-equal "2300" (browser-js browser "String(scrollX)"))))
+
+#-clysm
+(deftest scroll-anchoring-keeps-the-content-in-view
+  ;; as Chrome (CSS Scroll Anchoring): when content above the view grows
+  ;; or shrinks, the page scrolls by as much; not at the top, not with
+  ;; overflow-anchor: none, nor when the margin or padding around the
+  ;; anchor changes (a suppression trigger).  scrollY sees it at once
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=tp></div><div id=wrap><div id=c></div></div><div style='height:5000px'></div><script>for (let i = 0; i < 50; i++) { const p = document.createElement('p'); p.id = 'q' + i; p.style.cssText = 'height:100px;margin:0'; c.append(p) }</script>")))
+    (flet ((js (source) (browser-js browser source))
+           (scroll () (round (clairn.browser:browser-scroll-y browser))))
+      (is-equal "0" (js "tp.style.height = '100px', String(scrollY)"))
+      (clairn.browser:browser-event browser '(:wheel 0 900))
+      (is-equal 1000 (scroll))
+      (is-equal "1100" (js "tp.style.height = '200px', String(scrollY)"))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal 1100 (scroll))
+      ;; a timer: the window follows
+      (js "setTimeout(() => { tp.style.height = '50px' }, 10)")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal 950 (scroll))
+      (is-equal "950 0" (js "scrollY + ' ' + q9.getBoundingClientRect().top"))
+      ;; content removed above
+      (is-equal "850" (js "q1.remove(), String(scrollY)"))
+      ;; the margin of an element around the anchor changes: no adjustment
+      (is-equal "850" (js "wrap.style.marginTop = '50px', String(scrollY)"))
+      (is-equal "850" (js "document.body.style.overflowAnchor = 'none', tp.style.height = '150px', String(scrollY)"))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal 850 (scroll)))))
+
+#-clysm
+(deftest scroll-anchoring-on-resize
+  ;; as Chrome: when the window is resized, the paragraph at the top of
+  ;; the view (its text: the anchor) stays there, though the text above
+  ;; it wraps into more lines
+  (let ((browser (open-test-browser
+                  (format nil "<body style='margin:8px;font:16px sans-serif'>~{<p id=p~D>~A</p>~}"
+                          (loop for i below 60
+                                append (list i (format nil "Paragraph ~D~A" i
+                                                       (apply (function clairn.util:concat)
+                                                        (make-list 30 :initial-element " lorem ipsum")))))))))
+    (clairn.browser:browser-event browser '(:wheel 0 3000))
+    (let ((anchor (browser-js browser "(() => { for (const p of document.querySelectorAll('p')) if (p.getBoundingClientRect().bottom > 0) return p.id + ' ' + Math.round(p.getBoundingClientRect().top) })()")))
+      (clairn.browser:browser-event browser '(:resize 500 600))
+      (clairn.browser::browser-run-loop browser)
+      (is (> (clairn.browser:browser-scroll-y browser) 3500))
+      (is-equal anchor (browser-js browser (format nil "(p => p.id + ' ' + Math.round(p.getBoundingClientRect().top))(document.getElementById('~A'))"
+                                                   (subseq anchor 0 (position #\Space anchor))))))))

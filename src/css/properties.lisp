@@ -728,6 +728,7 @@ list (x y)."
   ("border-bottom-left-radius" nil '(0d0 . 0d0) #'p-radius)
   ("overflow-x" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
   ("overflow-y" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
+  ("overflow-anchor" nil :auto (p-kw :auto :none))
   ("visibility" t :visible (p-kw :visible :hidden :collapse))
   ("opacity" nil 1 #'p-opacity)
   ("aspect-ratio" nil :auto #'p-aspect-ratio)

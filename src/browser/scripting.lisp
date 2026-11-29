@@ -191,6 +191,7 @@
              (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
                  (getf (page-data page) :restyle-roots)))
     (setf (page-flushing page) t)
+    (note-scroll-anchor page)
     (unwind-protect
          (let ((document (page-document page)))
            (when (page-sheets-dirty page)
@@ -231,6 +232,7 @@
              (setf (page-paint-dirty page) t)
              (when (page-window page)
                (clairn.script:notify-layout-done (page-window page)))))
+      (remf (page-data page) :scroll-anchor)
       (setf (page-flushing page) nil))
     t))
 
@@ -507,7 +509,11 @@ when ELEMENT is inside a fixed box."
                                                          :scroll-y (page-scroll-y page)))
      :element-metric (lambda (element kind) (element-metric page element kind))
      :viewport-size (lambda () (values (page-width page) (page-height page)))
-     :scroll-position (lambda () (values (page-scroll-x page) (page-scroll-y page)))
+     :scroll-position (lambda ()
+                        ;; (scrolled down, a new layout may move the scroll:
+                        ;; scroll anchoring)
+                        (when (plusp (page-scroll-y page)) (page-flush page))
+                        (values (page-scroll-x page) (page-scroll-y page)))
      :scroll-to (lambda (x y)
                   (let ((f (hook :scroll-to)))
                     (if f

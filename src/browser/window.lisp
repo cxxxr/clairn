@@ -95,6 +95,7 @@ position changed."
          (setf (page-style-dirty page) t)
          (page-flush page))
         (t
+         (note-scroll-anchor page)
          (restyle-page page)
          (load-images page)
          (layout-page page)))
@@ -357,6 +358,7 @@ target.  Nothing changes when there is no target."
         (browser-height browser) (max 100 height))
   (when (browser-page browser)
     (prepare-page browser (browser-page browser))
+    (adopt-anchored-scroll browser)
     (set-scroll browser (browser-scroll-y browser))
     (when (page-window (browser-page browser))
       (clairn.script:notify-resize (page-window (browser-page browser)))))
@@ -444,9 +446,22 @@ page up to date.  True when the window has to be drawn again."
           (let ((start (clairn.platform:current-time-ms)))
             (paint-page page)
             (note-time page :paint start)))
+        (adopt-anchored-scroll browser)
         (set-scroll browser (browser-scroll-y browser))
+        (setf changed t))
+      ;; (a layout that a script asked for may have moved the anchor)
+      (when (and page (adopt-anchored-scroll browser))
         (setf changed t)))
     changed))
+
+(defun adopt-anchored-scroll (browser)
+  "When the layout scrolled the page to keep its anchor in place (scroll
+anchoring), the window follows.  True when it did."
+  (let ((page (browser-page browser)))
+    (when (and page (getf (page-data page) :scroll-anchored))
+      (remf (page-data page) :scroll-anchored)
+      (set-scroll browser (page-scroll-y page) (page-scroll-x page))
+      t)))
 
 (defun browser-run-loop (browser &key (max-ms 3000))
   "Without a window: let the scripts of the page run until they are idle."
