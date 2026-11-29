@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Is the page readable?  scripts/check-readable.py URL [sbcl|clysm] [--js]
+"""Is the page readable?  scripts/check-readable.py URL [sbcl|clysm] [--js] [--ignore-css=SELECTOR]
 
 Compares what Clairn shows (the `shown` command: text, images and links of
 the display list) with Chrome:
@@ -50,7 +50,9 @@ if not page[0]:
 # clipped to nothing by an ancestor (text for screen readers, collapsed
 # menus), not moved off the page and not an unselected <option>.  (Nothing
 # is removed from the page: scripts may react to that.)
-expr = '''window.__visibleText = (() => {
+ignore_css = next((a.split('=', 1)[1] for a in sys.argv if a.startswith('--ignore-css=')), '')
+expr = 'window.__IGNORE = %s;\n' % json.dumps(ignore_css) + '''window.__visibleText = (() => {
+  const IGNORE = window.__IGNORE;
   const out = []; let lastBlock = null;
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
@@ -70,6 +72,7 @@ expr = '''window.__visibleText = (() => {
   for (let n; (n = walker.nextNode());) {
     const e = n.parentElement;
     if (!e) continue;
+    if (IGNORE && e.closest(IGNORE)) continue;       // (advertisements: other ones on every load)
     if (!n.data.trim()) { out.push(' '); continue; }   // (white space between two elements)
     range.selectNodeContents(n);
     if (![...range.getClientRects()].some((r) => r.width > 0 && r.height > 0)) continue;

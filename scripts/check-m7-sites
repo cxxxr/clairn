@@ -16,9 +16,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 status=0
 quiet='^;\|^[0-9]*: \|^    at \|^\[\(error\|warn\|log\|info\)\]\|^https://goo\.gle'
 
-site() {   # site IMPL URL LINK-SELECTOR [IGNORE-REGEX]
+site() {   # site IMPL URL LINK-SELECTOR [IGNORE-REGEX IGNORE-CSS]
   echo "== $1 $2"
-  readable=$(python3 "$here/check-readable.py" "$2" "$1" --js 2>&1 | grep -v "$quiet")
+  readable=$(python3 "$here/check-readable.py" "$2" "$1" --js ${5:+"--ignore-css=$5"} 2>&1 | grep -v "$quiet")
   # (the lines of the checks that fail, with their details)
   if echo "$readable" | grep -q 'FAIL'; then
     echo "$readable" | grep -v 'ok  '; status=1
@@ -51,7 +51,8 @@ for impl in "$@"; do
   # sizes: their boxes are not compared.  The news in the stream differ too;
   # two loads in Chrome itself agree to 91-94 %.)
   site "$impl" https://www.yahoo.co.jp/ 'a[href*="news.yahoo.co.jp/pickup"]' \
-       'STREAMAD|yads|#TCBX|#CenterBanner|ssp_|#TBP|iframe'
+       'STREAMAD|yads|#TCBX|#CenterBanner|ssp_|#TBP|iframe' \
+       '[id^=STREAMAD],[id*=yads],[class*=yads],#TCBX,#CenterBanner,[id^=ssp_],#TBP'
   site "$impl" https://zenn.dev/ 'a[href^="/topics"], a[href*="/articles/"]'
   # (an article of Zenn: the one that the top page links to first)
   article=$("$here/clairn-$impl" eval https://zenn.dev/ \
