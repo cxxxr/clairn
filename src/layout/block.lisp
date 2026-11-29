@@ -270,8 +270,29 @@ through it: no content, no height, no border or padding."
                       (and (eq (box-kind c) :text)
                            (whitespace-only-p (or (box-text c) ""))
                            (collapsible-white-space-p (box-style c)))
+                      (empty-inline-p c)
                       (and (eq (box-kind c) :block) (statically-empty-p c))))
                 (box-children box)))))
+
+(defun empty-inline-p (box)
+  "True for an inline box with nothing in it and no edges: the line that
+it is alone on has no height, and margins collapse through it."
+  (and (eq (box-kind box) :inline)
+       (let ((style (box-style box)))
+         (flet ((zero (index)
+                  (let ((v (sref style index)))
+                    (and (realp v) (zerop v)))))
+           (and (zero +margin-left+) (zero +margin-right+)
+                (zero +padding-left+) (zero +padding-right+)
+                (zerop (px (sref style +border-left-width+) 0d0))
+                (zerop (px (sref style +border-right-width+) 0d0)))))
+       (every (lambda (c)
+                (or (out-of-flow-p c)
+                    (and (eq (box-kind c) :text)
+                         (whitespace-only-p (or (box-text c) ""))
+                         (collapsible-white-space-p (box-style c)))
+                    (empty-inline-p c)))
+              (box-children box))))
 
 (defvar *quirks* nil "True when the document being laid out is in quirks mode.")
 
@@ -534,7 +555,8 @@ Returns the height of the content."
   "True when the margins of the laid-out BOX collapse through it."
   (and (eq (box-kind box) :block)
        (zerop (box-height box))
-       (null (box-lines box))
+       ;; (lines of empty inline boxes only have no height)
+       (every (lambda (line) (zerop (line-height line))) (box-lines box))
        (not (establishes-bfc-p box))
        (let ((min (sref (box-style box) +min-height+)))
          (or (keywordp min) (and (realp min) (zerop min))))

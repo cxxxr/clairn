@@ -1153,7 +1153,11 @@ CONTAINER): positions the fragments and aligns them."
                                    (and (eq (frag-kind f) :inline)
                                         (not (frag-first-p f))
                                         (zerop (frag-width f))))
-                                 frags))))
+                                 frags))
+          ;; and the empty inline boxes on it have no height either
+          (dolist (f frags)
+            (when (and (eq (frag-kind f) :inline) (zerop (frag-width f)))
+              (setf (frag-y f) 0d0 (frag-height f) 0d0)))))
       ;; horizontal alignment
       (let* ((align (sref style +text-align+))
              (free (max 0d0 (- available pen)))

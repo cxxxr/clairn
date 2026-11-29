@@ -1,0 +1,25 @@
+#!/bin/sh
+# Compare the layout of a page that scripts build, on the same content:
+# Chrome loads URL with its scripts, the document it ends up with is saved
+# (with a <base> for its style sheets and images), and that file is laid out
+# without scripts by Chrome and by Clairn (scripts/layout-diff).  Unlike two
+# separate loads, both sides then have the same articles and advertisements.
+#   scripts/snapshot-diff URL [layout-diff options, e.g. --clysm -v --ignore=REGEX]
+here=$(cd "$(dirname "$0")" && pwd)
+url=$1; shift
+dir=$(mktemp -d)
+node "$here/chrome-ref.mjs" eval "$url" \
+  '"<!DOCTYPE html>" + document.documentElement.outerHTML' > "$dir/raw.html" || exit 2
+python3 - "$dir/raw.html" "$dir/snapshot.html" "$url" <<'PY'
+import re, sys
+html = open(sys.argv[1], encoding='utf-8').read()
+# no scripts (the document is already built), and a base for relative URLs
+html = re.sub(r'<script\b.*?</script>', '', html, flags=re.S | re.I)
+html = re.sub(r'<head([^>]*)>', lambda m: '<head%s><base href="%s"><meta charset="utf-8">' % (m.group(1), sys.argv[3]),
+              html, count=1, flags=re.I)
+open(sys.argv[2], 'w', encoding='utf-8').write(html)
+PY
+"$here/layout-diff" "$dir/snapshot.html" "$@"
+status=$?
+rm -rf "$dir"
+exit $status
