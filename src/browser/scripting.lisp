@@ -461,6 +461,11 @@ in view, only as far as needed (CENTER-IF-NEEDED)."
                   (funcall f sx sy)
                   (setf (page-scroll-x page) sx (page-scroll-y page) sy)))))))))
 
+(defun page-history-length (page)
+  "history.length for the scripts of PAGE."
+  (let ((f (page-hook page :history-length)))
+    (if f (funcall f) (load-history-length page))))
+
 (defun make-page-host (page)
   (flet ((hook (name) (page-hook page name)))
     (clairn.script:make-host
@@ -502,9 +507,7 @@ in view, only as far as needed (CENTER-IF-NEEDED)."
      :history-go (lambda (delta)
                    (let ((f (hook :history-go)))
                      (when f (funcall f delta))))
-     :history-length (lambda ()
-                       (let ((f (hook :history-length)))
-                         (if f (funcall f) (load-history-length page))))
+     :history-length (lambda () (page-history-length page))
      :alert (lambda (message)
               (when *script-log* (format *error-output* "~&[alert] ~A~%" message)))
      :confirm (lambda (message)
@@ -575,7 +578,11 @@ content box; NIL when the frame has no document of its own."
                                                    :width width :height height
                                                    :scripting t)
             (page-sheets-dirty page) t
-            (page-hooks page) (list :redraw (lambda () (request-redraw parent))))
+            ;; history.length of a frame is that of the joint session
+            ;; history: the top-level page's (a frame's own pushState and
+            ;; navigations are not in the session history)
+            (page-hooks page) (list :redraw (lambda () (request-redraw parent))
+                                    :history-length (lambda () (page-history-length parent))))
       (setf (getf (clairn.dom:node-plist element) :frame-page) page)
       (make-page-host page))))
 

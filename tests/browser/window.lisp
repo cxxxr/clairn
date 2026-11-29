@@ -703,3 +703,14 @@
       (is (clairn.util:string-suffix-p "#t" (first (aref history 1))))
       (is (clairn.util:string-suffix-p "#s" (first (aref history 2))))
       (is-equal "3 #s" (browser-js browser "history.length + ' ' + location.hash")))))
+
+#-clysm
+(deftest a-frame-has-the-length-of-the-session-history
+  ;; as Chrome: history.length in a frame is that of the joint session
+  ;; history, also while the frame loads (it was 1)
+  (let ((browser (open-test-browser "<p>a</p>")))
+    (clairn.browser:browser-navigate
+     browser (test-data-url "<iframe id=f srcdoc=\"<script>parent.FL = history.length</script>\"></iframe>"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "2 2 2" (browser-js browser "history.length + ' ' + FL + ' ' + f.contentWindow.history.length"))
+    (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
