@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow-wrap-anywhere</title>
+<style>
+/* A word that may be split anywhere (overflow-wrap: anywhere, break-word)
+   is cut where its shaped width (with kerning) no longer fits, not where the sum of its characters' widths does. */
+body { margin: 8px; font: 16px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; overflow-wrap: anywhere; }
+span { background: #def; }
+.w1 { width: 150px; }
+.w2 { width: 201px; }
+.w3 { width: 97px; }
+.bw { overflow-wrap: break-word; }
+</style></head><body>
+<div class="w1">https://www.example.com/AVAVAVATAVAWAYAVAToTaTeLTVAWAVA/path</div>
+<div class="w2"><span>https://www.example.org/WAVATyToVAWAVA?q=AVAVTeTo</span></div>
+<div class="w3">https://www.youtube.com/watch?v=VAVAVAVATyTyTo</div>
+<div class="w1 bw">AVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAV</div>
+<div class="w3">Yesterday,Tomorrow,AWAY,LTAV,fiflffi,VA.Te.Yo.</div>
+</body></html>

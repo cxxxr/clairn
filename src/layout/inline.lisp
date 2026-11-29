@@ -712,14 +712,32 @@ Returns the two pieces, or NIL when not even one character fits."
                   (font (box-font box))
                   (text (box-text box))
                   (letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
-                  (cut (part-start part))
+                  (start (part-start part))
+                  (end (part-end part))
+                  (cut start)
                   (w 0d0))
-             (loop for i from (part-start part) below (part-end part)
-                   do (let ((cw (+ (clairn.platform:char-width font (char text i))
-                                   letter-spacing)))
-                        (when (> (+ used w cw) available) (return))
-                        (incf w cw)
-                        (setf cut (1+ i))))
+             (flet ((width-to (i)
+                      ;; the shaped width of the characters before I: the
+                      ;; font may kern or join them, so it is less than the
+                      ;; sum of the characters' widths
+                      (+ (clairn.platform:text-width font text start i)
+                         (* letter-spacing (- i start))))
+                    (fits (width) (<= (+ used width) (+ available 0.01d0))))
+               ;; first guess from the characters' widths, then the shaped
+               ;; width decides
+               (loop for i from start below end
+                     do (let ((cw (+ (clairn.platform:char-width font (char text i))
+                                     letter-spacing)))
+                          (when (> (+ used w cw) available) (return))
+                          (incf w cw)
+                          (setf cut (1+ i))))
+               (setf w (width-to cut))
+               (loop while (and (< cut end) (fits (width-to (1+ cut))))
+                     do (incf cut)
+                        (setf w (width-to cut)))
+               (loop while (and (> cut start) (not (fits w)))
+                     do (decf cut)
+                        (setf w (width-to cut))))
              (when (and (= cut (part-start part)) (null (remove :open head :key #'part-kind)))
                ;; nothing fits: take one character anyway
                (setf cut (1+ (part-start part))
@@ -730,8 +748,16 @@ Returns the two pieces, or NIL when not even one character fits."
              (let ((first-piece (if (= cut (part-end part))
                                     part     ; (a punctuation set half-width)
                                     (make-part :text box (part-start part) cut w)))
-                   (second-piece (make-part :text box cut (part-end part)
-                                            (- (part-width part) w))))
+                   ;; the rest is shaped on its own; what the part's width
+                   ;; adds to its shaped text (kerning with the next part)
+                   ;; stays with it
+                   (second-piece
+                     (make-part :text box cut end
+                                (+ (clairn.platform:text-width font text cut end)
+                                   (* letter-spacing (- end cut))
+                                   (- (part-width part)
+                                      (clairn.platform:text-width font text start end)
+                                      (* letter-spacing (- end start)))))))
                (push first-piece head)
                (setf rest (if (< cut (part-end part))
                               (cons second-piece (rest rest))

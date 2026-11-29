@@ -1335,3 +1335,22 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
                                128)
                         (setf dark t))))
     (is dark)))
+
+#-clysm   ; (text is measured by the canvas of the Electron shell)
+(deftest a-word-split-anywhere-is-cut-at-its-shaped-width
+  ;; overflow-wrap: anywhere cuts a word where its shaped width (the font
+  ;; kerns "AV") no longer fits, not where the sum of the widths of its
+  ;; characters does: a line as wide as the first ten characters set
+  ;; together holds all ten
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:20px/30px sans-serif'><span id=s style='white-space:nowrap'>AVAVAVAVAV</span><div id=d style='overflow-wrap:anywhere'>AVAVAVAVAVAVAVAV</div>")))
+    (is-equal "10"
+              (browser-js browser "d.style.width = (s.getBoundingClientRect().width + 0.005) + 'px';
+var t = d.firstChild, top = null, n = 0;
+for (var i = 0; i < t.length; i++) {
+  var r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1);
+  var y = r.getBoundingClientRect().top;
+  if (top === null) top = y;
+  if (Math.abs(y - top) < 1) n++;
+}
+String(n)"))))
