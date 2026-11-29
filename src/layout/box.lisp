@@ -32,7 +32,8 @@
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:scroll-container-at
-   #:box-scrollable-p #:stacking-context-p #:layered-box-p #:stacking-layers #:layer-placement))
+   #:box-scrollable-p #:stacking-context-p #:layered-box-p #:stacking-layers #:layer-placement
+   #:text-position-at #:text-selection-rects))
 
 (in-package :clairn.layout)
 

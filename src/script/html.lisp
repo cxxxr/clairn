@@ -430,8 +430,10 @@ value; NIL when layout should use the attributes."
 
 ;;; ---- innerText
 
-(defun rendered-text (element)
-  "An approximation of innerText from the computed styles."
+(defun rendered-text (element &optional span)
+  "An approximation of innerText from the computed styles.  SPAN: a
+function of a text node that gives the part of its data to take (start
+and end in characters) or NIL (the text of a selection)."
   (flush-layout)
   (if (null (element-style element))
       (text-content element)
@@ -457,8 +459,12 @@ value; NIL when layout should use the attributes."
                                (ws (if style (svref style clairn.css:+white-space+) :normal)))
                           (unless (and style
                                        (not (eq (svref style clairn.css:+visibility+) :visible)))
-                            (emit (text-data child) (not (member ws '(:pre :pre-wrap :pre-line
-                                                                      :break-spaces)))))))
+                            (multiple-value-bind (start end)
+                                (if span (funcall span child) (values 0 (length (text-data child))))
+                              (when start
+                                (emit (subseq (text-data child) start end)
+                                      (not (member ws '(:pre :pre-wrap :pre-line
+                                                        :break-spaces)))))))))
                        ((element-p child)
                         (let* ((style (element-style child))
                                (display (and style (svref style clairn.css:+display+)))

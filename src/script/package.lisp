@@ -64,7 +64,10 @@
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
-   #:user-mouse-down #:user-mouse-up
+   #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
+   #:user-select-all #:selection-node-span #:selection-string #:take-selection-dirty
+   #:has-selection-p
+   #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:notify-scroll #:note-element-scroll #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p

@@ -1068,3 +1068,45 @@
     (is (member "scroll 1287 of 2736" lines :test #'string=))
     (is (member "0" lines :test #'string=))
     (is (member "400 0" lines :test #'string=))))
+
+#-clysm
+(deftest dragging-over-text-selects-it
+  ;; as Chrome: a drag selects the text from where it was pressed to where
+  ;; the pointer is (getSelection(), its text as rendered, selectionchange,
+  ;; the highlight); Shift+click extends it; a double click selects a word
+  ;; and dragging on goes by words; a press where there is no text below
+  ;; the content puts the caret at the nearest text
+  (let* ((url "data:text/html,<body style='margin:0;font:16px sans-serif'><p id=p>hello   world here</p><p id=q>second line</p><button id=b>btn</button><script>n=0; document.onselectionchange = () => n++</script>")
+         (lines (script-output
+                 url
+                 '("drag 10 50 80 50"
+                   "eval getSelection().toString() + '|' + (n > 0) + '|' + getSelection().type + '|' + getSelection().anchorOffset + '|' + getSelection().focusOffset + '|' + getSelection().direction"
+                   "click 300 300"
+                   "eval JSON.stringify(getSelection().toString()) + getSelection().type + getSelection().anchorNode.nodeName + getSelection().anchorOffset"
+                   "drag 80 50 10 50"
+                   "eval getSelection().toString() + '|' + getSelection().anchorOffset + '|' + getSelection().focusOffset + '|' + getSelection().direction"
+                   "click 300 300" "drag 30 50 40 90" "eval JSON.stringify(getSelection().toString())"
+                   "mouse-down 60 90 shift" "mouse-up 60 90 shift"
+                   "eval JSON.stringify(getSelection().toString())"
+                   "click 300 300" "mouse-down 60 50" "mouse-up 60 50"
+                   "mouse-down 60 50 count=2" "mouse-up 60 50 count=2"
+                   "eval JSON.stringify(getSelection().toString()) + getSelection().type"
+                   "mouse-down 60 50" "mouse-up 60 50" "mouse-down 60 50 count=2"
+                   "mouse-move 100 70" "mouse-move 30 90" "mouse-up 30 90"
+                   "eval JSON.stringify(getSelection().toString())")))
+         (browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'><p style='margin:0'>hello world</p>")))
+    (is-equal '("ello world|true|Range|1|13|forward"
+                "\"\"Caret#text3"
+                "ello world|13|1|backward"
+                "\"o world here\\n\\nsecon\""
+                "\"o world here\\n\\nsecond l\""
+                "\"world\"Range"
+                "\"world here\\n\\nsecond\"")
+              (remove-if (lambda (l) (or (string= l "") (search "screenshot" l))) lines))
+    ;; the highlight
+    (is-equal #xFFFFFF (window-pixel browser 60 2))
+    (clairn.browser:browser-event browser (list :mouse-down 2 46 1 1))
+    (clairn.browser:browser-event browser (list :mouse-move 200 46))
+    (clairn.browser:browser-event browser (list :mouse-up 200 46 1))
+    (is (/= #xFFFFFF (window-pixel browser 60 2)))))

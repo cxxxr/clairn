@@ -504,11 +504,47 @@ length of the new part; else all of OLD)."
       (setf (wdata :selection)
             (make-host-object (wclass "Selection") (make-selection-state)))))
 
-(defun selection-set (s node offset end-node end-offset)
+(defun queue-selectionchange ()
+  "The selection changed: selectionchange fires at the document (a task;
+changes before it runs give one event)."
+  (unless (wdata :selectionchange-queued)
+    (setf (wdata :selectionchange-queued) t)
+    (let ((window *window*))
+      (queue-task (lambda ()
+                    (setf (wdata :selectionchange-queued window) nil)
+                    (fire-event (window-document window) "selectionchange"))
+                  window))))
+
+(defun selection-changed (s)
+  (setf (wdata :selection-painted) nil)
+  (when (eq s (unwrap (wdata :selection))) (queue-selectionchange)))
+
+(defun selection-set (s node offset end-node end-offset &optional (direction "none"))
   (let ((r (make-live-range node offset)))
     (range-set-end r end-node end-offset)
-    (setf (selection-state-direction s) "none")
-    (setf (selection-state-range s) r)))
+    (setf (selection-state-range s) r
+          (selection-state-direction s) direction)
+    (selection-changed s)))
+
+(defun selection-set-base-and-extent (s anchor ao focus fo)
+  "Select from the anchor (ANCHOR, AO) to the focus (FOCUS, FO): backward
+when the focus is before the anchor."
+  (if (and (eq (node-root anchor) (node-root focus))
+           (> (point-compare anchor ao focus fo) 0))
+      (selection-set s focus fo anchor ao "backward")
+      (selection-set s anchor ao focus fo "forward")))
+
+(defun selection-anchor (s)
+  "The anchor of the selection S: node and offset (NIL when it is empty)."
+  (let ((r (selection-state-range s)))
+    (cond ((null r) nil)
+          ((selection-backward-p s) (values (dom-range-end-node r) (dom-range-end-offset r)))
+          (t (values (dom-range-start-node r) (dom-range-start-offset r))))))
+
+(defun selection-clear (s)
+  (when (selection-state-range s)
+    (setf (selection-state-range s) nil)
+    (selection-changed s)))
 
 (defun selection-backward-p (s)
   (equal (selection-state-direction s) "backward"))
@@ -547,23 +583,25 @@ length of the new part; else all of OLD)."
     (let ((r (unwrap range)))
       (unless (dom-range-p r) (js-type-error "addRange: the argument is not a Range"))
       (unless (selection-state-range s)
-        (setf (selection-state-range s) r))))
+        (setf (selection-state-range s) r
+              (selection-state-direction s) "forward")
+        (selection-changed s))))
   (:method "removeRange" :void (s range)
     (let ((r (unwrap range)))
       (unless (and (dom-range-p r) (eq r (selection-state-range s)))
         (dom-throw "NotFoundError" "The range is not in the selection"))
-      (setf (selection-state-range s) nil)))
-  (:method "removeAllRanges" :void (s) (setf (selection-state-range s) nil))
-  (:method "empty" :void (s) (setf (selection-state-range s) nil))
+      (selection-clear s)))
+  (:method "removeAllRanges" :void (s) (selection-clear s))
+  (:method "empty" :void (s) (selection-clear s))
   (:method "collapse" :void (s (node :node) &optional offset)
     (if (null node)
-        (setf (selection-state-range s) nil)
+        (selection-clear s)
         (let ((offset (if (eq offset :undefined) 0 (u32 offset))))
           (check-boundary node offset)
           (selection-set s node offset node offset))))
   (:method "setPosition" :void (s (node :node) &optional offset)
     (if (null node)
-        (setf (selection-state-range s) nil)
+        (selection-clear s)
         (let ((offset (if (eq offset :undefined) 0 (u32 offset))))
           (check-boundary node offset)
           (selection-set s node offset node offset))))
@@ -580,23 +618,19 @@ length of the new part; else all of OLD)."
   (:method "selectAllChildren" :void (s (node :node!))
     (when (doctype-p node)
       (dom-throw "InvalidNodeTypeError" "A doctype cannot be selected"))
-    (selection-set s node 0 node (point-length node)))
+    (selection-set s node 0 node (point-length node) "forward"))
   (:method "setBaseAndExtent" :void (s (anchor :node!) anchor-offset (focus :node!) focus-offset)
     (let ((ao (u32 anchor-offset)) (fo (u32 focus-offset)))
       (check-boundary anchor ao)
       (check-boundary focus fo)
-      (if (and (eq (node-root anchor) (node-root focus))
-               (> (point-compare anchor ao focus fo) 0))
-          (progn (selection-set s focus fo anchor ao)
-                 (setf (selection-state-direction s) "backward"))
-          (progn (selection-set s anchor ao focus fo)
-                 (setf (selection-state-direction s) "forward")))))
+      (selection-set-base-and-extent s anchor ao focus fo)))
   (:method "extend" :void (s (node :node!) &optional offset)
     (let ((r (selection-state-range s))
           (offset (if (eq offset :undefined) 0 (u32 offset))))
       (unless r (dom-throw "InvalidStateError" "The selection is empty"))
       (check-boundary node offset)
-      (range-set-end r node offset)))
+      (multiple-value-bind (anchor ao) (selection-anchor s)
+        (selection-set-base-and-extent s anchor ao node offset))))
   (:method "containsNode" :bool (s (node :node!) &optional (partial :bool))
     (let ((r (selection-state-range s)))
       (and r (eq (node-root node) (node-root (dom-range-start-node r)))
@@ -614,8 +648,161 @@ length of the new part; else all of OLD)."
   (:method "deleteFromDocument" :void (s)
     (let ((r (selection-state-range s))) (when r (range-delete-contents r))))
   (:method "modify" :void (s) nil)
-  (:method "toString" :str (s)
-    (let ((r (selection-state-range s))) (if r (range-text r) ""))))
+  (:method "toString" :str (s) (selection-text s)))
 
 (definterface "Window" ()
   (:method "getSelection" :any (w) (selection-object)))
+
+;;; ---- the selection the user makes with the mouse
+
+(defun char-offset-units (node offset)
+  "The offset in UTF-16 units of the character OFFSET of the text NODE."
+  (length (js-string (subseq (text-data node) 0 (min offset (length (text-data node)))))))
+
+(defun units-offset-chars (node units)
+  "The character offset of the offset UNITS (UTF-16) of the text NODE."
+  (let ((data (text-data node)) (n 0))
+    (loop for i from 0 below (length data)
+          do (when (>= n units) (return i))
+             (incf n (if (> (char-code (char data i)) #xFFFF) 2 1))
+          finally (return (length data)))))
+
+(defun word-char-p (c)
+  (let ((code (char-code c)))
+    (not (or (member code '(9 10 12 13 32 160))
+             (and (< code 128) (not (alphanumericp c)) (not (char= c #\_)))))))
+
+(defun word-bounds (data offset)
+  "The word of the string DATA at OFFSET: start and end (what a double
+click selects).  Not a word: the one character there."
+  (let ((n (length data)))
+    (if (zerop n)
+        (values 0 0)
+        (let* ((at (min offset (1- n)))
+               (at (if (and (> at 0) (not (word-char-p (char data at)))
+                            (word-char-p (char data (1- at))))
+                       (1- at)
+                       at)))
+          (if (word-char-p (char data at))
+              (values (loop for i downfrom at to 0
+                            while (word-char-p (char data i))
+                            finally (return (1+ i)))
+                      (loop for i from at below n
+                            while (word-char-p (char data i))
+                            finally (return i)))
+              (values at (1+ at)))))))
+
+(defun user-select-at (window node offset &key extend word)
+  "The user pressed the main button at the character OFFSET of the text
+NODE: the selection collapses there (WORD: a double click, the word
+there is selected; EXTEND: Shift, the selection goes from its anchor to
+there)."
+  (with-window (window)
+    (let ((s (unwrap (selection-object)))
+          (units (char-offset-units node offset)))
+      (cond
+        ((and extend (selection-state-range s))
+         (multiple-value-bind (anchor ao) (selection-anchor s)
+           (selection-set-base-and-extent s anchor ao node units)))
+        (word
+         (multiple-value-bind (start end) (word-bounds (text-data node) offset)
+           (let ((start (char-offset-units node start)) (end (char-offset-units node end)))
+             (selection-set s node start node end "forward")
+             ;; dragging on goes by words, from this one
+             (setf (wdata :select-word window) (list node start end)))))
+        (t
+         (setf (wdata :select-word window) nil)
+         (selection-set s node units node units))))))
+
+(defun user-select-to (window node offset)
+  "The user moved the pointer with the button held (a selection is made)
+to the character OFFSET of the text NODE: the focus of the selection goes
+there.  (After a double click, by whole words.)"
+  (with-window (window)
+    (let ((s (unwrap (selection-object)))
+          (units (char-offset-units node offset))
+          (word (wdata :select-word window)))
+      (cond
+        ((and word (connected-p (first word)))
+         (destructuring-bind (wnode wstart wend) word
+           (multiple-value-bind (ws we) (word-bounds (text-data node) offset)
+             (if (>= (point-compare node units wnode wstart) 0)
+                 (selection-set-base-and-extent
+                  s wnode wstart node (max (char-offset-units node we)
+                                           (if (eq node wnode) wend 0)))
+                 (selection-set-base-and-extent s wnode wend node (char-offset-units node ws))))))
+        (t
+         (multiple-value-bind (anchor ao) (selection-anchor s)
+           (when anchor
+             (selection-set-base-and-extent s anchor ao node units))))))))
+
+(defun user-select-none (window)
+  "The user pressed where there is no text: the selection goes."
+  (with-window (window)
+    (setf (wdata :select-word window) nil)
+    (selection-clear (unwrap (selection-object)))))
+
+(defun user-select-all (window)
+  "Ctrl+A outside a text control: all the content of the body."
+  (with-window (window)
+    (let ((root (or (document-body (window-document window))
+                    (document-element (window-document window)))))
+      (when root
+        (selection-set (unwrap (selection-object)) root 0 root (point-length root) "forward")))))
+
+(defun selection-node-span (window node)
+  "The part of the data of the text NODE that the selection of WINDOW
+covers: start and end in characters, or NIL."
+  (let ((object (gethash :selection (window-data window))))
+    (and object (range-node-span (selection-state-range (unwrap object)) node))))
+
+(defun range-node-span (r node)
+  "The part of the data of the text NODE that the range R covers: start
+and end in characters, or NIL."
+  (progn
+    (when (and r (not (range-collapsed-p r))
+               (eq (node-root node) (node-root (dom-range-start-node r))))
+      (let* ((length (point-length node))
+             (start (if (eq node (dom-range-start-node r))
+                        (dom-range-start-offset r)
+                        (and (<= (point-compare (dom-range-start-node r) (dom-range-start-offset r)
+                                                node 0)
+                                 0)
+                             0)))
+             (end (if (eq node (dom-range-end-node r))
+                      (dom-range-end-offset r)
+                      (and (>= (point-compare (dom-range-end-node r) (dom-range-end-offset r)
+                                              node length)
+                               0)
+                           length))))
+        (when (and start end (< start end))
+          (values (units-offset-chars node start) (units-offset-chars node end)))))))
+
+(defun selection-string (window)
+  "What the selection of WINDOW has (getSelection().toString())."
+  (with-window (window)
+    (selection-text (unwrap (selection-object)))))
+
+(defun selection-text (s)
+  "The text of the selection S as Chrome gives it: the text as it is
+rendered (white space collapsed, line breaks between blocks), as innerText."
+  (let ((r (selection-state-range s)))
+    (if (or (null r) (range-collapsed-p r))
+        ""
+        (let ((common (range-common-ancestor (dom-range-start-node r) (dom-range-end-node r))))
+          (loop while (and common (not (element-p common)))
+                do (setf common (node-parent common)))
+          (if (and common (element-p common) (connected-p common) (element-style common))
+              (rendered-text common (lambda (node) (range-node-span r node)))
+              (range-text r))))))
+
+(defun take-selection-dirty (window)
+  "True once after the selection of WINDOW changed (it is to be drawn again)."
+  (prog1 (gethash :selection-dirty (window-data window))
+    (setf (gethash :selection-dirty (window-data window)) nil)))
+
+(defun has-selection-p (window)
+  "True when the selection of WINDOW is not empty (there is something to highlight)."
+  (let* ((object (gethash :selection (window-data window)))
+         (r (and object (selection-state-range (unwrap object)))))
+    (and r (not (range-collapsed-p r)))))
