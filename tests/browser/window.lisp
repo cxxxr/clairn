@@ -624,3 +624,33 @@
                 "data:text/html,<button id=b style='width:100px;height:40px'>go</button><script>n = []; b.onclick = e => n.push('click' + e.detail); b.ondblclick = e => { n.push('dbl' + e.detail); document.title = n.join(' ') }</script>"
                 '("dblclick-on #b" "print-title"))))
     (is (member "title click1 click2 dbl2" lines :test #'string=))))
+
+#-clysm
+(deftest enter-submits-a-form-as-chrome-does
+  ;; HTML implicit submission, as Chrome does it: the first submit button
+  ;; gets a click, and nothing happens when it is disabled; without one,
+  ;; the form is submitted only from its one text field.  Check boxes and
+  ;; date fields submit only with a submit button that is not disabled.
+  (let ((browser (open-test-browser
+                  "<script>L = ''; function sub(e) { e.preventDefault(); L += ' ' + e.target.id + (e.submitter ? '/' + e.submitter.id : '') }</script>
+<form id=f1 onsubmit='sub(event)'><input id=a1><input></form>
+<form id=f2 onsubmit='sub(event)'><input type=checkbox id=a2><input></form>
+<form id=f3 onsubmit='sub(event)'><input id=a3><button type=submit disabled>x</button><input type=submit></form>
+<form id=f4 onsubmit='sub(event)'><input id=a4><input type=date><input type=hidden></form>
+<form id=f5 onsubmit='sub(event)'><input type=checkbox id=a5><input type=submit disabled><input type=submit id=s5></form>
+<form id=f6 onsubmit='sub(event)'><input type=date id=a6><input type=image id=s6 alt=go></form>
+<form id=f7 onsubmit='sub(event)'><input type=number id=a7><button type=button>b</button><fieldset><button id=s7>x</button></fieldset></form>
+<form id=f8 onsubmit='sub(event)'><input id=a8><fieldset disabled><button>x</button></fieldset></form>")))
+    (flet ((enter (id)
+             (browser-js browser (format nil "L = ''; ~A.focus(); 1" id))
+             (clairn.browser:browser-event browser '(:key :return))
+             (clairn.browser::browser-run-loop browser :max-ms 50)
+             (browser-js browser "L")))
+      (is-equal "" (enter "a1"))
+      (is-equal "" (enter "a2"))
+      (is-equal "" (enter "a3"))
+      (is-equal " f4" (enter "a4"))
+      (is-equal " f5/s5" (enter "a5"))
+      (is-equal " f6/s6" (enter "a6"))
+      (is-equal " f7/s7" (enter "a7"))
+      (is-equal "" (enter "a8")))))

@@ -682,17 +682,35 @@ DELETE: :back or :forward removes the character next to a collapsed caret."
                  (dispatch-key-event window "keyup" c)))
       handled)))
 
-(defun implicit-submission (element)
+(defun implicit-submission-field-p (element)
+  "True for the fields from which Enter submits the form, which also block
+implicit submission when the form has no submit button.  As in Chrome: the
+text fields and number, not the date and time fields."
+  (and (html-named-p element "input")
+       (member (input-type element) '("text" "search" "tel" "url" "email" "password" "number")
+               :test #'string=)))
+
+(defun implicit-submission (element trigger)
+  "The user pressed Enter in ELEMENT (HTML: implicit submission).  The form's
+default button, its first submit button, gets a click; when it is disabled,
+the form is not submitted.  Without one, the form is submitted when it has
+only one field that blocks implicit submission.  TRIGGER is false for the
+controls that are not such fields (check boxes, date fields): as in Chrome,
+the first submit button that is not disabled gets the click, and a form
+without one is not submitted."
   (let ((form (control-form element)))
     (when form
-      (let ((button (find-if (lambda (c)
-                               (and (html-named-p c "button" "input")
-                                    (member (button-type c) '("submit" "image") :test #'string=)
-                                    (not (control-disabled-p c))))
-                             (form-controls form))))
-        (if button
-            (synthetic-click button)
-            (request-submit form nil))))))
+      (let ((fields 0))
+        (do-descendants (d (if (has-attribute form "id") (node-root form) form))
+          (when (and (html-named-p d "input" "button") (eq (control-form d) form))
+            (cond ((member (button-type d) '("submit" "image") :test #'string=)
+                   (cond ((not (control-disabled-p d))
+                          (synthetic-click d)
+                          (return-from implicit-submission))
+                         (trigger (return-from implicit-submission))))
+                  ((implicit-submission-field-p d) (incf fields)))))
+        (when (and trigger (= fields 1))
+          (request-submit form nil))))))
 
 (defun sequential-focus-p (element)
   "True when Tab can go to ELEMENT: it is focusable and rendered, and its
@@ -800,15 +818,23 @@ True when the page took the key (the window should not use it)."
                       (when (text-control-p target)
                         (replace-selection target (string #\Newline) "insertLineBreak" nil))
                       (setf handled t))
+                     ((and (html-named-p target "select") (has-attribute target "multiple"))
+                      ;; a list box submits, as in Chrome
+                      (implicit-submission target nil)
+                      (setf handled t))
                      ((html-named-p target "select")
                       ;; the list opens, or closes with what is chosen
                       (setf (wdata :open-select window)
                             (if (eq (wdata :open-select window) target) nil target))
                       (invalidate :control target)
                       (setf handled t))
-                     ((text-control-p target)
+                     ((implicit-submission-field-p target)
                       (commit-change target)
-                      (implicit-submission target)
+                      (implicit-submission target t)
+                      (setf handled t))
+                     ((text-control-p target)     ; the date and time fields
+                      (commit-change target)
+                      (implicit-submission target nil)
                       (setf handled t))
                      ((or (html-named-p target "a" "button" "summary")
                           (and (html-named-p target "input")
@@ -817,7 +843,13 @@ True when the page took the key (the window should not use it)."
                       (synthetic-click target)
                       (setf handled t))
                      ((html-named-p target "input" "select")
-                      (implicit-submission target)
+                      ;; check boxes, radio buttons and the date fields
+                      ;; submit with a submit button (as in Chrome; the
+                      ;; others open a chooser there)
+                      (when (and (html-named-p target "input")
+                                 (not (member (input-type target) '("color" "file" "hidden")
+                                              :test #'string=)))
+                        (implicit-submission target nil))
                       (setf handled t)))))
             (:backspace
              (when (and target (text-control-p target))
