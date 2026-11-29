@@ -172,6 +172,25 @@
                (:file "builtins-reflect")
                (:file "shapes")))
 
+;;; ---- cryptography for crypto.subtle
+
+(defsystem "clairn/crypto"
+  :description "Hashes, AES, elliptic curves, RSA and the DER of keys"
+  :depends-on ("clairn/core")
+  :pathname "src/crypto/"
+  :serial t
+  :components ((:file "package")
+               (:file "hash")
+               (:file "aes")
+               (:file "pk")
+               (:file "der")))
+
+(defsystem "clairn/crypto-tests"
+  :depends-on ("clairn/crypto")
+  :pathname "tests/"
+  :serial t
+  :components ((:file "crypto")))
+
 ;;; ---- CSS: syntax, selectors, the cascade and computed styles
 
 (defsystem "clairn/css"
@@ -240,7 +259,8 @@
 
 (defsystem "clairn/script"
   :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js" "clairn/canvas")
+  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js" "clairn/canvas"
+               "clairn/crypto")
   :pathname "src/script/"
   :serial t
   :components ((:file "package")
@@ -257,6 +277,7 @@
                (:file "traversal")
                (:file "range")
                (:file "net")
+               (:file "crypto")
                (:file "prelude-source")
                (:file "loader")
                (:file "worker")
@@ -275,7 +296,8 @@
                (:file "traversal")
                (:file "worker")
                (:file "streams")
-               (:file "canvas")))
+               (:file "canvas")
+               (:file "crypto")))
 
 ;;; ---- the browser
 
@@ -299,7 +321,7 @@
 
 (defsystem "clairn/tests"
   :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"
-               "clairn/script-tests")
+               "clairn/crypto-tests" "clairn/script-tests")
   :pathname "tests/browser/"
   :serial t
   :components ((:file "window")

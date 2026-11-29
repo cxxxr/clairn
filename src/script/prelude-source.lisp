@@ -245,6 +245,14 @@ const bytesToBase64 = (b) => { let s = \"\"; for (let i = 0; i < b.length; i++) 
 def(\"Blob\", Blob);
 def(\"File\", File);
 def(\"FileReader\", FileReader);
+class FileList {
+constructor() { throw new TypeError(\"Illegal constructor\"); }
+get length() { return 0; }
+item() { return null; }
+*[Symbol.iterator]() {}
+}
+def(\"FileList\", FileList);
+helpers.fileList = () => Object.create(FileList.prototype);
 const isObj = (x) => x !== null && (typeof x === \"object\" || typeof x === \"function\");
 const resolved = (v) => Promise.resolve(v);
 const rejected = (e) => Promise.reject(e);
@@ -2296,83 +2304,493 @@ px: (n) => ({ value: n, unit: \"px\", toString: () => n + \"px\" }),
 registerProperty: noop, highlights: new Map(),
 });
 const hex = (n, w) => n.toString(16).padStart(w, \"0\");
-const sha256K = [
-0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-];
-const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-const shaDigest = (bytes, sha1) => {
-const n = bytes.length, total = Math.ceil((n + 9) / 64) * 64;
-const m = new Uint8Array(total);
-m.set(bytes);
-m[n] = 0x80;
-const dv = new DataView(m.buffer);
-dv.setUint32(total - 8, Math.floor(n / 0x20000000));
-dv.setUint32(total - 4, (n * 8) >>> 0);
-const w = new Int32Array(sha1 ? 80 : 64);
-const h = sha1 ? [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0]
-: [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
-for (let off = 0; off < total; off += 64) {
-for (let i = 0; i < 16; i++) w[i] = dv.getInt32(off + i * 4);
-let [a, b, c, d, e, f, g, k] = h;
-if (sha1) {
-for (let i = 16; i < 80; i++) { const x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = (x << 1) | (x >>> 31); }
-for (let i = 0; i < 80; i++) {
-const fn = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
-const kk = i < 20 ? 0x5a827999 : i < 40 ? 0x6ed9eba1 : i < 60 ? 0x8f1bbcdc : 0xca62c1d6;
-const t = (((a << 5) | (a >>> 27)) + fn + e + kk + w[i]) | 0;
-e = d; d = c; c = (b << 30) | (b >>> 2); b = a; a = t;
-}
-} else {
-for (let i = 16; i < 64; i++) {
-const x = w[i - 15], y = w[i - 2];
-w[i] = (w[i - 16] + (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) + w[i - 7] + (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10))) | 0;
-}
-for (let i = 0; i < 64; i++) {
-const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + sha256K[i] + w[i]) | 0;
-const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
-k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
-}
-}
-const v = [a, b, c, d, e, f, g, k];
-for (let i = 0; i < h.length; i++) h[i] = (h[i] + v[i]) | 0;
-}
-const out = new Uint8Array(h.length * 4);
-const odv = new DataView(out.buffer);
-for (let i = 0; i < h.length; i++) odv.setInt32(i * 4, h[i]);
+const cryptoError = (name, message) => new DOMException(message || \"The operation failed for an operation-specific reason\", name);
+const bufferBytes = (x) => {
+if (x instanceof ArrayBuffer) return new Uint8Array(x.slice(0));
+if (ArrayBuffer.isView(x)) return new Uint8Array(x.buffer.slice(x.byteOffset, x.byteOffset + x.byteLength));
+throw new TypeError(\"The provided value is not of type '(ArrayBuffer or ArrayBufferView)'\");
+};
+const algNames = [\"RSASSA-PKCS1-v1_5\", \"RSA-PSS\", \"RSA-OAEP\", \"ECDSA\", \"ECDH\", \"Ed25519\", \"X25519\", \"AES-CTR\", \"AES-CBC\",
+\"AES-GCM\", \"AES-KW\", \"HMAC\", \"SHA-1\", \"SHA-256\", \"SHA-384\", \"SHA-512\", \"HKDF\", \"PBKDF2\"];
+const hashNames = [\"SHA-1\", \"SHA-256\", \"SHA-384\", \"SHA-512\"];
+const canonicalName = (name, names) => {
+const upper = String(name).toUpperCase();
+const found = names.find((n) => n.toUpperCase() === upper);
+if (!found) throw cryptoError(\"NotSupportedError\", \"Algorithm: Unrecognized name\");
+return found;
+};
+const normalizeAlgorithm = (alg) => {
+if (typeof alg === \"string\") alg = { name: alg };
+else if (!isObj(alg)) throw new TypeError(\"Algorithm: Not an object\");
+if (alg.name === undefined) throw new TypeError(\"Algorithm: name: Missing or not a string\");
+const out = {};
+for (const k in alg) out[k] = alg[k];
+out.name = canonicalName(alg.name, algNames);
+if (out.hash !== undefined) out.hash = { name: canonicalName(typeof out.hash === \"string\" ? out.hash : isObj(out.hash) ? out.hash.name : out.hash, hashNames) };
 return out;
 };
-def(\"crypto\", {
+const needHash = (alg) => { if (!alg.hash) throw new TypeError(\"Algorithm: hash: Missing\"); return alg.hash.name; };
+const hashBits = (h) => (h === \"SHA-1\" ? 160 : +h.slice(4));
+const blockBits = (h) => (h === \"SHA-384\" || h === \"SHA-512\" ? 1024 : 512);
+const usageSets = {
+\"RSASSA-PKCS1-v1_5\": [[\"verify\"], [\"sign\"]], \"RSA-PSS\": [[\"verify\"], [\"sign\"]],
+\"RSA-OAEP\": [[\"encrypt\", \"wrapKey\"], [\"decrypt\", \"unwrapKey\"]],
+ECDSA: [[\"verify\"], [\"sign\"]], Ed25519: [[\"verify\"], [\"sign\"]],
+ECDH: [[], [\"deriveKey\", \"deriveBits\"]], X25519: [[], [\"deriveKey\", \"deriveBits\"]],
+\"AES-CTR\": [[\"encrypt\", \"decrypt\", \"wrapKey\", \"unwrapKey\"]], \"AES-CBC\": [[\"encrypt\", \"decrypt\", \"wrapKey\", \"unwrapKey\"]],
+\"AES-GCM\": [[\"encrypt\", \"decrypt\", \"wrapKey\", \"unwrapKey\"]], \"AES-KW\": [[\"wrapKey\", \"unwrapKey\"]],
+HMAC: [[\"sign\", \"verify\"]], HKDF: [[\"deriveKey\", \"deriveBits\"]], PBKDF2: [[\"deriveKey\", \"deriveBits\"]],
+};
+const usageOrder = [\"encrypt\", \"decrypt\", \"sign\", \"verify\", \"deriveKey\", \"deriveBits\", \"wrapKey\", \"unwrapKey\"];
+const checkUsages = (usages, allowed) => {
+const list = [...usages].map(String);
+for (const u of list) if (!allowed.includes(u)) throw cryptoError(\"SyntaxError\", \"Cannot create a key using the specified key usages.\");
+return usageOrder.filter((u) => list.includes(u));
+};
+const keySlots = new WeakMap();
+class CryptoKey {
+constructor() { throw new TypeError(\"Illegal constructor\"); }
+get type() { return keySlots.get(this).type; }
+get extractable() { return keySlots.get(this).extractable; }
+get algorithm() { return keySlots.get(this).algorithm; }
+get usages() { return keySlots.get(this).usages; }
+}
+def(\"CryptoKey\", CryptoKey);
+const makeKey = (type, extractable, algorithm, usages, data) => {
+const key = Object.create(CryptoKey.prototype);
+keySlots.set(key, { type, extractable, algorithm, usages, data });
+return key;
+};
+const slots = (key) => { const s = isObj(key) && keySlots.get(key); if (!s) throw new TypeError(\"parameter is not of type 'CryptoKey'.\"); return s; };
+helpers.cryptoKeySlots = (key) => keySlots.get(key);
+helpers.makeCryptoKey = makeKey;
+const useKey = (key, alg, usage) => {
+const s = slots(key);
+if (s.algorithm.name !== alg.name) throw cryptoError(\"InvalidAccessError\", \"The requested operation is not valid for the provided key\");
+if (!s.usages.includes(usage)) throw cryptoError(\"InvalidAccessError\", \"key.usages does not permit this operation\");
+return s;
+};
+const curves = [\"P-256\", \"P-384\", \"P-521\"];
+const curveBytes = { \"P-256\": 32, \"P-384\": 48, \"P-521\": 66 };
+const checkCurve = (alg) => {
+if (!curves.includes(alg.namedCurve)) throw cryptoError(\"NotSupportedError\", \"Unsupported namedCurve\");
+return alg.namedCurve;
+};
+const isRSA = (n) => n === \"RSASSA-PKCS1-v1_5\" || n === \"RSA-PSS\" || n === \"RSA-OAEP\";
+const isAES = (n) => n.startsWith(\"AES-\");
+const isOKP = (n) => n === \"Ed25519\" || n === \"X25519\";
+const rsaParts = [\"n\", \"e\", \"d\", \"p\", \"q\", \"dp\", \"dq\", \"qi\"];
+const publicData = (data) => (data.kind === \"RSA\" ? { kind: \"RSA\", rsa: data.rsa.slice(0, 2).concat([null, null, null, null, null, null]) }
+: { kind: data.kind, crv: data.crv, d: null, x: data.x, y: data.y });
+const rsaAlgorithm = (alg, n, e) => ({ name: alg.name, modulusLength: n, publicExponent: e, hash: alg.hash });
+const bitLength = (bytes) => { let i = 0; while (i < bytes.length && bytes[i] === 0) i++; return i === bytes.length ? 0 : (bytes.length - i - 1) * 8 + (32 - Math.clz32(bytes[i])); };
+const secretAlgorithm = (alg, bits) => (alg.name === \"HMAC\" ? { name: \"HMAC\", hash: alg.hash, length: bits } : { name: alg.name, length: bits });
+const secretKey = (alg, bytes, extractable, usages, bits) => {
+if (isAES(alg.name) && bytes.length === 24) throw cryptoError(\"OperationError\", \"192-bit AES keys are not supported\");
+if (isAES(alg.name) && bytes.length !== 16 && bytes.length !== 32) throw cryptoError(\"DataError\", \"AES key data must be 128 or 256 bits\");
+if (alg.name === \"HMAC\") {
+if (alg.length !== undefined && (alg.length > bytes.length * 8 || alg.length <= (bytes.length - 1) * 8)) throw cryptoError(\"DataError\", \"Invalid key length\");
+if (!bytes.length) throw cryptoError(\"DataError\", \"HMAC key data must not be empty\");
+}
+const kdf = alg.name === \"HKDF\" || alg.name === \"PBKDF2\";
+if (kdf && extractable) throw cryptoError(\"SyntaxError\", \"KDF keys must set extractable=false\");
+const list = checkUsages(usages, usageSets[alg.name][0]);
+if (!list.length) throw cryptoError(\"SyntaxError\", \"Usages cannot be empty when creating a key.\");
+const algorithm = kdf ? { name: alg.name } : secretAlgorithm(alg, alg.name === \"HMAC\" && alg.length !== undefined ? alg.length : bits || bytes.length * 8);
+return makeKey(\"secret\", !!extractable, algorithm, list, { kind: \"oct\", k: bytes });
+};
+const asymmetricKey = (alg, data, type, extractable, usages) => {
+const name = alg.name;
+const sets = usageSets[name];
+if (!sets || sets.length < 2) throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this format\");
+const list = checkUsages(usages, sets[type === \"public\" ? 0 : 1]);
+if (type === \"private\" && !list.length) throw cryptoError(\"SyntaxError\", \"Usages cannot be empty when creating a key.\");
+let algorithm;
+if (isRSA(name)) {
+if (data.kind !== \"RSA\") throw cryptoError(\"DataError\", \"The key is not an RSA key\");
+needHash(alg);
+algorithm = rsaAlgorithm(alg, bitLength(data.rsa[0]), data.rsa[1]);
+} else if (isOKP(name)) {
+if (data.kind !== \"OKP\" || data.crv !== name) throw cryptoError(\"DataError\", \"The key is not an \" + name + \" key\");
+algorithm = { name };
+} else {
+if (data.kind !== \"EC\") throw cryptoError(\"DataError\", \"The key is not an EC key\");
+const crv = checkCurve(alg);
+if (data.crv !== crv) throw cryptoError(\"DataError\", \"The namedCurve does not match the key\");
+algorithm = { name, namedCurve: crv };
+}
+return makeKey(type, !!extractable, algorithm, list, data);
+};
+const completeKey = (data) => {
+const parts = data.kind === \"RSA\" ? data.rsa : data.kind === \"EC\" ? [data.d, data.x, data.y] : [data.d, data.x];
+const out = $host.cryptoCompleteKey(data.kind, data.crv || \"\", parts);
+if (data.kind === \"RSA\") return { kind: \"RSA\", rsa: out };
+return data.kind === \"EC\" ? { kind: \"EC\", crv: data.crv, d: out[0], x: out[1], y: out[2] } : { kind: \"OKP\", crv: data.crv, d: out[0], x: out[1] };
+};
+const b64u = (bytes) => $host.base64url(bytes);
+const unb64u = (s, what) => {
+if (typeof s !== \"string\") throw cryptoError(\"DataError\", \"The JWK member \\\"\" + what + \"\\\" was missing or not a string\");
+const b = $host.base64urlDecode(s);
+if (!b) throw cryptoError(\"DataError\", \"The JWK member \\\"\" + what + \"\\\" could not be base64url decoded\");
+return b;
+};
+const jwkAlg = (algorithm) => {
+const n = algorithm.name, h = algorithm.hash && algorithm.hash.name;
+const bits = h && h.slice(4) === \"1\" ? \"1\" : h && h.slice(4);
+if (isAES(n)) return \"A\" + algorithm.length + n.slice(4);
+if (n === \"HMAC\") return \"HS\" + bits;
+if (n === \"RSASSA-PKCS1-v1_5\") return \"RS\" + bits;
+if (n === \"RSA-PSS\") return \"PS\" + bits;
+if (n === \"RSA-OAEP\") return h === \"SHA-1\" ? \"RSA-OAEP\" : \"RSA-OAEP-\" + bits;
+return undefined;
+};
+const importJwk = (jwk, alg, extractable, usages) => {
+if (!isObj(jwk)) throw new TypeError(\"Key data must be an object for JWK import\");
+const name = alg.name;
+if (typeof jwk.kty !== \"string\") throw cryptoError(\"DataError\", \"The required JWK member \\\"kty\\\" was missing\");
+if (jwk.ext === false && extractable) throw cryptoError(\"DataError\", \"The JWK \\\"ext\\\" member was inconsistent with that specified by the Web Crypto call\");
+if (jwk.key_ops !== undefined) {
+if (!Array.isArray(jwk.key_ops)) throw cryptoError(\"DataError\", \"The JWK \\\"key_ops\\\" member was not an array\");
+for (const u of usages) if (!jwk.key_ops.includes(u)) throw cryptoError(\"DataError\", \"The JWK \\\"key_ops\\\" member was inconsistent with that specified by the Web Crypto call\");
+}
+if (isAES(name) || name === \"HMAC\" || name === \"HKDF\" || name === \"PBKDF2\") {
+if (jwk.kty !== \"oct\") throw cryptoError(\"DataError\", \"The JWK \\\"kty\\\" member was not \\\"oct\\\"\");
+const k = unb64u(jwk.k, \"k\");
+const expected = isAES(name) ? \"A\" + k.length * 8 + name.slice(4) : name === \"HMAC\" ? jwkAlg({ name, hash: { name: needHash(alg) } }) : undefined;
+if (jwk.alg !== undefined && expected !== undefined && jwk.alg !== expected) throw cryptoError(\"DataError\", \"The JWK \\\"alg\\\" member was inconsistent with that specified by the Web Crypto call\");
+return secretKey(alg, k, extractable, usages);
+}
+let data, priv;
+if (isRSA(name)) {
+if (jwk.kty !== \"RSA\") throw cryptoError(\"DataError\", \"The JWK \\\"kty\\\" member was not \\\"RSA\\\"\");
+const expected = jwkAlg({ name, hash: { name: needHash(alg) } });
+if (jwk.alg !== undefined && jwk.alg !== expected) throw cryptoError(\"DataError\", \"The JWK \\\"alg\\\" member was inconsistent with that specified by the Web Crypto call\");
+priv = jwk.d !== undefined;
+data = { kind: \"RSA\", rsa: rsaParts.map((p, i) => (i < 2 || priv && jwk[p] !== undefined ? unb64u(jwk[p], p) : null)) };
+} else if (isOKP(name)) {
+if (jwk.kty !== \"OKP\" || jwk.crv !== name) throw cryptoError(\"DataError\", \"The JWK \\\"crv\\\" member was inconsistent\");
+priv = jwk.d !== undefined;
+data = { kind: \"OKP\", crv: name, d: priv ? unb64u(jwk.d, \"d\") : null, x: unb64u(jwk.x, \"x\") };
+} else {
+if (jwk.kty !== \"EC\") throw cryptoError(\"DataError\", \"The JWK \\\"kty\\\" member was not \\\"EC\\\"\");
+const crv = checkCurve(alg);
+if (jwk.crv !== crv) throw cryptoError(\"DataError\", \"The JWK's \\\"crv\\\" member specified a different curve than requested\");
+priv = jwk.d !== undefined;
+const n = curveBytes[crv];
+const d = priv ? unb64u(jwk.d, \"d\") : null, x = unb64u(jwk.x, \"x\"), y = unb64u(jwk.y, \"y\");
+if (x.length !== n || y.length !== n || d && d.length !== n) throw cryptoError(\"DataError\", \"The JWK member has the wrong length\");
+data = { kind: \"EC\", crv, d, x, y };
+}
+return asymmetricKey(alg, completeKey(data), priv ? \"private\" : \"public\", extractable, usages);
+};
+const exportJwk = (s) => {
+const d = s.data, jwk = {};
+const put = (k, v) => { if (v !== undefined && v !== null) jwk[k] = v; };
+if (d.kind === \"oct\") {
+put(\"alg\", jwkAlg(s.algorithm)); jwk.ext = s.extractable; jwk.k = b64u(d.k); jwk.key_ops = s.usages.slice(); jwk.kty = \"oct\";
+} else if (d.kind === \"RSA\") {
+put(\"alg\", jwkAlg(s.algorithm));
+const parts = {};
+rsaParts.forEach((p, i) => { if (d.rsa[i]) parts[p] = b64u(d.rsa[i]); });
+if (s.type === \"private\") { jwk.d = parts.d; jwk.dp = parts.dp; jwk.dq = parts.dq; }
+jwk.e = parts.e; jwk.ext = s.extractable; jwk.key_ops = s.usages.slice(); jwk.kty = \"RSA\"; jwk.n = parts.n;
+if (s.type === \"private\") { jwk.p = parts.p; jwk.q = parts.q; jwk.qi = parts.qi; }
+} else {
+jwk.crv = d.crv;
+if (s.type === \"private\") jwk.d = b64u(d.d);
+jwk.ext = s.extractable; jwk.key_ops = s.usages.slice(); jwk.kty = d.kind; jwk.x = b64u(d.x);
+if (d.kind === \"EC\") jwk.y = b64u(d.y);
+}
+return jwk;
+};
+const derParts = (d) => (d.kind === \"RSA\" ? d.rsa : d.kind === \"EC\" ? [d.d, d.x, d.y] : [d.d, d.x]);
+const fromDer = (r) => (r[0] === \"RSA\" ? { kind: \"RSA\", rsa: r[2] }
+: r[0] === \"EC\" ? { kind: \"EC\", crv: r[1], d: r[2][0], x: r[2][1], y: r[2][2] }
+: { kind: \"OKP\", crv: r[1], d: r[2][0], x: r[2][1] });
+const importKey = (format, keyData, alg, extractable, usages) => {
+format = String(format);
+if (![\"raw\", \"jwk\", \"spki\", \"pkcs8\"].includes(format)) throw new TypeError(\"The provided value '\" + format + \"' is not a valid enum value of type KeyFormat.\");
+if (alg.name.startsWith(\"SHA-\")) throw cryptoError(\"NotSupportedError\", \"Algorithm: Unrecognized name\");
+if (format === \"jwk\") return importJwk(keyData, alg, extractable, usages);
+const bytes = bufferBytes(keyData);
+const name = alg.name;
+if (format === \"raw\") {
+if (usageSets[name].length === 1) return secretKey(alg, bytes, extractable, usages);
+if (isRSA(name)) throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this format\");
+if (isOKP(name)) {
+if (bytes.length !== 32) throw cryptoError(\"DataError\", \"The key data has the wrong length\");
+return asymmetricKey(alg, { kind: \"OKP\", crv: name, d: null, x: bytes }, \"public\", extractable, usages);
+}
+const crv = checkCurve(alg);
+const xy = $host.cryptoEcPoint(crv, bytes);
+if (!xy) throw cryptoError(\"DataError\", \"The key data is not a valid point\");
+return asymmetricKey(alg, { kind: \"EC\", crv, d: null, x: xy[0], y: xy[1] }, \"public\", extractable, usages);
+}
+if (usageSets[name].length === 1) throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this format\");
+const data = fromDer($host.cryptoImportDer(format, bytes));
+return asymmetricKey(alg, data, format === \"spki\" ? \"public\" : \"private\", extractable, usages);
+};
+const exportKey = (format, key) => {
+format = String(format);
+if (![\"raw\", \"jwk\", \"spki\", \"pkcs8\"].includes(format)) throw new TypeError(\"The provided value '\" + format + \"' is not a valid enum value of type KeyFormat.\");
+const s = slots(key);
+if (!s.extractable) throw cryptoError(\"InvalidAccessError\", \"key is not extractable\");
+const d = s.data;
+if (format === \"jwk\") return exportJwk(s);
+if (format === \"raw\") {
+if (d.kind === \"oct\") return d.k.slice().buffer;
+if (s.type !== \"public\" || d.kind === \"RSA\") throw cryptoError(\"InvalidAccessError\", \"The key is not of the expected type\");
+if (d.kind === \"OKP\") return d.x.slice().buffer;
+const out = new Uint8Array(1 + d.x.length * 2);
+out[0] = 4; out.set(d.x, 1); out.set(d.y, 1 + d.x.length);
+return out.buffer;
+}
+if (d.kind === \"oct\" || (format === \"spki\") !== (s.type === \"public\")) throw cryptoError(\"InvalidAccessError\", \"The key is not of the expected type\");
+return $host.cryptoExportDer(format, d.kind, d.crv || \"\", derParts(d)).buffer;
+};
+const randomKey = (bytes) => $host.randomBytes(bytes);
+const generateKey = (alg, extractable, usages) => {
+const name = alg.name;
+if (name.startsWith(\"SHA-\") || name === \"HKDF\" || name === \"PBKDF2\") throw cryptoError(\"NotSupportedError\", \"Algorithm: Unrecognized name\");
+if (isAES(name)) {
+if (alg.length === 192) throw cryptoError(\"OperationError\", \"192-bit AES keys are not supported\");
+if (alg.length !== 128 && alg.length !== 256) throw cryptoError(\"OperationError\", \"AES key length must be 128 or 256 bits\");
+return secretKey(alg, randomKey(alg.length / 8), extractable, usages);
+}
+if (name === \"HMAC\") {
+const h = needHash(alg);
+const bits = alg.length === undefined ? blockBits(h) : alg.length >>> 0;
+if (!bits) throw cryptoError(\"OperationError\", \"Invalid key length\");
+return secretKey(alg, randomKey(Math.ceil(bits / 8)), extractable, usages, bits);
+}
+const sets = usageSets[name];
+const pub = checkUsages([...usages].filter((u) => sets[0].includes(u)), sets[0]);
+checkUsages(usages, sets[0].concat(sets[1]));
+let data;
+if (isRSA(name)) {
+needHash(alg);
+const bits = alg.modulusLength >>> 0;
+const e = bufferBytes(alg.publicExponent);
+const ev = e.reduce((a, b) => a * 256 + b, 0);
+if (bits < 256 || bits > 16384 || bits % 8) throw cryptoError(\"OperationError\", \"The modulus length is not supported\");
+if (ev !== 3 && ev !== 65537) throw cryptoError(\"OperationError\", \"The \\\"publicExponent\\\" must be either 3 or 65537\");
+data = { kind: \"RSA\", rsa: $host.cryptoGenerate(\"RSA\", \"\", bits, e) };
+} else if (isOKP(name)) {
+const r = $host.cryptoGenerate(\"OKP\", name);
+data = { kind: \"OKP\", crv: name, d: r[0], x: r[1] };
+} else {
+const crv = checkCurve(alg);
+const r = $host.cryptoGenerate(\"EC\", crv);
+data = { kind: \"EC\", crv, d: r[0], x: r[1], y: r[2] };
+}
+const privateKey = asymmetricKey(alg, data, \"private\", extractable, [...usages].filter((u) => sets[1].includes(u)));
+const publicKey = asymmetricKey(alg, publicData(data), \"public\", true, pub);
+return { publicKey, privateKey };
+};
+const signParams = (alg, s) => {
+const name = alg.name;
+if (name === \"ECDSA\") return [needHash(alg), 0];
+if (name === \"RSA-PSS\") {
+if (alg.saltLength === undefined) throw new TypeError(\"RsaPssParams: saltLength: Missing required property\");
+return [s.algorithm.hash.name, alg.saltLength >>> 0];
+}
+return [s.algorithm.hash && s.algorithm.hash.name, 0];
+};
+const asymmetricKeyArg = (s, alg) => (alg.name === \"ECDSA\" ? (s.type === \"private\" ? [s.data.crv, s.data.d] : [s.data.crv, s.data.x, s.data.y])
+: alg.name === \"Ed25519\" ? (s.type === \"private\" ? s.data.d : s.data.x) : s.data.rsa);
+const sign = (alg, key, data) => {
+const s = useKey(key, alg, \"sign\");
+if (alg.name === \"HMAC\") return $host.cryptoHmac(s.algorithm.hash.name, s.data.k, data).buffer;
+const [hash, salt] = signParams(alg, s);
+return $host.cryptoSign(alg.name, asymmetricKeyArg(s, alg), data, hash, salt).buffer;
+};
+const verify = (alg, key, signature, data) => {
+const s = useKey(key, alg, \"verify\");
+if (alg.name === \"HMAC\") {
+const mac = $host.cryptoHmac(s.algorithm.hash.name, s.data.k, data);
+return mac.length === signature.length && mac.every((b, i) => b === signature[i]);
+}
+const [hash, salt] = signParams(alg, s);
+return $host.cryptoVerify(alg.name, asymmetricKeyArg(s, alg), signature, data, hash, salt);
+};
+const cipher = (alg, key, data, encrypt) => {
+const s = useKey(key, alg, encrypt ? \"encrypt\" : \"decrypt\");
+const name = alg.name;
+let out;
+if (name === \"RSA-OAEP\") {
+out = $host.cryptoOaep(encrypt, s.data.rsa, s.algorithm.hash.name, alg.label === undefined ? new Uint8Array(0) : bufferBytes(alg.label), data);
+} else if (name === \"AES-GCM\") {
+const iv = bufferBytes(alg.iv);
+const tag = alg.tagLength === undefined ? 128 : alg.tagLength;
+if (![32, 64, 96, 104, 112, 120, 128].includes(tag)) throw cryptoError(\"OperationError\", \"The tag length is not supported\");
+if (!iv.length) throw cryptoError(\"OperationError\", \"The iv must not be empty\");
+out = $host.cryptoAes(name, encrypt, s.data.k, iv, data, alg.additionalData === undefined ? new Uint8Array(0) : bufferBytes(alg.additionalData), tag / 8);
+} else if (name === \"AES-CBC\") {
+const iv = bufferBytes(alg.iv);
+if (iv.length !== 16) throw cryptoError(\"OperationError\", \"The \\\"iv\\\" has an unexpected length -- must be 16 bytes\");
+out = $host.cryptoAes(name, encrypt, s.data.k, iv, data);
+} else if (name === \"AES-CTR\") {
+const counter = bufferBytes(alg.counter);
+const length = alg.length >>> 0;
+if (counter.length !== 16) throw cryptoError(\"OperationError\", \"The \\\"counter\\\" has an unexpected length -- must be 16 bytes\");
+if (length < 1 || length > 128) throw cryptoError(\"OperationError\", \"The \\\"length\\\" property must be >= 1 and <= 128\");
+out = $host.cryptoAes(name, encrypt, s.data.k, counter, data, null, length);
+} else throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this operation\");
+if (!out) throw cryptoError(\"OperationError\");
+return out.buffer;
+};
+const deriveBits = (alg, key, length) => {
+const s = useKey(key, alg, \"deriveBits\");
+return deriveWith(alg, s, length);
+};
+const deriveWith = (alg, s, length) => {
+const name = alg.name;
+let out;
+if (name === \"ECDH\" || name === \"X25519\") {
+const ps = slots(alg.public);
+if (ps.type !== \"public\" || ps.algorithm.name !== name || ps.data.crv !== s.data.crv) throw cryptoError(\"InvalidAccessError\", \"The public key is not valid for this operation\");
+out = $host.cryptoAgree(name, s.data.crv, s.data.d, name === \"X25519\" ? ps.data.x : [ps.data.x, ps.data.y]);
+if (!out) throw cryptoError(\"OperationError\");
+if (length === null || length === undefined) return out.buffer;
+length = length >>> 0;
+if (length > out.length * 8) throw cryptoError(\"OperationError\", \"Length specified for ECDH key derivation is too large.\");
+const bytes = out.slice(0, Math.ceil(length / 8));
+if (length % 8) bytes[bytes.length - 1] &= 0xff << (8 - length % 8);
+return bytes.buffer;
+}
+if (length === null || length === undefined) throw cryptoError(\"OperationError\", \"The length provided is not valid\");
+length = length >>> 0;
+if (length % 8) throw cryptoError(\"OperationError\", \"The length provided for HKDF is not a multiple of 8 bits.\");
+if (name === \"HKDF\") {
+out = $host.cryptoHkdf(needHash(alg), s.data.k, bufferBytes(alg.salt), bufferBytes(alg.info), length / 8);
+if (!out) throw cryptoError(\"OperationError\", \"The length provided for HKDF is too large.\");
+return out.buffer;
+}
+if (name === \"PBKDF2\") {
+const iterations = alg.iterations >>> 0;
+if (!iterations) throw cryptoError(\"OperationError\", \"PBKDF2 requires iterations > 0\");
+if (!length) throw cryptoError(\"OperationError\", \"The length provided is not valid\");
+return $host.cryptoPbkdf2(needHash(alg), s.data.k, bufferBytes(alg.salt), iterations, length / 8).buffer;
+}
+throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this operation\");
+};
+const derivedLength = (alg) => {
+if (isAES(alg.name)) {
+if (alg.length === 192) throw cryptoError(\"OperationError\", \"192-bit AES keys are not supported\");
+if (alg.length !== 128 && alg.length !== 256) throw cryptoError(\"OperationError\", \"AES key length must be 128 or 256 bits\");
+return alg.length;
+}
+if (alg.name === \"HMAC\") return alg.length === undefined ? blockBits(needHash(alg)) : alg.length >>> 0;
+if (alg.name === \"HKDF\" || alg.name === \"PBKDF2\") return null;
+throw cryptoError(\"NotSupportedError\", \"The algorithm does not support this operation\");
+};
+const wrapJson = (s) => new TextEncoder().encode(JSON.stringify(s));
+const tryPromise = (f) => new Promise((resolve) => resolve(f()));
+const argCount = (args, n, what) => { if (args.length < n) throw new TypeError(\"Failed to execute '\" + what + \"' on 'SubtleCrypto': \" + n + \" arguments required, but only \" + args.length + \" present.\"); };
+class SubtleCrypto {
+constructor() { throw new TypeError(\"Illegal constructor\"); }
+digest(algorithm, data) {
+return tryPromise(() => {
+argCount(arguments, 2, \"digest\");
+const alg = normalizeAlgorithm(algorithm);
+if (!hashNames.includes(alg.name)) throw cryptoError(\"NotSupportedError\", \"Algorithm: Unrecognized name\");
+return $host.cryptoDigest(alg.name, bufferBytes(data)).buffer;
+});
+}
+generateKey(algorithm, extractable, usages) {
+return tryPromise(() => { argCount(arguments, 3, \"generateKey\"); return generateKey(normalizeAlgorithm(algorithm), extractable, usages); });
+}
+importKey(format, keyData, algorithm, extractable, usages) {
+return tryPromise(() => { argCount(arguments, 5, \"importKey\"); return importKey(format, format === \"jwk\" ? keyData : bufferBytes(keyData), normalizeAlgorithm(algorithm), extractable, usages); });
+}
+exportKey(format, key) { return tryPromise(() => { argCount(arguments, 2, \"exportKey\"); return exportKey(format, key); }); }
+sign(algorithm, key, data) {
+return tryPromise(() => { argCount(arguments, 3, \"sign\"); return sign(normalizeAlgorithm(algorithm), key, bufferBytes(data)); });
+}
+verify(algorithm, key, signature, data) {
+return tryPromise(() => { argCount(arguments, 4, \"verify\"); return verify(normalizeAlgorithm(algorithm), key, bufferBytes(signature), bufferBytes(data)); });
+}
+encrypt(algorithm, key, data) {
+return tryPromise(() => { argCount(arguments, 3, \"encrypt\"); return cipher(normalizeAlgorithm(algorithm), key, bufferBytes(data), true); });
+}
+decrypt(algorithm, key, data) {
+return tryPromise(() => { argCount(arguments, 3, \"decrypt\"); return cipher(normalizeAlgorithm(algorithm), key, bufferBytes(data), false); });
+}
+deriveBits(algorithm, key, length) {
+return tryPromise(() => { argCount(arguments, 2, \"deriveBits\"); return deriveBits(normalizeAlgorithm(algorithm), key, length); });
+}
+deriveKey(algorithm, key, derivedKeyType, extractable, usages) {
+return tryPromise(() => {
+argCount(arguments, 5, \"deriveKey\");
+const alg = normalizeAlgorithm(algorithm), type = normalizeAlgorithm(derivedKeyType);
+const s = useKey(key, alg, \"deriveKey\");
+const bits = deriveWith(alg, s, derivedLength(type));
+return importKey(\"raw\", new Uint8Array(bits), type, extractable, usages);
+});
+}
+wrapKey(format, key, wrappingKey, wrapAlgorithm) {
+return tryPromise(() => {
+argCount(arguments, 4, \"wrapKey\");
+const alg = normalizeAlgorithm(wrapAlgorithm);
+useKey(wrappingKey, alg, \"wrapKey\");
+const exported = exportKey(format, key);
+const bytes = format === \"jwk\" ? wrapJson(exported) : new Uint8Array(exported);
+const s = keySlots.get(wrappingKey);
+if (alg.name === \"AES-KW\") {
+if (bytes.length % 8) throw cryptoError(\"OperationError\", \"The data must be a multiple of 8 bytes\");
+return $host.cryptoAes(\"AES-KW\", true, s.data.k, null, bytes).buffer;
+}
+const saved = s.usages;
+s.usages = saved.concat([\"encrypt\"]);
+try { return cipher(alg, wrappingKey, bytes, true); } finally { s.usages = saved; }
+});
+}
+unwrapKey(format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, usages) {
+return tryPromise(() => {
+argCount(arguments, 7, \"unwrapKey\");
+const alg = normalizeAlgorithm(unwrapAlgorithm);
+useKey(unwrappingKey, alg, \"unwrapKey\");
+const s = keySlots.get(unwrappingKey);
+const data = bufferBytes(wrappedKey);
+let bytes;
+if (alg.name === \"AES-KW\") {
+bytes = $host.cryptoAes(\"AES-KW\", false, s.data.k, null, data);
+if (!bytes) throw cryptoError(\"OperationError\");
+} else {
+const saved = s.usages;
+s.usages = saved.concat([\"decrypt\"]);
+try { bytes = new Uint8Array(cipher(alg, unwrappingKey, data, false)); } finally { s.usages = saved; }
+}
+let keyData = bytes;
+if (format === \"jwk\") {
+try { keyData = JSON.parse(new TextDecoder().decode(bytes)); } catch (e) { throw cryptoError(\"DataError\", \"The JWK could not be parsed\"); }
+}
+return importKey(format, keyData, normalizeAlgorithm(unwrappedKeyAlgorithm), extractable, usages);
+});
+}
+}
+def(\"SubtleCrypto\", SubtleCrypto);
+const subtle = Object.create(SubtleCrypto.prototype);
+class Crypto {
+constructor() { throw new TypeError(\"Illegal constructor\"); }
+get subtle() { return subtle; }
 getRandomValues(array) {
-if (!ArrayBuffer.isView(array) || array instanceof Float32Array || array instanceof Float64Array) throw new DOMException(\"The argument is not an integer typed array\", \"TypeMismatchError\");
-if (array.byteLength > 65536) throw new DOMException(\"Too many bytes requested\", \"QuotaExceededError\");
-const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
-const random = $host.randomBytes(bytes.length);
-for (let i = 0; i < bytes.length; i++) bytes[i] = random[i];
+if (!ArrayBuffer.isView(array) || array instanceof DataView || array instanceof Float32Array || array instanceof Float64Array ||
+typeof Float16Array !== \"undefined\" && array instanceof Float16Array)
+throw new DOMException(\"The provided ArrayBufferView is of type '\" + (array && array.constructor ? array.constructor.name : typeof array) + \"', which is not an integer array type.\", \"TypeMismatchError\");
+if (array.byteLength > 65536) throw new DOMException(\"The ArrayBufferView's byte length (\" + array.byteLength + \") exceeds the number of bytes of entropy available via this API (65536).\", \"QuotaExceededError\");
+new Uint8Array(array.buffer, array.byteOffset, array.byteLength).set($host.randomBytes(array.byteLength));
 return array;
-},
+}
 randomUUID() {
 const b = $host.randomBytes(16);
 b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
-const h = b.map((x) => hex(x, 2));
+const h = [...b].map((x) => hex(x, 2));
 return h.slice(0, 4).join(\"\") + \"-\" + h.slice(4, 6).join(\"\") + \"-\" + h.slice(6, 8).join(\"\") + \"-\" + h.slice(8, 10).join(\"\") + \"-\" + h.slice(10).join(\"\");
-},
-subtle: {
-digest(algorithm, data) {
-const name = String(isObj(algorithm) ? algorithm.name : algorithm).toUpperCase();
-if (name !== \"SHA-1\" && name !== \"SHA-256\") return Promise.reject(new DOMException(\"Algorithm: Unrecognized name\", \"NotSupportedError\"));
-let bytes;
-try { bytes = chunkBytes(data); } catch (e) { return Promise.reject(e); }
-return Promise.resolve(shaDigest(bytes, name === \"SHA-1\").buffer);
-},
-},
-});
+}
+}
+def(\"Crypto\", Crypto);
+def(\"crypto\", Object.create(Crypto.prototype));
 def(\"requestIdleCallback\", (f, options) => G.setTimeout(() => { const start = $host.now(); f({ didTimeout: false, timeRemaining: () => Math.max(0, 50 - ($host.now() - start)) }); }, 1));
 def(\"cancelIdleCallback\", (id) => G.clearTimeout(id));
 def(\"reportError\", (e) => { G.setTimeout(() => { throw e; }, 0); });
@@ -2729,7 +3147,7 @@ close() {}
 Notification.permission = \"denied\";
 def(\"Notification\", Notification);
 class DataTransfer {
-constructor() { this._data = new Map(); this.dropEffect = \"none\"; this.effectAllowed = \"none\"; this.files = helpers.emptyList(); this.items = helpers.emptyList(); }
+constructor() { this._data = new Map(); this.dropEffect = \"none\"; this.effectAllowed = \"none\"; this.files = helpers.fileList(); this.items = helpers.emptyList(); }
 get types() { return Array.from(this._data.keys()); }
 getData(type) { return this._data.get(type) || \"\"; }
 setData(type, data) { this._data.set(String(type), String(data)); }

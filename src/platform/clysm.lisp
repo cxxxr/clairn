@@ -85,12 +85,26 @@ return every octet the server sends until it closes the connection."
 (defun current-time-ms ()
   (values (floor (js:call (js:global "Date") "now"))))
 
+(defvar *random-state-fallback* nil)
+
+(defun random-octets (n)
+  "N octets from the host's source of randomness (crypto.randomBytes of Node.js)."
+  (or (and (plusp n)
+           (handler-case
+               (let ((octets (js:to-octets (js:call (node-module "node:crypto") "randomBytes" n))))
+                 (and (= (length octets) n) (coerce octets 'octets)))
+             (error () nil)))
+      (let ((out (make-octets n))
+            (state (or *random-state-fallback*
+                       (setf *random-state-fallback* (make-random-state t)))))
+        (dotimes (i n out) (setf (aref out i) (random 256 state))))))
+
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
   (declare (ignore limit))
   (if (or (null list) (null (cdr list)) (not (js:can-await-p)))
-      (mapcar (lambda (x) (ignore-errors (funcall function x))) list)
+      (mapcar (lambda (x) (handler-case (funcall function x) (error () nil))) list)
       (let ((results (make-array (length list) :initial-element nil)))
         (js:await-all
          (loop for x in list
@@ -98,7 +112,7 @@ the network); the results in order.  An error in a call gives NIL."
                collect (let ((x x) (i i))
                          (js:async (lambda ()
                                      (setf (aref results i)
-                                           (ignore-errors (funcall function x)))
+                                           (handler-case (funcall function x) (error () nil)))
                                      nil)))))
         (coerce results 'list))))
 
@@ -146,7 +160,8 @@ the network); the results in order.  An error in a call gives NIL."
   "Call FUNCTION as another computation; then have CALLBACK called in the
 main flow with its values (with NIL when it signalled an error)."
   (js:async (lambda ()
-              (let ((values (multiple-value-list (ignore-errors (funcall function)))))
+              (let ((values (multiple-value-list (handler-case (funcall function)
+                                                                (error (c) (values nil c))))))
                 (post (lambda () (apply callback values))))
               nil))
   nil)

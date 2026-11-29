@@ -21,7 +21,7 @@
   "Connect to HOST:PORT (with TLS if TLS), send the octets REQUEST and
 return every octet the server sends until it closes the connection."
   (handler-case
-      (let* ((address (let ((entry (sb-bsd-sockets:get-host-by-name host)))
+      (let ((address (let ((entry (sb-bsd-sockets:get-host-by-name host)))
                         (sb-bsd-sockets:host-ent-address entry)))
              (socket (make-instance 'sb-bsd-sockets:inet-socket
                                     :type :stream :protocol :tcp)))
@@ -48,16 +48,17 @@ return every octet the server sends until it closes the connection."
                  (when tls
                    ;; SSL_OP_IGNORE_UNEXPECTED_EOF: a server that closes without
                    ;; close_notify ends the data; it is not an error
-                   (ignore-errors
-                    (cffi:foreign-funcall "SSL_set_options"
-                                          :pointer (cl+ssl::ssl-stream-handle stream)
-                                          :uint64 #x80 :uint64)))
+                   (handler-case
+                       (cffi:foreign-funcall "SSL_set_options"
+                                             :pointer (cl+ssl::ssl-stream-handle stream)
+                                             :uint64 #x80 :uint64)
+                     (error () nil)))
                  (write-sequence request stream)
                  (finish-output stream)
                  (handler-case (read-all-octets stream)
                    ;; servers that drop the connection without close_notify
                    (cl+ssl::ssl-error-syscall () (make-octets 0)))))
-          (ignore-errors (sb-bsd-sockets:socket-close socket))))
+          (handler-case (sb-bsd-sockets:socket-close socket) (error () nil))))
     (network-error (e) (error e))
     (error (e)
       (error 'network-error :message (format nil "~A:~D: ~A" host port e)))))
@@ -99,11 +100,25 @@ return every octet the server sends until it closes the connection."
   (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
     (+ (* seconds 1000) (floor microseconds 1000))))
 
+(defvar *random-state-fallback* nil)
+
+(defun random-octets (n)
+  "N octets from the system's source of randomness (/dev/urandom)."
+  (let ((out (make-octets n)))
+    (or (handler-case
+            (with-open-file (in "/dev/urandom" :element-type '(unsigned-byte 8))
+              (= (read-sequence out in) n))
+          (error () nil))
+        (let ((state (or *random-state-fallback*
+                         (setf *random-state-fallback* (make-random-state t)))))
+          (dotimes (i n) (setf (aref out i) (random 256 state)))))
+    out))
+
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
   (if (or (null list) (null (cdr list)))
-      (mapcar (lambda (x) (ignore-errors (funcall function x))) list)
+      (mapcar (lambda (x) (handler-case (funcall function x) (error () nil))) list)
       (let* ((items (coerce list 'vector))
              (results (make-array (length items) :initial-element nil))
              (next 0)
@@ -120,7 +135,7 @@ the network); the results in order.  An error in a call gives NIL."
                                                (prog1 next (incf next)))))
                                       (when (>= i (length items)) (return))
                                       (setf (aref results i)
-                                            (ignore-errors (funcall function (aref items i))))))))))))
+                                            (handler-case (funcall function (aref items i)) (error () nil)))))))))))
         (mapc #'sb-thread:join-thread threads)
         (coerce results 'list))))
 
@@ -170,7 +185,8 @@ thread with its values (with NIL when it signalled an error)."
     (sb-thread:make-thread
      (lambda ()
        (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-         (let ((values (multiple-value-list (ignore-errors (funcall function)))))
+         (let ((values (multiple-value-list (handler-case (funcall function)
+                                                             (error (c) (values nil c))))))
            (post (lambda () (apply callback values))))))
      :name "clairn async"))
   nil)

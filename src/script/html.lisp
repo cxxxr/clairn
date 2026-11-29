@@ -1414,7 +1414,7 @@ UP is (as POPOVER-POINTER-TARGET): hide the popovers above it."
   (:set "valueAsNumber" (e v) (set-control-value e (str v)))
   (:get "valueAsDate" :any (e) :null)
   (:get "files" :any (e)
-    (if (string= (input-type e) "file") (call-helper "emptyList") :null))
+    (if (string= (input-type e) "file") (call-helper "fileList") :null))
   (:get "list" :node (e)
     (let ((id (get-attribute e "list"))) (and id (get-element-by-id (node-root e) id))))
   (:method "stepUp" :void (e) nil)

@@ -454,7 +454,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
                      :undefined))))
 
 (defnative "randomBytes" ((n :int))
-  (js-list (loop repeat (max 0 (min n 65536)) collect (random 256))))
+  (clairn.js:make-uint8-array (clairn.platform:random-octets (max 0 (min n 65536)))))
 
 (defnative "parseURL" ((string :str) &optional base)
   ;; -> [href, protocol, username, password, host, hostname, port, pathname, search, hash, origin]

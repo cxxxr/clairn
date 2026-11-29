@@ -6,7 +6,7 @@
   (:use :cl :clairn.util)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments
            #:read-file-octets #:write-file-octets #:file-exists-p #:ensure-directory
-           #:current-time-ms #:pmap
+           #:current-time-ms #:random-octets #:pmap
            #:network-error #:network-error-message
            ;; fonts and text
            #:font #:font-p #:font-key #:font-size #:font-ascent #:font-descent #:font-line-gap
