@@ -58,7 +58,6 @@ const chrome = spawn(process.env.CHROME || 'google-chrome', [
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
   // headless Chrome ignores the locale's minimum font size (10 in Japanese),
   // which Clairn applies (clairn.layout:*minimum-font-size*)
-  '--blink-settings=minimumFontSize=10',
   `--window-size=${width},${height}`, 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 

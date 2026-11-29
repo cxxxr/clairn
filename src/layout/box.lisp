@@ -212,9 +212,10 @@ inline box: the bounding box of its fragments."
 
 ;;; ---- fonts of styles
 
-(defvar *minimum-font-size* 10d0
+(defvar *minimum-font-size* 0d0
   "Text is not drawn smaller than this many px (Chrome's minimum font size
-setting; 10 in the Japanese locale).")
+setting, 0 by default).  The minimum for sizes that are not absolute is
+applied by the style system: clairn.css:*minimum-logical-font-size*.")
 
 (defun style-font (style)
   "The platform font for the computed STYLE."

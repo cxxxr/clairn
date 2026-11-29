@@ -8,7 +8,7 @@
 
 (in-package :clairn.css)
 
-(export '(style-engine make-style-engine style-engine-p engine-document engine-sheets
+(export '(*minimum-logical-font-size* style-engine make-style-engine style-engine-p engine-document engine-sheets
           engine-width engine-height engine-scripting engine-author-sheets
           engine-set-author-sheets engine-set-viewport engine-invalidate
           style-document compute-element-style element-computed-style
@@ -408,22 +408,59 @@ no fallback."
   (* (cdr (assoc keyword *font-size-keywords*))
      (if (monospace-only-p family) 13d0 16d0)))
 
-(defun compute-font-size (specified style parent-size)
-  "The computed font size; also records in STYLE whether it came from a keyword."
-  (cond ((assoc specified *font-size-keywords*)
-         (setf (svref style +style-flags+) specified)
-         (keyword-font-size specified (svref style +font-family+)))
-        (t
-         (setf (svref style +style-flags+) nil)
-         (cond ((eq specified :larger) (* parent-size 1.2d0))
-               ((eq specified :smaller) (/ parent-size 1.2d0))
-               ((pct-p specified) (* parent-size (pct-value specified) 0.01d0))
-               (t
-                (let ((*em* parent-size))
-                  (let ((v (compute-length specified)))
-                    (cond ((realp v) (max 0d0 (coerce v 'double-float)))
-                          ((calc-p v) (or (resolve-lp v parent-size) parent-size))
-                          (t parent-size)))))))))
+(defvar *minimum-logical-font-size* 10d0
+  "Font sizes that are not given as absolute lengths are not computed
+smaller than this (Chrome's \"minimum logical font size\": 10 px in the
+Japanese locale, 6 px in others).")
+
+(declaim (inline font-flag font-specified-size))
+(defun font-flag (style)
+  "Where the font size of STYLE came from: a size keyword, :absolute or NIL."
+  (car (svref style +style-flags+)))
+
+(defun font-specified-size (style)
+  "The font size of STYLE before the minimum was applied (what the font
+sizes of its children are relative to)."
+  (or (cdr (svref style +style-flags+)) (svref style +font-size+)))
+
+(defun compute-font-size (specified style parent)
+  "The computed font size.  Records in STYLE's flags slot where the size
+came from (a size keyword, :absolute for an absolute length, or NIL) and
+the size before the minimum was applied."
+  (let* ((parent-size (if parent (font-specified-size parent) 16d0))
+         (parent-flag (and parent (font-flag parent)))
+         (flag (cond ((assoc specified *font-size-keywords*) specified)
+                     ;; relative to the parent: as absolute as the parent's
+                     ((or (member specified '(:larger :smaller))
+                          (pct-p specified)
+                          (and (dim-p specified)
+                               (member (dim-unit specified)
+                                       '(:em :ex :ch :cap :ic :lh :rem :rex :rch :rcap :ric
+                                         :rlh))))
+                      (if (eq parent-flag :absolute) :absolute nil))
+                     ((calc-p specified)
+                      (if (eq parent-flag :absolute) :absolute nil))
+                     (t :absolute)))
+         (size (cond ((assoc specified *font-size-keywords*)
+                      (keyword-font-size specified (svref style +font-family+)))
+                     ((eq specified :larger) (* parent-size 1.2d0))
+                     ((eq specified :smaller) (/ parent-size 1.2d0))
+                     ((pct-p specified) (* parent-size (pct-value specified) 0.01d0))
+                     (t
+                      (let ((*em* parent-size))
+                        (let ((v (compute-length specified)))
+                          (cond ((realp v) (max 0d0 (coerce v 'double-float)))
+                                ((calc-p v) (or (resolve-lp v parent-size) parent-size))
+                                (t parent-size))))))))
+    (setf (svref style +style-flags+) (cons flag size))
+    (if (and (plusp size) (< size *minimum-logical-font-size*) (not (eq flag :absolute)))
+        *minimum-logical-font-size*
+        size)))
+
+(defun font-size-keyword (style)
+  "The size keyword that the font size of STYLE came from, or NIL."
+  (let ((flag (font-flag style)))
+    (and (assoc flag *font-size-keywords*) flag)))
 
 (defun compute-special (prop specified style parent)
   (ecase (prop-compute prop)
@@ -431,8 +468,7 @@ no fallback."
      (if (eq specified :currentcolor)
          (if parent (svref parent +color+) +black+)
          specified))
-    (:font-size
-     (compute-font-size specified style (if parent (svref parent +font-size+) 16d0)))
+    (:font-size (compute-font-size specified style parent))
     (:font-weight
      (let ((parent-weight (if parent (svref parent +font-weight+) 400)))
        (case specified
@@ -606,16 +642,15 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
           ;; fonts first: em and lh units depend on them
           (when (svref cascaded +font-family+) (compute +font-family+))
           (cond ((svref cascaded +font-size+) (compute +font-size+))
-                ((and (svref style +style-flags+)
+                ((and (font-size-keyword style)
                       (svref cascaded +font-family+))
                  ;; the size came from a keyword: the family decides its base
-                 (setf (svref style +font-size+)
-                       (keyword-font-size (svref style +style-flags+)
-                                          (svref style +font-family+))))
-                ((and (null parent) (null (svref style +style-flags+)))
-                 (setf (svref style +style-flags+) :medium)))
+                 (let ((size (keyword-font-size (font-size-keyword style)
+                                                (svref style +font-family+))))
+                   (setf (svref style +style-flags+) (cons (font-size-keyword style) size)
+                         (svref style +font-size+) size))))
           (when (and (null parent) (null (svref cascaded +font-size+)))
-            (setf (svref style +style-flags+) :medium))
+            (setf (svref style +style-flags+) (cons :medium (svref style +font-size+))))
           (setf *em* (svref style +font-size+))
           (when root
             (setf (engine-root-font-size engine) *em*

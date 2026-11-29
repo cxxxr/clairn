@@ -235,9 +235,20 @@
 
 (defvar *fonts* (make-hash-table :test 'equal))
 
+(defvar *default-font-family* nil)
+
 (defun default-font-family ()
-  "The name of the family used when a style names no installed font."
-  "sans-serif")
+  "The name of the family used when a style names no installed font: what
+fontconfig gives for a name it does not know, as on SBCL."
+  (or *default-font-family*
+      (setf *default-font-family*
+            (or (ignore-errors
+                 (let ((name (js:call (node-module "node:child_process") "execFileSync"
+                                      "fc-match"
+                                      (vector "-f" "%{family[0]}" "clairn nonexistent font")
+                                      (js:object "encoding" "utf8"))))
+                   (and (stringp name) (plusp (length name)) name)))
+                "sans-serif"))))
 
 (defvar *system-ui-family* nil)
 
