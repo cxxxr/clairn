@@ -146,6 +146,18 @@
   G.HTMLFormElement.prototype[Symbol.iterator] = function () { return Array.from(this.elements)[Symbol.iterator](); };
   G.HTMLSelectElement.prototype[Symbol.iterator] = function () { return Array.from(this.options)[Symbol.iterator](); };
 
+  // the methods that `with (element)` does not see
+  const unscopable = (C, names) => {
+    const o = Object.create(null);
+    for (const n of names) o[n] = true;
+    Object.defineProperty(C.prototype, Symbol.unscopables, { value: o, configurable: true });
+  };
+  unscopable(G.Element, ["before", "after", "replaceWith", "remove", "prepend", "append", "replaceChildren", "slot"]);
+  unscopable(G.CharacterData, ["before", "after", "replaceWith", "remove"]);
+  unscopable(G.DocumentType, ["before", "after", "replaceWith", "remove"]);
+  unscopable(G.Document, ["prepend", "append", "replaceChildren", "fullscreen"]);
+  unscopable(G.DocumentFragment, ["prepend", "append", "replaceChildren"]);
+
   // ---- events of plain objects
   const EventTarget = G.EventTarget;
   const Event = G.Event;
@@ -988,10 +1000,13 @@
     const f = t.filter;
     if (f === null) return 1;
     t._active = true;
-    try { return typeof f === "function" ? f(node) : f.acceptNode(node); } finally { t._active = false; }
+    try { return (typeof f === "function" ? f(node) : f.acceptNode(node)) & 0xffff; } finally { t._active = false; }
   };
   class TreeWalker {
-    constructor(root, whatToShow, filter) { this.root = root; this.whatToShow = whatToShow >>> 0; this.filter = filter; this._current = root; this._active = false; }
+    constructor(root, whatToShow, filter) { this._root = root; this._show = whatToShow >>> 0; this._filter = filter; this._current = root; this._active = false; }
+    get root() { return this._root; }
+    get whatToShow() { return this._show; }
+    get filter() { return this._filter; }
     get currentNode() { return this._current; }
     set currentNode(n) { if (!(n instanceof G.Node)) throw new TypeError("currentNode must be a Node"); this._current = n; }
     parentNode() {
@@ -1088,7 +1103,11 @@
     return node.parentNode;
   };
   class NodeIterator {
-    constructor(root, whatToShow, filter) { this.root = root; this.whatToShow = whatToShow >>> 0; this.filter = filter; this._ref = root; this._before = true; this._active = false; }
+    constructor(root, whatToShow, filter) { this._root = root; this._show = whatToShow >>> 0; this._filter = filter; this._ref = root; this._before = true; this._active = false; }
+    get root() { return this._root; }
+    get whatToShow() { return this._show; }
+    get filter() { return this._filter; }
+    _register() { iterators.push(new WeakRef(this)); $host.iteratorCreated(); return this; }
     get referenceNode() { return this._ref; }
     get pointerBeforeReferenceNode() { return this._before; }
     _traverse(next) {
@@ -1105,6 +1124,24 @@
     previousNode() { return this._traverse(false); }
     detach() {}
   }
+  // the iterators follow the removals of nodes (DOM Standard, "NodeIterator pre-removing steps")
+  const iterators = [];
+  helpers.nodeRemoved = (node, parent, previous) => {
+    for (let i = iterators.length - 1; i >= 0; i--) {
+      const it = iterators[i].deref();
+      if (!it) { iterators.splice(i, 1); continue; }
+      if (node === it._root || !node.contains(it._ref) || !it._root.contains(parent)) continue;
+      if (it._before) {
+        let next = previous ? previous.nextSibling : parent.firstChild;
+        let p = parent;
+        while (!next && p && p !== it._root) { next = p.nextSibling; p = p.parentNode; }
+        if (next) { it._ref = next; continue; }
+        it._before = false;
+      }
+      if (!previous) it._ref = parent;
+      else { let n = previous; while (n.lastChild) n = n.lastChild; it._ref = n; }
+    }
+  };
   def("TreeWalker", TreeWalker);
   def("NodeIterator", NodeIterator);
   const filterArg = (f) => (f === undefined ? null : f);
@@ -1114,7 +1151,7 @@
   };
   G.Document.prototype.createNodeIterator = function (root, whatToShow = 0xffffffff, filter = null) {
     if (!(root instanceof G.Node)) throw new TypeError("createNodeIterator: the root is not a Node");
-    return new NodeIterator(root, whatToShow, filterArg(filter));
+    return new NodeIterator(root, whatToShow, filterArg(filter))._register();
   };
 
   // ---- ranges and the selection

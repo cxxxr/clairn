@@ -80,3 +80,19 @@ new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) }
 
 なお、割り込みフックが呼ばれる前に予算が最大値(536870911)に戻るので、フックの側で
 `(setf (step-budget) n)` をし直さないと、次の確認が 5 億ステップ先になる。文書にあると助かる。
+
+## 3. ホストオブジェクトのフックで「列挙されない」「書き込めない」プロパティを表したい
+
+WebIDL の名前付きプロパティには、列挙されないもの(`[LegacyUnenumerableNamedProperties]`:
+HTMLCollection の id / name、NamedNodeMap の属性名)がある。いまの `define-host-class` の
+フックが出すプロパティはすべて `enumerable: true, writable: true` になるので、OWN-KEYS に名前を
+入れると `Object.keys(collection)` や `for (k in collection)` に名前が出てしまう(ブラウザでは
+添字だけ)。そのため HTMLCollection の OWN-KEYS は添字だけを返していて、
+`Object.getOwnPropertyNames(collection)` に id / name が出ない(WPT
+`dom/nodes/Element-getElementsByTagName.html`、`dom/collections/HTMLCollection-own-props.html`)。
+
+また、添字への代入は strict モードで TypeError になるべきだが(`"use strict"; list[0] = x`)、
+SET フックは「処理した」か「しない」しか返せない(いまは黙って無視している)。
+
+ほしいもの: OWN-KEYS が返すキーごと(またはクラス全体の名前付きキー)に enumerable を指定する方法と、
+SET / DELETE フックが「失敗」(strict なら TypeError)を返す方法。

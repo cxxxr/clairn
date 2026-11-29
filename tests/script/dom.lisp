@@ -117,3 +117,23 @@
     "f.reset(); f.q.value + f.c.checked + f.s.value + f.t.value" "vtrue2text"
     "f.action + ' ' + f.method + ' ' + document.forms[0].name + ' ' + (document.forms.length)" "https://example.com/go get ff 1"
     "document.getElementById('btn').type + document.getElementById('btn').form.id + f.q.form.id" "submitff"))
+
+;;; what the web-platform-tests found (scripts/wpt-run)
+
+(deftest dom-conformance-details
+  (js-all "<!doctype html><body><div id=a><p>one</p><p>two</p></div><div id=b></div></body>"
+    "try { document.createElement('a b') } catch (e) { e.name }" "InvalidCharacterError"
+    "document.createElement('f}oo').localName + document.createElementNS('http://x/', 'p:q').tagName" "f}oop:q"
+    "try { document.createElement('1x') } catch (e) { e.name }" "InvalidCharacterError"
+    "document.implementation.createDocumentType('1foo', '', '').name + document.implementation.createHTMLDocument('t').URL" "1fooabout:blank"
+    "var a = document.getElementById('a'), b = document.getElementById('b'); b.textContent = undefined; b.textContent = null; b.childNodes.length" "0"
+    "var t = document.createTextNode('test'); t.substringData(4294967298, 1) + t.substringData(0, -1)" "stest"
+    "var e = document.createElementNS('http://x/', 'p:e'); e.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:q', 'http://q/'); e.lookupNamespaceURI('q') + e.lookupNamespaceURI('p') + e.lookupPrefix('http://q/') + document.createDocumentFragment().lookupNamespaceURI('xml')" "http://q/http://x/qnull"
+    "var log = []; var mo = new MutationObserver(rs => rs.forEach(r => log.push(r.target.id + ':' + r.addedNodes.length + ':' + r.removedNodes.length))); mo.observe(a, {childList: true}); mo.observe(b, {childList: true}); a.textContent = 'x'; b.replaceChildren(a.firstChild, 'y'); 'ok'" "ok"
+    "log.join()" "a:1:2,a:0:1,b:2:0"
+    "try { new MutationObserver(() => 0).observe(a, {childList: true, attributeOldValue: true, attributes: false}) } catch (e) { e.constructor.name }" "TypeError"
+    "var w = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, n => true); w.firstChild().id + w.nextSibling().id + (w.root === document.body)" "abtrue"
+    "b.innerHTML = '<i></i><u></u>'; var it = document.createNodeIterator(b); it.nextNode(); it.nextNode(); b.firstChild.remove(); it.referenceNode === b && it.nextNode().localName" "u"
+    "with (a) { typeof remove + typeof append + typeof id }" "undefinedundefinedstring"
+    "(document.createElement('font') instanceof HTMLFontElement) + Object.keys(document.getElementsByTagName('div')).join()" "true0,1"
+    "a.setAttribute('k', 'v'); var attr = a.getAttributeNode('k'); a.removeAttribute('k'); String(attr.ownerElement)" "null"))

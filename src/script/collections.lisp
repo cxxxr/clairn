@@ -44,6 +44,10 @@
                 (collection-vector c))))
 
 (definterface "NodeList" (:type collection :get #'collection-get-hook
+                          ;; an index cannot be set
+                          :set (lambda (object key value)
+                                 (declare (ignore object value))
+                                 (integerp key))
                           :own-keys #'collection-keys-hook)
   (:get "length" :num (c) (length (collection-vector c)))
   (:method "item" :node (c (index :int)) (collection-ref c index)))
@@ -55,6 +59,11 @@
                 (collection-get-hook object key)
                 (let ((e (collection-named-item (host-object-data object) (lisp-string key))))
                   (if e (wrap e) :absent))))
+     :set (lambda (object key value)
+            (declare (ignore object value))
+            (integerp key))
+     ;; (the ids and names are own properties too, but not enumerable ones,
+     ;; which the hooks cannot say: docs/js-engine-requests.md)
      :own-keys #'collection-keys-hook)
   (:get "length" :num (c) (length (collection-vector c)))
   (:method "item" :node (c (index :int)) (collection-ref c index))
@@ -82,14 +91,20 @@
    "HTMLCollection" root
    (if (string= name "*")
        (lambda (root) (find-elements root (constantly t)))
-       (let ((lower (intern-name (ascii-downcase name)))
-             (exact (intern-name name)))
-         (lambda (root)
-           (find-elements root
-                          (lambda (e)
-                            (if (eq (element-namespace e) :html)
-                                (eq (element-local-name e) lower)
-                                (eq (element-local-name e) exact)))))))))
+       (let ((lower (ascii-downcase name)))
+         ;; the qualified name is compared (lowercased for HTML elements)
+         (flet ((qualified-name-is (e wanted)
+                  (let ((prefix (element-prefix e)) (local (element-local-name e)))
+                    (if prefix
+                        (and (= (length wanted) (+ (length prefix) 1 (length local)))
+                             (string= wanted (concat prefix ":" local)))
+                        (string= wanted local)))))
+           (lambda (root)
+             (find-elements root
+                            (lambda (e)
+                              (qualified-name-is e (if (eq (element-namespace e) :html)
+                                                       lower
+                                                       name))))))))))
 
 (defun tag-name-ns-collection (root ns name)
   (let ((namespace (if (equal ns "*") :any (or (namespace-from-uri ns) :none)))
@@ -152,6 +167,10 @@
 ;;; ---- Attr and NamedNodeMap
 
 (defstruct attr-ref attr element)
+
+(defun forget-attr-owner (wrapper)
+  "The Attr object WRAPPER is no longer an attribute of an element."
+  (setf (attr-ref-element (host-object-data wrapper)) nil))
 
 (defun make-attr-wrapper (attr element)
   "The Attr object of ATTR of ELEMENT (the same object each time)."
@@ -337,16 +356,15 @@ Returns the Attr it replaces, or null."
       (dolist (token tokens)
         (unless (member token new :test #'string=)
           (setf new (append new (list token)))))
-      (unless (and (eq new old)
-                   (get-attribute (token-list-element tl) (token-list-attribute tl)))
+      ;; the update steps: always, unless there is no attribute and nothing to add
+      (when (or new (get-attribute (token-list-element tl) (token-list-attribute tl)))
         (set-token-list tl new))))
   (:method "remove" :void (tl &rest tokens)
     (let* ((tokens (mapcar (lambda (v) (check-token (str v))) tokens))
            (old (token-list-tokens tl))
            (new (remove-if (lambda (x) (member x tokens :test #'string=)) old)))
       (when (get-attribute (token-list-element tl) (token-list-attribute tl))
-        (unless (= (length new) (length old))
-          (set-token-list tl new)))))
+        (set-token-list tl new))))
   (:method "toggle" :bool (tl (token :str) &optional force)
     (check-token token)
     (let* ((old (token-list-tokens tl))

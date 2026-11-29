@@ -50,7 +50,7 @@
                "previousSibling" (wrap (getf record :previous))
                "nextSibling" (wrap (getf record :next))
                "attributeName" (jstr (getf record :attribute))
-               "attributeNamespace" :null
+               "attributeNamespace" (jstr (getf record :namespace))
                "oldValue" (jstr (getf record :old)))))
 
 (defun take-records (observer)
@@ -66,7 +66,36 @@
         (call-reporting (mobserver-callback observer) (target-js observer)
                         records (target-js observer))))))
 
+(defun batch-entry (parent)
+  "The entry of PARENT in the current batch: (parent removed added previous next)."
+  (or (assoc parent (car *mutation-batch*))
+      (let ((entry (list parent '() '() nil nil)))
+        (push entry (car *mutation-batch*))
+        entry)))
+
+(defun call-with-mutation-batch (primary function)
+  (if (or *mutation-batch* (null (wdata :observers)))
+      (funcall function)
+      (let ((*mutation-batch* (list '())))
+        (multiple-value-prog1 (funcall function)
+          (let* ((entries (reverse (car *mutation-batch*)))
+                 (own (assoc primary entries)))
+            (when own (setf entries (append (remove own entries) (list own))))
+            (setf *mutation-batch* nil)
+            (dolist (entry entries)
+              (destructuring-bind (parent removed added previous next) entry
+                (let ((removed (reverse removed)) (added (reverse added)))
+                  (dolist (r (interested-registrations parent #'registration-child-list))
+                    (queue-record
+                     (registration-observer r)
+                     (list :type "childList" :target parent :added added :removed removed
+                           :previous (if added (node-previous-sibling (first added)) previous)
+                           :next (if added (node-next-sibling (lastcar added)) next))))))))))))
+
 (defun observe-insert (parent child)
+  (when *mutation-batch*
+    (push child (third (batch-entry parent)))
+    (return-from observe-insert nil))
   (dolist (r (interested-registrations parent #'registration-child-list))
     (queue-record (registration-observer r)
                   (list :type "childList" :target parent :added (list child)
@@ -74,6 +103,12 @@
                         :next (node-next-sibling child)))))
 
 (defun observe-remove (parent child previous next)
+  (when *mutation-batch*
+    (let ((entry (batch-entry parent)))
+      (unless (second entry) (setf (fourth entry) previous))
+      (setf (fifth entry) next)
+      (push child (second entry)))
+    (return-from observe-remove nil))
   (dolist (r (interested-registrations parent #'registration-child-list))
     (queue-record (registration-observer r)
                   (list :type "childList" :target parent :removed (list child)
@@ -86,9 +121,13 @@
                 (and (registration-attributes r)
                      (or (null (registration-attribute-filter r))
                          (member name (registration-attribute-filter r) :test #'string=))))))
-    (queue-record (registration-observer r)
-                  (list :type "attributes" :target element :attribute name
-                        :old (and (registration-attribute-old-value r) old)))))
+    (let ((attr (find-if (lambda (a) (and (attr-namespace a) (string= (attr-name a) name)))
+                         (element-attributes element))))
+      (queue-record (registration-observer r)
+                    (list :type "attributes" :target element
+                          :attribute (if attr (or (attr-local-name attr) name) name)
+                          :namespace (and attr (namespace-uri (attr-namespace attr)))
+                          :old (and (registration-attribute-old-value r) old))))))
 
 (defun observe-text (node old)
   (dolist (r (interested-registrations node #'registration-character-data))
@@ -127,6 +166,12 @@
            (child-list (dict-bool options "childList")))
       (unless (or child-list attributes character-data)
         (js-type-error "MutationObserver.observe: nothing to observe"))
+      (when (or (and (not attributes)
+                     (or (and (not (eq attribute-old :undefined)) (value-to-boolean attribute-old))
+                         (not (eq filter :undefined))))
+                (and (not character-data)
+                     (not (eq cd-old :undefined)) (value-to-boolean cd-old)))
+        (js-type-error "MutationObserver.observe: the options contradict each other"))
       (let ((old (find o (node-registrations node) :key #'registration-observer)))
         (when old
           (setf (getf (node-plist node) :mo-registrations)

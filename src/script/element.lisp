@@ -10,6 +10,10 @@
   (clairn.html:parse-html-fragment markup context :scripting t))
 
 (defun set-inner-html (node markup)
+  (with-mutation-batch ((or (and (element-p node) (element-template-content node)) node))
+    (set-inner-html-1 node markup)))
+
+(defun set-inner-html-1 (node markup)
   (let* ((context (cond ((element-p node) node)
                         ((and (document-fragment-p node) (document-fragment-host node)))
                         (t (make-element (node-owner node) "body"))))
@@ -108,7 +112,7 @@
 ;;; ---- Element
 
 (defun element-set-attribute (element name value)
-  (check-name name)
+  (check-name name :attribute)
   (set-attribute element (attr-lookup-name element name) value))
 
 (definterface "Element" (:parent "Node" :type element)
@@ -141,7 +145,7 @@
     (element-set-attribute e name value))
   (:method "setAttributeNS" :void (e (ns :str?) (qname :str) (value :str))
     (let ((namespace (namespace-from-uri ns)))
-      (multiple-value-bind (prefix local) (split-qualified-name namespace qname)
+      (multiple-value-bind (prefix local) (split-qualified-name namespace qname :attribute)
         (let ((a (find-attr-ns e ns local)))
           (if a
               (set-attribute e (attr-name a) value)
@@ -152,7 +156,7 @@
     (let ((a (find-attr-ns e ns local)))
       (when a (remove-attribute e (attr-name a)))))
   (:method "toggleAttribute" :bool (e (name :str) &optional force)
-    (check-name name)
+    (check-name name :attribute)
     (let* ((name (attr-lookup-name e name))
            (present (get-attribute e name)))
       (cond (present
@@ -185,7 +189,8 @@
       (and root (equal (getf (node-plist root) :shadow-mode) "open") root)))
   (:get "assignedSlot" :any (e) :null)
   (:method "closest" :node (e (selector :str))
-    (clairn.css:element-closest e (parse-selector selector)))
+    (let ((clairn.css:*scope-element* e))
+      (clairn.css:element-closest e (parse-selector selector))))
   (:method "matches" :bool (e (selector :str))
     (let ((clairn.css:*scope-element* e))
       (clairn.css:matches-selector-list-p (parse-selector selector) e)))

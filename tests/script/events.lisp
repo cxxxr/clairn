@@ -81,3 +81,9 @@
     (is-equal "B,C|2" (js w "log.join() + '|' + s.selectedIndex"))
     (is-equal "c" (js w "[...document.querySelectorAll(':checked')].filter(e => e.localName == 'input').map(e => e.id).join()"))
     (is-equal "u" (js w "document.getElementById('c').checked = false; document.getElementById('u').checked = true; [...document.querySelectorAll('input:checked')].map(e => e.id).join()"))))
+
+(deftest listener-options
+  (js-all "<!doctype html><body><div id=d></div></body>"
+    "var d = document.getElementById('d'), out = []; window.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.dispatchEvent(new Event('touchstart', {bubbles: true, cancelable: true})); out.join()" "true,true"
+    "out = []; window.addEventListener('wheel', e => { e.preventDefault(); out.push(e.defaultPrevented) }); window.dispatchEvent(new Event('wheel', {cancelable: true})); out.join()" "false"
+    "try { d.addEventListener('x', () => 0, {signal: null}) } catch (e) { e.constructor.name }" "TypeError"))
