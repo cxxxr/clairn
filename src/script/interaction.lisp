@@ -604,7 +604,15 @@ True unless canceled."
   "Put the caret of the text control ELEMENT at POSITION (UTF-16 units), or select up to END."
   (setf (getf (node-plist element) :selection-start) position
         (getf (node-plist element) :selection-end) end)
+  (remf (node-plist element) :selection-direction)
   (invalidate :control element))
+
+(defun extend-selection (element anchor moving)
+  "Select from ANCHOR to MOVING in the text control ELEMENT (Shift and a
+key that moves the caret): the selection is backward when MOVING is before."
+  (set-caret element (min anchor moving) (max anchor moving))
+  (when (< moving anchor)
+    (setf (getf (node-plist element) :selection-direction) :backward)))
 
 (defun caret-step (units position direction)
   "The position next to POSITION in the UTF-16 string UNITS: a surrogate pair is one step."
@@ -828,7 +836,21 @@ True when the page took the key (the window should not use it)."
              (when (and target (member key '(:left :right)) (radio-p target)
                         (move-radio target (eq key :left)))
                (setf handled t))
-             (when (and target (text-control-p target))
+             (when (and target (text-control-p target) shift)
+               ;; the selection grows or shrinks at its moving end
+               (multiple-value-bind (start end) (selection-range target)
+                 (let* ((units (js-string (control-value target)))
+                        (backward (eq (getf (node-plist target) :selection-direction) :backward))
+                        (anchor (if backward end start))
+                        (moving (if backward start end)))
+                   (extend-selection target anchor
+                                     (ecase key
+                                       (:left (caret-step units moving :back))
+                                       (:right (caret-step units moving :forward))
+                                       (:home 0)
+                                       (:end (length units))))))
+               (setf handled t))
+             (when (and target (text-control-p target) (not shift))
                (multiple-value-bind (start end) (selection-range target)
                  (let ((units (js-string (control-value target))))
                    (set-caret target
@@ -871,6 +893,11 @@ True when the page took the key (the window should not use it)."
                (when next
                  (focus-element-1 next :scroll t :visible t)
                  (setf handled t))))
+            (:a
+             ;; Ctrl+A: all the text of the control
+             (when (and ctrl target (text-control-p target))
+               (set-caret target 0 (length (js-string (control-value target))))
+               (setf handled t)))
             (:escape
              (let ((modal (blocking-modal (window-document window))))
                (cond ((wdata :open-select window)

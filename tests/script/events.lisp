@@ -171,3 +171,40 @@
     ;; a modal dialog that leaves the document is no longer modal
     (is-equal "true,false"
               (js w "var ee = e; ee.remove(); document.body.append(ee); [ee.open, ee.matches(':modal')].join()"))))
+
+(deftest keyboard-selection-in-text-controls
+  ;; as Chrome: Shift and the keys that move the caret select, from where
+  ;; the selection began; Ctrl+A selects all; what is typed replaces the
+  ;; selection, Backspace removes it
+  (let* ((w (make-test-window "<!doctype html><body><input id=q value='0a1b'><textarea id=t>line1</textarea></body>"))
+         (document (clairn.script:window-document w)))
+    (flet ((state () (js w "q.value+'|'+q.selectionStart+','+q.selectionEnd+','+q.selectionDirection")))
+      (js w "var q = document.getElementById('q'), t = document.getElementById('t')")
+      (clairn.script:user-click w (clairn.dom:get-element-by-id document "q") 5 5)
+      (clairn.script:user-key w :end)
+      (clairn.script:user-key w :left)
+      (clairn.script:user-key w :left)
+      (clairn.script:user-key w :left :shift t)
+      (is-equal "0a1b|1,2,backward" (state))
+      (dotimes (i 3) (clairn.script:user-key w :right :shift t))
+      (is-equal "0a1b|2,4,forward" (state))
+      (clairn.script:user-key w :home :shift t)
+      (is-equal "0a1b|0,2,backward" (state))
+      (clairn.script:user-type-text w "Z")
+      (is-equal "Z1b|1,1,forward" (state))
+      (clairn.script:user-key w :end :shift t)
+      (clairn.script:user-key w :backspace)
+      (is-equal "Z|1,1,forward" (state))
+      (clairn.script:user-type-text w "abc")
+      (clairn.script:user-key w :a :ctrl t)
+      (is-equal "Zabc|0,4,forward" (state))
+      (clairn.script:user-type-text w "new")
+      (is-equal "new|3,3,forward" (state))
+      (clairn.script:user-key w :home)
+      (clairn.script:user-key w :right :shift t)
+      (clairn.script:user-key w :right)
+      (is-equal "new|1,1,forward" (state))
+      (clairn.script:user-click w (clairn.dom:get-element-by-id document "t") 5 5)
+      (clairn.script:user-key w :a :ctrl t)
+      (clairn.script:user-type-text w "x")
+      (is-equal "x" (js w "t.value")))))
