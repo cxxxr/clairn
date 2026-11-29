@@ -84,6 +84,61 @@ body (octets), final URL string; NIL when the request fails."
                     3 0)))
     (js-string (clairn.encoding:decode octets encoding :start start))))
 
+;;; DecompressionStream: chipz's decompression state takes the chunks one by one
+
+(defun inflate-chunk (state input)
+  "The octets that INPUT, the next chunk of compressed data, gives with STATE,
+and true as the second value when the data are not valid (the octets are
+those before the fault).  Bytes after the end of the data are a fault."
+  (let ((buffer (make-octets 16384)) (chunks '()) (total 0) (start 0) (n (length input))
+        (failed nil))
+    (handler-case
+        (loop
+          (when (and (chipz::dstate-done state) (< start n))
+            (setf failed t)
+            (return))
+          (multiple-value-bind (consumed produced)
+              (chipz:decompress buffer state input :input-start start :input-end n)
+            (incf start consumed)
+            (when (plusp produced)
+              (push (subseq buffer 0 produced) chunks)
+              (incf total produced))
+            (when (and (zerop consumed) (< produced (length buffer)))
+              (when (< start n) (setf failed t))
+              (return))))
+      (error () (setf failed t)))
+    (let ((out (make-octets total)) (i total))
+      (dolist (chunk chunks)
+        (decf i (length chunk))
+        (replace out chunk :start1 i))
+      (values out failed))))
+
+(defnative "inflater" ((format :str))
+  ;; -> a function (bytes, end) that gives [the bytes that the next chunk of
+  ;; data, compressed in FORMAT ("gzip", "deflate" or "deflate-raw"), stands
+  ;; for, true when the data are not valid].  END: the data end with BYTES.
+  (let ((state (chipz:make-dstate (cond ((string= format "gzip") 'chipz:gzip)
+                                        ((string= format "deflate") 'chipz:zlib)
+                                        (t 'chipz:deflate))))
+        (failed nil))
+    (make-function "inflate" 2
+                   (lambda (this args)
+                     (declare (ignore this))
+                     (let ((input (or (and (> (length args) 0)
+                                           (clairn.js:buffer-source-bytes (svref args 0)))
+                                      (make-octets 0)))
+                           (end (and (> (length args) 1) (value-to-boolean (svref args 1))))
+                           (out (make-octets 0)))
+                       (unless failed
+                         (multiple-value-setq (out failed) (inflate-chunk state input))
+                         (when (and end (not failed))
+                           ;; chipz reads a byte ahead of the end of raw deflate data
+                           (unless (chipz::dstate-done state)
+                             (setf failed (nth-value 1 (inflate-chunk state (make-octets 1)))))
+                           (unless (chipz::dstate-done state)
+                             (setf failed t))))
+                       (js-list (list (octets-object out) failed)))))))
+
 (defnative "encodeText" ((string :str))
   (octets-object (string-to-utf8 string)))
 

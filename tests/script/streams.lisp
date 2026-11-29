@@ -84,3 +84,21 @@
     ;; reading a body takes a task, as in browsers: the stream read first finishes first
     "out = []; let ctl; const rs = new ReadableStream({ start(c) { ctl = c; } }); ctl.enqueue('a'); ctl.close(); (async () => { const rd = rs.getReader(); let s = ''; for (;;) { const { done, value } = await rd.read(); if (done) break; s += value; } out.push('rs:' + s); })(); new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([120])); c.close(); } })).text().then(t => out.push('resp:' + t)); 'x'" "x"
     "out.join()" "rs:a,resp:x"))
+
+(deftest compression-streams
+  (js-all "<!doctype html><body></body>"
+    "var out = []; var dec = (fmt, arr) => new Response(new Blob([new Uint8Array(arr)]).stream().pipeThrough(new DecompressionStream(fmt))).text(); var round = (fmt, s) => new Response(new Blob([s]).stream().pipeThrough(new CompressionStream(fmt)).pipeThrough(new DecompressionStream(fmt))).text(); 'x'" "x"
+    ;; data that zlib compressed
+    "dec('deflate', [120, 156, 203, 72, 205, 201, 201, 87, 200, 64, 39, 1, 104, 3, 8, 177]).then(t => out.push(t)); 'x'" "x"
+    "dec('deflate-raw', [203, 72, 205, 201, 201, 87, 200, 64, 39, 1]).then(t => out.push(t)); 'x'" "x"
+    "dec('gzip', [31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 203, 72, 205, 201, 201, 87, 200, 64, 39, 1, 227, 81, 61, 141, 23, 0, 0, 0]).then(t => out.push(t)); 'x'" "x"
+    "out.join()" "hello hello hello hello,hello hello hello hello,hello hello hello hello"
+    ;; (more than one stored block of 65535 bytes)
+    "out = []; (async () => { for (const f of ['gzip', 'deflate', 'deflate-raw']) { const t = await round(f, '\\u3042' + 'x'.repeat(70000)); out.push(t.length + t.slice(0, 2)); } out.push(await round('gzip', '') === ''); })(); 'x'" "x"
+    "out.join()" "70001あx,70001あx,70001あx,true"
+    "out = []; dec('gzip', [1, 2, 3]).catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "TypeError"
+    ;; the output comes before the error of the bytes after the end
+    "out = []; var ds = new DecompressionStream('deflate-raw'); var rd = ds.readable.getReader(); ds.writable.getWriter().write(new Uint8Array([203, 72, 205, 201, 201, 87, 200, 64, 39, 1, 7, 7])).catch(() => {}); rd.read().then(r => { out.push(r.value.length); return rd.read(); }).catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "23,TypeError"
+    "try { new CompressionStream('zip') } catch (e) { e.name + typeof CompressionStream + typeof DecompressionStream }" "TypeErrorfunctionfunction"))
