@@ -81,7 +81,7 @@ new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) }
 なお、割り込みフックが呼ばれる前に予算が最大値(536870911)に戻るので、フックの側で
 `(setf (step-budget) n)` をし直さないと、次の確認が 5 億ステップ先になる。文書にあると助かる。
 
-## 3. ホストオブジェクトのフックで「列挙されない」「書き込めない」プロパティを表したい
+## 7. ホストオブジェクトのフックで「列挙されない」「書き込めない」プロパティを表したい
 
 WebIDL の名前付きプロパティには、列挙されないもの(`[LegacyUnenumerableNamedProperties]`:
 HTMLCollection の id / name、NamedNodeMap の属性名)がある。いまの `define-host-class` の
