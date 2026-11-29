@@ -526,3 +526,38 @@
       ;; scrollTop of a scroll container: what the user scrolled; a script
       ;; scrolls it as far as it goes
       (is-equal "820 300" (browser-js browser "box.scrollTop = 5000; box.scrollTop + ' ' + (box.scrollTop = 300, box.scrollTop)")))))
+
+#-clysm
+(deftest keyboard-focus-shows-a-focus-ring
+  ;; as Chrome: Tab, a key, and the focus() of scripts after them show the
+  ;; ring (:focus-visible); a click on a button or a check box does not,
+  ;; nor does focus() after it; a text field always does.  The ring is
+  ;; painted (outline: auto)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><button id=b>button</button> <a href='#x' id=l style='margin-left:50px'>link</a> <input type=checkbox id=c> <input id=t> <span id=s>text</span>")))
+    (flet ((state ()
+             (browser-js browser "document.activeElement.id + ' ' + document.activeElement.matches(':focus-visible')")))
+      (browser-js browser "b.focus()")
+      (is-equal "b true" (state))
+      (click-element browser "#c")
+      (is-equal "c false" (state))
+      (click-element browser "#t")
+      (is-equal "t true" (state))
+      (browser-js browser "l.focus()")
+      (is-equal "l false" (state))
+      (press-key browser :tab)
+      (is-equal "c true" (state))
+      (browser-js browser "l.focus()")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "l true" (state))
+      ;; the ring around the link: dark, outside its box
+      (multiple-value-bind (x y) (clairn.browser::element-center browser (clairn.browser::selected-element browser "#l"))
+        (declare (ignore x))
+        (let ((left (parse-integer (browser-js browser "String(Math.floor(l.getBoundingClientRect().left))")))
+              (y (- y clairn.browser::+toolbar-height+)))
+          (is-equal #x101010 (window-pixel browser (- left 1) y))
+          (click-element browser "#b")
+          (is-equal "b false" (state))
+          (is-equal #xFFFFFF (window-pixel browser (- left 1) y))
+          (press-key browser :a)
+          (is-equal "b true" (state)))))))

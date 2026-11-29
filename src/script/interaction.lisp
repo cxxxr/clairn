@@ -239,13 +239,25 @@ browser), only display: none counts."
         (setf (getf (node-plist element) :committed-value) value)
         (fire-event element "change" :bubbles t)))))
 
-(defun focus-element-1 (element &key scroll)
+(defun focus-element-1 (element &key scroll (visible :auto))
   "Move the focus to ELEMENT (NIL: nowhere), with the focus events.
-SCROLL: ELEMENT is scrolled into view if it is not (Tab, focus())."
+SCROLL: ELEMENT is scrolled into view if it is not (Tab, focus()).
+VISIBLE: whether ELEMENT matches :focus-visible (it shows a focus ring).
+:AUTO, as Chrome: a text control does; another element does unless the
+user last focused something with the pointer (and pressed no key since)."
   (when (and scroll element (connected-p element))
     (funcall (host-reveal (window-host *window*)) element))
   (let* ((window *window*)
-         (old (window-focus window)))
+         (old (window-focus window))
+         (visible (if (eq visible :auto)
+                      (or (and element (text-control-p element))
+                          (not (wdata :pointer-focus window)))
+                      visible)))
+    (when (and (eq old element) element visible
+               (not (logtest (element-state element) clairn.css:+state-focus-visible+)))
+      (setf (element-state element)
+            (logior (element-state element) clairn.css:+state-focus-visible+))
+      (invalidate :state element))
     (unless (eq old element)
       (when old
         (setf (element-state old)
@@ -264,7 +276,7 @@ SCROLL: ELEMENT is scrolled into view if it is not (Tab, focus())."
         (set-focus-start element)
         (setf (element-state element)
               (logior (element-state element) clairn.css:+state-focus+
-                      (if (text-control-p element) clairn.css:+state-focus-visible+ 0)))
+                      (if visible clairn.css:+state-focus-visible+ 0)))
         (when (text-control-p element)
           (setf (getf (node-plist element) :committed-value) (control-value element)))
         (invalidate :state element)
@@ -297,6 +309,15 @@ focused when it can be; otherwise nothing is, and Tab goes on from it."
   "element.focus(): nothing happens when ELEMENT cannot be focused."
   (when (and (focusable-p element) (focus-rendered-p element))
     (focus-element-1 element :scroll scroll)))
+
+(defun keyboard-input (window)
+  "The user pressed a key: as Chrome, the focused element shows its focus
+ring now, and so do those that scripts focus."
+  (setf (wdata :pointer-focus window) nil)
+  (let ((focus (focused-element window)))
+    (when (and focus (not (logtest (element-state focus) clairn.css:+state-focus-visible+)))
+      (setf (element-state focus) (logior (element-state focus) clairn.css:+state-focus-visible+))
+      (when (in-main-document-p focus) (invalidate :state focus)))))
 
 (defun focus-element (window element)
   (with-window (window) (focus-if-focusable element)))
@@ -356,10 +377,14 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
                                  ((not (element-p n)) nil)
                                (when (focusable-p n) (return n))))
                   (modal (blocking-modal (window-document window))))
+              ;; a ring only on what the keyboard types into
+              (when focusable (setf (wdata :pointer-focus window) t))
               ;; (as Chrome: in a modal dialog or on its backdrop, the
               ;; dialog itself)
-              (focus-element-1 (or focusable
-                                   (and modal (contains-p modal target) modal)))))
+              (let ((element (or focusable
+                                 (and modal (contains-p modal target) modal))))
+                (focus-element-1 element
+                                 :visible (and element (text-control-p element))))))
           (mouse "pointerup")
           (mouse "mouseup" :detail count)
           ;; a disabled control gets no click from the user
@@ -635,6 +660,7 @@ DELETE: :back or :forward removes the character next to a collapsed caret."
 (defun user-type-text (window text)
   "The user typed TEXT.  True when a control (or a key handler) took it."
   (with-window (window)
+    (keyboard-input window)
     (let ((handled nil))
       (loop for c across text
             do (let ((target (focused-element window)))
@@ -728,6 +754,7 @@ the last one, it goes round to the first."
   "The user pressed KEY (a keyword such as :return, :backspace, :tab).
 True when the page took the key (the window should not use it)."
   (with-window (window)
+    (keyboard-input window)
     (let* ((target (focused-element window))
            (proceed (dispatch-key-event window "keydown" key :ctrl ctrl :shift shift
                                                               :alt alt :meta meta))
@@ -814,7 +841,7 @@ True when the page took the key (the window should not use it)."
              (let ((next (next-focus (window-document window) target
                                      (or target (focus-start window)) shift)))
                (when next
-                 (focus-element-1 next :scroll t)
+                 (focus-element-1 next :scroll t :visible t)
                  (setf handled t))))
             (:escape
              (let ((modal (blocking-modal (window-document window))))

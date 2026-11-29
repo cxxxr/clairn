@@ -215,6 +215,34 @@ positioning area (the padding box), when it differs."
                     (mapcar (lambda (r) (if (plusp r) (max 0d0 (+ r spread)) 0d0)) radii)
                     blur (list x y w h radii)))))))))
 
+(defvar *outlines* nil
+  "The outlines of the boxes painted in the current PAINT-ATOMIC, waiting
+to be painted over its content: a list of (x y w h style), newest first.")
+
+(defun note-outline (style x y w h)
+  "Paint the outline of the border box X, Y, W, H (STYLE) later, over the
+content (CSS: outlines are drawn last)."
+  (let ((outline (sref style +outline-style+)))
+    (unless (member outline '(:none :hidden))
+      (push (list x y w h style) *outlines*))))
+
+(defun paint-outlines (outlines)
+  "outline-style auto (the focus ring) is a 2 px ring in the focus ring color."
+  (dolist (o (reverse outlines))
+    (destructuring-bind (x y w h style) o
+      (let* ((auto (eq (sref style +outline-style+) :auto))
+             (width (if auto 2d0 (sref style +outline-width+)))
+             (offset (sref style +outline-offset+))
+             (offset (if (realp offset) offset 0d0))
+             (color (used-color style +outline-color+))
+             (d (+ width offset)))
+        (when (plusp width)
+          (emit :border (- x d) (- y d) (+ w d d) (+ h d d)
+                (list width width width width)
+                (list color color color color)
+                (let ((s (if auto :solid (sref style +outline-style+))))
+                  (list s s s s))))))))
+
 (defun paint-box-decorations (box x y)
   "Background and border of BOX, whose border box is at X, Y."
   (let ((style (box-style box)))
@@ -245,7 +273,8 @@ positioning area (the padding box), when it differs."
           (unless (or (getf (box-plist box) :collapsed-border)
                       (and (member (box-kind box) '(:table :inline-table))
                            (eq (sref style +border-collapse+) :collapse)))
-            (paint-border box style x y w h radii)))))))
+            (paint-border box style x y w h radii))
+          (note-outline style x y w h))))))
 
 (defun hidden-empty-cell-p (box)
   "True for a table cell without content whose empty-cells is hide."
@@ -471,7 +500,8 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
                               #'< :key #'z-index-of))
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
-         (translucent nil) (scaled nil))
+         (translucent nil) (scaled nil)
+         (*outlines* '()) (own-outline '()))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
     (multiple-value-bind (sx sy ox oy) (box-paint-scale box)
@@ -489,6 +519,8 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
               (max (box-height box) (box-scroll-height box) 1d0) nil opacity))
       (paint-positioned (stable-sort negative #'< :key #'z-index-of))
       (paint-box-decorations box x y)
+      ;; the box's own outline is outside its clip: painted at the end
+      (setf own-outline *outlines* *outlines* '())
       (let* ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport))
                         (not (getf (box-plist box) :no-clip))))
              (clip-radii (and clip (style-radii style (box-width box) (box-height box))))
@@ -518,11 +550,13 @@ border box), given that ROOT's border box is at ROOT-X, ROOT-Y."
               ;; positioned boxes inside are clipped and scrolled too
               (paint-positioned others)
               (setf others '())
+              (paint-outlines (shiftf *outlines* '()))
               (when (box-scrollable-p box) (paint-scrollbar box ox oy sy))
               (emit (if clip-radii :unlayer :unclip))
               (paint-escaped-fixed box))
             (setf x ox y oy))))
       (paint-positioned others)
+      (paint-outlines (append *outlines* own-outline))
       (when translucent (emit :unlayer)))
     (when scaled (emit :unscale))
     (when fixed (emit :unfixed))))
@@ -602,6 +636,7 @@ is taller than it."
       (let ((x (+ ox (frag-x frag))) (y (+ oy (frag-y frag)))
             (w (frag-width frag)) (h (frag-height frag)))
         (paint-background style x y w h)
+        (note-outline style x y w h)
         (let ((top (box-border-top box)) (bottom (box-border-bottom box))
               (left (if (frag-first-p frag) (box-border-left box) 0d0))
               (right (if (frag-last-p frag) (box-border-right box) 0d0)))
