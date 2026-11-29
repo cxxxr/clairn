@@ -30,7 +30,7 @@ python3 scripts/explore.py URL --out DIR --steps FILE   # 操作を自分で決�
 | `scroll` | ホイールでスクロールした量が違う | スクロール量、スクロールできる高さ |
 | `view` | クリック、戻る、進むのあとに見えている部分が違う | フラグメントへ飛ばない、戻ったときに位置を戻さない、`scroll-margin` |
 | `moved` | 箱の文書内での動きが Chrome と違う(最初からのレイアウトの差は打ち消してある) | sticky や fixed が付いてこない、スクリプトが動かす箱 |
-| `flicker` | Clairn だけ: 入力のあと、次の入力なしに箱の位置が変わった(ウィンドウに一度別の位置で描かれる) | スクリプトのあとのレイアウトし直しで位置が戻る |
+| `flicker` | Clairn だけ: 入力のあと、次の入力なしに箱の位置が変わった(ウィンドウに一度別の位置で描かれる)。別の文書を読み込んだステップ(リンク、戻る)では、離れてから元の位置に戻った箱だけ(「while the page loaded」と付く) | スクリプトのあとのレイアウトし直しで位置が戻る |
 | `incomplete` | 途中で止まった | どちらかのエラー。レポートの末尾の "said:" を見る |
 
 各項目にはスクリーンショット(`DIR/chrome-NN.png` と `DIR/clairn-NN.png`)と再現のコマンドが付いている。**必ず 2 枚の画像を Read で見比べてから判断する。**
@@ -39,12 +39,14 @@ python3 scripts/explore.py URL --out DIR --steps FILE   # 操作を自分で決�
 - 読み込むたびに内容が変わるページ(広告、ニュース)。疑わしいときはもう一度 explore を流し、2 回とも出るものだけを扱う。
 - 同じ原因から出る二次的なずれ(スクロール位置がずれれば sticky の位置もずれる)。いちばん早いステップの、いちばん外側の箱から見る。
 - Chrome でもスクリプトの都合で URL が変わるもの(遅延読み込みなど)。
+- 別の文書を読み込むステップで、スクリプトがページを組み立てるにつれて箱が押し下げられること。Chrome も読み込み中のページを描く(戻るでは back/forward cache から組み立て済みのページを出すこともある。Clairn にはこのキャッシュがない)。そのため、このステップの `flicker` は行き来した箱だけを数える。
+- `moved`、`url` などの状態は、入力のあとスクリプトが落ち着いてから読む。Chrome は URL、要素の数、スクロール位置が 1 秒変わらず、最近始まったリクエストが残っていないのを待つ。Clairn は `record-frames` の絵(1.5 秒)のあと、スクリプトが idle になるまで(読み込み中のリクエストも)待つ(別の文書を読み込んだときは最初の読み込みと同じ 8 秒まで)。それでも遅いルーターなどで一度だけ出るずれは、もう一度流して確かめる。
 
 ## 3. 再現して原因を突き止める
 
 - まず、レポートに付いている `scripts/clairn-sbcl open URL 操作... "screenshot out.png"` を実行する。`print-url`、`print-scroll`、`eval JS` を挟んで状態を見る(コマンドは `src/browser/window.lisp` の `run-browser-script`)。
-- ウィンドウの描画そのもの(ちらつきなど)は `record-frames on` を最初に入れると、入力ごとにウィンドウが描く絵が `frame STEP N SCROLL [[index,label,x,y,w,h],...]` として出る。本物のウィンドウでは `CLAIRN_WINDOW_TEST="wait 3000;wheel 5;wait 500;shot a.png" scripts/clairn-sbcl open URL`(`src/platform/sbcl-window.lisp`)。
-- Chrome 側の同じ操作: `node scripts/chrome-ref.mjs scenario URL STEPS.json 1280 764`(JSON の文字列の配列。`eval JS` と `screenshot FILE` も使える。高さは Clairn のウィンドウ 800 からツールバーの 36 を引いた 764)。
+- ウィンドウの描画そのもの(ちらつきなど)は `record-frames on` を最初に入れると、入力ごとにウィンドウが描く絵が `frame STEP N SCROLL [[index,label,x,y,w,h],...]` として出る。`index` はそのステップの絵の中で要素ごとに決まった番号(文書順ではない: 前に要素が入っても変わらない)。本物のウィンドウでは `CLAIRN_WINDOW_TEST="wait 3000;wheel 5;wait 500;shot a.png" scripts/clairn-sbcl open URL`(`src/platform/sbcl-window.lisp`)。
+- Chrome 側の同じ操作: `node scripts/chrome-ref.mjs scenario URL STEPS.json 1280 764`(JSON の文字列の配列。`eval JS` と `screenshot FILE` も使える。高さは Clairn のウィンドウ 800 からツールバーの 36 を引いた 764)。`click-on` は要素を(`scroll-behavior: smooth` でも)すぐに見える位置へスクロールし、要素が動かなくなってからクリックする。
 - `data:` URL の小さいページで同じことが起きるか確かめる。起きれば、それがテストになる。
 
 ## 4. 直して確かめる
