@@ -513,18 +513,13 @@ line (or NIL when it is empty)."
           (when line
             (setf width (max width (line-width line)))
             (setf annotation-height (max annotation-height (line-height line))))))
-      ;; Geometry (as Chrome does it): the box is as tall as the base's
-      ;; glyphs plus the annotation's line-height, centered on the glyphs.
-      (let* ((annotation-lh 0d0)
-             (glyphs (+ ascent descent))
-             (center (/ (- ascent descent) 2)))
-        (dolist (entry annotation-lines)
-          (let ((rt (car entry)))
-            (setf annotation-lh
-                  (max annotation-lh (font-line-height (box-style rt)
-                                                       (style-font (box-style rt)))))))
-        (let* ((height (+ glyphs annotation-lh))
-               (above (+ center (/ height 2))))
+      ;; Geometry (as Chrome does it): the box is the box of the base's
+      ;; glyphs, so that in a line it is like text of the base's font.  The
+      ;; annotation is above it, outside of the box: the lines keep the
+      ;; room for it (:ANNOTATION-OVER, see BUILD-LINES).
+      (let* ((glyphs (+ ascent descent)))
+        (let* ((height glyphs)
+               (above ascent))
           (setf (box-width box) width
                 (box-height box) height
                 (box-baseline box) above)
@@ -536,15 +531,47 @@ line (or NIL when it is empty)."
           (dolist (entry annotation-lines)
             (let* ((rt (car entry)) (line (cdr entry))
                    (rt-font (style-font (box-style rt)))
-                   (rt-descent (clairn.platform:font-descent rt-font)))
+                   (rt-ascent (clairn.platform:font-ascent rt-font))
+                   (rt-descent (clairn.platform:font-descent rt-font))
+                   ;; the box of the annotation is the box of its glyphs
+                   ;; (whatever its line-height); it ends where the em box
+                   ;; of the base begins (5 px below the top of the base's
+                   ;; glyphs at 16 px: CJK glyphs have no ink there)
+                   (rt-height (+ rt-ascent rt-descent))
+                   (em-top (- ascent (fround (* 0.88d0 (clairn.platform:font-size font)))))
+                   (rt-y (- em-top rt-height)))
+              ;; (the line was just made, starting at x 0 with its own
+              ;; line-height: it is centered, its baseline at the ascent)
+              (when line
+                (let ((dx (/ (- width (line-width line)) 2))
+                      (dy (- rt-ascent (line-baseline line))))
+                  (incf (line-x line) dx)
+                  (incf (line-y line) dy)
+                  (incf (line-baseline line) dy)
+                  (dolist (f (line-fragments line))
+                    (incf (frag-x f) dx)
+                    (incf (frag-y f) dy)
+                    (incf (frag-baseline f) dy)
+                    (when (eq (frag-kind f) :atomic)
+                      (incf (box-x (frag-box f)) dx)
+                      (incf (box-y (frag-box f)) dy)))))
               (setf (box-lines rt) (and line (list line))
-                    (box-width rt) (if line (line-width line) 0d0)
-                    (box-height rt) (if line (line-height line) 0d0)
-                    (box-x rt) (/ (- width (if line (line-width line) 0d0)) 2)
-                    ;; the annotation's glyphs end 5 px below the top of the
-                    ;; base's glyph box (where CJK glyphs have no ink), as in Chrome
-                    (box-y rt) (- (+ (- above ascent) 5d0 (- rt-descent))
-                                  (if line (line-baseline line) 0d0)))))))
+                    (box-width rt) width
+                    (box-height rt) rt-height
+                    (box-x rt) 0d0
+                    (box-y rt) rt-y)))
+          ;; How far above the box the lines keep room for the annotations:
+          ;; up to the top of the annotation's em box, which sits on the em
+          ;; box of the base (measured in Chrome: the font size of the
+          ;; annotation, less what the base's ascent is taller than its em).
+          (setf (getf (box-plist box) :annotation-over)
+                (let ((over 0d0))
+                  (dolist (entry annotation-lines over)
+                    (setf over
+                          (max over
+                               (- (clairn.platform:font-size
+                                   (style-font (box-style (car entry))))
+                                  (- ascent (clairn.platform:font-size font))))))))))
       ;; A wide annotation may hang over the neighbouring text (not over
       ;; another ruby): negative margins let the neighbours come closer.
       (let* ((excess (/ (- width base-width) 2))
@@ -552,7 +579,15 @@ line (or NIL when it is empty)."
              (limit (if rt
                         (- (/ (clairn.platform:font-size (style-font (box-style rt))) 2) 0.5d0)
                         0d0))
-             (overhang (max 0d0 (min excess limit)))
+             ;; the base is set with space around its characters (half a
+             ;; space at each end): that much may hang over the neighbours
+             (characters (let ((n 0))
+                           (when base-line
+                             (dolist (f (line-fragments base-line))
+                               (when (eq (frag-kind f) :text)
+                                 (incf n (- (frag-end f) (frag-start f))))))
+                           (max n 1)))
+             (overhang (max 0d0 (min (/ excess characters) limit)))
              (siblings (getf (box-plist box) :ruby-siblings)))
         (when (plusp overhang)
           (unless (eq (car siblings) :ruby) (setf (box-margin-left box) (- overhang)))
@@ -626,6 +661,34 @@ Returns the two pieces, or NIL when not even one character fits."
                                  :splittable (seg-splittable segment)))))
           (values (piece (nreverse head)) (piece rest))))))
 
+(defun make-room-for-annotations (line previous content-y em-descent)
+  "Move LINE down when the ruby annotations on it would reach into the
+text of the line PREVIOUS (they may use the room under its baseline).
+Nothing is kept above the first line of a block.  EM-DESCENT: how far
+the em box of the text reaches under a baseline.  (The y of a line is
+relative to the content box at CONTENT-Y; its fragments are not.)"
+  (when previous
+    (let ((top nil))
+      (dolist (f (line-fragments line))
+        (when (and (eq (frag-kind f) :atomic) (eq (box-kind (frag-box f)) :ruby))
+          (let* ((box (frag-box f))
+                 (over (getf (box-plist box) :annotation-over 0d0))
+                 (annotation-top (- (box-y box) over)))
+            (setf top (if top (min top annotation-top) annotation-top)))))
+      (when top
+        (let* ((line-top (+ content-y (line-y line)))
+               ;; the room under the em box of the text of the line before
+               (limit (min line-top (+ (line-baseline previous) em-descent)))
+               (shift (- limit top)))
+          (when (> shift 0.01d0)
+            (incf (line-y line) shift)
+            (incf (line-baseline line) shift)
+            (dolist (f (line-fragments line))
+              (incf (frag-y f) shift)
+              (incf (frag-baseline f) shift)
+              (when (eq (frag-kind f) :atomic)
+                (incf (box-y (frag-box f)) shift)))))))))
+
 (defun build-lines (box segments content-width fctx definite-height cx cy
                     &key nowrap ruby)
   "Put SEGMENTS on lines for the block container BOX, whose content box
@@ -664,6 +727,9 @@ Returns the lines; their coordinates are relative to the content box."
                               y (- right left (if first-line text-indent 0d0))
                               strut-font strut-height
                               (and (not forced) (not (null queue))))))
+                   (make-room-for-annotations
+                    line (first lines) content-y
+                    (fround (* 0.12d0 (clairn.platform:font-size strut-font))))
                    (push line lines)
                    (setf y (+ (line-y line) (line-height line)))))
                (setf current (make-pending-line) first-line nil))
@@ -981,8 +1047,16 @@ CONTAINER): positions the fragments and aligns them."
                                      baseline)))
                        (t (setf top (- (- shift) baseline))))
                  (when top
-                   (setf above (max above (- top))
-                         below (max below (+ top outer-height))))
+                   (if (eq (box-kind box) :ruby)
+                       ;; a ruby is in the line like the text of its base:
+                       ;; its line-height decides, not the box of its glyphs
+                       (let ((half (/ (- (font-line-height bstyle (style-font bstyle))
+                                         outer-height)
+                                      2)))
+                         (setf above (max above (- half top))
+                               below (max below (+ top outer-height half))))
+                       (setf above (max above (- top))
+                             below (max below (+ top outer-height)))))
                  (push (make-frag :kind :atomic :box box :x pen :y (or top 0d0)
                                   :width outer-width :height outer-height
                                   :baseline 0d0)

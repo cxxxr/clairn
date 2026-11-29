@@ -7,7 +7,37 @@
 getBoundingClientRect at scroll position 0); zeros when it has no box."
   (let ((box (element-box element)))
     (if box
-        (box-absolute-rect box)
+        (multiple-value-bind (x y w h) (box-absolute-rect box)
+          ;; a ruby whose annotation hangs over its neighbours: without
+          ;; the parts that hang over
+          (when (eq (box-kind box) :ruby)
+            (let ((left (max 0d0 (- (box-margin-left box))))
+                  (right (max 0d0 (- (box-margin-right box)))))
+              (incf x left)
+              (decf w (+ left right))))
+          ;; the base of a ruby (<rb>) is as wide as the ruby with its
+          ;; annotation: the base is set with space around its characters
+          (let* ((base (box-parent box))
+                 (ruby (and base (null (box-node base)) (box-parent base))))
+            (when (and ruby (eq (box-kind ruby) :ruby) (eq (box-kind box) :inline)
+                       (eq (getf (box-plist ruby) :base) base)
+                       (string= (element-local-name element) "rb"))
+              (multiple-value-bind (rx ry) (box-absolute-position ruby)
+                (declare (ignore ry))
+                (setf x rx w (box-width ruby)))))
+          ;; the boxes that a transform scales, from the inside out
+          (do ((b box (box-parent b)))
+              ((null b))
+            (when (and (box-style b) (consp (sref (box-style b) +transform+)))
+              (multiple-value-bind (sx sy ox oy) (box-paint-scale b)
+                (when sx
+                  (multiple-value-bind (bx by) (box-absolute-position b)
+                    (let ((cx (+ bx ox)) (cy (+ by oy)))
+                      (setf x (+ cx (* sx (- x cx)))
+                            y (+ cy (* sy (- y cy)))
+                            w (* w sx)
+                            h (* h sy))))))))
+          (values x y w h))
         (values 0d0 0d0 0d0 0d0))))
 
 (defun dump-boxes (root &optional (out *standard-output*) (depth 0))
