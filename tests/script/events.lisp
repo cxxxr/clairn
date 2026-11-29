@@ -172,6 +172,21 @@
     (is-equal "true,false"
               (js w "var ee = e; ee.remove(); document.body.append(ee); [ee.open, ee.matches(':modal')].join()"))))
 
+(deftest dialog-toggle-and-beforetoggle-events
+  ;; as Chrome: show(), showModal() and close() fire beforetoggle (it
+  ;; cancels the opening) at once and toggle from a task; toggle events
+  ;; that are still pending become one
+  (js-all "<!doctype html><body><dialog id=d>x</dialog><script>var log = []; for (const t of ['beforetoggle', 'toggle', 'close']) d.addEventListener(t, e => log.push(t + ':' + (e.oldState || '') + '>' + (e.newState || '') + ':' + e.cancelable + ':' + e.constructor.name + ':' + d.open)); d.addEventListener('beforetoggle', e => { if (window.cancelIt && e.newState == 'open') e.preventDefault() });</script>"
+    "d.show(); log.push('after show'); d.close(); 1" nil
+    "log.join(' ')"
+    "beforetoggle:closed>open:true:ToggleEvent:false after show beforetoggle:open>closed:false:ToggleEvent:true close:>:false:Event:false toggle:closed>closed:false:ToggleEvent:false"
+    "log = []; d.showModal(); d.close(); d.show(); 1" nil
+    "log.join(' ')"
+    "beforetoggle:closed>open:true:ToggleEvent:false beforetoggle:open>closed:false:ToggleEvent:true beforetoggle:closed>open:true:ToggleEvent:false close:>:false:Event:true toggle:closed>open:false:ToggleEvent:true"
+    "log = []; d.close(); cancelIt = true; d.showModal(); log.push('open=' + d.open); d.show(); log.push('open=' + d.open); 1" nil
+    "log.join(' ')"
+    "beforetoggle:open>closed:false:ToggleEvent:true beforetoggle:closed>open:true:ToggleEvent:false open=false beforetoggle:closed>open:true:ToggleEvent:false open=false toggle:open>closed:false:ToggleEvent:false close:>:false:Event:false"))
+
 (deftest keyboard-selection-in-text-controls
   ;; as Chrome: Shift and the keys that move the caret select, from where
   ;; the selection began; Ctrl+A selects all; what is typed replaces the

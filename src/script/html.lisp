@@ -917,6 +917,33 @@ descendant, else the dialog itself."
                    (or (candidate t) (candidate nil) dialog)))))
       (focus-element-1 control))))
 
+;;; ---- toggle events (dialog and popover)
+
+(defun fire-beforetoggle (element old new &key cancelable)
+  "Fire beforetoggle at ELEMENT; true unless canceled."
+  (fire-event element "beforetoggle" :iface "ToggleEvent" :cancelable cancelable
+              :fields (list "oldState" (js-string old) "newState" (js-string new))))
+
+(defun toggle-event-pending-p (element)
+  (getf (node-plist element) :toggle-task))
+
+(defun queue-toggle-event (element old new)
+  "Queue a task that fires toggle at ELEMENT (HTML: \"queue a ... toggle
+event task\"): a task still pending is canceled and its old state kept,
+so that one event reports the change."
+  (let ((pending (getf (node-plist element) :toggle-task)))
+    (when pending
+      (setf old (car pending))
+      (setf (cdr pending) :canceled)))
+  (let ((tracker (cons old nil)))
+    (setf (getf (node-plist element) :toggle-task) tracker)
+    (queue-task (lambda ()
+                  (unless (eq (cdr tracker) :canceled)
+                    (setf (getf (node-plist element) :toggle-task) nil)
+                    (fire-event element "toggle" :iface "ToggleEvent"
+                                :fields (list "oldState" (js-string old)
+                                              "newState" (js-string new))))))))
+
 (defun open-dialog (dialog modal)
   "show() and showModal()."
   (when (has-attribute dialog "open")
@@ -925,19 +952,29 @@ descendant, else the dialog itself."
     (dom-throw "InvalidStateError" "The dialog is already open"))
   (when modal
     (unless (connected-p dialog)
-      (dom-throw "InvalidStateError" "The dialog is not in a document"))
+      (dom-throw "InvalidStateError" "The dialog is not in a document")))
+  (unless (fire-beforetoggle dialog "closed" "open" :cancelable t)
+    (return-from open-dialog nil))
+  (when (has-attribute dialog "open")
+    (return-from open-dialog nil))
+  (when modal
     (setf (getf (node-plist dialog) :modal) t)
     (let ((document (node-document dialog)))
       (setf (getf (node-plist document) :top-layer)
             (append (remove dialog (top-layer document)) (list dialog)))))
   (set-attribute dialog "open" "")
   (invalidate :state dialog)
+  (queue-toggle-event dialog "closed" "open")
   (setf (getf (node-plist dialog) :previously-focused) (window-focus *window*))
   (dialog-focusing-steps dialog))
 
 (defun close-dialog (dialog result)
   "Close DIALOG with the return value RESULT (NIL: keep it), as
 close(), a form with method=dialog and the Escape key."
+  (when (has-attribute dialog "open")
+    (fire-beforetoggle dialog "open" "closed")
+    (unless (has-attribute dialog "open")
+      (return-from close-dialog nil)))
   (when (has-attribute dialog "open")
     (let* ((plist (node-plist dialog))
            (was-modal (getf plist :modal))
@@ -958,7 +995,13 @@ close(), a form with method=dialog and the Escape key."
                      (let ((focus (window-focus *window*)))
                        (and focus (contains-p dialog focus)))))
         (focus-element-1 previous))
-      (queue-task (lambda () (fire-event dialog "close"))))))
+      ;; (as Chrome: a toggle event still pending comes after close)
+      (cond ((toggle-event-pending-p dialog)
+             (queue-task (lambda () (fire-event dialog "close")))
+             (queue-toggle-event dialog "open" "closed"))
+            (t
+             (queue-toggle-event dialog "open" "closed")
+             (queue-task (lambda () (fire-event dialog "close"))))))))
 
 (defun dialog-cancel (dialog)
   "The user asked to close DIALOG (Escape): cancel, then close unless canceled."
