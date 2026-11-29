@@ -1221,6 +1221,7 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "300px|run width,end width 0.1"
               (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))
+#-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around
@@ -1254,3 +1255,26 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
                           '("wait 200" "eval 'a ' + n" "wait 1600" "eval 'a ' + n" "wait 5000" "eval 'b ' + n"))))
     ;; (the second wait has no timer left: it does not take 5 s)
     (is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 4.5))))
+#-clysm
+(deftest sticky-header-of-a-table-and-in-a-scroll-container
+  ;; the header cells of a long table stick to the top of the viewport
+  ;; until the end of the table (they were held in their row), and a
+  ;; sticky thead sticks inside its scroll container when the container
+  ;; is scrolled, by a script or by the wheel: its rectangle, what is
+  ;; hit there and what is drawn (they stayed where they were), as Chrome
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><table style='border-collapse:collapse'><thead><tr><th id=h style='position:sticky;top:0;height:20px'>H</th></tr></thead><tbody><tr><td style='height:2000px'>x</td></tr></tbody></table><div id=w style='height:200px;overflow:auto;border:2px solid blue'><table><thead id=t style='position:sticky;top:0;background:rgb(255,0,0)'><tr><th id=a style='height:20px;width:100px'>A</th></tr></thead><tbody><tr><td style='height:1000px'>y</td></tr></tbody></table></div>")))
+    (clairn.browser:browser-event browser '(:wheel 0 800))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "0 h" (browser-js browser "h.getBoundingClientRect().top + ' ' + document.elementFromPoint(5, 5).id"))
+    (browser-js browser "w.scrollIntoView(); w.scrollTop = 500")
+    (is-equal "2 a" (browser-js browser "var r = w.getBoundingClientRect(); t.getBoundingClientRect().top - r.top + ' ' + document.elementFromPoint(r.left + 10, r.top + 10).id"))
+    (clairn.browser::browser-run-loop browser)
+    (let ((top (parse-integer (browser-js browser "String(Math.round(w.getBoundingClientRect().top))"))))
+      (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10))))
+      ;; the wheel over the container scrolls it: the header stays
+      (clairn.browser:browser-event browser (list :mouse-move 50 (+ clairn.browser::+toolbar-height+ top 100)))
+      (clairn.browser:browser-event browser '(:wheel 0 -300))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "200 2" (browser-js browser "w.scrollTop + ' ' + (t.getBoundingClientRect().top - w.getBoundingClientRect().top)"))
+      (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10)))))))

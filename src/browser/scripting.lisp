@@ -566,7 +566,12 @@ when ELEMENT is inside a fixed box."
 (defun make-page-host (page)
   (flet ((hook (name) (page-hook page name)))
     (clairn.script:make-host
-     :flush-layout (lambda () (page-flush page))
+     :flush-layout (lambda ()
+                     (prog1 (page-flush page)
+                       ;; scrolled scroll containers move the sticky boxes in them
+                       (when (page-boxes page)
+                         (clairn.layout:apply-sticky-positions
+                          (page-boxes page) (page-scroll-y page) (page-scroll-x page)))))
      :invalidate (lambda (kind node &optional detail) (page-invalidate page kind node detail))
      :element-rect (lambda (element)
                      (clairn.layout:element-rect element :scroll-x (page-scroll-x page)

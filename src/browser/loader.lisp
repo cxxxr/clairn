@@ -197,7 +197,7 @@ fetched (several at a time)."
                   ((style-element-p owner)
                    ;; parsed once, as long as the text stays the same: the
                    ;; rules that scripts insert (CSSOM) live in the sheet
-                   (let* ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
+                   (let ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
                           (sheet (clairn.script:element-stylesheet owner)))
                      (unless (and cache (eq (cdr cache) sheet))
                        (load-imports sheet encoding 0))
@@ -559,8 +559,8 @@ out again (a few times at most)."
     ;; (a page laid out again while scrolled must not move them back)
     (setf (getf (page-data page) :boxes) viewport)
     (adjust-scroll-anchor page)
-    (when (or (plusp (page-scroll-y page)) (plusp (page-scroll-x page)))
-      (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page)))
+    ;; (and the scroll containers to where they are scrolled)
+    (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page))
     viewport))
 
 ;;; ---- scroll anchoring
@@ -723,12 +723,12 @@ unless the anchor went or the styles around it changed."
            (let* ((response (fetch-resource url-string))
                   (image (and response
                               (< (clairn.net:response-status response) 400)
-                              (ignore-errors
+                              (handler-case
                                (let ((body (clairn.net:response-body response)))
                                  ;; (svg-text.lisp)
                                  (add-svg-file-text
                                   (clairn.platform:decode-image (expand-svg-file body))
-                                  body))))))
+                                  body)) (error () nil)))))
              (setf (gethash url-string *image-cache*) (or image :failed))
              image)))))
 
@@ -765,7 +765,7 @@ layout knows their sizes."
   (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
   (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
                                     (coerce (page-height page) 'double-float)))
-  (let* ((document (page-document page))
+  (let ((document (page-document page))
          (urls '()))
     (clairn.dom:do-descendants (node document)
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
@@ -847,7 +847,7 @@ layout knows their sizes."
           (progn
             (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
             (setf (gethash key *svg-cache*)
-                  (ignore-errors
+                  (handler-case
                    (let ((image (clairn.platform:decode-svg (string-to-utf8 text) width height)))
                      (when (and image (not (clairn.platform:svg-text-supported-p))
                                 (svg-has-text-p element))
@@ -855,11 +855,11 @@ layout knows their sizes."
                        (draw-svg-text image element
                                       :fill (if (clairn.css:color-p fill) fill nil)
                                       :color (svref style clairn.css:+color+)))
-                     image))))))))
+                     image) (error () nil))))))))
 
 (setf clairn.layout:*frame-hit-test*
       (lambda (element x y)
-        (let ((page (ignore-errors (frame-page-laid-out element))))
+        (let ((page (handler-case (frame-page-laid-out element) (error () nil))))
           (and page (page-boxes page)
                (clairn.layout:hit-test (page-boxes page) x y)))))
 
@@ -869,16 +869,18 @@ layout knows their sizes."
   "The display list of the document in the iframe ELEMENT, or NIL."
   (when (< *frame-depth* 3)
     (let ((*frame-depth* (1+ *frame-depth*)))
-      (ignore-errors
+      (handler-case
        (let ((page (frame-page-laid-out element)))
          (and page (page-boxes page)
               (let ((items (paint-page page)))
-                (and (plusp (length items)) items))))))))
+                (and (plusp (length items)) items)))) (error () nil)))))
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
   (when (page-window page) (page-flush page))
   (unless (page-boxes page) (layout-page page))
+  ;; a scroll container may have scrolled: the sticky boxes in it follow
+  (clairn.layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))
   (setf (page-paint-dirty page) nil)
   (let ((clairn.paint:*image-for-url* #'cached-image)
         (clairn.paint:*svg-image* #'svg-element-image)
