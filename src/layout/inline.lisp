@@ -586,7 +586,7 @@ line (or NIL when it is empty)."
       (let* ((excess (/ (- width base-width) 2))
              (rt (first annotations))
              (limit (if rt
-                        (- (/ (clairn.platform:font-size (style-font (box-style rt))) 2) 0.5d0)
+                        (/ (clairn.platform:font-size (style-font (box-style rt))) 2)
                         0d0))
              ;; the base is set with space around its characters (half a
              ;; space at each end): that much may hang over the neighbours
