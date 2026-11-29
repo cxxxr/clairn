@@ -148,6 +148,7 @@ or its parent); else the current window."
     (:bool `(value-to-boolean ,form))
     (:node `(unwrap-node ,form))
     (:node! `(unwrap-node! ,form))
+    (:range-node `(range-boundary-node ,form))
     (:fn `(let ((f ,form)) (if (callable-p f) f nil)))))
 
 (defun convert-ret-form (type form)
@@ -178,13 +179,17 @@ number of required arguments."
                         (incf i))))))
     (values (nreverse bindings) required)))
 
+(defvar *calling-window* nil
+  "The window whose script called a member of another window (a frame, its parent).")
+
 (defun in-window-form (this-var type form)
   "FORM, run inside the window THIS-VAR when the interface is that of windows
 and the call came from another window (a frame and its parent)."
   (if (eq type 'window)
       `(if (eq ,this-var *window*)
            ,form
-           (with-window (,this-var) ,form))
+           (let ((*calling-window* *window*))
+             (with-window (,this-var) ,form)))
       form))
 
 (defun this-binding (this-var type)
@@ -371,6 +376,23 @@ NEW-TARGET (a subclass gets its own prototype)."
 (defun unwrap-node! (value)
   (or (unwrap-node value)
       (js-type-error "The argument is not a Node")))
+
+(defun range-boundary-node (value)
+  "The node that VALUE is as a boundary point of a range.  An Attr is not
+a node here: it is stood for by an empty, parentless fragment whose
+JavaScript object is the Attr (its length is 0 and it has no parent, as
+the DOM Standard says of attributes)."
+  (or (unwrap-node value)
+      (let ((data (and (host-object-p value) (host-object-data value))))
+        (if (and data (typep data 'attr-ref))
+            (let ((table (or (gethash :attr-proxies (window-data *window*))
+                             (setf (gethash :attr-proxies (window-data *window*))
+                                   (make-hash-table :test 'eq)))))
+              (or (gethash data table)
+                  (let ((proxy (make-document-fragment (window-document *window*))))
+                    (setf (node-js proxy) value)
+                    (setf (gethash data table) proxy))))
+            (js-type-error "The argument is not a Node")))))
 
 (defun unwrap (value)
   "The Lisp object behind VALUE: the data of a host object, the window for

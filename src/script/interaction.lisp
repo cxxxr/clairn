@@ -71,6 +71,7 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
               (when (connected-p element)
                 (fire-event element "input" :bubbles t :composed t)
                 (fire-event element "change" :bubbles t)))
+             ((control-disabled-p element))   ; a listener may have disabled it
              ((member type '("submit" "image") :test #'string=)
               (let ((form (control-form element)))
                 (when form (request-submit form element))))

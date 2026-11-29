@@ -92,7 +92,13 @@ timers, for at most about BUDGET-MS.  True when anything ran."
           (setf (event-loop-timers loop)
                 (merge 'list (event-loop-timers loop) (list timer) #'< :key #'timer-due)))
         (setf ran t)
-        (run-task loop (timer-function timer)))
+        (run-task loop (timer-function timer))
+        ;; the tasks that the timer posted come before the next timer:
+        ;; they were queued first
+        (loop
+          (let ((task (pop (event-loop-tasks loop))))
+            (unless task (return))
+            (run-task loop task))))
       (when (> (- (now) start) budget-ms) (return)))
     (let ((delay (next-delay loop)))
       (when delay (clairn.platform:schedule-tick delay)))

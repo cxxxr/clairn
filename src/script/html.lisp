@@ -34,7 +34,8 @@
       (ecase part
         (:hash (setf (clairn.url:url-fragment copy)
                      (let ((v (strip #\# value)))
-                       (if (zerop (length v)) nil (clairn.url:percent-encode v :fragment)))))
+                       ;; an empty fragment stays a fragment ("#"), as location.hash = "" wants
+                       (clairn.url:percent-encode v :fragment))))
         (:search (setf (clairn.url:url-query copy)
                        (let ((v (strip #\? value)))
                          (if (zerop (length v)) nil (clairn.url:percent-encode v :query)))))
