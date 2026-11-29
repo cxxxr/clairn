@@ -799,6 +799,46 @@ positioned BOX."
                 (shift-inline-box box dx dy)
                 (progn (incf (box-x box) dx) (incf (box-y box) dy)))))))))
 
+(defun transform-translation (box)
+  "How far the transform and translate properties move BOX: dx and dy.
+(Only the translation of a transform is applied; scaling and rotation are
+not.)"
+  (let* ((style (box-style box))
+         (transform (sref style +transform+))
+         (translate (sref style +translate+))
+         (dx 0d0) (dy 0d0))
+    (flet ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
+           (y (v) (or (resolve-lp v (box-height box) nil) 0d0)))
+      (when (consp translate)
+        (incf dx (x (first translate)))
+        (incf dy (y (second translate))))
+      (when (consp transform)
+        (dolist (f transform)
+          (let ((args (rest f)))
+            (case (first f)
+              ((:translate :translate3d)
+               (when (first args) (incf dx (x (first args))))
+               (when (second args) (incf dy (y (second args)))))
+              (:translatex (when (first args) (incf dx (x (first args)))))
+              (:translatey (when (first args) (incf dy (y (first args)))))
+              (:matrix
+               (when (and (= (length args) 6) (realp (fifth args)) (realp (sixth args)))
+                 (incf dx (coerce (fifth args) 'double-float))
+                 (incf dy (coerce (sixth args) 'double-float)))))))))
+    (values dx dy)))
+
+(defun apply-transform-translations (root)
+  "Shift the boxes under ROOT that a transform translates."
+  (do-boxes (box root)
+    (let ((style (box-style box)))
+      (when (and style (box-node box) (not (box-pseudo box))
+                 (not (member (box-kind box) '(:text :marker :inline :viewport)))
+                 (or (consp (sref style +transform+)) (consp (sref style +translate+))))
+        (multiple-value-bind (dx dy) (transform-translation box)
+          (unless (and (zerop dx) (zerop dy))
+            (incf (box-x box) dx)
+            (incf (box-y box) dy)))))))
+
 (defun shift-inline-box (box dx dy)
   "Move the fragments of the inline BOX and of the boxes inside it."
   (labels ((walk (b)
@@ -839,6 +879,7 @@ the page."
                  (dolist (box batch)
                    (layout-positioned box))))
       (apply-relative-positions viewport)
+      (apply-transform-translations viewport)
       (setf (box-scroll-width viewport) *viewport-width*
             (box-scroll-height viewport) *viewport-height*)
       (let ((bottom (+ (box-y root) (box-height root)

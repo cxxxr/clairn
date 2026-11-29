@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Compare layout: scripts/compare-rects.py OURS.jsonl CHROME.jsonl [TOLERANCE] [-v]
+"""Compare layout: scripts/compare-rects.py OURS.jsonl CHROME.jsonl [TOLERANCE] [-v] [--relative]
 
 Both files have one JSON object per element in tree order with x, y, w, h
 (the output of `clairn rects URL` and `scripts/chrome-ref.mjs rects URL`).
 When the two trees differ (pages that scripts build), the elements are
-paired by aligning the two sequences of element names.
+paired by aligning the two sequences of element names.  With --relative
+an element also agrees when it is as far below the element before it as
+in Chrome (for pages whose content differs from load to load).
 An element agrees when each of the four numbers is within TOLERANCE px
 (default 2) or 2 %."""
 import json, sys
@@ -14,6 +16,8 @@ chrome = [json.loads(l) for l in open(sys.argv[2]) if l.startswith('{')]
 args = [a for a in sys.argv[3:] if not a.startswith('-')]
 tol = float(args[0]) if args else 2.0
 verbose = '-v' in sys.argv
+relative = '--relative' in sys.argv
+previous = None
 
 pairs = list(zip(ours, chrome))
 if len(ours) != len(chrome) or any(o['el'] != c['el'] for o, c in pairs):
@@ -42,7 +46,14 @@ for o, c in pairs:
     n += 1
     def close(a, b):
         return abs(a - b) <= tol or abs(a - b) <= 0.02 * max(abs(a), abs(b))
-    if not all(close(o[k], c[k]) for k in 'xywh'):
+    ok = all(close(o[k], c[k]) for k in 'xywh')
+    if not ok and relative and previous:
+        # the same place relative to the element before it: content above
+        # that differs between two loads (advertisements) only shifts it
+        ok = (all(close(o[k], c[k]) for k in 'xwh')
+              and close(o['y'] - previous[0]['y'], c['y'] - previous[1]['y']))
+    previous = (o, c)
+    if not ok:
         bad += 1
         if verbose or shown < 40:
             shown += 1

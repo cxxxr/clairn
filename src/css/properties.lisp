@@ -514,6 +514,16 @@ or first/last baseline."
                                     (mapcar #'list (split-on-ws args)))))))
             (push (cons (keyword-of (fn-name v)) args) result))))))
 
+(defun p-translate (values)
+  "none, or one to three lengths (the first two may be percentages): a
+list (x y)."
+  (if (eq (value-keyword (single values)) :none)
+      :none
+      (and (<= 1 (length values) 3)
+           (let ((x (parse-length-percentage (first values)))
+                 (y (if (second values) (parse-length-percentage (second values)) 0d0)))
+             (and x y (list x y))))))
+
 (defun p-track-size (v)
   (cond ((eq (value-keyword v) :auto) :auto)
         ((member (value-keyword v) '(:min-content :max-content)) (value-keyword v))
@@ -816,6 +826,7 @@ or first/last baseline."
   ("outline-offset" nil 0d0 #'p-length)
   ("box-shadow" nil :none (p-shadow-list t))
   ("transform" nil :none #'p-transform)
+  ("translate" nil :none #'p-translate)
   ("transform-origin" nil nil #'p-raw)
   ("content" nil :normal #'p-content)
   ("counter-reset" nil :none (p-counter-list 0))
