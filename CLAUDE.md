@@ -34,6 +34,23 @@ scripts/test-sbcl clairn/html-tests
 scripts/test-clysm clairn/html-tests
 ```
 
+## スクリプティング
+
+`clairn/script`(`src/script/`)が JavaScript エンジンと DOM をつなぐ。レイアウトやネットワークなど
+ブラウザに聞くことは、`host` 構造体のクロージャを通す(`src/browser/scripting.lisp` が与える)。
+Web API の周辺部分は `src/script/prelude.js` に JavaScript で書いてある。変えたら
+`scripts/gen-script-prelude` で `prelude-source.lisp` を作り直す。
+
+```sh
+scripts/clairn-sbcl open URL "click-on .new-todo" "type text" "key Enter" "print-text .todo-list"
+scripts/clairn-sbcl eval URL 'document.title'     # スクリプトを実行したページで式を評価する
+scripts/clairn-sbcl screenshot URL out.png --nojs # スクリプトを実行しない(M1〜M6 の確認)
+scripts/check-m7                                  # TodoMVC を SBCL と clysm で操作して確かめる
+scripts/wpt-run                                   # WPT の一部(dom/)を実行する
+```
+
+エンジン(`src/js/`)に頼みたいことは `docs/js-engine-requests.md` に書く。
+
 `third_party/html5lib-tests` は submodule(tree-construction が残っている最後のコミット 9329e64 に固定)。
 
 ## 共有パッケージの名前
