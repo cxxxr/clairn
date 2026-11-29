@@ -23,7 +23,7 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image*))
+           #:*image-for-url* #:*svg-image* #:*frame-items*))
 
 (in-package :clairn.paint)
 
@@ -31,6 +31,10 @@
 
 (defvar *image-for-url* nil
   "A function of a URL string that returns the decoded image, or NIL.")
+
+(defvar *frame-items* nil
+  "A function of an iframe element: the display list of the document it
+shows, laid out for the content box of the iframe, or NIL.")
 
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
@@ -344,6 +348,18 @@ of the table BOX is at X, Y)."
       (setf image (funcall *svg-image* (box-node box) style cw ch)))
     (when (visible-p style)
       (cond
+        ((and (null image) *frame-items* (> cw 0) (> ch 0)
+              (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
+              (string= (clairn.dom:element-local-name (box-node box)) "iframe")
+              (let ((items (funcall *frame-items* (box-node box))))
+                (when items
+                  ;; the document of the frame, in the content box
+                  (emit :clip cx cy cw ch)
+                  (emit :origin cx cy)
+                  (loop for item across items do (vector-push-extend item *items*))
+                  (emit :unorigin)
+                  (emit :unclip)
+                  t))))
         (image
          (let* ((iw (coerce (clairn.platform:image-width image) 'double-float))
                 (ih (coerce (clairn.platform:image-height image) 'double-float))
@@ -704,6 +720,7 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
         (height (clairn.platform:canvas-height canvas))
         (dx (- origin-x scroll-x)) (dy (- origin-y scroll-y))
         (fixed-depth 0)
+        (origins '())            ; the dx, dy outside the :origin items open
         (scales '()))            ; (ox oy sx sy) of the :scale items open, innermost first
     (declare (double-float dx dy))
     (loop for item across items
@@ -717,6 +734,12 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
                  (:unclip (clairn.platform:canvas-pop-clip canvas))
                  (:unlayer (clairn.platform:canvas-pop-layer canvas))
                  (:unscale (pop scales))
+                 ;; the display list of a frame: its coordinates start at
+                 ;; the content box of the iframe
+                 (:origin (push (cons dx dy) origins)
+                  (incf dx (svref item 1)) (incf dy (svref item 2)))
+                 (:unorigin (let ((saved (pop origins)))
+                              (when saved (setf dx (car saved) dy (cdr saved)))))
                  (:scale
                   ;; (the point that stays in place is itself inside the
                   ;; scales around it)

@@ -436,12 +436,25 @@ layout knows their sizes."
                   (ignore-errors
                    (clairn.platform:decode-svg (string-to-utf8 text) width height))))))))
 
+(defvar *frame-depth* 0)
+
+(defun frame-display-list (element)
+  "The display list of the document in the iframe ELEMENT, or NIL."
+  (when (< *frame-depth* 3)
+    (let ((*frame-depth* (1+ *frame-depth*)))
+      (ignore-errors
+       (let ((page (frame-page-laid-out element)))
+         (and page (page-boxes page)
+              (let ((items (paint-page page)))
+                (and (plusp (length items)) items))))))))
+
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
   (when (page-window page) (page-flush page))
   (unless (page-boxes page) (layout-page page))
   (setf (page-paint-dirty page) nil)
   (let ((clairn.paint:*image-for-url* #'cached-image)
-        (clairn.paint:*svg-image* #'svg-element-image))
+        (clairn.paint:*svg-image* #'svg-element-image)
+        (clairn.paint:*frame-items* #'frame-display-list))
     (setf (getf (page-data page) :display-list)
           (clairn.paint:paint-document (page-boxes page)))))
