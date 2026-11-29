@@ -69,7 +69,8 @@ expr = '''window.__visibleText = (() => {
   };
   for (let n; (n = walker.nextNode());) {
     const e = n.parentElement;
-    if (!e || !n.data.trim()) continue;
+    if (!e) continue;
+    if (!n.data.trim()) { out.push(' '); continue; }   // (white space between two elements)
     range.selectNodeContents(n);
     if (![...range.getClientRects()].some((r) => r.width > 0 && r.height > 0)) continue;
     if (getComputedStyle(e).visibility !== 'visible' || isClipped(e)) continue;
@@ -83,7 +84,7 @@ expr = '''window.__visibleText = (() => {
 JSON.stringify({
   text: window.__visibleText,
   images: [...document.images].filter((i) => i.naturalWidth > 0 && i.getClientRects().length > 0 && i.getBoundingClientRect().width > 0).length,
-  links: [...document.querySelectorAll('a[href]')].filter((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length,
+  links: [...document.querySelectorAll('a[href]')].filter((a) => { const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0 && a.checkVisibility(); }).length,
   height: document.documentElement.scrollHeight })'''
 chrome = subprocess.run(['node', os.path.join(here, 'chrome-ref.mjs'), 'eval', url, expr] +
                         ([] if js else ['--nojs']), capture_output=True, text=True, timeout=120)

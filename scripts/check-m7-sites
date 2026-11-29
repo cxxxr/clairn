@@ -1,6 +1,7 @@
 #!/bin/sh
-# M7: the target sites can be viewed with their scripts running, on SBCL and
-# clysm.  For each site:
+# M7 and the final goal: the target sites can be viewed with their scripts
+# running, on SBCL and clysm (Wikipedia, NHK, GitHub, Yahoo! JAPAN, Zenn and an
+# article of Zenn).  For each site:
 #   readable  scripts/check-readable.py --js (the text Chrome shows is shown,
 #             nothing overlaps or is cut off, images and links are there)
 #   layout    scripts/layout-diff --js --relative: the border boxes of the
@@ -17,7 +18,13 @@ quiet='^;\|^[0-9]*: \|^    at \|^\[\(error\|warn\|log\|info\)\]\|^https://goo\.g
 
 site() {   # site IMPL URL LINK-SELECTOR
   echo "== $1 $2"
-  python3 "$here/check-readable.py" "$2" "$1" --js 2>&1 | grep -v "$quiet" | grep -v 'ok  ' && status=1
+  readable=$(python3 "$here/check-readable.py" "$2" "$1" --js 2>&1 | grep -v "$quiet")
+  # (the lines of the checks that fail, with their details)
+  if echo "$readable" | grep -q 'FAIL'; then
+    echo "$readable" | grep -v 'ok  '; status=1
+  else
+    echo "readable ok    text, overlap, hidden, images, links, height"
+  fi
   result=$("$here/layout-diff" "$2" --js --relative $( [ "$1" = clysm ] && echo --clysm ) 2>/dev/null | tail -1)
   percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
   if [ -n "$percent" ] && [ "${percent%.*}" -ge 85 ]; then
@@ -36,9 +43,14 @@ site() {   # site IMPL URL LINK-SELECTOR
 }
 
 for impl in "$@"; do
+  site "$impl" https://ja.wikipedia.org/wiki/Common_Lisp '#mw-content-text p a[href*="/wiki/"]'
   site "$impl" https://www.nhk.or.jp/ 'a[href*="/nhkone/"]'
   site "$impl" https://github.com/cxxxr/clysm 'a[href$="/clysm/issues"]'
   site "$impl" https://www.yahoo.co.jp/ 'a[href*="news.yahoo.co.jp/pickup"]'
   site "$impl" https://zenn.dev/ 'a[href^="/topics"], a[href*="/articles/"]'
+  # (an article of Zenn: the one that the top page links to first)
+  article=$("$here/clairn-$impl" eval https://zenn.dev/ \
+            'document.querySelector("a[href*=\"/articles/\"]").href' 2>/dev/null | grep '^https://zenn.dev/' | head -1)
+  [ -n "$article" ] && site "$impl" "$article" 'a[href^="/topics/"]'
 done
 exit $status

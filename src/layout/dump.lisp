@@ -160,7 +160,10 @@ it goes.  True when the scroll position changed."
     found))
 
 (defun hit-test (viewport x y)
-  "The DOM node drawn topmost at the page coordinates X, Y, or NIL."
+  "The DOM node drawn topmost at the page coordinates X, Y, or NIL.
+As when painting, inside a box: positioned boxes are on top, then floats,
+then the inline content, then the blocks (the later ones over the earlier
+ones), wherever they are in the box's subtree."
   (let ((x (coerce x 'double-float)) (y (coerce y 'double-float)))
     (labels ((inside (bx by w h)
                (and (>= x bx) (< x (+ bx w)) (>= y by) (< y (+ by h))))
@@ -169,54 +172,76 @@ it goes.  True when the scroll position changed."
                  (and style
                       (eq (sref style +visibility+) :visible)
                       (not (eq (sref style +pointer-events+) :none)))))
-             (hit-children (box cx cy)
-               ;; CX, CY: the origin of the coordinates of BOX's children
+             (floating (box)
+               (and (box-style box)
+                    (not (member (box-kind box) '(:text :br :marker :inline)))
+                    (not (eq (sref (box-style box) +float+) :none))))
+             (hit-lines (box cx cy)
+               ;; the text and the inline boxes of BOX's own lines
+               (dolist (line (reverse (box-lines box)) nil)
+                 (let ((found
+                         (or (dolist (frag (reverse (line-fragments line)) nil)
+                               (let ((fbox (frag-box frag)))
+                                 (case (frag-kind frag)
+                                   (:atomic
+                                    (unless (box-positioned-p fbox)
+                                      (let ((found (hit-box fbox cx cy)))
+                                        (when found (return found)))))
+                                   (:text
+                                    (when (and (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
+                                                       (frag-width frag) (frag-height frag))
+                                               (hittable fbox))
+                                      (return (or (box-node fbox)
+                                                  (let ((p (box-parent fbox)))
+                                                    (and p (box-node p))))))))))
+                             (dolist (frag (reverse (line-fragments line)) nil)
+                               (when (and (eq (frag-kind frag) :inline)
+                                          (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
+                                                  (frag-width frag) (frag-height frag))
+                                          (hittable (frag-box frag))
+                                          (box-node (frag-box frag)))
+                                 (return (box-node (frag-box frag))))))))
+                   (when found (return found)))))
+             (hit-phase (box cx cy which)
+               ;; One paint phase over the subtree of BOX, last drawn first.
+               ;; CX, CY: the origin of the coordinates of BOX's children.
                (or
-                ;; positioned boxes are painted on top
+                (and (eq which :inline) (hit-lines box cx cy))
                 (dolist (child (reverse (box-children box)) nil)
-                  (when (box-positioned-p child)
-                    (let ((found (hit-box child cx cy)))
-                      (when found (return found)))))
-                ;; then the inline content
-                (dolist (line (reverse (box-lines box)) nil)
                   (let ((found
-                          (or (dolist (frag (reverse (line-fragments line)) nil)
-                                (let ((fbox (frag-box frag)))
-                                  (case (frag-kind frag)
-                                    (:atomic
-                                     (unless (box-positioned-p fbox)
-                                       (let ((found (hit-box fbox cx cy)))
-                                         (when found (return found)))))
-                                    (:text
-                                     (when (and (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
-                                                        (frag-width frag) (frag-height frag))
-                                                (hittable fbox))
-                                       (return (or (box-node fbox)
-                                                   (let ((p (box-parent fbox)))
-                                                     (and p (box-node p))))))))))
-                              (dolist (frag (reverse (line-fragments line)) nil)
-                                (when (and (eq (frag-kind frag) :inline)
-                                           (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
-                                                   (frag-width frag) (frag-height frag))
-                                           (hittable (frag-box frag))
-                                           (box-node (frag-box frag)))
-                                  (return (box-node (frag-box frag))))))))
-                    (when found (return found))))
-                ;; then the other boxes, last first
-                (dolist (child (reverse (box-children box)) nil)
-                  (cond ((box-positioned-p child))
-                        ((member (box-kind child) '(:text :br :marker)))
-                        ((eq (box-kind child) :inline)
-                         (let ((found (hit-children child cx cy)))
-                           (when found (return found))))
-                        ((and (inline-level-p child) (not (eq (box-kind child) :ruby-text))))
-                        (t (let ((found (hit-box child cx cy)))
-                             (when found (return found))))))))
+                          (cond
+                            ((member (box-kind child) '(:text :br :marker)) nil)
+                            ((eq (box-kind child) :inline)
+                             ;; (the boxes inside an inline box are placed
+                             ;; relative to the same container)
+                             (hit-phase child cx cy which))
+                            ((box-positioned-p child)
+                             (and (eq which :positioned) (hit-box child cx cy)))
+                            ((floating child)
+                             (and (eq which :float) (hit-box child cx cy)))
+                            ((and (inline-level-p child)
+                                  (not (eq (box-kind child) :ruby-text)))
+                             ;; an atomic inline: reached through its line
+                             nil)
+                            (t
+                             (let* ((bx (+ cx (box-x child))) (by (+ cy (box-y child)))
+                                    (in (inside bx by (box-width child) (box-height child))))
+                               (unless (and (box-clips-p child) (not in))
+                                 (or (multiple-value-bind (sx sy) (box-scroll-offset child)
+                                       (hit-phase child (- bx sx) (- by sy) which))
+                                     (and (eq which :block) in (hittable child)
+                                          (box-node child)))))))))
+                    (when found (return found))))))
              (hit-box (box ox oy)
+               ;; everything of BOX, in the order of the phases
                (let* ((bx (+ ox (box-x box))) (by (+ oy (box-y box)))
                       (in (inside bx by (box-width box) (box-height box))))
                  (unless (and (box-clips-p box) (not in))
                    (or (multiple-value-bind (sx sy) (box-scroll-offset box)
-                         (hit-children box (- bx sx) (- by sy)))
+                         (let ((cx (- bx sx)) (cy (- by sy)))
+                           (or (hit-phase box cx cy :positioned)
+                               (hit-phase box cx cy :float)
+                               (hit-phase box cx cy :inline)
+                               (hit-phase box cx cy :block))))
                        (and in (hittable box) (box-node box)))))))
       (hit-box viewport 0d0 0d0))))
