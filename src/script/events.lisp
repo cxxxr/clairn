@@ -676,8 +676,24 @@ handlers that belong to the window follow at once."
   (dispatch-event target (make-js-event iface type :bubbles bubbles :cancelable cancelable
                                                     :composed composed :fields fields)))
 
+(defun exception-line (value)
+  "The line of the exception VALUE, as far as the engine tells it (that of
+a SyntaxError, whose message ends with \"(line N)\"), or 0."
+  (or (catching-js-exceptions
+          ((and (js-object-p value)
+                (let ((message (property value "message")))
+                  (and (stringp message)
+                       (let* ((m (lisp-string message))
+                              (at (search "(line " m :from-end t)))
+                         (and at (string-suffix-p ")" m)
+                              (parse-integer m :start (+ at 6) :end (1- (length m))
+                                               :junk-allowed t)))))))
+        (lambda (e) (declare (ignore e)) nil))
+      0))
+
 (defun fire-error-event (window value text)
   (dispatch-event window
                   (make-js-event "ErrorEvent" "error" :cancelable t
                                  :fields (list "message" (js-string text)
+                                               "lineno" (exception-line value)
                                                "error" value))))

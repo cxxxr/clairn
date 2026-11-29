@@ -62,3 +62,24 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
     "log = []; var w2 = listen(mk(\"onmessage = e => { postMessage('last'); close(); setTimeout(() => postMessage('never'), 0) }\")); w2.postMessage(1); 'x'" "x"
     "log.join()" "last"
     "w2.postMessage(2); log.join()" "last"))
+
+(deftest worker-ports-in-the-message
+  ;; as Chrome: a MessagePort in the message itself goes over when it is
+  ;; transferred (the same port as in ports), both ways; one that is not
+  ;; transferred cannot be cloned
+  (js-all *worker-page*
+    "log = []; var w = mk(\"onmessage = e => { e.data.list[1].postMessage('second'); e.data.port.postMessage('via ' + (e.data.port instanceof MessagePort) + ' ' + e.ports.length + ' ' + (e.ports[0] === e.data.port) + ' ' + e.data.n) }\"); var mc = new MessageChannel(), mc2 = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); mc2.port1.onmessage = e => log.push(e.data); w.postMessage({port: mc.port2, n: 5, list: [1, mc2.port2]}, [mc.port2, mc2.port2]); try { w.postMessage({p: new MessageChannel().port1}); log.push('no throw') } catch (e) { log.push(e.name) } 'x'" "x"
+    "log.join()" "DataCloneError,second,via true 2 true 5"
+    "log = []; var w2 = mk(\"onmessage = e => { const c = new MessageChannel(); c.port1.onmessage = ev => postMessage('back ' + ev.data); postMessage({p: c.port2}, [c.port2]) }\"); w2.onmessage = e => { if (typeof e.data === 'string') log.push(e.data); else { log.push('page got ' + (e.data.p instanceof MessagePort) + ' ' + (e.ports[0] === e.data.p)); e.data.p.postMessage('hi') } }; w2.postMessage(1); 'x'" "x"
+    "log.join()" "page got true true,back hi"))
+
+(deftest worker-error-event-fields-and-rejections
+  ;; as Chrome: the error event of the Worker has the line of the error
+  ;; (the engine tells it for a syntax error) and error null; inside the
+  ;; worker, onerror gets the exception; an unhandled rejection in a
+  ;; worker is its own (unhandledrejection there), not an error of the Worker
+  (js-all *worker-page*
+    "log = []; var w = mk('1;\\n  a b'); w.onerror = e => log.push([e.message.slice(0, 20), e.lineno, e.error].join('|')); var w2 = mk(\"onerror = (m, s, l, c, err) => { postMessage('inside ' + String(err)) }; throw new Error('x')\"); w2.onmessage = e => log.push(e.data); w2.onerror = e => log.push('outside ' + e.message + ' ' + e.error); 'x'" "x"
+    "log.join()" "Uncaught SyntaxError|2|,inside Error: x,outside Uncaught Error: x null"
+    "log = []; var w3 = mk(\"Promise.reject(new Error('rej2'))\"); w3.onerror = e => log.push('w3 error'); var w4 = mk(\"Promise.reject(new Error('rej')); self.onunhandledrejection = e => postMessage('worker saw ' + e.reason.message)\"); w4.onerror = e => log.push('w4 error'); w4.onmessage = e => log.push(e.data); 'x'" "x"
+    "log.join()" "worker saw rej"))

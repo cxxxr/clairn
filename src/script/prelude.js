@@ -595,16 +595,19 @@
   def("XMLHttpRequest", XMLHttpRequest);
 
   // ---- messaging
+  // (a port queues its messages as tasks of the realm it is in: a port
+  // sent to a worker goes on in the worker)
+  const queueTaskHere = $host.taskQueuer();
   class MessagePort extends EventTarget {
-    constructor() { super(); this._other = null; this._started = false; this._queue = []; this._closed = false; }
+    constructor() { super(); this._other = null; this._started = false; this._queue = []; this._closed = false; this._enqueue = queueTaskHere; }
     postMessage(message) {
       const other = this._other;
       if (!other || this._closed) return;
       const data = G.structuredClone(message);
       const deliver = () => { if (!other._closed) fire(other, "message", { data, ports: [] }, G.MessageEvent); };
-      if (other._started) $host.queueTask(deliver); else other._queue.push(deliver);
+      if (other._started) other._enqueue(deliver); else other._queue.push(deliver);
     }
-    start() { if (this._started) return; this._started = true; const q = this._queue; this._queue = []; for (const d of q) $host.queueTask(d); }
+    start() { if (this._started) return; this._started = true; const q = this._queue; this._queue = []; for (const d of q) this._enqueue(d); }
     close() { this._closed = true; }
     get onmessage() { return this._onmessage || null; }
     set onmessage(f) {
@@ -631,13 +634,48 @@
   // postMessage(message, transfer) of workers: the clone made in the
   // realm of the sender (the receiver copies it into its own realm), and
   // the transferred ports, which go as they are
+  // A port in the message itself must be transferred; it goes as it is:
+  // the clone has a mark in its place (in plain objects and arrays), which
+  // the receiver puts back (helpers.receiveMessage)
+  const portMark = "\u0000clairn-port";
+  const markPorts = (value, ports, seen) => {
+    if (value instanceof MessagePort) {
+      const i = ports.indexOf(value);
+      if (i < 0) throw new DOMException("Failed to execute 'postMessage': A MessagePort could not be cloned because it was not transferred.", "DataCloneError");
+      return { [portMark]: i };
+    }
+    if (value === null || typeof value !== "object") return value;
+    if (seen.has(value)) return seen.get(value);
+    let copy;
+    if (Array.isArray(value)) { copy = []; seen.set(value, copy); for (let i = 0; i < value.length; i++) copy[i] = markPorts(value[i], ports, seen); }
+    else if (Object.getPrototypeOf(value) === Object.prototype) { copy = {}; seen.set(value, copy); for (const k of Object.keys(value)) copy[k] = markPorts(value[k], ports, seen); }
+    else return value;
+    return copy;
+  };
+  const unmarkPorts = (value, ports, seen) => {
+    if (value === null || typeof value !== "object" || seen.has(value)) return value;
+    seen.add(value);
+    if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) value[i] = unmarkPorts(value[i], ports, seen); return value; }
+    if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+    const keys = Object.keys(value);
+    if (keys.length === 1 && keys[0] === portMark && ports[value[portMark]]) return ports[value[portMark]];
+    for (const k of keys) value[k] = unmarkPorts(value[k], ports, seen);
+    return value;
+  };
+  helpers.receiveMessage = (data, ports) => {
+    // (a port made in another realm becomes a MessagePort of this one)
+    for (const p of ports) if (typeof p === "object" && p !== null && p._enqueue && Object.getPrototypeOf(p) !== MessagePort.prototype) { Object.setPrototypeOf(p, MessagePort.prototype); p._enqueue = queueTaskHere; }
+    const copy = G.structuredClone(data);
+    return ports.length ? unmarkPorts(copy, ports, new Set()) : copy;
+  };
   const prepareMessage = (message, transfer) => {
     let list = transfer;
     if (list !== null && typeof list === "object" && typeof list[Symbol.iterator] !== "function") list = list.transfer;
     list = list === undefined || list === null ? [] : Array.from(list);
     const buffers = [], ports = [];
     for (const t of list) (t instanceof MessagePort ? ports : buffers).push(t);
-    return [G.structuredClone(message, { transfer: buffers }), ports];
+    const marked = markPorts(message, ports, new Map());
+    return [G.structuredClone(marked, { transfer: buffers }), ports];
   };
   // a dedicated worker (src/script/worker.lisp): its script runs in a realm
   // of its own, on the event loop of the page
@@ -653,8 +691,8 @@
       const blob = resolved.startsWith("blob:") ? blobURLs.get(resolved) : undefined;
       const source = blob ? $host.decodeText(blob._bytes, "utf-8") : undefined;
       const onEvent = (kind, a, b, c, d) => {
-        if (kind === "message") fire(this, "message", { data: G.structuredClone(a), ports: Array.from(b) }, G.MessageEvent);
-        else if (kind === "error") fire(this, "error", { message: a, filename: b, lineno: c, colno: d, cancelable: true }, G.ErrorEvent);
+        if (kind === "message") { const ports = Array.from(b); fire(this, "message", { data: helpers.receiveMessage(a, ports), ports }, G.MessageEvent); }
+        else if (kind === "error") fire(this, "error", { message: a, filename: b, lineno: c, colno: d, error: null, cancelable: true }, G.ErrorEvent);
         else fire(this, "error");
       };
       this._id = $host.workerStart(resolved, source, type, opts.name === undefined ? "" : String(opts.name), onEvent);

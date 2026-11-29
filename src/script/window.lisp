@@ -428,6 +428,16 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
     (queue-task (lambda () (call-reporting function :undefined))))
   :undefined)
 
+(defnative "taskQueuer" ()
+  ;; a function that queues a task of this window (whatever window calls it)
+  (let ((window *window*))
+    (make-function "" 1
+                   (lambda (this args)
+                     (declare (ignore this))
+                     (let ((function (arg args 0)))
+                       (queue-task (lambda () (call-reporting function :undefined)) window))
+                     :undefined))))
+
 (defnative "randomBytes" ((n :int))
   (js-list (loop repeat (max 0 (min n 65536)) collect (random 256))))
 

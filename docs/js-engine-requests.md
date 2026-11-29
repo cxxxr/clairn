@@ -124,3 +124,16 @@ g(1, 2);   // => Internal error: The value NIL is not of type CLAIRN.JS::SHAPE  
 RegExp とその exec の結果)は `shape-extend` で作る。遷移の上限を見ないので NIL を返さない。
 上限はプログラムのキーのためのもので、エンジンが足すキーは決まった少数なので越えてよい。
 NHK キッズの要素数は 1915 になり、`?cid=` も消える。
+
+## 9. 投げられた例外の行と列を知りたい
+
+ErrorEvent の `lineno` と `colno`(`window.onerror` の引数、Worker の error イベント)に、例外が投げられた
+場所の行と列を入れたい。Chrome は `throw` や失敗した式の位置(1 から数える)を出す。今のエンジンでは、
+SyntaxError のメッセージの末尾の `(line N)` しか手がかりがない(`src/script/events.lisp` の
+`exception-line` がそれを読む)。実行時の例外は 0 になる。`stack` に位置が入るか、エラーオブジェクトか
+`js-condition` から行と列を取れる API がほしい。
+
+```js
+try { eval("\n\n  foo.bar()") } catch (e) { e.stack }
+// => "ReferenceError: foo is not defined"   期待: 行 3、列 3 が分かること
+```

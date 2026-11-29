@@ -118,8 +118,7 @@ DATA (cloned in the page) made in the worker's realm."
          (let* ((failed nil)
                 (copy (js-entry
                         (catching-js-exceptions
-                            ((call-function (property (window-js window) "structuredClone")
-                                            :undefined data))
+                            ((call-helper "receiveMessage" data (js-list ports)))
                           (lambda (e) (declare (ignore e)) (setf failed t) :undefined)))))
            (if failed
                (fire-event window "messageerror" :iface "MessageEvent")
@@ -137,7 +136,7 @@ DATA (cloned in the page) made in the worker's realm."
   "An uncaught exception VALUE in WORKER that its global did not cancel:
 the error event of the Worker object."
   (worker-call-parent worker "error" (concat "Uncaught " (exception-text value))
-                      (worker-url worker) (js-number 0) (js-number 0)))
+                      (worker-url worker) (js-number (exception-line value)) (js-number 0)))
 
 ;;; ---- natives: the page side
 
