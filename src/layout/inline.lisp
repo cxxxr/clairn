@@ -709,12 +709,17 @@ Returns the lines; their coordinates are relative to the content box."
                                    (member (seg-kind previous) '(:space :tab))
                                    (seg-wrap previous)))))
                   ;; a word that may not wrap stays with what is before it:
-                  ;; the line breaks at the last space where it may, if any
-                  (let ((tail (member-if (lambda (s)
-                                           (and (member (seg-kind s) '(:space :tab))
-                                                (seg-wrap s)))
-                                         (pl-segments current))))
-                    (cond ((and tail (some (lambda (s) (eq (seg-kind s) :word)) (rest tail)))
+                  ;; the line breaks at the last place where it may, if any:
+                  ;; after a space, or before a word that may wrap
+                  (let* ((found (member-if (lambda (s)
+                                             (and (member (seg-kind s) '(:space :tab :word))
+                                                  (seg-wrap s)))
+                                           (pl-segments current)))
+                         (tail (if (and found (eq (seg-kind (first found)) :word))
+                                   (rest found)
+                                   found)))
+                    (cond ((and tail (some (lambda (s) (eq (seg-kind s) :word))
+                                           (if (eq tail found) (rest tail) tail)))
                            (push segment queue)
                            (dolist (s (ldiff (pl-segments current) tail))
                              (push s queue)
