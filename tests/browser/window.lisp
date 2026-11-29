@@ -1239,3 +1239,18 @@ var c = document.createRange(); c.setStart(t, 2); c.collapse(true);
               (browser-js browser "var t = p.firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5);
 var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top + 5), z = document.caretRangeFromPoint(q.right - 1, q.top + 5);
 [a.offsetNode === t, a.offset, z.startContainer === t, z.startOffset, z.collapsed].join(' ')"))))
+
+#-clysm
+(deftest the-wait-command-fires-later-timers
+  ;; `wait MS` lets that time pass for the scripts: a timer due more than
+  ;; a second ahead fires (the loop left those, so wait 5000 never saw a
+  ;; setTimeout of 1500); a shorter wait does not reach it, and a wait
+  ;; with nothing to do returns at once
+  (let ((start (get-internal-real-time)))
+    (is-equal '("a 0" "a 1" "b 1")
+              (remove-if (lambda (line) (zerop (length line)))
+                         (script-output
+                          "data:text/html,<script>var n = 0; setTimeout(() => n++, 1500)</script>"
+                          '("wait 200" "eval 'a ' + n" "wait 1600" "eval 'a ' + n" "wait 5000" "eval 'b ' + n"))))
+    ;; (the second wait has no timer left: it does not take 5 s)
+    (is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 4.5))))

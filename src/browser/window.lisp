@@ -307,7 +307,7 @@ target.  Nothing changes when there is no target."
     t))
 
 (defun browser-go (browser delta)
-  (let* ((history (browser-history browser))
+  (let ((history (browser-history browser))
          (index (+ (browser-index browser) delta)))
     (when (<= 0 index (1- (length history)))
       (remember-scroll browser)
@@ -492,6 +492,29 @@ anchoring), the window follows.  True when it did."
              (unless (browser-pending browser) (return))))
   browser)
 
+(defun browser-wait (browser ms)
+  "Without a window: let MS ms pass for the scripts of the page (the
+`wait` command).  The timers that become due meanwhile fire, also those
+more than a second ahead that BROWSER-RUN-LOOP leaves; it returns earlier
+when nothing more would happen in that time.  A page that a script goes
+to meanwhile has the rest of the time."
+  (let ((end (+ (clairn.platform:current-time-ms) ms)))
+    (apply-pending-hover browser)
+    (loop
+      (let ((page (browser-page browser))
+            (left (- end (clairn.platform:current-time-ms))))
+        (when (and page (page-loop page) (plusp left))
+          (clairn.loop:run-for (page-loop page) left)
+          (page-flush page))
+        (browser-settle browser)
+        (when (and (eq page (browser-page browser)) (null (browser-pending browser)))
+          (return))
+        (when (<= (- end (clairn.platform:current-time-ms)) 0)
+          (return))))
+    ;; then as after any command: until the scripts are idle
+    (browser-run-loop browser :max-ms 100))
+  browser)
+
 ;;; ---- links
 
 (defun link-at (browser x y)
@@ -544,7 +567,7 @@ anchoring), the window follows.  True when it did."
           (clairn.platform:canvas-fill-rect canvas x 30 w 2 60 120 220)
           (clairn.platform:canvas-fill-rect canvas x 30 w 1 200 200 204))
       (clairn.platform:canvas-push-clip canvas (+ x 4) 5 (- w 8) 26)
-      (let* ((text (cond ((browser-url-focus browser) (browser-url-text browser))
+      (let ((text (cond ((browser-url-focus browser) (browser-url-text browser))
                          ((browser-status browser))
                          ((browser-hover browser))
                          (t (browser-url-text browser))))
@@ -721,7 +744,7 @@ closes.  True when the click was for the list."
 (defun draw-selection (browser canvas)
   "The selected text of the page is highlighted (over the text: the
 color of the highlight with the text showing through)."
-  (let* ((window (browser-window browser))
+  (let ((window (browser-window browser))
          (page (browser-page browser)))
     (when (and window page (page-boxes page) (null (browser-error browser))
                (clairn.script:has-selection-p window))
@@ -1191,7 +1214,7 @@ itself drags.  True when the window has to be drawn again."
 (defun selected-element (browser selector)
   (let ((page (browser-page browser)))
     (and page
-         (ignore-errors (clairn.css:query-selector (page-document page) selector)))))
+         (handler-case (clairn.css:query-selector (page-document page) selector) (error () nil)))))
 
 (defun shown-element (browser selector)
   "The first element matching SELECTOR that has a box with an area (what
@@ -1204,8 +1227,8 @@ a user could click), scrolled into view."
                                 (multiple-value-bind (x y w h) (clairn.layout:element-rect e)
                                   (declare (ignore x y))
                                   (and (plusp w) (plusp h)))))
-                         (ignore-errors
-                          (clairn.css:query-selector-all (page-document page) selector))))))
+                         (handler-case
+                          (clairn.css:query-selector-all (page-document page) selector) (error () nil))))))
     (when element
       (multiple-value-bind (x y w h)
           (clairn.layout:element-rect element :scroll-x (browser-scroll-x browser)
@@ -1396,7 +1419,7 @@ Returns the browser."
                          (format t "memory ~D MB~%" (round (sb-kernel:dynamic-usage) 1048576)))
            #-sbcl (format t "memory unknown~%"))
           ((string= name "wait")
-           (browser-run-loop browser :max-ms (or (first numbers) 100)))
+           (browser-wait browser (or (first numbers) 100)))
           ((string= name "print-text")
            (let ((element (selected-element browser rest)))
              (format t "text ~A~%"
@@ -1419,8 +1442,8 @@ Returns the browser."
            (format t "count ~D~%"
                    (let ((page (browser-page browser)))
                      (if page
-                         (length (ignore-errors
-                                  (clairn.css:query-selector-all (page-document page) rest)))
+                         (length (handler-case
+                                  (clairn.css:query-selector-all (page-document page) rest) (error () nil)))
                          0))))
           ((string= name "print-html")
            (let ((element (selected-element browser rest)))

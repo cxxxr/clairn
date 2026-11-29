@@ -10,7 +10,7 @@
 (defpackage :clairn.loop
   (:use :cl :clairn.util)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
-           #:start-async #:post-task #:run-ready #:run-until-idle #:loop-busy-p
+           #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
            #:next-delay #:loop-in-flight #:loop-after-task))
 
 (in-package :clairn.loop)
@@ -124,7 +124,7 @@ repeating ones, after that time) do not keep it running."
   (let ((start (now)))
     (loop
       (run-ready loop)
-      (let* ((elapsed (- (now) start))
+      (let ((elapsed (- (now) start))
              (delay (next-delay loop))
              (waiting (plusp (event-loop-in-flight loop))))
         (when (>= elapsed max-ms) (return))
@@ -132,5 +132,23 @@ repeating ones, after that time) do not keep it running."
                (clairn.platform:wait-for-posted (min delay (- max-ms elapsed))))
               (waiting
                (clairn.platform:wait-for-posted (min 50 (- max-ms elapsed))))
+              (t (return)))))
+    loop))
+
+(defun run-for (loop ms)
+  "Drive LOOP without a window for MS ms: what is ready runs, and the
+timers that become due within that time (however far ahead they are).
+Returns earlier when nothing more would happen in that time: no timer is
+due before its end and no asynchronous work is in flight."
+  (let ((end (+ (now) ms)))
+    (loop
+      (run-ready loop)
+      (let ((left (- end (now)))
+            (delay (next-delay loop))
+            (waiting (plusp (event-loop-in-flight loop))))
+        (cond ((<= left 0) (return))
+              ((and delay (<= delay left))
+               (clairn.platform:wait-for-posted (min delay left)))
+              (waiting (clairn.platform:wait-for-posted (min 50 left)))
               (t (return)))))
     loop))
