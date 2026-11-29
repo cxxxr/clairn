@@ -102,3 +102,8 @@
     "out = []; var ds = new DecompressionStream('deflate-raw'); var rd = ds.readable.getReader(); ds.writable.getWriter().write(new Uint8Array([203, 72, 205, 201, 201, 87, 200, 64, 39, 1, 7, 7])).catch(() => {}); rd.read().then(r => { out.push(r.value.length); return rd.read(); }).catch(e => out.push(e.name)); 'x'" "x"
     "out.join()" "23,TypeError"
     "try { new CompressionStream('zip') } catch (e) { e.name + typeof CompressionStream + typeof DecompressionStream }" "TypeErrorfunctionfunction"))
+
+(deftest crypto-digest
+  (js-all "<!doctype html><body></body>"
+    "var out = []; var hex = (b) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); (async () => { const d = new TextEncoder().encode('abc'); out.push(hex(await crypto.subtle.digest('SHA-256', d))); out.push(hex(await crypto.subtle.digest({ name: 'sha-1' }, d.buffer))); out.push(hex(await crypto.subtle.digest('SHA-256', new Uint8Array(56))).slice(0, 16)); try { await crypto.subtle.digest('MD5', d); } catch (e) { out.push(e.name); } })(); 'x'" "x"
+    "out.join()" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad,a9993e364706816aba3e25717850c26c9cd0d89d,d4817aa5497628e7,NotSupportedError"))
