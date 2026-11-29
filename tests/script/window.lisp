@@ -161,3 +161,41 @@
     (is-equal "true" (js window "String(navigator.sendBeacon('/log?x=1', 'abc'))"))
     (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
     (is-equal '(("https://example.com/log?x=1" "POST" "text/plain;charset=UTF-8" 3)) requests)))
+
+(deftest form-submission-sends-crlf-line-breaks
+  ;; HTML: the line breaks of the names and values of a form are CR LF when
+  ;; it is sent, in each encoding; a textarea's value has LF
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+         (requests '())
+         (host (clairn.script:make-host
+                :navigate (lambda (url &key replace method body content-type)
+                            (declare (ignore replace))
+                            (push (list url method
+                                        (and content-type
+                                             (subseq content-type 0 (position #\; content-type)))
+                                        (and body (clairn.encoding:decode-utf8 body)))
+                                  requests))))
+         (window (clairn.script:make-window document :host host))
+         (clairn.script:*console-to-stderr* nil)
+         (crlf (format nil "~C~C" #\Return #\Newline)))
+    (clairn.script:load-document-with-scripts
+     window "<!doctype html><body><form action=/s><textarea name=t></textarea><input type=hidden name=h></form></body>")
+    (is-equal "a\\nb\\nc,e\\r\\nf"
+              (js window "var f = document.forms[0]; f.t.value = 'a\\nb\\r\\nc'; f.h.value = 'e\\r\\nf'; f.h.name = 'h\\r'; JSON.stringify(f.t.value).slice(1, -1) + ',' + JSON.stringify(new FormData(f).get('h\\r')).slice(1, -1)"))
+    (flet ((submit (method enctype)
+             (setf requests '())
+             (js window (format nil "f.method = '~A'; f.enctype = '~A'; f.submit()" method enctype))
+             (first requests)))
+      (is-equal '("https://example.com/s?t=a%0D%0Ab%0D%0Ac&h%0D%0A=e%0D%0Af" nil nil nil)
+                (submit "get" "multipart/form-data"))
+      (is-equal '("https://example.com/s" "POST" "application/x-www-form-urlencoded"
+                  "t=a%0D%0Ab%0D%0Ac&h%0D%0A=e%0D%0Af")
+                (submit "post" ""))
+      (is-equal (list "https://example.com/s" "POST" "text/plain"
+                      (format nil "t=a~Ab~Ac~Ah~A=e~Af~A" crlf crlf crlf crlf crlf crlf))
+                (submit "post" "text/plain"))
+      (let* ((request (submit "post" "multipart/form-data"))
+             (body (fourth request)))
+        (is-equal "multipart/form-data" (third request))
+        (is (search (format nil "name=\"t\"~A~Aa~Ab~Ac~A" crlf crlf crlf crlf crlf) body))
+        (is (search (format nil "name=\"h%0D%0A\"~A~Ae~Af~A" crlf crlf crlf crlf) body))))))

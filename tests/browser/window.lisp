@@ -654,3 +654,16 @@
       (is-equal " f6/s6" (enter "a6"))
       (is-equal " f7/s7" (enter "a7"))
       (is-equal "" (enter "a8")))))
+
+#-clysm
+(deftest a-textarea-with-wrap-hard-sends-its-lines
+  ;; HTML: the textarea wrapping transformation.  As Chrome: where the text
+  ;; wraps, the value sent has a line break (CR LF); the value has not
+  (let ((browser (open-test-browser
+                  "<form action='data:text/html,r'><textarea name=t cols=10 wrap=hard>aaaa bbbb cccc dddd&#10;ee</textarea></form>")))
+    (is-equal "aaaa bbbb cccc dddd\\nee"
+              (browser-js browser "JSON.stringify(document.forms[0].t.value).slice(1, -1)"))
+    (browser-js browser "document.forms[0].submit(); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "data:text/html,r?t=aaaa+bbbb+%0D%0Acccc+dddd%0D%0Aee"
+              (clairn.browser::browser-url browser))))

@@ -128,6 +128,53 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
                 (cons (str (svref v 0)) (str (svref v 1)))))
             (js-array-to-list array))))
 
+(defun newlines-to-crlf (string)
+  "STRING with each line break (CR LF, a lone CR or a lone LF) made CR LF."
+  (if (not (or (find #\Newline string) (find #\Return string)))
+      string
+      (with-output-to-string (out)
+        (let ((n (length string)))
+          (dotimes (i n)
+            (let ((c (char string i)))
+              (cond ((char= c #\Return)
+                     (write-char #\Return out) (write-char #\Newline out)
+                     (when (and (< (1+ i) n) (char= (char string (1+ i)) #\Newline))
+                       (incf i)))
+                    ((char= c #\Newline)
+                     (write-char #\Return out) (write-char #\Newline out))
+                    (t (write-char c out)))))))))
+
+(defun multipart-name (name)
+  "NAME in the Content-Disposition header of a multipart/form-data part."
+  (with-output-to-string (out)
+    (loop for c across name
+          do (case c
+               (#\Newline (write-string "%0A" out))
+               (#\Return (write-string "%0D" out))
+               (#\" (write-string "%22" out))
+               (t (write-char c out))))))
+
+(defun encode-form-body (entries enctype)
+  "The body of a form submitted with POST, and its content type.  ENTRIES
+have CR LF line breaks."
+  (cond
+    ((string= enctype "multipart/form-data")
+     (let ((boundary (format nil "----ClairnFormBoundary~36R~36R"
+                             (random 100000000) (random 100000000))))
+       (values (with-output-to-string (out)
+                 (dolist (entry entries)
+                   (format out "--~A~C~CContent-Disposition: form-data; name=\"~A\"~C~C~C~C~A~C~C"
+                           boundary #\Return #\Newline (multipart-name (car entry))
+                           #\Return #\Newline #\Return #\Newline (cdr entry) #\Return #\Newline))
+                 (format out "--~A--~C~C" boundary #\Return #\Newline))
+               (concat "multipart/form-data; boundary=" boundary))))
+    ((string= enctype "text/plain")
+     (values (with-output-to-string (out)
+               (dolist (entry entries)
+                 (format out "~A=~A~C~C" (car entry) (cdr entry) #\Return #\Newline)))
+             "text/plain"))
+    (t (values (form-encode entries) "application/x-www-form-urlencoded"))))
+
 (defun submit-form (form submitter &optional from-submit-button)
   (declare (ignorable from-submit-button))
   (let* ((window *window*)
@@ -137,6 +184,9 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
          (method (ascii-downcase (or (and submitter (get-attribute submitter "formmethod"))
                                      (get-attribute form "method")
                                      "get")))
+         (enctype (ascii-downcase (or (and submitter (get-attribute submitter "formenctype"))
+                                      (get-attribute form "enctype")
+                                      "")))
          (url-string (resolve-url action (node-owner form)))
          (url (and url-string (clairn.url:parse-url url-string))))
     (cond
@@ -151,11 +201,16 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
       ((string= (clairn.url:url-scheme url) "javascript")
        (queue-task (lambda () (run-javascript-url url-string))))
       (t
-       (let ((entries (form-entries form submitter)))
+       ;; (HTML: the line breaks of names and values are CR LF when they are sent)
+       (let ((entries (mapcar (lambda (entry)
+                                (cons (newlines-to-crlf (car entry))
+                                      (newlines-to-crlf (cdr entry))))
+                              (form-entries form submitter))))
          (cond ((string= method "post")
-                (funcall (host-navigate (window-host window)) url-string
-                         :method "POST" :body (form-encode entries)
-                         :content-type "application/x-www-form-urlencoded"))
+                (multiple-value-bind (body content-type) (encode-form-body entries enctype)
+                  (funcall (host-navigate (window-host window)) url-string
+                           :method "POST" :body (clairn.encoding:encode-utf8 body)
+                           :content-type content-type)))
                (t
                 (let ((copy (clairn.url:copy-url url)))
                   (setf (clairn.url:url-query copy) (form-encode entries))

@@ -298,6 +298,7 @@ if ((type === \"checkbox\" || type === \"radio\") && !el.checked) continue;
 if (type === \"file\") continue;
 if (tag === \"select\") { for (const o of Array.from(el.options)) if (o.selected && !o.disabled) this._list.push([el.name, o.value]); continue; }
 if (tag === \"fieldset\" || tag === \"object\" || tag === \"output\") continue;
+if (tag === \"textarea\" && String(el.getAttribute(\"wrap\")).toLowerCase() === \"hard\") { this._list.push([el.name, $host.textareaHardValue(el)]); continue; }
 this._list.push([el.name, el.value]);
 }
 }
@@ -350,9 +351,12 @@ if (body instanceof URLSearchParams) return [body.toString(), \"application/x-ww
 if (body instanceof FormData) {
 const boundary = \"----ClairnFormBoundary\" + Math.random().toString(36).slice(2);
 const parts = [];
+const crlf = (s) => s.replace(/\\r\\n|\\r|\\n/g, \"\\r\\n\");
+const quote = (s) => s.replace(/\\n/g, \"%0A\").replace(/\\r/g, \"%0D\").replace(/\"/g, \"%22\");
 for (const [name, value] of body._list) {
-if (typeof value === \"string\") parts.push(\"--\" + boundary + '\\r\\nContent-Disposition: form-data; name=\"' + name + '\"\\r\\n\\r\\n' + value + \"\\r\\n\");
-else { parts.push(\"--\" + boundary + '\\r\\nContent-Disposition: form-data; name=\"' + name + '\"; filename=\"' + value.name + '\"\\r\\nContent-Type: ' + (value.type || \"application/octet-stream\") + \"\\r\\n\\r\\n\"); parts.push(value); parts.push(\"\\r\\n\"); }
+const n = quote(crlf(name));
+if (typeof value === \"string\") parts.push(\"--\" + boundary + '\\r\\nContent-Disposition: form-data; name=\"' + n + '\"\\r\\n\\r\\n' + crlf(value) + \"\\r\\n\");
+else { parts.push(\"--\" + boundary + '\\r\\nContent-Disposition: form-data; name=\"' + n + '\"; filename=\"' + quote(value.name) + '\"\\r\\nContent-Type: ' + (value.type || \"application/octet-stream\") + \"\\r\\n\\r\\n\"); parts.push(value); parts.push(\"\\r\\n\"); }
 }
 parts.push(\"--\" + boundary + \"--\\r\\n\");
 return [new Blob(parts)._bytes, \"multipart/form-data; boundary=\" + boundary];

@@ -214,8 +214,21 @@
   (and (element-p element) (eq (element-namespace element) :html)
        (element-local-name element)))
 
+(defun newlines-to-lf (string)
+  "STRING with each CR LF pair and each lone CR made an LF."
+  (if (not (find #\Return string))
+      string
+      (with-output-to-string (out)
+        (let ((n (length string)))
+          (dotimes (i n)
+            (let ((c (char string i)))
+              (cond ((char/= c #\Return) (write-char c out))
+                    ((and (< (1+ i) n) (char= (char string (1+ i)) #\Newline)))
+                    (t (write-char #\Newline out)))))))))
+
 (defun textarea-default-value (element)
-  (text-content element))
+  ;; the line breaks of a textarea's value are LF
+  (newlines-to-lf (text-content element)))
 
 (defun option-text (option)
   (collapse-ascii-whitespace (text-content option)))
@@ -291,7 +304,7 @@ without any, the first option."
                                                                      "image")
                                               :test #'string=)))
                             (remove #\Newline (remove #\Return value))
-                            value)))
+                            (if (equal kind "textarea") (newlines-to-lf value) value))))
              (cond ((and (equal kind "input")
                          (member (input-type element)
                                  '("hidden" "submit" "button" "reset" "checkbox" "radio" "image")

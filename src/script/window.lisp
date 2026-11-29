@@ -481,6 +481,27 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
                           (cons (str (svref v 0)) (str (svref v 1)))))
                       (js-array-to-list pairs)))))
 
+(defnative "textareaHardValue" ((element :node!))
+  ;; the value of a textarea with wrap=hard as it is sent: an LF where its
+  ;; text wraps (HTML: the textarea wrapping transformation).  The offsets
+  ;; are in the laid out text, which leaves out the line breaks.
+  (let* ((value (control-value element))
+         (offsets (metric element :soft-wraps)))
+    (js-string
+     (if (and (consp offsets) (find-if #'integerp offsets))
+         (with-output-to-string (out)
+           (let ((k 0))                 ; offset in the laid out text
+             (dotimes (i (length value))
+               (let ((c (char value i)))
+                 (cond ((char= c #\Newline) (write-char c out))
+                       (t
+                        (when (and (member k offsets) (plusp i)
+                                   (char/= (char value (1- i)) #\Newline))
+                          (write-char #\Newline out))
+                        (write-char c out)
+                        (incf k)))))))
+         value))))
+
 (defnative "decodeForm" ((string :str))
   (js-list
    (loop for part in (split-string string #\& :omit-empty t)

@@ -299,7 +299,26 @@
                                (clairn.layout:box-content-height cb))
                            0d0)))
 
+(defun soft-wrap-offsets (box)
+  "Where the lines of the text in the form control BOX (a textarea) start,
+after the first: offsets in the text of its text box, which has no line
+breaks (see the textarea wrapping transformation in clairn.script)."
+  (let ((offsets '()) (stack (list box)))
+    (loop while stack
+          do (let ((b (pop stack)))
+               (dolist (line (rest (clairn.layout:box-lines b)))
+                 (let ((frag (find :text (clairn.layout:line-fragments line)
+                                   :key #'clairn.layout:frag-kind)))
+                   (when (and frag (plusp (clairn.layout:frag-start frag)))
+                     (push (clairn.layout:frag-start frag) offsets))))
+               (dolist (child (clairn.layout:box-children b))
+                 (push child stack))))
+    (sort offsets #'<)))
+
 (defun element-metric (page element kind)
+  (when (eq kind :soft-wraps)
+    (let ((box (clairn.dom:element-box element)))
+      (return-from element-metric (and box (soft-wrap-offsets box)))))
   (when (consp kind)
     ;; (:used-box pseudo) and (:transform-matrix pseudo), for getComputedStyle
     (let ((box (element-or-pseudo-box element (second kind))))
