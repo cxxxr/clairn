@@ -235,7 +235,7 @@ and the call came from another window (a frame and its parent)."
          (multiple-value-bind (bindings required) (parse-params params '%args)
            `(add-member ,iface :static ,name
                         (lambda (%this %args)
-                          (declare (ignore %this) (ignorable %args) (simple-vector %args))
+                          (declare (ignorable %this %args) (simple-vector %args))
                           (let* (,@bindings)
                             (declare (ignorable ,@(mapcar #'first bindings)))
                             ,(convert-ret-form ret `(progn ,@body))))

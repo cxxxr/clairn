@@ -195,6 +195,7 @@ for each parent (see observers.lisp).")
       (:insert
        (let ((child (first details)))
          (when (wdata :observers window) (observe-insert node child))
+         (when (wdata :live-ranges window) (ranges-node-inserted node child))
          (when (or (not (document-fragment-p node)) (getf (node-plist node) :shadow-mode))
            (when (in-main-document-p node)
              (invalidate :tree node)
@@ -206,8 +207,9 @@ for each parent (see observers.lisp).")
          (when (wdata :observers window)
            (observe-remove node child (second details) (third details)))
          (when (wdata :node-iterators window)
-           (js-entry (call-helper "nodeRemoved" (wrap child) (wrap node)
-                                  (wrap (second details)))))
+           (iterators-node-removed child node (second details)))
+         (when (wdata :live-ranges window)
+           (ranges-node-removed node child (second details)))
          (when (in-main-document-p node)
            (invalidate :tree node)
            (node-disconnected child))
@@ -219,6 +221,7 @@ for each parent (see observers.lisp).")
          (attribute-changed-steps node name old new)))
       (:text
        (when (wdata :observers window) (observe-text node (first details)))
+       (when (wdata :live-ranges window) (ranges-data-replaced node (first details)))
        (let ((parent (node-parent node)))
          (when (and parent (in-main-document-p parent))
            (invalidate :text node))
@@ -607,14 +610,21 @@ like) stands for."
                           (setf next (next-skipping-children node n))
                           (remove-node node))
                          (t
-                          (let ((parts '()))
-                            (loop for s = (node-next-sibling node)
+                          (let ((siblings '()))
+                            (loop for s = (node-next-sibling node) then (node-next-sibling s)
                                   while (and s (text-p s) (not (cdata-section-p s)))
-                                  do (push (text-data s) parts)
-                                     (remove-node s))
-                            (when parts
-                              (set-text-content
-                               node (apply #'concat (text-data node) (nreverse parts))))
+                                  do (push s siblings))
+                            (setf siblings (nreverse siblings))
+                            (when siblings
+                              (let ((length (length (cd-units node))))
+                                (cd-replace node length 0
+                                            (apply #'concat (mapcar #'text-data siblings)))
+                                ;; the live ranges go to the merged node
+                                (dolist (s siblings)
+                                  (when (wdata :live-ranges)
+                                    (ranges-text-merged node s length))
+                                  (incf length (length (cd-units s))))
+                                (dolist (s siblings) (remove-node s))))
                             (setf next (next-in-tree node n))))))
                  (setf node next)))))
   (:method "cloneNode" :node (n &optional (deep :bool))
@@ -743,6 +753,10 @@ like) stands for."
           ((or (nan-p n) (> (abs n) 1d300)) 0)
           (t (mod (truncate n) 4294967296)))))
 
+(defvar *data-replacement* nil
+  "While CD-REPLACE changes the data of a node: (offset count length-of-the-new-part),
+for the live ranges (range.lisp).")
+
 (defun cd-replace (node offset count string)
   "Replace COUNT UTF-16 units at OFFSET of NODE's data by STRING."
   (let* ((data (cd-units node))
@@ -751,8 +765,10 @@ like) stands for."
          (count (u32 count)))
     (when (> offset length)
       (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
-    (let ((end (min length (+ offset count))))
-      (set-text-content node (lisp-string (concat (subseq data 0 offset) (js-string string)
+    (let* ((end (min length (+ offset count)))
+           (new (js-string string))
+           (*data-replacement* (list offset (- end offset) (length new))))
+      (set-text-content node (lisp-string (concat (subseq data 0 offset) new
                                                   (subseq data end)))))))
 
 (definterface "CharacterData" (:parent "Node" :type character-data)
@@ -766,7 +782,7 @@ like) stands for."
         (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
       (subseq data offset (min length (+ offset count)))))
   (:method "appendData" :void (n (data :str))
-    (set-text-content n (concat (clairn.dom::character-data-data n) data)))
+    (cd-replace n (length (cd-units n)) 0 data))
   (:method "insertData" :void (n offset (data :str)) (cd-replace n offset 0 data))
   (:method "deleteData" :void (n offset count) (cd-replace n offset count ""))
   (:method "replaceData" :void (n offset count (data :str))
@@ -788,15 +804,7 @@ like) stands for."
               do (write-string (text-data x) out)))))
   (:get "assignedSlot" :any (n) :null)
   (:method "splitText" :node (n offset)
-    (let* ((data (cd-units n)) (length (length data))
-           (offset (u32 offset)))
-      (when (> offset length)
-        (dom-throw "IndexSizeError" "The offset ~D is larger than the length ~D" offset length))
-      (let ((new (make-text (node-document n) (lisp-string (subseq data offset)))))
-        (when (node-parent n)
-          (insert-before (node-parent n) new (node-next-sibling n)))
-        (set-text-content n (lisp-string (subseq data 0 offset)))
-        new))))
+    (split-text n (u32 offset))))
 
 (definterface "CDATASection" (:parent "Text" :type text))
 

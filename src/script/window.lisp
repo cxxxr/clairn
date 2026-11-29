@@ -458,10 +458,6 @@
 
 (defnative "currentWindow" () (window-js *window*))
 
-(defnative "iteratorCreated" ()
-  ;; a NodeIterator exists: the prelude wants to know of removed nodes
-  (setf (wdata :node-iterators) t)
-  :undefined)
 
 ;;; ---- making a window
 

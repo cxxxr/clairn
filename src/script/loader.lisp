@@ -6,6 +6,7 @@
 
 (setf *prelude-function*
       (lambda (window host-object)
+        (install-collection-protocols window)
         (let ((f (evaluate *prelude-source* :name "clairn:prelude")))
           (setf (window-helpers window) (call-function f :undefined host-object)))))
 

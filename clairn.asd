@@ -236,6 +236,8 @@
                (:file "style")
                (:file "window")
                (:file "observers")
+               (:file "traversal")
+               (:file "range")
                (:file "net")
                (:file "prelude-source")
                (:file "loader")
@@ -248,7 +250,8 @@
   :components ((:file "package")
                (:file "dom")
                (:file "events")
-               (:file "window")))
+               (:file "window")
+               (:file "traversal")))
 
 ;;; ---- the browser
 
