@@ -6,8 +6,12 @@
   "(function ($host) {
 \"use strict\";
 const G = globalThis;
-const def = (name, value) =>
+const def = (name, value) => {
+if (typeof value === \"function\" && value.prototype && /^[A-Z]/.test(name) && value.name === name &&
+!Object.prototype.hasOwnProperty.call(value.prototype, Symbol.toStringTag))
+Object.defineProperty(value.prototype, Symbol.toStringTag, { value: name, configurable: true });
 Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: false });
+};
 const defGetter = (name, get) =>
 Object.defineProperty(G, name, { get, set(v) { Object.defineProperty(G, name, { value: v, writable: true, configurable: true, enumerable: true }); }, configurable: true, enumerable: true });
 const helpers = {};
@@ -665,7 +669,11 @@ def(\"Worker\", Worker);
 def(\"WebSocket\", WebSocket);
 def(\"EventSource\", EventSource);
 const ua = $host.userAgent();
-const navigator = {
+class Navigator {}
+class Screen {}
+def(\"Navigator\", Navigator);
+def(\"Screen\", Screen);
+const navigator = Object.assign(Object.create(Navigator.prototype), {
 userAgent: ua, appVersion: ua.replace(/^Mozilla\\//, \"\"), appName: \"Netscape\", appCodeName: \"Mozilla\",
 product: \"Gecko\", productSub: \"20030107\", vendor: \"Google Inc.\", vendorSub: \"\", platform: \"Linux x86_64\",
 language: \"ja\", languages: [\"ja\", \"en-US\", \"en\"], onLine: true, cookieEnabled: true, doNotTrack: null,
@@ -685,15 +693,15 @@ locks: { request: (name, a, b) => Promise.resolve((typeof a === \"function\" ? a
 mediaSession: { metadata: null, setActionHandler: noop, playbackState: \"none\" },
 geolocation: { getCurrentPosition: (ok, err) => { if (err) $host.queueTask(() => err({ code: 1, message: \"denied\" })); }, watchPosition: () => 0, clearWatch: noop },
 getBattery: () => Promise.reject(new DOMException(\"Not supported\", \"NotSupportedError\")),
-};
+});
 def(\"navigator\", navigator);
 def(\"clientInformation\", navigator);
-const screen = {
+const screen = Object.create(Screen.prototype, Object.getOwnPropertyDescriptors({
 get width() { return Math.max(1280, $host.viewportWidth()); }, get height() { return Math.max(800, $host.viewportHeight() + 80); },
 get availWidth() { return this.width; }, get availHeight() { return this.height; },
 colorDepth: 24, pixelDepth: 24, availLeft: 0, availTop: 0,
 orientation: { type: \"landscape-primary\", angle: 0, addEventListener: noop, removeEventListener: noop },
-};
+}));
 def(\"screen\", screen);
 class VisualViewport extends EventTarget {
 get width() { return $host.viewportWidth(); } get height() { return $host.viewportHeight(); }

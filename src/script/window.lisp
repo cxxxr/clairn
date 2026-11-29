@@ -234,12 +234,10 @@
   (let* ((window *window*)
          (document (and window (window-document window)))
          (name (lisp-string name)))
-    ;; (the engine wants its own marker here, not the :ABSENT of api.lisp:
-    ;; see docs/js-engine-requests.md)
     (if (and document (plusp (length name)))
         (let ((e (get-element-by-id document name)))
-          (if e (wrap e) 'clairn.js::%absent))
-        'clairn.js::%absent)))
+          (if e (wrap e) :absent))
+        :absent)))
 
 (definterface "Window" (:parent "EventTarget" :type window)
   (:get "document" :node (w) (window-document w))

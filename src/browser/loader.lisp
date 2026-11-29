@@ -39,6 +39,12 @@
 
 (defvar *log-fetches* nil "When true, each fetched URL is written to *error-output*.")
 
+(defvar *plain-user-agent* clairn.net:*user-agent*
+  "The User-Agent header for pages whose scripts do not run.")
+
+(defvar *script-user-agent* (clairn.script:host-user-agent (clairn.script:make-host))
+  "The User-Agent header for pages whose scripts run: what navigator.userAgent says.")
+
 ;;; ---- resources
 
 (defvar *resource-cache* (make-hash-table :test 'equal)
@@ -250,6 +256,9 @@ fetched (several at a time)."
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
 event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
+  ;; pages that run scripts are fetched the way scripts see the browser
+  ;; (navigator.userAgent): sites choose what they send by it
+  (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
   (let* ((response (if (or body (and method (string/= method "GET")))
                        (clairn.net:fetch url :method method :body body
                                              :headers (and content-type

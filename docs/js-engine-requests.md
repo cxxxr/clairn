@@ -4,7 +4,7 @@
 不具合と、埋め込み API に足りないものを書く。各項目に最小の再現手順を付ける。
 回避策を入れてあるものは、その場所も書く。
 
-## 1. `:global-missing` フックの「ない」の印が文書と違う
+## 1. (解決済み 6190a33)`:global-missing` フックの「ない」の印が文書と違う
 
 `api.lisp` の説明では、フックは値か `:ABSENT` を返す。実装(`compile-core.lisp` の
 `global-missing` と `global-get-slow`)は `clairn.js::%absent` と比べるので、`:ABSENT` を返すと
@@ -18,9 +18,9 @@
 ;; => "object"   期待: "undefined"
 ```
 
-回避: `src/script/window.lisp` の `window-named-property` が `'clairn.js::%absent` を返している。
+回避は外した(`window-named-property` は `:absent` を返す)。
 
-## 2. 埋め込み API に出してほしいもの
+## 2. (解決済み 6190a33)埋め込み API に出してほしいもの
 
 内部のシンボルを `::` で使っている。API として export してほしい。
 

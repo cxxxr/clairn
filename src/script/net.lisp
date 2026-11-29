@@ -24,11 +24,11 @@ body (octets), final URL string; NIL when the request fails."
   "The octets of a request body: a string (as UTF-8), a BufferSource, or NIL."
   (cond ((nullish value) nil)
         ((stringp value) (string-to-utf8 (lisp-string value)))
-        ((clairn.js::buffer-source-bytes value))
+        ((clairn.js:buffer-source-bytes value))
         (t (string-to-utf8 (str value)))))
 
 (defun octets-object (octets)
-  (clairn.js::make-uint8-array
+  (clairn.js:make-uint8-array
    (if (typep octets '(simple-array (unsigned-byte 8) (*)))
        octets
        (coerce octets '(simple-array (unsigned-byte 8) (*))))))
@@ -76,7 +76,7 @@ body (octets), final URL string; NIL when the request fails."
          :undefined)))))
 
 (defnative "decodeText" (bytes (label :str))
-  (let* ((octets (or (clairn.js::buffer-source-bytes bytes) (make-octets 0)))
+  (let* ((octets (or (clairn.js:buffer-source-bytes bytes) (make-octets 0)))
          (encoding (or (clairn.encoding:get-encoding label) "UTF-8"))
          (start (if (and (string= encoding "UTF-8") (>= (length octets) 3)
                          (= (aref octets 0) #xEF) (= (aref octets 1) #xBB)
