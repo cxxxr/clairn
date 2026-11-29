@@ -76,45 +76,72 @@
 
 ;;; ---- data: URLs
 
-(defun base64-decode (string)
-  (let ((out (make-array (floor (* 3 (length string)) 4) :element-type 'octet :fill-pointer 0))
-        (bits 0) (count 0))
-    (loop for ch across string
-          do (let ((v (cond ((char<= #\A ch #\Z) (- (char-code ch) 65))
-                            ((char<= #\a ch #\z) (- (char-code ch) 71))
-                            ((char<= #\0 ch #\9) (+ (char-code ch) 4))
-                            ((or (char= ch #\+) (char= ch #\-)) 62)
-                            ((or (char= ch #\/) (char= ch #\_)) 63)
-                            (t nil))))
-               (when v
-                 (setf bits (logior (ash (logand bits #xFFF) 6) v))
-                 (incf count)
-                 (when (= count 4)
-                   (setf count 0))
-                 (case count
-                   (2 (vector-push (logand (ash bits -4) 255) out))
-                   (3 (vector-push (logand (ash bits -2) 255) out))
-                   (0 (vector-push (logand bits 255) out))))))
-    (coerce out 'octets)))
+(defun base64-value (code)
+  "The 6-bit value of the base64 character with CODE, or NIL."
+  (cond ((<= 65 code 90) (- code 65))
+        ((<= 97 code 122) (- code 71))
+        ((<= 48 code 57) (+ code 4))
+        ((= code 43) 62)
+        ((= code 47) 63)
+        (t nil)))
+
+(defun base64-decode (octets)
+  "Forgiving-base64 decode OCTETS (the codes of the characters).  NIL on failure."
+  (let* ((codes (remove-if (lambda (b) (member b '(9 10 12 13 32))) octets))
+         (n (length codes)))
+    ;; one or two "=" at the end pad a multiple of four
+    (when (zerop (mod n 4))
+      (loop repeat 2
+            while (and (plusp n) (= (aref codes (1- n)) 61))
+            do (decf n)))
+    (when (= (mod n 4) 1)
+      (return-from base64-decode nil))
+    (let ((out (make-array (floor (* 3 n) 4) :element-type 'octet :fill-pointer 0))
+          (bits 0) (count 0))
+      (dotimes (i n)
+        (let ((v (base64-value (aref codes i))))
+          (unless v (return-from base64-decode nil))
+          (setf bits (logior (ash (logand bits #xFFF) 6) v))
+          (setf count (mod (1+ count) 4))
+          (case count
+            (2 (vector-push (logand (ash bits -4) 255) out))
+            (3 (vector-push (logand (ash bits -2) 255) out))
+            (0 (vector-push (logand bits 255) out)))))
+      (coerce out 'octets))))
+
+(defun http-token-p (string)
+  (and (plusp (length string))
+       (every (lambda (c) (or (ascii-alphanumeric-p c) (find c "!#$%&'*+-.^_`|~"))) string)))
+
+(defun data-url-mime-type (string)
+  "The Content-Type for the MIME type STRING of a data: URL."
+  (let* ((semi (position #\; string))
+         (essence (strip-ascii-whitespace (subseq string 0 (or semi (length string)))))
+         (slash (position #\/ essence)))
+    (if (and slash
+             (http-token-p (subseq essence 0 slash))
+             (http-token-p (subseq essence (1+ slash))))
+        string
+        "text/plain;charset=US-ASCII")))
 
 (defun data-url-response (url)
-  "The response that the data: URL denotes."
-  (let* ((text (url-path url))
+  "The response that the data: URL denotes (the Fetch standard's data: URL processor).
+The query is part of the body; the fragment is not."
+  (let* ((text (subseq (url-string url :fragment nil) 5)) ; without "data:"
          (comma (or (position #\, text) (http-error "bad data: URL")))
-         (meta (subseq text 0 comma))
-         (base64 (let ((semi (position #\; meta :from-end t)))
-                   (and semi (ascii-equal (strip-ascii-whitespace (subseq meta (1+ semi)))
-                                          "base64"))))
-         (type (if base64 (subseq meta 0 (position #\; meta :from-end t)) meta))
-         (data (subseq text (1+ comma)))
-         (body (if base64
-                   (base64-decode (percent-decode-to-string data))
-                   (percent-decode data))))
+         (type (strip-ascii-whitespace (subseq text 0 comma)))
+         (body (percent-decode (subseq text (1+ comma))))
+         (semi (position #\; type :from-end t)))
+    ;; ";" then spaces then "base64" at the end
+    (when (and semi
+               (let ((rest (string-left-trim " " (subseq type (1+ semi)))))
+                 (ascii-equal rest "base64")))
+      (setf body (or (base64-decode body) (http-error "bad base64 in data: URL"))
+            type (string-right-trim " " (subseq type 0 semi))))
+    (when (and (plusp (length type)) (char= (char type 0) #\;))
+      (setf type (concat "text/plain" type)))
     (make-response :status 200 :reason "OK" :url url :body body
-                   :headers (list (cons "content-type"
-                                        (if (zerop (length type))
-                                            "text/plain;charset=US-ASCII"
-                                            type))))))
+                   :headers (list (cons "content-type" (data-url-mime-type type))))))
 
 ;;; ---- fetch
 

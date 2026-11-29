@@ -52,6 +52,10 @@
     "out = []; var x = new XMLHttpRequest(); x.open('GET', 'data:text/plain,xhr-body'); x.onreadystatechange = () => out.push(x.readyState); x.onload = () => out.push(x.status + x.responseText); x.send(); 'x'" "x"
     "out.join()" "2,3,4,200xhr-body"
     "var s = new XMLHttpRequest(); s.open('GET', 'data:text/plain,sync', false); s.send(); s.responseText + s.readyState" "sync4"
+    "out = []; fetch('data:text/plain,a?b#c').then(r => r.text()).then(t => out.push(t)); 'x'" "x"
+    "out.join()" "a?b"
+    "var q = new XMLHttpRequest(); q.open('GET', 'data:text/plain;base64,YWJj?', false); try { q.send(); 'sent' } catch (e) { e.name }" "NetworkError"
+    "var q = new XMLHttpRequest(); q.open('GET', 'data:text/plain,q?1', false); q.send(); q.responseText" "q?1"
     "out = []; fetch('data:text/plain,a', {signal: AbortSignal.abort()}).catch(e => out.push(e.name)); 'x'" "x"
     "out.join()" "AbortError"
     "new Response('body', {status: 201}).status + new Request('/x', {method: 'post'}).method + new Request('/x').url" "201POSThttps://example.com/x"))

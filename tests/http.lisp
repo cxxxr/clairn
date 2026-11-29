@@ -68,3 +68,42 @@
     (is-equal "sid=abc; x=1" (cookie-header-for url))
     (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://example.com/a/c")))
     (is-equal nil (cookie-header-for (clairn.url:parse-url "https://other.org/")))))
+
+;;; data: URLs (the Fetch standard's data: URL processor)
+
+(defun data-url-body (url)
+  "The body of the data: URL as a string, or :ERROR for a network error."
+  (handler-case (body-string (fetch url))
+    (http-error () :error)))
+
+(deftest data-url-query
+  ;; the query belongs to the body
+  (is-equal "<p id=x>a?b</p>" (data-url-body "data:text/html,<p id=x>a?b</p>"))
+  (is-equal "a?b?c" (data-url-body "data:,a%3Fb?c"))
+  (is-equal "?" (data-url-body "data:,?"))
+  (is-equal "text/html" (response-header (fetch "data:text/html,a?b") "content-type")))
+
+(deftest data-url-fragment
+  (is-equal "a" (data-url-body "data:,a#frag"))
+  (is-equal "a?b" (data-url-body "data:,a?b#c?d"))
+  (is-equal "abc" (data-url-body "data:text/plain;base64,YWJj#x")))
+
+(deftest data-url-base64
+  (is-equal "abc" (data-url-body "data:text/plain;base64,YWJj"))
+  (is-equal "abc" (data-url-body "data:text/plain;base64,YW Jj"))
+  (is-equal "ab" (data-url-body "data:;base64,YWI%3D"))
+  (is-equal "a" (data-url-body "data:;base64,YQ"))
+  (is-equal "abc" (data-url-body "data:text/plain; base64,YWJj"))
+  ;; "?" is not in the base64 alphabet, nor are "-" and "_"
+  (is-equal :error (data-url-body "data:text/plain;base64,YWJj?ZGVm"))
+  (is-equal :error (data-url-body "data:;base64,YW-j"))
+  (is-equal :error (data-url-body "data:;base64,YWJjZ"))
+  (is-equal :error (data-url-body "data:;base64,YQ==="))
+  (is-equal "text/plain" (response-header (fetch "data:text/plain;base64,YWJj") "content-type")))
+
+(deftest data-url-mime-type
+  (is-equal "text/plain;charset=US-ASCII" (response-header (fetch "data:,x") "content-type"))
+  (is-equal "text/plain;charset=utf-8"
+            (response-header (fetch "data:;charset=utf-8,x") "content-type"))
+  (is-equal "text/plain;charset=US-ASCII" (response-header (fetch "data:foo,x") "content-type"))
+  (is-equal :error (data-url-body "data:text/plain")))

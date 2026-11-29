@@ -12,7 +12,8 @@
 (defun open-test-browser (html)
   (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
         (clairn.script:*console-to-stderr* nil))
-    ;; (a "#" would start the fragment of the data: URL)
+    ;; (a "#" would start the fragment of the data: URL; a "?" is part of
+    ;; the body, as in browsers)
     (clairn.browser:browser-navigate
      browser (format nil "data:text/html,~{~A~^%23~}" (clairn.util:split-string html #\#)))
     (is-equal nil (clairn.browser::browser-error browser))
@@ -21,6 +22,15 @@
 
 (defun browser-js (browser source)
   (clairn.browser:page-eval (clairn.browser:browser-page browser) source))
+
+#-clysm
+(deftest a-data-url-keeps-its-query
+  ;; the query of a data: URL is part of the document (it was dropped,
+  ;; and with it the rest of the page)
+  (let ((browser (open-test-browser
+                  "<p id=x>a?b</p><script>var t = 1 ? 'yes' : 'no'</script>")))
+    (is-equal "<p id=\"x\">a?b</p>" (browser-js browser "x.outerHTML"))
+    (is-equal "yes" (browser-js browser "t"))))
 
 #-clysm
 (deftest sticky-stays-when-scripts-change-the-page-on-scroll
