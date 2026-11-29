@@ -19,6 +19,18 @@ when the page scrolls."
       ((null b) nil)
     (when (viewport-fixed-p b) (return t))))
 
+(defun untransformed-point (box bx by x y)
+  "The point X, Y in the coordinates of BOX (border box at BX, BY) before
+its transform, or NIL when its transform does not change it."
+  (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
+    (when a
+      (let ((det (- (* a d) (* b c))))
+        (if (< (abs det) 1d-12)
+            (values most-negative-double-float most-negative-double-float)
+            (let ((px (- x bx ox)) (py (- y by oy)))
+              (values (+ bx ox (/ (- (* d px) (* c py)) det))
+                      (+ by oy (/ (- (* a py) (* b px)) det)))))))))
+
 (defun element-rect (element &key (scroll-x 0d0) (scroll-y 0d0))
   "x, y, width, height of ELEMENT's border box in page coordinates with
 the page scrolled by SCROLL-X, SCROLL-Y (getBoundingClientRect plus the
@@ -44,18 +56,26 @@ has no box."
               (multiple-value-bind (rx ry) (box-absolute-position ruby)
                 (declare (ignore ry))
                 (setf x rx w (box-width ruby)))))
-          ;; the boxes that a transform scales, from the inside out
-          (do ((b box (box-parent b)))
-              ((null b))
-            (when (and (box-style b) (consp (sref (box-style b) +transform+)))
-              (multiple-value-bind (sx sy ox oy) (box-paint-scale b)
-                (when sx
+          ;; the boxes that a transform scales, rotates or skews, from the
+          ;; inside out: the bounding box of the corners transformed
+          (let ((corners (list (cons x y) (cons (+ x w) y)
+                               (cons x (+ y h)) (cons (+ x w) (+ y h))))
+                (transformed nil))
+            (do ((b box (box-parent b)))
+                ((null b))
+              (multiple-value-bind (a bb c d ox oy) (box-paint-transform b)
+                (when a
+                  (setf transformed t)
                   (multiple-value-bind (bx by) (box-absolute-position b)
-                    (let ((cx (+ bx ox)) (cy (+ by oy)))
-                      (setf x (+ cx (* sx (- x cx)))
-                            y (+ cy (* sy (- y cy)))
-                            w (* w sx)
-                            h (* h sy))))))))
+                    (let ((ox (+ bx ox)) (oy (+ by oy)))
+                      (dolist (corner corners)
+                        (let ((px (- (car corner) ox)) (py (- (cdr corner) oy)))
+                          (setf (car corner) (+ ox (* a px) (* c py))
+                                (cdr corner) (+ oy (* bb px) (* d py))))))))))
+            (when transformed
+              (let ((xs (mapcar #'car corners)) (ys (mapcar #'cdr corners)))
+                (setf x (reduce #'min xs) y (reduce #'min ys)
+                      w (- (reduce #'max xs) x) h (- (reduce #'max ys) y)))))
           (if (inside-fixed-p box)
               (values (+ x scroll-x) (+ y scroll-y) w h)
               (values x y w h)))
@@ -356,22 +376,19 @@ and the box itself (see STACKING-LAYERS)."
                                            (and (viewport-fixed-p layer)
                                                 (not (inside-fixed-p context))))))
                        (when found (return found)))))))
-             (unscaled (box bx by fn)
-               ;; FN with the point X, Y where it is before the transform
-               ;; of BOX (its border box at BX, BY) scales it
-               (multiple-value-bind (sx sy ox oy) (box-paint-scale box)
-                 (if (and sx (plusp sx) (plusp sy))
-                     (let ((x0 x) (y0 y) (cx (+ bx ox)) (cy (+ by oy)))
-                       (setf x (+ cx (/ (- x cx) sx)) y (+ cy (/ (- y cy) sy)))
-                       (unwind-protect (funcall fn)
-                         (setf x x0 y y0)))
-                     (funcall fn))))
              (hit-box (box bx by &optional fixed)
                ;; everything of BOX (border box at BX, BY), in the order of
                ;; painting; FIXED: it stays in the viewport
                (when fixed (incf bx scroll-x) (incf by scroll-y))
-               (unscaled box bx by (lambda () (hit-box-1 box bx by))))
-             (hit-box-1 (box bx by)
+               (multiple-value-bind (ux uy) (untransformed-point box bx by x y)
+                 (if ux
+                     ;; a transformed box: the point in its coordinates
+                     (let ((saved-x x) (saved-y y))
+                       (setf x ux y uy)
+                       (unwind-protect (hit-untransformed-box box bx by)
+                         (setf x saved-x y saved-y)))
+                     (hit-untransformed-box box bx by))))
+             (hit-untransformed-box (box bx by)
                (let ((in (inside bx by (box-width box) (box-height box)))
                      (context (stacking-context-p box)))
                  (multiple-value-bind (negative others)

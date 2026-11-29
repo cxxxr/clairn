@@ -944,29 +944,29 @@ three dimensions count as far as they act in the plane."
 
 (defun transform-translation (box)
   "How far the transform and translate properties move BOX: dx and dy.
-The boxes are moved by this when they are laid out; the scaling is applied
-when they are painted (BOX-PAINT-SCALE); rotation and skew are not shown."
+The boxes are moved by this when they are laid out; the rest of the
+transform is applied when they are painted (BOX-PAINT-TRANSFORM)."
   (multiple-value-bind (a b c d e f) (box-transform-matrix box)
     (declare (ignore b c d))
     (if a (values e f) (values 0d0 0d0))))
 
-(defun box-paint-scale (box)
-  "When the transform of BOX scales it: the factors sx and sy and the
-point ox, oy of its border box that stays in place (transform-origin).
-Else NIL."
+(defun box-paint-transform (box)
+  "When the transform of BOX does more than move it: the matrix a b c d
+of what is left (scaling, rotation, skew), and the point ox, oy of its
+border box that stays in place (transform-origin).  Else NIL."
   (let ((style (box-style box)))
-    (when (and style (consp (sref style +transform+))
+    (when (and style
+               (or (consp (sref style +transform+)) (consp (sref style +translate+)))
                (not (member (box-kind box) '(:text :marker :inline :viewport))))
       (multiple-value-bind (a b c d) (box-transform-matrix box)
-        (when a
-          (let ((sx (sqrt (+ (* a a) (* b b)))) (sy (sqrt (+ (* c c) (* d d)))))
-            (unless (and (< (abs (- sx 1d0)) 1d-6) (< (abs (- sy 1d0)) 1d-6))
-              (let ((origin (sref style +transform-origin+)))
-                (values sx sy
-                        (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
-                            (/ (box-width box) 2))
-                        (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
-                            (/ (box-height box) 2)))))))))))
+        (when (and a (not (and (< (abs (- a 1d0)) 1d-9) (< (abs b) 1d-9)
+                               (< (abs c) 1d-9) (< (abs (- d 1d0)) 1d-9))))
+          (let ((origin (sref style +transform-origin+)))
+            (values a b c d
+                    (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
+                        (/ (box-width box) 2))
+                    (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
+                        (/ (box-height box) 2)))))))))
 
 (defun apply-transform-translations (root)
   "Shift the boxes under ROOT that a transform translates."

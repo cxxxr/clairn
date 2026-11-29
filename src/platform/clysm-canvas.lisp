@@ -157,7 +157,9 @@
       }
       ctx.shadowColor = `rgba(${r},${g},${b},${a})`;
       ctx.shadowBlur = blur * 1.0;
-      ctx.shadowOffsetX = far * (ctx.getTransform().a || 1); ctx.shadowOffsetY = 0;
+      // (the offset is in the canvas's pixels: the far point through the transform)
+      const t = ctx.getTransform();
+      ctx.shadowOffsetX = far * t.a; ctx.shadowOffsetY = far * t.b;
       this.rrectPath(ctx, x - far, y, w, h, radii);
       ctx.fillStyle = '#000';
       ctx.fill();
@@ -177,8 +179,11 @@
     ctx.clip();
     if (opacity < 1) ctx.globalAlpha = ctx.globalAlpha * opacity;
   },
-  fillMask(ctx, image, x, y, w, h, r, g, b, a) { 
-    const scale = ctx.getTransform().a || 1;
+  transform(ctx, a, b, c, d, e, f) {
+    ctx.save(); ctx.transform(a, b, c, d, e, f);
+  },
+  fillMask(ctx, image, x, y, w, h, r, g, b, a) {
+    const t = ctx.getTransform(), scale = Math.hypot(t.a, t.b) || 1;
     const pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
     const layer = new OffscreenCanvas(pw, ph);
     const lc = layer.getContext('2d');
@@ -435,6 +440,17 @@ rectangle and drawn with OPACITY."
 
 (defun canvas-pop-layer (canvas)
   (js:call (gfx) "unclip" (canvas-context canvas)))
+
+(defun canvas-draw-transformed (canvas a b c d e f x y w h function)
+  "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y
+goes to a x + c y + e, b x + d y + f).  What it draws lies in the
+rectangle X Y W H.  FUNCTION is called with a canvas and an offset dx dy
+that it adds to its coordinates."
+  (declare (ignore x y w h))
+  (js:call (gfx) "transform" (canvas-context canvas) a b c d e f)
+  (funcall function canvas 0d0 0d0)
+  (js:call (gfx) "unclip" (canvas-context canvas))
+  canvas)
 
 (defun canvas-fill-mask (canvas image x y w h r g b &optional (a 1))
   "Fill the rectangle with the color where IMAGE (scaled to it) is opaque."

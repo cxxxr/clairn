@@ -8,7 +8,7 @@
    #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:make-image
    #:canvas-push-clip #:canvas-pop-clip #:canvas-push-layer #:canvas-pop-layer
    #:canvas-fill-rect #:canvas-fill-rounded-rect #:canvas-fill-gradient
-   #:canvas-draw-image #:canvas-fill-mask))
+   #:canvas-draw-image #:canvas-fill-mask #:canvas-draw-transformed #:canvas-clear))
 
 (in-package :clairn.canvas.tests)
 
@@ -109,3 +109,39 @@
                                           (canvas-pop-layer c)
                                           c)
                                         0 0)))))
+
+#-clysm
+(deftest canvas-draw-transformed-rotates
+  ;; a group turned by 90 degrees about the point 20, 15: the rectangle
+  ;; 20..30 x 13..17 lands on 18..22 x 15..25, pixel for pixel; outside it
+  ;; the canvas is as it was
+  (let ((canvas (make-canvas +canvas-width+ +canvas-height+))
+        (calls 0))
+    (canvas-fill-rect canvas 0 0 +canvas-width+ +canvas-height+ 0 255 0)
+    ;; x' = -(y - 15) + 20, y' = (x - 20) + 15
+    (canvas-draw-transformed canvas 0 1 -1 0 35 -5 20 13 10 4
+                             (lambda (target dx dy)
+                               (incf calls)
+                               (canvas-fill-rect target (+ 20 dx) (+ 13 dy) 10 4 255 0 0)))
+    (is (plusp calls))
+    (dotimes (py +canvas-height+)
+      (dotimes (px +canvas-width+)
+        (let ((expected (if (and (<= 18 px 21) (<= 15 py 24)) #xFF0000 #x00FF00)))
+          (unless (= expected (pixel canvas px py))
+            (is-equal (list px py expected) (list px py (pixel canvas px py)))
+            (return-from canvas-draw-transformed-rotates)))))
+    (is t)))
+
+#-clysm
+(deftest canvas-draw-transformed-keeps-transparency
+  ;; what the group draws with alpha is blended over the canvas, as when
+  ;; drawn without the transform (a mirror here)
+  (let ((plain (make-canvas 10 10)) (mirrored (make-canvas 10 10)))
+    (dolist (c (list plain mirrored))
+      (canvas-fill-rect c 0 0 10 10 0 0 255))
+    (canvas-fill-rect plain 0 0 10 10 255 0 0 0.5)
+    (canvas-draw-transformed mirrored -1 0 0 1 10 0 0 0 10 10
+                             (lambda (target dx dy)
+                               (canvas-fill-rect target dx dy 10 10 255 0 0 0.5)))
+    (is-equal (pixel plain 5 5) (pixel mirrored 5 5))
+    (is-equal (pixel plain 0 0) (pixel mirrored 0 0))))

@@ -88,3 +88,28 @@
     ;; (the part of 'rel' that the box clips)
     (is-equal #xFFFFFF (page-pixel browser 150 30))
     (is-equal "wrap" (element-at browser 150 30))))
+
+#-clysm
+(deftest rotated-boxes-are-painted-and-hit-turned
+  ;; transform: rotate() and skew() are painted (only the translation and
+  ;; the scale were), and elementFromPoint and getBoundingClientRect
+  ;; follow them
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;height:300px'>
+<div id=bar style='position:absolute;left:50px;top:100px;width:200px;height:20px;background:#f00;transform:rotate(90deg)'></div>
+<div style='position:absolute;left:300px;top:50px;width:200px;height:100px;transform:rotate(15deg)'><div id=inner style='margin:20px;height:40px;background:#00f;transform:rotate(45deg)'></div></div>
+<div id=skew style='position:absolute;left:600px;top:50px;width:100px;height:100px;background:#0f0;transform:skewX(-30deg)'></div>")))
+    ;; the bar turned about its center 150, 110: x 140..160, y 10..210
+    (is-equal "bar" (element-at browser 150 30))
+    (is-equal #xFF0000 (page-pixel browser 150 30))
+    (is-equal "" (element-at browser 70 110))
+    (is-equal #xFFFFFF (page-pixel browser 70 110))
+    (is-equal "140 10 20 200"
+              (browser-js browser "var r = bar.getBoundingClientRect(); [r.x, r.y, r.width, r.height].map(Math.round).join(' ')"))
+    ;; nested: the bounding box of the corners through both (as in Chrome)
+    (is-equal "345 11 115 159"
+              (browser-js browser "var r = inner.getBoundingClientRect(); [r.x, r.y, r.width, r.height].map(Math.round).join(' ')"))
+    ;; skewed about its center: at y 60 the box is at x 623..723
+    (is-equal "skew" (element-at browser 715 60))
+    (is-equal #x00FF00 (page-pixel browser 715 60))
+    (is-equal #xFFFFFF (page-pixel browser 610 60))))

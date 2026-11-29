@@ -494,6 +494,116 @@ left out (a border ring, or the box that casts a shadow)."
                                                              r g b alpha)))))))))))))
     canvas))
 
+;;; A transformed group (rotation, skew, a mirror): what it draws is drawn
+;;; untransformed on two canvases, one white and one black.  Where the
+;;; group covers a pixel with alpha A in a color C, the white canvas has
+;;; C A + 255 (1 - A) and the black one C A: their difference gives what
+;;; shows through.  Each pixel of CANVAS then takes the point of the group
+;;; under its center, through the inverse matrix, sampled bilinearly.
+
+(defun transform-bounds (a b c d e f x0 y0 x1 y1)
+  "The bounding box of the rectangle X0 Y0 X1 Y1 through the matrix."
+  (let ((xs '()) (ys '()))
+    (dolist (p (list (cons x0 y0) (cons x1 y0) (cons x0 y1) (cons x1 y1)))
+      (push (+ (* a (car p)) (* c (cdr p)) e) xs)
+      (push (+ (* b (car p)) (* d (cdr p)) f) ys))
+    (values (reduce #'min xs) (reduce #'min ys) (reduce #'max xs) (reduce #'max ys))))
+
+(defun canvas-draw-transformed (canvas a b c d e f x y w h function)
+  "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y
+goes to a x + c y + e, b x + d y + f).  What it draws lies in the
+rectangle X Y W H.  FUNCTION is called with a canvas and an offset dx dy
+that it adds to its coordinates."
+  (let* ((a (coerce a 'double-float)) (b (coerce b 'double-float))
+         (c (coerce c 'double-float)) (d (coerce d 'double-float))
+         (e (coerce e 'double-float)) (f (coerce f 'double-float))
+         (det (- (* a d) (* b c))))
+    (when (< (abs det) 1d-9) (return-from canvas-draw-transformed canvas))
+    (let* ((ia (/ d det)) (ic (/ (- c) det)) (ib (/ (- b) det)) (id (/ a det))
+           (itx (/ (- (* c f) (* d e)) det)) (ity (/ (- (* b e) (* a f)) det)))
+      (multiple-value-bind (tx0 ty0 tx1 ty1) (transform-bounds a b c d e f x y (+ x w) (+ y h))
+        (let ((px0 (max (canvas-clip-x0 canvas) (floor tx0)))
+              (py0 (max (canvas-clip-y0 canvas) (floor ty0)))
+              (px1 (min (canvas-clip-x1 canvas) (ceiling tx1)))
+              (py1 (min (canvas-clip-y1 canvas) (ceiling ty1))))
+          (when (and (< px0 px1) (< py0 py1))
+            ;; the part of the group that lands in that box
+            (multiple-value-bind (ux0 uy0 ux1 uy1)
+                (transform-bounds ia ib ic id itx ity px0 py0 px1 py1)
+              (let* ((lx0 (max (floor x) (1- (floor ux0))))
+                     (ly0 (max (floor y) (1- (floor uy0))))
+                     (lx1 (min (ceiling (+ x w)) (+ 1 (ceiling ux1))))
+                     (ly1 (min (ceiling (+ y h)) (+ 1 (ceiling uy1))))
+                     (lw (- lx1 lx0)) (lh (- ly1 ly0)))
+                (when (and (plusp lw) (plusp lh) (<= (* lw lh) (* 4096 4096)))
+                  (let ((white (make-canvas lw lh))
+                        (black (canvas-clear (make-canvas lw lh) 0 0 0)))
+                    (funcall function white (- lx0) (- ly0))
+                    (funcall function black (- lx0) (- ly0))
+                    (composite-transformed canvas (canvas-pixels white) (canvas-pixels black)
+                                           lw lh px0 py0 px1 py1
+                                           ia ib ic id (- itx lx0) (- ity ly0))))))))))
+    canvas))
+
+(defun composite-transformed (canvas white black lw lh px0 py0 px1 py1 ia ib ic id itx ity)
+  "Draw the group on WHITE and BLACK (LW x LH) over the pixels PX0..PX1,
+PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
+  (declare (type (simple-array (unsigned-byte 32) (*)) white black)
+           (fixnum lw lh px0 py0 px1 py1) (double-float ia ib ic id itx ity)
+           (optimize (speed 3) (safety 0)))
+  (let ((pixels (canvas-pixels canvas))
+        (width (canvas-width canvas)))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels) (fixnum width))
+    (flet ((texel (array col row outside)
+             (declare (type (simple-array (unsigned-byte 32) (*)) array) (fixnum col row)
+                      (type (unsigned-byte 32) outside))
+             (if (and (< -1 col lw) (< -1 row lh))
+                 (aref array (+ (* row lw) col))
+                 outside)))
+      (declare (inline texel))
+      (loop for py of-type fixnum from py0 below py1
+            do (loop for px of-type fixnum from px0 below px1
+                     do (let* ((cx (+ px 0.5d0)) (cy (+ py 0.5d0))
+                               ;; the point of the group, from the texel centers
+                               (u (- (+ (* ia cx) (* ic cy) itx) 0.5d0))
+                               (v (- (+ (* ib cx) (* id cy) ity) 0.5d0)))
+                          (when (and (> u -1d0) (> v -1d0) (< u (coerce lw 'double-float))
+                                     (< v (coerce lh 'double-float)))
+                            (let* ((col (floor u)) (row (floor v))
+                                   (fu (- u col)) (fv (- v row))
+                                   (w00 (* (- 1 fu) (- 1 fv))) (w10 (* fu (- 1 fv)))
+                                   (w01 (* (- 1 fu) fv)) (w11 (* fu fv))
+                                   (wa (texel white col row #xFFFFFF))
+                                   (wb (texel white (1+ col) row #xFFFFFF))
+                                   (wc (texel white col (1+ row) #xFFFFFF))
+                                   (wd (texel white (1+ col) (1+ row) #xFFFFFF))
+                                   (ka (texel black col row 0))
+                                   (kb (texel black (1+ col) row 0))
+                                   (kc (texel black col (1+ row) 0))
+                                   (kd (texel black (1+ col) (1+ row) 0))
+                                   (index (+ (* py width) px))
+                                   (dst (aref pixels index))
+                                   (result 0))
+                              (declare (fixnum col row index) (double-float fu fv)
+                                       (type (unsigned-byte 32) wa wb wc wd ka kb kc kd dst result))
+                              (loop for shift of-type fixnum in '(16 8 0)
+                                    do (flet ((channel (p)
+                                                (declare (type (unsigned-byte 32) p))
+                                                (coerce (ldb (byte 8 shift) p) 'double-float)))
+                                         (let* ((wv (+ (* w00 (channel wa)) (* w10 (channel wb))
+                                                       (* w01 (channel wc)) (* w11 (channel wd))))
+                                                (kv (+ (* w00 (channel ka)) (* w10 (channel kb))
+                                                       (* w01 (channel kc)) (* w11 (channel kd))))
+                                                (out (+ kv (* (channel dst)
+                                                              (/ (max 0d0 (- wv kv)) 255d0)))))
+                                           (declare (double-float wv kv out))
+                                           (setf result
+                                                 (logior result
+                                                         (ash (max 0 (min 255 (round out)))
+                                                              shift))))))
+                              (setf (aref pixels index) result))))))))
+  canvas)
+
 ;;; A layer saves the pixels of a region; when it ends, what was drawn in
 ;;; the region is kept only where the rounded rectangle covers it, and with
 ;;; the layer's opacity.  This gives rounded clips and group opacity.

@@ -17,6 +17,12 @@
 ;;;;   #(:layer x y w h radii opacity) ... #(:unlayer)   a rounded clip and/or opacity
 ;;;;   #(:clip x y w h)  ...  #(:unclip)           what is between is clipped
 ;;;;   #(:fixed)  ...  #(:unfixed)                 does not move when the page scrolls
+;;;;   #(:scale ox oy sx sy) ... #(:unscale)       scaled about the point ox, oy
+;;;;   #(:transform x y w h a b c d ox oy) ... #(:untransform)
+;;;;                                               transformed by the matrix a b c d
+;;;;                                               about ox, oy; x y w h: what is
+;;;;                                               drawn lies there before it
+;;;;   #(:origin x y) ... #(:unorigin)             the coordinates start at x, y
 ;;;;
 ;;;; RENDER draws a display list on a canvas of the platform.
 
@@ -464,9 +470,12 @@ room; what a clipping box clips is left out.)"
          (x0 (- margin)) (y0 (- margin))
          (x1 (+ (box-width box) margin)) (y1 (+ (box-height box) margin))
          (stack (if (box-clips-p box) '() (list (list box 0d0 0d0)))))
-    (flet ((note (x y w h)
-             (when (and (plusp w) (plusp h))
-               (setf x0 (min x0 x) y0 (min y0 y) x1 (max x1 (+ x w)) y1 (max y1 (+ y h))))))
+    (labels ((note-point (x y)
+               (setf x0 (min x0 x) y0 (min y0 y) x1 (max x1 x) y1 (max y1 y)))
+             (note (x y w h)
+               (when (and (plusp w) (plusp h))
+                 (note-point x y)
+                 (note-point (+ x w) (+ y h)))))
       (loop while stack
             do (destructuring-bind (b ox oy) (pop stack)
                  ;; OX, OY: B's border box (of its container, for an inline box)
@@ -478,9 +487,21 @@ room; what a clipping box clips is left out.)"
                      (let* ((inline (eq (box-kind child) :inline))
                             (cx (if inline ox (+ ox (box-x child))))
                             (cy (if inline oy (+ oy (box-y child)))))
-                       (unless inline (note cx cy (box-width child) (box-height child)))
-                       (unless (box-clips-p child)
-                         (push (list child cx cy) stack))))))))
+                       (multiple-value-bind (ma mb mc md tx ty)
+                           (if inline nil (box-paint-transform child))
+                         (cond
+                           (ma
+                            ;; a transformed box: around its extent transformed
+                            (multiple-value-bind (cx0 cy0 cx1 cy1) (ink-extent child)
+                              (dolist (corner (list (cons cx0 cy0) (cons cx1 cy0)
+                                                    (cons cx0 cy1) (cons cx1 cy1)))
+                                (let ((px (- (car corner) tx)) (py (- (cdr corner) ty)))
+                                  (note-point (+ cx tx (* ma px) (* mc py))
+                                              (+ cy ty (* mb px) (* md py)))))))
+                           (t
+                            (unless inline (note cx cy (box-width child) (box-height child)))
+                            (unless (box-clips-p child)
+                              (push (list child cx cy) stack)))))))))))
     (values x0 y0 x1 y1)))
 
 (defun paint-layers (layers context x y)
@@ -506,10 +527,17 @@ makes a stacking context, its layers too."
          (*outlines* '()) (own-outline '()))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
-    (multiple-value-bind (sx sy ox oy) (box-paint-scale box)
-      (when sx
-        (setf scaled t)
-        (emit :scale (+ x ox) (+ y oy) sx sy)))
+    (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
+      (when a
+        (cond ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d))
+               ;; a scale: the items are drawn scaled (text at its size)
+               (setf scaled :unscale)
+               (emit :scale (+ x ox) (+ y oy) a d))
+              (t
+               (setf scaled :untransform)
+               (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+                 (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
+                       (+ x ox) (+ y oy)))))))
     (multiple-value-bind (negative others)
         (if context (stacking-layers box) (values '() '()))
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
@@ -553,7 +581,7 @@ makes a stacking context, its layers too."
           (paint-scrollbar box x y scrollbar)
           (emit end)))
       (when translucent (emit :unlayer)))
-    (when scaled (emit :unscale))
+    (when scaled (emit scaled))
     (when fixed (emit :unfixed))))
 
 (defun paint-scrollbar (box x y scroll-y)
@@ -778,24 +806,54 @@ where the page is on the canvas."
                                            (origin-x 0d0) (origin-y 0d0))
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
 SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
+  (let ((dx (- origin-x scroll-x)) (dy (- origin-y scroll-y)))
+    (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0)))
+
+(defun matching-end (items start)
+  "The index of the :untransform that ends the :transform at START."
+  (let ((depth 0))
+    (loop for i from start below (length items)
+          do (case (svref (svref items i) 0)
+               (:transform (incf depth))
+               (:untransform (decf depth) (when (zerop depth) (return i))))
+          finally (return (length items)))))
+
+(defun scales-matrix (scales)
+  "The matrix a b c d e f of the open :scale items SCALES (innermost first)."
+  (let ((a 1d0) (d 1d0) (e 0d0) (f 0d0))
+    ;; each maps x to ox + sx (x - ox); the outer ones act after the inner
+    (dolist (scale scales)
+      (destructuring-bind (ox oy sx sy) scale
+        (setf a (* sx a) e (+ (* sx e) (* ox (- 1 sx)))
+              d (* sy d) f (+ (* sy f) (* oy (- 1 sy))))))
+    (values a 0d0 0d0 d e f)))
+
+(defun render-items (items start end canvas dx dy scroll-dx scroll-dy fixed-dx fixed-dy
+                     fixed-depth)
+  "Draw ITEMS from START below END on CANVAS: an item's page coordinates
+plus DX, DY are canvas coordinates.  Those are SCROLL-DX, SCROLL-DY for
+the items that scroll with the page and FIXED-DX, FIXED-DY for those of
+fixed boxes (FIXED-DEPTH: how many :fixed are open at START)."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
-        (dx (- origin-x scroll-x)) (dy (- origin-y scroll-y))
-        (fixed-depth 0)
         (origins '())            ; the dx, dy outside the :origin items open
-        (scales '()))            ; (ox oy sx sy) of the :scale items open, innermost first
+        (scales '())             ; (ox oy sx sy) of the :scale items open, innermost first
+        (index start))
     (declare (double-float dx dy))
-    (loop for item across items
-          do (let ((kind (svref item 0)))
+    (loop while (< index end)
+          do (let* ((item (svref items index))
+                    (kind (svref item 0)))
+               (incf index)
                (case kind
-                 (:fixed (when (zerop fixed-depth) (setf dx origin-x dy origin-y))
+                 (:fixed (when (zerop fixed-depth) (setf dx fixed-dx dy fixed-dy))
                   (incf fixed-depth))
                  (:unfixed (decf fixed-depth)
                   (when (zerop fixed-depth)
-                    (setf dx (- origin-x scroll-x) dy (- origin-y scroll-y))))
+                    (setf dx scroll-dx dy scroll-dy)))
                  (:unclip (clairn.platform:canvas-pop-clip canvas))
                  (:unlayer (clairn.platform:canvas-pop-layer canvas))
                  (:unscale (pop scales))
+                 (:untransform)
                  ;; the display list of a frame: its coordinates start at
                  ;; the content box of the iframe
                  (:origin (push (cons dx dy) origins)
@@ -808,6 +866,29 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
                   (multiple-value-bind (ox oy)
                       (scaled-point scales (+ dx (svref item 1)) (+ dy (svref item 2)))
                     (push (list ox oy (svref item 3) (svref item 4)) scales)))
+                 (:transform
+                  ;; the items up to the matching :untransform, drawn
+                  ;; through the matrix (and the scales around it)
+                  (let ((last (min end (matching-end items (1- index)))))
+                    (destructuring-bind (a b c d ox oy) (coerce (subseq item 5 11) 'list)
+                      (let* ((ox (+ dx ox)) (oy (+ dy oy))
+                             (e (- ox (* a ox) (* c oy))) (f (- oy (* b ox) (* d oy)))
+                             (dx dx) (dy dy) (scroll-dx scroll-dx) (scroll-dy scroll-dy)
+                             (fixed-dx fixed-dx) (fixed-dy fixed-dy)
+                             (depth fixed-depth) (first index))
+                        (multiple-value-bind (sa sb sc sd se sf) (scales-matrix scales)
+                          (declare (ignore sb sc))
+                          (clairn.platform:canvas-draw-transformed
+                           canvas
+                           (* sa a) (* sd b) (* sa c) (* sd d)
+                           (+ (* sa e) se) (+ (* sd f) sf)
+                           (+ dx (svref item 1)) (+ dy (svref item 2))
+                           (svref item 3) (svref item 4)
+                           (lambda (target tx ty)
+                             (render-items items first last target
+                                           (+ dx tx) (+ dy ty) (+ scroll-dx tx) (+ scroll-dy ty)
+                                           (+ fixed-dx tx) (+ fixed-dy ty) depth))))))
+                    (setf index (1+ last))))
                  (t
                   (when scales (setf item (scaled-item item scales dx dy)))
                   (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))
