@@ -9,7 +9,7 @@
            #:network-error #:network-error-message
            ;; fonts and text
            #:font #:font-p #:font-key #:font-size #:font-ascent #:font-descent #:font-line-gap
-           #:font-x-height #:font-underline-offset #:font-underline-thickness #:font-data
+           #:font-x-height #:font-cap-height #:font-underline-offset #:font-underline-thickness #:font-data
            #:font-families #:font-weight #:font-italic #:font-space-width
            #:open-font #:text-width #:char-width #:default-font-family
            #:register-web-font #:text-extent
@@ -52,6 +52,7 @@
   (descent 0d0 :type double-float)   ; px below the baseline (rounded)
   (line-gap 0d0 :type double-float)
   (x-height 0d0 :type double-float)
+  (cap-height 0d0 :type double-float)
   (space-width 0d0 :type double-float)
   (underline-offset 0d0 :type double-float)      ; px below the baseline
   (underline-thickness 1d0 :type double-float)

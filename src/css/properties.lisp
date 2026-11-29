@@ -613,6 +613,20 @@ or first/last baseline."
   (let ((v (single values)))
     (and v (if (eq (value-keyword v) :none) :none (parse-integer-value v)))))
 
+(defun p-text-box-edge (values)
+  "auto, or an over edge and an optional under edge: a list of keywords."
+  (let ((keywords (mapcar #'value-keyword values)))
+    (cond ((equal keywords '(:auto)) :auto)
+          ;; (one keyword names both edges, so it cannot be cap or ex)
+          ((and (null (cdr keywords))
+                (member (first keywords) '(:text :ideographic :ideographic-ink)))
+           (list (first keywords) (first keywords)))
+          ((and (= (length keywords) 2)
+                (member (first keywords) '(:text :cap :ex :ideographic :ideographic-ink))
+                (member (second keywords) '(:text :alphabetic :ideographic :ideographic-ink)))
+           keywords)
+          (t nil))))
+
 (defun p-tab-size (values)
   (let ((v (single values)))
     (and v (or (and (token-number-p v) (cons :multiplier (cdr v))) (parse-length v nil)))))
@@ -721,6 +735,8 @@ or first/last baseline."
   ("overflow-wrap" t :normal (p-kw :normal :break-word :anywhere))
   ("line-break" t :auto (p-kw :auto :loose :normal :strict :anywhere))
   ("text-overflow" nil :clip (p-any (p-kw :clip :ellipsis) #'p-string))
+  ("text-box-trim" nil :none (p-kw :none :trim-start :trim-end :trim-both))
+  ("text-box-edge" t :auto #'p-text-box-edge)
   ("vertical-align" nil :baseline #'p-vertical-align)
   ("direction" t :ltr (p-kw :ltr :rtl))
   ("unicode-bidi" nil :normal (p-kw :normal :embed :isolate :bidi-override :isolate-override
@@ -953,6 +969,20 @@ or first/last baseline."
 
 (defmacro def-sides-shorthand (name &rest longhands)
   `(defshorthand ,name ,longhands (values) (expand-sides ',longhands values)))
+
+(defshorthand "text-box" ("text-box-trim" "text-box-edge") (values)
+  ;; normal | <text-box-trim> || <text-box-edge>
+  (if (equal (mapcar #'value-keyword values) '(:normal))
+      (list (cons "text-box-trim" :none) (cons "text-box-edge" :auto))
+      (let* ((trim-value (find-if (lambda (v)
+                                    (member (value-keyword v)
+                                            '(:none :trim-start :trim-end :trim-both)))
+                                  values))
+             (rest (remove trim-value values))
+             (edge (if rest (p-text-box-edge rest) :auto)))
+        (and edge
+             (list (cons "text-box-trim" (if trim-value (value-keyword trim-value) :trim-both))
+                   (cons "text-box-edge" edge))))))
 
 (def-sides-shorthand "margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
 (def-sides-shorthand "padding" "padding-top" "padding-right" "padding-bottom" "padding-left")

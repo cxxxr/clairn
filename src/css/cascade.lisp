@@ -797,13 +797,45 @@ descendants of display:none elements get no style."
                             (parent-style (and (clairn.dom:element-p parent)
                                                (clairn.dom:element-style parent)))
                             (style (compute-element-style engine node parent-style)))
-                       (when (eq (svref style +display+) :none)
-                         (setf skip t)
-                         (clear-descendant-styles node))))
+                       (cond ((eq (svref style +display+) :none)
+                              (setf skip t)
+                              (clear-descendant-styles node))
+                             ((and (clairn.dom:node-plist node)
+                                   (getf (clairn.dom:node-plist node) :shadow-root))
+                              (style-shadow-tree engine
+                                                 (getf (clairn.dom:node-plist node) :shadow-root)
+                                                 style)))))
                    (setf node (if skip
                                   (clairn.dom:next-skipping-children node root)
                                   (clairn.dom:next-in-tree node root)))))))
     engine))
+
+(defun style-shadow-tree (engine shadow-root host-style)
+  "Compute the styles of the elements of the shadow tree under SHADOW-ROOT
+(a document fragment that clairn.script attaches to its host).  They inherit
+from the host; the rules of the document apply to them (an approximation:
+style sheets inside shadow trees are not scoped yet)."
+  (let ((node (clairn.dom:node-first-child shadow-root)))
+    (loop while node
+          do (let ((skip nil))
+               (when (clairn.dom:element-p node)
+                 (let* ((parent (clairn.dom:node-parent node))
+                        (style (compute-element-style
+                                engine node
+                                (if (clairn.dom:element-p parent)
+                                    (clairn.dom:element-style parent)
+                                    host-style))))
+                   (cond ((eq (svref style +display+) :none)
+                          (setf skip t)
+                          (clear-descendant-styles node))
+                         ((and (clairn.dom:node-plist node)
+                               (getf (clairn.dom:node-plist node) :shadow-root))
+                          (style-shadow-tree engine
+                                             (getf (clairn.dom:node-plist node) :shadow-root)
+                                             style)))))
+               (setf node (if skip
+                              (clairn.dom:next-skipping-children node shadow-root)
+                              (clairn.dom:next-in-tree node shadow-root)))))))
 
 (defun clear-descendant-styles (element)
   (clairn.dom:do-descendants (d element)
@@ -859,6 +891,8 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                       (member (svref parent-style +display+)
                               '(:flex :inline-flex :grid :inline-grid)))))
        "0px")
+      ((string= name "text-box-edge")
+       (if (eq value :auto) "auto" (format nil "~{~(~A~)~^ ~}" value)))
       ((string= name "text-decoration-line")
        (if (eq value :none) "none" (format nil "~{~(~A~)~^ ~}" value)))
       ((and (string= name "opacity") (realp value)) (format-px value))

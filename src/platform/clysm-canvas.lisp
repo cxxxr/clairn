@@ -39,7 +39,7 @@
       gap = Math.max(0, Math.round(block) - Math.round(m.fontBoundingBoxAscent) - Math.round(m.fontBoundingBoxDescent));
     }
     return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent, m.actualBoundingBoxAscent,
-            mc.measureText(' ').width, gap];
+            mc.measureText(' ').width, gap, mc.measureText('H').actualBoundingBoxAscent];
   },
   extent(font, text) {
     // ascent and descent of a line of TEXT: larger than the font's own
@@ -302,6 +302,7 @@ fontconfig gives for a name it does not know, as on SBCL."
                            :descent (fround (funcall number 1))
                            :line-gap (funcall number 4)
                            :x-height (funcall number 2)
+                           :cap-height (funcall number 5)
                            :space-width (funcall number 3)
                            :underline-offset (max 1d0 (fround (* size 0.1d0)))
                            :underline-thickness (max 1d0 (fround (/ size 16d0)))

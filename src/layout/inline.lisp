@@ -1146,9 +1146,36 @@ depend on them."
                    (+ (box-content-x box) content-width 0.5d0))
             (ellipsize-line line (+ (box-content-x box) content-width) nil box))))
       (setf (box-lines box) lines)
+      (setf height (trim-text-box box lines height content-y))
       (setf (box-baseline box) (and lines (line-baseline (first lines))))
       (setf (getf (box-plist box) :bottom-margin) nil)
       height)))
+
+(defun trim-text-box (box lines height content-y)
+  "text-box-trim: cut the space above the first line down to the over edge
+of the font (text-box-edge) and the space below the last line up to the
+under edge.  Returns the content height."
+  (let* ((style (box-style box))
+         (trim (sref style +text-box-trim+)))
+    (if (or (eq trim :none) (null lines))
+        height
+        (let* ((edge (sref style +text-box-edge+))
+               (font (style-font style))
+               (over (case (if (consp edge) (first edge) :text)
+                       (:cap (clairn.platform:font-cap-height font))
+                       (:ex (clairn.platform:font-x-height font))
+                       (t (clairn.platform:font-ascent font))))
+               (under (case (if (consp edge) (second edge) :text)
+                        (:alphabetic 0d0)
+                        (t (clairn.platform:font-descent font)))))
+          (when (member trim '(:trim-start :trim-both))
+            (let ((cut (- (line-baseline (first lines)) over content-y)))
+              (unless (zerop cut)
+                (shift-cell-contents box (- cut))
+                (decf height cut))))
+          (when (member trim '(:trim-end :trim-both))
+            (setf height (- (+ (line-baseline (lastcar lines)) under) content-y)))
+          (max 0d0 height)))))
 
 ;;; ---- intrinsic widths
 

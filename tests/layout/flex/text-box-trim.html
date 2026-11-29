@@ -1,0 +1,14 @@
+<!doctype html><style>
+body{margin:8px;font:16px/20px sans-serif}
+.t{text-box:trim-both cap alphabetic;background:#ddd;margin-bottom:10px}
+.s{text-box-trim:trim-start;text-box-edge:ex alphabetic;background:#dde}
+.e{text-box-trim:trim-end;background:#ded;line-height:40px}
+.f{display:flex;gap:8px}
+</style>
+<div class="t">Hello world</div>
+<div class="t" style="width:120px">Hello world wraps onto more lines here</div>
+<div class="s">Start only <span style="display:inline-block;width:10px;height:10px;background:red"></span></div>
+<div class="e">End only</div>
+<div class="f"><span class="t">In flex</span><span>plain</span></div>
+<div class="s" style="text-box-edge:ex">invalid edge</div>
+<p>after</p>
