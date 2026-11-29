@@ -844,7 +844,8 @@ Returns the browser."
     (browser-run-loop browser :max-ms 8000)
     (dolist (command commands)
       (incf step)
-      (let* ((space (position #\Space command))
+      (let* ((page-before (browser-page browser))
+             (space (position #\Space command))
              (name (if space (subseq command 0 space) command))
              (rest (if space (strip-ascii-whitespace (subseq command space)) ""))
              (numbers (mapcar (lambda (s) (parse-integer s :junk-allowed t))
@@ -951,10 +952,15 @@ Returns the browser."
           ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
           ((string= name "record-frames") (setf frames (string= rest "on")))
           (t (format t "unknown command ~A~%" command)))
-        (if (and frames
-                 (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "key"
-                                "back" "forward" "type")
-                         :test #'string=))
-            (record-frames browser step)
-            (browser-run-loop browser))))
+        (when (and frames
+                   (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "key"
+                                  "back" "forward" "type")
+                           :test #'string=))
+          (record-frames browser step))
+        ;; (then until the scripts are idle, as long as for the first page
+        ;; when the command loaded another: the next command sees the page
+        ;; when it is built, as the frames did not wait for what is in flight)
+        (browser-run-loop browser :max-ms (if (eq page-before (browser-page browser))
+                                              3000
+                                              8000))))
     browser))

@@ -159,6 +159,15 @@
     (is (search (format nil "[~A,\"p.x\",0,20,800,20]" index) (car (last frames))))))
 
 #-clysm
+(deftest record-frames-lets-the-scripts-finish-before-the-next-command
+  ;; the pictures are taken for a while; then the page runs until its
+  ;; scripts are idle, so that the next command sees the page they built
+  (let ((lines (script-output
+                "data:text/html,<button id=b>go</button><script>b.onclick = () => setTimeout(() => { document.title = 'done' }, 1700)</script>"
+                '("record-frames on" "click-on #b" "print-title"))))
+    (is (member "title done" lines :test #'string=))))
+
+#-clysm
 (deftest history-state-set-while-the-page-loads-is-kept
   ;; replaceState and pushState of the scripts that run while the page
   ;; loads go into its history entries: going back gives their state (as
