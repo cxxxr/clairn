@@ -135,12 +135,12 @@ try {
   await new Promise((r) => setTimeout(r, nojs ? 300 : 1500));
   if (!nojs) {
     // pages that scripts build: wait until the number of elements has not
-    // changed for 2 s (at most 20 s)
+    // changed for 3 s (at most 30 s)
     let last = -1, since = Date.now();
     const start = Date.now();
-    // ... and no request has started or ended for 1.5 s (a few may stay open)
-    while (Date.now() - start < 20000 &&
-           (Date.now() - since < 2000 || Date.now() - lastNetwork < 1500)) {
+    // ... and no request has started or ended for 3 s (a few may stay open)
+    while (Date.now() - start < 30000 &&
+           (Date.now() - since < 3000 || Date.now() - lastNetwork < 3000)) {
       const { result } = await send('Runtime.evaluate',
         { expression: 'document.getElementsByTagName("*").length', returnByValue: true }, sessionId);
       if (result.value !== last) { last = result.value; since = Date.now(); }
