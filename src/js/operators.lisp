@@ -38,8 +38,10 @@ Lisp integers (and returns a Lisp integer)."
 (declaim (inline js-add))
 (defun js-add (a b)
   (cond ((and (smi-p a) (smi-p b))
-         (let ((r (+ a b)))
-           (if (smi-p r) r (float r 1d0))))
+         (if (and (< -268435456 a 268435456) (< -268435456 b 268435456))
+             (+ a b)                    ; cannot leave the smi range
+             (let ((r (f64+ (float a 1d0) (float b 1d0))))
+               (if (< -536870912d0 r 536870912d0) (values (truncate r)) r))))
         ((and (typep a 'double-float) (typep b 'double-float)) (f64+ a b))
         (t (js-add-generic a b))))
 
@@ -57,8 +59,10 @@ Lisp integers (and returns a Lisp integer)."
 (declaim (inline js-sub))
 (defun js-sub (a b)
   (cond ((and (smi-p a) (smi-p b))
-         (let ((r (- a b)))
-           (if (smi-p r) r (float r 1d0))))
+         (if (and (< -268435456 a 268435456) (< -268435456 b 268435456))
+             (- a b)                    ; cannot leave the smi range
+             (let ((r (f64- (float a 1d0) (float b 1d0))))
+               (if (< -536870912d0 r 536870912d0) (values (truncate r)) r))))
         ((and (typep a 'double-float) (typep b 'double-float)) (f64- a b))
         ((and (numberp a) (numberp b)) (f64- (float a 1d0) (float b 1d0)))
         (t (js-sub-slow a b))))
@@ -72,11 +76,17 @@ Lisp integers (and returns a Lisp integer)."
 (declaim (inline js-mul))
 (defun js-mul (a b)
   (cond ((and (smi-p a) (smi-p b))
-         (let ((r (* a b)))
-           (cond ((eql r 0) (if (or (< a 0) (< b 0)) -0d0 0))
-                 ((smi-p r) r)
-                 ;; the product left the smi range
-                 (t (f64* (float a 1d0) (float b 1d0))))))
+         (if (and (< -23170 a 23170) (< -23170 b 23170))
+             (let ((r (* a b)))
+               (if (eql r 0)
+                   (if (or (< a 0) (< b 0)) -0d0 0)
+                   r))
+             ;; the product may leave the smi range: multiply as doubles
+             ;; (no bignum where fixnums are small)
+             (let ((r (f64* (float a 1d0) (float b 1d0))))
+               (cond ((= r 0d0) (if (or (< a 0) (< b 0)) -0d0 0))
+                     ((< -536870912d0 r 536870912d0) (values (truncate r)))
+                     (t r)))))
         ((and (typep a 'double-float) (typep b 'double-float)) (f64* a b))
         (t (js-mul-generic a b))))
 
