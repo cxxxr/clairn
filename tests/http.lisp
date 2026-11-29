@@ -60,14 +60,121 @@
   (is-equal "UTF-8" (prescan-meta-charset (string-to-utf8 "<!doctype html><meta charset=utf-8>")))
   (is-equal nil (prescan-meta-charset (string-to-utf8 "<!-- <meta charset=utf-8> --><p>"))))
 
+(defun cookie-url (string) (clairn.url:parse-url string))
+
 (deftest cookies
   (let ((*cookie-jar* '())
-        (url (clairn.url:parse-url "https://www.example.com/a/b")))
+        (url (cookie-url "https://www.example.com/a/b")))
     (store-cookie url "sid=abc; Path=/; Secure; HttpOnly")
     (store-cookie url "x=1; Domain=example.com")
-    (is-equal "sid=abc; x=1" (cookie-header-for url))
-    (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://example.com/a/c")))
-    (is-equal nil (cookie-header-for (clairn.url:parse-url "https://other.org/")))))
+    ;; (x has the path /a: longer paths come first)
+    (is-equal "x=1; sid=abc" (cookie-header-for url))
+    (is-equal "x=1" (cookie-header-for (cookie-url "http://example.com/a/c")))
+    (is-equal nil (cookie-header-for (cookie-url "https://other.org/")))))
+
+(deftest cookie-dates
+  (is-equal 1445412480 (clairn.net::parse-cookie-date "Wed, 21 Oct 2015 07:28:00 GMT"))
+  (is-equal 784111777 (clairn.net::parse-cookie-date "Sunday, 06-Nov-94 08:49:37 GMT"))
+  (is-equal 784111777 (clairn.net::parse-cookie-date "Sun Nov  6 08:49:37 1994"))
+  (is-equal 0 (clairn.net::parse-cookie-date "Thu, 01 Jan 1970 00:00:00 GMT"))
+  (is-equal 951782400 (clairn.net::parse-cookie-date "29 Feb 2000 00:00:00"))
+  (is-equal nil (clairn.net::parse-cookie-date "tomorrow"))
+  (is-equal nil (clairn.net::parse-cookie-date "Wed, 32 Oct 2015 07:28:00 GMT"))
+  (is-equal nil (clairn.net::parse-cookie-date "Wed, 21 Oct 2015 25:28:00 GMT")))
+
+(deftest cookie-expires-and-max-age
+  (let ((*cookie-jar* '())
+        (url (cookie-url "https://example.com/")))
+    (store-cookie url "a=1")
+    (store-cookie url "b=2; Max-Age=3600")
+    (store-cookie url "c=3; Expires=Wed, 21 Oct 2099 07:28:00 GMT")
+    (is-equal "a=1; b=2; c=3" (cookie-header-for url))
+    (is-equal nil (clairn.net::cookie-expiry (find "a" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
+    ;; (capped at 400 days)
+    (is (<= (clairn.net::cookie-expiry (find "c" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=))
+            (+ (clairn.net::cookie-now) (* 400 86400))))
+    ;; an Expires in the past removes the cookie
+    (store-cookie url "a=; Expires=Thu, 01 Jan 1970 00:00:01 GMT")
+    (is-equal "b=2; c=3" (cookie-header-for url))
+    ;; Max-Age wins over Expires, whatever the order
+    (store-cookie url "c=4; Max-Age=60; Expires=Thu, 01 Jan 1970 00:00:01 GMT")
+    (is-equal "b=2; c=4" (cookie-header-for url))
+    (store-cookie url "c=5; Expires=Wed, 21 Oct 2099 07:28:00 GMT; Max-Age=-1")
+    (is-equal "b=2" (cookie-header-for url))
+    ;; a bad Max-Age is ignored
+    (store-cookie url "d=6; Max-Age=soon")
+    (is-equal nil (clairn.net::cookie-expiry (find "d" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
+    ;; when the time comes the cookie is no longer sent
+    (setf (clairn.net::cookie-expiry (find "b" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=))
+          (1- (clairn.net::cookie-now)))
+    (is-equal "d=6" (cookie-header-for url))))
+
+(deftest cookie-path-and-domain
+  (let ((*cookie-jar* '())
+        (url (cookie-url "https://www.example.com/docs/a")))
+    (store-cookie url "p=1")                 ; the path /docs
+    (store-cookie url "q=2; Path=/docs/a")
+    (store-cookie url "r=3; Path=/")
+    (store-cookie url "s=4; Path=relative")  ; the default path
+    (is-equal "q=2; p=1; s=4; r=3" (cookie-header-for url))
+    (is-equal "p=1; s=4; r=3" (cookie-header-for (cookie-url "https://www.example.com/docs/")))
+    (is-equal "r=3" (cookie-header-for (cookie-url "https://www.example.com/docsx")))
+    ;; Domain must match the host, and not be a public suffix
+    (is-equal nil (store-cookie url "t=5; Domain=other.com"))
+    (is-equal nil (store-cookie url "t=5; Domain=com"))
+    (is-equal nil (store-cookie url "t=5; Domain=sub.www.example.com"))
+    (store-cookie url "u=6; Domain=.Example.com; Path=/")
+    (is-equal "u=6" (cookie-header-for (cookie-url "https://shop.example.com/")))
+    ;; host-only cookies are not sent to subdomains
+    (is-equal "u=6" (cookie-header-for (cookie-url "https://m.www.example.com/")))))
+
+(deftest cookie-secure-and-http-only
+  (let ((*cookie-jar* '())
+        (https (cookie-url "https://example.com/"))
+        (http (cookie-url "http://example.com/")))
+    ;; Secure only from a secure origin
+    (is-equal nil (store-cookie http "s=1; Secure"))
+    (store-cookie https "s=2; Secure")
+    (is-equal nil (cookie-header-for http))
+    (is-equal "s=2" (cookie-header-for https))
+    ;; an insecure origin does not overwrite a Secure cookie
+    (is-equal nil (store-cookie http "s=3"))
+    (is-equal "s=2" (cookie-header-for https))
+    ;; the prefixes
+    (is-equal nil (store-cookie https "__Secure-a=1"))
+    (is-equal nil (store-cookie https "__Host-a=1; Secure; Domain=example.com"))
+    (is (store-cookie https "__Host-b=1; Secure; Path=/"))
+    ;; HttpOnly: not seen, set or replaced by scripts
+    (store-cookie https "h=1; HttpOnly")
+    (is-equal "s=2; __Host-b=1" (cookie-header-for https :from-script t))
+    (is-equal nil (store-cookie https "h=2" :from-script t))
+    (is-equal nil (store-cookie https "k=1; HttpOnly" :from-script t))
+    (is (store-cookie https "j=1" :from-script t))
+    (is-equal "s=2; __Host-b=1; h=1; j=1" (cookie-header-for https))))
+
+(deftest cookie-same-site
+  (let ((*cookie-jar* '())
+        (url (cookie-url "https://api.example.com/"))
+        (same (cookie-url "https://www.example.com/page"))
+        (other (cookie-url "https://news.other.org/page")))
+    (store-cookie url "lax=1")                      ; Lax by default (Chrome)
+    (store-cookie url "strict=1; SameSite=Strict")
+    (store-cookie url "none=1; SameSite=None; Secure")
+    ;; SameSite=None needs Secure
+    (is-equal nil (store-cookie url "bad=1; SameSite=None"))
+    (is-equal "lax=1; strict=1; none=1" (cookie-header-for url))
+    (is-equal "lax=1; strict=1; none=1" (cookie-header-for url :site-for-cookies same))
+    (is-equal "none=1" (cookie-header-for url :site-for-cookies other))
+    ;; a cross-site response sets only SameSite=None cookies
+    (is-equal nil (store-cookie url "x=1" :site-for-cookies other))
+    (is (store-cookie url "y=1; SameSite=None; Secure" :site-for-cookies other))
+    ;; http and https are different sites
+    (is-equal "none=1; y=1"
+              (cookie-header-for url :site-for-cookies (cookie-url "http://www.example.com/")))
+    (is (clairn.net::same-site-p (cookie-url "https://a.example.co.jp/")
+                                 (cookie-url "https://b.example.co.jp/")))
+    (is (not (clairn.net::same-site-p (cookie-url "https://a.co.jp/")
+                                      (cookie-url "https://b.co.jp/"))))))
 
 ;;; the profile: cookies are kept between runs
 
@@ -92,17 +199,27 @@
          (clairn.net::*cookies-loaded-from* nil)
          (*cookie-jar* '())
          (url (clairn.url:parse-url "https://www.example.com/a/b")))
-    (store-cookie url "sid=abc; Path=/; Secure")
-    (store-cookie url "x=1; Domain=example.com")
+    (store-cookie url "sid=abc; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600")
+    (store-cookie url "x=1; Domain=example.com; Expires=Wed, 21 Oct 2099 07:28:00 GMT")
+    (store-cookie url "session=1; Path=/")
     (save-profile)
-    ;; a new run: the jar is empty until it is used
+    ;; a new run: the jar is empty until it is used; session cookies are gone
     (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
-    (is-equal "sid=abc; x=1" (cookie-header-for url))
-    ;; (Secure was kept: not sent without TLS)
+    (is-equal "x=1; sid=abc" (cookie-header-for url))
+    ;; (Secure, HttpOnly and SameSite were kept)
     (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://www.example.com/a/c")))
+    (is-equal "x=1" (cookie-header-for url :from-script t))
+    (is-equal nil (cookie-header-for url :site-for-cookies
+                                     (clairn.url:parse-url "https://other.org/")))
+    (let ((sid (find "sid" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
+      (is-equal :strict (clairn.net::cookie-same-site sid))
+      (is (<= (- (clairn.net::cookie-expiry sid) (clairn.net::cookie-now)) 3600)))
     ;; a cookie set again replaces the kept one; one removed is gone after saving
-    (store-cookie url "x=2; Domain=example.com")
-    (store-cookie url "sid=; Path=/; Max-Age=0")
+    (store-cookie url "x=2; Domain=example.com; Max-Age=60")
+    (store-cookie url "sid=; Path=/; Secure; Max-Age=0")
+    ;; a persistent cookie that becomes a session cookie is not kept either
+    (store-cookie url "y=1; Max-Age=60")
+    (store-cookie url "y=2")
     (save-profile)
     (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
     (is-equal "x=2" (cookie-header-for url))

@@ -427,15 +427,17 @@ breaks (see the textarea wrapping transformation in clairn.script)."
              (:scroll-height (max client-height (clairn.layout:box-scroll-height box)
                                   (nth-value 1 (clairn.layout:box-scroll-extent box)))))))))))
 
-(defun script-fetch (url &key (method "GET") headers body cache)
-  "The fetch of the host interface: status, reason, headers, body, final URL."
+(defun script-fetch (url &key (method "GET") headers body cache site-for-cookies)
+  "The fetch of the host interface: status, reason, headers, body, final URL.
+SITE-FOR-COOKIES is the URL of the page (see clairn.net:fetch)."
   (let ((response (if (and cache (string= method "GET") (null body))
-                      (fetch-resource url :headers headers)
+                      (fetch-resource url :headers headers :site-for-cookies site-for-cookies)
                       (handler-case
                           (progn
                             (when *log-fetches*
                               (format *error-output* "~&; fetch ~A ~A~%" method url))
-                            (clairn.net:fetch url :method method :headers headers :body body))
+                            (clairn.net:fetch url :method method :headers headers :body body
+                                                  :site-for-cookies site-for-cookies))
                         (error () nil)))))
     (and response
          (values (clairn.net:response-status response)
@@ -635,13 +637,14 @@ when ELEMENT is inside a fixed box."
      :prompt (lambda (message default)
                (when *script-log* (format *error-output* "~&[prompt] ~A~%" message))
                default)
-     :fetch #'script-fetch
+     :fetch (lambda (url &rest keys)
+              (apply #'script-fetch url :site-for-cookies (page-url page) keys))
      :load-image (lambda (element callback) (load-element-image page element callback))
      :image-for-url #'cached-image
      :get-cookies (lambda ()
-                    (or (handler-case (clairn.net::cookie-header-for (page-url page)) (error () nil)) ""))
+                    (or (handler-case (clairn.net::cookie-header-for (page-url page) :from-script t) (error () nil)) ""))
      :set-cookie (lambda (string)
-                   (handler-case (clairn.net::store-cookie (page-url page) string) (error () nil)))
+                   (handler-case (clairn.net::store-cookie (page-url page) string :from-script t) (error () nil)))
      :title-changed (lambda ()
                       (let ((f (hook :title-changed)))
                         (when f (funcall f))))

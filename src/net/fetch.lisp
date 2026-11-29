@@ -2,80 +2,295 @@
 
 (in-package :clairn.net)
 
-;;; ---- cookies (a small jar: name, value, domain, path, secure)
+;;; ---- cookies (RFC 6265 and 6265bis, as Chrome does them)
 
-(defstruct cookie name value domain host-only path secure)
+;;; EXPIRY is the time (Unix seconds) the cookie expires, or NIL for a session
+;;; cookie (gone when the browser quits: not saved in the profile).  SAME-SITE
+;;; is :strict, :lax or :none.  CREATION orders the cookies of the same path.
+(defstruct cookie name value domain host-only path secure
+  expiry http-only (same-site :lax) (creation 0))
 
 (defvar *cookie-jar* '())
 
+(defvar *cookie-creation-counter* 0)
+
 (defun clear-cookies () (setf *cookie-jar* '()))
+
+(defun cookie-now ()
+  "The time now in Unix seconds."
+  (values (floor (clairn.platform:current-time-ms) 1000)))
+
+(defparameter *cookie-max-lifetime* (* 400 24 60 60)
+  "The longest a cookie may live (Chrome caps Expires and Max-Age at 400 days).")
+
+(defun cookie-expired-p (cookie now)
+  (let ((expiry (cookie-expiry cookie)))
+    (and expiry (<= expiry now))))
 
 (defun domain-match-p (host domain)
   (or (string= host domain)
       (and (string-suffix-p domain host)
            (char= (char host (- (length host) (length domain) 1)) #\.))))
 
+(defun ip-address-host-p (host)
+  (and (plusp (length host))
+       (or (char= (char host 0) #\[)
+           (every (lambda (c) (or (ascii-digit-p c) (char= c #\.))) host))))
+
+(defun registrable-domain (host)
+  "An approximation of the registrable domain (eTLD+1) of HOST: the last
+two labels, or three under the common second-level labels of a country
+(co.jp, co.uk, com.au).  There is no public suffix list."
+  (if (ip-address-host-p host)
+      host
+      (let* ((parts (split-string host #\.))
+             (n (length parts)))
+        (if (<= n 2)
+            host
+            (let ((keep (if (and (= (length (nth (- n 1) parts)) 2)
+                                 (member (nth (- n 2) parts)
+                                         '("co" "ne" "or" "ac" "go" "ed" "gr" "lg"
+                                           "com" "net" "org" "gov" "edu")
+                                         :test #'string=))
+                            3 2)))
+              (join-strings (last parts keep) "."))))))
+
+(defun secure-scheme-url-p (url)
+  (and (member (url-scheme url) '("https" "wss") :test #'string=) t))
+
+(defun same-site-p (a b)
+  "Whether the URLs A and B are of the same site (scheme and registrable domain)."
+  (and (eq (secure-scheme-url-p a) (secure-scheme-url-p b))
+       (string= (registrable-domain (ascii-downcase (or (url-host a) "")))
+                (registrable-domain (ascii-downcase (or (url-host b) ""))))))
+
+(defun potentially-trustworthy-url-p (url)
+  (or (secure-scheme-url-p url)
+      (let ((host (url-host url)))
+        (or (string= host "localhost") (string-suffix-p ".localhost" host)
+            (string= host "127.0.0.1") (string= host "[::1]")))))
+
 (defun default-cookie-path (url)
   (let* ((path (url-path-string url))
          (slash (position #\/ path :from-end t)))
     (if (or (null slash) (zerop slash)) "/" (subseq path 0 slash))))
 
-(defun store-cookie (url header)
-  "Record the cookie of a Set-Cookie HEADER received from URL."
-  (ensure-cookies-loaded)
+(defun cookie-path-match-p (path cookie-path)
+  (or (string= path cookie-path)
+      (and (string-prefix-p cookie-path path)
+           (or (string-suffix-p "/" cookie-path)
+               (char= (char path (length cookie-path)) #\/)))))
+
+;;; the cookie date (RFC 6265, 5.1.1)
+
+(defun cookie-delimiter-p (c)
+  (let ((code (char-code c)))
+    (or (= code 9) (<= 32 code 47) (<= 59 code 64) (<= 91 code 96) (<= 123 code 126))))
+
+(defun leading-digits (token min max)
+  "The number of the MIN to MAX digits at the start of TOKEN (anything may
+follow them), or NIL."
+  (let ((n (or (position-if-not #'ascii-digit-p token) (length token))))
+    (and (<= min n max)
+         (values (parse-integer token :end n)))))
+
+(defun parse-cookie-time (token)
+  "A list of hours, minutes and seconds of a token hh:mm:ss (one or two
+digits each; only the seconds may be followed by other characters), or NIL."
+  (let ((parts (split-string token #\:)))
+    (and (= (length parts) 3)
+         (every #'ascii-digit-p (first parts))
+         (every #'ascii-digit-p (second parts))
+         (let ((numbers (list (leading-digits (first parts) 1 2)
+                              (leading-digits (second parts) 1 2)
+                              (leading-digits (third parts) 1 2))))
+           (and (every #'identity numbers) numbers)))))
+
+(defun days-from-civil (year month day)
+  "Days since 1970-01-01 of the proleptic Gregorian date."
+  (let* ((y (if (<= month 2) (1- year) year))
+         (era (floor y 400))
+         (yoe (- y (* era 400)))
+         (mp (mod (+ month 9) 12))
+         (doy (+ (floor (+ (* 153 mp) 2) 5) (1- day)))
+         (doe (+ (* yoe 365) (floor yoe 4) (- (floor yoe 100)) doy)))
+    (+ (* era 146097) doe -719468)))
+
+(defparameter *cookie-months*
+  '("jan" "feb" "mar" "apr" "may" "jun" "jul" "aug" "sep" "oct" "nov" "dec"))
+
+(defun parse-cookie-date (string)
+  "The Unix time of a cookie date (the Expires attribute), or NIL."
+  (let ((tokens '()) (start nil) (time nil) (day nil) (month nil) (year nil))
+    (dotimes (i (1+ (length string)))
+      (if (or (= i (length string)) (cookie-delimiter-p (char string i)))
+          (when start (push (subseq string start i) tokens) (setf start nil))
+          (unless start (setf start i))))
+    (dolist (token (nreverse tokens))
+      (let ((month-index (and (>= (length token) 3)
+                              (position (ascii-downcase (subseq token 0 3)) *cookie-months*
+                                        :test #'string=))))
+        (cond ((and (null time) (parse-cookie-time token))
+               (setf time (parse-cookie-time token)))
+              ((and (null day) (leading-digits token 1 2))
+               (setf day (leading-digits token 1 2)))
+              ((and (null month) month-index)
+               (setf month (1+ month-index)))
+              ((and (null year) (leading-digits token 2 4))
+               (setf year (leading-digits token 2 4))))))
+    (when year
+      (cond ((<= 70 year 99) (incf year 1900))
+            ((<= 0 year 69) (incf year 2000))))
+    (and time day month year
+         (<= 1 day 31) (>= year 1601)
+         (destructuring-bind (hour minute second) time
+           (and (<= hour 23) (<= minute 59) (<= second 59)
+                (+ (* (days-from-civil year month day) 86400)
+                   (* hour 3600) (* minute 60) second))))))
+
+;;; storing and sending
+
+(defun parse-set-cookie (url header now)
+  "The cookie of a Set-Cookie HEADER received from URL, or NIL when the
+header is to be ignored (the checks that do not need the jar).  The second
+value is the SameSite attribute as given (NIL when absent or unknown)."
   (let* ((parts (split-string header #\;))
          (pair (first parts))
-         (eq (position #\= pair)))
-    (when eq
-      (let ((cookie (make-cookie :name (strip-ascii-whitespace (subseq pair 0 eq))
-                                 :value (strip-ascii-whitespace (subseq pair (1+ eq)))
-                                 :domain (url-host url) :host-only t
-                                 :path (default-cookie-path url)))
-            (expired nil))
-        (dolist (attribute (rest parts))
-          (let* ((eq (position #\= attribute))
-                 (name (ascii-downcase (strip-ascii-whitespace (subseq attribute 0 eq))))
-                 (value (if eq (strip-ascii-whitespace (subseq attribute (1+ eq))) "")))
-            (cond ((string= name "domain")
-                   (let ((domain (ascii-downcase (string-left-trim "." value))))
-                     (when (and (plusp (length domain))
-                                (domain-match-p (url-host url) domain))
-                       (setf (cookie-domain cookie) domain
-                             (cookie-host-only cookie) nil))))
-                  ((string= name "path")
-                   (when (string-prefix-p "/" value) (setf (cookie-path cookie) value)))
-                  ((string= name "secure") (setf (cookie-secure cookie) t))
-                  ((string= name "max-age")
-                   (let ((n (parse-integer value :junk-allowed t)))
-                     (when (and n (<= n 0)) (setf expired t)))))))
-        (clairn.platform:with-global-lock
-          (setf *cookie-jar*
-                (remove-if (lambda (c)
-                             (and (string= (cookie-name c) (cookie-name cookie))
-                                  (string= (cookie-domain c) (cookie-domain cookie))
-                                  (string= (cookie-path c) (cookie-path cookie))))
-                           *cookie-jar*))
-          (unless expired (push cookie *cookie-jar*))
-          (profile-changed "cookies"))))))
+         (eq (position #\= pair))
+         (host (ascii-downcase (or (url-host url) "")))
+         (cookie (make-cookie :name (strip-ascii-whitespace (if eq (subseq pair 0 eq) ""))
+                              :value (strip-ascii-whitespace (if eq (subseq pair (1+ eq)) pair))
+                              :domain host :host-only t
+                              :path (default-cookie-path url)))
+         (max-age nil) (expires nil) (same-site nil))
+    (when (or (zerop (length host))
+              (and (zerop (length (cookie-name cookie))) (zerop (length (cookie-value cookie)))))
+      (return-from parse-set-cookie nil))
+    (dolist (attribute (rest parts))
+      (let* ((eq (position #\= attribute))
+             (name (ascii-downcase (strip-ascii-whitespace (subseq attribute 0 eq))))
+             (value (if eq (strip-ascii-whitespace (subseq attribute (1+ eq))) "")))
+        (cond ((string= name "domain")
+               (let ((domain (ascii-downcase (string-left-trim "." value))))
+                 (when (plusp (length domain))
+                   (cond ((not (domain-match-p host domain))
+                          (return-from parse-set-cookie nil))
+                         ((string= domain host)
+                          (unless (ip-address-host-p host)
+                            (setf (cookie-host-only cookie) nil)))
+                         ;; (an IP address, or a public suffix, roughly: one label)
+                         ((or (ip-address-host-p host) (not (find #\. domain)))
+                          (return-from parse-set-cookie nil))
+                         (t (setf (cookie-domain cookie) domain
+                                  (cookie-host-only cookie) nil))))))
+              ((string= name "path")
+               (setf (cookie-path cookie)
+                     (if (string-prefix-p "/" value) value (default-cookie-path url))))
+              ((string= name "secure") (setf (cookie-secure cookie) t))
+              ((string= name "httponly") (setf (cookie-http-only cookie) t))
+              ((string= name "samesite")
+               (let ((v (ascii-downcase value)))
+                 (setf same-site (cond ((string= v "strict") :strict)
+                                       ((string= v "lax") :lax)
+                                       ((string= v "none") :none)))))
+              ((string= name "max-age")
+               (let ((digits (if (string-prefix-p "-" value) (subseq value 1) value)))
+                 (when (and (plusp (length digits)) (every #'ascii-digit-p digits))
+                   (setf max-age (parse-integer value)))))
+              ((string= name "expires")
+               (let ((time (parse-cookie-date value)))
+                 (when time (setf expires time)))))))
+    ;; Max-Age wins over Expires; both are capped at 400 days
+    (setf (cookie-expiry cookie)
+          (cond (max-age (if (<= max-age 0) 0 (+ now (min max-age *cookie-max-lifetime*))))
+                (expires (min expires (+ now *cookie-max-lifetime*))))
+          (cookie-same-site cookie) (or same-site :lax))
+    (let ((name (cookie-name cookie)))
+      (unless (or
+               ;; Secure only from a secure origin
+               (and (cookie-secure cookie) (not (potentially-trustworthy-url-p url)))
+               ;; SameSite=None needs Secure (Chrome)
+               (and (eq same-site :none) (not (cookie-secure cookie)))
+               (and (string-prefix-p "__Secure-" name) (not (cookie-secure cookie)))
+               (and (string-prefix-p "__Host-" name)
+                    (not (and (cookie-secure cookie) (cookie-host-only cookie)
+                              (string= (cookie-path cookie) "/")))))
+        (values cookie same-site)))))
 
-(defun cookie-header-for (url)
-  "The value of the Cookie header for a request to URL, or NIL."
+(defun store-cookie (url header &key from-script site-for-cookies)
+  "Record the cookie of a Set-Cookie HEADER received from URL.  FROM-SCRIPT
+is true for document.cookie (HttpOnly cookies cannot be set or replaced).
+SITE-FOR-COOKIES is the URL of the top-level document of a subresource
+request, or NIL for a top-level navigation."
   (ensure-cookies-loaded)
-  (let ((host (url-host url))
+  (let* ((now (cookie-now))
+         (cookie (parse-set-cookie url header now)))
+    (when (or (null cookie)
+              (and from-script (cookie-http-only cookie))
+              ;; a cross-site response sets only SameSite=None cookies
+              (and site-for-cookies (not (same-site-p url site-for-cookies))
+                   (not (eq (cookie-same-site cookie) :none))))
+      (return-from store-cookie nil))
+    (clairn.platform:with-global-lock
+      (let ((old (find-if (lambda (c) (cookie-key-equal c cookie)) *cookie-jar*)))
+        (unless (or
+                 ;; a script does not replace an HttpOnly cookie
+                 (and old from-script (cookie-http-only old))
+                 ;; an insecure origin leaves alone the Secure cookies of the
+                 ;; same name whose domain and path match
+                 (and (not (potentially-trustworthy-url-p url))
+                      (find-if (lambda (c)
+                                 (and (cookie-secure c)
+                                      (string= (cookie-name c) (cookie-name cookie))
+                                      (or (domain-match-p (cookie-domain c) (cookie-domain cookie))
+                                          (domain-match-p (cookie-domain cookie) (cookie-domain c)))
+                                      (cookie-path-match-p (cookie-path cookie) (cookie-path c))))
+                               *cookie-jar*)))
+          (setf (cookie-creation cookie)
+                (if old (cookie-creation old) (incf *cookie-creation-counter*)))
+          (setf *cookie-jar*
+                (remove-if (lambda (c) (or (cookie-key-equal c cookie) (cookie-expired-p c now)))
+                           *cookie-jar*))
+          (unless (cookie-expired-p cookie now) (push cookie *cookie-jar*))
+          ;; (session cookies are not saved, but one may replace a saved one)
+          (when (or old (cookie-expiry cookie))
+            (profile-changed "cookies"))
+          t)))))
+
+(defun cookie-header-for (url &key from-script site-for-cookies)
+  "The value of the Cookie header for a request to URL, or NIL.  FROM-SCRIPT
+leaves out HttpOnly cookies (document.cookie).  SITE-FOR-COOKIES is the URL of
+the top-level document of a subresource request: when it is of another site,
+only SameSite=None cookies are sent."
+  (ensure-cookies-loaded)
+  (let ((host (ascii-downcase (or (url-host url) "")))
         (path (let ((p (url-path-string url))) (if (zerop (length p)) "/" p)))
-        (secure (string= (url-scheme url) "https"))
-        (pairs '()))
-    (dolist (c *cookie-jar*)
+        (secure (potentially-trustworthy-url-p url))
+        (cross-site (and site-for-cookies (not (same-site-p url site-for-cookies))))
+        (now (cookie-now))
+        (matches '()))
+    (dolist (c (clairn.platform:with-global-lock (copy-list *cookie-jar*)))
       (when (and (if (cookie-host-only c)
                      (string= host (cookie-domain c))
                      (domain-match-p host (cookie-domain c)))
-                 (or (string= path (cookie-path c))
-                     (and (string-prefix-p (cookie-path c) path)
-                          (or (string-suffix-p "/" (cookie-path c))
-                              (char= (char path (length (cookie-path c))) #\/))))
-                 (or secure (not (cookie-secure c))))
-        (push (concat (cookie-name c) "=" (cookie-value c)) pairs)))
-    (and pairs (join-strings pairs "; "))))
+                 (cookie-path-match-p path (cookie-path c))
+                 (or secure (not (cookie-secure c)))
+                 (not (cookie-expired-p c now))
+                 (not (and from-script (cookie-http-only c)))
+                 (not (and cross-site (not (eq (cookie-same-site c) :none)))))
+        (push c matches)))
+    ;; longer paths first, then the older first (RFC 6265, 5.4)
+    (setf matches (sort matches (lambda (a b)
+                                  (let ((la (length (cookie-path a))) (lb (length (cookie-path b))))
+                                    (or (> la lb)
+                                        (and (= la lb) (< (cookie-creation a) (cookie-creation b))))))))
+    (and matches
+         (join-strings (mapcar (lambda (c)
+                                 (if (zerop (length (cookie-name c)))
+                                     (cookie-value c)
+                                     (concat (cookie-name c) "=" (cookie-value c))))
+                               matches)
+                       "; "))))
 
 ;;; ---- cookies in the profile (see profile.lisp)
 
@@ -89,36 +304,63 @@
        (string= (cookie-domain a) (cookie-domain b))
        (string= (cookie-path a) (cookie-path b))))
 
+(defun same-site-name (same-site)
+  (case same-site (:strict "strict") (:none "none") (t "lax")))
+
 (defun ensure-cookies-loaded ()
   "Add the cookies of the profile to the jar the first time it is used
 (those set since the browser started stay)."
   (let ((dir (profile-directory)))
     (when (and dir (not (equal dir *cookies-loaded-from*)))
       (let ((records (handler-case (read-records (concat dir "cookies") *cookies-header*)
-                       (error () nil))))
+                       (error () nil)))
+            (now (cookie-now)))
         (clairn.platform:with-global-lock
           (unless (equal dir *cookies-loaded-from*)
             (setf *cookies-loaded-from* dir)
             (dolist (record records)
-              ;; name value domain host-only path secure (fields added later
-              ;; are ignored by older readers)
+              ;; name value domain host-only path secure, then expiry http-only
+              ;; same-site (fields added later are ignored by older readers).
+              ;; A record without an expiry (written before it was kept) is
+              ;; read as a session cookie.
               (when (>= (length record) 6)
-                (destructuring-bind (name value domain host-only path secure &rest more) record
+                (destructuring-bind (name value domain host-only path secure
+                                     &optional expiry http-only same-site &rest more)
+                    record
                   (declare (ignore more))
-                  (let ((cookie (make-cookie :name name :value value :domain domain
-                                             :host-only (string= host-only "1")
-                                             :path path :secure (string= secure "1"))))
-                    (unless (find-if (lambda (c) (cookie-key-equal c cookie)) *cookie-jar*)
+                  (let ((cookie (make-cookie
+                                 :name name :value value :domain domain
+                                 :host-only (string= host-only "1")
+                                 :path path :secure (string= secure "1")
+                                 :expiry (and expiry (parse-integer expiry :junk-allowed t))
+                                 :http-only (equal http-only "1")
+                                 :same-site (cond ((equal same-site "strict") :strict)
+                                                  ((equal same-site "none") :none)
+                                                  (t :lax))
+                                 :creation (incf *cookie-creation-counter*))))
+                    (unless (or (cookie-expired-p cookie now)
+                                (find-if (lambda (c) (cookie-key-equal c cookie)) *cookie-jar*))
                       (setf *cookie-jar* (append *cookie-jar* (list cookie))))))))))))))
 
 (defun save-cookies (dir)
-  (write-records (concat dir "cookies") *cookies-header*
-                 (mapcar (lambda (c)
-                           (list (cookie-name c) (cookie-value c) (cookie-domain c)
-                                 (if (cookie-host-only c) "1" "0")
-                                 (cookie-path c) (if (cookie-secure c) "1" "0")))
-                         ;; (in the order of the jar: the newest first)
-                         (clairn.platform:with-global-lock (copy-list *cookie-jar*)))))
+  "Write the persistent cookies (those whose expiry is still to come;
+session cookies are not kept)."
+  (let ((now (cookie-now)))
+    (write-records (concat dir "cookies") *cookies-header*
+                   (mapcar (lambda (c)
+                             (list (cookie-name c) (cookie-value c) (cookie-domain c)
+                                   (if (cookie-host-only c) "1" "0")
+                                   (cookie-path c) (if (cookie-secure c) "1" "0")
+                                   (princ-to-string (cookie-expiry c))
+                                   (if (cookie-http-only c) "1" "0")
+                                   (same-site-name (cookie-same-site c))))
+                           ;; (the oldest first, so that loading keeps the order)
+                           (sort (remove-if (lambda (c)
+                                              (or (null (cookie-expiry c))
+                                                  (cookie-expired-p c now)))
+                                            (clairn.platform:with-global-lock
+                                              (copy-list *cookie-jar*)))
+                                 #'< :key #'cookie-creation)))))
 
 (register-profile-part "cookies" 'save-cookies)
 
@@ -196,8 +438,11 @@ The query is part of the body; the fragment is not."
 (defvar *fetch-hook* nil
   "When true, a function called with the URL string of each request (for logs).")
 
-(defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer)
-  "Fetch URL (a string or URL), following redirects.  The final RESPONSE."
+(defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
+                        site-for-cookies)
+  "Fetch URL (a string or URL), following redirects.  The final RESPONSE.
+SITE-FOR-COOKIES is the URL of the top-level document of a subresource request
+(SameSite cookies are not sent to another site), or NIL."
   (let ((url (if (stringp url)
                  (or (parse-url url) (http-error "invalid URL ~S" url))
                  url)))
@@ -214,14 +459,14 @@ The query is part of the body; the fragment is not."
         ((string= (url-scheme url) "about")
          (return (make-response :status 200 :reason "OK" :url url
                                 :headers '(("content-type" . "text/html;charset=utf-8"))))))
-      (let* ((cookie (cookie-header-for url))
+      (let* ((cookie (cookie-header-for url :site-for-cookies site-for-cookies))
              (request-headers (append headers
                                       (and cookie (list (cons "Cookie" cookie)))
                                       (and referrer (list (cons "Referer" referrer)))))
              (response (http-request url :method method :headers request-headers :body body))
              (status (response-status response)))
         (dolist (set-cookie (response-headers-all response "set-cookie"))
-          (store-cookie url set-cookie))
+          (store-cookie url set-cookie :site-for-cookies site-for-cookies))
         (let ((location (response-header response "location")))
           (cond ((and location (member status '(301 302 303 307 308)))
                  (when (minusp (decf max-redirects))
