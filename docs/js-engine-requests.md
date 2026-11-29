@@ -138,7 +138,10 @@ try { eval("\n\n  foo.bar()") } catch (e) { e.stack }
 // => "ReferenceError: foo is not defined"   期待: 行 3、列 3 が分かること
 ```
 
-## 10. `TextDecoder` が UTF-8 以外の符号化を知らない
+## 10. (解決済み)`TextDecoder` が UTF-8 以外の符号化を知らない
+
+`clairn.encoding` に `make-stream-decoder` と `stream-decode`(途中のバイトと ISO-2022-JP の状態を
+持ち越す)を足し、`TextDecoder` は UTF-8 以外をこれで復号する。
 
 `new TextDecoder("utf-16le")`、`"shift_jis"`、`"iso-8859-2"` などが RangeError になる。
 `TextDecoderStream` はこの `TextDecoder` を使うので、WPT の `encoding/streams/` で

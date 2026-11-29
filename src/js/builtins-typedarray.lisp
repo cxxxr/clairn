@@ -1621,7 +1621,9 @@ TRANSFER is a list of JavaScript values."
   (state nil))
 
 (defstruct (text-decoder-state (:conc-name tds-))
-  (fatal nil) (ignore-bom nil) (pending nil) (bom-seen nil))
+  (fatal nil) (ignore-bom nil) (pending nil) (bom-seen nil)
+  ;; the name of the encoding, and for one other than UTF-8 its decoder
+  (encoding "UTF-8") (decoder nil))
 
 (defun buffer-source-bytes (value)
   "The bytes that the ArrayBuffer or view VALUE designates, as a fresh
@@ -1669,6 +1671,26 @@ which more bytes could complete."
                               0)))))))
     0))
 
+(defun text-decoder-decode-other (state bytes stream)
+  "Decode BYTES with the decoder of clairn.encoding that STATE has."
+  (multiple-value-bind (string errors)
+      (clairn.encoding:stream-decode (tds-decoder state) bytes :stream stream)
+    (when (and errors (tds-fatal state))
+      (clairn.encoding:stream-decoder-reset (tds-decoder state))
+      (setf (tds-bom-seen state) nil)
+      (throw-type-error "The encoded data was not valid for encoding ~A"
+                        (ascii-downcase (tds-encoding state))))
+    (let ((string (lisp-string-to-utf16 string)))
+      ;; a byte order mark of UTF-16 is dropped
+      (when (and (not (tds-bom-seen state)) (> (length string) 0))
+        (setf (tds-bom-seen state) t)
+        (when (and (not (tds-ignore-bom state))
+                   (member (tds-encoding state) '("UTF-16LE" "UTF-16BE") :test #'string=)
+                   (char= (char string 0) (code-char #xFEFF)))
+          (setf string (subseq string 1))))
+      (unless stream (setf (tds-bom-seen state) nil))
+      string)))
+
 (defun text-decoder-decode (state input options)
   (let ((bytes (cond ((eq input :undefined) (copy-seq *no-bytes*))
                      ((buffer-source-bytes input))
@@ -1681,6 +1703,8 @@ which more bytes could complete."
     (when (tds-pending state)
       (setf bytes (concatenate 'ta-bytes (tds-pending state) bytes)
             (tds-pending state) nil))
+    (when (tds-decoder state)
+      (return-from text-decoder-decode (text-decoder-decode-other state bytes stream)))
     (let ((n (length bytes)))
       ;; the byte order mark
       (unless (tds-bom-seen state)
@@ -1744,15 +1768,12 @@ which more bytes could complete."
                    (incf i units)))))
     (values read written)))
 
-(defun utf8-label-p (label)
-  (let* ((s (string-trim '(#\Tab #\Newline #\Page #\Return #\Space) label))
-         (s (map 'simple-string
-                 (lambda (c) (if (char<= #\A c #\Z) (code-char (+ (char-code c) 32)) c))
-                 s)))
-    (and (member s '("utf-8" "utf8" "unicode-1-1-utf-8" "unicode11utf8" "unicode20utf8"
-                     "x-unicode20utf8")
-                 :test #'string=)
-         t)))
+(defun text-decoder-encoding (label)
+  "The name of the encoding that LABEL names, or NIL when TextDecoder does
+not take it (an unknown label or one of the replacement encoding)."
+  (let ((name (clairn.encoding:get-encoding
+               (string-trim '(#\Tab #\Newline #\Page #\Return #\Space) label))))
+    (and name (string/= name "replacement") name)))
 
 (define-realm-initializer init-text-coding (realm)
   (let ((global (realm-global realm)))
@@ -1806,18 +1827,24 @@ which more bytes could complete."
                   (native (new-target label options)
                     (when (eq new-target :undefined)
                       (throw-type-error "Constructor TextDecoder requires 'new'"))
-                    (unless (or (eq label :undefined) (utf8-label-p (to-string label)))
-                      (throw-range-error "The encoding label ~A is not supported" (display label)))
+                    (let ((encoding (if (eq label :undefined)
+                                        "UTF-8"
+                                        (text-decoder-encoding (utf16-to-lisp-string (to-string label))))))
+                      (unless encoding
+                        (throw-range-error "The encoding label ~A is not supported" (display label)))
                     (unless (or (js-object-p options) (eq options :undefined) (eq options :null))
                       (throw-type-error "The options of TextDecoder must be an object"))
-                    (let ((state (make-text-decoder-state)))
+                    (let ((state (make-text-decoder-state
+                                  :encoding encoding
+                                  :decoder (and (string/= encoding "UTF-8")
+                                                (clairn.encoding:make-stream-decoder encoding)))))
                       (when (js-object-p options)
                         (setf (tds-fatal state) (truthy (js-get options (key "fatal")))
                               (tds-ignore-bom state) (truthy (js-get options (key "ignoreBOM")))))
                       (make-js-text-codec
                        :shape (root-shape (get-prototype-from-constructor
                                            new-target :textdecoder-prototype))
-                       :slots +no-slots+ :state state)))
+                       :slots +no-slots+ :state state))))
                   proto)))
       (setf (intrinsic :textdecoder-prototype realm) proto)
       (defglobal "TextDecoder" ctor)
@@ -1825,7 +1852,7 @@ which more bytes could complete."
                (unless (and (js-text-codec-p this) (text-codec-state this))
                  (throw-type-error "this is not a TextDecoder"))
                (text-codec-state this)))
-        (defgetter proto "encoding" (this) (state this) "utf-8")
+        (defgetter proto "encoding" (this) (ascii-downcase (tds-encoding (state this))))
         (defgetter proto "fatal" (this) (tds-fatal (state this)))
         (defgetter proto "ignoreBOM" (this) (tds-ignore-bom (state this)))
         (defnative proto "decode" 0 (this input options)
