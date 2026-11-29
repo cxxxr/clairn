@@ -22,77 +22,77 @@ Clairn を操作して Chrome と比べて見つけた不具合の一覧。発�
 
 ## 修正中
 
-4 回目の発見(2026-11-30)の項目。修正役ごとに分けている。
-
-### CSS の値と clip
-
-- **表に受け継がれる `-webkit-center`。** HN のコメントのページで `<center>` の中の表がすべて中央に寄る。
-  Chrome は表の要素で `-webkit-left/center/right` を `start` に戻す(StyleAdjuster)。`src/css/cascade.lisp` の
-  `:text-align`。
-- **`clip: rect(...)` が効かない。** 隠すための文字(Google の検索結果のスキップリンク、Mercari の赤い箱)が見える。
-  `getComputedStyle` も内部の形(`raw fn "rect" ...`)を返す。`src/css/properties.lisp` で `p-raw`。
-- **`color-scheme` と `light-dark()`。** `color-scheme: dark` で `light-dark()` が暗い側にならない。MDN の
-  ダークモードで文字が黒のまま。
-- **`getComputedStyle` の値の形。** カスタムプロパティの `#000` が `#\30 00` になる、`brightness(1.2)` が `1.2px`、
-  `transition-duration: 1s` が `1px`、`box-shadow` が `none ...` で始まる、`animation-name` に引用符が付く、
-  `grid-template-areas`、`mask-image` のグラデーション、`font-feature-settings` などが空。`src/script/style.lisp`。
-- **`prefers-reduced-motion` が常に `reduce`。** Chrome の既定は `no-preference`。`inverted-colors: none` も
-  Chrome は一致しない。`src/css/media.lisp`。
-- **`mask-image: linear-gradient(...)` が塗りつぶしになる**(`url()` は効く)。
-
-### アニメーション
-
-- **CSS のアニメーションとトランジションが動かない。** `@keyframes` は読むが使われない。
-  `animation: fadeIn .4s forwards` で見えるはずの要素が見えないまま。`transitionend`、`animationend` などが来ない。
-  `el.animate()` の `fill: forwards` が効かず、`getAnimations()` が空。`src/script/prelude.js` のスタブ。
-
-### canvas と動画
-
-- **canvas の 2D に何も描かれない。** 描く関数はすべて何もしない。`toDataURL()` は `"data:,"`、`measureText` は
-  文字数×6。`src/script/prelude.js` の `helpers.canvasContext`。
-- **`<video>`/`<audio>` が空白。** `poster` の画像も操作のバーも描かれない。
-
-### SVG と文字
-
-- **SVG の `width="1em"` が 1px になる。** note.com と react-icons のアイコンが消える。`src/css/ua.lisp` の
-  `presentational-hints` が HTML の寸法の読み方を使い、単位を捨てる。
-- **SVG の `preserveAspectRatio` が効かない**(既定の `xMidYMid meet` でなく引き伸ばす)。Mercari のロゴが
-  「merc」で切れるのも関係するかもしれない。
-- **ASCII を含まない `unicode-range` の Web フォントを読まない。** アイコンのフォント(私用領域)が豆腐になり、
-  Google Fonts の日本語のフォント(分割されたもの)が使われない。`src/browser/fonts.lisp` の `load-web-fonts`。
-- **絵文字の組み合わせが分かれる。** 👍🏽 の肌の色、ZWJ の家族、🇯🇵 が別々の字になる。ソフトハイフンで改行しても
-  「-」が出ない。URL を `/` の前で改行する(Chrome は後)。
-
-### 暗号と通信
-
-- **`crypto.subtle` に `digest` しかない。** Mercari のトップが「ページの読み込みに失敗しました」になる
-  (DPoP の証明に ECDSA P-256 の generateKey、exportKey、sign を使う)。
-- **Cookie の有効期限が効かない。** 過去の `expires` で消えず、`Max-Age` や `Expires` で切れない。
-  `src/net/fetch.lisp` の `store-cookie`。
-- **Referer が iframe の要求にしか付かない。** リンク、画像、fetch、XHR に付かず、fetch に `Origin` がない。
-  fetch と画像の `Accept` が HTML のもの。
-- **localStorage がメモリにしかない**(起動し直すと消える)。
-
-### レイアウト
-
-- **表の見出しと、スクロールする箱の中の `sticky` が効かない。** `th` の位置の基準が行になっている。
-  `src/layout/block.lisp` の `apply-sticky-positions`。
-- **フォームの部品の描き方。** `<progress>`、`<meter>` の幅が 0。`<select multiple>`、`size=3` が 1 行の
-  ドロップダウンになる。`<legend>` が枠の上に乗らない。色とファイルの入力欄が空。`accent-color` が効かない。
-  range のつまみが描かれない。
-- **右から左に書く文字。** `dir=rtl`、`direction: rtl` が効かない。`dir=auto` が常に ltr。
-
-### DOM と道具
-
-- **`Range.getBoundingClientRect()`/`getClientRects()` が要素全体の箱を返す。** `src/script/range.lisp`。
-- **`<details name=...>` で 1 つだけ開くようにならない。** details の `toggle` に `newState`/`oldState` がない。
-- **`location.hash =` で popstate が来ない**(Chrome は popstate、hashchange の順に出す)。
-- **道具: 画面のない `wait N` で、1 秒より先のタイマーが動かない**(`run-until-idle` の
-  `:ignore-timers-after 1000`)。遅れて起きる振る舞いを explore で比べられない。
+いまは修正役を動かしていない(2026-11-30 に止めた)。
 
 ## 残り
 
-修正役が直しきれなかったもの、まだ割り当てていないもの。
+4 回目の発見(2026-11-30)のうち、まだ main に入っていないもの。
+
+### 修正役のブランチにあって取り込んでいないもの
+
+- **`getComputedStyle` の値の形**と **`color-scheme`/`light-dark()`**(MDN のダークモード)。ブランチ
+  `worktree-agent-a16ba4fd2a7fc8bda` の 94e96eb と b6bdf62。アニメーションの修正(7b503cb)と `transition`/`animation`
+  の一括指定の読み方が衝突する(アニメーションは値を構造で持ち、こちらは文字列で持つ)。アニメーションの形に
+  合わせて載せ直す必要がある。残る差: カスタムプロパティをトークンから組み立て直す(`1.50  .5em` が `1.5 0.5em`)、
+  ダークの select と checkbox と `graytext` の色。
+
+### 下書きだけあるもの(scratchpad、消えることがある)
+
+- **`prefers-reduced-motion` が常に `reduce`**(Chrome は `no-preference`)。`inverted-colors: none` も Chrome は
+  一致しない。`src/css/media.lisp`。下書き `scratchpad/w5/p5.py`。アニメーションが入ったので `no-preference` にできる。
+- **`mask-image: linear-gradient(...)` が塗りつぶしになる**(`url()` は効く)。下書き `scratchpad/w5/p6.py`
+  (背景だけをマスクし、中身はマスクしない)。
+- **右から左に書く文字。** `dir=rtl`、`direction: rtl` が効かない、`dir=auto` が常に ltr、論理プロパティ。
+  下書き `scratchpad/lay/controls-and-rtl.patch`(`src/layout/bidi.lisp`、UAX #9 の簡略版。テストなし、
+  表と flex は鏡写しにしない)。
+- **絵文字の組み合わせが分かれる**(SBCL で ZWJ と VS16 を捨て、カラー絵文字のフォントが HarfBuzz を通らない)。
+  ソフトハイフンで改行しても「-」が出ない。`overflow-wrap: anywhere` で URL を 1 文字早く切る(1 文字ずつの幅の
+  和で測る)。下書き `scratchpad/w4/p4.py`、`p4b.py`。
+- **Cookie の有効期限が効かない**(過去の `expires` で消えず、`Max-Age`/`Expires` で切れない)。Path と Domain、
+  Secure、HttpOnly、SameSite も。`src/net/fetch.lisp` の `store-cookie`。下書き `scratchpad/w4/cookies.lisp`
+  (テストなし。入れると `tests/http.lisp` の `cookies` の順を、長いパスを先にする)。
+
+### 手を付けていないもの
+
+- **`<video>`/`<audio>` が空白。** `poster` の画像も操作のバーも描かれない。
+- **Referer がリンク、画像、fetch、XHR に付かない**(iframe だけ)。fetch に `Origin` がない。fetch と画像の
+  `Accept` が HTML のもの。
+- **localStorage と Cookie を保存しない**(起動し直すと消える)。
+- explore の「戻ったあとのフォーカス」のずれが bfcache だけによるか(HN、docs.python.org、MDN)を確かめていない。
+
+### アニメーション(7b503cb の残り)
+
+- サイトでの確認は取り込みのときに explore と check-m7-sites だけ流した。MDN や Zenn のフェードインを Chrome と
+  比べていない。`anim.html` のイベントの順とホバーのトランジションを確かめていない。
+- 疑似要素のアニメーション、composite の add/accumulate、置き換えられたアニメーションの自動の除去、
+  `transition-behavior: allow-discrete`、iframe の中のアニメーション。`pending`/`ready` がすぐに解決する。
+- 窓では動いている間、毎フレームでレイアウトし直す(opacity と transform だけの速い道がない)。
+- 画面のない `screenshot` などでは、有限のアニメーションを終わりの状態で、無限のものを適用せずに描く。
+
+### canvas(96f33b3 の残り)
+
+- 合成のブレンドモード(multiply など)を source-over で描く。`strokeText` は近似。`letterSpacing`、`filter`。
+  4096×4096 より大きい canvas はビットマップを持たない。Chart.js と Electron の窓で確かめていない。
+
+### SVG と Web フォント(9c5dad1、75fc4d1、ca9a997 の残り)
+
+- SVG の `<image>` とマーカー(SBCL の nanosvg が描かない)。入れ子の `<svg>` の中身を自分の箱で切らない。
+- note.com そのものは Chrome と比べていない(同じ書き方の再現のページは一致)。
+
+### Web Crypto(d01e0ef の残り)
+
+- CryptoKey の `structuredClone`(IndexedDB に鍵を置けない)。`FileList` は空の最小限のもの。
+- Mercari: ヘッダーが下にずれる、左上の赤い箱、ロゴが切れる(レイアウト)。
+
+### sticky、フォームの部品(2586978、82aee68 の残り)
+
+- date と time の欄が狭い(カレンダーと時計のアイコンがない)。ドロップダウンの select に矢印がない。
+  list box で Ctrl/Shift のクリックが選択を切り替えない。不定の progress が動かない。
+
+### DOM(1482e40〜4eed9a5 の残り)
+
+- `Range` と履歴の変更で `scripts/wpt-run` を流していない。
+
 
 ### 描画と重なり
 
@@ -215,3 +215,20 @@ Clairn を操作して Chrome と比べて見つけた不具合の一覧。発�
   クリップボード、入力欄と contenteditable のキャレットの位置:
   9f7be21、5446872、98fd95e、5f94b9c、883769c、49d116a、4f05ad0、4408906
 - Wikipedia の検索候補が本文の下に描かれる: 重なり順の修正(05c4c77)で直っていた
+
+### 4 回目(2026-11-30)
+
+- CSS のアニメーション、トランジション、Web Animations: 7b503cb
+- `Range` の矩形、`caretPositionFromPoint`: 1482e40
+- `<details name>` の排他的なアコーディオン、details の ToggleEvent: ddc7c97
+- フラグメントへの移動の popstate: d4f2c51
+- 道具: 画面のない `wait N` が先のタイマーも動かす: 4eed9a5
+- 表に受け継がれる `-webkit-center`(HN): 4127049
+- `clip: rect()`(Google のスキップリンク): dd32589
+- `position: sticky`(表の部品、スクロールする箱の中): 2586978
+- フォームの部品の描き方(progress、meter、checkbox、radio、range、color、file、list box、legend、`accent-color`): 82aee68
+- canvas の 2D コンテキスト: 96f33b3
+- SVG の単位付きの `width`/`height`(note.com のアイコン): 9c5dad1
+- SVG の `preserveAspectRatio`、Mercari のロゴ(割合の幅の置換要素の min-content): 75fc4d1
+- `unicode-range` の Web フォント(アイコンのフォント、日本語のフォント): ca9a997
+- Web Crypto(Mercari の DPoP): d01e0ef
