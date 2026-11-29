@@ -8,7 +8,7 @@
    #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:make-image
    #:canvas-push-clip #:canvas-pop-clip #:canvas-push-layer #:canvas-pop-layer
    #:canvas-fill-rect #:canvas-fill-rounded-rect #:canvas-fill-gradient
-   #:canvas-draw-image #:canvas-fill-mask #:canvas-draw-transformed #:canvas-clear))
+   #:canvas-draw-image #:canvas-fill-mask #:canvas-draw-transformed))
 
 (in-package :clairn.canvas.tests)
 

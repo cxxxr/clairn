@@ -27,7 +27,7 @@
 (defpackage :clairn.script
   (:use :cl :clairn.util :clairn.dom)
   (:import-from :clairn.js
-                #:make-realm #:with-realm #:evaluate #:evaluate-module #:run-jobs
+                #:make-realm #:with-realm #:evaluate #:evaluate-module
                 #:module-loader #:global-object #:realm-hook
                 #:js-condition #:js-condition-value #:js-condition-message
                 #:js-condition-stack
@@ -38,12 +38,11 @@
                 #:call-function #:invoke-method #:construct #:callable-p
                 #:property #:has-property-p #:delete-property #:own-property-names
                 #:define-property
-                #:make-js-object #:object-prototype #:js-object-p #:js-symbol-p
+                #:make-js-object #:object-prototype #:js-object-p
                 #:make-js-array #:js-array-to-list #:js-array-to-vector #:js-array-p
                 #:make-function #:define-method #:define-accessor
                 #:define-host-class #:host-class-prototype #:host-class-constructor
                 #:make-host-object #:host-object-p #:host-object-data
-                #:host-object-class #:host-instance-p
                 #:step-budget #:interrupt-hook)
   (:export
    ;; windows
