@@ -14,7 +14,10 @@
 ;;;;   #(:ring x y w h color radii inner)          a border: INNER is (x y w h radii)
 ;;;;   #(:shadow x y w h color radii blur inner)   x y w h: the shadow's shape
 ;;;;   #(:mask x y w h image color)                the color where the image is opaque
-;;;;   #(:layer x y w h radii opacity) ... #(:unlayer)   a rounded clip and/or opacity
+;;;;   #(:layer x y w h radii opacity [mask]) ... #(:unlayer)
+;;;;                                               a rounded clip and/or opacity; MASK:
+;;;;                                               a linear gradient over x y w h whose
+;;;;                                               alpha masks what is between
 ;;;;   #(:clip x y w h)  ...  #(:unclip)           what is between is clipped
 ;;;;   #(:fixed)  ...  #(:unfixed)                 does not move when the page scrolls
 ;;;;   #(:scale ox oy sx sy) ... #(:unscale)       scaled about the point ox, oy
@@ -106,6 +109,11 @@ bottom-right, bottom-left), or NIL when all are 0."
   (let ((mask (first (sref style +mask-image+))))
     (and (css-url-p mask) *image-for-url*
          (funcall *image-for-url* (css-url-string mask)))))
+
+(defun gradient-mask-p (style)
+  "True when the mask of STYLE is a linear gradient (it masks the whole box)."
+  (let ((mask (first (sref style +mask-image+))))
+    (and (gradient-p mask) (eq (gradient-kind mask) :linear))))
 
 (defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii)
   "Paint the background of STYLE in the border box X,Y,W,H.  BX..BH is the
@@ -796,7 +804,7 @@ makes a stacking context, its layers too."
          (context (stacking-context-p box))
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
-         (translucent nil) (scaled nil) (scrollbar nil) (clip-rect nil)
+         (translucent nil) (masked nil) (scaled nil) (scrollbar nil) (clip-rect nil)
          (*outlines* '()) (own-outline '()))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
@@ -824,6 +832,12 @@ makes a stacking context, its layers too."
         (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
           (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
                 nil opacity)))
+      (when (and style (gradient-mask-p style))
+        ;; the box and everything in it show through the gradient's alpha,
+        ;; inside the border box (mask-clip: border-box)
+        (setf masked t)
+        (emit :layer x y (box-width box) (box-height box) nil 1
+              (first (sref style +mask-image+))))
       (paint-box-decorations box x y)
       (paint-control box x y)
       ;; the box's own outline is outside its clip: painted at the end
@@ -859,6 +873,7 @@ makes a stacking context, its layers too."
         (let ((end (emit-clip box x y)))
           (paint-scrollbar box x y scrollbar)
           (emit end)))
+      (when masked (emit :unlayer))
       (when translucent (emit :unlayer)))
     (when clip-rect (emit :unclip))
     (when scaled (emit scaled))
@@ -1176,8 +1191,11 @@ fixed boxes (FIXED-DEPTH: how many :fixed are open at START)."
                     (cond
                       ((eq kind :clip) (clairn.platform:canvas-push-clip canvas x y w h))
                       ((eq kind :layer)
-                       (clairn.platform:canvas-push-layer canvas x y w h (svref item 5)
-                                                          (svref item 6)))
+                       (let ((mask (and (> (length item) 7) (svref item 7))))
+                         (clairn.platform:canvas-push-layer
+                          canvas x y w h (svref item 5) (svref item 6)
+                          (and mask (cons (or (gradient-args mask) 180d0)
+                                          (resolved-gradient-stops mask +black+))))))
                       ;; nothing to draw outside the canvas
                       ((let ((margin (if (eq kind :shadow) (* 2 (svref item 7)) 0d0)))
                          (or (> (- y margin) height) (< (+ y h margin) 0)

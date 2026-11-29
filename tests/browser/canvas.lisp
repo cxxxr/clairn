@@ -145,3 +145,18 @@
                                (canvas-fill-rect target dx dy 10 10 255 0 0 0.5)))
     (is-equal (pixel plain 5 5) (pixel mirrored 5 5))
     (is-equal (pixel plain 0 0) (pixel mirrored 0 0))))
+
+#-clysm
+(deftest canvas-layer-with-a-gradient-mask
+  ;; what is drawn in a masked layer is kept by the gradient's alpha: all
+  ;; of it on the left, none of it on the right
+  (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+    (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 1
+                       (cons 90d0 '((0d0 0 0 0 1d0) (1d0 0 0 0 0d0))))
+    (canvas-fill-rect canvas -10 -10 100 100 255 0 0)
+    (canvas-pop-layer canvas)
+    (is (< (ldb (byte 8 8) (pixel canvas 0 10)) 10))
+    (let ((g (ldb (byte 8 8) (pixel canvas 20 10))))
+      (is (< 110 g 145)))
+    (is (> (ldb (byte 8 8) (pixel canvas 39 10)) 245))
+    (is (= (ldb (byte 8 16) (pixel canvas 39 10)) 255))))

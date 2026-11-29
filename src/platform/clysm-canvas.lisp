@@ -128,6 +128,23 @@
   unclip(ctx) {
     ctx.restore(); ctx.clairnFont = ''; ctx.clairnFill = '';
   },
+  popLayer(ctx) {
+    this.unclip(ctx);
+    const e = ctx.clairnLayers && ctx.clairnLayers.pop();
+    if (!e || !e.saved) return;
+    const cw = e.x1 - e.x0, ch = e.y1 - e.y0;
+    const mc = new OffscreenCanvas(cw, ch).getContext('2d');
+    mc.setTransform(e.m.a, e.m.b, e.m.c, e.m.d, e.m.e - e.x0, e.m.f - e.y0);
+    this.gradient(mc, e.x, e.y, e.w, e.h, e.angle, e.stops);
+    const mask = mc.getImageData(0, 0, cw, ch).data;
+    const now = ctx.getImageData(e.x0, e.y0, cw, ch), d = now.data, o = e.saved.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = mask[i + 3] / 255;
+      if (a >= 1) continue;
+      for (let k = 0; k < 4; k++) d[i + k] = o[i + k] + (d[i + k] - o[i + k]) * a;
+    }
+    ctx.putImageData(now, e.x0, e.y0);
+  },
   gradient(ctx, x, y, w, h, angle, stops) {
     const rad = angle * Math.PI / 180, dx = Math.sin(rad), dy = -Math.cos(rad);
     const len = Math.abs(w * dx) + Math.abs(h * dy), cx = x + w / 2, cy = y + h / 2;
@@ -172,7 +189,23 @@
     ctx.restore();
     ctx.clairnFill = '';
   },
-  pushLayer(ctx, x, y, w, h, radii, opacity) {
+  pushLayer(ctx, x, y, w, h, radii, opacity, angle, stops) {
+    // a mask: the pixels of the region are kept, to be mixed with what is
+    // drawn by the gradient's alpha when the layer ends
+    let entry = null;
+    if (stops) {
+      const m = ctx.getTransform();
+      const xs = [], ys = [];
+      for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
+        xs.push(m.a * px + m.c * py + m.e); ys.push(m.b * px + m.d * py + m.f);
+      }
+      const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+      const x1 = Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)));
+      const y1 = Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)));
+      entry = { x0, y0, x1, y1, m, x, y, w, h, angle, stops,
+                saved: (x1 > x0 && y1 > y0) ? ctx.getImageData(x0, y0, x1 - x0, y1 - y0) : null };
+    }
+    (ctx.clairnLayers || (ctx.clairnLayers = [])).push(entry);
     ctx.save();
     ctx.beginPath();
     if (radii) this.rrectPath(ctx, x, y, w, h, radii); else ctx.rect(x, y, w, h);
@@ -424,13 +457,17 @@ code points; NIL: all).  True when the file could be used."
   (js:call (gfx) "fillRect" (canvas-context canvas) x y w h r g b a)
   canvas)
 
-(defun canvas-fill-gradient (canvas x y w h angle stops)
-  "STOPS: a list of (position r g b a)."
+(defun gradient-stops-vector (stops)
+  "STOPS (a list of (position r g b a)) flattened into a vector."
   (let ((flat '()))
     (dolist (stop stops)
       (dolist (v stop) (push (if (integerp v) v (coerce v 'double-float)) flat)))
-    (js:call (gfx) "gradient" (canvas-context canvas) x y w h angle
-             (coerce (nreverse flat) 'vector)))
+    (coerce (nreverse flat) 'vector)))
+
+(defun canvas-fill-gradient (canvas x y w h angle stops)
+  "STOPS: a list of (position r g b a)."
+  (js:call (gfx) "gradient" (canvas-context canvas) x y w h angle
+           (gradient-stops-vector stops))
   canvas)
 
 (defun canvas-draw-text (canvas font string start end x baseline r g b &optional (a 1))
@@ -454,15 +491,18 @@ INNER: (x y w h radii) of a rounded rectangle that is left out."
                               (coerce (fifth inner) 'vector))))
   canvas)
 
-(defun canvas-push-layer (canvas x y w h radii opacity)
+(defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
-rectangle and drawn with OPACITY."
+rectangle and drawn with OPACITY.  MASK: (angle . stops) of a linear
+gradient over the rectangle whose alpha masks it too."
   (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
-           (and radii (some #'plusp radii) (coerce radii 'vector)) opacity)
+           (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
+           (if mask (coerce (car mask) 'double-float) 0d0)
+           (and mask (gradient-stops-vector (cdr mask))))
   canvas)
 
 (defun canvas-pop-layer (canvas)
-  (js:call (gfx) "unclip" (canvas-context canvas)))
+  (js:call (gfx) "popLayer" (canvas-context canvas)))
 
 (defun canvas-draw-transformed (canvas a b c d e f x y w h function)
   "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y

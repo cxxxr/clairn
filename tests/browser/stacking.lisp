@@ -159,3 +159,23 @@
     (is-equal #xFF0000 (page-pixel browser 75 75))
     (is-equal "e" (element-at browser 50 125))
     (is-equal #xFF0000 (page-pixel browser 50 125))))
+
+#-clysm
+(deftest mask-image-linear-gradient-masks-the-box
+  ;; a gradient mask fades the box and what is in it by the gradient's
+  ;; alpha (it did paint the background solid and the content unmasked)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:#f00;-webkit-mask-image:linear-gradient(to right, #000 50%, transparent 50%)'>
+ <div style='margin-left:100px;width:100px;height:50px;background:#0f0'></div></div>
+<div style='width:200px;height:100px;background:#00f;mask-image:linear-gradient(to bottom, #000, transparent)'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 50 75))
+    ;; the right half is masked away: the child and the background too
+    (is-equal #xFFFFFF (page-pixel browser 150 25))
+    (is-equal #xFFFFFF (page-pixel browser 150 75))
+    ;; the second box fades from blue at the top to white at the bottom
+    (is (< (ldb (byte 8 16) (page-pixel browser 50 100)) 8))
+    (let ((middle (page-pixel browser 50 150)))
+      (is (< #x60 (ldb (byte 8 16) middle) #xA0))
+      (is (= #xFF (ldb (byte 8 0) middle))))
+    (is (> (ldb (byte 8 16) (page-pixel browser 50 199)) 248))))

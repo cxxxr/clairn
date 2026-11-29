@@ -608,7 +608,22 @@ PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
 ;;; the region is kept only where the rounded rectangle covers it, and with
 ;;; the layer's opacity.  This gives rounded clips and group opacity.
 
-(defun canvas-push-layer (canvas x y w h radii opacity)
+(defun gradient-stops-alpha (stops tt)
+  "The alpha (0..1) of the linear gradient STOPS (position r g b a) at TT."
+  (let ((lower (first stops)) (upper (first stops)))
+    (dolist (stop stops)
+      (if (<= (first stop) tt)
+          (setf lower stop upper stop)
+          (progn (setf upper stop) (return))))
+    (let* ((span (- (first upper) (first lower)))
+           (f (if (plusp span) (/ (- tt (first lower)) span) 0d0)))
+      (max 0d0 (min 1d0 (coerce (+ (fifth lower) (* f (- (fifth upper) (fifth lower))))
+                                'double-float))))))
+
+(defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
+  "What is drawn until CANVAS-POP-LAYER is clipped to the rounded rectangle
+and drawn with OPACITY.  MASK: (angle . stops) of a linear gradient over
+the rectangle whose alpha masks it too."
   (canvas-push-clip canvas x y w h)
   (let* ((x0 (canvas-clip-x0 canvas)) (y0 (canvas-clip-y0 canvas))
          (x1 (canvas-clip-x1 canvas)) (y1 (canvas-clip-y1 canvas))
@@ -628,21 +643,25 @@ PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
                   (list (list saved x0 y0 lw lh
                               (coerce x 'double-float) (coerce y 'double-float)
                               (coerce w 'double-float) (coerce h 'double-float)
-                              radii opacity))))
+                              radii opacity mask))))
     canvas))
 
 (defun canvas-pop-layer (canvas)
   (let* ((entry (first (canvas-clips canvas)))
          (layer (fifth entry)))
     (when layer
-      (destructuring-bind (saved x0 y0 lw lh x y w h radii opacity) layer
+      (destructuring-bind (saved x0 y0 lw lh x y w h radii opacity mask) layer
         (declare (type (simple-array (unsigned-byte 32) (*)) saved)
                  (fixnum x0 y0 lw lh) (double-float x y w h))
-        (let ((pixels (canvas-pixels canvas))
+        (let* ((pixels (canvas-pixels canvas))
                (width (canvas-width canvas))
                (rounded (and radii (some #'plusp radii)))
                (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
-               (alpha (coerce (max 0 (min 1 opacity)) 'double-float)))
+               (alpha (coerce (max 0 (min 1 opacity)) 'double-float))
+               (stops (cdr mask))
+               (radians (if mask (* (car mask) (/ pi 180d0)) 0d0))
+               (mdx (sin radians)) (mdy (- (cos radians)))
+               (length (+ (abs (* w mdx)) (abs (* h mdy)))))
           (multiple-value-bind (rtl rtr rbr rbl)
               (if rounded (clamp-radii w h radii) (values 0d0 0d0 0d0 0d0))
             (dotimes (row lh)
@@ -655,6 +674,16 @@ PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
                                               (- 0.5d0 (rrect-distance
                                                         (+ px 0.5d0) (+ py 0.5d0)
                                                         cx cy hw hh rtl rtr rbr rbl))))
+                                1d0)
+                            (if stops
+                                (if (plusp length)
+                                    (gradient-stops-alpha
+                                     stops
+                                     (max 0d0 (min 1d0 (+ 0.5d0
+                                                          (/ (+ (* (- (+ px 0.5d0) cx) mdx)
+                                                                (* (- (+ py 0.5d0) cy) mdy))
+                                                             length)))))
+                                    0d0)
                                 1d0))))
                   (when (< coverage 1d0)
                     (let* ((index (+ (* py width) px))
