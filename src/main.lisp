@@ -75,8 +75,12 @@
     (write-string (clairn.dom:element-local-name element) out)
     (when (plusp (length (clairn.dom:element-id element)))
       (format out "#~A" (clairn.dom:element-id element)))
-    (dolist (class (clairn.dom:element-class-list element))
-      (format out ".~A" class))))
+    ;; (each class once, as a DOMTokenList has them)
+    (let ((seen '()))
+      (dolist (class (clairn.dom:element-class-list element))
+        (unless (member class seen :test #'string=)
+          (push class seen)
+          (format out ".~A" class))))))
 
 (define-command "style" (url &optional (width "1280") (height "720"))
   "style URL [WIDTH HEIGHT]: print the computed style of every element as JSON lines"

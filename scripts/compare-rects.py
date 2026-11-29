@@ -3,6 +3,8 @@
 
 Both files have one JSON object per element in tree order with x, y, w, h
 (the output of `clairn rects URL` and `scripts/chrome-ref.mjs rects URL`).
+When the two trees differ (pages that scripts build), the elements are
+paired by aligning the two sequences of element names.
 An element agrees when each of the four numbers is within TOLERANCE px
 (default 2) or 2 %."""
 import json, sys
@@ -13,14 +15,28 @@ args = [a for a in sys.argv[3:] if not a.startswith('-')]
 tol = float(args[0]) if args else 2.0
 verbose = '-v' in sys.argv
 
-if len(ours) != len(chrome):
-    print('element counts differ: ours %d, chrome %d' % (len(ours), len(chrome)))
+pairs = list(zip(ours, chrome))
+if len(ours) != len(chrome) or any(o['el'] != c['el'] for o, c in pairs):
+    # the trees differ (scripts built them): compare the elements that an
+    # alignment of the two sequences of element names pairs up
+    import difflib
+    matcher = difflib.SequenceMatcher(None, [o['el'] for o in ours],
+                                      [c['el'] for c in chrome], autojunk=False)
+    pairs = []
+    for a, b, size in matcher.get_matching_blocks():
+        pairs.extend((ours[a + k], chrome[b + k]) for k in range(size))
+    print('element counts: ours %d, chrome %d, %d aligned' % (len(ours), len(chrome), len(pairs)))
 n = bad = 0
 shown = 0
-for o, c in zip(ours, chrome):
-    if o['el'] != c['el']:
-        print('element %d differs: ours %s, chrome %s' % (o['i'], o['el'], c['el']))
-        break
+# the insides of an <svg> are drawn by a rasterizer: they have no boxes
+SVG = {'path', 'g', 'circle', 'rect', 'use', 'defs', 'line', 'polygon', 'polyline', 'ellipse',
+       'symbol', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'stop', 'title',
+       'desc', 'text', 'tspan', 'image', 'pattern', 'filter', 'animate', 'animatetransform',
+       'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix', 'foreignobject', 'style',
+       'metadata', 'marker', 'switch', 'femerge', 'femergenode', 'feflood', 'fecomposite'}
+for o, c in pairs:
+    if o['el'].split('.')[0].split('#')[0].lower() in SVG:
+        continue
     if c['w'] == 0 and c['h'] == 0 and o['w'] == 0 and o['h'] == 0:
         continue
     n += 1

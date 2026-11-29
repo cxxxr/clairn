@@ -112,6 +112,18 @@ try {
   send('Page.navigate', { url }, sessionId).catch(() => {});
   await loaded;
   await new Promise((r) => setTimeout(r, nojs ? 300 : 1500));
+  if (!nojs) {
+    // pages that scripts build: wait until the number of elements has not
+    // changed for 2 s (at most 20 s)
+    let last = -1, since = Date.now();
+    const start = Date.now();
+    while (Date.now() - start < 20000 && Date.now() - since < 2000) {
+      const { result } = await send('Runtime.evaluate',
+        { expression: 'document.getElementsByTagName("*").length', returnByValue: true }, sessionId);
+      if (result.value !== last) { last = result.value; since = Date.now(); }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
   if (command === 'screenshot') {
     const params = { format: 'png' };
     if (flags.has('--full')) {
