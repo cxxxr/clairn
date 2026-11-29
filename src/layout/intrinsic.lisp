@@ -42,6 +42,10 @@ width with padding, border and margins, or its fixed width."
       (setf content (max content (if (border-box-p style)
                                      (max 0d0 (- min-value padding-border))
                                      min-value))))
+    ;; min-width: max-content (Primer's buttons) or min-content
+    (case min-value
+      (:max-content (setf content (max content (max-content-width box))))
+      (:min-content (setf content (max content (min-content-width box)))))
     ;; a table is never narrower than its content
     (when (and specified (member (box-kind box) '(:table :inline-table)))
       (setf content (max content (min-content-width box))))

@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>min-width-max-content-item</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.row { display: flex; width: 300px; background: #eee; margin-bottom: 6px; }
+.grow { flex-grow: 1; overflow: hidden; white-space: nowrap; background: #6c6; }
+.more { display: flex; align-items: center; background: #cc5; }
+.btn { display: flex; gap: 8px; min-width: max-content; padding: 0 12px; background: #66e; }
+.min { min-width: min-content; }
+.float { float: left; background: #e66; }
+</style></head><body>
+<div class="row"><div class="grow">Code Issues Pull requests Actions Projects Security Insights</div><div class="more"><button class="btn"><span>More items</span><span>v</span></button></div></div>
+<div class="row"><div class="grow">Code Issues Pull requests Actions Projects Security Insights</div><div class="more"><div class="btn min"><span>More items</span><span>v</span></div></div></div>
+<div style="width: 100px"><div class="float"><div class="btn"><span>More items here</span><span>v</span></div></div></div>
+</body></html>
