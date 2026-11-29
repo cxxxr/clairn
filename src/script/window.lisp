@@ -93,16 +93,12 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
                (and (or (zerop (length decoded)) (string= (ascii-downcase decoded) "top"))
                     :top)))
          (host (window-host *window*)))
-    ;; (scrolling does not move a fixed element into view)
-    (when (and target
-               (or (eq target :top)
-                   (not (funcall (host-element-metric host) target :fixed))))
-      (let ((y (if (eq target :top)
-                   0
-                   (progn (flush-layout)
-                          (nth-value 1 (funcall (host-element-rect host) target))))))
-        (funcall (host-scroll-to host)
-                 (nth-value 0 (funcall (host-scroll-position host))) y)))
+    ;; as scrollIntoView(): the scroll containers around the target too,
+    ;; and across when it is not in view (scrolling does not move a fixed
+    ;; element into view)
+    (cond ((eq target :top)
+           (funcall (host-scroll-to host) (nth-value 0 (funcall (host-scroll-position host))) 0))
+          (target (funcall (host-reveal host) target :start :nearest)))
     ;; the focusing steps for the target, and Tab goes on from it
     (when (element-p target)
       (focus-fragment-target *window* target))))
@@ -248,18 +244,24 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
 (defun scroll-position ()
   (funcall (host-scroll-position (window-host *window*))))
 
+(defun scroll-arguments (x y)
+  "The left and top that scrollTo(x, y) or scrollTo({left, top}) ask for:
+NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
+  (let ((nx nil) (ny nil))
+    (cond ((js-object-p x)
+           (let ((left (property x "left")) (top (property x "top")))
+             (unless (eq left :undefined) (setf nx (num left)))
+             (unless (eq top :undefined) (setf ny (num top)))))
+          (t (unless (eq x :undefined) (setf nx (num x)))
+             (unless (eq y :undefined) (setf ny (num y)))))
+    (when (and nx (nan-p nx)) (setf nx 0))
+    (when (and ny (nan-p ny)) (setf ny 0))
+    (values nx ny)))
+
 (defun window-scroll-to (x y relative)
   "scrollTo(x, y) or scrollTo({left, top}); RELATIVE: scrollBy."
   (multiple-value-bind (sx sy) (scroll-position)
-    (let ((nx nil) (ny nil))
-      (cond ((js-object-p x)
-             (let ((left (property x "left")) (top (property x "top")))
-               (unless (eq left :undefined) (setf nx (num left)))
-               (unless (eq top :undefined) (setf ny (num top)))))
-            (t (unless (eq x :undefined) (setf nx (num x)))
-               (unless (eq y :undefined) (setf ny (num y)))))
-      (when (and nx (nan-p nx)) (setf nx 0))
-      (when (and ny (nan-p ny)) (setf ny 0))
+    (multiple-value-bind (nx ny) (scroll-arguments x y)
       (funcall (host-scroll-to (window-host *window*))
                (if nx (if relative (+ sx nx) nx) sx)
                (if ny (if relative (+ sy ny) ny) sy)))))

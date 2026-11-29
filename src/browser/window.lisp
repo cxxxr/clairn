@@ -168,15 +168,15 @@ shown loaded, applied now that the page has its history entry."
 
 (defun scroll-to-fragment (browser fragment)
   "Scroll to the element whose id (or the anchor whose name) is FRAGMENT."
-  (let ((target (fragment-target browser fragment)))
-    (cond ((and target (clairn.dom:element-box target)
-                (clairn.layout:inside-fixed-p (clairn.dom:element-box target)))
-           ;; scrolling does not move a fixed element into view
-           nil)
-          (target
-           (multiple-value-bind (x y) (clairn.layout:element-rect target)
-             (declare (ignore x))
-             (set-scroll browser y)))
+  (let ((target (fragment-target browser fragment))
+        (page (browser-page browser)))
+    (cond (target
+           ;; as scrollIntoView(): the scroll containers around it too, and
+           ;; across when it is not in view (not a fixed element)
+           (reveal-element page target :block :start :inline :nearest
+                                       :scroll-to (lambda (x y) (set-scroll browser y x)))
+           (when (and (page-paint-dirty page) (null (page-window page)))
+             (paint-page page)))
           ((zerop (length fragment)) (set-scroll browser 0d0)))))
 
 (defun focus-fragment-target (browser fragment)
@@ -635,6 +635,8 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                    nil)
         (when (clairn.layout:scroll-box-by box dx dy)
           (paint-page page)
+          (when (page-window page)
+            (clairn.script:note-element-scroll (clairn.layout:box-node box) (page-window page)))
           (return t))))))
 
 (defun key-scroll-container (browser key shift)
@@ -667,6 +669,7 @@ True when one did."
                        (:end 1d9))))
             (when (and dy (clairn.layout:scroll-box-by c 0d0 dy))
               (paint-page page)
+              (clairn.script:note-element-scroll (clairn.layout:box-node c) window)
               (return t))))))))
 
 (defvar *last-click* nil "Time (ms) and position of the last click: (time x y).")

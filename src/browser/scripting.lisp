@@ -371,8 +371,11 @@ breaks (see the textarea wrapping transformation in clairn.script)."
              (:client-height client-height)
              (:client-top (clairn.layout:box-border-top box))
              (:client-left (clairn.layout:box-border-left box))
-             (:scroll-width (max client-width (clairn.layout:box-scroll-width box)))
-             (:scroll-height (max client-height (clairn.layout:box-scroll-height box))))))))))
+             ;; (the content that overflows, as far as scrolling reaches it)
+             (:scroll-width (max client-width (clairn.layout:box-scroll-width box)
+                                 (nth-value 0 (clairn.layout:box-scroll-extent box))))
+             (:scroll-height (max client-height (clairn.layout:box-scroll-height box)
+                                  (nth-value 1 (clairn.layout:box-scroll-extent box)))))))))))
 
 (defun script-fetch (url &key (method "GET") headers body cache)
   "The fetch of the host interface: status, reason, headers, body, final URL."
@@ -425,13 +428,36 @@ middle in the middle when it is not shown."
           ((< start view) start)
           (t (- end view-size)))))
 
-(defun reveal-element (page element)
+(defun scroll-alignment-position (start size view view-size mode)
+  "Where a view VIEW-SIZE long, now at VIEW, is to start to show START..START
++ SIZE as MODE asks, or NIL to stay: :if-needed (CENTER-IF-NEEDED), or as
+scrollIntoView() aligns (CSSOM View): :start, :end, :center, :nearest."
+  (let ((end (+ start size)) (view-end (+ view view-size)))
+    (ecase mode
+      (:if-needed (center-if-needed start size view view-size))
+      (:start start)
+      (:end (- end view-size))
+      (:center (- (+ start (/ size 2)) (/ view-size 2)))
+      (:nearest
+       (cond ((and (>= start view) (<= end view-end)) nil)
+             ((and (< start view) (> end view-end)) nil)
+             ((or (and (< start view) (<= size view-size))
+                  (and (> end view-end) (> size view-size)))
+              start)
+             (t (- end view-size)))))))
+
+(defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to)
   "Scroll the scroll containers around ELEMENT and the page so that it is
-in view, only as far as needed (CENTER-IF-NEEDED)."
+in view: aligned as BLOCK (down) and INLINE (across) ask (see
+SCROLL-ALIGNMENT-POSITION; :if-needed only as far as needed).  The page is
+scrolled with SCROLL-TO (x y), by default as the scripts scroll it; not
+when ELEMENT is inside a fixed box."
   (page-flush page)
   (let ((box (clairn.dom:element-box element))
-        (scrolled nil))
-    (when (and box (not (clairn.layout:inside-fixed-p box)))
+        (scrolled nil)
+        (block (or block :if-needed))
+        (inline (or inline :if-needed)))
+    (when box
       (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
           ((null c))
         (when (clairn.layout:box-scrollable-p c)
@@ -443,23 +469,28 @@ in view, only as far as needed (CENTER-IF-NEEDED)."
                             (clairn.layout:box-border-right c)))
                      (vh (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
                             (clairn.layout:box-border-bottom c)))
-                     (nx (center-if-needed x w vx vw))
-                     (ny (center-if-needed y h vy vh)))
+                     (nx (scroll-alignment-position x w vx vw inline))
+                     (ny (scroll-alignment-position y h vy vh block)))
                 (when (clairn.layout:scroll-box-by c (if nx (- nx vx) 0d0) (if ny (- ny vy) 0d0))
-                  (setf scrolled t)))))))
+                  (setf scrolled t)
+                  (when (page-window page)
+                    (clairn.script:note-element-scroll (clairn.layout:box-node c)
+                                                       (page-window page)))))))))
       (when scrolled (setf (page-paint-dirty page) t))
-      (multiple-value-bind (x y w h)
-          (clairn.layout:element-rect element :scroll-x (page-scroll-x page)
-                                              :scroll-y (page-scroll-y page))
-        (let ((nx (center-if-needed x w (page-scroll-x page) (page-width page)))
-              (ny (center-if-needed y h (page-scroll-y page) (page-height page))))
-          (when (or nx ny)
-            (let ((f (page-hook page :scroll-to))
-                  (sx (max 0d0 (or nx (page-scroll-x page))))
-                  (sy (max 0d0 (or ny (page-scroll-y page)))))
-              (if f
-                  (funcall f sx sy)
-                  (setf (page-scroll-x page) sx (page-scroll-y page) sy)))))))))
+      ;; (scrolling does not move a fixed element into view)
+      (unless (clairn.layout:inside-fixed-p box)
+        (multiple-value-bind (x y w h)
+            (clairn.layout:element-rect element :scroll-x (page-scroll-x page)
+                                                :scroll-y (page-scroll-y page))
+          (let ((nx (scroll-alignment-position x w (page-scroll-x page) (page-width page) inline))
+                (ny (scroll-alignment-position y h (page-scroll-y page) (page-height page) block)))
+            (when (or nx ny)
+              (let ((f (or scroll-to (page-hook page :scroll-to)))
+                    (sx (max 0d0 (or nx (page-scroll-x page))))
+                    (sy (max 0d0 (or ny (page-scroll-y page)))))
+                (if f
+                    (funcall f sx sy)
+                    (setf (page-scroll-x page) sx (page-scroll-y page) sy))))))))))
 
 (defun page-history-length (page)
   "history.length for the scripts of PAGE."
@@ -483,7 +514,8 @@ in view, only as far as needed (CENTER-IF-NEEDED)."
                         (funcall f x y)
                         (setf (page-scroll-x page) (max 0d0 (coerce x 'double-float))
                               (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
-     :reveal (lambda (element) (reveal-element page element))
+     :reveal (lambda (element &optional block inline)
+               (reveal-element page element :block block :inline inline))
      :hit-test (lambda (x y)
                  (and (page-boxes page)
                       (clairn.layout:hit-test (page-boxes page) (+ x (page-scroll-x page))

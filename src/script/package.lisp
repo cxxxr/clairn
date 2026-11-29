@@ -65,7 +65,7 @@
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
-   #:notify-scroll #:notify-resize #:notify-popstate #:notify-layout-done
+   #:notify-scroll #:note-element-scroll #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames
    #:open-select #:close-select #:select-option-labels #:choose-select-option
@@ -101,9 +101,11 @@ nothing, so that a window works without a browser."
   (viewport-size (lambda () (values 1280 720)))
   (scroll-position (lambda () (values 0 0)))
   (scroll-to (lambda (x y) (declare (ignore x y))))
-  ;; (element): scroll ELEMENT into view, as focusing does (the scroll
-  ;; containers around it, then the page), only as far as needed
-  (reveal (lambda (element) (declare (ignore element))))
+  ;; (element &optional block inline): scroll ELEMENT into view (the
+  ;; scroll containers around it, then the page).  BLOCK and INLINE: as
+  ;; scrollIntoView() aligns it (:start :end :center :nearest), or
+  ;; :if-needed (the default) as focusing does: only as far as needed
+  (reveal (lambda (element &optional block inline) (declare (ignore element block inline))))
   (hit-test (lambda (x y) (declare (ignore x y)) nil))
   ;; (url-string &key replace method body content-type) : go to another page
   (navigate (lambda (url &key replace method body content-type)

@@ -809,3 +809,59 @@
         (clairn.browser::browser-run-loop browser)
         (is (clairn.script::worker-terminated (first wf)))
         (is (clairn.script::worker-terminated (first wg)))))))
+
+(deftest element-scroll-methods-scroll-the-box
+  ;; as Chrome: scrollTo, scroll and scrollBy of a scroll container take
+  ;; (x, y) or {left, top} (smooth scrolls at once here); the element gets a
+  ;; scroll and a scrollend event in a task, once for several scrolls.
+  ;; offsetTop does not change with the scroll
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=box style='width:300px;height:200px;overflow:auto'><div style='width:1000px;height:600px'></div><p id=inner style='margin:0;height:1400px'></p></div><div id=track style='display:flex;overflow-x:auto;width:300px'><div style='flex:0 0 300px;height:50px'>1</div><div style='flex:0 0 300px'>2</div><div style='flex:0 0 300px'>3</div></div><script>var log = []; box.onscroll = () => log.push('s' + box.scrollTop); box.onscrollend = () => log.push('e' + box.scrollTop)</script>")))
+    (is-equal "400" (browser-js browser "box.scrollTo(0, 400), String(box.scrollTop)"))
+    (is-equal "450" (browser-js browser "box.scrollBy(0, 50), String(box.scrollTop)"))
+    (is-equal "10 0" (browser-js browser "box.scroll({top: 10}), box.scrollTop + ' ' + box.scrollLeft"))
+    (is-equal "10 30" (browser-js browser "box.scrollTo({left: 30}), box.scrollTop + ' ' + box.scrollLeft"))
+    (is-equal "1800 2000" (browser-js browser "box.scrollBy(0, 5000), box.scrollTop + ' ' + box.scrollHeight"))
+    (is-equal "" (browser-js browser "log.join()"))
+    ;; offsetTop is as if the box were not scrolled
+    (is-equal "600" (browser-js browser "String(inner.offsetTop)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "s1800,e1800" (browser-js browser "log.join()"))
+    ;; across: the content of a flex box that overflows
+    (is-equal "900 600" (browser-js browser "track.scrollBy({left: 600, behavior: 'smooth'}), track.scrollWidth + ' ' + track.scrollLeft"))
+    (is-equal "0" (browser-js browser "track.scrollBy(-600, 0), String(track.scrollLeft)"))))
+
+#-clysm
+(deftest scroll-into-view-aligns-in-scroll-containers
+  ;; as Chrome: scrollIntoView() scrolls the scroll containers around the
+  ;; element and the page, aligned as block and inline ask (start and
+  ;; nearest by default; false: the end), across too
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=list style='height:100px;overflow:auto'></div><div id=track style='display:flex;overflow-x:auto;width:300px'><div style='flex:0 0 300px;height:50px'>1</div><div style='flex:0 0 300px'>2</div><div style='flex:0 0 300px'>3</div></div><div id=far style='margin-left:3000px;width:100px;height:20px'></div><script>for (let i = 0; i < 60; i++) { const d = document.createElement('div'); d.id = 'it' + i; d.style.height = '20px'; list.append(d) }</script>")))
+    (flet ((state () (browser-js browser "[list.scrollTop, track.scrollLeft, scrollX, scrollY].join()")))
+      (browser-js browser "it40.scrollIntoView({block: 'nearest'})")
+      (is-equal "720,0,0,0" (state))
+      (browser-js browser "it5.scrollIntoView()")
+      (is-equal "100,0,0,0" (state))
+      (browser-js browser "it30.scrollIntoView({block: 'center'})")
+      (is-equal "560,0,0,0" (state))
+      (browser-js browser "it30.scrollIntoView(false)")
+      (is-equal "520,0,0,0" (state))
+      (browser-js browser "track.children[2].scrollIntoView({block: 'nearest'})")
+      (is-equal "520,600,0,0" (state))
+      (browser-js browser "track.children[1].scrollIntoView({block: 'nearest', inline: 'center'})")
+      (is-equal "520,300,0,0" (state))
+      ;; the page across: as far as the element is in view
+      (browser-js browser "far.scrollIntoView({block: 'nearest'})")
+      (is-equal "520,300,2300,0" (state)))))
+
+#-clysm
+(deftest fragment-scrolls-containers-and-across
+  ;; as Chrome: going to a fragment scrolls the scroll container around
+  ;; the target, and the page across when the target is not in view
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><a id=l1 href='#far'>far</a> <a id=l2 href='#inbox'>inbox</a><div id=box style='height:100px;overflow:auto'><div style='height:500px'></div><p id=inbox style='margin:0;height:20px'>in box</p><div style='height:500px'></div></div><div id=far style='margin-left:3000px;width:100px;height:20px'>far</div><div style='height:2000px'></div>")))
+    (click-element browser "#l2")
+    (is-equal "500 0" (browser-js browser "box.scrollTop + ' ' + scrollX"))
+    (click-element browser "#l1")
+    (is-equal "2300" (browser-js browser "String(scrollX)"))))
