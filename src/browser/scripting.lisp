@@ -176,7 +176,7 @@
              (ecase (first kind)
                (:used-box (used-box-values box))
                (:transform-matrix
-                (multiple-value-list (clairn.layout::box-transform-matrix box))))))))
+                (multiple-value-list (clairn.layout:box-transform-matrix box))))))))
   (let* ((document (page-document page))
          (box (clairn.dom:element-box element))
          (root (clairn.dom:document-element document)))
