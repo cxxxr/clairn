@@ -15,8 +15,12 @@
   "The page at URL for a command: with scripts (run until the page is idle) or without."
   ;; (the commands wait longer than a window would: what they print should
   ;; not depend on how busy the machine is)
-  (clairn.browser:load-page-settled url :width width :height height :scripting *scripting*
-                                        :max-ms 20000))
+  (let ((page (clairn.browser:load-page-settled url :width width :height height
+                                                    :scripting *scripting* :max-ms 20000)))
+    ;; work that the page put off until it was idle (modules loaded lazily)
+    (when *scripting*
+      (loop repeat 3 do (clairn.browser:run-page-loop page :max-ms 3000)))
+    page))
 
 (defmacro define-command (name (&rest lambda-list) documentation &body body)
   `(setf (gethash ,name *commands*)
