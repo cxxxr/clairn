@@ -18,6 +18,27 @@
          (member (box-kind parent) '(:flex :inline-flex :grid :inline-grid))
          (not (member (sref (box-style box) +position+) '(:absolute :fixed))))))
 
+(defun paint-order-key (box)
+  "The order property of the child BOX of a flex or grid container, for
+painting: 0 for an absolutely positioned box or one without a style."
+  (let ((style (box-style box)))
+    (if (and style (box-node box)
+             (not (member (box-kind box) '(:text :br :marker)))
+             (not (member (sref style +position+) '(:absolute :fixed))))
+        (let ((order (sref style +order+)))
+          (if (integerp order) order 0))
+        0)))
+
+(defun box-paint-children (box)
+  "The children of BOX in the order they are painted and hit tested: tree
+order, but for a flex or grid container order-modified document order
+(css-flexbox 5.4, css-grid 4.2)."
+  (let ((children (box-children box)))
+    (if (and (member (box-kind box) '(:flex :inline-flex :grid :inline-grid))
+             (some (lambda (child) (/= 0 (paint-order-key child))) children))
+        (stable-sort (copy-list children) #'< :key #'paint-order-key)
+        children)))
+
 (defun raw-mentions-p (value names)
   "True when the :raw property VALUE has an identifier among NAMES."
   (and (consp value) (eq (car value) :raw)
@@ -81,7 +102,7 @@ with their lines.)"
 with negative z-index, and the others (each list ordered by z-index, then
 tree order)."
   (let ((found '())
-        (stack (list (box-children context))))
+        (stack (list (box-paint-children context))))
     ;; tree order without recursion: a stack of the lists of siblings to do
     (loop while stack
           do (let ((siblings (pop stack)))
@@ -93,7 +114,7 @@ tree order)."
                                (getf (box-plist box) :top-layer))
                      (when (layered-box-p box) (push box found))
                      (unless (stacking-context-p box)
-                       (push (box-children box) stack)))))))
+                       (push (box-paint-children box) stack)))))))
     (setf found (nreverse found))
     (values (stable-sort (remove-if-not (lambda (b) (minusp (box-layer-z b))) found)
                          #'< :key #'box-layer-z)

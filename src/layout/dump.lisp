@@ -350,7 +350,7 @@ and the box itself (see STACKING-LAYERS)."
                ;; CX, CY: the origin of the coordinates of BOX's children.
                (or
                 (and (eq which :inline) (hit-lines box cx cy))
-                (dolist (child (reverse (box-children box)) nil)
+                (dolist (child (reverse (box-paint-children box)) nil)
                   (let ((found
                           (cond
                             ((member (box-kind child) '(:text :br :marker)) nil)

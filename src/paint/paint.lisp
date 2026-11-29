@@ -882,7 +882,7 @@ is taller than it."
   "Paint one PHASE of the contents of BOX (border box at X, Y)."
   (when (and (eq phase :inline) (box-lines box))
     (paint-lines box x y))
-  (dolist (child (box-children box))
+  (dolist (child (box-paint-children box))
     (paint-child child x y phase)))
 
 (defun paint-child (child x y phase)

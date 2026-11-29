@@ -134,3 +134,28 @@
               (browser-js browser "getComputedStyle(document.getElementById('skip')).clip"))
     (is-equal "rect(0px, 50px, auto, auto) auto"
               (browser-js browser "getComputedStyle(document.getElementById('part')).clip + ' ' + getComputedStyle(document.body).clip"))))
+
+#-clysm
+(deftest flex-and-grid-items-painted-in-order-modified-document-order
+  ;; the items of a flex or grid container are painted (and hit) in the
+  ;; order of the order property, then tree order: in normal flow, as
+  ;; positioned boxes with z-index auto, and in one grid cell
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='display:flex;height:50px'>
+ <div id=a style='order:1;width:100px;background:#f00'></div>
+ <div id=b style='width:100px;margin-right:-50px;background:#00f'></div></div>
+<div style='display:flex;height:50px'>
+ <div id=c style='order:1;position:relative;width:100px;background:#f00'></div>
+ <div id=d style='position:relative;width:100px;margin-right:-50px;background:#00f'></div></div>
+<div style='display:grid;grid-template:50px / 100px'>
+ <div id=e style='order:1;grid-area:1/1;background:#f00'></div>
+ <div id=f style='grid-area:1/1;background:#00f'></div></div>")))
+    ;; b at x 0..100, a at 50..150
+    (is-equal "a" (element-at browser 75 25))
+    (is-equal #xFF0000 (page-pixel browser 75 25))
+    (is-equal "b" (element-at browser 25 25))
+    (is-equal "c" (element-at browser 75 75))
+    (is-equal #xFF0000 (page-pixel browser 75 75))
+    (is-equal "e" (element-at browser 50 125))
+    (is-equal #xFF0000 (page-pixel browser 50 125))))
