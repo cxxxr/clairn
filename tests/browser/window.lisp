@@ -63,6 +63,29 @@
                "id"))))
 
 #-clysm
+(deftest transformed-fixed-box-stays-in-the-viewport-after-a-scroll
+  ;; a fixed box with a transform (the "back to the top" link of Yahoo!
+  ;; JAPAN: a translated aside of height 0 with an absolutely positioned
+  ;; link above it), and one that a transform scales: their rectangles
+  ;; and what is hit there, as in Chrome (the point in the scaled box
+  ;; hit nothing)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><aside id=a style='position:fixed;left:50%;top:400px;bottom:20px;width:100px;height:0;transform:matrix(1,0,0,1,-360,5)'><a id=l href=#top style='position:absolute;display:block;top:-44px;left:10px;width:40px;height:44px;overflow:hidden'>top</a></aside><div id=s style='position:fixed;top:100px;left:100px;width:100px;height:100px;transform:scale(2)'><div id=sc style='position:absolute;top:10px;left:10px;width:10px;height:10px'></div></div><div style='height:3000px'></div>")))
+    (clairn.browser:browser-event browser '(:wheel 0 400))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "400 405 361 50 50 70 70 l sc"
+              (browser-js browser "[scrollY, a.getBoundingClientRect().top, l.getBoundingClientRect().top, l.getBoundingClientRect().left, s.getBoundingClientRect().top, sc.getBoundingClientRect().top, sc.getBoundingClientRect().left, document.elementFromPoint(65, 380).id, document.elementFromPoint(85, 75).id].join(' ')"))
+    (is-equal '("l" "sc")
+              (mapcar (lambda (point)
+                        (let ((node (clairn.browser::node-at
+                                     browser (first point)
+                                     (+ clairn.browser::+toolbar-height+ (second point)))))
+                          (unless (or (null node) (clairn.dom:element-p node))
+                            (setf node (clairn.dom:node-parent node)))
+                          (and node (clairn.dom:get-attribute node "id"))))
+                      '((65 380) (85 75))))))
+
+#-clysm
 (deftest following-a-fragment-link-scrolls-to-its-target
   ;; the id is not ASCII: the URL has it percent-encoded
   (let ((browser (open-test-browser

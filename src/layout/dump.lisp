@@ -289,25 +289,39 @@ ones), wherever they are in the box's subtree."
                              ;; an atomic inline: reached through its line
                              nil)
                             (t
-                             (let* ((bx (+ cx (box-x child))) (by (+ cy (box-y child)))
-                                    (in (inside bx by (box-width child) (box-height child))))
-                               (unless (and (box-clips-p child) (not in))
-                                 (or (multiple-value-bind (sx sy) (box-scroll-offset child)
-                                       (hit-phase child (- bx sx) (- by sy) which))
-                                     (and (eq which :block) in (hittable child)
-                                          (box-node child)))))))))
+                             (let ((bx (+ cx (box-x child))) (by (+ cy (box-y child))))
+                               (unscaled child bx by
+                                 (lambda ()
+                                   (let ((in (inside bx by (box-width child) (box-height child))))
+                                     (unless (and (box-clips-p child) (not in))
+                                       (or (multiple-value-bind (sx sy) (box-scroll-offset child)
+                                             (hit-phase child (- bx sx) (- by sy) which))
+                                           (and (eq which :block) in (hittable child)
+                                                (box-node child))))))))))))
                     (when found (return found))))))
+             (unscaled (box bx by fn)
+               ;; FN with the point X, Y where it is before the transform
+               ;; of BOX (its border box at BX, BY) scales it
+               (multiple-value-bind (sx sy ox oy) (box-paint-scale box)
+                 (if (and sx (plusp sx) (plusp sy))
+                     (let ((x0 x) (y0 y) (cx (+ bx ox)) (cy (+ by oy)))
+                       (setf x (+ cx (/ (- x cx) sx)) y (+ cy (/ (- y cy) sy)))
+                       (unwind-protect (funcall fn)
+                         (setf x x0 y y0)))
+                     (funcall fn))))
              (hit-box (box ox oy)
+               (let ((bx (+ ox (box-x box)))
+                     (by (+ oy (box-y box)
+                            ;; a fixed box (not inside another): it stays
+                            ;; in the viewport
+                            (if (and (fixed-box-p box) (box-parent box)
+                                     (not (inside-fixed-p (box-parent box))))
+                                scroll-y
+                                0d0))))
+                 (unscaled box bx by (lambda () (hit-box-1 box bx by)))))
+             (hit-box-1 (box bx by)
                ;; everything of BOX, in the order of the phases
-               (let* ((bx (+ ox (box-x box)))
-                      (by (+ oy (box-y box)
-                             ;; a fixed box (not inside another): it stays
-                             ;; in the viewport
-                             (if (and (fixed-box-p box) (box-parent box)
-                                      (not (inside-fixed-p (box-parent box))))
-                                 scroll-y
-                                 0d0)))
-                      (in (inside bx by (box-width box) (box-height box))))
+               (let* ((in (inside bx by (box-width box) (box-height box))))
                  (unless (and (box-clips-p box) (not in))
                    (or (and in *frame-hit-test*
                             (member (box-kind box) '(:replaced :inline-replaced))
