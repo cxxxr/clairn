@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>svg attribute units</title>
+<style>
+/* The width and height attributes of an <svg> are CSS lengths: 1em, 2rem,
+   percentages (react-icons and note.com write width="1em" height="1em"). */
+body { margin: 8px; font: 16px/1.5 sans-serif; }
+.f { display: inline-flex; }
+p { margin: 0 0 4px; }
+</style></head><body>
+<p>A <svg id="a" viewBox="0 0 24 24" width="1em" height="1em" style="font-size:24px"><path d="M0 0h24v24H0z"/></svg> 1em</p>
+<p>B <svg id="b" class="f" viewBox="0 0 24 24" width="1em" height="1em" style="font-size:24px"><path d="M0 0h24v24H0z"/></svg> inline-flex 1em</p>
+<p>C <svg id="c" viewBox="0 0 24 24" width="2rem" height="50%"><circle cx="12" cy="12" r="10"/></svg> rem and %</p>
+<p>D <span class="f" style="font-size:24px"><svg id="d" viewBox="0 0 24 24" width="1em" height="1em"><path d="M0 0h24v24H0z"/></svg></span> in inline-flex</p>
+<p>E <svg id="e" viewBox="0 0 24 24" width="30" height="1.5em"><path d="M0 0h24v24H0z"/></svg> px and em</p>
+<p>F <svg id="f" viewBox="0 0 24 24" width="10mm" height="0.25in"><path d="M0 0h24v24H0z"/></svg> mm and in</p>
+<div style="width:200px"><svg id="g" viewBox="0 0 24 24" width="50%" height="20"><path d="M0 0h24v24H0z"/></svg></div>
+</body></html>

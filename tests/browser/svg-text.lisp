@@ -58,3 +58,22 @@
     (is-equal 32d0 (clairn.browser::svg-length "2em" 16d0))
     (is-equal '(1d0 2d0 -3d0 4.5d0 1d-3) (clairn.browser::svg-numbers "1,2 -3 4.5 1e-3"))
     (is-equal :start (clairn.browser::svg-ts-anchor style))))
+
+;;; ---- inline <svg>: its size and viewport
+
+(defun open-svg-page (html)
+  (clairn.browser.tests::open-test-browser html))
+
+(defun svg-pixel (browser x y)
+  (clairn.browser.tests::window-pixel browser x y))
+
+(defun svg-js (browser source)
+  (clairn.browser.tests::browser-js browser source))
+
+#-clysm
+(deftest svg-size-attributes-are-css-lengths
+  ;; width="1em" was read as 1 px (react-icons, note.com's icons)
+  (let ((browser (open-svg-page
+                  "<body style='margin:0;font-size:16px'><svg id=a width=1em height=1em viewBox='0 0 24 24' style='font-size:24px'></svg><br><svg id=b width=2rem height=1.5em viewBox='0 0 24 24'></svg><br><svg id=c width=30 height=10mm></svg><div style='width:200px'><svg id=d width=50% height=20></svg></div>")))
+    (is-equal "24 24 32 24 30 38 100 20"
+              (svg-js browser "[a, b, c, d].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.width) + ' ' + Math.round(r.height) }).join(' ')"))))

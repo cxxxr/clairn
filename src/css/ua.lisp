@@ -195,6 +195,22 @@ img[align=absmiddle i] { vertical-align: middle }
                     (make-pct number)
                     number))))))
 
+(defun svg-length-hint (property text)
+  "The specified value of an SVG geometry attribute (\"24\", \"1em\", \"50%\"):
+a CSS length or percentage, where a bare number is in px.  NIL when invalid."
+  (let* ((text (strip-ascii-whitespace text))
+         (number (hint-length text nil)))
+    (if (and number (= (length text) (or (position-if-not
+                                           (lambda (c) (or (ascii-digit-p c) (char= c #\.)))
+                                           text)
+                                          (length text))))
+        number
+        (let ((value (handler-case
+                         (parse-longhand property
+                                         (split-on-ws (component-values-from-string text)))
+                       (error () nil))))
+          (and value (not (keywordp value)) value)))))
+
 (defun hint-pixels (text)
   (let ((n (parse-integer text :junk-allowed t)))
     (and n (>= n 0) (coerce n 'double-float))))
@@ -249,8 +265,8 @@ ELEMENT."
               (add "stroke" (parse-longhand "stroke"
                                             (split-on-ws (component-values-from-string stroke)))))
             (when (string= (clairn.dom:element-local-name element) "svg")
-              (when width (add "width" (hint-length width)))
-              (when height (add "height" (hint-length height))))))
+              (when width (add "width" (svg-length-hint "width" width)))
+              (when height (add "height" (svg-length-hint "height" height))))))
         hints)))
   (let ((name (clairn.dom:element-local-name element))
         (hints '()))
