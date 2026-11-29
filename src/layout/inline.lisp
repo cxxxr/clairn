@@ -503,6 +503,15 @@ white space as its white-space property says."
     (cond
       ((eq (box-kind box) :ruby)
        (+ margin-top (or (box-baseline box) (box-height box))))
+      ((and (null (box-pseudo box)) (html-element-named (box-node box) "input")
+            (member (control-input-type (box-node box)) '("checkbox" "radio" "color")
+                    :test #'string=))
+       ;; as Chrome: a checkbox or a radio button sits on the baseline (not
+       ;; its margin), a color input on the bottom of its swatch
+       (+ margin-top (box-height box)
+          (if (string= (control-input-type (box-node box)) "color")
+              (- (+ (box-border-bottom box) (box-padding-bottom box) 4d0))
+              0d0)))
       ((and (member (box-kind box) '(:inline-block))
             (or (eq (sref (box-style box) +overflow-x+) :visible)
                 ;; a form control sits on the baseline of its text
@@ -583,8 +592,8 @@ line (or NIL when it is empty)."
       ;; glyphs, so that in a line it is like text of the base's font.  The
       ;; annotation is above it, outside of the box: the lines keep the
       ;; room for it (:ANNOTATION-OVER, see BUILD-LINES).
-      (let* ((glyphs (+ ascent descent)))
-        (let* ((height glyphs)
+      (let ((glyphs (+ ascent descent)))
+        (let ((height glyphs)
                (above ascent))
           (setf (box-width box) width
                 (box-height box) height
@@ -822,7 +831,7 @@ Returns the lines; their coordinates are relative to the content box."
                    (t
                     (when (eq (seg-kind segment) :tab)
                       ;; advance to the next tab stop
-                      (let* ((stop (seg-width segment))
+                      (let ((stop (seg-width segment))
                              (position (pl-width current)))
                         (setf segment (copy-segment segment))
                         (setf (seg-width segment)
@@ -1071,7 +1080,7 @@ CONTAINER): positions the fragments and aligns them."
                      (incf pen (+ (box-padding-right box) (box-border-right box))))
                    (destructuring-bind (b start shift font . first-p) entry
                      (declare (ignore b) (ignorable shift))
-                     (let* ((ascent (clairn.platform:font-ascent font))
+                     (let ((ascent (clairn.platform:font-ascent font))
                             (descent (clairn.platform:font-descent font))
                             (total-shift (progn
                                            ;; shift of this box: sum over itself and outer ones
@@ -1264,7 +1273,7 @@ CONTAINER): positions the fragments and aligns them."
   "Spread FREE px over the spaces of the line (FRAGS newest first)."
   (let ((spaces (count :space segments :key #'seg-kind)))
     (when (plusp spaces)
-      (let* ((extra (/ free spaces))
+      (let ((extra (/ free spaces))
              (ordered (reverse frags))
              (shift 0d0))
         ;; a fragment moves right by the space added before it
@@ -1363,7 +1372,7 @@ depend on them."
   (setf (getf (box-plist box) :open-inlines) nil)
   (let ((segments (collect-segments box content-width)))
     (layout-atomics segments content-width definite-height)
-    (let* ((lines (build-lines box segments content-width fctx definite-height cx cy))
+    (let ((lines (build-lines box segments content-width fctx definite-height cx cy))
            (height 0d0)
            (content-y (box-content-y box)))
       (dolist (line lines)

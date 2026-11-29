@@ -96,9 +96,20 @@ grid container instead of its height property; :AUTO for an automatic height.")
       (let ((h (cdr *imposed-height*)))
         (if (eq h :auto) nil h))
       (let* ((style (box-style box))
-             (v (sref style +height+)))
-        (and (not (keywordp v))
-             (content-size v cb-height (vertical-edges box) style)))))
+             (v (sref style +height+))
+             (rows (getf (box-plist box) :listbox-rows)))
+        (cond ((not (keywordp v))
+               (content-size v cb-height (vertical-edges box) style))
+              ((and rows (eq v :auto))
+               ;; a list box: ROWS options high (each one line, at least
+               ;; 1.2em, and the bottom padding of an option)
+               (* rows (listbox-row-height style)))
+              (t nil)))))
+
+(defun listbox-row-height (style)
+  "The height of an option in a list box whose style is STYLE."
+  (let ((size (sref style +font-size+)))
+    (+ (max (* 1.2d0 size) (font-line-height style (style-font style))) 1d0)))
 
 (defun intrinsic-keyword-width (box keyword cb-width)
   "Content width for min-content, max-content, fit-content and stretch."
@@ -443,10 +454,11 @@ right of left floats by setting its x."
   "True for the box of a form control whose contents are centered
 vertically: a one-line text field, a button, a drop-down list."
   (let ((node (box-node box)))
-    (and (null (box-pseudo box))
-         (or (html-element-named node "button")
+    (and (or (null (box-pseudo box)) (eq (box-pseudo box) :file-selector-button))
+         (or (box-pseudo box)
+             (html-element-named node "button")
              (and (html-element-named node "select")
-                  (not (clairn.dom:has-attribute node "multiple")))
+                  (not (listbox-rows node)))
              (and (html-element-named node "input")
                   (not (member (ascii-downcase (or (get-attribute node "type") "text"))
                                '("checkbox" "radio" "range" "color" "file" "hidden" "image")
@@ -458,12 +470,40 @@ content box of HEIGHT (as Chrome's inner editor and button contents)."
   (when (and (/= height content-height) (vertically-centered-control-p box))
     (shift-cell-contents box (/ (- height content-height) 2))))
 
+(defun rendered-legend (box)
+  "The rendered legend of the fieldset BOX: the first child that is a
+legend element, neither floating nor out of flow.  Else NIL."
+  (when (and (null (box-pseudo box)) (html-element-named (box-node box) "fieldset"))
+    (dolist (child (box-children box))
+      (when (and (null (box-pseudo child)) (html-element-named (box-node child) "legend"))
+        (let ((style (box-style child)))
+          (return (and (eq (sref style +float+) :none)
+                       (not (member (sref style +position+) '(:absolute :fixed)))
+                       child)))))))
+
+(defun place-rendered-legend (box)
+  "When BOX is a fieldset with a rendered legend: lay the legend out (it
+shrinks to fit) on the top border, which it replaces (the contents start
+below the legend; the border is drawn through its middle, around it)."
+  (let ((legend (rendered-legend box)))
+    (when legend
+      (let ((border (box-border-top box)))
+        (layout-independent legend (box-content-width box) nil)
+        (let ((height (+ (box-height legend) (box-margin-top legend)
+                         (box-margin-bottom legend))))
+          (setf (getf (box-plist legend) :rendered-legend) t
+                (getf (box-plist box) :legend) (list border height)
+                (box-x legend) (+ (box-content-x box) (box-margin-left legend))
+                (box-y legend) (+ (box-margin-top legend) (max 0d0 (/ (- border height) 2)))
+                (box-border-top box) (max border height)))))))
+
 (defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
   (let ((style (box-style box))
          (new-bfc (establishes-bfc-p box))
          (shift 0d0))
     (resolve-edges box cb-width)
     (layout-block-width box cb-width)
+    (place-rendered-legend box)
     (setf (getf (box-plist box) :float-shift) nil)
     (when (and new-bfc fctx)
       (setf shift (avoid-floats box cb-width fctx bfc-x bfc-y)))
@@ -523,6 +563,7 @@ Returns the height of the content."
     (dolist (child (box-children box))
       (cond
         ((eq (box-kind child) :marker))
+        ((getf (box-plist child) :rendered-legend))   ; on the border of a fieldset
         ((member (sref (box-style child) +position+) '(:absolute :fixed))
          (note-positioned child (+ content-x 0d0)
                           (+ content-y y (margin-value pending))))
@@ -649,6 +690,7 @@ shrinks to fit when auto.  Sets its size and margins; not its position."
 (defun finish-independent-block (box content-width cb-height)
   "Lay out the contents of BOX (a BFC root whose width is set) and set
 its height."
+  (place-rendered-legend box)
   (let* ((fctx (make-float-context))
          (height (specified-height box cb-height))
          (content-height

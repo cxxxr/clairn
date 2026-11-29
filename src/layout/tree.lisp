@@ -51,22 +51,51 @@ while the control has the focus."
               (concat value "|")))
         value)))
 
+(defun control-input-type (element)
+  "The type of the input ELEMENT, in lower case (\"text\" when missing)."
+  (ascii-downcase (or (get-attribute element "type") "text")))
+
+(defun control-checked-p (element)
+  "True when the checkbox or radio button ELEMENT is checked: the state
+that scripts and the user set (clairn.script), else the attribute."
+  (let ((state (getf (clairn.dom:node-plist element) :checked :default)))
+    (if (eq state :default)
+        (clairn.dom:has-attribute element "checked")
+        (eq state :yes))))
+
+(defun control-value-string (element)
+  "The value of the input ELEMENT: what scripts or the user set, else the
+value attribute (or NIL)."
+  (let ((plist (clairn.dom:node-plist element)))
+    (if (getf plist :dirty-value) (getf plist :value) (get-attribute element "value"))))
+
+(defun listbox-rows (element)
+  "When the select ELEMENT is shown as a list box (multiple, or a size
+above 1): the number of rows it shows.  Else NIL."
+  (when (html-element-named element "select")
+    (let* ((attr (get-attribute element "size"))
+           (size (and attr (parse-integer attr :junk-allowed t))))
+      (cond ((and size (> size 1)) size)
+            ((clairn.dom:has-attribute element "multiple") 4)
+            (t nil)))))
+
+(defun option-chosen-p (option)
+  "True when OPTION is selected (as scripts and the user left it, else its
+selected attribute)."
+  (let ((state (getf (clairn.dom:node-plist option) :selected :default)))
+    (if (eq state :default)
+        (clairn.dom:has-attribute option "selected")
+        (eq state :yes))))
+
 (defun form-control-text (element)
   "The text shown in a form control, or NIL when it shows its children.
 Second value: true when it is the placeholder."
   (cond
     ((html-element-named element "input")
      (let ((type (ascii-downcase (or (get-attribute element "type") "text"))))
-       (cond ((string= type "file") "ファイルを選択")
-             ((member type '("checkbox" "radio") :test #'string=)
-              ;; the state that scripts and the user set (clairn.script), else the attribute
-              (let ((state (getf (clairn.dom:node-plist element) :checked :default)))
-                (if (if (eq state :default)
-                        (clairn.dom:has-attribute element "checked")
-                        (eq state :yes))
-                    (if (string= type "radio") "●" "✓")
-                    "")))
-             ((member type '("range" "color" "hidden" "image") :test #'string=)
+       (cond ((member type '("checkbox" "radio" "range" "color" "hidden" "image" "file")
+                      :test #'string=)
+              ;; (painted by clairn.paint; a file input gets a button and a status)
               "")
              ((member type '("submit" "reset" "button") :test #'string=)
               (or (get-attribute element "value")
@@ -83,6 +112,12 @@ Second value: true when it is the placeholder."
        (if (plusp (length text))
            text
            (values (or (get-attribute element "placeholder") "") t))))
+    ((html-element-named element "progress" "meter")
+     ;; (painted by clairn.paint: the contents are not shown)
+     "")
+    ((listbox-rows element)
+     ;; a list box shows its options
+     nil)
     ((html-element-named element "select")
      (let ((selected nil) (first nil))
        (clairn.dom:do-descendants (d element)
@@ -498,7 +533,7 @@ to PARENT."
              (add-child parent box)
              ;; the marker of a list item
              (when (eq display :list-item)
-               (let* ((marker-style (or (and (getf (clairn.dom:node-plist element)
+               (let ((marker-style (or (and (getf (clairn.dom:node-plist element)
                                                    :pseudo-entries)
                                              (pseudo-style *engine* element :marker))
                                         (anonymous-style style)))
@@ -522,6 +557,9 @@ to PARENT."
                  (setf (getf (box-plist box) :field-size)
                        (if (and size (plusp size)) size 20))))
              (cond
+               ((and control-text (html-element-named element "input")
+                     (string= (control-input-type element) "file"))
+                (build-file-input box element style))
                (control-text
                 (cond ((plusp (length control-text))
                        (add-child box (make-text-box control-text text-style)))
@@ -549,12 +587,25 @@ to PARENT."
                     (setf (box-min-content box) (+ widest 17d0)
                           (box-max-content box) (+ widest 17d0)))))
                (t
+                (let ((rows (listbox-rows element)))
+                  (when rows (setf (getf (box-plist box) :listbox-rows) rows)))
                 (let ((before (make-pseudo-box element :before)))
                   (when before (add-child box before)))
                 (build-children box element)
                 (let ((after (make-pseudo-box element :after)))
                   (when after (add-child box after)))))
              (finish-children box)))))))))
+
+(defun build-file-input (box element style)
+  "The contents of <input type=file>, as Chrome draws them (in Japanese):
+its ::file-selector-button, then what was chosen."
+  (let ((button-style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+                           (pseudo-style *engine* element :file-selector-button))))
+    (when (and button-style (not (eq (sref button-style +display+) :none)))
+      (let ((button (make-box :inline-block element button-style :file-selector-button)))
+        (add-child button (make-text-box "ファイルを選択" (anonymous-style button-style)))
+        (add-child box button)))
+    (add-child box (make-text-box "選択されていません" (anonymous-style style)))))
 
 (defun finish-children (box)
   "Put the children of BOX in order and add the anonymous boxes it needs."

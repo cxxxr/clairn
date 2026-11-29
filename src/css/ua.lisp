@@ -101,6 +101,7 @@ input, select, button, textarea {
   font-style: normal; line-height: normal; color: fieldtext; letter-spacing: normal;
   word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none;
   text-align: start; margin: 0; cursor: text }
+input, select, button, textarea, progress, meter { appearance: auto }
 input, textarea { background-color: field; border: 2px inset #767676; padding: 1px 2px }
 input::placeholder, textarea::placeholder { color: #757575 }
 input[type=search i] { box-sizing: border-box }
@@ -130,7 +131,14 @@ input[type=file i] { width: 253px; height: 25px; padding: 0; white-space: pre; o
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i] {
   font-family: monospace; padding: 1px 2px; border-width: 2px; white-space: pre }
 input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
-input[type=range i], input[type=color i], input[type=file i] { border: 0; background: none }
+input[type=range i], input[type=file i] { border: 0; background: none }
+input[type=file i]::file-selector-button { margin-right: 4px; height: 100% }
+select[multiple], select[size]:not([size='0']):not([size='1']) {
+  padding: 0; overflow-x: hidden; overflow-y: auto; vertical-align: text-bottom }
+progress { display: inline-block; box-sizing: border-box; width: 10em; height: 1em;
+           vertical-align: -0.2em }
+meter { display: inline-block; box-sizing: border-box; width: 5em; height: 1em;
+        vertical-align: -0.2em }
 option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
 optgroup { font-weight: bolder }
 fieldset { margin-left: 2px; margin-right: 2px; padding: 0.35em 0.75em 0.625em;
@@ -180,8 +188,8 @@ img[align=absmiddle i] { vertical-align: middle }
          (end (or (position-if-not (lambda (c) (or (ascii-digit-p c) (char= c #\.))) text)
                   (length text))))
     (and (plusp end)
-         (let ((number (ignore-errors
-                        (parse-css-float (coerce text 'simple-string) 0 end))))
+         (let ((number (handler-case
+                        (parse-css-float (coerce text 'simple-string) 0 end) (error () nil))))
            (and number
                 (if (and allow-percent (< end (length text)) (char= (char text end) #\%))
                     (make-pct number)

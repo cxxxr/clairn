@@ -251,9 +251,16 @@ content (CSS: outlines are drawn last)."
                                              ;; painted behind each of their cells
                                              :table-row-group :table-row
                                              :table-column :table-column-group)))
-               (not (hidden-empty-cell-p box)))
+               (not (hidden-empty-cell-p box))
+               ;; (the browser draws checkboxes and radio buttons)
+               (not (natively-drawn-input-p box)))
       (let ((w (box-width box)) (h (box-height box))
-             (grid-top (getf (box-plist box) :grid-top)))
+             (grid-top (getf (box-plist box) :grid-top))
+             (legend (getf (box-plist box) :legend)))
+        ;; a fieldset: its legend is on the top border
+        (when legend
+          (let ((offset (max 0d0 (/ (- (second legend) (first legend)) 2))))
+            (setf y (+ y offset) h (- h offset))))
         ;; a table with captions: the box of the table is around the grid
         (when grid-top
           (setf y (+ y grid-top)
@@ -268,11 +275,262 @@ content (CSS: outlines are drawn last)."
                               (- h (box-border-top box) (box-border-bottom box))
                               radii))
           ;; collapsed borders are painted after the cells
-          (unless (or (getf (box-plist box) :collapsed-border)
-                      (and (member (box-kind box) '(:table :inline-table))
-                           (eq (sref style +border-collapse+) :collapse)))
-            (paint-border box style x y w h radii))
+          (paint-listbox-option box x y)
+          (cond ((or (getf (box-plist box) :collapsed-border)
+                     (and (member (box-kind box) '(:table :inline-table))
+                          (eq (sref style +border-collapse+) :collapse))))
+                (legend (paint-fieldset-border box style x y w h))
+                (t (paint-border box style x y w h radii)))
           (note-outline style x y w h))))))
+
+;;; ---- form controls drawn by the browser (as Chrome draws them)
+
+(defun control-element (box)
+  "The element of BOX when BOX is its own box (not a pseudo-element)."
+  (let ((node (box-node box)))
+    (and node (null (box-pseudo box)) (clairn.dom:element-p node)
+         (eq (clairn.dom:element-namespace node) :html)
+         node)))
+
+(defun html-named (node &rest names)
+  (and node (clairn.dom:element-p node)
+       (eq (clairn.dom:element-namespace node) :html)
+       (member (clairn.dom:element-local-name node) names :test #'string=)))
+
+(defun native-appearance-p (style)
+  (not (eq (sref style +appearance+) :none)))
+
+(defun natively-drawn-input-p (box)
+  "True for a checkbox or a radio button that the browser draws: its CSS
+background and border are not painted."
+  (let ((element (control-element box)))
+    (and element (html-named element "input")
+         (native-appearance-p (box-style box))
+         (member (control-input-type element) '("checkbox" "radio") :test #'string=))))
+
+(defun gray (level) (make-color level level level 1d0))
+
+(defun accent-color (style)
+  "The accent-color of STYLE, or Chrome's blue for auto."
+  (let ((accent (sref style +accent-color+)))
+    (cond ((color-p accent) accent)
+          ((eq accent :currentcolor) (sref style +color+))
+          (t (make-color 0 117 255 1d0)))))
+
+(defun circle (x y d color)
+  (when (plusp d)
+    (let ((r (/ d 2)))
+      (emit :rrect x y d d color (list r r r r)))))
+
+(defun pill (x y w h color)
+  "A bar with round ends."
+  (when (and (plusp w) (plusp h))
+    (let ((r (min (/ h 2) (/ w 2))))
+      (emit :rrect x y w h color (list r r r r)))))
+
+(defun paint-check-mark (x y w h color)
+  "The tick of a checked checkbox in the box X, Y, W, H (drawn as small
+squares along its two strokes)."
+  (let* ((sx (/ w 13d0)) (sy (/ h 13d0))
+         (pen (* 1.7d0 (min sx sy)))
+         (points '((3.3d0 6.7d0) (5.6d0 9.0d0) (10.0d0 3.9d0))))
+    (loop for (from to) on points
+          while to
+          do (let* ((x0 (first from)) (y0 (second from))
+                    (x1 (first to)) (y1 (second to))
+                    (steps (ceiling (* 3 (max (abs (- x1 x0)) (abs (- y1 y0)))))))
+               (loop for i from 0 to steps
+                     do (let ((px (+ x0 (* (- x1 x0) (/ i steps))))
+                              (py (+ y0 (* (- y1 y0) (/ i steps)))))
+                          (emit :rect (- (+ x (* px sx)) (/ pen 2))
+                                (- (+ y (* py sy)) (/ pen 2))
+                                pen pen color)))))))
+
+(defun control-number-text (text)
+  "The number written in TEXT (digits, a point, a sign and an exponent),
+as a double-float, or NIL."
+  (let* ((s (string-trim '(#\Space #\Tab #\Newline #\Return #\Page) text))
+         (n (length s)) (i 0) (sign 1d0) (int 0) (frac 0) (scale 1) (digits 0) (exp 0))
+    (when (and (< i n) (member (char s i) '(#\- #\+)))
+      (when (char= (char s i) #\-) (setf sign -1d0))
+      (incf i))
+    (loop while (and (< i n) (digit-char-p (char s i)))
+          do (setf int (+ (* int 10) (digit-char-p (char s i))))
+             (incf i) (incf digits))
+    (when (and (< i n) (char= (char s i) #\.))
+      (incf i)
+      (loop while (and (< i n) (digit-char-p (char s i)) (< scale 1000000000))
+            do (setf frac (+ (* frac 10) (digit-char-p (char s i))) scale (* scale 10))
+               (incf i) (incf digits))
+      (loop while (and (< i n) (digit-char-p (char s i))) do (incf i)))
+    (when (and (< i n) (member (char s i) '(#\e #\E)))
+      (incf i)
+      (let ((esign 1) (e 0) (start i))
+        (when (and (< i n) (member (char s i) '(#\- #\+)))
+          (when (char= (char s i) #\-) (setf esign -1))
+          (incf i)
+          (setf start i))
+        (loop while (and (< i n) (digit-char-p (char s i)))
+              do (setf e (min 300 (+ (* e 10) (digit-char-p (char s i))))) (incf i))
+        (if (> i start) (setf exp (* esign e)) (setf digits 0))))
+    (when (and (plusp digits) (= i n))
+      (* sign (+ (coerce int 'double-float) (/ (coerce frac 'double-float) scale))
+         (expt 10d0 exp)))))
+
+(defun attribute-number (element name default)
+  "The attribute NAME of ELEMENT as a number, else DEFAULT."
+  (let ((text (clairn.dom:get-attribute element name)))
+    (or (and text (control-number-text text)) default)))
+
+(defun hex-color (text)
+  "The color of TEXT written #rrggbb, or NIL."
+  (when (and text (= (length text) 7) (char= (char text 0) #\#)
+             (every (lambda (c) (digit-char-p c 16)) (subseq text 1)))
+    (make-color (parse-integer text :start 1 :end 3 :radix 16)
+                (parse-integer text :start 3 :end 5 :radix 16)
+                (parse-integer text :start 5 :end 7 :radix 16)
+                1d0)))
+
+(defun meter-color (element)
+  "The color of the value of the meter ELEMENT: green in the optimum
+region, yellow in the suboptimal one, red beyond (HTML, 4.10.14)."
+  (let* ((min (attribute-number element "min" 0d0))
+         (max (max min (attribute-number element "max" 1d0)))
+         (value (min max (max min (attribute-number element "value" 0d0))))
+         (low (min max (max min (attribute-number element "low" min))))
+         (high (min max (max low (attribute-number element "high" max))))
+         (optimum (min max (max min (attribute-number element "optimum" (/ (+ min max) 2))))))
+    (flet ((region (v) (cond ((< v low) 0) ((> v high) 2) (t 1))))
+      (case (abs (- (region value) (region optimum)))
+        (0 (make-color 16 124 16 1d0))         ; #107c10
+        (1 (make-color 255 185 0 1d0))         ; #ffb900
+        (t (make-color 216 59 1 1d0))))))      ; #d83b01
+
+(defun paint-range (element style x y w h disabled)
+  (let* ((min (attribute-number element "min" 0d0))
+         (max (max min (attribute-number element "max" 100d0)))
+         (value (let ((v (control-value-string element)))
+                  (or (and v (control-number-text v)) (+ min (/ (- max min) 2)))))
+         (fraction (if (> max min) (/ (- (min max (max min value)) min) (- max min)) 0d0))
+         (thumb (min 16d0 h))
+         (track (min 8d0 h))
+         (ty (+ y (/ (- h track) 2)))
+         (cx (+ x (/ thumb 2) (* (- w thumb) fraction)))
+         (accent (if disabled (gray 203) (accent-color style))))
+    (pill x ty w track (gray 178))
+    (pill (+ x 1) (+ ty 1) (- w 2) (- track 2) (gray 239))
+    (pill x ty (- cx x) track accent)
+    (circle (- cx (/ thumb 2)) (+ y (/ (- h thumb) 2)) thumb accent)))
+
+(defun paint-bar (element style x y w h)
+  "The bar of a progress or meter ELEMENT."
+  (let* ((bar (/ h 2))
+         (by (+ y (/ (- h bar) 2)))
+         (meter (html-named element "meter")))
+    (pill x by w bar (gray (if meter 203 178)))
+    (pill (+ x 1) (+ by 1) (- w 2) (- bar 2) (gray 239))
+    (cond
+      (meter
+       (let* ((min (attribute-number element "min" 0d0))
+              (max (max min (attribute-number element "max" 1d0)))
+              (value (min max (max min (attribute-number element "value" 0d0))))
+              (fraction (if (> max min) (/ (- value min) (- max min)) 0d0)))
+         (pill (+ x 1) (+ by 1) (* (- w 2) fraction) (- bar 2) (meter-color element))))
+      ((clairn.dom:has-attribute element "value")
+       (let* ((max (attribute-number element "max" 1d0))
+              (max (if (plusp max) max 1d0))
+              (value (min max (max 0d0 (attribute-number element "value" 0d0)))))
+         (pill x by (* w (/ value max)) bar (accent-color style))))
+      (t
+       ;; indeterminate: a piece of the bar (that Chrome moves)
+       (pill (+ x (* w 0.3d0)) by (* w 0.2d0) bar (accent-color style))))))
+
+(defun paint-control (box x y)
+  "What the browser draws for the form control BOX (border box at X, Y):
+checkboxes and radio buttons, the track and thumb of a range, the swatch
+of a color input, the bars of progress and meter."
+  (let ((element (control-element box))
+         (style (box-style box))
+         (w (box-width box)) (h (box-height box)))
+    (when (and element style (visible-p style) (native-appearance-p style))
+      (cond
+        ((html-named element "input")
+         (let ((type (control-input-type element))
+               (disabled (clairn.dom:has-attribute element "disabled")))
+           (cond
+             ((string= type "checkbox")
+              (cond ((control-checked-p element)
+                     (emit :rrect x y w h (if disabled (gray 209) (accent-color style))
+                           (list 2d0 2d0 2d0 2d0))
+                     (paint-check-mark x y w h (if disabled (gray 248) (gray 255))))
+                    (t
+                     (emit :rrect x y w h (if disabled (gray 209) (gray 118))
+                           (list 2d0 2d0 2d0 2d0))
+                     (emit :rrect (+ x 1) (+ y 1) (- w 2) (- h 2)
+                           (if disabled (gray 248) (gray 255)) (list 1d0 1d0 1d0 1d0)))))
+             ((string= type "radio")
+              (let ((d (min w h)))
+                (if (control-checked-p element)
+                    (let ((accent (if disabled (gray 209) (accent-color style))))
+                      (circle x y d accent)
+                      (circle (+ x 1.3d0) (+ y 1.3d0) (- d 2.6d0) (gray 255))
+                      (circle (+ x 2.8d0) (+ y 2.8d0) (- d 5.6d0) accent))
+                    (progn
+                      (circle x y d (if disabled (gray 209) (gray 118)))
+                      (circle (+ x 1) (+ y 1) (- d 2) (if disabled (gray 248) (gray 255)))))))
+             ((string= type "range")
+              (paint-range element style x y w h disabled))
+             ((string= type "color")
+              ;; a swatch in the button, 4px and 2px inside its padding
+              (let ((sx (+ x (box-border-left box) (box-padding-left box) 2))
+                    (sy (+ y (box-border-top box) (box-padding-top box) 4))
+                    (sw (- (box-content-width box) 4))
+                    (sh (- (box-content-height box) 8))
+                    (color (or (hex-color (ascii-downcase
+                                           (or (control-value-string element) "")))
+                               (make-color 0 0 0 1d0))))
+                (when (and (> sw 2) (> sh 2))
+                  (emit :rect sx sy sw sh (gray 119))
+                  (emit :rect (+ sx 1) (+ sy 1) (- sw 2) (- sh 2) color)))))))
+        ((html-named element "progress" "meter")
+         (paint-bar element style x y w h))))))
+
+(defun paint-listbox-option (box x y)
+  "A selected option of a list box is drawn on gray (Chrome's selection
+when the list box does not have the focus)."
+  (let ((option (control-element box)))
+    (when (and option (html-named option "option") (option-chosen-p option)
+               (visible-p (box-style box))
+               (let ((select (do ((p (clairn.dom:node-parent option) (clairn.dom:node-parent p)))
+                                 ((not (clairn.dom:element-p p)) nil)
+                               (when (html-named p "select") (return p)))))
+                 (and select (listbox-rows select))))
+      (emit :rect x y (box-width box) (box-height box) (gray 206)))))
+
+(defun paint-fieldset-border (box style x top w h)
+  "The border of a fieldset with a rendered legend, from TOP (the middle
+of the legend) down H px: the top border stops around the legend."
+  (let ((border (first (getf (box-plist box) :legend))))
+    (let ((legend (find-if (lambda (c) (getf (box-plist c) :rendered-legend))
+                            (box-children box)))
+           (colors (list (used-color style +border-top-color+)
+                         (used-color style +border-right-color+)
+                         (used-color style +border-bottom-color+)
+                         (used-color style +border-left-color+)))
+           (styles (list (sref style +border-top-style+) (sref style +border-right-style+)
+                         (sref style +border-bottom-style+) (sref style +border-left-style+))))
+      (emit :border x top w h
+            (list 0d0 (box-border-right box) (box-border-bottom box) (box-border-left box))
+            colors styles)
+      (when (plusp border)
+        (let ((gap-start (if legend (+ x (box-x legend)) x))
+              (gap-end (if legend (+ x (box-x legend) (box-width legend)) x)))
+          (when (> gap-start x)
+            (emit :border x top (- gap-start x) border (list border 0d0 0d0 0d0)
+                  colors styles))
+          (when (< gap-end (+ x w))
+            (emit :border gap-end top (- (+ x w) gap-end) border (list border 0d0 0d0 0d0)
+                  colors styles)))))))
 
 (defun hidden-empty-cell-p (box)
   "True for a table cell without content whose empty-cells is hide."
@@ -559,6 +817,7 @@ makes a stacking context, its layers too."
           (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
                 nil opacity)))
       (paint-box-decorations box x y)
+      (paint-control box x y)
       ;; the box's own outline is outside its clip: painted at the end
       (setf own-outline *outlines* *outlines* '())
       (paint-layers negative box x y)

@@ -646,6 +646,12 @@ where it was pressed and where it is released."
                    (toggle-select-list window at))
                  (when (= count 2) (mouse "dblclick" at :buttons buttons :detail count)))))))))))
 
+(defun list-box-p (select)
+  "True when SELECT is shown as a list box (multiple, or a size above 1)."
+  (or (has-attribute select "multiple")
+      (let ((size (get-attribute select "size")))
+        (and size (let ((n (parse-integer size :junk-allowed t))) (and n (> n 1)))))))
+
 (defun toggle-select-list (window target)
   "A click at TARGET: the drop-down list of the select element around it
 opens (the browser shows it: OPEN-SELECT), or the open one closes."
@@ -654,6 +660,24 @@ opens (the browser shows it: OPEN-SELECT), or the open one closes."
                   (when (html-named-p n "select") (return n))))
         (open (wdata :open-select window)))
     (when open (invalidate :control open))
+    (when (and select (list-box-p select))
+      (setf (wdata :open-select window) nil)
+      ;; a list box: the option clicked is chosen (the only one chosen)
+      (let ((option (do ((n target (node-parent n)))
+                        ((or (not (element-p n)) (eq n select)) nil)
+                      (when (html-named-p n "option") (return n)))))
+        (when (and option (not (control-disabled-p select))
+                   (not (has-attribute option "disabled")))
+          (let ((changed (or (not (option-selected-p option))
+                             (some (lambda (o) (and (not (eq o option)) (option-selected-p o)))
+                                   (select-options select)))))
+            (dolist (o (select-options select))
+              (unless (eq o option) (set-option-selected o nil)))
+            (set-option-selected option t)
+            (when changed
+              (fire-event select "input" :bubbles t :composed t)
+              (fire-event select "change" :bubbles t)))))
+      (return-from toggle-select-list nil))
     (setf (wdata :open-select window)
           (and select (not (eq select open))
                (not (control-disabled-p select))

@@ -1,0 +1,18 @@
+<!doctype html><meta charset=utf-8><title>controls that the browser draws: their sizes and baselines</title>
+<style>body{font:16px sans-serif} div{margin:6px}</style>
+<!-- progress and meter are 10em and 5em wide, 1em high; a checkbox sits on the baseline
+     with its border box, a color input with the bottom of its swatch; a select with
+     multiple or size above 1 is a list box of SIZE options; a file input has a button
+     and a status; the legend of a fieldset is on its top border -->
+<div><progress value=70 max=100></progress> progress <progress></progress> <meter value=0.6></meter> meter</div>
+<div><input type=checkbox checked> <input type=checkbox> <input type=radio checked> boxes</div>
+<div><input type=checkbox><input type=checkbox style="margin:0"> only boxes</div>
+<div><input type=color value="#ff0000"> color <input type=range value=30> range</div>
+<div><input type=file> file</div>
+<div><select multiple><option>One<option selected>Two<option>Three<option>Four<option>Five</select> multiple
+     <select size=3><option>A<option>Bbbbbbb<option>C</select> size 3
+     <select size=2 multiple><option>x</select> <select size=1><option>one</select> end</div>
+<div><fieldset style="width:300px"><legend>Legend</legend>in fieldset</fieldset></div>
+<div><fieldset><legend style="font-size:30px;padding:4px">Big legend</legend><p>paragraph</p></fieldset></div>
+<div><fieldset style="border-width:20px"><legend>thin legend</legend>thick border</fieldset></div>
+<div><fieldset><legend style="float:left">floating legend</legend>text</fieldset></div>

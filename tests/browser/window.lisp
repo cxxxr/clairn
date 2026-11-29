@@ -1278,3 +1278,34 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
       (clairn.browser::browser-run-loop browser)
       (is-equal "200 2" (browser-js browser "w.scrollTop + ' ' + (t.getBoundingClientRect().top - w.getBoundingClientRect().top)"))
       (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10)))))))
+
+#-clysm
+(deftest controls-drawn-as-chrome-draws-them
+  ;; progress and meter bars, a checkbox in its accent color, the swatch
+  ;; of a color input, a range, and a list box whose selected option is
+  ;; gray (they were not drawn, or drawn as text); a click in the list
+  ;; box chooses the option there
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='position:absolute;top:0;left:0'><progress id=p value=50 max=100 style='accent-color:rgb(255,0,0)'></progress></div><div style='position:absolute;top:30px;left:0'><meter id=m min=0 max=100 low=30 high=70 optimum=90 value=50></meter></div><div style='position:absolute;top:60px;left:0'><input type=checkbox checked id=c style='margin:0;accent-color:rgb(0,128,0)'></div><div style='position:absolute;top:90px;left:0'><input type=color value='#0000ff' id=k style='margin:0'></div><div style='position:absolute;top:130px;left:0'><select size=3 id=s><option>One<option selected>Two<option>Three<option>Four</select></div><div style='position:absolute;top:200px;left:0'><input type=range id=r style='margin:0;accent-color:rgb(255,0,0)'></div><script>var changes = 0; s.onchange = () => changes++</script>")))
+    (flet ((pixel (x y) (logand #xffffff (window-pixel browser x y))))
+      (is-equal "160 16 80 16 41 53" (browser-js browser "[p.offsetWidth, p.offsetHeight, m.offsetWidth, m.offsetHeight, s.offsetWidth, s.offsetHeight].join(' ')"))
+      ;; the value of the progress in the accent color, the rest of the track gray
+      (is-equal #xff0000 (pixel 40 8))
+      (is-equal #xefefef (pixel 120 8))
+      ;; a value of the meter in the suboptimal region: yellow
+      (is-equal #xffb900 (pixel 20 38))
+      (is-equal #x008000 (pixel 10 70))
+      ;; the swatch in the color input
+      (is-equal #x0000ff (pixel 25 103))
+      ;; the thumb of the range in the middle, in the accent color
+      (is-equal #xff0000 (pixel 64 208))
+      ;; Two is selected: gray; One is not
+      (is-equal #xcecece (pixel 30 (+ 131 17 14)))
+      (is-equal #xffffff (pixel 30 (+ 131 14)))
+      (let ((y (+ clairn.browser::+toolbar-height+ 131 (* 2 17) 8)))
+        (clairn.browser:browser-event browser (list :mouse-down 10 y 1))
+        (clairn.browser:browser-event browser (list :mouse-up 10 y 1)))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "2 1" (browser-js browser "s.selectedIndex + ' ' + changes"))
+      (is-equal #xcecece (pixel 30 (+ 131 34 14)))
+      (is-equal #xffffff (pixel 30 (+ 131 17 14))))))
