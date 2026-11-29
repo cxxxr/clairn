@@ -637,7 +637,10 @@ content box; NIL when the frame has no document of its own."
             ;; history.length of a frame is that of the joint session
             ;; history: the top-level page's (a frame's own pushState and
             ;; navigations are not in the session history)
-            (page-hooks page) (list :redraw (lambda () (request-redraw parent))
+            ;; the frame is painted in the display list of its parent
+            (page-hooks page) (list :redraw (lambda ()
+                                              (setf (page-paint-dirty parent) t)
+                                              (request-redraw parent))
                                     :history-length (lambda () (page-history-length parent))))
       (setf (getf (clairn.dom:node-plist element) :frame-page) page)
       (make-page-host page))))

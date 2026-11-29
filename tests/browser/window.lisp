@@ -987,3 +987,12 @@
       (dolist (path (clairn.browser::browser-downloads browser))
         (ignore-errors (delete-file path)))
       #+sbcl (ignore-errors (sb-ext:delete-directory dir)))))
+(deftest frames-are-drawn-also-in-shadow-trees
+  ;; the window draws the document of a frame when it has loaded (the page
+  ;; was not painted again for it), and that of a frame in a shadow tree
+  ;; (it was not loaded: MDN's examples are in such frames)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><iframe style='border:0;width:100px;height:100px;display:block' srcdoc=\"<body style='margin:0;background:red'>\"></iframe><div id=h></div><script>h.attachShadow({mode: 'open'}).innerHTML = '<iframe style=\"border:0;width:100px;height:100px;display:block\" srcdoc=\"<body style=background:lime>\"></iframe>'</script>")))
+    (is-equal #xFF0000 (window-pixel browser 50 50))
+    (is-equal #x00FF00 (window-pixel browser 50 150))
+    (is-equal "lime" (browser-js browser "h.shadowRoot.querySelector('iframe').contentDocument.body.style.background"))))

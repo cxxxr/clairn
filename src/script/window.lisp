@@ -684,7 +684,7 @@ replaces the window that the frame had."
     window))
 
 (defun fire-frame-load (element)
-  (when (connected-p element)
+  (when (in-main-document-p element)
     (fire-event element "load")))
 
 (defparameter *frame-request-headers*
@@ -737,7 +737,7 @@ FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
                         (/= generation (getf (node-plist element) :frame-generation 0)))
               (with-window (parent)
                 (cond
-                  ((and status body (connected-p element))
+                  ((and status body (in-main-document-p element))
                    (let ((type (clairn.net:content-type-mime
                                 (cdr (assoc "content-type" headers :test #'string=)))))
                      (if (or (null type) (search "html" type) (search "xml" type)
@@ -759,7 +759,7 @@ FROM (the default Referrer Policy, strict-origin-when-cross-origin), or NIL."
              (incf (getf (node-plist element) :frame-generation 0))
              (queue-task
               (lambda ()
-                (when (connected-p element)
+                (when (in-main-document-p element)
                   (load-frame-document element srcdoc
                                        (clairn.url:parse-url "about:srcdoc"))))))
             ((and src (plusp (length (strip-ascii-whitespace src))))
