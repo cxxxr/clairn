@@ -52,3 +52,19 @@
 (deftest engine-stack-overflow
   (is-equal "'RangeError: Maximum call stack size exceeded'"
             (js "function deep(n){ return deep(n+1) } try { deep(0) } catch (e) { e.constructor.name + ': ' + e.message }")))
+
+(deftest engine-deep-recursion-through-natives
+  ;; closures, native callbacks, try/finally, getters and spreads between the frames
+  (is-equal "true"
+            (js "function f1(n) { try { return [n].map(function (x) { return g1(x) })[0] } finally { } }
+                 var o1 = { get v() { return f1(this.n) } };
+                 function g1(n) { var p = Object.create(o1); p.n = n + 1; return 1 + Math.max(...[p.v]) }
+                 var r1; try { f1(0) } catch (e) { r1 = e instanceof RangeError } r1"))
+  (is-equal "true"
+            (js "var deep = []; for (var i = 0, a = deep; i < 100000; i++) { a[0] = []; a = a[0] }
+                 var r2; try { JSON.stringify(deep); r2 = 'no error' } catch (e) { r2 = e instanceof RangeError || e instanceof TypeError } r2"))
+  (is-equal "'ok'" (js "var chain1 = '1'; for (var ci = 0; ci < 20000; ci++) chain1 += '+1'; eval(chain1) === 20001 ? 'ok' : 'bad'")))
+
+(deftest engine-long-operator-chains
+  (is-equal "'ok'" (js "var chain2 = 'false'; for (var cj = 0; cj < 20000; cj++) chain2 += '||false'; eval(chain2 + '||7') === 7 ? 'ok' : 'bad'"))
+  (is-equal "20000" (js "var chain3 = '\\'\\''; for (var ck = 0; ck < 20000; ck++) chain3 += '+\\'x\\''; eval(chain3).length")))

@@ -846,7 +846,14 @@ closure computing the key or NIL."
 
 (defun local-slot (node)
   "The slot of NODE in the current environment when NODE is a plain local
-variable read (no check, no dynamic scope), else NIL."
+variable read (no check, no dynamic scope) or `this` kept in the current
+frame, else NIL."
+  (when (eq (car node) :this)
+    (let ((var (special-var :this *cscope* nil)))
+      (return-from local-slot
+        (and var (eq (var-kind var) :this)
+             (= (var-depth var *cscope*) 0)
+             (var-index var)))))
   (and (eq (car node) :id)
        (let ((var (id-var node)))
          (and var
@@ -910,9 +917,82 @@ operands, specialized for operands that are local variables or constants."
 (defmacro loose-equal-inline (a b)
   `(let ((%a ,a) (%b ,b))
      (cond ((and (smi-p %a) (smi-p %b)) (eql %a %b))
+           ((eq %a %b) (if (floatp %a) (not (nan-p %a)) t))
            (t (js-loose-equal %a %b)))))
 
+(defun compile-nullish-comparison (operand-node negate)
+  "x == null (or undefined), and x != null with NEGATE."
+  (let ((slot (local-slot operand-node))
+        (x (compile-expr operand-node)))
+    (declare (function x))
+    (macrolet ((test (form)
+                 `(let ((v ,form))
+                    (if (or (eq v :undefined) (eq v :null)
+                            (and (host-object-p v) (is-htmldda v)))
+                        (not negate)
+                        negate))))
+      (if slot
+          (lambda (env) (test (svref env slot)))
+          (lambda (env) (test (funcall x env)))))))
+
+(defun nullish-literal-p (node)
+  (or (eq (car node) :null)
+      (and (eq (car node) :unary) (equal (second node) "void")
+           (member (car (third node)) '(:num :str)))))
+
+(defun generic-binary-function (op)
+  "The Lisp function of any binary operator OP."
+  (cond ((string= op "<") #'js-less-generic)
+        ((string= op ">") #'js-greater-generic)
+        ((string= op "<=") #'js-less-equal-generic)
+        ((string= op ">=") #'js-greater-equal-generic)
+        ((string= op "===") #'js-strict-equal)
+        ((string= op "!==") (lambda (a b) (not (js-strict-equal a b))))
+        ((string= op "==") #'js-loose-equal)
+        ((string= op "!=") (lambda (a b) (not (js-loose-equal a b))))
+        ((string= op "in") #'js-in)
+        ((string= op "instanceof") #'js-instance-of)
+        (t (binary-function op))))
+
+(defun left-spine-length (node)
+  (let ((n 0))
+    (loop while (member (car node) '(:binary :logical))
+          do (incf n) (setf node (third node)))
+    n))
+
+(defun compile-operator-chain (node)
+  "Compile a long left-leaning chain of binary and logical operators as a
+loop, so that neither compiling nor running it recurses along the chain."
+  (let ((steps '()) (n node))
+    (loop while (member (car n) '(:binary :logical))
+          do (push (cons (if (eq (car n) :logical)
+                             (cond ((string= (second n) "&&") :and)
+                                   ((string= (second n) "||") :or)
+                                   (t :nullish))
+                             (generic-binary-function (second n)))
+                         (compile-expr (fourth n)))
+                   steps)
+             (setf n (third n)))
+    (let ((first (compile-expr n))
+          (steps (coerce steps 'simple-vector)))
+      (declare (function first))
+      (lambda (env)
+        (let ((acc (funcall first env)))
+          (dotimes (i (length steps) acc)
+            (let* ((step (svref steps i))
+                   (op (car step)))
+              (cond ((functionp op)
+                     (setf acc (funcall op acc (funcall (the function (cdr step)) env))))
+                    ((eq op :and)
+                     (when (truthy acc) (setf acc (funcall (the function (cdr step)) env))))
+                    ((eq op :or)
+                     (unless (truthy acc) (setf acc (funcall (the function (cdr step)) env))))
+                    (t (when (or (eq acc :undefined) (eq acc :null))
+                         (setf acc (funcall (the function (cdr step)) env))))))))))))
+
 (defun compile-binary (node)
+  (when (> (left-spine-length node) 24)
+    (return-from compile-binary (compile-operator-chain node)))
   (destructuring-bind (op left-node right-node) (cdr node)
     (let ((left (compile-expr left-node))
           (right (compile-expr right-node)))
@@ -928,6 +1008,10 @@ operands, specialized for operands that are local variables or constants."
           ((string= op ">=") (variants (js-greater-equal a b)))
           ((string= op "===") (variants (strict-equal-inline a b)))
           ((string= op "!==") (variants (not (strict-equal-inline a b))))
+          ((and (string= op "==") (nullish-literal-p right-node))
+           (compile-nullish-comparison left-node nil))
+          ((and (string= op "!=") (nullish-literal-p right-node))
+           (compile-nullish-comparison left-node t))
           ((string= op "==") (variants (loose-equal-inline a b)))
           ((string= op "!=") (variants (not (loose-equal-inline a b))))
           ((string= op "&") (variants (js-bitand a b)))
@@ -948,6 +1032,8 @@ operands, specialized for operands that are local variables or constants."
                    (funcall f a b))))))))))
 
 (defun compile-logical (node)
+  (when (> (left-spine-length node) 24)
+    (return-from compile-logical (compile-operator-chain node)))
   (destructuring-bind (op left right) (cdr node)
     (let ((l (compile-expr left))
           (r (compile-expr right)))
@@ -1024,14 +1110,22 @@ then throw a ReferenceError."
               (declare (function set))
               (lambda (env) (funcall set env (funcall value env))))))))
       (:member
-       (let ((object (compile-expr (second target)))
+       (let ((slot (local-slot (second target)))
+             (object (compile-expr (second target)))
              (value (compile-expr value-node))
              (ic (make-ic (name-key (third target)))))
          (declare (function object value))
-         (lambda (env)
-           (let* ((o (funcall object env))
-                  (v (funcall value env)))
-             (ic-store ic o v strict vm)))))
+         (if slot
+             (let ((slot slot))
+               (declare (fixnum slot))
+               (lambda (env)
+                 (let* ((o (svref env slot))
+                        (v (funcall value env)))
+                   (ic-store ic o v strict vm))))
+             (lambda (env)
+               (let* ((o (funcall object env))
+                      (v (funcall value env)))
+                 (ic-store ic o v strict vm))))))
       (:index
        (let ((object (compile-expr (second target)))
              (key (compile-expr (third target)))
@@ -1384,15 +1478,18 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
       (progn
         (case (car callee)
           (:member
-           (let ((object (compile-expr (second callee)))
-                 (ic (make-ic (name-key (third callee)))))
+           (let* ((slot (local-slot (second callee)))
+                  (object (if slot #'identity (compile-expr (second callee))))
+                  (ic (make-ic (name-key (third callee)))))
              (declare (function object))
              (macrolet ((invoke (argc a0 a1 a2 a3 rest)
                           `(let ((%c (if (js-function-p f) (fn-call f) nil)))
                              (if %c
                                  (funcall (the function %c) f o ,argc ,a0 ,a1 ,a2 ,a3 ,rest)
                                  (throw-not-callable-node f callee)))))
-               (call-variants args ((o (funcall object env))
+               (call-variants args ((o (if slot
+                                           (svref env (the fixnum slot))
+                                           (funcall object env)))
                                     (f (ic-load ic o vm)))
                               invoke))))
           (:index

@@ -471,7 +471,14 @@ and the scopes on the way whose run-time contents must be asked first."
     (:class (analyze-class node))
     (:unary (walk-expr (third node)))
     (:update (walk-expr (fourth node)))
-    ((:binary :logical) (walk-expr (third node)) (walk-expr (fourth node)))
+    ((:binary :logical)
+     ;; a long chain a + b + c ... leans to the left: no recursion along it
+     (let ((rights '()) (n node))
+       (loop while (member (car n) '(:binary :logical))
+             do (push (fourth n) rights)
+                (setf n (third n)))
+       (walk-expr n)
+       (dolist (r rights) (walk-expr r))))
     (:assign (walk-target (third node)) (walk-expr (fourth node)))
     (:cond (walk-expr (second node)) (walk-expr (third node)) (walk-expr (fourth node)))
     (:call

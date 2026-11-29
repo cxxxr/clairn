@@ -131,7 +131,13 @@ signalled as the Lisp condition JS-CONDITION."
           (let* ((depth (vm-depth vm))
                  (coroutine (vm-coroutine vm))
                  (values (multiple-value-list
-                          (catch '%js-throw (funcall function)))))
+                          (catch '%js-throw
+                            (handler-case (funcall function)
+                              ;; the Lisp stack ran out before the depth
+                              ;; limit of the engine was reached
+                              (storage-condition ()
+                                (setf (vm-depth vm) depth)
+                                (throw-range-error "Maximum call stack size exceeded")))))))
             (cond ((eq (first values) '%thrown)
                    (setf (vm-depth vm) depth
                          (vm-coroutine vm) coroutine)
