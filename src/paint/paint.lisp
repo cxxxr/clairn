@@ -345,8 +345,15 @@ of the table BOX is at X, Y)."
             ;; (an ellipsis: its own string)
             (emit :text x y (frag-width frag) (frag-height frag)
                   (frag-text frag) 0 (length (frag-text frag)) font color baseline)
-            (emit :text x y (frag-width frag) (frag-height frag)
-                  (box-text box) (frag-start frag) (frag-end frag) font color baseline))
+            (if (eq (frag-trim frag) :open)
+                ;; an opening bracket set half-width: the glyph (in the
+                ;; right half of its em) is drawn half its width to the left
+                (let ((w (clairn.platform:char-width font (char (box-text box)
+                                                                (frag-start frag)))))
+                  (emit :text (- x (- w (frag-width frag))) y w (frag-height frag)
+                        (box-text box) (frag-start frag) (frag-end frag) font color baseline))
+                (emit :text x y (frag-width frag) (frag-height frag)
+                      (box-text box) (frag-start frag) (frag-end frag) font color baseline)))
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))

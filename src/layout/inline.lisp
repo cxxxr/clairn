@@ -17,7 +17,10 @@
   ;; of a text part drawn with fallback fonts whose metrics differ: the
   ;; extent of its glyphs above and below the baseline
   (ascent nil)
-  (descent nil))
+  (descent nil)
+  ;; of a fullwidth bracket or comma set half-width next to another one
+  ;; (text-spacing-trim): :open (drawn half an em to the left) or :close
+  (trim nil))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -57,6 +60,33 @@ like an ideograph otherwise).")
 
 (defparameter *no-break-after* "「『（〔［｛〈《【〘〖〝‘“«([{$¥£＄￥"
   "A line does not end with these.")
+
+(defparameter *trim-open* "「『（〔［｛〈《【〘〖〝"
+  "Fullwidth opening punctuation, which is set half-width after another
+fullwidth punctuation (text-spacing-trim: normal, as Chrome does).")
+
+(defparameter *trim-close* "」』）〕］｝〉》】〙〗〟、。，．"
+  "Fullwidth closing punctuation, which is set half-width before another.")
+
+(defparameter *trim-before-open* "「『（〔［｛〈《【〘〖〝」』）〕］｝〉》】〙〗〟、。，．：；・　“‘"
+  "The characters after which fullwidth opening punctuation is trimmed.")
+
+(defparameter *trim-after-close* "」』）〕］｝〉》】〙〗〟、。，．：；・”’"
+  "The characters before which fullwidth closing punctuation is trimmed.")
+
+(defun punctuation-trim (font previous c next)
+  "How the character C between PREVIOUS and NEXT (characters or NIL) is
+set: :open or :close when it is fullwidth punctuation set half-width
+next to other punctuation (text-spacing-trim: normal), else NIL."
+  (let ((kind (cond ((and previous (find c *trim-open*) (find previous *trim-before-open*))
+                     :open)
+                    ((and next (find c *trim-close*) (find next *trim-after-close*))
+                     :close)
+                    (t nil))))
+    ;; (only a glyph a full em wide: not a proportional one)
+    (and kind
+         (>= (clairn.platform:char-width font c) (* 0.9d0 (clairn.platform:font-size font)))
+         kind)))
 
 (defun pair-kerning (font previous next)
   "How much FONT moves the character NEXT towards PREVIOUS when they are
@@ -250,20 +280,26 @@ white space as its white-space property says."
     (declare (string raw) (fixnum n part-start))
     (setf (box-font box) font
           (box-fragments box) '())
-    (labels ((end-part (&optional next)
+    (labels ((end-part (&optional next trim)
                ;; the characters of OUT from PART-START are one text part;
-               ;; NEXT: the character that follows it in the same text
+               ;; NEXT: the character that follows it in the same text;
+               ;; TRIM: the part is one punctuation character set half-width
                (let ((end (length out)))
                  (when (> end part-start)
                    (let ((width (+ (clairn.platform:text-width font out part-start end)
                                    (* letter-spacing (- end part-start))
                                    ;; the font may kern the two characters
                                    ;; that the parts are split between (kana)
-                                   (if (and next (zerop letter-spacing))
+                                   (if (and next (zerop letter-spacing) (not trim))
                                        (pair-kerning font (char out (1- end)) next)
+                                       0d0)
+                                   (if trim
+                                       (* -0.5d0 (clairn.platform:char-width
+                                                  font (char out part-start)))
                                        0d0)))
                          (part nil))
                      (setf part (make-part :text box part-start end width))
+                     (setf (part-trim part) trim)
                      ;; text of other scripts may be drawn with fonts that
                      ;; are taller: with line-height normal the line grows
                      (when (eq (sref style +line-height+) :normal)
@@ -341,13 +377,23 @@ white space as its white-space property says."
                    ((= code 9) (emit-tab) (setf *last-char* nil *after-space* nil))
                    (t (emit-space t) (setf *last-char* nil *after-space* nil))))
             (t
-             ;; a break opportunity between the previous character and this one
-             (when (and *last-char*
-                        (break-between-p *last-char* c word-break
-                                         (eq (sref style +line-break+) :strict)))
-               (end-part c)
-               (flush-word t))
-             (vector-push-extend c out)
+             (let* ((next (and (< (1+ i) n) (char raw (1+ i))))
+                    (trim (and (>= code #x3000) (punctuation-trim font *last-char* c next))))
+               ;; a break opportunity between the previous character and this one
+               ;; (no kerning with a punctuation that is trimmed: a font with
+               ;; the chws feature, as the canvas of clysm applies it, would
+               ;; trim the pair once more)
+               (when (and *last-char*
+                          (break-between-p *last-char* c word-break
+                                           (eq (sref style +line-break+) :strict)))
+                 (end-part (and (not trim) c))
+                 (flush-word t))
+               (cond (trim
+                      ;; the character is a part of its own, in the same word
+                      (end-part)
+                      (vector-push-extend c out)
+                      (end-part next trim))
+                     (t (vector-push-extend c out))))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
                                          (ascii-alphanumeric-p *last-char*)))
              (setf *last-char* c *after-space* nil)))))
@@ -659,7 +705,9 @@ Returns the two pieces, or NIL when not even one character fits."
                           letter-spacing)))
              (when (= cut (part-start part))
                (return))
-             (let ((first-piece (make-part :text box (part-start part) cut w))
+             (let ((first-piece (if (= cut (part-end part))
+                                    part     ; (a punctuation set half-width)
+                                    (make-part :text box (part-start part) cut w)))
                    (second-piece (make-part :text box cut (part-end part)
                                             (- (part-width part) w))))
                (push first-piece head)
@@ -976,6 +1024,9 @@ CONTAINER): positions the fragments and aligns them."
                  (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) shift)
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
+                          ;; (punctuation set half-width is drawn alone)
+                          (null (part-trim part))
+                          (null (frag-trim previous))
                           (= (frag-end previous) (part-start part))
                           (= (frag-height previous) (+ ascent descent))
                           (= (+ (frag-x previous) (frag-width previous)) pen))
@@ -987,7 +1038,7 @@ CONTAINER): positions the fragments and aligns them."
                                       :width (part-width part) :height (+ ascent descent)
                                       :baseline (- shift)
                                       :start (part-start part) :end (part-end part)
-                                      :font font)
+                                      :font font :trim (part-trim part))
                            frags))
                  (incf pen (part-width part))))
              (open-box (box first-p)

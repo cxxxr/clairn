@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>punctuation-trim</title>
+<style>
+/* text-spacing-trim: normal (Chrome's default): a fullwidth opening bracket
+   after another fullwidth punctuation, and a fullwidth closing bracket or
+   comma before another, are set half-width (qiita.com's articles: 、「 and
+   」「 let more of a line fit). */
+body { margin: 8px; font: 20px/1.5 sans-serif; }
+span { background: #def; }
+p { margin: 0 0 4px; }
+.narrow { width: 340px; background: #eee; }
+</style></head><body>
+<p><span>「「</span> <span>」」</span> <span>」「</span> <span>、「</span> <span>。「</span> <span>「」</span> <span>）（</span></p>
+<p><span>」、</span> <span>、」</span> <span>。」</span> <span>」。</span> <span>（「</span> <span>・「</span> <span>」・</span></p>
+<p><span>あ「</span> <span>」あ</span> <span>a「</span> <span>」a</span> <span>、、</span> <span>」）</span> <span>　「</span> <span>！「</span></p>
+<p><span>：「</span> <span>」：</span> <span>』「</span> <span>【「</span> <span>」】</span> <span>“「</span> <span>」”</span></p>
+<p>また、<span>「Contributions」</span>の数値をクリックすると「誰の」「何の」です。</p>
+<p class="narrow">だからこそ、価値を「何をどれだけ生み出したか」だけではなく、<strong>「誰の課題解決につながったか」「誰の成長を後押しできたか」</strong>という視点でも捉えたい。</p>
+<p class="narrow">ああああああああああ、「ああ」</p>
+</body></html>
