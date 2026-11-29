@@ -737,3 +737,18 @@
       (browser-js browser "a.value = 'x'; 1")
       (clairn.browser::browser-run-loop browser)
       (is-equal '(0 0 0) (text-color "a")))))
+
+#-clysm
+(deftest closed-details-hide-content-with-a-display
+  ;; as Chrome (the ::details-content slot is hidden): the content of a
+  ;; closed details is not shown even when the page gives it a display
+  ;; (NHK's menu), nor are its text nodes; the slot takes the styles of
+  ;; details::details-content when the details is open
+  (let ((browser (open-test-browser
+                  "<style>body{margin:8px} #o::details-content{padding:5px}</style><details id=d><summary id=s>S</summary><div id=c style='display:block'>Content</div>text node</details><details id=o open><summary>S2</summary><div id=c2>C2</div></details>")))
+    (is-equal "true true 13"
+              (browser-js browser "[d.offsetHeight == s.offsetHeight, document.elementFromPoint(20, s.offsetHeight + 12) != c, c2.getBoundingClientRect().left].join(' ')"))
+    (is-equal "true" (browser-js browser "String(o.offsetHeight == s.offsetHeight + c2.offsetHeight + 10)"))
+    (browser-js browser "d.open = true; 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "true" (browser-js browser "String(d.offsetHeight > s.offsetHeight + c.offsetHeight)"))))

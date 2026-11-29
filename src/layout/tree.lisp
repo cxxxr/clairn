@@ -400,18 +400,46 @@ shadow tree, the children of the host that are assigned to it."
     (when (and (box-style box) (not (eq (box-kind box) :viewport))
                (eq (sref (box-style box) +content-visibility+) :hidden))
       (return-from build-children nil))
-    (dolist (child (flat-tree-children source))
+    (when (html-element-named source "details")
+      (return-from build-children (build-details-children box source)))
+    (build-child-nodes box (flat-tree-children source))))
+
+(defun build-child-nodes (box nodes)
+  "Make the boxes of NODES and add them to BOX (in reverse)."
+  (dolist (child nodes)
+    (cond
+      ((text-p child)
+       (let ((data (clairn.dom:text-data child)))
+         (when (plusp (length data))
+           (add-child box (make-text-box data
+                                         (if (eq (box-kind box) :inline)
+                                             (box-style box)
+                                             (anonymous-style (box-style box)))
+                                         child)))))
+      ((element-p child)
+       (build-element box child)))))
+
+;;; HTML: the details element has two slots, its first summary child and
+;;; the ::details-content slot with the rest, which is not rendered while
+;;; the details is closed (whatever display its children have).
+(defun build-details-children (box details)
+  (let* ((children (flat-tree-children details))
+         (summary (find-if (lambda (c) (html-element-named c "summary")) children))
+         (rest (remove summary children)))
+    (when summary (build-element box summary))
+    (let* ((open (clairn.dom:has-attribute details "open"))
+           (style (and (getf (clairn.dom:node-plist details) :pseudo-entries)
+                       (pseudo-style *engine* details :details-content)))
+           (display (and style (sref style +display+))))
       (cond
-        ((text-p child)
-         (let ((data (clairn.dom:text-data child)))
-           (when (plusp (length data))
-             (add-child box (make-text-box data
-                                           (if (eq (box-kind box) :inline)
-                                               (box-style box)
-                                               (anonymous-style (box-style box)))
-                                           child)))))
-        ((element-p child)
-         (build-element box child))))))
+        ((eq display :none))
+        ((and style (not (eq display :contents)))
+         ;; (closed, it is there without its contents: content-visibility: hidden)
+         (let ((slot (make-box (display-kind display) details style :details-content)))
+           (add-child box slot)
+           (when open (build-child-nodes slot rest))
+           (finish-children slot)))
+        (open (build-child-nodes box rest))))))
 
 (defvar *top-layer* '()
   "The elements of the top layer of the document being laid out: their

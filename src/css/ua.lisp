@@ -140,7 +140,7 @@ legend { padding-left: 2px; padding-right: 2px }
 label { cursor: default }
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
-details:not([open]) > :not(summary) { display: none }
+details::details-content { display: block }
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
          margin: auto; border: solid; padding: 1em; background: canvas; color: canvastext }
 dialog:modal { overflow: auto; position: fixed; top: 0; bottom: 0;
