@@ -254,6 +254,40 @@
          (clairn.layout:hit-test (page-boxes page) x
                                  (+ (- y +toolbar-height+) (browser-scroll-y browser))))))
 
+(defun click-window (browser node)
+  "The window that gets a click on NODE: that of the frame whose document
+NODE is in, so that a link there is followed inside the frame.  A link
+with target _top, _parent or _blank (or a node of the page itself) goes
+to the window of the page."
+  (let* ((top (browser-window browser))
+         (page (browser-page browser))
+         (document (clairn.dom:node-document node))
+         (link (do ((n node (clairn.dom:node-parent n)))
+                   ((null n) nil)
+                 (when (and (clairn.dom:element-p n)
+                            (member (clairn.dom:element-local-name n) '("a" "area")
+                                    :test #'string=))
+                   (return n))))
+         (target (and link (clairn.dom:get-attribute link "target"))))
+    (or (and document page (not (eq document (page-document page)))
+             (not (and target (member (ascii-downcase target) '("_top" "_parent" "_blank")
+                                      :test #'string=)))
+             (let ((frame (frame-page-of-document page document 0)))
+               (and frame (page-window frame))))
+        top)))
+
+(defun frame-page-of-document (page document depth)
+  "The page of the frame under PAGE that shows DOCUMENT, or NIL."
+  (when (< depth 4)
+    (clairn.dom:do-descendants (node (page-document page) nil)
+      (when (and (clairn.dom:element-p node)
+                 (string= (clairn.dom:element-local-name node) "iframe"))
+        (let ((frame (frame-page node)))
+          (when frame
+            (when (eq (page-document frame) document) (return frame))
+            (let ((inner (frame-page-of-document frame document (1+ depth))))
+              (when inner (return inner)))))))))
+
 (defvar *pending-hover* nil
   "Where the pointer moved to, when the page has not been told yet: (time x y).")
 
@@ -538,7 +572,7 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                   (node (node-at browser x y)))
               (setf (browser-url-focus browser) nil)
               (when node
-                (clairn.script:user-click (browser-window browser) node
+                (clairn.script:user-click (click-window browser node) node
                                           x (- y +toolbar-height+)
                                           :count (or (fourth (rest event))
                                                      (click-count x y))))
