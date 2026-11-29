@@ -116,31 +116,40 @@ FONT-SIZE is for em and ex; percentages are not known here (NIL)."
           (setf matrix (svg-multiply matrix (mapcar (lambda (x) (coerce x 'double-float)) step))
                 i (min n (1+ close))))))))
 
+(defun svg-viewport-matrix (view-box preserve-aspect-ratio width height)
+  "The matrix from the user space given by the viewBox attribute VIEW-BOX
+to a viewport of WIDTH x HEIGHT px, aligned as the preserveAspectRatio
+attribute PRESERVE-ASPECT-RATIO says (NIL for the default xMidYMid meet).
+NIL when VIEW-BOX is missing or invalid."
+  (let ((view-box (and view-box (svg-numbers view-box))))
+    (when (and (= (length view-box) 4) (plusp (third view-box)) (plusp (fourth view-box)))
+      (destructuring-bind (x y w h) view-box
+        (let* ((par (split-ascii-whitespace (or preserve-aspect-ratio "")))
+               (par (if (equal (first par) "defer") (rest par) par))
+               (align (or (first par) "xMidYMid"))
+               (slice (equal (second par) "slice"))
+               (sx (/ width w)) (sy (/ height h)))
+          (if (string= align "none")
+              (list sx 0d0 0d0 sy (- (* x sx)) (- (* y sy)))
+              (let ((s (if slice (max sx sy) (min sx sy)))
+                     (fx (cond ((search "xMin" align) 0) ((search "xMax" align) 1) (t 1/2)))
+                     (fy (cond ((search "YMin" align) 0) ((search "YMax" align) 1) (t 1/2))))
+                (list s 0d0 0d0 s
+                      (+ (* fx (- width (* w s))) (- (* x s)))
+                      (+ (* fy (- height (* h s))) (- (* y s)))))))))))
+
 (defun svg-view-box-matrix (element width height)
   "The matrix from the user space of the root ELEMENT to its picture of
 WIDTH x HEIGHT px (viewBox and preserveAspectRatio, or the width and
 height attributes)."
-  (let ((view-box (let ((v (clairn.dom:get-attribute element "viewBox")))
-                    (and v (svg-numbers v)))))
-    (if (and (= (length view-box) 4) (plusp (third view-box)) (plusp (fourth view-box)))
-        (destructuring-bind (x y w h) view-box
-          (let* ((par (split-ascii-whitespace
-                       (or (clairn.dom:get-attribute element "preserveAspectRatio") "")))
-                 (align (or (first par) "xMidYMid"))
-                 (slice (equal (second par) "slice"))
-                 (sx (/ width w)) (sy (/ height h)))
-            (if (string= align "none")
-                (list sx 0d0 0d0 sy (- (* x sx)) (- (* y sy)))
-                (let* ((s (if slice (max sx sy) (min sx sy)))
-                       (fx (cond ((search "xMin" align) 0) ((search "xMax" align) 1) (t 1/2)))
-                       (fy (cond ((search "YMin" align) 0) ((search "YMax" align) 1) (t 1/2))))
-                  (list s 0d0 0d0 s
-                        (+ (* fx (- width (* w s))) (- (* x s)))
-                        (+ (* fy (- height (* h s))) (- (* y s))))))))
-        (let ((w (svg-length (clairn.dom:get-attribute element "width") 16d0))
-              (h (svg-length (clairn.dom:get-attribute element "height") 16d0)))
-          (list (if (and w (plusp w)) (/ width w) 1d0) 0d0 0d0
-                (if (and h (plusp h)) (/ height h) 1d0) 0d0 0d0)))))
+  (or (svg-viewport-matrix (or (clairn.dom:get-attribute element "viewBox")
+                               (svg-symbol-view-box element))
+                           (clairn.dom:get-attribute element "preserveAspectRatio")
+                           width height)
+      (let ((w (svg-length (clairn.dom:get-attribute element "width") 16d0))
+            (h (svg-length (clairn.dom:get-attribute element "height") 16d0)))
+        (list (if (and w (plusp w)) (/ width w) 1d0) 0d0 0d0
+              (if (and h (plusp h)) (/ height h) 1d0) 0d0 0d0))))
 
 ;;; ---- properties
 
@@ -261,13 +270,13 @@ and paint servers."
   "Paint COLOR with ALPHA (0 to 1) over IMAGE (#xAARRGGBB pixels, not
 premultiplied) through the coverage of MASK (white drawn on black) put at
 OX,OY."
-  (let* ((data (clairn.platform:image-data image))
-         (iw (clairn.platform:image-width image)) (ih (clairn.platform:image-height image))
-         (mw (clairn.platform:canvas-width mask)) (mh (clairn.platform:canvas-height mask))
-         (pixels (clairn.platform:canvas-pixels mask))
-         (sr (clairn.css:color-r color)) (sg (clairn.css:color-g color))
-         (sb (clairn.css:color-b color))
-         (opacity (round (* 255 (max 0 (min 1 (* alpha (clairn.css:color-a color))))))))
+  (let ((data (clairn.platform:image-data image))
+        (iw (clairn.platform:image-width image)) (ih (clairn.platform:image-height image))
+        (mw (clairn.platform:canvas-width mask)) (mh (clairn.platform:canvas-height mask))
+        (pixels (clairn.platform:canvas-pixels mask))
+        (sr (clairn.css:color-r color)) (sg (clairn.css:color-g color))
+        (sb (clairn.css:color-b color))
+        (opacity (round (* 255 (max 0 (min 1 (* alpha (clairn.css:color-a color))))))))
     (when (plusp opacity)
       (loop for my from (max 0 (- oy)) below (min mh (- ih oy))
             do (loop for mx from (max 0 (- ox)) below (min mw (- iw ox))
@@ -447,10 +456,10 @@ collapsed as by white-space: normal."
   "Draw the <text> elements of the <svg> element SVG over IMAGE, its
 picture.  FILL and COLOR are the root's inherited fill and color.  Text
 under a filter is left out (filters are not drawn)."
-  (let* ((root (make-svg-text-style
-                :fill fill :color color
-                :matrix (svg-view-box-matrix svg (clairn.platform:image-width image)
-                                             (clairn.platform:image-height image)))))
+  (let ((root (make-svg-text-style
+               :fill fill :color color
+               :matrix (svg-view-box-matrix svg (clairn.platform:image-width image)
+                                            (clairn.platform:image-height image)))))
     (labels ((walk (element style depth)
                (let ((name (clairn.dom:element-local-name element)))
                  (unless (or (member name +svg-hidden-elements+ :test #'string=)

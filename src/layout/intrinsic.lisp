@@ -34,6 +34,13 @@ width with padding, border and margins, or its fixed width."
                       (if (eq which :min) (min-content-width box) (max-content-width box))))
          (min-value (sref style +min-width+))
          (max-value (sref style +max-width+)))
+    ;; a replaced box with a percentage width or max-width can shrink to
+    ;; nothing (the percentage is resolved against zero for its min-content
+    ;; contribution: CSS Sizing 3, 5.2.2)
+    (when (and (eq which :min)
+               (member (box-kind box) '(:replaced :inline-replaced))
+               (or (pct-p width-value) (pct-p max-value)))
+      (setf content 0d0))
     (when (floatp max-value)
       (setf content (min content (if (border-box-p style)
                                      (max 0d0 (- max-value padding-border))
@@ -135,8 +142,8 @@ height)."
 (defun replaced-natural-size (box)
   "The natural width, height and aspect ratio of the replaced BOX; each
 may be NIL."
-  (let* ((node (box-node box))
-         (image (box-image box)))
+  (let ((node (box-node box))
+        (image (box-image box)))
     (cond
       (image
        (let ((w (coerce (clairn.platform:image-width image) 'double-float))
@@ -147,8 +154,7 @@ may be NIL."
              (view-box (get-attribute node "viewBox")))
          (let ((ratio (cond ((and w h (plusp h)) (/ w h))
                             (view-box
-                             (let ((numbers (mapcar (lambda (s) (ignore-errors
-                                                                 (parse-css-number s)))
+                             (let ((numbers (mapcar (lambda (s) (handler-case (parse-css-number s) (error () nil)))
                                                     (split-ascii-whitespace
                                                      (substitute #\Space #\, view-box)))))
                                (and (= (length numbers) 4) (every #'realp numbers)
@@ -205,11 +211,11 @@ may be NIL."
          (height-value (sref style +height+))
          (ratio-value (sref style +aspect-ratio+)))
     (multiple-value-bind (nw nh ratio) (replaced-natural-size box)
-      (let* ((ratio (or ratio (and (realp ratio-value) ratio-value)))
-             (width (and (not (keywordp width-value))
-                         (content-size width-value cb-width h-edges style)))
-             (height (and (not (keywordp height-value))
-                          (content-size height-value cb-height v-edges style))))
+      (let ((ratio (or ratio (and (realp ratio-value) ratio-value)))
+            (width (and (not (keywordp width-value))
+                        (content-size width-value cb-width h-edges style)))
+            (height (and (not (keywordp height-value))
+                         (content-size height-value cb-height v-edges style))))
         (when (and (eq width-value :stretch) (null width))
           (setf width (max 0d0 (- cb-width h-edges (box-margin-left box)
                                   (box-margin-right box)))))

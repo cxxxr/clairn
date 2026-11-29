@@ -811,8 +811,10 @@ layout knows their sizes."
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached)."
   (let* ((color (clairn.css:color-string (svref style clairn.css:+color+)))
          (fill (svref style clairn.css:+fill+))
-         (text (svg-markup element))             ; (media.lisp: <use> is expanded)
-         ;; the root needs the namespace, and its size; colors come from CSS
+         ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
+         ;; with its viewBox applied)
+         (text (svg-markup element width height))
+         ;; the root needs the namespace; colors come from CSS
          (close (position #\> text))
          (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
                        (if (search "xmlns:xlink" text) ""
@@ -822,13 +824,6 @@ layout knows their sizes."
                            (format nil " fill=\"~A\"" (clairn.css:color-string fill))
                            "")
                        (format nil " color=\"~A\"" color)
-                       ;; (rasterizers size the picture by both attributes)
-                       (if (clairn.dom:get-attribute element "width") ""
-                           (format nil " width=\"~D\"" (max 1 (round width))))
-                       (if (clairn.dom:get-attribute element "height") ""
-                           (format nil " height=\"~D\"" (max 1 (round height))))
-                       (let ((view-box (svg-symbol-view-box element)))
-                         (if view-box (format nil " viewBox=\"~A\"" view-box) ""))
                        (subseq text 4 close)
                        (subseq text close)))
          (text (let ((out (make-string-output-stream)) (start 0))

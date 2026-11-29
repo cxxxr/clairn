@@ -19,11 +19,10 @@ KIND :x (pixel density) or :w (width)."
                  (kind (cond ((string-suffix-p "w" descriptor) :w)
                              ((string-suffix-p "x" descriptor) :x)
                              (t nil)))
-                 (number (ignore-errors
-                          (let ((*read-default-float-format* 'double-float))
+                 (number (handler-case (let ((*read-default-float-format* 'double-float))
                             (let ((n (read-from-string
                                       (subseq descriptor 0 (1- (length descriptor))))))
-                              (and (realp n) n))))))
+                              (and (realp n) n))) (error () nil))))
             (when (and kind number (plusp number))
               (push (list* (first parts) kind number) result))))))))
 
@@ -111,25 +110,64 @@ that applies, or NIL."
     (and href (> (length href) 1) (char= (char href 0) #\#)
          (clairn.dom:get-element-by-id document (subseq href 1)))))
 
-(defun svg-markup (element)
+(defun svg-viewport-length (string reference)
+  "The SVG length STRING in px, where a percentage is of REFERENCE; NIL
+when it is missing or invalid."
+  (when string
+    (let ((string (strip-ascii-whitespace string)))
+      (if (and (plusp (length string)) (char= (char string (1- (length string))) #\%))
+          (let ((n (first (svg-numbers (subseq string 0 (1- (length string)))))))
+            (and n (* n reference 1/100)))
+          (svg-length string 16d0)))))
+
+(defun write-svg-matrix (matrix out)
+  (format out "<g transform=\"matrix(~{~,6F~^ ~})\">"
+          (mapcar (lambda (x) (coerce x 'double-float)) matrix)))
+
+(defun svg-markup (element &optional width height)
   "The SVG text of the inline <svg> ELEMENT.  A <use> of an element of
 the document is replaced by a copy of that element's content (rasterizers
-do not see the rest of the document)."
-  (let ((document (clairn.dom:node-document element)))
+do not see the rest of the document).  With WIDTH and HEIGHT, the root is
+written WIDTH x HEIGHT px with its viewBox and preserveAspectRatio turned
+into a transform, and so is every nested <svg> and <symbol> (rasterizers
+stretch the picture to the size, and do not know nested viewports)."
+  (let ((document (clairn.dom:node-document element))
+        (viewport-width (or width 300)) (viewport-height (or height 150)))
     (with-output-to-string (out)
-      (labels ((attributes (node)
+      (labels ((attributes (node &optional skip)
                  (dolist (a (clairn.dom:element-attributes node))
-                   (write-char #\Space out)
-                   (write-string (clairn.dom:attr-name a) out)
-                   (write-string "=\"" out)
-                   (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
-                   (write-char #\" out)))
+                   (unless (member (clairn.dom:attr-name a) skip :test #'string=)
+                     (write-char #\Space out)
+                     (write-string (clairn.dom:attr-name a) out)
+                     (write-string "=\"" out)
+                     (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
+                     (write-char #\" out))))
                (number (node name)
                  (let ((v (clairn.dom:get-attribute node name)))
-                   (and v (ignore-errors
-                           (let ((*read-default-float-format* 'double-float))
-                             (let ((n (read-from-string v)))
-                               (and (realp n) n)))))))
+                   (and v (svg-viewport-length v 0))))
+               (viewport (node view-box-node x y w h depth children)
+                 ;; the content of NODE in a viewport of W x H at X, Y, as a
+                 ;; group with the transform of the viewBox of VIEW-BOX-NODE
+                 (let ((matrix (svg-viewport-matrix
+                                (clairn.dom:get-attribute view-box-node "viewBox")
+                                (clairn.dom:get-attribute view-box-node
+                                                          "preserveAspectRatio")
+                                w h)))
+                   (write-svg-matrix (svg-multiply (list 1d0 0d0 0d0 1d0 x y)
+                                                   (or matrix +svg-identity+))
+                                     out)
+                   (let ((saved-width viewport-width) (saved-height viewport-height))
+                     (setf viewport-width w viewport-height h)
+                     (dolist (child children) (emit child depth))
+                     (setf viewport-width saved-width viewport-height saved-height))
+                   (write-string "</g>" out)))
+               (children (node)
+                 (let ((list '()))
+                   (clairn.dom:do-children (child node) (push child list))
+                   (nreverse list)))
+               (size (node name reference)
+                 (let ((v (svg-viewport-length (clairn.dom:get-attribute node name) reference)))
+                   (if (and v (>= v 0)) v reference)))
                (emit (node depth)
                  (cond
                    ((clairn.dom:text-p node)
@@ -140,7 +178,8 @@ do not see the rest of the document)."
                          (svg-use-target document node))
                     (let* ((target (svg-use-target document node))
                            (x (or (number node "x") 0)) (y (or (number node "y") 0))
-                           (symbol (string= (clairn.dom:element-local-name target) "symbol")))
+                           (target-name (clairn.dom:element-local-name target))
+                           (symbol (string= target-name "symbol")))
                       (format out "<g transform=\"translate(~F ~F)\"" x y)
                       (dolist (name '("fill" "stroke" "class" "style"))
                         (let ((v (clairn.dom:get-attribute node name)))
@@ -149,10 +188,35 @@ do not see the rest of the document)."
                             (clairn.dom:escape-html-text v out t)
                             (write-char #\" out))))
                       (write-char #\> out)
-                      (if symbol
-                          (clairn.dom:do-children (child target) (emit child (1+ depth)))
-                          (emit target (1+ depth)))
+                      (cond ((and symbol width)
+                             ;; the symbol's viewBox maps it to the use's size
+                             (viewport target target 0d0 0d0
+                                       (size node "width" viewport-width)
+                                       (size node "height" viewport-height)
+                                       (1+ depth) (children target)))
+                            (symbol
+                             (clairn.dom:do-children (child target) (emit child (1+ depth))))
+                            (t (emit target (1+ depth))))
                       (write-string "</g>" out)))
+                   ((and width (> depth 0) (string= (clairn.dom:element-local-name node) "svg"))
+                    ;; a nested <svg>: a group (its viewport is not clipped)
+                    (write-string "<g" out)
+                    (attributes node '("x" "y" "width" "height" "viewBox"
+                                       "preserveAspectRatio" "xmlns" "xmlns:xlink"))
+                    (write-char #\> out)
+                    (viewport node node (or (number node "x") 0d0) (or (number node "y") 0d0)
+                              (size node "width" viewport-width)
+                              (size node "height" viewport-height)
+                              (1+ depth) (children node))
+                    (write-string "</g>" out))
+                   ((and width (= depth 0))
+                    ;; the root at its size
+                    (write-string "<svg" out)
+                    (attributes node '("width" "height" "viewBox" "preserveAspectRatio" "xmlns"))
+                    (format out " width=\"~D\" height=\"~D\">" (max 1 (round width))
+                            (max 1 (round height)))
+                    (viewport node node 0d0 0d0 width height (1+ depth) (children node))
+                    (write-string "</svg>" out))
                    (t
                     (let ((name (clairn.dom:element-local-name node)))
                       (write-char #\< out)
@@ -176,27 +240,25 @@ with a viewBox (and the svg has none): that viewBox."
 (defun svg-file-element (octets)
   "The <svg> element of the SVG file in OCTETS, read by the HTML parser
 (as an <svg> element in a body); NIL on failure."
-  (ignore-errors
-   (let* ((text (clairn.encoding:decode-utf8 octets))
+  (handler-case (let* ((text (clairn.encoding:decode-utf8 octets))
           (start (search "<svg" text))
           (document (clairn.html:parse-html
                      (concat "<!DOCTYPE html><body>" (subseq text start)))))
      (clairn.dom:find-element
       document
-      (lambda (e) (string= (clairn.dom:element-local-name e) "svg"))))))
+      (lambda (e) (string= (clairn.dom:element-local-name e) "svg")))) (error () nil)))
 
 (defun svg-file-with-uses-expanded (octets)
   "The SVG file in OCTETS written again with every <use> replaced; NIL on
 failure."
-  (ignore-errors
-   (let ((element (svg-file-element octets)))
+  (handler-case (let ((element (svg-file-element octets)))
      (when element
        (let ((markup (svg-markup element)))
          (string-to-utf8
           ;; (the root needs its namespace again)
           (if (search "xmlns=" markup :end2 (or (position #\> markup) 0))
               markup
-              (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4)))))))))
+              (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4))))))) (error () nil)))
 
 (defun expand-svg-file (octets)
   "The SVG file in OCTETS with every <use> replaced by what it refers to,

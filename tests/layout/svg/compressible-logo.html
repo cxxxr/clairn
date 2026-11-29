@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>compressible svg logo</title>
+<style>
+/* An svg with max-width: 100% contributes no min-content width, so a flex
+   item around it shrinks to the link's width (jp.mercari.com's logo: the
+   svg is 182 px wide by its attribute and is shown 110 px wide). */
+body { margin: 8px; font: 16px/1.5 sans-serif; }
+.nav { display: flex; width: 600px; height: 64px; align-items: center; }
+a { display: flex; width: 110px; }
+.base { display: flex; }
+svg { display: block; min-width: 100%; max-width: 100%; overflow: hidden; }
+.search { flex: 1; height: 40px; background: #eee; }
+img { max-width: 100%; }
+</style></head><body>
+<div class="nav"><a href="#"><div class="base"><svg viewBox="0 0 182 49" width="182" height="49"><rect width="182" height="49" fill="red"/></svg></div></a><div class="search"></div></div>
+<div class="nav"><a href="#"><div class="base"><svg viewBox="0 0 182 49" width="182" height="49" style="max-width:none;width:100%"><rect width="182" height="49" fill="blue"/></svg></div></a><div class="search"></div></div>
+</body></html>

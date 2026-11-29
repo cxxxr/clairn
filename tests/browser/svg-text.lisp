@@ -77,3 +77,47 @@
                   "<body style='margin:0;font-size:16px'><svg id=a width=1em height=1em viewBox='0 0 24 24' style='font-size:24px'></svg><br><svg id=b width=2rem height=1.5em viewBox='0 0 24 24'></svg><br><svg id=c width=30 height=10mm></svg><div style='width:200px'><svg id=d width=50% height=20></svg></div>")))
     (is-equal "24 24 32 24 30 38 100 20"
               (svg-js browser "[a, b, c, d].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.width) + ' ' + Math.round(r.height) }).join(' ')"))))
+
+#-clysm
+(deftest svg-view-box-keeps-its-aspect-ratio
+  ;; the picture was stretched to the box: preserveAspectRatio (xMidYMid
+  ;; meet by default) places the viewBox in it
+  (let ((browser (open-svg-page
+                  "<body style='margin:0'><svg viewBox='0 0 180 50' style='display:block;width:300px;height:50px'><rect width=180 height=50 /></svg><svg viewBox='0 0 180 50' preserveAspectRatio=none style='display:block;width:300px;height:50px'><rect width=180 height=50 /></svg><svg viewBox='0 0 180 50' preserveAspectRatio='xMaxYMax meet' style='display:block;width:300px;height:50px'><rect width=180 height=50 /></svg><svg viewBox='0 0 50 50' preserveAspectRatio='xMinYMin slice' style='display:block;width:100px;height:50px'><rect width=25 height=50 /></svg>")))
+    (flet ((black (x y) (< (logand (svg-pixel browser x y) #xff) 64)))
+      ;; meet: 180 x 50 in the middle of 300 x 50
+      (is (not (black 30 25)))
+      (is (black 150 25))
+      (is (not (black 270 25)))
+      ;; none: stretched
+      (is (black 30 75))
+      (is (black 270 75))
+      ;; xMax: at the right
+      (is (not (black 100 125)))
+      (is (black 270 125))
+      ;; slice: 50 x 50 scaled by 2 to cover 100 x 50, at the top left
+      (is (black 40 160))
+      (is (not (black 60 160))))))
+
+#-clysm
+(deftest nested-svg-and-symbol-viewports
+  ;; a nested <svg> and a <symbol> used with a size map their viewBox to
+  ;; their viewport (the rasterizer read the nested viewBox as the root's)
+  (let ((browser (open-svg-page
+                  "<body style='margin:0'><svg width=100 height=100 style='display:block'><svg x=50 width=50 height=50 viewBox='0 0 10 10'><rect width=10 height=10 /></svg></svg><svg width=100 height=100 style='display:block'><symbol id=s viewBox='0 0 10 10'><rect width=10 height=10 /></symbol><use href='#s' y=50 width=50 height=50 /></svg>")))
+    (flet ((black (x y) (< (logand (svg-pixel browser x y) #xff) 64)))
+      (is (black 75 25))
+      (is (not (black 25 25)))
+      (is (not (black 75 75)))
+      (is (black 25 175))
+      (is (not (black 75 175)))
+      (is (not (black 25 125))))))
+
+#-clysm
+(deftest svg-with-a-percentage-max-width-is-compressible
+  ;; jp.mercari.com's logo: the svg is 182 px by its attribute in a link
+  ;; of 110 px; with max-width: 100% it contributes no min-content width,
+  ;; so the flex item around it shrinks (the logo overflowed to "merc")
+  (let ((browser (open-svg-page
+                  "<body style='margin:0'><div style='display:flex;width:600px'><a style='display:flex;width:110px'><div style='display:flex'><svg id=logo viewBox='0 0 182 49' width=182 height=49 style='display:block;min-width:100%;max-width:100%'></svg></div></a><div style='flex:1'></div></div>")))
+    (is-equal "110 49" (svg-js browser "const r = logo.getBoundingClientRect(); Math.round(r.width) + ' ' + Math.round(r.height)"))))
