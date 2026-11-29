@@ -209,3 +209,24 @@
     (let ((browser (open-at-x "history.replaceState(null, '', location.href.split('#')[0])")))
       (is (= 0 (clairn.browser:browser-scroll-y browser)))
       (is-equal "" (browser-js browser "location.hash")))))
+
+#-clysm
+(deftest reload-leaves-the-old-page
+  ;; the old page's scripts stop, and the entries of its document are
+  ;; those of the new one: as in Chrome, going back to one is within the
+  ;; document (popstate), not a new load
+  (let* ((browser (open-test-browser
+                   "<script>n = 0; setInterval(() => { n++ }, 1); addEventListener('popstate', () => { document.title = 'pop' })</script>"))
+         (old (clairn.browser:browser-page browser)))
+    (browser-js browser "history.pushState(null, '', '#a'); 1")
+    (clairn.browser:browser-reload browser)
+    (clairn.browser::browser-run-loop browser :max-ms 50)
+    (is (not (eq old (clairn.browser:browser-page browser))))
+    (is (clairn.script::window-closed (clairn.browser:page-window old)))
+    (let ((count (clairn.browser:page-eval old "n")))
+      (clairn.browser:run-page-loop old :max-ms 50)
+      (is-equal count (clairn.browser:page-eval old "n")))
+    (browser-js browser "marker = 'new'")
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser :max-ms 50)
+    (is-equal "pop new " (browser-js browser "document.title + ' ' + marker + ' ' + location.hash"))))

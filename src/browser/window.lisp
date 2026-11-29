@@ -265,20 +265,29 @@ shown loaded, applied now that the page has its history entry."
 (defun browser-forward (browser) (browser-go browser 1))
 
 (defun browser-reload (browser)
-  (when (browser-page browser)
-    (let ((url (browser-url browser)) (scroll (browser-scroll-y browser)))
-      (clear-resource-cache)
-      (setf (browser-page browser) nil)
-      (when (let ((*load-history-position*
-                    (cons (max 1 (length (browser-history browser)))
-                          (max 0 (browser-index browser)))))
-              (browser-load browser url scroll))
-        (let ((index (browser-index browser))
-              (history (browser-history browser)))
-          (when (<= 0 index (1- (length history)))
-            (setf (fourth (aref history index)) (browser-page browser))))
-        (adopt-load-history browser)
-        t))))
+  (let ((old (browser-page browser)))
+    (when old
+      (let ((url (browser-url browser)) (scroll (browser-scroll-y browser))
+            (history (browser-history browser))
+            (index (browser-index browser)))
+        (clear-resource-cache)
+        ;; the old page is left: its scripts stop
+        (when (page-window old)
+          (clairn.script:destroy-window (page-window old)))
+        (setf (browser-page browser) nil)
+        (let* ((loaded (let ((*load-history-position*
+                               (cons (max 1 (length history)) (max 0 index))))
+                         (browser-load browser url scroll)))
+               (new (and loaded (browser-page browser))))
+          ;; as Chrome: the entries of the old document are those of the
+          ;; new one (going back to one of them is within the document)
+          (loop for entry across history
+                for i from 0
+                do (when (or (eq (fourth entry) old) (= i index))
+                     (setf (fourth entry) new)))
+          (when loaded
+            (adopt-load-history browser)
+            t))))))
 
 (defun browser-resize (browser width height)
   (setf (browser-width browser) (max 100 width)
