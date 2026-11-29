@@ -52,12 +52,16 @@ def emit(name, doc, rs):
     print("  (coerce")
     print("   '(", end="")
     col = 5
-    for (a, b) in rs:
-        s = "#x%X #x%X " % (a, b)
-        if col + len(s) > 96:
-            print()
-            print("     ", end="")
-            col = 5
+    for i, (a, b) in enumerate(rs):
+        s = "#x%X #x%X" % (a, b)
+        if i > 0:
+            if col + 1 + len(s) > 95:
+                print()
+                print("     ", end="")
+                col = 5
+            else:
+                print(" ", end="")
+                col += 1
         print(s, end="")
         col += len(s)
     print(")")

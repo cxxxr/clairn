@@ -2,6 +2,8 @@
 # Checks of the source that the compilers do not make:
 # - no file defines a function, macro or type whose name clairn.util exports
 #   (packages that use clairn.util would redefine the shared one).
+# - Mallet (github.com/cxxxr/mallet), with the rules of .mallet.lisp, when
+#   mallet is on PATH.
 #   scripts/lint
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$here")" || exit 1
@@ -16,5 +18,10 @@ for name in $names; do
     status=1
   fi
 done
+if command -v mallet >/dev/null 2>&1; then
+  mallet --no-color src tests clairn.asd || status=1
+else
+  echo "lint: mallet is not on PATH; skipped (github.com/cxxxr/mallet)"
+fi
 [ $status = 0 ] && echo "lint: ok"
 exit $status
