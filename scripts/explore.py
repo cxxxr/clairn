@@ -28,7 +28,10 @@ step (DIR/chrome-NN.png, DIR/clairn-NN.png).  --steps FILE: the actions,
 one a line (scroll DY | click-on SELECTOR | back | forward | key NAME |
 wait MS | type TEXT | hover-on SELECTOR | dblclick-on SELECTOR |
 focus-on SELECTOR | select-option SELECTOR VALUE | reload | goto URL |
-resize W H), in place of those made from the page.  Exit status 1 when
+resize W H | click X Y | mouse-down X Y [left|middle|right] [ctrl] [shift]
+[alt] [meta] [count=N] | mouse-up X Y [BUTTON] [MODIFIERS] |
+mouse-move X Y [MODIFIERS] | drag X1 Y1 X2 Y2; X Y in Clairn's window, the
+page below its 36 px toolbar), in place of those made from the page.  Exit status 1 when
 something was found."""
 
 import argparse

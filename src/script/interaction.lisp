@@ -1719,7 +1719,9 @@ clipboardData.setData.  True when something was done."
   (with-window (window)
     (let* ((focus (focused-element window))
            (control (and focus (html-named-p focus "input" "textarea") focus))
-           (editable (and control (text-control-p control))))
+           (editable (and control (text-control-p control)))
+           ;; contenteditable: the document's selection is edited in it
+           (host (and focus (not control) (find-editing-host focus))))
       (case key
         ((:c :x)
          (let ((text (if control (control-selected-text control) (selection-string window)))
@@ -1732,13 +1734,20 @@ clipboardData.setData.  True when something was done."
                         (clairn.platform:set-clipboard-text (lisp-string set)))))
                    ((plusp (length text))
                     (clairn.platform:set-clipboard-text text)
-                    (when (and (eq key :x) editable)
-                      (replace-selection control "" "deleteByCut" nil)))))
+                    (when (eq key :x)
+                      (cond (editable (replace-selection control "" "deleteByCut" nil))
+                            ((and host (connected-p host))
+                             (edit-host-input host "deleteByCut" nil
+                                              (lambda () (delete-edit-selection host)))))))))
            t))
         (:v
-         (let ((text (clairn.platform:clipboard-text)))
-           (when (and (fire-clipboard-event (clipboard-event-target window control) "paste" text)
-                      editable (connected-p control))
+         (let* ((text (clairn.platform:clipboard-text))
+                (proceed (fire-clipboard-event (clipboard-event-target window control)
+                                               "paste" text)))
+           (when (and proceed host (connected-p host) (plusp (length text)))
+             (edit-host-input host "insertFromPaste" text
+                              (lambda () (insert-text-at-caret host text))))
+           (when (and proceed editable (connected-p control))
              (let ((text (if (html-named-p control "input")
                              ;; (a line of text: no line breaks)
                              (remove-if (lambda (c) (member (char-code c) '(10 13))) text)

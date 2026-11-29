@@ -17,7 +17,7 @@ python3 scripts/explore.py URL --out DIR --steps FILE   # 操作を自分で決�
 
 - 対象を指定されなければ、`docs/tech-stack.md` の表と `scripts/check-m7-sites` のサイトを使う。サイトごとに `DIR` を分ける(1 サイト 30 秒〜数分)。
 - 操作はページから作られる: スクロール 3 回と戻し 1 回、ページ内リンク(最大 4 つ)、戻る、同じサイトの別ページへのリンクと戻る。
-- `--steps FILE` は 1 行に 1 つ: `scroll DY` | `click-on SELECTOR` | `back` | `forward` | `key NAME` | `wait MS`(`#` で始まる行は注釈)。疑わしい操作を絞り込んで繰り返すときに使う。
+- `--steps FILE` は 1 行に 1 つ: `scroll DY` | `click-on SELECTOR` | `back` | `forward` | `key NAME` | `wait MS` | `mouse-down X Y [right] [shift]` | `mouse-move X Y` | `mouse-up X Y` | `drag X1 Y1 X2 Y2`(X Y はツールバー 36 px を含むウィンドウの座標。`#` で始まる行は注釈)。疑わしい操作を絞り込んで繰り返すときに使う。
 - 終了コードが 1 なら何か見つかった。`DIR/report.md` に一覧、`DIR/report.json` に同じ内容がある。
 
 ## 2. 読む

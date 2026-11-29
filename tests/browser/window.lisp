@@ -1057,17 +1057,17 @@
   ;; the thumb of the page's scroll bar follows the pointer, and so does
   ;; the one that a scroll container paints; the page gets no click
   (let ((lines (script-output
-                "data:text/html,<body style='margin:0'><div id=box style='margin-top:100px;width:300px;height:200px;overflow:auto'><div style='height:1000px'>in</div></div><div style='height:3000px'></div><script>clicks = 0; onclick = () => clicks++</script>"
+                "data:text/html,<body style='margin:0'><div id=box style='margin-top:100px;width:300px;height:200px;overflow:auto'><div style='height:1000px'>in</div></div><div style='height:3000px'></div><script>clicks = 0; onclick = () => clicks++; scrolls = 0; box.onscroll = () => scrolls++</script>"
                 ;; the page: 3300 px in 564, the thumb 96 px tall from 36: 220 px
                 ;; of the 468 it moves along
                 '("drag 795 50 795 270" "print-scroll" "eval clicks"
                   "eval scrollTo(0, 0)"
                   ;; the box: 1000 px in 200 (from y 136 in the window), its
                   ;; thumb 40 px at x 293 to 298
-                  "drag 295 140 295 220" "eval box.scrollTop + ' ' + clicks"))))
+                  "drag 295 140 295 220" "eval box.scrollTop + ' ' + clicks + ' ' + (scrolls > 0)"))))
     (is (member "scroll 1287 of 2736" lines :test #'string=))
     (is (member "0" lines :test #'string=))
-    (is (member "400 0" lines :test #'string=))))
+    (is (member "400 0 true" lines :test #'string=))))
 
 #-clysm
 (deftest dragging-over-text-selects-it
@@ -1183,3 +1183,20 @@
     (clairn.browser:browser-event browser '(:mouse-move 70 46))
     (clairn.browser:browser-event browser '(:mouse-up 70 46 1))
     (is (/= #xFFFFFF (window-pixel browser 30 4)))))
+
+#-clysm
+(deftest pressing-and-dragging-in-contenteditable
+  ;; as Chrome: a press puts the caret where it is (it went to the end), a
+  ;; drag selects in the editing host, and the clipboard keys cut, copy
+  ;; and paste there (beforeinput/input with their inputType)
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0;font:16px sans-serif'><div id=e contenteditable style='width:400px'>hello world again</div><p id=p style='margin:0'>other text</p><script>log = []; addEventListener('input', e => log.push(e.inputType))</script>"
+                '("click 40 46" "eval getSelection().anchorOffset + ',' + (document.activeElement === e)"
+                  "type X" "eval e.textContent"
+                  "drag 2 46 30 46" "key Ctrl+X" "eval e.textContent + '|' + log.join()"
+                  "click 60 46" "key Ctrl+V" "eval e.textContent + '|' + log.join()"
+                  "drag 2 66 40 66" "key Ctrl+C" "click 20 46" "key Ctrl+V" "eval e.textContent"))))
+    (is-equal '("6,true" "hello Xworld again" "o Xworld again|insertText,deleteByCut"
+                "o Xworlhelld again|insertText,deleteByCut,insertFromPaste"
+                "o Xotherworlhelld again")
+              (remove "" lines :test #'string=))))

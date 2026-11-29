@@ -651,6 +651,10 @@ X, Y.  True when something scrolled."
                     (dy (- want (nth-value 1 (clairn.layout:box-scroll-offset box)))))
                (when (clairn.layout:scroll-box-by box 0d0 dy)
                  (paint-page page)
+                 ;; the element's scroll event
+                 (when (page-window page)
+                   (clairn.script:note-element-scroll (clairn.layout:box-node box)
+                                                      (page-window page)))
                  t))))))
       ((eq (getf press :axis) :y)
        (multiple-value-bind (top thumb track) (scrollbar-thumb browser :y)

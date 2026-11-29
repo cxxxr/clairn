@@ -71,7 +71,8 @@ the end of it."
 
 (defun focus-editing-host (host by-pointer)
   "HOST takes the focus: as Chrome, the caret goes to its start, or for a
-click, where the click is (here at the end: there is no hit test of the text)."
+click, where the click is (the browser then puts it there with the hit
+test of the text, USER-SELECT-AT; here it goes to the end until then)."
   (let ((r (selection-state-range (selection-state-of-window))))
     (unless (and r (contains-p host (dom-range-start-node r)))
       (place-caret host (if by-pointer :end :start)))))
