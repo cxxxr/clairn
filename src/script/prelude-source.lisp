@@ -2495,19 +2495,255 @@ handlers(FontFaceSet, [\"loading\", \"loadingdone\", \"loadingerror\"]);
 def(\"FontFace\", FontFace);
 const fonts = new FontFaceSet();
 Object.defineProperty(G.Document.prototype, \"fonts\", { get() { return fonts; }, configurable: true, enumerable: true });
+const animObjects = new Map();       // id -> Animation
+let adopting = null;                 // the id of a CSS animation getting its object
+const FOREVER = 1e100;
+const toMs = (v) => v === Infinity ? FOREVER : v;
+const cssName = (k) => k === \"cssFloat\" ? \"float\" : k === \"cssOffset\" ? \"offset\" : k.startsWith(\"--\") ? k : k.replace(/[A-Z]/g, (c) => \"-\" + c.toLowerCase());
+const timingKeys = [\"delay\", \"endDelay\", \"duration\", \"iterations\", \"iterationStart\", \"direction\", \"fill\", \"easing\"];
+const timingDefaults = { delay: 0, endDelay: 0, duration: \"auto\", iterations: 1, iterationStart: 0, direction: \"normal\", fill: \"auto\", easing: \"linear\" };
+const timingOf = (options) => {
+const t = Object.assign({}, timingDefaults);
+if (typeof options === \"number\") t.duration = options;
+else if (options && typeof options === \"object\") {
+for (const k of timingKeys) if (options[k] !== undefined) t[k] = options[k];
+}
+if (typeof t.duration === \"number\" && (t.duration < 0 || t.duration !== t.duration)) throw new TypeError(\"The duration must be a non-negative number\");
+if (t.iterations < 0 || t.iterations !== t.iterations) throw new TypeError(\"The iterations must be a non-negative number\");
+return t;
+};
+const lispTiming = (t) => ({ delay: toMs(Number(t.delay)), endDelay: toMs(Number(t.endDelay)), duration: t.duration === \"auto\" ? 0 : toMs(Number(t.duration)), iterations: toMs(Number(t.iterations)), iterationStart: Number(t.iterationStart), direction: String(t.direction), fill: String(t.fill), easing: String(t.easing) });
+const normalizeKeyframes = (input) => {
+if (input === null || input === undefined) return [];
+let frames = [];
+if (typeof input[Symbol.iterator] === \"function\") {
+for (const k of input) {
+if (k === null || typeof k !== \"object\") throw new TypeError(\"A keyframe must be an object\");
+const f = { offset: k.offset === undefined || k.offset === null ? null : Number(k.offset), easing: k.easing === undefined ? \"linear\" : String(k.easing), composite: k.composite === undefined ? \"auto\" : k.composite, props: {} };
+if (f.offset !== null && (f.offset < 0 || f.offset > 1 || f.offset !== f.offset)) throw new TypeError(\"Offsets must be between 0 and 1\");
+for (const p of Object.keys(k)) if (p !== \"offset\" && p !== \"easing\" && p !== \"composite\") f.props[p] = String(k[p]);
+frames.push(f);
+}
+let last = -Infinity;
+for (const f of frames) if (f.offset !== null) { if (f.offset < last) throw new TypeError(\"Offsets must be in order\"); last = f.offset; }
+} else {
+const byOffset = new Map();
+const easings = input.easing === undefined ? [] : Array.isArray(input.easing) ? input.easing : [input.easing];
+const offsets = input.offset === undefined ? [] : Array.isArray(input.offset) ? input.offset : [input.offset];
+for (const p of Object.keys(input)) {
+if (p === \"offset\" || p === \"easing\" || p === \"composite\") continue;
+const values = Array.isArray(input[p]) ? input[p] : [input[p]];
+values.forEach((v, i) => {
+const o = offsets[i] !== undefined && offsets[i] !== null ? Number(offsets[i]) : values.length === 1 ? 1 : i / (values.length - 1);
+let f = byOffset.get(o);
+if (!f) { f = { offset: o, easing: easings.length ? String(easings[i % easings.length]) : \"linear\", composite: \"auto\", props: {} }; byOffset.set(o, f); }
+f.props[p] = String(v);
+});
+}
+frames = Array.from(byOffset.values()).sort((a, b) => a.offset - b.offset);
+}
+if (frames.length) {
+frames.forEach((f) => { f.computedOffset = f.offset; });
+if (frames.length > 1 && frames[0].computedOffset === null) frames[0].computedOffset = 0;
+if (frames[frames.length - 1].computedOffset === null) frames[frames.length - 1].computedOffset = 1;
+let i = 0;
+while (i < frames.length) {
+if (frames[i].computedOffset !== null) { i++; continue; }
+let j = i; while (frames[j].computedOffset === null) j++;
+const a = frames[i - 1].computedOffset, b = frames[j].computedOffset, n = j - i + 1;
+for (let k = i; k < j; k++) frames[k].computedOffset = a + (b - a) * (k - i + 1) / n;
+i = j;
+}
+}
+return frames;
+};
+const lispFrames = (frames) => frames.map((f) => {
+const out = [f.computedOffset, f.easing];
+for (const p in f.props) out.push(cssName(p), f.props[p]);
+return out;
+});
+const timeOut = (v) => v === null || v === undefined ? null : v;
+const animErr = (name) => { if (name) throw new DOMException(\"The animation cannot do that in its state\", name); };
+class AnimationTimeline {
+get currentTime() { return $host.animNow(); }
+get duration() { return null; }
+}
+class DocumentTimeline extends AnimationTimeline {
+constructor(options) { super(); this._origin = (options && Number(options.originTime)) || 0; }
+get currentTime() { return $host.animNow() - this._origin; }
+}
+const timeline = Object.create(DocumentTimeline.prototype);
+timeline._origin = 0;
+def(\"AnimationTimeline\", AnimationTimeline);
+def(\"DocumentTimeline\", DocumentTimeline);
+Object.defineProperty(G.Document.prototype, \"timeline\", { get() { return timeline; }, configurable: true, enumerable: true });
+class AnimationEffect {
+getTiming() {
+if (this._cssId) return $host.animTiming(this._cssId);
+return Object.assign({}, this._timing);
+}
+getComputedTiming() {
+const a = this._animation;
+const t = this.getTiming();
+const id = a ? a._id : this._cssId;
+const c = id ? $host.animComputedTiming(id) : { localTime: null, progress: null, currentIteration: null };
+const duration = t.duration === \"auto\" ? 0 : t.duration;
+return Object.assign({}, t, { duration, fill: t.fill === \"auto\" ? \"none\" : t.fill, activeDuration: duration * t.iterations, endTime: Math.max(0, t.delay + duration * t.iterations + t.endDelay) }, c);
+}
+updateTiming(changes) {
+if (this._cssId) return;
+const t = timingOf(Object.assign({}, this._timing, changes || {}));
+this._timing = t;
+if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t));
+}
+}
+class KeyframeEffect extends AnimationEffect {
+constructor(target, keyframes, options) {
+super();
+if (target instanceof KeyframeEffect) {
+const source = target;
+this._target = source.target; this._frames = normalizeKeyframes(source.getKeyframes()); this._timing = timingOf(source.getTiming());
+} else {
+this._target = target === undefined ? null : target; this._frames = normalizeKeyframes(keyframes); this._timing = timingOf(options);
+}
+this.pseudoElement = options && typeof options === \"object\" && options.pseudoElement ? String(options.pseudoElement) : null;
+this.composite = (options && typeof options === \"object\" && options.composite) || \"replace\";
+this.iterationComposite = \"replace\";
+this._animation = null;
+}
+get target() { return this._target; }
+set target(t) { this._target = t; this._sync(); }
+getKeyframes() {
+if (this._cssId) return $host.animKeyframes(this._cssId);
+return this._frames.map((f) => Object.assign({ offset: f.offset, computedOffset: f.computedOffset, easing: f.easing, composite: f.composite }, f.props));
+}
+setKeyframes(k) { if (this._cssId) return; this._frames = normalizeKeyframes(k); this._sync(); }
+_sync() { if (this._animation) $host.animSetEffect(this._animation._id, this._target, lispFrames(this._frames), lispTiming(this._timing)); }
+}
+def(\"AnimationEffect\", AnimationEffect);
+def(\"KeyframeEffect\", KeyframeEffect);
 class Animation extends EventTarget {
-constructor(effect) { super(); this.effect = effect || null; this.playState = \"finished\"; this.currentTime = 0; this.startTime = 0; this.playbackRate = 1; this.pending = false; this.id = \"\"; this.finished = Promise.resolve(this); this.ready = Promise.resolve(this); }
-play() {} pause() {} finish() {} reverse() {} updatePlaybackRate() {} persist() {} commitStyles() {}
-cancel() { this.playState = \"idle\"; }
+constructor(effect = null, timeline) {
+super();
+this._effect = effect;
+if (adopting !== null) { this._id = adopting; adopting = null; this._init(); return; }
+this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults));
+if (effect) effect._animation = this;
+animObjects.set(this._id, this);
+this._init();
+}
+_init() { this._finished = null; this._finishedState = null; this._wasFinished = false; this._ready = null; this._name = \"\"; }
+get id() { return this._name; }
+set id(v) { this._name = String(v); }
+get effect() { return this._effect; }
+set effect(e) {
+if (this._effect && this._effect._animation === this) this._effect._animation = null;
+this._effect = e;
+if (e) { e._animation = this; e._sync(); } else $host.animSetEffect(this._id, null, [], lispTiming(timingDefaults));
+}
+get timeline() { return timeline; }
+set timeline(v) {}
+get playState() { return $host.animGet(this._id, \"playState\"); }
+get pending() { return false; }
+get replaceState() { return \"active\"; }
+get currentTime() { return timeOut($host.animGet(this._id, \"currentTime\")); }
+set currentTime(v) { $host.animSet(this._id, \"currentTime\", v === null ? null : toMs(Number(v))); this._sync(); }
+get startTime() { return timeOut($host.animGet(this._id, \"startTime\")); }
+set startTime(v) { $host.animSet(this._id, \"startTime\", v === null ? null : Number(v)); this._sync(); }
+get playbackRate() { return $host.animGet(this._id, \"playbackRate\"); }
+set playbackRate(v) { $host.animSet(this._id, \"playbackRate\", Number(v)); this._sync(); }
+updatePlaybackRate(v) { this.playbackRate = v; }
+get finished() {
+if (!this._finished || (this._finishedState === \"resolved\" && this.playState !== \"finished\")) this._newFinished();
+return this._finished;
+}
+get ready() { return this._ready || (this._ready = Promise.resolve(this)); }
+_newFinished() {
+let resolve, reject;
+this._finished = new Promise((a, b) => { resolve = a; reject = b; });
+this._finished.catch(noop);
+this._resolve = resolve; this._reject = reject; this._finishedState = \"pending\";
+}
+play() { animErr($host.animOp(this._id, \"play\")); this._sync(); }
+pause() { animErr($host.animOp(this._id, \"pause\")); this._sync(); }
+finish() { animErr($host.animOp(this._id, \"finish\")); this._sync(); }
+reverse() { animErr($host.animOp(this._id, \"reverse\")); this._sync(); }
+cancel() { const was = this.playState; $host.animOp(this._id, \"cancel\"); if (was !== \"idle\") this._canceled(); }
+persist() {}
+commitStyles() {
+const t = this._effect && this._effect._target;
+if (!t || !t.style) return;
+for (const [name, value] of $host.animCommit(this._id)) t.style.setProperty(name, value);
+}
+_sync() {
+const finished = this.playState === \"finished\";
+if (finished && !this._wasFinished) {
+this._wasFinished = true;
+if (!this._finished || this._finishedState !== \"pending\") this._newFinished();
+this._finishedState = \"resolved\";
+this._resolve(this);
+const currentTime = this.currentTime, timelineTime = timeline.currentTime;
+$host.queueTask(() => fire(this, \"finish\", { currentTime, timelineTime }, AnimationPlaybackEvent));
+} else if (!finished) {
+this._wasFinished = false;
+if (this._finishedState === \"resolved\") this._newFinished();
+}
+}
+_canceled() {
+if (this._finished && this._finishedState === \"pending\") this._reject(new DOMException(\"The animation was cancelled\", \"AbortError\"));
+this._newFinished();
+this._wasFinished = false;
+this._ready = null;
+const timelineTime = timeline.currentTime;
+$host.queueTask(() => fire(this, \"cancel\", { currentTime: null, timelineTime }, AnimationPlaybackEvent));
+}
 }
 handlers(Animation, [\"finish\", \"cancel\", \"remove\"]);
 def(\"Animation\", Animation);
-G.Element.prototype.animate = function (keyframes, options) {
-const a = new Animation({ target: this, getKeyframes: () => [], getTiming: () => ({}), getComputedTiming: () => ({}) });
-$host.queueTask(() => fire(a, \"finish\"));
+class CSSAnimation extends Animation {
+get animationName() { return this._cssName; }
+}
+class CSSTransition extends Animation {
+get transitionProperty() { return this._cssName; }
+}
+def(\"CSSAnimation\", CSSAnimation);
+def(\"CSSTransition\", CSSTransition);
+class AnimationPlaybackEvent extends Event {
+constructor(type, init = {}) { super(type, init); this.currentTime = init.currentTime === undefined ? null : init.currentTime; this.timelineTime = init.timelineTime === undefined ? null : init.timelineTime; }
+}
+def(\"AnimationPlaybackEvent\", AnimationPlaybackEvent);
+const animationObject = ([id, kind, name, target]) => {
+let a = animObjects.get(id);
+if (a) return a;
+if (kind === \"script\") return null;
+adopting = id;
+a = kind === \"css-transition\" ? new CSSTransition() : new CSSAnimation();
+a._cssName = name;
+const effect = Object.create(KeyframeEffect.prototype);
+effect._cssId = id; effect._target = target; effect._animation = a; effect.pseudoElement = null; effect.composite = \"replace\"; effect.iterationComposite = \"replace\";
+a._effect = effect;
+animObjects.set(id, a);
 return a;
 };
-G.Document.prototype.getAnimations = function () { return []; };
+const listAnimations = (target, subtree) => $host.animList(target, subtree).map(animationObject).filter((a) => a);
+helpers.animationEvent = (id, type) => {
+const a = animObjects.get(id);
+if (!a) return;
+if (type === \"finish\") a._sync();
+else if (type === \"cancel\") {
+if (a._finishedState !== \"resolved\") a._canceled();
+if (a instanceof CSSAnimation || a instanceof CSSTransition) animObjects.delete(id);
+}
+};
+G.Element.prototype.animate = function (keyframes, options) {
+const effect = new KeyframeEffect(this, keyframes, options);
+const a = new Animation(effect);
+if (options && typeof options === \"object\" && options.id !== undefined) a.id = options.id;
+a.play();
+return a;
+};
+G.Element.prototype.getAnimations = function (options) { return listAnimations(this, !!(options && options.subtree)); };
+G.Document.prototype.getAnimations = function () { return listAnimations(null, true); };
 class Notification extends EventTarget {
 constructor(title) { super(); this.title = title; }
 static requestPermission(f) { if (f) f(\"denied\"); return Promise.resolve(\"denied\"); }

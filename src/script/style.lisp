@@ -519,7 +519,8 @@ VALUE: a function from a property name to its resolved value."
   (or (wdata :computed-names)
       (setf (wdata :computed-names)
             (loop for p across clairn.css:*props*
-                  when p collect (clairn.css:prop-name p)))))
+                  when (and p (not (string-prefix-p "-clairn-" (clairn.css:prop-name p))))
+                    collect (clairn.css:prop-name p)))))
 
 (defun style-names (sd)
   (if (eq (style-decl-kind sd) :computed)

@@ -1200,3 +1200,24 @@
                 "o Xworlhelld again|insertText,deleteByCut,insertFromPaste"
                 "o Xotherworlhelld again")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest css-animation-with-forwards-fill-ends-visible
+  ;; an element that fades in with @keyframes and forwards stays visible
+  ;; (the keyframes were not used: it stayed at opacity 0); element.animate()
+  ;; with fill: forwards keeps its last keyframe, and getAnimations lists both
+  (let ((browser (open-test-browser
+                  "<style>@keyframes fadeIn{to{opacity:1;transform:none}} .hero{opacity:0;transform:translateY(30px);animation:fadeIn .4s ease forwards}</style><div class=hero id=h>Hello</div><div id=w>x</div><script>var a=w.animate([{color:'black'},{color:'red'}],{duration:100,fill:'forwards'}); a.onfinish=()=>{document.title='finished '+getComputedStyle(w).color}</script>")))
+    (is-equal "1 none" (browser-js browser "getComputedStyle(h).opacity + ' ' + getComputedStyle(h).transform"))
+    (is-equal "finished rgb(255, 0, 0)" (browser-js browser "document.title"))
+    (is-equal "2" (browser-js browser "String(document.getAnimations().length)"))))
+
+#-clysm
+(deftest css-transition-fires-its-events
+  ;; a transitioned property ends at its new value; transitionrun and
+  ;; transitionend fire with the elapsed time
+  (let ((browser (open-test-browser
+                  "<style>#b{width:100px;transition:width .1s}#b.on{width:300px}</style><div id=b>b</div><script>var log=[];b.addEventListener('transitionrun',e=>log.push('run '+e.propertyName));b.addEventListener('transitionend',e=>log.push('end '+e.propertyName+' '+e.elapsedTime));requestAnimationFrame(()=>requestAnimationFrame(()=>b.classList.add('on')))</script>")))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "300px|run width,end width 0.1"
+              (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))

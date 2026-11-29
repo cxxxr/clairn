@@ -460,6 +460,7 @@ Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
 
 (defun restyle-page (page)
   "Compute the styles of PAGE's document again."
+  (ensure-animation-hook page)
   (clairn.css:style-document (page-engine page))
   page)
 

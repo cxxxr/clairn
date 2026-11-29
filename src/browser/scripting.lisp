@@ -185,8 +185,55 @@
   "What bringing PAGE up to date has cost so far: a plist name -> (count . ms)."
   (getf (page-data page) :timings))
 
+;;; ---- animations
+;;;
+;;; The animations of a page (CSS animations and transitions, element.animate())
+;;; run on its event loop: a timer advances them (TICK-ANIMATIONS), makes the
+;;; elements whose animated styles changed dirty and fires their events.  A
+;;; page without scripts has no loop: the window's ticks do it (when the
+;;; window shows the animations moving).
+
+(defun schedule-animation-tick (page delay)
+  "Advance the animations of PAGE in DELAY ms (or sooner)."
+  (let* ((now (clairn.platform:current-time-ms))
+         (due (+ now (max 0 (round delay))))
+         (current (getf (page-data page) :animation-due)))
+    (when (or (null current) (< due current))
+      (setf (getf (page-data page) :animation-due) due)
+      (if (page-loop page)
+          (clairn.loop:set-timer (page-loop page)
+                                 (lambda ()
+                                   (when (eql (getf (page-data page) :animation-due) due)
+                                     (tick-animations page)))
+                                 (max 0 (- due now)))
+          (clairn.platform:schedule-tick (max 0 (- due now)))))))
+
+(defun ensure-animation-hook (page)
+  (let ((engine (page-engine page)))
+    (when (and engine (null (clairn.css:engine-animation-hook engine)))
+      (setf (clairn.css:engine-animation-hook engine)
+            (lambda () (schedule-animation-tick page 0))))))
+
+(defun tick-animations (page)
+  "Advance the animations of PAGE to now: restyle what they change, fire their events."
+  (setf (getf (page-data page) :animation-due) nil)
+  (let ((engine (page-engine page)))
+    (when engine
+      (multiple-value-bind (events changed next) (clairn.css:update-animations engine)
+        (dolist (element changed)
+          (page-invalidate page :style element))
+        (when (and events (page-window page))
+          (clairn.script:dispatch-animation-events (page-window page) events))
+        (when next (schedule-animation-tick page next))))))
+
+(defun animation-tick-due-p (page)
+  "For a page without a loop: true when its animations are to be advanced."
+  (let ((due (getf (page-data page) :animation-due)))
+    (and due (>= (clairn.platform:current-time-ms) due))))
+
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
+  (ensure-animation-hook page)
   (when (and (page-engine page) (not (page-flushing page))
              (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
                  (getf (page-data page) :restyle-roots)))
@@ -666,6 +713,10 @@ content box; NIL when the frame has no document of its own."
                                                      :width width :height height
                                                      :scripting t)
               (page-sheets-dirty page) t)
+        ;; (the document timeline counts from where performance.now() does)
+        (setf (clairn.css:engine-time-origin (page-engine page))
+              (clairn.script:window-time-origin window))
+        (ensure-animation-hook page)
         (handler-case
             (clairn.script:load-document-with-scripts
              window text :encoding encoding :form-state *restore-form-state*

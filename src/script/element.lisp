@@ -344,7 +344,6 @@ scrolled before that."
   (:get "clientLeft" :num (e) (round-px (metric e :client-left)))
   (:get "clientWidth" :num (e) (round-px (metric e :client-width)))
   (:get "clientHeight" :num (e) (round-px (metric e :client-height)))
-  (:method "getAnimations" :any (e) (js-list '()))
   (:method "requestFullscreen" :any (e) (resolved-promise))
   (:method "requestPointerLock" :void (e) nil)
   ;; (one pointer: the mouse, pointerId 1)

@@ -28,6 +28,7 @@
   (scripting nil)            ; true: the pages run their scripts
   (downloads '())            ; the paths of the files saved, newest first
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
+  (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
   (pending nil))             ; what scripts asked for: (:navigate url . keys) or (:go delta)
 
 (defun browser-url (browser)
@@ -93,6 +94,7 @@ position changed."
   (setf (page-width page) (browser-width browser)
         (page-height page) (page-area-height browser))
   (clairn.css:engine-set-viewport (page-engine page) (page-width page) (page-height page))
+  (setf (clairn.css:engine-animations-live (page-engine page)) (browser-live-animations browser))
   (cond ((page-window page)
          (setf (page-style-dirty page) t)
          (page-flush page))
@@ -1074,6 +1076,8 @@ itself drags.  True when the window has to be drawn again."
                   (>= (- (clairn.platform:current-time-ms) (first *pending-hover*)) 30))
          (apply-pending-hover browser))
        (let ((page (browser-page browser)))
+         (when (and page (null (page-loop page)) (animation-tick-due-p page))
+           (tick-animations page))
          (and page (page-loop page)
               (clairn.loop:run-ready (page-loop page))
               nil)))
@@ -1167,7 +1171,8 @@ itself drags.  True when the window has to be drawn again."
 
 (defun run-browser (url &key (width 1280) (height 800) (scripting t))
   "Open a window showing URL and handle its events until it is closed."
-  (let ((browser (make-browser :width width :height height :scripting scripting)))
+  (let ((browser (make-browser :width width :height height :scripting scripting
+                               :live-animations t)))
     (clairn.platform:run-window
      (lambda (event canvas)
        (let ((result (if (eq (first event) :init)

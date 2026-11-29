@@ -71,7 +71,7 @@
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:notify-scroll #:note-element-scroll #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
-   #:set-hover-target #:run-animation-frames
+   #:set-hover-target #:run-animation-frames #:dispatch-animation-events #:window-time-origin
    #:open-select #:close-select #:select-option-labels #:choose-select-option
    ;; state of form controls
    #:control-value #:control-checked-p #:select-selected-option

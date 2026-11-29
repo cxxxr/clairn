@@ -187,6 +187,7 @@
                (:file "container")
                (:file "ua")
                (:file "cascade")
+               (:file "animation")
                (:file "fontface")))
 
 (defsystem "clairn/css-tests"
@@ -239,6 +240,7 @@
                (:file "style")
                (:file "window")
                (:file "observers")
+               (:file "animations")
                (:file "traversal")
                (:file "range")
                (:file "net")

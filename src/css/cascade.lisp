@@ -55,7 +55,15 @@
   (height 720d0)
   (scripting nil)
   (root-font-size 16d0)
-  (generation 0 :type fixnum))
+  (generation 0 :type fixnum)
+  ;; ---- animations (animation.lisp)
+  (animations '())           ; the animations that are not idle, oldest first
+  (animation-ids (make-hash-table))   ; id -> ANIM, for the scripts
+  (animation-hook nil)       ; called when animations need the timeline to run
+  (animations-live nil)      ; true: shown at the current time (a window); else settled
+  (time-origin (clairn.platform:current-time-ms))   ; ms: the zero of the document timeline
+  (clock nil)                ; NIL, or a function giving the timeline time (ms) instead
+  (keyframes-cache (make-hash-table :test 'eq)))
 
 (defvar *ua-sheet* nil)
 (defvar *quirks-sheet* nil)
@@ -627,10 +635,12 @@ the size before the minimum was applied."
   (let ((sheet (rule-sheet rule)))
     (and sheet (stylesheet-url sheet))))
 
-(defun cascade-and-compute (engine element parent entries pseudo)
+(defun cascade-and-compute (engine element parent entries pseudo &optional extra)
   "Compute a style from the matched ENTRIES (sorted for normal
 declarations).  PSEUDO: the style is for a pseudo-element (no style
-attribute or hints).  PARENT is the parent's computed style, or NIL."
+attribute or hints).  PARENT is the parent's computed style, or NIL.
+EXTRA: (PROP . specified value) entries above the normal declarations and
+below the important ones (the values of a keyframe of an animation)."
   (declare (ignorable engine))
   (let ((cascaded *cascaded*) (cascaded-ua *cascaded-ua*)
         (touched '())
@@ -678,6 +688,8 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
         (when style-decls
           (apply-declarations style-decls nil nil
                               (and document (clairn.dom:document-url document))))
+        (dolist (pair extra)
+          (set-value (car pair) (cdr pair) nil))
         ;; important declarations
         (when any-important
           (dolist (entry (sort (copy-list entries) #'entry-important<))
@@ -975,8 +987,11 @@ True when a style changed."
           (when (or (null (entry-conditions entry))
                     (container-conditions-hold-p engine (entry-conditions entry) element nil))
             (push entry own))))
-    (let ((style (cascade-and-compute engine element parent-style
-                                      (sort own #'entry<) nil)))
+    (let* ((sorted (sort own #'entry<))
+           (style (cascade-and-compute engine element parent-style sorted nil)))
+      (setf (svref style +-clairn-generation+) (engine-generation engine))
+      (when (animated-element-p element style)
+        (setf style (animate-element-style engine element parent-style sorted style)))
       (setf (clairn.dom:element-style element) style)
       (note-container engine element style)
       ;; (a pseudo-element's query container may be the element itself)
@@ -1162,6 +1177,25 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
        (cond ((eq value :normal) "normal")
              ((consp value) (concat (format-px (* (cdr value) (svref style +font-size+))) "px"))
              (t (serialize-value value))))
+      ((and (consp value)
+            (member name '("transition-duration" "transition-delay" "animation-duration"
+                           "animation-delay")
+                    :test #'string=))
+       (join-strings (mapcar (lambda (s) (concat (format-px s) "s")) value) ", "))
+      ((and (consp value)
+            (member name '("transition-timing-function" "animation-timing-function")
+                    :test #'string=))
+       (join-strings (mapcar #'easing-string value) ", "))
+      ((and (consp value)
+            (member name '("transition-property" "animation-name" "animation-iteration-count"
+                           "animation-direction" "animation-fill-mode" "animation-play-state")
+                    :test #'string=))
+       (join-strings (mapcar (lambda (v)
+                               (cond ((stringp v) v)
+                                     ((realp v) (format-px v))
+                                     (t (string-downcase (symbol-name v)))))
+                             value)
+                     ", "))
       ((string= name "font-weight") (format nil "~D" (round value)))
       ((and (string= name "container-name") (consp value)) (join-strings value " "))
       ((and (eq value :auto) (member name '("min-width" "min-height") :test #'string=)
