@@ -12,7 +12,9 @@
 (defun open-test-browser (html)
   (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
         (clairn.script:*console-to-stderr* nil))
-    (clairn.browser:browser-navigate browser (concatenate 'string "data:text/html," html))
+    ;; (a "#" would start the fragment of the data: URL)
+    (clairn.browser:browser-navigate
+     browser (format nil "data:text/html,~{~A~^%23~}" (clairn.util:split-string html #\#)))
     (is-equal nil (clairn.browser::browser-error browser))
     (clairn.browser::browser-run-loop browser)
     browser))
@@ -30,3 +32,17 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "y500 side 0"
               (browser-js browser "mark.textContent + ' ' + document.elementFromPoint(10, 10).id + ' ' + side.getBoundingClientRect().top"))))
+
+#-clysm
+(deftest following-a-fragment-link-scrolls-to-its-target
+  ;; the id is not ASCII: the URL has it percent-encoded
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0'><a id=go href='#意味'>go</a><a id=up href='#top'>top</a><div style='height:2000px'></div><h2 id=意味 style='margin:0'>x</h2><div style='height:2000px'></div>")))
+    (browser-js browser "go.click()")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "0" (browser-js browser "String(document.getElementById('意味').getBoundingClientRect().top)"))
+    (clairn.browser:browser-back browser)
+    (is-equal "0" (browser-js browser "String(scrollY)"))
+    (browser-js browser "scrollTo(0, 500); up.click()")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "0" (browser-js browser "String(scrollY)"))))

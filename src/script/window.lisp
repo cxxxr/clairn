@@ -77,6 +77,29 @@
          (clairn.url:url-fragment new)
          (clairn.url:url-equal new old :fragment nil))))
 
+(defun scroll-to-fragment (fragment)
+  "Scroll to the element that FRAGMENT (as in the URL, percent-encoded)
+indicates: the element with that id, or the a element with that name; the
+top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
+  (let* ((document (window-document *window*))
+         (decoded (clairn.url:percent-decode-to-string fragment))
+         (target
+           (or (get-element-by-id document fragment)
+               (get-element-by-id document decoded)
+               (find-element document
+                             (lambda (e) (and (html-named-p e "a")
+                                              (equal (get-attribute e "name") decoded))))
+               (and (or (zerop (length decoded)) (string= (ascii-downcase decoded) "top"))
+                    :top)))
+         (host (window-host *window*)))
+    (when target
+      (let ((y (if (eq target :top)
+                   0
+                   (progn (flush-layout)
+                          (nth-value 1 (funcall (host-element-rect host) target))))))
+        (funcall (host-scroll-to host)
+                 (nth-value 0 (funcall (host-scroll-position host))) y)))))
+
 (defun navigate-to (string &key replace)
   "location.href = STRING and the like."
   (let* ((window *window*)
@@ -90,7 +113,10 @@
        (let ((old (current-url-string)))
          (unless (string= old resolved)
            (set-current-url resolved)
-           (funcall (host-history-push (window-host window)) resolved replace :null)
+           ;; (before scrolling: the history keeps where the old entry was scrolled to)
+           (funcall (host-history-push (window-host window)) resolved replace :null))
+         (scroll-to-fragment (clairn.url:url-fragment url))
+         (unless (string= old resolved)
            (queue-task
             (lambda ()
               (fire-event *window* "hashchange" :iface "HashChangeEvent"
