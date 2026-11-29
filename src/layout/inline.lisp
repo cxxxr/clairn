@@ -381,7 +381,9 @@ white space as its white-space property says."
        (t
         ;; an atomic inline: break opportunities before and after it
         (when (and *last-char* (not (char= *last-char* (code-char #xA0))))
-          (flush-word))
+          ;; (the inline boxes entered since the last content begin with
+          ;; this box, on its line)
+          (flush-word t))
         (push (make-part :atomic box) *word-parts*)
         ;; whether a line may end before it depends on where it is, not on
         ;; its own white-space

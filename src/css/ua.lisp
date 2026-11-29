@@ -115,8 +115,9 @@ select { background-color: field; border: 1px solid #767676; white-space: pre;
 button, input[type=button i], input[type=submit i], input[type=reset i],
 input[type=file i]::file-selector-button {
   background-color: buttonface; color: buttontext; border: 2px outset buttonborder;
-  padding: 1px 6px; text-align: center; cursor: default; white-space: pre;
-  box-sizing: border-box }
+  padding: 1px 6px; text-align: center; cursor: default; box-sizing: border-box }
+/* (the label of an input button is kept as written; a <button> inherits white-space) */
+input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre }
 input[type=checkbox i], input[type=radio i] {
   width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border-width: 1px;
   border-style: solid; cursor: default; box-sizing: border-box }
