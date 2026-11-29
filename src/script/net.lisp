@@ -1,0 +1,91 @@
+;;;; The network for scripts: the native under XMLHttpRequest and fetch
+;;;; (which the prelude writes in JavaScript), and text decoding.
+
+(in-package :clairn.script)
+
+(defun default-fetch (url &key (method "GET") headers body cache)
+  "Fetch with clairn.net.  Five values: status, reason, headers (alist),
+body (octets), final URL string; NIL when the request fails."
+  (declare (ignore cache))
+  (let ((response (handler-case
+                      (clairn.net:fetch url :method method :headers headers :body body)
+                    (error () nil))))
+    (and response
+         (values (clairn.net:response-status response)
+                 (clairn.net:response-reason response)
+                 (clairn.net:response-headers response)
+                 (clairn.net:response-body response)
+                 (let ((final (clairn.net:response-url response)))
+                   (cond ((null final) url)
+                         ((stringp final) final)
+                         (t (clairn.url:url-string final))))))))
+
+(defun value-octets (value)
+  "The octets of a request body: a string (as UTF-8), a BufferSource, or NIL."
+  (cond ((nullish value) nil)
+        ((stringp value) (string-to-utf8 (lisp-string value)))
+        ((clairn.js::buffer-source-bytes value))
+        (t (string-to-utf8 (str value)))))
+
+(defun octets-object (octets)
+  (clairn.js::make-uint8-array
+   (if (typep octets '(simple-array (unsigned-byte 8) (*)))
+       octets
+       (coerce octets '(simple-array (unsigned-byte 8) (*))))))
+
+(defun fetch-result (status reason headers body final)
+  (js-list (list (js-number status) (js-string (or reason ""))
+                 (js-list (mapcar (lambda (h)
+                                    (js-list (list (js-string (car h)) (js-string (cdr h)))))
+                                  headers))
+                 (octets-object (or body (make-octets 0)))
+                 (js-string final))))
+
+(defnative "fetch" ((url :str) (method :str) headers body (sync :bool) &optional callback)
+  ;; -> for a synchronous request: [status, reason, [[name, value]...], bytes, url] or null;
+  ;; else the callback gets that later.
+  (let* ((window *window*)
+         (resolved (or (resolve-url url) url))
+         (headers (mapcar (lambda (pair)
+                            (let ((v (js-array-to-vector pair)))
+                              (cons (str (svref v 0)) (str (svref v 1)))))
+                          (if (js-object-p headers) (js-array-to-list headers) '())))
+         (body (value-octets body))
+         (fetch (host-fetch (window-host window))))
+    (flet ((request ()
+             (funcall fetch resolved :method method :headers headers :body body)))
+      (cond
+        (sync
+         (multiple-value-bind (status reason response-headers response-body final) (request)
+           (if status
+               (fetch-result status reason response-headers response-body final)
+               :null)))
+        (t
+         (clairn.loop:start-async
+          (window-loop window)
+          #'request
+          (lambda (&optional status reason response-headers response-body final)
+            (unless (window-closed window)
+              (with-window (window)
+                (when (callable-p callback)
+                  (call-reporting callback :undefined
+                                  (if status
+                                      (fetch-result status reason response-headers
+                                                    response-body final)
+                                      :null)))))))
+         :undefined)))))
+
+(defnative "decodeText" (bytes (label :str))
+  (let* ((octets (or (clairn.js::buffer-source-bytes bytes) (make-octets 0)))
+         (encoding (or (clairn.encoding:get-encoding label) "UTF-8"))
+         (start (if (and (string= encoding "UTF-8") (>= (length octets) 3)
+                         (= (aref octets 0) #xEF) (= (aref octets 1) #xBB)
+                         (= (aref octets 2) #xBF))
+                    3 0)))
+    (js-string (clairn.encoding:decode octets encoding :start start))))
+
+(defnative "encodeText" ((string :str))
+  (octets-object (string-to-utf8 string)))
+
+(defnative "cookieGet" ()
+  (js-string (funcall (host-get-cookies (window-host *window*)))))

@@ -1,0 +1,119 @@
+;;;; Nodes, elements, collections, attributes, styles.
+
+(in-package :clairn.script.tests)
+
+(defparameter *page*
+  "<!doctype html><html><head><title>Test  page</title>
+<style>.box { color: red; display: none } #a { margin-top: 4px }</style></head>
+<body><div id=a class='x y' data-user-id=7>hello <b>world</b></div>
+<ul id=list><li>one<li class=sel>two<li>three</ul>
+<form id=f action='/go' name=ff><input name=q value=v><input type=checkbox name=c checked>
+<select name=s><option value=1>A<option value=2 selected>B</select>
+<textarea name=t>text</textarea><button id=btn>Go</button></form></body></html>")
+
+(deftest node-basics
+  (js-all *page*
+    "document.title" "Test page"
+    "document.nodeType + ' ' + document.nodeName + ' ' + document.documentElement.tagName" "9 #document HTML"
+    "document.body.parentNode === document.documentElement" "true"
+    "var a = document.getElementById('a'); a.textContent" "hello world"
+    "a.firstChild.nodeType + a.firstChild.nodeName + a.lastChild.nodeName" "3#textB"
+    "a.childNodes.length + ',' + a.children.length + ',' + a.childElementCount" "2,1,1"
+    "a === document.querySelector('#a') && a === document.body.firstElementChild" "true"
+    "a.contains(a.lastChild) + ',' + a.lastChild.contains(a) + ',' + a.isConnected" "true,false,true"
+    "a.compareDocumentPosition(a.lastChild) + ',' + a.lastChild.compareDocumentPosition(a)" "20,10"
+    "document.compatMode + ' ' + document.characterSet + ' ' + document.contentType" "CSS1Compat UTF-8 text/html"
+    "document.doctype.name + document.readyState" "htmlcomplete"
+    "a.ownerDocument === document && document.ownerDocument === null" "true"
+    "Object.prototype.toString.call(a) + (a instanceof HTMLElement) + (a instanceof Node) + (a instanceof EventTarget)"
+    "[object HTMLDivElement]truetruetrue"
+    "typeof Node.ELEMENT_NODE + a.ELEMENT_NODE + Node.DOCUMENT_POSITION_CONTAINS" "number18"))
+
+(deftest node-mutation
+  (js-all *page*
+    "var l = document.getElementById('list'); l.children.length" "3"
+    "var li = document.createElement('li'); li.textContent = 'four'; l.appendChild(li) === li" "true"
+    "l.children.length + l.lastElementChild.textContent" "4four"
+    "l.insertBefore(li, l.firstChild); l.firstElementChild.textContent" "four"
+    "l.removeChild(li); l.children.length + ',' + (li.parentNode === null)" "3,true"
+    "var f = document.createDocumentFragment(); f.append('t', document.createElement('i')); l.append(f); l.lastChild.nodeName + f.childNodes.length" "I0"
+    "l.lastChild.remove(); l.lastChild.remove(); l.children.length" "3"
+    "l.children[0].after('x', document.createElement('hr')); l.children[1].tagName" "HR"
+    "l.children[1].replaceWith(document.createElement('br')); l.children[1].tagName" "BR"
+    "l.children[1].remove(); l.firstElementChild.nextSibling.remove(); l.children.length" "3"
+    "try { l.appendChild(document.body) } catch (e) { e.name + e.code + (e instanceof DOMException) }" "HierarchyRequestError3true"
+    "try { l.removeChild(document.body) } catch (e) { e.name }" "NotFoundError"
+    "try { l.appendChild(null) } catch (e) { e.constructor.name }" "TypeError"
+    "var c = l.cloneNode(true); c.children.length + ',' + (c === l) + ',' + c.isEqualNode(l) + ',' + c.id" "3,false,true,list"
+    "l.replaceChildren(); l.childNodes.length" "0"
+    "l.innerHTML = '<li>a</li><li>b</li>'; l.children.length + l.outerHTML" "2<ul id=\"list\"><li>a</li><li>b</li></ul>"
+    "l.insertAdjacentHTML('beforeend', '<li>c</li>'); l.insertAdjacentHTML('afterbegin', '<li>z</li>'); l.textContent" "zabc"
+    "l.textContent = 'plain <b>'; l.innerHTML" "plain &lt;b&gt;"
+    "var t = document.createTextNode('abcdef'); t.splitText(2).data + t.data + t.length" "cdefab2"
+    "t.appendData('X'); t.insertData(0, '>'); t.deleteData(1, 1); t.replaceData(0, 1, '<<'); t.data" "<<bX"
+    "document.createComment('c').nodeType + document.createElementNS('http://www.w3.org/2000/svg', 'svg').namespaceURI" "8http://www.w3.org/2000/svg"
+    "l.textContent = ''; l.append('a'); l.append('b'); l.normalize(); l.childNodes.length + l.firstChild.data" "1ab"))
+
+(deftest attributes-and-classes
+  (js-all *page*
+    "var a = document.getElementById('a'); a.id + a.className + a.getAttribute('class')" "ax yx y"
+    "a.setAttribute('TITLE', 't'); a.getAttribute('title') + a.title + a.hasAttribute('title')" "tttrue"
+    "a.attributes.length + a.attributes[0].name + a.attributes.title.value + a.getAttributeNames().join()" "4idtid,class,data-user-id,title"
+    "a.removeAttribute('title'); a.hasAttribute('title') + ',' + a.getAttribute('title')" "false,null"
+    "a.toggleAttribute('hidden') + ',' + a.hidden + ',' + a.toggleAttribute('hidden') + ',' + a.hidden" "true,true,false,false"
+    "a.classList.add('z', 'x'); a.classList.remove('y'); a.className + a.classList.length + a.classList.contains('z')" "x z2true"
+    "a.classList.toggle('q') + ',' + a.classList.toggle('q') + ',' + a.classList.toggle('w', true) + ',' + [...a.classList].join('|')" "true,false,true,x|z|w"
+    "a.classList.replace('w', 'v') + a.classList.item(2) + a.classList.value" "truevx z v"
+    "try { a.classList.add('a b') } catch (e) { e.name }" "InvalidCharacterError"
+    "a.dataset.userId + ',' + ('userId' in a.dataset) + ',' + Object.keys(a.dataset).join()" "7,true,userId"
+    "a.dataset.fooBar = 'q'; delete a.dataset.userId; a.getAttribute('data-foo-bar') + a.hasAttribute('data-user-id')" "qfalse"
+    "a.matches('div.x') + ',' + a.matches('p') + ',' + (a.lastChild.closest('#a') === a) + ',' + (a.closest('p') === null)" "true,false,true,true"
+    "try { a.matches('!!') } catch (e) { e.name }" "SyntaxError"
+    "document.querySelectorAll('li').length + ',' + document.getElementsByTagName('li').length + ',' + document.getElementsByClassName('sel')[0].textContent" "3,3,two"
+    "var live = document.getElementsByTagName('li'); document.getElementById('list').appendChild(document.createElement('li')); live.length" "4"
+    "[...document.querySelectorAll('li')].length + ',' + Array.from(live).length + ',' + typeof document.querySelectorAll('li').forEach" "4,4,function"))
+
+(deftest styles
+  (js-all *page*
+    "var a = document.getElementById('a'); a.style.cssText" ""
+    "a.style.color = 'blue'; a.style.marginLeft = '2px'; a.style.cssText + '|' + a.getAttribute('style')" "color: blue; margin-left: 2px;|color: blue; margin-left: 2px;"
+    "a.style.setProperty('--x', '1'); a.style.getPropertyValue('--x') + a.style.length + a.style[0]" "13color"
+    "a.style.removeProperty('color') + ',' + a.style.color + ',' + ('color' in a.style) + ',' + ('colour' in a.style)" "blue,,true,false"
+    "a.style.margin = '1px 2px'; a.style.marginTop + a.style.marginRight + a.style.marginBottom" "1px2px1px"
+    "a.style.display = 'bogus'; a.style.display" ""
+    "a.setAttribute('style', 'width: 10px'); a.style.width + a.style.cssFloat" "10px"
+    "var sheet = document.styleSheets[0]; sheet.cssRules.length + sheet.cssRules[0].selectorText + sheet.cssRules[0].style.color" "2.boxred"
+    "sheet.insertRule('.box { display: inline }', sheet.cssRules.length); sheet.cssRules.length + sheet.cssRules[2].cssText" "3.box { display: inline; }"
+    "sheet.deleteRule(2); sheet.cssRules.length" "2"
+    "var s = document.createElement('style'); s.textContent = '.box { display: flex !important }'; document.head.appendChild(s); document.styleSheets.length + (s.sheet === document.styleSheets[1]).toString()" "2true"
+    "s.remove(); document.styleSheets.length" "1"
+    "CSS.supports('display', 'grid') + ',' + CSS.supports('display: bogus') + ',' + CSS.escape('a b')" "true,false,a\\ b"))
+
+(defun fonts-available-p ()
+  "False where text cannot be measured (clysm on Node.js, without a canvas)."
+  (ignore-errors (clairn.platform:open-font '(:sans-serif) 16 400 nil)))
+
+(deftest computed-styles
+  (when (fonts-available-p)
+    (js-all *page*
+      "var a = document.getElementById('a'); a.setAttribute('style', 'width: 10px'); getComputedStyle(a).marginTop + ',' + getComputedStyle(a).display + ',' + getComputedStyle(a).getPropertyValue('width')" "4px,block,10px"
+      "a.className = 'box'; getComputedStyle(a).display + ',' + getComputedStyle(a).color" "none,rgb(255, 0, 0)"
+      "var sheet = document.styleSheets[0]; sheet.insertRule('.box { display: inline }', sheet.cssRules.length); getComputedStyle(a).display" "inline"
+      "sheet.deleteRule(2); getComputedStyle(a).display" "none"
+      "var s = document.createElement('style'); s.textContent = '.box { display: flex !important }'; document.head.appendChild(s); getComputedStyle(a).display" "flex"
+      "s.remove(); getComputedStyle(a).display" "none")))
+
+(deftest form-controls
+  (js-all *page*
+    "var f = document.getElementById('f'); f.elements.length + f.elements.q.value + f.q.value + f.length" "5vv5"
+    "f.q.value = 'new'; f.q.value + f.q.getAttribute('value') + f.q.defaultValue" "newvv"
+    "f.c.checked + ',' + f.c.value; " "true,on"
+    "f.c.checked = false; f.c.checked + ',' + f.c.hasAttribute('checked') + ',' + f.c.defaultChecked" "false,true,true"
+    "f.s.value + f.s.selectedIndex + f.s.options.length + f.s.options[1].selected + f.s.selectedOptions[0].text" "212trueB"
+    "f.s.value = '1'; f.s.selectedIndex + f.s.options[0].selected.toString()" "0true"
+    "f.t.value + f.t.defaultValue + f.t.type; " "texttexttextarea"
+    "f.t.value = 'changed'; f.t.value + f.t.textContent" "changedtext"
+    "new URLSearchParams(new FormData(f)).toString()" "q=new&s=1&t=changed"
+    "f.reset(); f.q.value + f.c.checked + f.s.value + f.t.value" "vtrue2text"
+    "f.action + ' ' + f.method + ' ' + document.forms[0].name + ' ' + (document.forms.length)" "https://example.com/go get ff 1"
+    "document.getElementById('btn').type + document.getElementById('btn').form.id + f.q.form.id" "submitff"))

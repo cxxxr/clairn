@@ -219,21 +219,55 @@
   :serial t
   :components ((:file "paint")))
 
+;;; ---- scripting: the DOM and the Web APIs for JavaScript
+
+(defsystem "clairn/script"
+  :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
+  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js")
+  :pathname "src/script/"
+  :serial t
+  :components ((:file "package")
+               (:file "binding")
+               (:file "events")
+               (:file "node")
+               (:file "collections")
+               (:file "element")
+               (:file "html")
+               (:file "style")
+               (:file "window")
+               (:file "observers")
+               (:file "net")
+               (:file "prelude-source")
+               (:file "loader")
+               (:file "interaction")))
+
+(defsystem "clairn/script-tests"
+  :depends-on ("clairn/script")
+  :pathname "tests/script/"
+  :serial t
+  :components ((:file "package")
+               (:file "dom")
+               (:file "events")
+               (:file "window")))
+
 ;;; ---- the browser
 
 (defsystem "clairn"
   :description "A web browser written from scratch in Common Lisp"
   :license "MIT"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/layout" "clairn/paint")
+  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/layout" "clairn/paint"
+               "clairn/script")
   :pathname "src/"
   :serial t
   :components ((:module "browser"
                 :serial t
                 :components ((:file "loader")
+                             (:file "scripting")
                              (:file "window")
                              (:file "fonts")))
                (:file "main")
                (:file "check")))
 
 (defsystem "clairn/tests"
-  :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"))
+  :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"
+               "clairn/script-tests"))

@@ -1,0 +1,245 @@
+;;;; Pages whose scripts run: the host interface that clairn.script asks
+;;;; (layout, navigation, the network), and keeping style, layout and paint
+;;;; up to date when scripts change the document.
+;;;;
+;;;; Scripts only mark the page dirty (PAGE-SHEETS-DIRTY, -STYLE-DIRTY,
+;;;; -LAYOUT-DIRTY).  PAGE-FLUSH brings it up to date: before a
+;;;; layout-dependent API answers, and before painting.
+
+(in-package :clairn.browser)
+
+(defvar *script-log* t "When true, alerts are written to *ERROR-OUTPUT*.")
+
+(defun page-hook (page name)
+  (getf (page-hooks page) name))
+
+(defun request-redraw (page)
+  (let ((hook (page-hook page :redraw)))
+    (when hook (funcall hook))))
+
+(defun page-dirty-p (page)
+  (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
+      (page-paint-dirty page)))
+
+(defun page-invalidate (page kind node)
+  (declare (ignorable node))
+  (case kind
+    (:sheets (setf (page-sheets-dirty page) t))
+    ((:text :control) (setf (page-layout-dirty page) t))
+    (t (setf (page-style-dirty page) t)))
+  (request-redraw page))
+
+(defun page-flush (page)
+  "Bring the styles and the layout of PAGE up to date.  True when anything was done."
+  (when (and (page-engine page) (not (page-flushing page))
+             (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)))
+    (setf (page-flushing page) t)
+    (unwind-protect
+         (let ((document (page-document page)))
+           (when (page-sheets-dirty page)
+             (setf (page-sheets-dirty page) nil)
+             (clairn.css:engine-set-author-sheets
+              (page-engine page)
+              (append (collect-stylesheets document)
+                      (and (page-window page)
+                           (clairn.script:with-window ((page-window page))
+                             (clairn.script:document-adopted-stylesheets document)))))
+             (setf (page-style-dirty page) t))
+           (when (page-style-dirty page)
+             (setf (page-style-dirty page) nil)
+             (restyle-page page)
+             (setf (page-layout-dirty page) t))
+           (when (page-layout-dirty page)
+             (setf (page-layout-dirty page) nil)
+             (load-images page)
+             (layout-page page)
+             (setf (page-paint-dirty page) t)
+             (when (page-window page)
+               (clairn.script:notify-layout-done (page-window page)))))
+      (setf (page-flushing page) nil))
+    t))
+
+;;; ---- what scripts ask about layout
+
+(defun element-metric (page element kind)
+  (let* ((document (page-document page))
+         (box (clairn.dom:element-box element))
+         (root (clairn.dom:document-element document)))
+    (flet ((viewport-extent (accessor size)
+             (let ((boxes (page-boxes page)))
+               (max size (if boxes (funcall accessor boxes) 0d0)))))
+      (cond
+        ((eq kind :offset-parent)
+         (and box (not (eq element root)) (not (eq element (clairn.dom:document-body document)))
+              (or (do ((p (clairn.dom:node-parent element) (clairn.dom:node-parent p)))
+                      ((not (clairn.dom:element-p p)) nil)
+                    (let ((style (clairn.dom:element-style p)))
+                      (when (and style
+                                 (not (eq (svref style clairn.css:+position+) :static)))
+                        (return p))))
+                  (clairn.dom:document-body document))))
+        ((eq element root)
+         (ecase kind
+           (:client-width (page-width page))
+           (:client-height (page-height page))
+           ((:client-top :client-left) 0)
+           (:scroll-width (viewport-extent #'clairn.layout:box-scroll-width (page-width page)))
+           (:scroll-height (viewport-extent #'clairn.layout:box-scroll-height
+                                            (page-height page)))))
+        ((null box) 0)
+        ((member (clairn.layout:box-kind box) '(:inline :text :br)) 0)
+        (t
+         (let ((client-width (- (clairn.layout:box-width box) (clairn.layout:box-border-left box)
+                                (clairn.layout:box-border-right box)))
+               (client-height (- (clairn.layout:box-height box)
+                                 (clairn.layout:box-border-top box)
+                                 (clairn.layout:box-border-bottom box))))
+           (ecase kind
+             (:client-width client-width)
+             (:client-height client-height)
+             (:client-top (clairn.layout:box-border-top box))
+             (:client-left (clairn.layout:box-border-left box))
+             (:scroll-width (max client-width (clairn.layout:box-scroll-width box)))
+             (:scroll-height (max client-height (clairn.layout:box-scroll-height box))))))))))
+
+(defun script-fetch (url &key (method "GET") headers body cache)
+  "The fetch of the host interface: status, reason, headers, body, final URL."
+  (let ((response (if (and cache (string= method "GET") (null body))
+                      (fetch-resource url)
+                      (handler-case
+                          (progn
+                            (when *log-fetches*
+                              (format *error-output* "~&; fetch ~A ~A~%" method url))
+                            (clairn.net:fetch url :method method :headers headers :body body))
+                        (error () nil)))))
+    (and response
+         (values (clairn.net:response-status response)
+                 (clairn.net:response-reason response)
+                 (clairn.net:response-headers response)
+                 (clairn.net:response-body response)
+                 (let ((final (clairn.net:response-url response)))
+                   (cond ((null final) url)
+                         ((stringp final) final)
+                         (t (clairn.url:url-string final))))))))
+
+(defun make-page-host (page)
+  (flet ((hook (name) (page-hook page name)))
+    (clairn.script:make-host
+     :flush-layout (lambda () (page-flush page))
+     :invalidate (lambda (kind node) (page-invalidate page kind node))
+     :element-rect (lambda (element) (clairn.layout:element-rect element))
+     :element-metric (lambda (element kind) (element-metric page element kind))
+     :viewport-size (lambda () (values (page-width page) (page-height page)))
+     :scroll-position (lambda () (values 0 (page-scroll-y page)))
+     :scroll-to (lambda (x y)
+                  (declare (ignore x))
+                  (let ((f (hook :scroll-to)))
+                    (if f
+                        (funcall f y)
+                        (setf (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
+     :hit-test (lambda (x y)
+                 (and (page-boxes page)
+                      (clairn.layout:hit-test (page-boxes page) x (+ y (page-scroll-y page)))))
+     :navigate (lambda (url &rest keys)
+                 (let ((f (hook :navigate)))
+                   (if f
+                       (apply f url keys)
+                       (setf (getf (page-data page) :pending-navigation) (cons url keys)))))
+     :history-push (lambda (url replace state)
+                     (let ((f (hook :history-push)))
+                       (when f (funcall f url replace state))))
+     :history-go (lambda (delta)
+                   (let ((f (hook :history-go)))
+                     (when f (funcall f delta))))
+     :history-length (lambda ()
+                       (let ((f (hook :history-length)))
+                         (if f (funcall f) 1)))
+     :alert (lambda (message)
+              (when *script-log* (format *error-output* "~&[alert] ~A~%" message)))
+     :confirm (lambda (message)
+                (when *script-log* (format *error-output* "~&[confirm] ~A~%" message))
+                t)
+     :prompt (lambda (message default)
+               (when *script-log* (format *error-output* "~&[prompt] ~A~%" message))
+               default)
+     :fetch #'script-fetch
+     :get-cookies (lambda ()
+                    (or (ignore-errors (clairn.net::cookie-header-for (page-url page))) ""))
+     :set-cookie (lambda (string)
+                   (ignore-errors (clairn.net::store-cookie (page-url page) string)))
+     :title-changed (lambda ()
+                      (let ((f (hook :title-changed)))
+                        (when f (funcall f))))
+     :style-engine (lambda () (page-engine page)))))
+
+;;; ---- loading
+
+(defun load-page-with-scripts (response width height)
+  "A PAGE for the fetched RESPONSE, its scripts run up to DOMContentLoaded."
+  (let ((final (clairn.net:response-url response)))
+    (multiple-value-bind (text encoding) (clairn.net:decode-document response)
+      (let* ((document (clairn.dom:make-document :url final :encoding encoding))
+             (loop (clairn.loop:make-event-loop))
+             (page (make-page :url final :document document :response response
+                              :encoding encoding :width width :height height
+                              :scripting t :loop loop))
+             (window (clairn.script:make-window document :host (make-page-host page)
+                                                         :loop loop :url final)))
+        (setf (page-window page) window)
+        ;; an engine from the start: scripts may ask for styles while the
+        ;; document is still being parsed
+        (setf (page-engine page)
+              (clairn.css:make-style-engine document :author-sheets '()
+                                                     :width width :height height
+                                                     :scripting t)
+              (page-sheets-dirty page) t)
+        (handler-case
+            (clairn.script:load-document-with-scripts
+             window text :encoding encoding
+             :prefetch (lambda (urls) (clairn.platform:pmap #'fetch-resource urls)))
+          (error (e)
+            (format *error-output* "~&; error while loading scripts: ~A~%" e)))
+        (setf (page-sheets-dirty page) t)
+        (page-flush page)
+        page))))
+
+(defun run-page-loop (page &key (max-ms 5000))
+  "Drive the event loop of PAGE until it has nothing to do (at most
+MAX-MS), then bring the page up to date."
+  (when (page-loop page)
+    (let ((start (clairn.platform:current-time-ms)))
+      (loop repeat 4
+            do (clairn.loop:run-until-idle
+                (page-loop page)
+                :max-ms (max 0 (- max-ms (- (clairn.platform:current-time-ms) start))))
+               (unless (page-flush page) (return))
+               (when (> (- (clairn.platform:current-time-ms) start) max-ms) (return)))))
+  page)
+
+(defun page-errors (page)
+  "The messages of the uncaught exceptions of PAGE's scripts, oldest first."
+  (and (page-window page)
+       (reverse (clairn.script:window-errors (page-window page)))))
+
+(defun page-eval (page source)
+  "Run the script SOURCE in PAGE; its value as a string."
+  (if (page-window page)
+      (handler-case (clairn.script:window-eval-string (page-window page) source)
+        (error (e) (format nil "error: ~A" e)))
+      "error: the page has no scripting"))
+
+(defun load-page-settled (url &key (width 1280) (height 720) (scripting t) (max-ms 8000))
+  "LOAD-PAGE, then the event loop until it is idle; a navigation that the
+scripts ask for meanwhile is followed."
+  (let ((page (load-page url :width width :height height :scripting scripting)))
+    (when scripting
+      (loop repeat 5
+            do (run-page-loop page :max-ms max-ms)
+               (let ((pending (getf (page-data page) :pending-navigation)))
+                 (unless pending (return))
+                 (clairn.script:destroy-window (page-window page))
+                 (setf page (apply #'load-page (first pending)
+                                   :width width :height height :scripting t
+                                   (loop for (k v) on (rest pending) by #'cddr
+                                         unless (eq k :replace) append (list k v)))))))
+    page))

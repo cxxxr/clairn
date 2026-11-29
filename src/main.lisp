@@ -8,6 +8,13 @@
 
 (defvar *commands* (make-hash-table :test 'equal))
 
+(defvar *scripting* t
+  "True when the pages run their scripts; the option --nojs turns it off.")
+
+(defun load-page* (url &key (width 1280) (height 720))
+  "The page at URL for a command: with scripts (run until the page is idle) or without."
+  (clairn.browser:load-page-settled url :width width :height height :scripting *scripting*))
+
 (defmacro define-command (name (&rest lambda-list) documentation &body body)
   `(setf (gethash ,name *commands*)
          (cons ,documentation (lambda ,lambda-list ,@body))))
@@ -26,6 +33,18 @@
             encoding (length text))
     (write-string text)
     (fresh-line)))
+
+(define-command "dump-dom-js" (url)
+  "dump-dom-js URL: print the DOM tree of the page after its scripts ran"
+  (let* ((*scripting* t)
+         (page (load-page* url))
+         (document (clairn.browser:page-document page)))
+    (format t "#document ~A (~(~A~), ~A)~%"
+            (clairn.url:url-string (clairn.browser:page-url page))
+            (clairn.dom:document-mode document) (clairn.browser:page-encoding page))
+    (clairn.dom:dump-tree document)
+    (dolist (e (clairn.browser:page-errors page))
+      (format *error-output* "~&; script error: ~A~%" e))))
 
 (define-command "dump-dom" (url)
   "dump-dom URL: print the DOM tree of the page (html5lib format)"
@@ -87,8 +106,7 @@
 
 (define-command "rects" (url &optional (width "1280") (height "720"))
   "rects URL [WIDTH HEIGHT]: print the border box of every element as JSON lines"
-  (let* ((page (clairn.browser:load-page url :width (parse-integer width)
-                                             :height (parse-integer height)))
+  (let* ((page (load-page* url :width (parse-integer width) :height (parse-integer height)))
          (index 0))
     (clairn.browser:load-images page)
     (clairn.browser:layout-page page)
@@ -109,9 +127,13 @@
 (define-command "screenshot" (url file &optional (width "1280") (height "720") (full ""))
   "screenshot URL FILE.png [WIDTH HEIGHT [full]]: draw the page into a PNG file"
   (let* ((width (parse-integer width)) (height (parse-integer height))
-         (page (clairn.browser:load-page url :width width :height height)))
+         (page (load-page* url :width width :height height)))
     (clairn.browser:load-images page)
-    (let* ((viewport (clairn.browser:layout-page page))
+    (let* ((viewport (if *scripting*
+                         (progn (clairn.browser:page-flush page)
+                                (or (clairn.browser:page-boxes page)
+                                    (clairn.browser:layout-page page)))
+                         (clairn.browser:layout-page page)))
            (items (clairn.browser:paint-page page))
            (canvas-height (if (string= full "full")
                               (min 20000 (ceiling (clairn.layout:box-scroll-height viewport)))
@@ -128,8 +150,18 @@
 browser without a window (click X Y, scroll DY, back, forward, screenshot FILE,
 print-url ...; see RUN-BROWSER-SCRIPT)"
   (if script
-      (clairn.browser:run-browser-script url script)
-      (clairn.browser:run-browser url)))
+      (clairn.browser:run-browser-script url script :scripting *scripting*)
+      (clairn.browser:run-browser url :scripting *scripting*)))
+
+(define-command "eval" (url &rest sources)
+  "eval URL JS...: load the page with its scripts, then print the value of each script JS"
+  (let* ((*scripting* t)
+         (page (load-page* url)))
+    (dolist (source sources)
+      (write-utf8-line (clairn.browser:page-eval page source))
+      (clairn.browser:run-page-loop page :max-ms 2000))
+    (dolist (e (clairn.browser:page-errors page))
+      (format *error-output* "~&; script error: ~A~%" e))))
 
 (define-command "time" (url &optional (width "1280") (height "720"))
   "time URL: load the page and print how long each stage takes"
@@ -173,7 +205,9 @@ print-url ...; see RUN-BROWSER-SCRIPT)"
       (dolist (key (sort (hash-keys *commands*) #'string<))
         (format *error-output* "  ~A~%" (car (gethash key *commands*))))
       (return-from run-command nil))
-    (apply (cdr command) args)
+    (let ((*scripting* (and *scripting* (not (member "--nojs" args :test #'string=))))
+          (args (remove "--nojs" args :test #'string=)))
+      (apply (cdr command) args))
     t))
 
 (defun main (&optional (args nil args-p))

@@ -1,0 +1,96 @@
+;;;; The window: timers, location, storage, URL, fetch, observers, scripts.
+
+(in-package :clairn.script.tests)
+
+(deftest window-basics
+  (js-all "<!doctype html><body><div id=named></div></body>"
+    "(window === self) + ',' + (window === globalThis) + ',' + (window.window === window) + ',' + (top === window) + ',' + (this === window)" "true,true,true,true,true"
+    "typeof setTimeout + typeof addEventListener + typeof innerWidth + typeof document + typeof navigator.userAgent" "functionfunctionnumberobjectstring"
+    "named.id + ',' + typeof nothingAtAll + ',' + (window.nothingAtAll === undefined)" "named,undefined,true"
+    "(window instanceof Window) + ',' + (window instanceof EventTarget) + ',' + Object.prototype.toString.call(window)" "true,true,[object Window]"
+    "location.href + ' ' + location.protocol + ' ' + location.host + ' ' + location.pathname + ' ' + location.search + ' ' + location.hash + ' ' + location.origin"
+    "https://example.com/dir/page.html?q=1#frag https: example.com /dir/page.html ?q=1 #frag https://example.com"
+    "history.pushState({a: 1}, '', '/other?x'); location.href + history.state.a + document.URL" "https://example.com/other?x1https://example.com/other?x"
+    "history.replaceState(null, '', '#h'); location.hash + history.state" "#hnull"
+    "localStorage.setItem('k', 'v'); localStorage.x = 1; localStorage.getItem('k') + localStorage.x + localStorage.length + Object.keys(localStorage).join()" "v12k,x"
+    "localStorage.removeItem('k'); delete localStorage.x; localStorage.length + ',' + localStorage.getItem('k') + ',' + sessionStorage.length" "0,null,0"
+    "matchMedia('(min-width: 100px)').matches + ',' + matchMedia('(max-width: 100px)').matches + ',' + matchMedia('print').matches" "true,false,false"
+    "btoa('abc') + atob('YWJj') + typeof structuredClone + typeof crypto.randomUUID() + crypto.getRandomValues(new Uint8Array(4)).length" "YWJjabcfunctionstring4"
+    "performance.now() >= 0 && performance.mark('m').name" "m"
+    "typeof requestAnimationFrame + typeof requestIdleCallback + typeof queueMicrotask + typeof getSelection + typeof IntersectionObserver + typeof ResizeObserver + typeof Worker + typeof MessageChannel" "functionfunctionfunctionfunctionfunctionfunctionfunctionfunction"))
+
+(deftest timers-and-microtasks
+  (js-all "<!doctype html><body></body>"
+    "var log = []; setTimeout(() => log.push('t2'), 20); setTimeout(() => log.push('t1'), 0); Promise.resolve().then(() => log.push('micro')); queueMicrotask(() => log.push('micro2')); log.push('sync'); 'x'" "x"
+    "log.join()" "sync,micro,micro2,t1,t2"
+    "log = []; var id = setTimeout(() => log.push('no'), 0); clearTimeout(id); var n = 0; var iv = setInterval(() => { log.push('i' + n); if (++n == 3) clearInterval(iv) }, 1); 'x'" "x"
+    "log.join()" "i0,i1,i2"
+    "log = []; requestAnimationFrame(t => log.push(typeof t)); setTimeout('log.push(\"str\")', 0); setTimeout((a, b) => log.push(a + b), 0, 1, 2); 'x'" "x"
+    "log.join()" "str,3,number"
+    "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push('msg' + e.data.v); mc.port2.postMessage({v: 7}); window.addEventListener('message', e => log.push('win' + e.data)); postMessage('p', '*'); 'x'" "x"
+    "log.join()" "msg7,winp"))
+
+(deftest url-and-encoding
+  (js-all "<!doctype html><body></body>"
+    "var u = new URL('../a/b?x=1&y=2#h', 'https://user:pw@example.org:8080/dir/file'); u.href" "https://user:pw@example.org:8080/a/b?x=1&y=2#h"
+    "[u.protocol, u.host, u.hostname, u.port, u.pathname, u.search, u.hash, u.origin, u.username].join(' ')" "https: example.org:8080 example.org 8080 /a/b ?x=1&y=2 #h https://example.org:8080 user"
+    "u.searchParams.get('y') + u.searchParams.has('z'); " "2false"
+    "u.searchParams.append('z', 'a b'); u.search + ' ' + u.href" "?x=1&y=2&z=a+b https://user:pw@example.org:8080/a/b?x=1&y=2&z=a+b#h"
+    "u.hash = 'new'; u.pathname = '/p'; u.href" "https://user:pw@example.org:8080/p?x=1&y=2&z=a+b#new"
+    "try { new URL('nope') } catch (e) { e.constructor.name + URL.canParse('nope') + URL.canParse('a', 'http://x/') }" "TypeErrorfalsetrue"
+    "var p = new URLSearchParams({a: '1', b: 'あ'}); p.set('a', '2'); p.delete('zz'); [...p].join('|') + p.toString()" "a,2|b,あa=2&b=%E3%81%82"
+    "new TextDecoder().decode(new TextEncoder().encode('日本語'))" "日本語"
+    "var h = new Headers({'Content-Type': 'text/plain'}); h.append('X-A', '1'); h.get('content-type') + h.has('x-a') + [...h.keys()].join()" "text/plaintruecontent-type,x-a"
+    "new Blob(['ab', 'c']).size + new File(['x'], 'n.txt', {type: 'text/plain'}).name" "3n.txt"))
+
+(deftest fetch-and-xhr
+  (js-all "<!doctype html><body></body>"
+    "var out = []; fetch('data:text/plain,hello%20fetch').then(r => { out.push(r.status + r.ok.toString()); return r.text() }).then(t => out.push(t)).catch(e => out.push('error ' + e)); 'x'" "x"
+    "out.join()" "200true,hello fetch"
+    "out = []; fetch('data:application/json,{\"a\":[1,2]}').then(r => r.json()).then(j => out.push(j.a.length)); 'x'" "x"
+    "out.join()" "2"
+    "out = []; var x = new XMLHttpRequest(); x.open('GET', 'data:text/plain,xhr-body'); x.onreadystatechange = () => out.push(x.readyState); x.onload = () => out.push(x.status + x.responseText); x.send(); 'x'" "x"
+    "out.join()" "2,3,4,200xhr-body"
+    "var s = new XMLHttpRequest(); s.open('GET', 'data:text/plain,sync', false); s.send(); s.responseText + s.readyState" "sync4"
+    "out = []; fetch('data:text/plain,a', {signal: AbortSignal.abort()}).catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "AbortError"
+    "new Response('body', {status: 201}).status + new Request('/x', {method: 'post'}).method + new Request('/x').url" "201POSThttps://example.com/x"))
+
+(deftest observers-and-custom-elements
+  (js-all "<!doctype html><body><div id=a></div><x-early></x-early></body>"
+    "var a = document.getElementById('a'), log = []; var mo = new MutationObserver(rs => rs.forEach(r => log.push(r.type + (r.attributeName || '') + r.addedNodes.length + r.removedNodes.length + (r.oldValue || '')))); mo.observe(a, {childList: true, attributes: true, attributeOldValue: true, characterData: true, subtree: true}); a.setAttribute('k', '1'); a.setAttribute('k', '2'); a.textContent = 'x'; a.firstChild.data = 'y'; a.firstChild.remove(); log.length" "0"
+    "log.join()" "attributesk00,attributesk001,childList10,characterData00,childList01"
+    "mo.disconnect(); a.setAttribute('k', '3'); mo.takeRecords().length" "0"
+    "log = []; class XE extends HTMLElement { static observedAttributes = ['v']; constructor() { super(); log.push('ctor') } connectedCallback() { log.push('connected') } disconnectedCallback() { log.push('disconnected') } attributeChangedCallback(n, o, v) { log.push(n + o + v) } hello() { return 'hi' } }; customElements.define('x-early', XE); log.join()" "ctor,connected"
+    "var e = document.querySelector('x-early'); (e instanceof XE) + e.hello() + (customElements.get('x-early') === XE)" "truehitrue"
+    "log = []; var n = document.createElement('x-early'); n.setAttribute('v', '1'); a.appendChild(n); n.remove(); log.join()" "ctor,vnull1,connected,disconnected"
+    "log = []; a.innerHTML = '<x-early v=q></x-early>'; log.join() + (a.firstChild instanceof XE)" "ctor,vnullq,connectedtrue"
+    "var made = new XE(); made.localName + made.hello()" "x-earlyhi"
+    "var done = ''; customElements.whenDefined('x-late').then(() => done = 'late'); customElements.define('x-late', class extends HTMLElement {}); 'x'" "x"
+    "done" "late"
+    "var host = document.createElement('div'); var root = host.attachShadow({mode: 'open'}); root.innerHTML = '<slot></slot>'; (host.shadowRoot === root) + root.host.tagName + root.childNodes.length + root.mode" "trueDIV1open"))
+
+(deftest script-loading
+  (let ((w (make-test-window "<!doctype html><head><script>var order = ['head']; document.addEventListener('DOMContentLoaded', () => order.push('DCL')); window.addEventListener('load', () => order.push('load'));</script>
+<script defer src='data:text/javascript,order.push(\"defer\")'></script>
+<script src='data:text/javascript,order.push(\"external\" + (document.currentScript.src.length > 0))'></script></head>
+<body><script>order.push('body' + document.body.childNodes.length + document.readyState); document.write('<p id=w>written</p>');</script>
+<script type='text/template'>order.push('template')</script>
+<script type=module>order.push('module' + (document.currentScript === null))</script>
+<script>order.push('after-write' + !!document.getElementById('w'))</script>
+<script>throw new Error('one bad script')</script>
+<script>order.push('still running')</script>
+<noscript><p id=ns>no script</p></noscript></body>")))
+    (is-equal "head,externaltrue,body1loading,after-writetrue,still running,defer,moduletrue,DCL,load"
+              (js w "order.join()"))
+    (is-equal "null" (js w "String(document.getElementById('ns'))"))
+    (is-equal 1 (length (clairn.script:window-errors w)))
+    (is-equal "dyn" (progn
+                      (js w "var s = document.createElement('script'); s.textContent = 'window.dyn = \"dyn\"'; document.body.appendChild(s);")
+                      (js w "dyn")))
+    (is-equal "1,loaded" (progn
+                           (js w "var e = document.createElement('script'); e.src = 'data:text/javascript,window.ext = 1'; e.onload = () => window.extLoaded = 'loaded'; document.head.appendChild(e);")
+                           (js w "ext + ',' + extLoaded")))
+    (is-equal "undefined" (progn
+                            (js w "document.body.insertAdjacentHTML('beforeend', '<script>window.inner = 1</scr' + 'ipt>')")
+                            (js w "typeof inner")))))

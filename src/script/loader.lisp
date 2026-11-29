@@ -1,0 +1,340 @@
+;;;; Running scripts: while the document is parsed (the parser's script
+;;;; hook), deferred and asynchronous ones, modules, scripts that scripts
+;;;; insert; and the life cycle of the document (DOMContentLoaded, load).
+
+(in-package :clairn.script)
+
+(setf *prelude-function*
+      (lambda (window host-object)
+        (let ((f (evaluate *prelude-source* :name "clairn:prelude")))
+          (setf (window-helpers window) (call-function f :undefined host-object)))))
+
+;;; ---- what a script element is
+
+(defparameter *javascript-types*
+  '("text/javascript" "application/javascript" "application/ecmascript" "text/ecmascript"
+    "application/x-javascript" "application/x-ecmascript" "text/javascript1.0"
+    "text/javascript1.1" "text/javascript1.2" "text/javascript1.3" "text/javascript1.4"
+    "text/javascript1.5" "text/jscript" "text/livescript" "text/x-javascript"
+    "text/x-ecmascript"))
+
+(defun script-kind (element)
+  ":CLASSIC, :MODULE, :IMPORTMAP, or NIL for a data block."
+  (let ((type (get-attribute element "type"))
+        (language (get-attribute element "language")))
+    (cond ((and type (plusp (length (strip-ascii-whitespace type))))
+           (let ((type (ascii-downcase (strip-ascii-whitespace type))))
+             (cond ((member (subseq type 0 (or (position #\; type) (length type)))
+                            *javascript-types* :test #'string=)
+                    :classic)
+                   ((string= type "module") :module)
+                   ((string= type "importmap") :importmap)
+                   (t nil))))
+          ((and (null type) language (plusp (length language)))
+           (and (member (concat "text/" (ascii-downcase language)) *javascript-types*
+                        :test #'string=)
+                :classic))
+          (t :classic))))
+
+(defun decode-script (octets headers element)
+  "The text of a fetched script."
+  (multiple-value-bind (bom length) (clairn.encoding:sniff-bom octets)
+    (let ((encoding (or bom
+                        (clairn.encoding:get-encoding
+                         (clairn.net:content-type-charset
+                          (cdr (assoc "content-type" headers :test #'string=))))
+                        (and element
+                             (clairn.encoding:get-encoding (get-attribute element "charset")))
+                        "UTF-8")))
+      (clairn.encoding:decode octets encoding :start (if bom length 0)))))
+
+(defun fetch-script (url &optional element)
+  "The text of the script at URL (a string), or NIL.  Blocks."
+  (multiple-value-bind (status reason headers body)
+      (funcall (host-fetch (window-host *window*)) url :cache t)
+    (declare (ignore reason))
+    (and status (< status 400) body
+         (decode-script body headers element))))
+
+(defun script-source-url (element)
+  (let ((src (get-attribute element "src")))
+    (and src (resolve-url src (node-owner element)))))
+
+;;; ---- running
+
+(defun run-classic-script (element source name)
+  (let* ((window *window*)
+         (previous (window-current-script window)))
+    (setf (window-current-script window) element)
+    (unwind-protect (js-entry (evaluate source :name name))
+      (setf (window-current-script window) previous))))
+
+(defun run-module-script (source name)
+  (let* ((window *window*)
+         (previous (window-current-script window)))
+    (setf (window-current-script window) nil)
+    (unwind-protect (js-entry (evaluate-module source :name name))
+      (setf (window-current-script window) previous))))
+
+(defun run-script-element (element source name)
+  (ecase (script-kind element)
+    (:classic (run-classic-script element source name))
+    (:module (run-module-script source name))))
+
+(defun inline-script-name (element)
+  (declare (ignore element))
+  (concat (current-url-string) " (inline script)"))
+
+(defun run-external-script (element &optional text)
+  "Fetch (unless TEXT is given) and run the external script of ELEMENT; its load or error event."
+  (let* ((url (script-source-url element))
+         (text (or text (and url (fetch-script url element)))))
+    (cond (text
+           (run-script-element element text url)
+           (fire-event element "load"))
+          (t
+           (console-output :error (format nil "Failed to load the script ~A"
+                                          (or url (get-attribute element "src"))))
+           (fire-event element "error")))))
+
+(defun register-import-map (element)
+  (let ((map (js-entry (call-function (property (property (window-js *window*) "JSON") "parse")
+                                      :undefined (js-string (text-content element))))))
+    (when (js-object-p map)
+      (let ((imports (property map "imports")))
+        (when (js-object-p imports)
+          (dolist (name (own-property-names imports))
+            (push (cons name (str (property imports name))) (wdata :import-map))))))))
+
+(defun resolve-module-specifier (specifier referrer)
+  "The URL string of the module SPECIFIER imported from REFERRER, or NIL."
+  (let ((mapped (loop for (name . target) in (wdata :import-map)
+                      do (cond ((string= name specifier) (return target))
+                               ((and (string-suffix-p "/" name) (string-prefix-p name specifier))
+                                (return (concat target (subseq specifier (length name)))))))))
+    (cond (mapped (resolve-url mapped))
+          ((or (string-prefix-p "./" specifier) (string-prefix-p "../" specifier)
+               (string-prefix-p "/" specifier) (search "://" specifier)
+               (string-prefix-p "data:" specifier) (string-prefix-p "blob:" specifier))
+           (let ((base (or (ignore-errors (clairn.url:parse-url referrer))
+                           (document-base (window-document *window*)))))
+             (let ((url (ignore-errors (clairn.url:parse-url specifier base))))
+               (and url (clairn.url:url-string url)))))
+          (t nil))))
+
+(defun load-module (specifier referrer)
+  (let* ((specifier (lisp-string specifier))
+         (referrer (if (stringp referrer) (lisp-string referrer) ""))
+         (url (resolve-module-specifier specifier referrer)))
+    (unless url
+      (throw-js-error :type-error "Failed to resolve the module specifier '~A'" specifier))
+    (let ((cached (assoc url (wdata :module-sources) :test #'string=)))
+      (if cached
+          (values (cdr cached) url)
+          (let ((text (fetch-script url)))
+            (unless text
+              (throw-js-error :type-error "Failed to fetch the module ~A" url))
+            (push (cons url text) (wdata :module-sources))
+            (values text url))))))
+
+;;; ---- scripts of the parser
+
+(defun script-hook (window)
+  "The function for the :SCRIPT-HOOK of the parser of WINDOW's document."
+  (lambda (element parser)
+    (declare (ignorable parser))
+    (with-window (window)
+      (parser-script element))))
+
+(defun parser-script (element)
+  (unless (getf (node-plist element) :script-started)
+    (setf (getf (node-plist element) :script-started) t)
+    (let ((kind (script-kind element))
+          (src (get-attribute element "src")))
+      (case kind
+        (:importmap (register-import-map element))
+        ((:classic :module)
+         (cond
+           ((and (eq kind :classic) (has-attribute element "nomodule")))
+           ((eq kind :module)
+            (if (has-attribute element "async")
+                (push element (wdata :async-scripts))
+                (push element (wdata :deferred-scripts))))
+           ((null src)
+            (let ((text (text-content element)))
+              (when (plusp (length text))
+                (run-classic-script element text (inline-script-name element)))))
+           ((has-attribute element "async") (push element (wdata :async-scripts)))
+           ((has-attribute element "defer") (push element (wdata :deferred-scripts)))
+           (t (run-external-script element))))))))
+
+(defun run-pending-script (element)
+  (when (connected-p element)
+    (if (get-attribute element "src")
+        (run-external-script element)
+        (let ((text (text-content element)))
+          (when (plusp (length text))
+            (run-script-element element text (inline-script-name element)))))))
+
+(defun set-ready-state (window state)
+  (setf (window-ready-state window) state)
+  (fire-event (window-document window) "readystatechange"))
+
+(defun load-document-with-scripts (window html &key encoding prefetch)
+  "Parse HTML into the document of WINDOW, running its scripts; then
+DOMContentLoaded.  The load event is queued on the loop.  PREFETCH: a
+function called with the list of the URLs of the external scripts of
+HTML before parsing starts."
+  (with-window (window)
+    (let* ((document (window-document window))
+           (parser (clairn.html:make-parser html :document document :scripting t
+                                                 :encoding encoding
+                                                 :script-hook (script-hook window))))
+      (setf (module-loader (window-realm window)) #'load-module)
+      (when prefetch
+        (let ((urls (scan-script-urls html document)))
+          (when urls (funcall prefetch urls))))
+      (setf (window-parser window) parser)
+      (unwind-protect (clairn.html:run-parser parser)
+        (setf (window-parser window) nil))
+      (dolist (element (reverse (wdata :deferred-scripts)))
+        (run-pending-script element))
+      (setf (wdata :deferred-scripts) '())
+      (set-ready-state window "interactive")
+      (call-helper "setTiming" (js-string "domInteractive"))
+      (fire-event document "DOMContentLoaded" :bubbles t)
+      (call-helper "setTiming" (js-string "domContentLoadedEventEnd"))
+      (dolist (element (reverse (wdata :async-scripts)))
+        (run-pending-script element))
+      (setf (wdata :async-scripts) '())
+      (let ((autofocus (find-element document (lambda (e) (has-attribute e "autofocus")))))
+        (when autofocus (focus-element-1 autofocus)))
+      (queue-task (lambda () (finish-document-load window)))
+      window)))
+
+(defun finish-document-load (window)
+  "The load event (once)."
+  (with-window (window)
+    (unless (string= (window-ready-state window) "complete")
+      (set-ready-state window "complete")
+      (call-helper "setTiming" (js-string "domComplete"))
+      (call-helper "setTiming" (js-string "loadEventStart"))
+      (fire-event window "load")
+      (call-helper "setTiming" (js-string "loadEventEnd"))
+      (fire-event window "pageshow" :iface "PageTransitionEvent"))))
+
+(defun scan-script-urls (html document)
+  "The URLs of the <script src> of the text HTML (a cheap scan, for fetching ahead)."
+  (let ((urls '()) (start 0) (base (document-base document)))
+    (loop
+      (let ((pos (search "<script" html :start2 start :test #'char-equal)))
+        (unless pos (return))
+        (let* ((end (or (position #\> html :start pos) (length html)))
+               (src (search "src=" html :start2 pos :end2 end :test #'char-equal)))
+          (when (and src (find (char html (1- src)) '(#\Space #\Newline #\Tab #\" #\')))
+            (let* ((i (+ src 4))
+                   (quote (and (< i end) (find (char html i) "\"'")))
+                   (from (if quote (1+ i) i))
+                   (to (if quote
+                           (or (position (char html i) html :start from :end end) end)
+                           (or (position-if (lambda (c) (or (ascii-whitespace-p c) (char= c #\>)))
+                                            html :start from :end end)
+                               end)))
+                   (raw (subseq html from to))
+                   (url (ignore-errors
+                         (clairn.url:parse-url
+                          (strip-ascii-whitespace
+                           (if (find #\& raw) (replace-amp raw) raw))
+                          base))))
+              (when url (pushnew (clairn.url:url-string url) urls :test #'string=))))
+          (setf start end))))
+    (nreverse urls)))
+
+(defun replace-amp (string)
+  (let ((out (make-string-output-stream)) (start 0))
+    (loop
+      (let ((pos (search "&amp;" string :start2 start)))
+        (write-string string out :start start :end (or pos (length string)))
+        (unless pos (return))
+        (write-char #\& out)
+        (setf start (+ pos 5))))
+    (get-output-stream-string out)))
+
+;;; ---- scripts that scripts insert
+
+(defun run-ordered-scripts (window)
+  "Run the scripts inserted with async=false, in order, as far as they are fetched."
+  (loop
+    (let ((entry (first (wdata :ordered-scripts window))))
+      (unless (and entry (not (eq (cdr entry) :pending))) (return))
+      (pop (wdata :ordered-scripts window))
+      (if (stringp (cdr entry))
+          (run-external-script (car entry) (cdr entry))
+          (fire-event (car entry) "error")))))
+
+(defun script-connected (element)
+  "ELEMENT, a script made by a script, is in the document: run it."
+  (let ((window *window*))
+    (when (and (getf (node-plist element) :script-created)
+               (not (getf (node-plist element) :script-started))
+               (in-main-document-p element))
+      (let ((kind (script-kind element))
+            (url (script-source-url element)))
+        (when (and (member kind '(:classic :module))
+                   (not (and (eq kind :classic) (has-attribute element "nomodule"))))
+          (cond
+            (url
+             (setf (getf (node-plist element) :script-started) t)
+             (let* ((ordered (and (getf (node-plist element) :not-async)
+                                  (not (has-attribute element "async"))))
+                    (entry (and ordered (cons element :pending)))
+                    (fetch (host-fetch (window-host window))))
+               (when entry
+                 (setf (wdata :ordered-scripts window)
+                       (append (wdata :ordered-scripts window) (list entry))))
+               (clairn.loop:start-async
+                (window-loop window)
+                (lambda () (funcall fetch url :cache t))
+                (lambda (&optional status reason headers body &rest more)
+                  (declare (ignore reason more))
+                  (unless (window-closed window)
+                    (with-window (window)
+                      (let ((text (and status (< status 400) body
+                                       (decode-script body headers element))))
+                        (cond (entry
+                               (setf (cdr entry) (or text :failed))
+                               (run-ordered-scripts window))
+                              (text (run-external-script element text))
+                              (t (fire-event element "error"))))))))))
+            ((and (null (get-attribute element "src"))
+                  (plusp (length (text-content element))))
+             (setf (getf (node-plist element) :script-started) t)
+             (run-script-element element (text-content element)
+                                 (inline-script-name element)))))))))
+
+;;; ---- document.write, javascript: URLs
+
+(defun document-write (document strings newline)
+  (let* ((window *window*)
+         (parser (window-parser window))
+         (text (with-output-to-string (out)
+                 (dolist (s strings) (write-string (str s) out))
+                 (when newline (write-char #\Newline out)))))
+    (cond ((and parser (eq document (window-document window)))
+           (clairn.html:insert-input parser text))
+          (t
+           ;; after parsing: the text is added to the body
+           (let ((body (document-body document)))
+             (when body
+               (insert-before body (fragment-from-markup body text) nil)))))))
+
+(defun run-javascript-url (url)
+  "Run the script of the javascript: URL (a string) in the current window."
+  (let* ((colon (position #\: url))
+         (source (clairn.url:percent-decode-to-string (subseq url (1+ colon)))))
+    (js-entry (evaluate source :name "javascript:"))))
+
+(defun execute-script-text (window source &key (name "script"))
+  "Run SOURCE as a classic script of WINDOW; errors are reported to the console."
+  (with-window (window)
+    (js-entry (evaluate source :name name))))

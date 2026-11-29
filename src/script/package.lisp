@@ -1,0 +1,159 @@
+;;;; Scripting: the bindings between the JavaScript engine (clairn.js) and
+;;;; the DOM, the Web APIs of a window, and the loading of scripts.
+;;;;
+;;;; A WINDOW holds what one page's scripts see: a realm of the engine, the
+;;;; document, the event loop and the HOST, a structure of closures through
+;;;; which the browser answers what this system cannot know (layout,
+;;;; navigation, the network).  Without a browser the defaults of HOST make
+;;;; a window that works headlessly, which is what the tests use.
+;;;;
+;;;; The files:
+;;;;   package      this file: WINDOW, HOST
+;;;;   binding      DEFINTERFACE (WebIDL-shaped classes), conversions, wrappers
+;;;;   events       Event and its subclasses, EventTarget, dispatch
+;;;;   node         Node, Document, DocumentFragment, CharacterData, DocumentType
+;;;;   element      Element, attributes, DOMTokenList, innerHTML
+;;;;   collections  NodeList, HTMLCollection, NamedNodeMap, DOMStringMap
+;;;;   html         HTMLElement and the element interfaces, form control state
+;;;;   style        CSSStyleDeclaration, getComputedStyle, CSSOM
+;;;;   window       the global object: timers, location, history, storage ...
+;;;;   observers    MutationObserver, custom elements, shadow DOM
+;;;;   net          XMLHttpRequest and fetch (the natives under the prelude)
+;;;;   prelude      the parts of the Web APIs that are written in JavaScript
+;;;;   loader       running scripts while parsing; the life cycle of a document
+;;;;   interaction  default actions and the events of the user's input
+
+(defpackage :clairn.script
+  (:use :cl :clairn.util :clairn.dom)
+  (:import-from :clairn.js
+                #:make-realm #:with-realm #:evaluate #:evaluate-module #:run-jobs
+                #:module-loader #:global-object #:realm-hook
+                #:js-condition #:js-condition-value #:js-condition-message
+                #:js-condition-stack
+                #:throw-js-error #:throw-js-value #:catching-js-exceptions
+                #:js-string #:lisp-string #:js-number
+                #:value-to-string #:value-to-number #:value-to-boolean
+                #:type-of-value
+                #:call-function #:invoke-method #:construct #:callable-p
+                #:property #:has-property-p #:delete-property #:own-property-names
+                #:define-property
+                #:make-js-object #:object-prototype #:js-object-p #:js-symbol-p
+                #:make-js-array #:js-array-to-list #:js-array-to-vector #:js-array-p
+                #:make-function #:define-method #:define-accessor
+                #:define-host-class #:host-class-prototype #:host-class-constructor
+                #:make-host-object #:host-object-p #:host-object-data
+                #:host-object-class #:host-instance-p
+                #:step-budget #:interrupt-hook)
+  (:export
+   ;; windows
+   #:window #:window-p #:make-window #:window-document #:window-realm #:window-loop
+   #:window-host #:window-errors #:window-url #:*window* #:with-window
+   #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr*
+   #:window-data #:destroy-window
+   ;; the host interface
+   #:host #:make-host #:host-p
+   #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric
+   #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
+   #:host-navigate #:host-history-push #:host-history-go #:host-history-length
+   #:host-alert #:host-confirm #:host-prompt
+   #:host-fetch #:host-resolve-url #:host-get-cookies #:host-set-cookie
+   #:host-title-changed #:host-inner-text #:host-style-engine #:host-user-agent #:host-device-pixel-ratio
+   ;; loading
+   #:make-scripting-parser #:run-document-scripts #:finish-document-load
+   #:execute-script-text #:run-javascript-url #:load-document-with-scripts
+   ;; events of the user
+   #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
+   #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused
+   #:notify-scroll #:notify-resize #:notify-popstate #:notify-layout-done
+   #:set-hover-target #:run-animation-frames
+   ;; state of form controls
+   #:control-value #:control-checked-p #:select-selected-option
+   #:form-control-display-text
+   ;; style sheets
+   #:element-stylesheet #:document-adopted-stylesheets))
+
+(in-package :clairn.script)
+
+;;; ---- the host interface
+
+(defun no-rect (element) (declare (ignore element)) (values 0d0 0d0 0d0 0d0))
+
+(defstruct host
+  "What the browser supplies.  Every slot is a function; the defaults do
+nothing, so that a window works without a browser."
+  ;; layout must be up to date now (called before a layout-dependent answer)
+  (flush-layout (lambda ()))
+  ;; (kind element): the page changed.  KIND: :tree :style :text :sheets
+  ;; :state :control :viewport
+  (invalidate (lambda (kind node) (declare (ignore kind node))))
+  ;; (element) -> x y width height of the border box, in page coordinates
+  (element-rect #'no-rect)
+  ;; (element kind) -> a number.  KIND: :client-width :client-height
+  ;; :client-top :client-left :scroll-width :scroll-height :offset-parent
+  (element-metric (lambda (element kind) (declare (ignore element kind)) 0))
+  (viewport-size (lambda () (values 1280 720)))
+  (scroll-position (lambda () (values 0 0)))
+  (scroll-to (lambda (x y) (declare (ignore x y))))
+  (hit-test (lambda (x y) (declare (ignore x y)) nil))
+  ;; (url-string &key replace method body content-type) : go to another page
+  (navigate (lambda (url &key replace method body content-type)
+              (declare (ignore url replace method body content-type))))
+  ;; (url-string replace) : pushState / replaceState changed the URL
+  ;; (url-string replace state) : pushState / replaceState / a fragment changed the URL
+  (history-push (lambda (url replace state) (declare (ignore url replace state))))
+  (history-go (lambda (delta) (declare (ignore delta))))
+  (history-length (lambda () 1))
+  (alert (lambda (message) (declare (ignore message))))
+  (confirm (lambda (message) (declare (ignore message)) t))
+  (prompt (lambda (message default) (declare (ignore message)) default))
+  ;; (url-string &key method headers body cache) -> status, status-text, headers
+  ;; (alist), body (octets), final URL string; or NIL when the network fails.
+  ;; Runs away from the main flow: it must not touch the page.
+  (fetch (lambda (url &rest keys) (apply 'default-fetch url keys)))
+  (get-cookies (lambda () ""))
+  (set-cookie (lambda (string) (declare (ignore string))))
+  (title-changed (lambda ()))
+  ;; (element) -> the rendered text, or NIL when the host has no layout
+  (inner-text (lambda (element) (declare (ignore element)) nil))
+  ;; () -> the clairn.css style engine of the page, with styles up to date
+  ;; after FLUSH-LAYOUT; NIL: the window keeps a style engine of its own
+  (style-engine (lambda () nil))
+  (user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Clairn/0.1")
+  (device-pixel-ratio 1))
+
+;;; ---- windows
+
+(defstruct (window (:constructor %make-window))
+  realm
+  document
+  loop
+  (host (make-host))
+  (js nil)                   ; the global object
+  (classes (make-hash-table :test 'equal))      ; interface name -> host class
+  (tag-classes (make-hash-table :test 'eq))     ; local name -> host class
+  (listeners '())            ; the window as an event target
+  (helpers nil)              ; the object of JavaScript helpers the prelude returns
+  (depth 0)                  ; entries into JavaScript that are active
+  (version 0)                ; counts the mutations of the DOM
+  (errors '())               ; messages of uncaught exceptions, newest first
+  (console-hook nil)         ; (lambda (level text)), or NIL: stderr
+  (data (make-hash-table :test 'eq))            ; for the other files
+  (url nil)                  ; the URL of the document (a clairn.url:url)
+  (parser nil)               ; the parser, while the document is parsed
+  (ready-state "loading")
+  (current-script nil)
+  (focus nil)                ; the focused element
+  (start-time 0)
+  (deadline nil)             ; time (ms) after which the running script is stopped
+  (closed nil))
+
+(defvar *window* nil "The window whose scripts run.")
+
+(defvar *console-to-stderr* t
+  "When true, console messages and uncaught exceptions are written to *ERROR-OUTPUT*.")
+
+(defmacro wdata (key &optional (window '*window*))
+  `(gethash ,key (window-data ,window)))
+
+(defmethod print-object ((w window) stream)
+  (print-unreadable-object (w stream :type t :identity t)))

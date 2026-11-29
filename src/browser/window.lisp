@@ -14,7 +14,7 @@
 
 (defstruct browser
   (page nil)
-  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string . scroll-y)
+  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page)
   (index -1)
   (scroll-y 0d0)
   (width 1280)
@@ -23,7 +23,9 @@
   (url-focus nil)
   (status nil)               ; text shown in the toolbar while something happens
   (hover nil)                ; URL of the link under the pointer
-  (error nil))
+  (error nil)
+  (scripting nil)            ; true: the pages run their scripts
+  (pending nil))             ; what scripts asked for: (:navigate url . keys) or (:go delta)
 
 (defun browser-url (browser)
   (let ((page (browser-page browser)))
@@ -50,6 +52,11 @@
   (let ((new (max 0d0 (min (max-scroll browser) (coerce y 'double-float)))))
     (unless (= new (browser-scroll-y browser))
       (setf (browser-scroll-y browser) new)
+      (let ((page (browser-page browser)))
+        (when page
+          (setf (page-scroll-y page) new)
+          (when (page-window page)
+            (clairn.script:notify-scroll (page-window page)))))
       t)))
 
 ;;; ---- loading
@@ -59,11 +66,48 @@
   (setf (page-width page) (browser-width browser)
         (page-height page) (page-area-height browser))
   (clairn.css:engine-set-viewport (page-engine page) (page-width page) (page-height page))
-  (restyle-page page)
-  (load-images page)
-  (layout-page page)
+  (cond ((page-window page)
+         (setf (page-style-dirty page) t)
+         (page-flush page))
+        (t
+         (restyle-page page)
+         (load-images page)
+         (layout-page page)))
   (paint-page page)
   page)
+
+(defun install-page-hooks (browser page)
+  "Connect what the scripts of PAGE ask for (navigation, history, scrolling) to BROWSER."
+  (setf (page-hooks page)
+        (list :navigate (lambda (url &rest keys)
+                          (setf (browser-pending browser) (list* :navigate url keys))
+                          (clairn.platform:schedule-tick 0))
+              :scroll-to (lambda (y)
+                           (when (eq page (browser-page browser))
+                             (set-scroll browser y)))
+              :history-push (lambda (url replace state)
+                              (when (eq page (browser-page browser))
+                                (history-push-state browser page url replace state)))
+              :history-go (lambda (delta)
+                            (setf (browser-pending browser) (list :go delta))
+                            (clairn.platform:schedule-tick 0))
+              :history-length (lambda () (length (browser-history browser)))
+              :redraw (lambda () (clairn.platform:schedule-tick 0)))))
+
+(defun history-push-state (browser page url replace state)
+  "pushState, replaceState or a new fragment: the URL changes, the document stays."
+  (let ((history (browser-history browser))
+        (parsed (clairn.url:parse-url url)))
+    (when parsed (setf (page-url page) parsed))
+    (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
+           (let ((entry (aref history (browser-index browser))))
+             (setf (first entry) url (third entry) state (fourth entry) page)))
+          (t
+           (remember-scroll browser)
+           (setf (fill-pointer history) (1+ (browser-index browser)))
+           (vector-push-extend (list url (browser-scroll-y browser) state page) history)
+           (setf (browser-index browser) (1- (length history)))))
+    (setf (browser-url-text browser) (browser-url browser))))
 
 (defun scroll-to-fragment (browser fragment)
   "Scroll to the element whose id (or the anchor whose name) is FRAGMENT."
@@ -81,23 +125,35 @@
              (set-scroll browser y)))
           ((zerop (length name)) (set-scroll browser 0d0)))))
 
-(defun browser-load (browser url-string scroll-y)
-  "Show the page at URL-STRING.  True when it could be loaded."
+(defun browser-load (browser url-string scroll-y &rest request)
+  "Show the page at URL-STRING.  True when it could be loaded.  REQUEST:
+:method, :body and :content-type of a form submission."
   (handler-case
       (let* ((url (or (clairn.url:parse-url url-string)
                       (error "~S is not a URL" url-string)))
              (current (browser-page browser)))
         (cond
-          ((and current (clairn.url:url-fragment url)
+          ((and current (clairn.url:url-fragment url) (null request)
                 (clairn.url:url-equal url (page-url current) :fragment nil))
            ;; the same document: only scroll
            (setf (page-url current) url))
           (t
-           (let ((page (load-page url :width (browser-width browser)
-                                      :height (page-area-height browser))))
-             (when (clairn.url:url-fragment url)
+           (let ((page (apply #'load-page url :width (browser-width browser)
+                                              :height (page-area-height browser)
+                                              :scripting (browser-scripting browser)
+                                              request)))
+             (when (and (clairn.url:url-fragment url)
+                        (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
+             (when (and current (page-window current))
+               (clairn.script:destroy-window (page-window current)))
              (setf (browser-page browser) page)
+             (when (page-window page)
+               (install-page-hooks browser page)
+               ;; a navigation that the scripts asked for while the page loaded
+               (let ((pending (getf (page-data page) :pending-navigation)))
+                 (when pending
+                   (setf (browser-pending browser) (list* :navigate pending)))))
              (prepare-page browser page))))
         (setf (browser-scroll-y browser) 0d0
               (browser-error browser) nil
@@ -115,16 +171,22 @@
 (defun remember-scroll (browser)
   (let ((index (browser-index browser)))
     (when (<= 0 index (1- (length (browser-history browser))))
-      (setf (cdr (aref (browser-history browser) index)) (browser-scroll-y browser)))))
+      (setf (second (aref (browser-history browser) index)) (browser-scroll-y browser)))))
 
-(defun browser-navigate (browser url-string)
-  "Go to URL-STRING, adding it to the history."
+(defun browser-navigate (browser url-string &rest request &key replace &allow-other-keys)
+  "Go to URL-STRING, adding it to the history (REPLACE: in place of the current entry)."
   (remember-scroll browser)
-  (when (browser-load browser url-string nil)
-    (let ((history (browser-history browser)))
-      (setf (fill-pointer history) (1+ (browser-index browser)))
-      (vector-push-extend (cons (browser-url browser) 0d0) history)
-      (setf (browser-index browser) (1- (length history))))
+  (when (apply #'browser-load browser url-string nil
+               (loop for (k v) on request by #'cddr
+                     unless (eq k :replace) append (list k v)))
+    (let ((history (browser-history browser))
+          (entry (list (browser-url browser) 0d0 nil (browser-page browser))))
+      (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
+             (setf (aref history (browser-index browser)) entry))
+            (t
+             (setf (fill-pointer history) (1+ (browser-index browser)))
+             (vector-push-extend entry history)
+             (setf (browser-index browser) (1- (length history))))))
     t))
 
 (defun browser-go (browser delta)
@@ -132,10 +194,22 @@
          (index (+ (browser-index browser) delta)))
     (when (<= 0 index (1- (length history)))
       (remember-scroll browser)
-      (let ((entry (aref history index)))
-        (when (browser-load browser (car entry) (cdr entry))
-          (setf (browser-index browser) index)
-          t)))))
+      (let ((entry (aref history index))
+            (page (browser-page browser)))
+        (cond
+          ((and page (page-window page) (eq (fourth entry) page))
+           ;; an entry of the document that is shown: the scripts are told
+           (setf (browser-index browser) index)
+           (let ((parsed (clairn.url:parse-url (first entry))))
+             (when parsed (setf (page-url page) parsed)))
+           (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
+           (setf (browser-url-text browser) (browser-url browser))
+           (set-scroll browser (second entry))
+           t)
+          ((browser-load browser (first entry) (second entry))
+           (setf (browser-index browser) index
+                 (fourth entry) (browser-page browser))
+           t))))))
 
 (defun browser-back (browser) (browser-go browser -1))
 (defun browser-forward (browser) (browser-go browser 1))
@@ -152,8 +226,54 @@
         (browser-height browser) (max 100 height))
   (when (browser-page browser)
     (prepare-page browser (browser-page browser))
-    (set-scroll browser (browser-scroll-y browser)))
+    (set-scroll browser (browser-scroll-y browser))
+    (when (page-window (browser-page browser))
+      (clairn.script:notify-resize (page-window (browser-page browser)))))
   t)
+
+;;; ---- scripts
+
+(defun browser-window (browser)
+  "The clairn.script window of the page that is shown, or NIL."
+  (let ((page (browser-page browser)))
+    (and page (page-window page))))
+
+(defun node-at (browser x y)
+  "The DOM node at the window position X, Y, or NIL."
+  (let ((page (browser-page browser)))
+    (and page (page-boxes page) (>= y +toolbar-height+)
+         (clairn.layout:hit-test (page-boxes page) x
+                                 (+ (- y +toolbar-height+) (browser-scroll-y browser))))))
+
+(defun browser-settle (browser)
+  "After scripts ran: do what they asked for (a navigation) and bring the
+page up to date.  True when the window has to be drawn again."
+  (let ((changed nil))
+    (loop repeat 4
+          do (let ((pending (browser-pending browser)))
+               (unless pending (return))
+               (setf (browser-pending browser) nil)
+               (setf changed t)
+               (ecase (first pending)
+                 (:navigate (apply #'browser-navigate browser (rest pending)))
+                 (:go (browser-go browser (second pending))))))
+    (let ((page (browser-page browser)))
+      (when (and page (page-window page) (page-dirty-p page))
+        (page-flush page)
+        (when (page-paint-dirty page) (paint-page page))
+        (set-scroll browser (browser-scroll-y browser))
+        (setf changed t)))
+    changed))
+
+(defun browser-run-loop (browser &key (max-ms 3000))
+  "Without a window: let the scripts of the page run until they are idle."
+  (loop repeat 5
+        do (let ((page (browser-page browser)))
+             (when (and page (page-loop page))
+               (run-page-loop page :max-ms max-ms))
+             (browser-settle browser)
+             (unless (browser-pending browser) (return))))
+  browser)
 
 ;;; ---- links
 
@@ -274,11 +394,22 @@ scroll by DX, DY.  True when one did (the page is painted again)."
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
 :QUIT when the window is to be closed."
+  (let ((result (browser-event-1 browser event)))
+    (if (eq result :quit)
+        :quit
+        (or (browser-settle browser) result))))
+
+(defun browser-event-1 (browser event)
   (let ((line 48d0)
         (page-step (* 0.9d0 (page-area-height browser))))
     (case (first event)
       (:quit :quit)
       (:init t)
+      (:tick
+       (let ((page (browser-page browser)))
+         (and page (page-loop page)
+              (clairn.loop:run-ready (page-loop page))
+              nil)))
       (:resize (browser-resize browser (second event) (third event)))
       (:wheel
        ;; (:wheel dx dy): positive dy scrolls down, in px.  A scroll container
@@ -287,7 +418,13 @@ scroll by DX, DY.  True when one did (the page is painted again)."
            (set-scroll browser (+ (browser-scroll-y browser) (third event)))))
       (:mouse-move
        (setf *pointer* (cons (second event) (third event)))
-       (let ((link (link-at browser (second event) (third event))))
+       (let ((link (link-at browser (second event) (third event)))
+             (window (browser-window browser)))
+         (when window
+           (clairn.script:set-hover-target window
+                                           (node-at browser (second event) (third event))
+                                           (second event)
+                                           (- (third event) +toolbar-height+)))
          (unless (equal link (browser-hover browser))
            (setf (browser-hover browser) link)
            t)))
@@ -302,6 +439,16 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                   (t (setf (browser-url-focus browser) t
                            (browser-url-text browser) (browser-url browser))
                      t)))
+           ((and (= button 1) (browser-window browser))
+            ;; the scripts get the click; following a link is its default action
+            (let ((was-focused (browser-url-focus browser))
+                  (node (node-at browser x y)))
+              (setf (browser-url-focus browser) nil)
+              (when node
+                (clairn.script:user-click (browser-window browser) node
+                                          x (- y +toolbar-height+)
+                                          :count (or (fourth (rest event)) 1)))
+              was-focused))
            ((= button 1)
             (let ((link (link-at browser x y))
                   (was-focused (browser-url-focus browser)))
@@ -312,10 +459,12 @@ scroll by DX, DY.  True when one did (the page is painted again)."
            ((= button 5) (browser-forward browser) t)
            (t nil))))
       (:text
-       (when (browser-url-focus browser)
-         (setf (browser-url-text browser)
-               (concat (browser-url-text browser) (second event)))
-         t))
+       (cond ((browser-url-focus browser)
+              (setf (browser-url-text browser)
+                    (concat (browser-url-text browser) (second event)))
+              t)
+             ((browser-window browser)
+              (clairn.script:user-type-text (browser-window browser) (second event)))))
       (:key
        ;; (:key name ctrl alt shift), NAME a keyword
        (destructuring-bind (name &optional ctrl alt shift) (rest event)
@@ -342,6 +491,11 @@ scroll by DX, DY.  True when one did (the page is painted again)."
               (t (when (and ctrl (eq name :a))
                    (setf (browser-url-text browser) "")
                    t))))
+           ((and (browser-window browser)
+                 (clairn.script:user-key (browser-window browser) name
+                                         :ctrl ctrl :alt alt :shift shift))
+            ;; the page took the key
+            nil)
            (t
             (case name
               (:down (set-scroll browser (+ (browser-scroll-y browser) line)))
@@ -359,9 +513,9 @@ scroll by DX, DY.  True when one did (the page is painted again)."
 
 ;;; ---- running
 
-(defun run-browser (url &key (width 1280) (height 800))
+(defun run-browser (url &key (width 1280) (height 800) (scripting t))
   "Open a window showing URL and handle its events until it is closed."
-  (let ((browser (make-browser :width width :height height)))
+  (let ((browser (make-browser :width width :height height :scripting scripting)))
     (clairn.platform:run-window
      (lambda (event canvas)
        (let ((result (if (eq (first event) :init)
@@ -377,15 +531,31 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                (t nil))))
      :title "Clairn" :width width :height height)))
 
-(defun run-browser-script (url commands &key (width 1280) (height 800))
+(defun selected-element (browser selector)
+  (let ((page (browser-page browser)))
+    (and page
+         (ignore-errors (clairn.css:query-selector (page-document page) selector)))))
+
+(defun element-center (browser element)
+  "The window position of the middle of ELEMENT."
+  (multiple-value-bind (x y w h) (clairn.layout:element-rect element)
+    (values (round (+ x (/ w 2)))
+            (round (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+)))))
+
+(defun run-browser-script (url commands &key (width 1280) (height 800) (scripting t))
   "Drive a browser without a window: go to URL, then run COMMANDS, a list
 of strings:
   click X Y | scroll DY | key NAME | back | forward | reload | goto URL
   type TEXT | resize W H | screenshot FILE | print-url | print-title
-  print-scroll | print-link X Y | print-text
+  print-scroll | print-link X Y | print-error
+and, for pages with scripts:
+  click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
+  eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
+  print-count SELECTOR | print-html SELECTOR | print-errors | dump-dom
 Returns the browser."
-  (let ((browser (make-browser :width width :height height)))
+  (let ((browser (make-browser :width width :height height :scripting scripting)))
     (browser-navigate browser url)
+    (browser-run-loop browser :max-ms 8000)
     (dolist (command commands)
       (let* ((space (position #\Space command))
              (name (if space (subseq command 0 space) command))
@@ -395,6 +565,53 @@ Returns the browser."
         (cond
           ((string= name "click")
            (browser-event browser (list :mouse-down (first numbers) (second numbers) 1)))
+          ((member name '("click-on" "dblclick-on" "hover-on") :test #'string=)
+           (let ((element (selected-element browser rest)))
+             (if (and element (clairn.dom:element-box element))
+                 (multiple-value-bind (x y) (element-center browser element)
+                   (browser-event browser (list :mouse-move x y))
+                   (unless (string= name "hover-on")
+                     (browser-event browser (list :mouse-down x y 1)))
+                   (when (string= name "dblclick-on")
+                     (browser-event browser (list :mouse-down x y 1 2))))
+                 (format t "no element ~A~%" rest))))
+          ((string= name "focus-on")
+           (let ((element (selected-element browser rest)))
+             (if (and element (browser-window browser))
+                 (clairn.script:focus-element (browser-window browser) element)
+                 (format t "no element ~A~%" rest))))
+          ((string= name "eval")
+           (format t "~A~%" (if (browser-page browser)
+                                (page-eval (browser-page browser) rest)
+                                "error: no page")))
+          ((string= name "wait")
+           (browser-run-loop browser :max-ms (or (first numbers) 100)))
+          ((string= name "print-text")
+           (let ((element (selected-element browser rest)))
+             (format t "text ~A~%"
+                     (if element
+                         (collapse-ascii-whitespace (clairn.dom:text-content element))
+                         "(no element)"))))
+          ((string= name "print-value")
+           (let ((element (selected-element browser rest)))
+             (format t "value ~A~%"
+                     (if element (clairn.script:control-value element) "(no element)"))))
+          ((string= name "print-count")
+           (format t "count ~D~%"
+                   (let ((page (browser-page browser)))
+                     (if page
+                         (length (ignore-errors
+                                  (clairn.css:query-selector-all (page-document page) rest)))
+                         0))))
+          ((string= name "print-html")
+           (let ((element (selected-element browser rest)))
+             (format t "html ~A~%" (if element (clairn.dom:outer-html element) "(no element)"))))
+          ((string= name "print-errors")
+           (dolist (e (and (browser-page browser) (page-errors (browser-page browser))))
+             (format t "script error: ~A~%" e)))
+          ((string= name "dump-dom")
+           (when (browser-page browser)
+             (clairn.dom:dump-tree (page-document (browser-page browser)))))
           ((string= name "scroll") (browser-event browser (list :wheel 0 (first numbers))))
           ((string= name "key")
            (let* ((parts (split-string rest #\+))
@@ -425,5 +642,6 @@ Returns the browser."
           ((string= name "print-link")
            (format t "link ~A~%" (link-at browser (first numbers) (second numbers))))
           ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
-          (t (format t "unknown command ~A~%" command)))))
+          (t (format t "unknown command ~A~%" command)))
+        (browser-run-loop browser)))
     browser))

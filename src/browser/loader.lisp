@@ -8,7 +8,9 @@
            #:load-page #:load-page-from-string #:document-base-url #:resolve-url
            #:fetch-resource #:clear-resource-cache #:restyle-page #:collect-stylesheets
            #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
-           #:page-display-list #:paint-page #:element-image-url))
+           #:page-display-list #:paint-page #:element-image-url
+           #:page-window #:page-loop #:page-flush #:page-dirty-p #:run-page-loop
+           #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled))
 
 (in-package :clairn.browser)
 
@@ -21,7 +23,19 @@
   (width 1280)
   (height 720)
   (scripting nil)
-  (data nil))                ; a plist for other modules
+  (data nil)                 ; a plist for other modules
+  ;; -- scripting
+  (window nil)               ; the clairn.script window, when scripts run
+  (loop nil)                 ; its event loop
+  (sheets-dirty nil)         ; the set of style sheets changed
+  (style-dirty nil)          ; styles must be computed again
+  (layout-dirty nil)         ; layout must be done again
+  (paint-dirty nil)          ; the display list is stale
+  (flushing nil)
+  (scroll-y 0d0)             ; the scroll position, for scripts (the window keeps it up to date)
+  (hooks '()))               ; a plist of functions of the window controller:
+                             ; :navigate :scroll-to :history-push :history-go
+                             ; :history-length :title-changed :redraw
 
 (defvar *log-fetches* nil "When true, each fetched URL is written to *error-output*.")
 
@@ -154,11 +168,10 @@ fetched (several at a time)."
     (loop for link in links
           for response in (clairn.platform:pmap
                            (lambda (link)
-                             (let ((url (clairn.url:parse-url
-                                         (strip-ascii-whitespace
-                                          (clairn.dom:get-attribute link "href"))
-                                         base)))
-                               (and url (fetch-resource url))))
+                             (let ((url (link-url link base)))
+                               (and url
+                                    (not (cached-link-sheet link url))
+                                    (fetch-resource url))))
                            links)
           do (setf (gethash link responses) response))
     (let ((sheets '()))
@@ -166,27 +179,45 @@ fetched (several at a time)."
         (let ((sheet
                 (cond
                   ((style-element-p owner)
-                   (let ((clairn.css:*base-url* base))
-                     (clairn.css:parse-stylesheet (clairn.dom:text-content owner)
-                                                  :url base :owner owner
-                                                  :media (media-attribute owner))))
+                   ;; parsed once, as long as the text stays the same: the
+                   ;; rules that scripts insert (CSSOM) live in the sheet
+                   (let* ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
+                          (sheet (clairn.script:element-stylesheet owner)))
+                     (unless (and cache (eq (cdr cache) sheet))
+                       (load-imports sheet encoding 0))
+                     sheet))
+                  ((cached-link-sheet owner (link-url owner base)))
                   (t
-                   (let ((response (gethash owner responses)))
+                   (let ((response (gethash owner responses))
+                         (key (link-url owner base)))
                      (and response
                           (< (clairn.net:response-status response) 400)
                           (let* ((url (clairn.net:response-url response))
-                                 (clairn.css:*base-url* url))
-                            (clairn.css:parse-stylesheet
-                             (decode-css response
-                                         (or (clairn.encoding:get-encoding
-                                              (clairn.dom:get-attribute owner "charset"))
-                                             encoding))
-                             :url url :owner owner
-                             :media (media-attribute owner)))))))))
+                                 (clairn.css:*base-url* url)
+                                 (sheet (clairn.css:parse-stylesheet
+                                         (decode-css response
+                                                     (or (clairn.encoding:get-encoding
+                                                          (clairn.dom:get-attribute owner "charset"))
+                                                         encoding))
+                                         :url url :owner owner
+                                         :media (media-attribute owner))))
+                            (load-imports sheet encoding 0)
+                            (setf (getf (clairn.dom:node-plist owner) :sheet-cache)
+                                  (cons (and key (clairn.url:url-string key)) sheet))
+                            sheet)))))))
           (when sheet
-            (load-imports sheet encoding 0)
+            (setf (clairn.css:stylesheet-media sheet) (media-attribute owner))
             (push sheet sheets))))
       (nreverse sheets))))
+
+(defun link-url (link base)
+  (clairn.url:parse-url (strip-ascii-whitespace (clairn.dom:get-attribute link "href")) base))
+
+(defun cached-link-sheet (link url)
+  "The style sheet already loaded for LINK, when it is still the one for URL."
+  (let ((cache (getf (clairn.dom:node-plist link) :sheet-cache)))
+    (and cache url (equal (car cache) (clairn.url:url-string url))
+         (cdr cache))))
 
 ;;; ---- pages
 
@@ -215,10 +246,19 @@ fetched (several at a time)."
     (setf (clairn.dom:document-url document) url)
     (finish-page page)))
 
-(defun load-page (url &key (width 1280) (height 720) scripting)
-  "Fetch URL and make a PAGE of it: the document parsed and styled."
-  (let* ((response (clairn.net:fetch url))
+(defun load-page (url &key (width 1280) (height 720) scripting method body content-type)
+  "Fetch URL and make a PAGE of it: the document parsed and styled.  With
+SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
+event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
+  (let* ((response (if (or body (and method (string/= method "GET")))
+                       (clairn.net:fetch url :method method :body body
+                                             :headers (and content-type
+                                                           (list (cons "Content-Type"
+                                                                       content-type))))
+                       (clairn.net:fetch url)))
          (final (clairn.net:response-url response)))
+    (when scripting
+      (return-from load-page (load-page-with-scripts response width height)))
     (multiple-value-bind (text encoding) (clairn.net:decode-document response)
       (let* ((document (clairn.html:parse-html text :url final :scripting scripting
                                                     :encoding encoding))
@@ -378,7 +418,9 @@ layout knows their sizes."
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
+  (when (page-window page) (page-flush page))
   (unless (page-boxes page) (layout-page page))
+  (setf (page-paint-dirty page) nil)
   (let ((clairn.paint:*image-for-url* #'cached-image)
         (clairn.paint:*svg-image* #'svg-element-image))
     (setf (getf (page-data page) :display-list)

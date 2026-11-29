@@ -1,0 +1,565 @@
+;;;; The window: the global object and what hangs from it (timers,
+;;;; location, history, storage), and the natives the prelude builds on.
+
+(in-package :clairn.script)
+
+;;; ---- natives for the prelude
+
+(defvar *natives* '() "A list of (name function arity): the members of the $host object.")
+
+(defmacro defnative (name (&rest params) &body body)
+  "A function of the object that the prelude gets; BODY gives a JavaScript value."
+  (multiple-value-bind (bindings required) (parse-params params '%args)
+    `(progn
+       (setf *natives* (remove ,name *natives* :key #'first :test #'string=))
+       (push (list ,name
+                   (lambda (%this %args)
+                     (declare (ignore %this) (ignorable %args) (simple-vector %args))
+                     (block %native
+                       (let* (,@bindings)
+                         (declare (ignorable ,@(mapcar #'first bindings)))
+                         ,@body)))
+                   ,required)
+             *natives*)
+       ,name)))
+
+;;; ---- tasks
+
+(defun window-task (window function)
+  "A function for the event loop that runs FUNCTION inside WINDOW."
+  (lambda ()
+    (unless (window-closed window)
+      (with-window (window)
+        (handler-case (funcall function)
+          (js-condition (c) (report-js-condition c)))))))
+
+(defun queue-task (function &optional (window *window*))
+  (clairn.loop:post-task (window-loop window) (window-task window function)))
+
+(defun set-window-timer (function delay &optional interval (window *window*))
+  (clairn.loop:set-timer (window-loop window) (window-task window function) delay interval))
+
+;;; ---- timers
+
+(defun timer-callback (handler args)
+  (let ((global (window-js *window*)))
+    (cond ((callable-p handler)
+           (lambda () (apply #'call-reporting handler global args)))
+          (t
+           (let ((source (value-to-string handler)))
+             (lambda () (js-entry (evaluate source :name "timer"))))))))
+
+(defun timer-delay (value)
+  (let ((n (if (eq value :undefined) 0 (num value))))
+    (if (or (nan-p n) (< n 0)) 0 (min n 2147483647d0))))
+
+;;; ---- navigation
+
+(defun current-url (&optional (window *window*))
+  (or (window-url window) (document-url (window-document window))))
+
+(defun current-url-string ()
+  (let ((url (current-url)))
+    (cond ((null url) "about:blank")
+          ((stringp url) url)
+          (t (clairn.url:url-string url)))))
+
+(defun set-current-url (url-string)
+  "The URL of the document changes without loading (pushState, a fragment)."
+  (let ((url (clairn.url:parse-url url-string)))
+    (when url
+      (setf (window-url *window*) url
+            (document-url (window-document *window*)) url))))
+
+(defun same-document-url-p (new)
+  (let ((old (current-url)))
+    (and old (not (stringp old))
+         (clairn.url:url-fragment new)
+         (clairn.url:url-equal new old :fragment nil))))
+
+(defun navigate-to (string &key replace)
+  "location.href = STRING and the like."
+  (let* ((window *window*)
+         (resolved (resolve-url string))
+         (url (and resolved (clairn.url:parse-url resolved))))
+    (cond
+      ((null url) nil)
+      ((string= (clairn.url:url-scheme url) "javascript")
+       (queue-task (lambda () (run-javascript-url resolved))))
+      ((same-document-url-p url)
+       (let ((old (current-url-string)))
+         (unless (string= old resolved)
+           (set-current-url resolved)
+           (funcall (host-history-push (window-host window)) resolved replace :null)
+           (queue-task
+            (lambda ()
+              (fire-event *window* "hashchange" :iface "HashChangeEvent"
+                          :fields (list "oldURL" (js-string old)
+                                        "newURL" (js-string resolved))))))))
+      (t (funcall (host-navigate (window-host window)) resolved :replace replace)))))
+
+(definterface "Location" (:type window)
+  (:get "href" :str (w) (current-url-string))
+  (:set "href" (w (v :str)) (navigate-to v))
+  (:get "origin" :str (w) (url-component (let ((u (current-url))) (and (not (stringp u)) u))
+                                         :origin))
+  (:get "ancestorOrigins" :any (w) (call-helper "emptyList"))
+  (:method "assign" :void (w (url :str)) (navigate-to url))
+  (:method "replace" :void (w (url :str)) (navigate-to url :replace t))
+  (:method "reload" :void (w)
+    (funcall (host-navigate (window-host w)) (current-url-string) :replace t))
+  (:method "toString" :str (w) (current-url-string)))
+
+(loop for (name . part) in *url-parts*
+      do (let ((part part))
+           (add-member "Location" :getter name
+                       (lambda (this)
+                         (declare (ignore this))
+                         (let ((u (current-url)))
+                           (js-string (url-component (and (not (stringp u)) u) part)))))
+           (add-member "Location" :setter name
+                       (lambda (this v)
+                         (declare (ignore this))
+                         (let* ((u (current-url))
+                                (new (and u (not (stringp u))
+                                          (ignore-errors (url-with-component u part (str v))))))
+                           (when new (navigate-to new))
+                           :undefined)))))
+
+(definterface "History" (:type window)
+  (:get "length" :num (w) (funcall (host-history-length (window-host w))))
+  (:get "state" :any (w) (or (wdata :history-state w) :null))
+  (:get "scrollRestoration" :str (w) (or (wdata :scroll-restoration w) "auto"))
+  (:set "scrollRestoration" (w (v :str)) (setf (wdata :scroll-restoration w) v))
+  (:method "pushState" :void (w state &optional unused url) (history-set-state w state url nil))
+  (:method "replaceState" :void (w state &optional unused url) (history-set-state w state url t))
+  (:method "back" :void (w) (funcall (host-history-go (window-host w)) -1))
+  (:method "forward" :void (w) (funcall (host-history-go (window-host w)) 1))
+  (:method "go" :void (w &optional (delta :int))
+    (if (zerop delta)
+        (funcall (host-navigate (window-host w)) (current-url-string) :replace t)
+        (funcall (host-history-go (window-host w)) delta))))
+
+(defun history-set-state (window state url replace)
+  (let ((state (call-function (property (window-js window) "structuredClone") :undefined state))
+        (new (if (nullish url) (current-url-string) (resolve-url (str url)))))
+    (unless new (dom-throw "SecurityError" "The URL is not valid"))
+    (setf (wdata :history-state window) state)
+    (set-current-url new)
+    (funcall (host-history-push (window-host window)) new replace state)))
+
+;;; ---- storage
+
+(defvar *storages* (make-hash-table :test 'equal)
+  "(origin . kind) -> a STORAGE; lives as long as the browser runs.")
+
+(defstruct storage (items '()))        ; alist name -> value, in order of insertion
+
+(defun window-storage (kind)
+  (let* ((url (current-url))
+         (origin (if (and url (not (stringp url))) (clairn.url:url-origin url) "null"))
+         (key (cons origin kind)))
+    (or (gethash key *storages*)
+        (setf (gethash key *storages*) (make-storage)))))
+
+(defun storage-set (storage name value)
+  (let ((cell (assoc name (storage-items storage) :test #'string=)))
+    (if cell
+        (setf (cdr cell) value)
+        (setf (storage-items storage)
+              (append (storage-items storage) (list (cons name value)))))))
+
+(definterface "Storage"
+    (:type storage
+     :get (lambda (object key)
+            (let ((cell (assoc (if (integerp key) (format nil "~D" key) (lisp-string key))
+                               (storage-items (host-object-data object)) :test #'string=)))
+              (if cell (js-string (cdr cell)) :absent)))
+     :set (lambda (object key value)
+            (storage-set (host-object-data object)
+                         (if (integerp key) (format nil "~D" key) (lisp-string key))
+                         (str value))
+            t)
+     :delete (lambda (object key)
+               (let ((storage (host-object-data object))
+                     (name (if (integerp key) (format nil "~D" key) (lisp-string key))))
+                 (setf (storage-items storage)
+                       (remove name (storage-items storage) :key #'car :test #'string=))
+                 t))
+     :own-keys (lambda (object)
+                 (mapcar #'car (storage-items (host-object-data object)))))
+  (:get "length" :num (s) (length (storage-items s)))
+  (:method "key" :str (s (index :int))
+    (and (>= index 0) (car (nth index (storage-items s)))))
+  (:method "getItem" :str (s (name :str))
+    (cdr (assoc name (storage-items s) :test #'string=)))
+  (:method "setItem" :void (s (name :str) (value :str)) (storage-set s name value))
+  (:method "removeItem" :void (s (name :str))
+    (setf (storage-items s) (remove name (storage-items s) :key #'car :test #'string=)))
+  (:method "clear" :void (s) (setf (storage-items s) '())))
+
+(defun storage-object (kind)
+  (let ((key (if (eq kind :local) :local-storage :session-storage)))
+    (or (wdata key)
+        (setf (wdata key) (make-host-object (wclass "Storage") (window-storage kind))))))
+
+;;; ---- scrolling and sizes
+
+(defun viewport-size ()
+  (funcall (host-viewport-size (window-host *window*))))
+
+(defun scroll-position ()
+  (funcall (host-scroll-position (window-host *window*))))
+
+(defun window-scroll-to (x y relative)
+  "scrollTo(x, y) or scrollTo({left, top}); RELATIVE: scrollBy."
+  (multiple-value-bind (sx sy) (scroll-position)
+    (let ((nx nil) (ny nil))
+      (cond ((js-object-p x)
+             (let ((left (property x "left")) (top (property x "top")))
+               (unless (eq left :undefined) (setf nx (num left)))
+               (unless (eq top :undefined) (setf ny (num top)))))
+            (t (unless (eq x :undefined) (setf nx (num x)))
+               (unless (eq y :undefined) (setf ny (num y)))))
+      (when (and nx (nan-p nx)) (setf nx 0))
+      (when (and ny (nan-p ny)) (setf ny 0))
+      (funcall (host-scroll-to (window-host *window*))
+               (if nx (if relative (+ sx nx) nx) sx)
+               (if ny (if relative (+ sy ny) ny) sy)))))
+
+;;; ---- Window
+
+(defun window-named-property (name)
+  "Named access on the window: the element whose id (or name) is NAME."
+  (let* ((window *window*)
+         (document (and window (window-document window)))
+         (name (lisp-string name)))
+    ;; (the engine wants its own marker here, not the :ABSENT of api.lisp:
+    ;; see docs/js-engine-requests.md)
+    (if (and document (plusp (length name)))
+        (let ((e (get-element-by-id document name)))
+          (if e (wrap e) 'clairn.js::%absent))
+        'clairn.js::%absent)))
+
+(definterface "Window" (:parent "EventTarget" :type window)
+  (:get "document" :node (w) (window-document w))
+  (:get "location" :any (w)
+    (or (wdata :location w) (setf (wdata :location w) (make-host-object (wclass "Location") w))))
+  (:set "location" (w (v :str)) (navigate-to v))
+  (:get "history" :any (w)
+    (or (wdata :history w) (setf (wdata :history w) (make-host-object (wclass "History") w))))
+  (:get "localStorage" :any (w) (storage-object :local))
+  (:get "sessionStorage" :any (w) (storage-object :session))
+  (:get "customElements" :any (w) (custom-element-registry))
+  (:get "event" :any (w)
+    (let ((e (wdata :current-event w))) (if e (event-js e) :undefined)))
+  (:get "innerWidth" :num (w) (nth-value 0 (viewport-size)))
+  (:get "innerHeight" :num (w) (nth-value 1 (viewport-size)))
+  (:get "outerWidth" :num (w) (nth-value 0 (viewport-size)))
+  (:get "outerHeight" :num (w) (+ 36 (nth-value 1 (viewport-size))))
+  (:get "scrollX" :num (w) (round-px (nth-value 0 (scroll-position))))
+  (:get "scrollY" :num (w) (round-px (nth-value 1 (scroll-position))))
+  (:get "pageXOffset" :num (w) (round-px (nth-value 0 (scroll-position))))
+  (:get "pageYOffset" :num (w) (round-px (nth-value 1 (scroll-position))))
+  (:get "screenX" :num (w) 0) (:get "screenY" :num (w) 0)
+  (:get "screenLeft" :num (w) 0) (:get "screenTop" :num (w) 0)
+  (:get "devicePixelRatio" :num (w) (host-device-pixel-ratio (window-host w)))
+  (:get "length" :num (w) 0)
+  (:get "closed" :bool (w) nil)
+  (:get "isSecureContext" :bool (w) t)
+  (:get "crossOriginIsolated" :bool (w) nil)
+  (:get "origin" :str (w)
+    (let ((u (current-url))) (url-component (and (not (stringp u)) u) :origin)))
+  (:get "frameElement" :any (w) :null)
+  (:get "name" :str (w) (or (wdata :name w) ""))
+  (:set "name" (w (v :str)) (setf (wdata :name w) v))
+  (:get "status" :str (w) (or (wdata :status w) ""))
+  (:set "status" (w (v :str)) (setf (wdata :status w) v))
+  (:method "setTimeout" :num (w handler &optional delay &rest args)
+    (set-window-timer (timer-callback handler args) (timer-delay delay) nil w))
+  (:method "setInterval" :num (w handler &optional delay &rest args)
+    (let ((delay (timer-delay delay)))
+      (set-window-timer (timer-callback handler args) delay (max 4 delay) w)))
+  (:method "clearTimeout" :void (w &optional id)
+    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+  (:method "clearInterval" :void (w &optional id)
+    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+  (:method "requestAnimationFrame" :num (w (callback :fn))
+    (unless callback (js-type-error "requestAnimationFrame: the callback is not a function"))
+    (set-window-timer (lambda ()
+                        (call-reporting callback :undefined
+                                        (js-number (- (now-ms) (window-start-time w)))))
+                      16 nil w))
+  (:method "cancelAnimationFrame" :void (w &optional id)
+    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+  (:method "getComputedStyle" :any (w (element :node!) &optional (pseudo :str?))
+    (unless (element-p element) (js-type-error "getComputedStyle: the argument is not an Element"))
+    (computed-style-object element pseudo))
+  (:method "scrollTo" :void (w &optional x y) (window-scroll-to x y nil))
+  (:method "scroll" :void (w &optional x y) (window-scroll-to x y nil))
+  (:method "scrollBy" :void (w &optional x y) (window-scroll-to x y t))
+  (:method "alert" :void (w &optional message)
+    (funcall (host-alert (window-host w)) (if (eq message :undefined) "" (str message))))
+  (:method "confirm" :bool (w &optional message)
+    (funcall (host-confirm (window-host w)) (if (eq message :undefined) "" (str message))))
+  (:method "prompt" :str (w &optional message default)
+    (funcall (host-prompt (window-host w)) (if (eq message :undefined) "" (str message))
+             (if (eq default :undefined) "" (str default))))
+  (:method "open" :any (w &optional url)
+    (unless (nullish url) (navigate-to (str url)))
+    :null)
+  (:method "close" :void (w) nil)
+  (:method "stop" :void (w) nil)
+  (:method "focus" :void (w) nil)
+  (:method "blur" :void (w) nil)
+  (:method "print" :void (w) nil)
+  (:method "moveTo" :void (w) nil) (:method "moveBy" :void (w) nil)
+  (:method "resizeTo" :void (w) nil) (:method "resizeBy" :void (w) nil)
+  (:method "captureEvents" :void (w) nil) (:method "releaseEvents" :void (w) nil)
+  (:method "postMessage" :void (w message &optional options)
+    (let ((data (call-function (property (window-js w) "structuredClone") :undefined message))
+          (origin (let ((u (current-url))) (url-component (and (not (stringp u)) u) :origin))))
+      (queue-task (lambda ()
+                    (fire-event w "message" :iface "MessageEvent"
+                                :fields (list "data" data "origin" (js-string origin)
+                                              "source" (window-js w)
+                                              "ports" (js-list '()))))
+                  w))))
+
+(define-event-handlers "Window" *global-event-handlers*)
+(define-event-handlers "Window"
+  '("afterprint" "beforeprint" "beforeunload" "hashchange" "languagechange" "message"
+    "messageerror" "offline" "online" "pagehide" "pageshow" "popstate" "rejectionhandled"
+    "storage" "unhandledrejection" "unload" "devicemotion" "deviceorientation"
+    "appinstalled" "beforeinstallprompt"))
+
+;;; ---- natives used by the prelude
+
+(defnative "now" () (js-number (- (now-ms) (window-start-time *window*))))
+(defnative "timeOrigin" () (js-number (window-start-time *window*)))
+(defnative "userAgent" () (js-string (host-user-agent (window-host *window*))))
+(defnative "viewportWidth" () (jnum (nth-value 0 (viewport-size))))
+(defnative "viewportHeight" () (jnum (nth-value 1 (viewport-size))))
+
+(defnative "mediaMatches" ((query :str))
+  (multiple-value-bind (width height) (viewport-size)
+    (let ((clairn.css::*media-width* (coerce width 'double-float))
+          (clairn.css::*media-height* (coerce height 'double-float)))
+      (jbool (ignore-errors
+              (clairn.css:media-matches-p (clairn.css:component-values-from-string query)))))))
+
+(defnative "cssSupports" ((property :str) &optional value)
+  (jbool
+   (ignore-errors
+    (if (eq value :undefined)
+        (clairn.css:supports-condition-p (clairn.css:component-values-from-string property))
+        (or (string-prefix-p "--" property)
+            (clairn.css:parse-property-value
+             (ascii-downcase property)
+             (clairn.css:component-values-from-string (str value))))))))
+
+(defnative "cssEscape" ((ident :str))
+  (js-string (with-output-to-string (out) (clairn.css:css-escape-ident ident out))))
+
+(defnative "setHandlers" (prototype types)
+  ;; give a class of the prelude its on* properties
+  (dolist (type (mapcar #'str (js-array-to-list types)))
+    (let ((type (intern-name type)))
+      (define-accessor prototype (concat "on" type)
+        (lambda (this) (get-handler (event-target-data this) type))
+        (lambda (this value) (set-handler (event-target-data this) type value)))))
+  :undefined)
+
+(defnative "queueTask" ((function :fn))
+  (when function
+    (queue-task (lambda () (call-reporting function :undefined))))
+  :undefined)
+
+(defnative "randomBytes" ((n :int))
+  (js-list (loop repeat (max 0 (min n 65536)) collect (random 256))))
+
+(defnative "parseURL" ((string :str) &optional base)
+  ;; -> [href, protocol, username, password, host, hostname, port, pathname, search, hash, origin]
+  (let* ((base-url (and (not (nullish base))
+                        (or (ignore-errors (clairn.url:parse-url (str base)))
+                            (return-from %native :null))))
+         (url (ignore-errors (clairn.url:parse-url string base-url))))
+    (if url
+        (js-list (mapcar (lambda (part) (js-string (url-component url part)))
+                         '(:href :protocol :username :password :host :hostname :port
+                           :pathname :search :hash :origin)))
+        :null)))
+
+(defnative "setURLPart" ((href :str) (part :str) (value :str))
+  (let* ((url (clairn.url:parse-url href))
+         (key (cdr (assoc part *url-parts* :test #'string=)))
+         (new (and url key (ignore-errors (url-with-component url key value)))))
+    (if new (js-string new) :null)))
+
+(defnative "resolveURL" ((string :str))
+  (jstr (resolve-url string)))
+
+(defun form-encode (pairs)
+  "application/x-www-form-urlencoded serialization of PAIRS ((name . value) ...)."
+  (with-output-to-string (out)
+    (let ((first t))
+      (flet ((component (string)
+               ;; the form set leaves no space; a space is written as +
+               (let ((encoded (clairn.url:percent-encode string :form)) (i 0))
+                 (loop while (< i (length encoded))
+                       do (cond ((and (char= (char encoded i) #\%) (< (+ i 2) (length encoded))
+                                      (char= (char encoded (+ i 1)) #\2)
+                                      (char= (char encoded (+ i 2)) #\0))
+                                 (write-char #\+ out)
+                                 (incf i 3))
+                                ((char= (char encoded i) #\Space) (write-char #\+ out) (incf i))
+                                (t (write-char (char encoded i) out) (incf i)))))))
+        (dolist (pair pairs)
+          (if first (setf first nil) (write-char #\& out))
+          (component (car pair))
+          (write-char #\= out)
+          (component (cdr pair)))))))
+
+(defnative "encodeForm" (pairs)
+  ;; [[name, value], ...] -> application/x-www-form-urlencoded
+  (js-string (form-encode
+              (mapcar (lambda (pair)
+                        (let ((v (js-array-to-vector pair)))
+                          (cons (str (svref v 0)) (str (svref v 1)))))
+                      (js-array-to-list pairs)))))
+
+(defnative "decodeForm" ((string :str))
+  (js-list
+   (loop for part in (split-string string #\& :omit-empty t)
+         collect (let* ((eq (position #\= part))
+                        (name (substitute #\Space #\+ (subseq part 0 eq)))
+                        (value (if eq (substitute #\Space #\+ (subseq part (1+ eq))) "")))
+                   (js-list (list (js-string (clairn.url:percent-decode-to-string name))
+                                  (js-string (clairn.url:percent-decode-to-string value))))))))
+
+(defnative "parseHTML" ((markup :str) (type :str))
+  (let* ((window *window*)
+         (xml (not (string= type "text/html")))
+         (document (clairn.html:parse-html markup :url (document-url (window-document window)))))
+    (setf (document-content-type document) type)
+    (when xml (setf (getf (node-plist document) :xml) t))
+    (watch-document window document)
+    (wrap document)))
+
+(defnative "serializeNode" ((node :node!))
+  (js-string (if (document-p node) (inner-html node) (outer-html node))))
+
+(defnative "currentWindow" () (window-js *window*))
+
+;;; ---- making a window
+
+(defvar *prelude-function* nil "Set by prelude.lisp: (lambda (window host-object)).")
+
+(defun install-global (window)
+  (let* ((global (window-js window))
+         (iface (gethash "Window" *ifaces*))
+         (proto (host-class-prototype (wclass "Window" window))))
+    (setf (object-prototype global) proto)
+    ;; the members of a global interface are own properties of the global object
+    (dolist (m (iface-members iface))
+      (destructuring-bind (kind name a b) m
+        (ecase kind
+          (:prop (define-accessor global name a b)
+           (delete-property proto name))
+          (:method (define-method global name b a)
+           (delete-property proto name))
+          ((:static :static-get :const) nil))))
+    (dolist (name '("window" "self" "frames" "parent" "top"))
+      (define-property global name global :enumerable t
+                                          :writable (not (string= name "window"))
+                                          :configurable (not (string= name "window"))))
+    (define-property global "opener" :null :enumerable t)
+    (setf (realm-hook (window-realm window) :global-missing) #'window-named-property)))
+
+(defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url)
+  "A window for DOCUMENT: a new realm with the DOM and the Web APIs."
+  (let* ((realm (make-realm))
+         (window (%make-window :realm realm :document document :loop loop :host host
+                               :url (or url (document-url document))
+                               :start-time (now-ms))))
+    (setf (window-js window) (global-object realm))
+    (with-window (window)
+      (install-interfaces window)
+      (install-global window)
+      (let ((host-object (make-js-object)))
+        (dolist (native *natives*)
+          (define-method host-object (first native) (third native) (second native)))
+        (when *prelude-function*
+          (funcall *prelude-function* window host-object)))
+      (install-realm-hooks window))
+    (setf (clairn.loop::event-loop-after-task loop)
+          (lambda ()
+            (unless (window-closed window)
+              (with-window (window) (microtask-checkpoint window)))))
+    (watch-document window document)
+    window))
+
+(defun destroy-window (window)
+  "The page is left: its timers and tasks no longer run."
+  (setf (window-closed window) t)
+  (when (window-document window)
+    (setf (document-mutation-hook (window-document window)) nil)))
+
+(defun install-realm-hooks (window)
+  (let ((realm (window-realm window)))
+    (setf (realm-hook realm :uncaught-exception)
+          (lambda (value) (report-exception value)))
+    (setf (realm-hook realm :promise-rejection)
+          (lambda (promise operation)
+            (if (eq operation :reject)
+                (progn
+                  (push promise (wdata :rejected window))
+                  (unless (wdata :rejection-task window)
+                    (setf (wdata :rejection-task window) t)
+                    (queue-task (lambda () (report-rejections window)) window)))
+                (setf (wdata :rejected window)
+                      (remove promise (wdata :rejected window))))))))
+
+(defun report-rejections (window)
+  (setf (wdata :rejection-task window) nil)
+  (let ((promises (reverse (wdata :rejected window))))
+    (setf (wdata :rejected window) '())
+    (dolist (promise promises)
+      (js-entry
+        (invoke-method
+         promise "then" :undefined
+         (make-function "" 1
+                        (lambda (this args)
+                          (declare (ignore this))
+                          (let* ((reason (arg args 0))
+                                 (text (describe-exception reason)))
+                            (when (fire-event window "unhandledrejection"
+                                              :iface "PromiseRejectionEvent" :cancelable t
+                                              :fields (list "promise" promise "reason" reason))
+                              (push text (window-errors window))
+                              (console-output :error (concat "Uncaught (in promise) " text))))
+                          :undefined)))))
+    ;; the handlers we attached made them "handled": forget that
+    (setf (wdata :rejected window) '())))
+
+(defun window-eval (window source &key (name "eval"))
+  "Run the script SOURCE in WINDOW and return its value (a JavaScript
+value).  An exception is signalled as JS-CONDITION."
+  (with-window (window)
+    (let ((result :undefined) (failed nil))
+      (incf (window-depth window))
+      (unwind-protect
+           (setf result (catching-js-exceptions ((evaluate source :name name))
+                          (lambda (e) (setf failed (list e)) :undefined)))
+        (decf (window-depth window)))
+      (when (zerop (window-depth window)) (microtask-checkpoint window))
+      (when failed
+        (error 'js-condition :value (first failed)
+                             :message (describe-exception (first failed)) :stack ""))
+      result)))
+
+(defun window-eval-string (window source)
+  "Run SOURCE in WINDOW; its value as a Lisp string (ToString)."
+  (with-window (window)
+    (let ((v (window-eval window source)))
+      (lisp-string v))))

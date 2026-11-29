@@ -1,0 +1,505 @@
+;;;; The machinery of the bindings: conversions between JavaScript values
+;;;; and Lisp ones, interfaces (DEFINTERFACE), wrappers, and entering
+;;;; JavaScript from Lisp.
+
+(in-package :clairn.script)
+
+;;; ---- conversions
+
+(declaim (inline nullish jstr this-data arg))
+
+(defun nullish (v) (or (eq v :undefined) (eq v :null)))
+
+(defun jstr (s)
+  "The JavaScript string of the Lisp string S; null for NIL."
+  (if s (js-string s) :null))
+
+(defun str (v) (lisp-string v))
+(defun str? (v) (if (nullish v) nil (lisp-string v)))
+(defun lstr (v) (if (eq v :null) "" (lisp-string v)))
+
+(defun num (v)
+  "ToNumber of V as a double-float (NaN stays NaN)."
+  (let ((n (value-to-number v)))
+    (if (integerp n) (coerce n 'double-float) n)))
+
+(defun nan-p (n) (and (floatp n) (/= n n)))
+
+(defun int (v &optional (default 0))
+  "V converted to an integer the way WebIDL long does (NaN and infinities: DEFAULT)."
+  (let ((n (if (integerp v) v (value-to-number v))))
+    (cond ((integerp n) n)
+          ((nan-p n) default)
+          ((> n 2147483647d0) (if (> n 1d300) default 2147483647))
+          ((< n -2147483648d0) (if (< n -1d300) default -2147483648))
+          (t (values (truncate n))))))
+
+(defun jnum (x)
+  (cond ((null x) :null)
+        ((integerp x) (js-number x))
+        ((rationalp x) (js-number (coerce x 'double-float)))
+        (t (js-number x))))
+
+(defun jbool (x) (if x t nil))
+
+(defun arg (args i)
+  (declare (simple-vector args) (fixnum i))
+  (if (< i (length args)) (svref args i) :undefined))
+
+(defun this-data (this)
+  "The Lisp object behind the this value: the data of a host object; the
+window for the global object (and for undefined)."
+  (if (host-object-p this) (host-object-data this) *window*))
+
+(defun js-type-error (control &rest args)
+  (apply #'throw-js-error :type-error control args))
+
+(defun illegal-invocation () (js-type-error "Illegal invocation"))
+
+(defun dict-get (object name &optional (default :undefined))
+  "The member NAME of the dictionary OBJECT (any value), or DEFAULT."
+  (if (js-object-p object)
+      (let ((v (property object name)))
+        (if (eq v :undefined) default v))
+      default))
+
+(defun dict-bool (object name &optional default)
+  (let ((v (dict-get object name)))
+    (if (eq v :undefined) default (value-to-boolean v))))
+
+(defun js-list (list) (make-js-array list))
+
+(defun js-object (&rest plist)
+  "A new ordinary object with the properties of PLIST (name value ...)."
+  (let ((o (make-js-object)))
+    (loop for (name value) on plist by #'cddr
+          do (setf (property o name) value))
+    o))
+
+;;; ---- interfaces
+
+(defstruct iface
+  name parent type (members '()) constructor
+  get set has delete own-keys override (global t))
+
+(defvar *ifaces* (make-hash-table :test 'equal))
+(defvar *iface-types* (make-hash-table :test 'equal)
+  "Interface name -> the Lisp type of its data; known while compiling.")
+(defvar *iface-order* '() "Names of the interfaces, newest first.")
+
+(defun ensure-iface (name &rest options &key parent &allow-other-keys)
+  (let ((iface (gethash name *ifaces*)))
+    (unless iface
+      (setf iface (make-iface :name name))
+      (setf (gethash name *ifaces*) iface)
+      (push name *iface-order*))
+    (when parent
+      (assert (gethash parent *ifaces*) () "The interface ~A is not defined" parent))
+    (loop for (key value) on options by #'cddr
+          do (when value
+               (ecase key
+                 (:parent (setf (iface-parent iface) value))
+                 (:type (setf (iface-type iface) value))
+                 (:constructor (setf (iface-constructor iface) value))
+                 (:get (setf (iface-get iface) value))
+                 (:set (setf (iface-set iface) value))
+                 (:has (setf (iface-has iface) value))
+                 (:delete (setf (iface-delete iface) value))
+                 (:own-keys (setf (iface-own-keys iface) value))
+                 (:override (setf (iface-override iface) value))
+                 (:hidden (setf (iface-global iface) nil)))))
+    iface))
+
+(defun add-member (iface-name kind name &rest values)
+  "Add (or replace) a member.  KIND: :getter :setter :method :static :const :static-get."
+  (let* ((iface (gethash iface-name *ifaces*))
+         (group (if (member kind '(:getter :setter)) :prop kind))
+         (m (find-if (lambda (m) (and (eq (first m) group) (string= (second m) name)))
+                     (iface-members iface))))
+    (unless m
+      (setf m (list group name nil nil))
+      (setf (iface-members iface) (nconc (iface-members iface) (list m))))
+    (ecase kind
+      (:getter (setf (third m) (first values)))
+      (:setter (setf (fourth m) (first values)))
+      ((:method :static) (setf (third m) (first values) (fourth m) (second values)))
+      ((:const :static-get) (setf (third m) (first values))))
+    name))
+
+(defun convert-arg-form (type form)
+  (ecase type
+    ((:any nil) form)
+    (:str `(str ,form))
+    (:str? `(str? ,form))
+    (:lstr `(lstr ,form))
+    (:int `(int ,form))
+    (:num `(num ,form))
+    (:bool `(value-to-boolean ,form))
+    (:node `(unwrap-node ,form))
+    (:node! `(unwrap-node! ,form))
+    (:fn `(let ((f ,form)) (if (callable-p f) f nil)))))
+
+(defun convert-ret-form (type form)
+  (ecase type
+    (:any form)
+    (:str `(jstr ,form))
+    (:node `(wrap ,form))
+    (:bool `(jbool ,form))
+    (:num `(jnum ,form))
+    (:void `(progn ,form :undefined))))
+
+(defun parse-params (params args-var)
+  "Bindings for PARAMS taken from the vector ARGS-VAR; second value: the
+number of required arguments."
+  (let ((bindings '()) (required 0) (optional nil) (i 0))
+    (loop while params
+          do (let ((p (pop params)))
+               (cond ((eq p '&optional) (setf optional t))
+                     ((eq p '&rest)
+                      (push `(,(pop params) (coerce (subseq ,args-var (min ,i (length ,args-var))) 'list))
+                            bindings))
+                     ((eq p '&args) (push `(,(pop params) ,args-var) bindings))
+                     (t
+                      (let ((var (if (consp p) (first p) p))
+                            (type (if (consp p) (second p) :any)))
+                        (push `(,var ,(convert-arg-form type `(arg ,args-var ,i))) bindings)
+                        (unless optional (incf required))
+                        (incf i))))))
+    (values (nreverse bindings) required)))
+
+(defun this-binding (this-var type)
+  `(,this-var (let ((d (this-data %this)))
+                ,@(and type (not (eq type t))
+                       `((unless (typep d ',type) (illegal-invocation))))
+                d)))
+
+(defun expand-member (iface type member)
+  (destructuring-bind (kind name &rest rest) member
+    (ecase kind
+      (:get
+       (destructuring-bind (ret (this) &body body) rest
+         `(add-member ,iface :getter ,name
+                      (lambda (%this)
+                        (let (,(this-binding this type))
+                          (declare (ignorable ,this))
+                          ,(convert-ret-form ret `(progn ,@body)))))))
+      (:set
+       (destructuring-bind ((this value) &body body) rest
+         (let ((var (if (consp value) (first value) value))
+               (vtype (if (consp value) (second value) :any)))
+           `(add-member ,iface :setter ,name
+                        (lambda (%this %value)
+                          (let* (,(this-binding this type)
+                                 (,var ,(convert-arg-form vtype '%value)))
+                            (declare (ignorable ,this ,var))
+                            ,@body
+                            :undefined))))))
+      (:method
+       (destructuring-bind (ret (this &rest params) &body body) rest
+         (multiple-value-bind (bindings required) (parse-params params '%args)
+           `(add-member ,iface :method ,name
+                        (lambda (%this %args)
+                          (declare (ignorable %this %args) (simple-vector %args))
+                          ,@(and (plusp required)
+                                 `((when (< (length %args) ,required)
+                                     (js-type-error "~A: ~D argument~:P required, but only ~D present"
+                                                 ,name ,required (length %args)))))
+                          (let* (,(this-binding this type) ,@bindings)
+                            (declare (ignorable ,this ,@(mapcar #'first bindings)))
+                            ,(convert-ret-form ret `(progn ,@body))))
+                        ,required))))
+      (:static
+       (destructuring-bind (ret (&rest params) &body body) rest
+         (multiple-value-bind (bindings required) (parse-params params '%args)
+           `(add-member ,iface :static ,name
+                        (lambda (%this %args)
+                          (declare (ignore %this) (ignorable %args) (simple-vector %args))
+                          (let* (,@bindings)
+                            (declare (ignorable ,@(mapcar #'first bindings)))
+                            ,(convert-ret-form ret `(progn ,@body))))
+                        ,required))))
+      (:const
+       `(add-member ,iface :const ,name ,(first rest))))))
+
+(defmacro definterface (name (&rest options &key type &allow-other-keys) &body members)
+  "Define (or extend) the interface NAME.  OPTIONS: :parent NAME, :type
+LISP-TYPE (of the data of its instances; checked on each call),
+:constructor (lambda (new-target args)), the hooks :get :set :has :delete
+:own-keys and :override of DEFINE-HOST-CLASS, :hidden T (no global).
+MEMBERS:
+  (:get NAME RET (THIS) BODY...)        RET: :any :str :node :bool :num :void
+  (:set NAME (THIS (VALUE TYPE)) BODY...)
+  (:method NAME RET (THIS PARAM...) BODY...)
+       PARAM: VAR, (VAR TYPE), &optional, &rest VAR (a list), &args VAR (the vector)
+       TYPE: :any :str :str? :lstr :int :num :bool :node :node! :fn
+  (:static NAME RET (PARAM...) BODY...)
+  (:const NAME VALUE)"
+  (let ((type (or type (gethash name *iface-types*))))
+    `(progn
+       ,@(and type `((eval-when (:compile-toplevel :load-toplevel :execute)
+                       (setf (gethash ,name *iface-types*) ',type))))
+       (ensure-iface ,name ,@(loop for (k v) on options by #'cddr
+                                   append (list k (if (eq k :type) `',v v))))
+       ,@(mapcar (lambda (m) (expand-member name type m)) members)
+       ,name)))
+
+(defun install-interfaces (window)
+  "Make the host classes of all the interfaces in WINDOW's realm."
+  (let ((realm (window-realm window))
+        (global (window-js window))
+        (classes (window-classes window)))
+    (dolist (name (reverse *iface-order*))
+      (let* ((iface (gethash name *ifaces*))
+             (class (define-host-class realm name
+                      :parent (and (iface-parent iface) (gethash (iface-parent iface) classes))
+                      :constructor (iface-constructor iface)
+                      :get (iface-get iface) :set (iface-set iface)
+                      :has (iface-has iface) :delete (iface-delete iface)
+                      :own-keys (iface-own-keys iface) :override (iface-override iface)))
+             (proto (host-class-prototype class))
+             (ctor (host-class-constructor class)))
+        (setf (gethash name classes) class)
+        (when (iface-global iface)
+          (define-property global name ctor))
+        (dolist (m (iface-members iface))
+          (destructuring-bind (kind mname a b) m
+            (ecase kind
+              (:prop (define-accessor proto mname a b))
+              (:method (define-method proto mname b a))
+              (:static (define-method ctor mname b a))
+              (:static-get (define-accessor ctor mname a))
+              (:const
+               (define-property ctor mname a :writable nil :enumerable t :configurable nil)
+               (define-property proto mname a :writable nil :enumerable t :configurable nil)))))))))
+
+(defun wclass (name &optional (window *window*))
+  (or (gethash name (window-classes window))
+      (error "No interface ~A" name)))
+
+(defun instance-for (new-target class-name data)
+  "A host object of the class CLASS-NAME for a constructor called with
+NEW-TARGET (a subclass gets its own prototype)."
+  (let* ((class (wclass class-name))
+         (proto (if (js-object-p new-target) (property new-target "prototype") nil)))
+    (make-host-object class data
+                      (if (js-object-p proto) proto (host-class-prototype class)))))
+
+;;; ---- event targets that are not nodes
+
+(defstruct target
+  (js nil)                   ; the wrapper
+  (listeners '())
+  (kind nil)
+  (plist '()))
+
+(defun make-wrapper (class-name data)
+  "A wrapper of DATA (a TARGET, whose JS slot it fills, or anything else)."
+  (let ((o (make-host-object (wclass class-name) data)))
+    (when (target-p data) (setf (target-js data) o))
+    o))
+
+;;; ---- wrappers of nodes
+
+(defvar *element-interface-function* nil
+  "A function (element) -> the name of the interface of ELEMENT; set by html.lisp.")
+
+(defun node-interface-name (node)
+  (etypecase node
+    (element (if *element-interface-function*
+                 (funcall *element-interface-function* node)
+                 "Element"))
+    (text (if (cdata-section-p node) "CDATASection" "Text"))
+    (comment "Comment")
+    (document (if (getf (node-plist node) :xml) "XMLDocument" "HTMLDocument"))
+    (doctype "DocumentType")
+    (document-fragment (if (getf (node-plist node) :shadow-mode) "ShadowRoot" "DocumentFragment"))
+    (processing-instruction "ProcessingInstruction")))
+
+(defun make-node-wrapper (node)
+  (let* ((window *window*)
+         (class (if (element-p node)
+                    (let ((name (element-local-name node)))
+                      (if (and (eq (element-namespace node) :html)
+                               (not (getf (node-plist node) :custom)))
+                          (or (gethash name (window-tag-classes window))
+                              (setf (gethash name (window-tag-classes window))
+                                    (wclass (node-interface-name node) window)))
+                          (wclass (node-interface-name node) window)))
+                    (wclass (node-interface-name node) window)))
+         (custom (and (element-p node) (getf (node-plist node) :custom-prototype)))
+         (o (if custom
+                (make-host-object class node custom)
+                (make-host-object class node))))
+    (when (document-p node) (watch-document window node))
+    (setf (node-js node) o)))
+
+(declaim (inline wrap))
+(defun wrap (node)
+  "The JavaScript object of NODE (made on first use); null for NIL."
+  (cond ((null node) :null)
+        ((node-js node))
+        (t (make-node-wrapper node))))
+
+(defun unwrap-node (value)
+  "The node behind the JavaScript VALUE, or NIL."
+  (and (host-object-p value)
+       (let ((d (host-object-data value)))
+         (and (node-p d) d))))
+
+(defun unwrap-node! (value)
+  (or (unwrap-node value)
+      (js-type-error "The argument is not a Node")))
+
+(defun unwrap (value)
+  "The Lisp object behind VALUE: the data of a host object, the window for
+the global object, else NIL."
+  (cond ((host-object-p value) (host-object-data value))
+        ((and *window* (eq value (window-js *window*))) *window*)
+        (t nil)))
+
+(defun wrap-target (data)
+  "The JavaScript object of the event target DATA."
+  (cond ((null data) :null)
+        ((node-p data) (wrap data))
+        ((window-p data) (window-js data))
+        ((target-p data) (or (target-js data) :null))
+        (t :null)))
+
+;;; ---- DOMException
+
+(defun dom-throw (name control &rest args)
+  "Throw a DOMException named NAME."
+  (let ((ctor (property (window-js *window*) "DOMException")))
+    (throw-js-value (construct ctor (js-string (apply #'format nil control args))
+                               (js-string name)))))
+
+;;; ---- helpers of the prelude
+
+(defun helper (name)
+  "The JavaScript helper NAME of the prelude."
+  (property (window-helpers *window*) name))
+
+(defun call-helper (name &rest args)
+  (apply #'call-function (helper name) :undefined args))
+
+(defun new-promise ()
+  "Three values: a new promise, its resolve function and its reject function."
+  (let ((v (js-array-to-vector (call-helper "newPromise"))))
+    (values (svref v 0) (svref v 1) (svref v 2))))
+
+(defun resolved-promise (&optional (value :undefined))
+  (invoke-method (property (window-js *window*) "Promise") "resolve" value))
+
+;;; ---- entering JavaScript
+
+(defvar *script-time-limit-ms* 20000
+  "A script that runs longer than this in one go is stopped.")
+
+(defvar *debug-internal-errors* nil
+  "When true, a Lisp error inside a binding is described on *ERROR-OUTPUT*.")
+
+(defun lisp-error-to-js (condition)
+  (unless (typep condition 'js-condition)
+    (when *debug-internal-errors*
+      (format *error-output* "~&; internal error: ~A~%" condition)
+      #+sbcl (sb-debug:print-backtrace :count 25 :stream *error-output*))
+    (throw-js-error :error "Internal error: ~A" condition)))
+
+(defun console-output (level text)
+  (let* ((window *window*)
+         (hook (and window (window-console-hook window))))
+    (cond (hook (funcall hook level text))
+          (*console-to-stderr*
+           (format *error-output* "~&[~(~A~)] ~A~%" level (lisp-string text))))))
+
+(defun watchdog ()
+  (let ((window *window*))
+    (when (and window (window-deadline window)
+               (> (clairn.platform:current-time-ms) (window-deadline window)))
+      ;; give the handlers of the script a little time, then stop it again
+      (setf (window-deadline window) (+ (clairn.platform:current-time-ms) 500))
+      (throw-js-error :error "Script terminated: it ran too long"))))
+
+(defun call-with-window (window function)
+  (if (eq window *window*)
+      (funcall function)
+      (let ((*window* window)
+            (clairn.loop:*loop* (window-loop window))
+            (clairn.js:*console-output* #'console-output))
+        (with-realm ((window-realm window))
+          (handler-bind ((error #'lisp-error-to-js))
+            (funcall function))))))
+
+(defmacro with-window ((window) &body body)
+  "Evaluate BODY with WINDOW current: its realm, its loop.  JavaScript can
+be called inside (see JS-ENTRY)."
+  `(call-with-window ,window (lambda () ,@body)))
+
+(defun microtask-checkpoint (window)
+  (unless (wdata :in-checkpoint window)
+    (setf (wdata :in-checkpoint window) t)
+    (unwind-protect (run-jobs (window-realm window))
+      (setf (wdata :in-checkpoint window) nil))))
+
+(defun call-js-entry (function)
+  (let ((window *window*))
+    (when (zerop (window-depth window))
+      (setf (window-deadline window)
+            (+ (clairn.platform:current-time-ms) *script-time-limit-ms*))
+      (setf (step-budget) 200000
+            (interrupt-hook) #'watchdog))
+    (incf (window-depth window))
+    (let ((result
+            (unwind-protect
+                 (catching-js-exceptions ((funcall function))
+                   (lambda (e) (report-exception e) :undefined))
+              (decf (window-depth window)))))
+      (when (zerop (window-depth window))
+        (microtask-checkpoint window))
+      result)))
+
+(defmacro js-entry (&body body)
+  "Run BODY, which calls JavaScript.  An exception it throws is reported
+(not propagated) and the value is then undefined.  When this is the
+outermost entry, the microtasks run afterwards."
+  `(call-js-entry (lambda () ,@body)))
+
+(defun call-reporting (function this &rest args)
+  "Call the JavaScript FUNCTION; exceptions are reported."
+  (js-entry (apply #'call-function function this args)))
+
+(defun describe-exception (value)
+  "A Lisp string describing the thrown VALUE, with its stack when it has one."
+  (catching-js-exceptions
+      ((let ((text (lisp-string value)))
+         (when (js-object-p value)
+           (let ((stack (property value "stack")))
+             (when (and (stringp stack) (plusp (length stack)))
+               (let ((stack (lisp-string stack)))
+                 (setf text (if (search text stack)
+                                stack
+                                (concat text (string #\Newline) stack)))))))
+         text))
+    (lambda (e) (declare (ignore e)) "(an exception that cannot be described)")))
+
+(defvar *reporting-exception* nil)
+
+(defun report-exception (value)
+  "An uncaught exception: remember it, tell the console, fire `error` on the window."
+  (let* ((window *window*)
+         (text (describe-exception value)))
+    (push text (window-errors window))
+    (console-output :error (concat "Uncaught " text))
+    (unless *reporting-exception*
+      (let ((*reporting-exception* t))
+        (fire-error-event window value text)))
+    nil))
+
+(defun report-js-condition (condition)
+  (let ((window *window*)
+        (text (if (plusp (length (js-condition-stack condition)))
+                  (js-condition-stack condition)
+                  (js-condition-message condition))))
+    (push text (window-errors window))
+    (console-output :error (concat "Uncaught " text))
+    nil))

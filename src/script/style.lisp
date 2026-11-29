@@ -1,0 +1,714 @@
+;;;; CSSStyleDeclaration (element.style, getComputedStyle, the style of a
+;;;; rule) and the CSSOM: style sheets and their rules.
+
+(in-package :clairn.script)
+
+;;; ---- property names
+
+(defvar *css-names* (make-hash-table :test 'equal))
+
+(defun css-property-name (key)
+  "The CSS property that the JavaScript property KEY names: marginTop ->
+margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
+  (or (gethash key *css-names*)
+      (setf (gethash (copy-seq key) *css-names*)
+            (cond ((string= key "cssFloat") "float")
+                  ((string-prefix-p "--" key) key)
+                  ((notany #'ascii-upper-p key) key)
+                  (t
+                   (with-output-to-string (out)
+                     (when (or (string-prefix-p "webkit" key) (string-prefix-p "moz" key)
+                               (string-prefix-p "ms" key))
+                       (write-char #\- out))
+                     (loop for c across key
+                           do (cond ((ascii-upper-p c)
+                                     (write-char #\- out)
+                                     (write-char (ascii-downcase-char c) out))
+                                    (t (write-char c out))))))))))
+
+(defparameter *extra-css-properties*
+  '("transition" "animation" "transform" "will-change" "user-select" "appearance"
+    "backdrop-filter" "filter" "clip-path" "scroll-behavior" "touch-action" "contain"
+    "content-visibility" "aspect-ratio" "inset" "gap" "pointer-events" "resize"
+    "-webkit-transform" "-webkit-transition" "-webkit-animation" "-webkit-appearance"
+    "-webkit-user-select" "-webkit-line-clamp" "-webkit-box-orient"
+    "-webkit-overflow-scrolling" "-webkit-tap-highlight-color" "-webkit-font-smoothing"
+    "transition-property" "transition-duration" "transition-timing-function"
+    "transition-delay" "animation-name" "animation-duration" "animation-timing-function"
+    "animation-delay" "animation-iteration-count" "animation-direction"
+    "animation-fill-mode" "animation-play-state" "transform-origin" "perspective"
+    "backface-visibility" "object-fit" "object-position" "scroll-margin-top" "zoom"
+    "overscroll-behavior" "caret-color" "accent-color" "color-scheme"))
+
+(defun css-property-known-p (name)
+  (or (clairn.css:property-known-p name)
+      (member name *extra-css-properties* :test #'string=)))
+
+;;; ---- declarations as text
+
+(defstruct style-decl
+  kind                       ; :inline (owner: element), :rule (owner: style rule), :computed
+  owner
+  pseudo)
+
+(defun declarations-to-entries (declarations)
+  "A list of (name value important) from CSS declarations."
+  (mapcar (lambda (d)
+            (list (clairn.css:decl-name d)
+                  (strip-ascii-whitespace
+                   (clairn.css:serialize-component-values (clairn.css:decl-value d)))
+                  (clairn.css:decl-important d)))
+          declarations))
+
+(defun entries-to-text (entries)
+  (with-output-to-string (out)
+    (let ((first t))
+      (dolist (e entries)
+        (if first (setf first nil) (write-char #\Space out))
+        (format out "~A: ~A~:[~; !important~];" (first e) (second e) (third e))))))
+
+(defun parse-entries (text)
+  (declarations-to-entries (clairn.css:parse-declaration-list text)))
+
+(defun style-entries (sd)
+  (ecase (style-decl-kind sd)
+    (:inline
+     (let* ((element (style-decl-owner sd))
+            (text (get-attribute element "style")))
+       (and text
+            (let ((cache (getf (node-plist element) :style-entries)))
+              (if (and cache (eq (car cache) text))
+                  (cdr cache)
+                  (let ((entries (parse-entries text)))
+                    (setf (getf (node-plist element) :style-entries) (cons text entries))
+                    entries))))))
+    (:rule
+     (declarations-to-entries (clairn.css:style-rule-declarations (style-decl-owner sd))))
+    (:computed '())))
+
+(defun (setf style-entries) (entries sd)
+  (ecase (style-decl-kind sd)
+    (:inline
+     (let ((element (style-decl-owner sd))
+           (text (entries-to-text entries)))
+       (cond ((and (null entries) (not (has-attribute element "style"))))
+             (t
+              (set-attribute element "style" text)
+              (setf (getf (node-plist element) :style-entries)
+                    (cons (get-attribute element "style") entries))))))
+    (:rule
+     (let ((rule (style-decl-owner sd)))
+       (clairn.css:style-rule-declarations rule)        ; parse it first
+       (setf (clairn.css::style-rule-%declarations rule)
+             (clairn.css:parse-declaration-list (entries-to-text entries)))
+       (rule-changed rule)))
+    (:computed
+     (dom-throw "NoModificationAllowedError" "A computed style cannot be changed")))
+  entries)
+
+(defparameter *side-shorthands*
+  '(("margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
+    ("padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
+    ("border-width" "border-top-width" "border-right-width" "border-bottom-width"
+     "border-left-width")
+    ("border-style" "border-top-style" "border-right-style" "border-bottom-style"
+     "border-left-style")
+    ("border-color" "border-top-color" "border-right-color" "border-bottom-color"
+     "border-left-color")
+    ("inset" "top" "right" "bottom" "left")))
+
+(defun side-value (shorthand-value index)
+  "The value of side INDEX (0 top .. 3 left) of a 1-4 value shorthand; NIL when unclear."
+  (let ((parts (split-ascii-whitespace shorthand-value)))
+    (and (<= 1 (length parts) 4)
+         (notany (lambda (p) (find #\( p)) parts)
+         (ecase index
+           (0 (first parts))
+           (1 (or (second parts) (first parts)))
+           (2 (or (third parts) (first parts)))
+           (3 (or (fourth parts) (second parts) (first parts)))))))
+
+(defun entry-value (entries name)
+  (let ((e (find name entries :key #'first :test #'string= :from-end t)))
+    (cond (e (second e))
+          (t
+           ;; a longhand of a shorthand that is there, or a shorthand whose longhands are
+           (or (loop for (shorthand . longhands) in *side-shorthands*
+                     do (let ((pos (position name longhands :test #'string=)))
+                          (when pos
+                            (let ((s (find shorthand entries :key #'first :test #'string=
+                                                             :from-end t)))
+                              (when s (return (side-value (second s) pos)))))
+                          (when (string= name shorthand)
+                            (let ((values (mapcar (lambda (l) (entry-value-1 entries l))
+                                                  longhands)))
+                              (when (and (every #'identity values)
+                                         (every (lambda (v) (string= v (first values))) values))
+                                (return (first values)))))))
+               "")))))
+
+(defun entry-value-1 (entries name)
+  (let ((e (find name entries :key #'first :test #'string= :from-end t)))
+    (and e (second e))))
+
+(defun valid-declaration-p (name value)
+  (or (string-prefix-p "--" name)
+      (not (clairn.css:property-known-p name))
+      (let ((d (first (clairn.css:parse-declaration-list (concat name ": " value)))))
+        (and d
+             (or (clairn.css:css-wide-keyword-p
+                  (first (clairn.css:strip-ws (clairn.css:decl-value d))))
+                 (search "var(" value)
+                 (clairn.css:parse-property-value name (clairn.css:decl-value d)))))))
+
+(defun style-set-property (sd name value &optional important)
+  (let* ((entries (style-entries sd))
+         (value (strip-ascii-whitespace value))
+         (bang (search "!important" value)))
+    (cond ((zerop (length value))
+           (style-remove-property sd name))
+          (bang nil)
+          ((valid-declaration-p name value)
+           (let ((e (find name entries :key #'first :test #'string=)))
+             (cond ((and e (string= (second e) value) (eq (third e) important)))
+                   (e
+                    (setf (style-entries sd)
+                          (substitute (list name value important) e entries)))
+                   (t
+                    (setf (style-entries sd)
+                          (append (remove-covered-longhands entries name)
+                                  (list (list name value important)))))))))))
+
+(defun remove-covered-longhands (entries shorthand)
+  (let ((longhands (clairn.css:shorthand-longhands shorthand)))
+    (if longhands
+        (remove-if (lambda (e) (member (first e) longhands :test #'string=)) entries)
+        entries)))
+
+(defun style-remove-property (sd name)
+  (let* ((entries (style-entries sd))
+         (old (entry-value entries name))
+         (longhands (clairn.css:shorthand-longhands name))
+         (new (remove-if (lambda (e)
+                           (or (string= (first e) name)
+                               (member (first e) longhands :test #'string=)))
+                         entries)))
+    (unless (= (length new) (length entries))
+      (setf (style-entries sd) new))
+    old))
+
+;;; ---- computed styles
+
+(defun own-style-engine ()
+  "The style engine of a window without a host: only <style> elements count."
+  (let* ((window *window*)
+         (document (window-document window))
+         (engine (or (wdata :own-engine window)
+                     (setf (wdata :own-engine window)
+                           (clairn.css:make-style-engine document :scripting t)))))
+    (unless (eql (wdata :own-engine-version window) (window-version window))
+      (clairn.css:engine-set-author-sheets
+       engine
+       (append (remove nil (mapcar #'element-stylesheet
+                                   (find-elements document #'style-element-p)))
+               (document-adopted-stylesheets document)))
+      (clairn.css:style-document engine)
+      (setf (wdata :own-engine-version window) (window-version window)))
+    engine))
+
+(defun current-style-engine ()
+  (let ((host (window-host *window*)))
+    (funcall (host-flush-layout host))
+    (or (funcall (host-style-engine host)) (own-style-engine))))
+
+(defun computed-style-vector (element &optional pseudo)
+  (let ((engine (current-style-engine)))
+    (if (and pseudo (plusp (length pseudo)))
+        (ignore-errors
+         (clairn.css:pseudo-style engine element
+                                  (intern (string-upcase (string-left-trim ":" pseudo)) :keyword)))
+        (clairn.css:element-computed-style engine element))))
+
+(defun px-string (x)
+  (clairn.css:format-px (coerce x 'double-float)))
+
+(defun parse-px (string)
+  (let ((n (ignore-errors (clairn.util:parse-decimal string :end (or (search "px" string)
+                                                                     (length string))))))
+    (if (realp n) n 0)))
+
+(defun computed-value (sd name)
+  (let* ((element (style-decl-owner sd))
+         (style (computed-style-vector element (style-decl-pseudo sd))))
+    (cond
+      ((null style) "")
+      ((string-prefix-p "--" name)
+       (let ((v (clairn.css:style-custom-property style name)))
+         (cond ((null v) "")
+               ((stringp v) v)
+               (t (strip-ascii-whitespace (clairn.css:serialize-component-values v))))))
+      ((not (clairn.css:property-known-p name)) "")
+      (t
+       (let* ((parent (node-parent element))
+              (value (or (ignore-errors
+                          (clairn.css:property-value-string
+                           style name (and (element-p parent) (element-style parent))))
+                         "")))
+         (if (and (member name '("width" "height") :test #'string=)
+                  (not (style-decl-pseudo sd))
+                  (not (search "px" value))
+                  (element-box element))
+             ;; the used value
+             (flet ((px (n) (parse-px (clairn.css:property-value-string style n nil))))
+               (multiple-value-bind (x y w h)
+                   (funcall (host-element-rect (window-host *window*)) element)
+                 (declare (ignore x y))
+                 (px-string
+                  (if (string= name "width")
+                      (max 0 (- w (px "padding-left") (px "padding-right")
+                                (px "border-left-width") (px "border-right-width")))
+                      (max 0 (- h (px "padding-top") (px "padding-bottom")
+                                (px "border-top-width") (px "border-bottom-width")))))))
+             value))))))
+
+(defun style-get-property (sd name)
+  (if (eq (style-decl-kind sd) :computed)
+      (computed-value sd name)
+      (or (entry-value (style-entries sd) name) "")))
+
+(defun computed-property-names ()
+  (or (wdata :computed-names)
+      (setf (wdata :computed-names)
+            (loop for p across clairn.css:*props*
+                  when p collect (clairn.css:prop-name p)))))
+
+(defun style-names (sd)
+  (if (eq (style-decl-kind sd) :computed)
+      (computed-property-names)
+      (mapcar #'first (style-entries sd))))
+
+(defun element-style-declaration (element)
+  (or (getf (node-plist element) :style-object)
+      (setf (getf (node-plist element) :style-object)
+            (make-host-object (wclass "CSSStyleDeclaration")
+                              (make-style-decl :kind :inline :owner element)))))
+
+(defun computed-style-object (element pseudo)
+  (make-host-object (wclass "CSSStyleDeclaration")
+                    (make-style-decl :kind :computed :owner element :pseudo pseudo)))
+
+(definterface "CSSStyleDeclaration"
+    (:type style-decl
+     :get (lambda (object key)
+            (let ((sd (host-object-data object)))
+              (if (integerp key)
+                  (let ((name (nth key (style-names sd))))
+                    (if name (js-string name) :absent))
+                  (let ((name (css-property-name (lisp-string key))))
+                    (if (css-property-known-p name)
+                        (js-string (style-get-property sd name))
+                        :absent)))))
+     :set (lambda (object key value)
+            (let ((sd (host-object-data object)))
+              (and (stringp key)
+                   (let ((name (css-property-name (lisp-string key))))
+                     (and (css-property-known-p name)
+                          (progn (style-set-property sd name (lstr value)) t))))))
+     :has (lambda (object key)
+            (let ((sd (host-object-data object)))
+              (if (integerp key)
+                  (< -1 key (length (style-names sd)))
+                  (css-property-known-p (css-property-name (lisp-string key)))))))
+  (:get "cssText" :str (sd)
+    (if (eq (style-decl-kind sd) :computed) "" (entries-to-text (style-entries sd))))
+  (:set "cssText" (sd (v :str)) (setf (style-entries sd) (parse-entries v)))
+  (:get "length" :num (sd) (length (style-names sd)))
+  (:get "parentRule" :any (sd)
+    (if (eq (style-decl-kind sd) :rule) (rule-wrapper (style-decl-owner sd)) :null))
+  (:method "item" :str (sd (index :int)) (or (and (>= index 0) (nth index (style-names sd))) ""))
+  (:method "getPropertyValue" :str (sd (name :str))
+    (style-get-property sd (if (string-prefix-p "--" name) name (ascii-downcase name))))
+  (:method "getPropertyPriority" :str (sd (name :str))
+    (let ((e (and (not (eq (style-decl-kind sd) :computed))
+                  (find name (style-entries sd) :key #'first :test #'string=))))
+      (if (and e (third e)) "important" "")))
+  (:method "setProperty" :void (sd (name :str) (value :lstr) &optional (priority :str?))
+    (let ((name (if (string-prefix-p "--" name) name (ascii-downcase name)))
+          (priority (or priority "")))
+      (when (or (zerop (length priority)) (ascii-equal priority "important"))
+        (style-set-property sd name value (ascii-equal priority "important")))))
+  (:method "removeProperty" :str (sd (name :str))
+    (style-remove-property sd (if (string-prefix-p "--" name) name (ascii-downcase name)))))
+
+;;; ---- style sheets
+
+(defun style-element-p (element)
+  (and (string= (element-local-name element) "style")
+       (member (element-namespace element) '(:html :svg))
+       (let ((type (get-attribute element "type")))
+         (or (null type) (string= type "")
+             (ascii-equal (strip-ascii-whitespace type) "text/css")))))
+
+(defun element-stylesheet (element)
+  "The style sheet of the <style> ELEMENT (parsed when its text changed),
+or the sheet that the browser loaded for a <link>.  Kept in the plist of
+the element under :SHEET-CACHE as (key . sheet)."
+  (let ((cache (getf (node-plist element) :sheet-cache)))
+    (cond
+      ((style-element-p element)
+       (let ((text (text-content element)))
+         (if (and cache (string= (car cache) text))
+             (cdr cache)
+             (let* ((base (document-base (node-owner element)))
+                    (media (get-attribute element "media"))
+                    (sheet (let ((clairn.css:*base-url* base))
+                             (clairn.css:parse-stylesheet
+                              text :url base :owner element
+                              :media (and media (clairn.css:component-values-from-string media))))))
+               (setf (clairn.css:stylesheet-disabled sheet)
+                     (getf (node-plist element) :sheet-disabled))
+               (setf (getf (node-plist element) :sheet-cache) (cons text sheet))
+               sheet))))
+      (t (cdr cache)))))
+
+(defun sheet-table ()
+  (or (wdata :sheet-wrappers)
+      (setf (wdata :sheet-wrappers) (make-hash-table :test 'eq))))
+
+(defun sheet-wrapper (sheet)
+  (or (gethash sheet (sheet-table))
+      (setf (gethash sheet (sheet-table)) (make-host-object (wclass "CSSStyleSheet") sheet))))
+
+(defun owner-sheet-object (element)
+  (let ((sheet (and (connected-p element) (element-stylesheet element))))
+    (if sheet (sheet-wrapper sheet) :null)))
+
+(defun sheet-owner-p (element)
+  (or (style-element-p element)
+      (and (string= (element-local-name element) "link")
+           (let ((rel (get-attribute element "rel")))
+             (and rel (member "stylesheet" (split-ascii-whitespace (ascii-downcase rel))
+                              :test #'string=))))))
+
+(defun document-style-sheets (document)
+  (let ((sheets (remove nil (mapcar #'element-stylesheet
+                                    (find-elements document #'sheet-owner-p)))))
+    (call-helper "styleSheetList" (js-list (mapcar #'sheet-wrapper sheets)))))
+
+(defun document-adopted-stylesheets (document)
+  "The style sheets (clairn.css) of document.adoptedStyleSheets."
+  (let ((array (getf (node-plist document) :adopted-sheets)))
+    (and array (js-object-p array)
+         (loop for o in (ignore-errors (js-array-to-list array))
+               for sheet = (unwrap o)
+               when (clairn.css::stylesheet-p sheet) collect sheet))))
+
+(defun adopted-sheets-changed (document)
+  (when (main-document-p document) (invalidate :sheets nil)))
+
+(defun sheet-changed (sheet)
+  (declare (ignorable sheet))
+  (incf (window-version *window*))
+  (invalidate :sheets (clairn.css:stylesheet-owner sheet)))
+
+(defun rule-changed (rule)
+  (let ((sheet (rule-top-sheet rule)))
+    (when sheet (sheet-changed sheet))))
+
+(defun style-element-changed (element)
+  (when (in-main-document-p element) (invalidate :sheets element)))
+
+(defun link-loads-p (element)
+  (let ((rel (get-attribute element "rel")))
+    (and rel (get-attribute element "href")
+         (intersection (split-ascii-whitespace (ascii-downcase rel))
+                       '("stylesheet" "preload" "modulepreload" "prefetch")
+                       :test #'string=))))
+
+(defun sheet-owner-connected (element)
+  (invalidate :sheets element)
+  (when (and (string= (element-local-name element) "link") (link-loads-p element)
+             (or (not (window-parser *window*)) (has-attribute element "onload")))
+    (let ((href (get-attribute element "href")))
+      (unless (equal href (getf (node-plist element) :load-fired))
+        (setf (getf (node-plist element) :load-fired) href)
+        (queue-task (lambda ()
+                      (flush-layout)       ; the browser fetches the sheet
+                      (fire-event element "load")))))))
+
+(defun sheet-owner-disconnected (element)
+  (invalidate :sheets element))
+
+(defun image-connected (element)
+  "The src of an img was set: its load event."
+  (let ((src (get-attribute element "src")))
+    (when (and src (not (equal src (getf (node-plist element) :load-fired))))
+      (setf (getf (node-plist element) :load-fired) src)
+      (queue-task (lambda ()
+                    (fire-event element (if (plusp (length src)) "load" "error")))))))
+
+(defun iframe-connected (element)
+  (unless (getf (node-plist element) :load-fired)
+    (setf (getf (node-plist element) :load-fired) t)
+    (queue-task (lambda () (fire-event element "load")))))
+
+;;; ---- rules
+
+(defun rule-top-sheet (rule)
+  "The style sheet that RULE was put into (not the one it was parsed in)."
+  (or (gethash rule (rule-owner-table))
+      (clairn.css:rule-sheet rule)))
+
+(defun rule-owner-table ()
+  (or (wdata :rule-owners)
+      (setf (wdata :rule-owners) (make-hash-table :test 'eq))))
+
+(defun rule-table ()
+  (or (wdata :rule-wrappers)
+      (setf (wdata :rule-wrappers) (make-hash-table :test 'eq))))
+
+(defun rule-interface (rule)
+  (if (clairn.css:style-rule-p rule)
+      "CSSStyleRule"
+      (let ((name (clairn.css:at-rule-name rule)))
+        (cond ((string= name "media") "CSSMediaRule")
+              ((string= name "supports") "CSSSupportsRule")
+              ((string= name "import") "CSSImportRule")
+              ((string= name "font-face") "CSSFontFaceRule")
+              ((or (string= name "keyframes") (string= name "-webkit-keyframes"))
+               "CSSKeyframesRule")
+              ((string= name "layer") "CSSLayerBlockRule")
+              ((string= name "container") "CSSContainerRule")
+              (t "CSSRule")))))
+
+(defun rule-wrapper (rule)
+  (or (gethash rule (rule-table))
+      (setf (gethash rule (rule-table))
+            (make-host-object (wclass (rule-interface rule)) rule))))
+
+(defun rule-selector-text (rule)
+  (let ((range (clairn.css:style-rule-selector-tokens rule))
+        (sheet (clairn.css:rule-sheet rule)))
+    (or (getf (wdata :selector-texts) rule)
+        (strip-ascii-whitespace
+         (clairn.css:serialize-tokens (clairn.css:stylesheet-tokens sheet)
+                                      (car range) (cdr range))))))
+
+(defun rule-child-rules (rule)
+  (if (clairn.css:style-rule-p rule)
+      (clairn.css:style-rule-children rule)
+      (clairn.css:at-rule-rules rule)))
+
+(defun rule-css-text (rule)
+  (cond
+    ((clairn.css:style-rule-p rule)
+     (format nil "~A { ~A }" (rule-selector-text rule)
+             (entries-to-text (declarations-to-entries
+                               (clairn.css:style-rule-declarations rule)))))
+    (t
+     (let ((prelude (strip-ascii-whitespace
+                     (clairn.css:serialize-component-values (clairn.css:at-rule-prelude rule))))
+           (name (clairn.css:at-rule-name rule)))
+       (cond ((not (clairn.css:at-rule-has-block rule))
+              (format nil "@~A ~A;" name prelude))
+             ((clairn.css:at-rule-rules rule)
+              (format nil "@~A ~A {~%~{  ~A~%~}}" name prelude
+                      (mapcar #'rule-css-text (clairn.css:at-rule-rules rule))))
+             (t
+              (format nil "@~A ~A { ~A }" name prelude
+                      (entries-to-text (declarations-to-entries
+                                        (ignore-errors
+                                         (clairn.css:at-rule-declarations rule)))))))))))
+
+(defun parse-one-rule (text sheet)
+  "The rule of the CSS TEXT, to be put into SHEET."
+  (let* ((url (clairn.css:stylesheet-url sheet))
+         (parsed (let ((clairn.css:*base-url* url))
+                   (clairn.css:parse-stylesheet text :url url)))
+         (rules (clairn.css:stylesheet-rules parsed)))
+    (unless (and rules (null (rest rules)))
+      (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))
+    (when (and (clairn.css:style-rule-p (first rules))
+               (not (consp (clairn.css:rule-selectors (first rules)))))
+      (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))
+    (setf (gethash (first rules) (rule-owner-table)) sheet)
+    (first rules)))
+
+(defun insert-at (list item index)
+  (when (or (< index 0) (> index (length list)))
+    (dom-throw "IndexSizeError" "The index ~D is out of range" index))
+  (append (subseq list 0 index) (list item) (nthcdr index list)))
+
+(defun delete-at (list index)
+  (when (or (< index 0) (>= index (length list)))
+    (dom-throw "IndexSizeError" "The index ~D is out of range" index))
+  (append (subseq list 0 index) (nthcdr (1+ index) list)))
+
+(definterface "CSSRuleList"
+    (:type function
+     :get (lambda (object key)
+            (if (integerp key)
+                (let ((rule (nth key (funcall (host-object-data object)))))
+                  (if rule (rule-wrapper rule) :absent))
+                :absent))
+     :own-keys (lambda (object)
+                 (loop for i from 0 below (length (funcall (host-object-data object)))
+                       collect i)))
+  (:get "length" :num (f) (length (funcall f)))
+  (:method "item" :any (f (index :int))
+    (let ((rule (and (>= index 0) (nth index (funcall f)))))
+      (if rule (rule-wrapper rule) :null))))
+
+(defun rule-list-object (function)
+  (make-host-object (wclass "CSSRuleList") function))
+
+(definterface "StyleSheet" (:type clairn.css:stylesheet)
+  (:get "type" :str (s) "text/css")
+  (:get "href" :str (s)
+    (let ((owner (clairn.css:stylesheet-owner s)))
+      (and owner (string= (element-local-name owner) "link")
+           (let ((url (clairn.css:stylesheet-url s)))
+             (and url (if (stringp url) url (clairn.url:url-string url)))))))
+  (:get "ownerNode" :node (s) (clairn.css:stylesheet-owner s))
+  (:get "parentStyleSheet" :any (s) :null)
+  (:get "title" :str (s)
+    (let ((owner (clairn.css:stylesheet-owner s)))
+      (and owner (get-attribute owner "title"))))
+  (:get "media" :any (s)
+    (call-helper "mediaList"
+                 (js-string (strip-ascii-whitespace
+                             (clairn.css:serialize-component-values
+                              (clairn.css:stylesheet-media s))))))
+  (:get "disabled" :bool (s) (clairn.css:stylesheet-disabled s))
+  (:set "disabled" (s (v :bool))
+    (setf (clairn.css:stylesheet-disabled s) v)
+    (sheet-changed s)))
+
+(defun sheet-insert-rule (sheet text index)
+  (let ((rule (parse-one-rule text sheet)))
+    (setf (clairn.css:stylesheet-rules sheet)
+          (insert-at (clairn.css:stylesheet-rules sheet) rule index))
+    (sheet-changed sheet)
+    index))
+
+(definterface "CSSStyleSheet"
+    (:parent "StyleSheet" :type clairn.css:stylesheet
+     :constructor (lambda (new-target args)
+                    (let* ((options (arg args 0))
+                           (sheet (clairn.css:make-stylesheet
+                                   :url (document-base (window-document *window*))))
+                           (o (instance-for new-target "CSSStyleSheet" sheet)))
+                      (when (dict-bool options "disabled")
+                        (setf (clairn.css:stylesheet-disabled sheet) t))
+                      (setf (gethash sheet (sheet-table)) o))))
+  (:get "cssRules" :any (s)
+    (rule-list-object (lambda () (clairn.css:stylesheet-rules s))))
+  (:get "rules" :any (s)
+    (rule-list-object (lambda () (clairn.css:stylesheet-rules s))))
+  (:get "ownerRule" :any (s) :null)
+  (:method "insertRule" :num (s (text :str) &optional (index :int))
+    (sheet-insert-rule s text index))
+  (:method "deleteRule" :void (s (index :int))
+    (setf (clairn.css:stylesheet-rules s) (delete-at (clairn.css:stylesheet-rules s) index))
+    (sheet-changed s))
+  (:method "addRule" :num (s (selector :str) (style :str) &optional index)
+    (sheet-insert-rule s (format nil "~A { ~A }" selector style)
+                       (if (eq index :undefined)
+                           (length (clairn.css:stylesheet-rules s))
+                           (int index)))
+    -1)
+  (:method "removeRule" :void (s &optional (index :int))
+    (setf (clairn.css:stylesheet-rules s) (delete-at (clairn.css:stylesheet-rules s) index))
+    (sheet-changed s))
+  (:method "replaceSync" :void (s (text :str))
+    (let ((parsed (let ((clairn.css:*base-url* (clairn.css:stylesheet-url s)))
+                    (clairn.css:parse-stylesheet text :url (clairn.css:stylesheet-url s)))))
+      (dolist (rule (clairn.css:stylesheet-rules parsed))
+        (setf (gethash rule (rule-owner-table)) s))
+      (setf (clairn.css:stylesheet-rules s) (clairn.css:stylesheet-rules parsed))
+      (sheet-changed s)))
+  (:method "replace" :any (s (text :str))
+    (let ((parsed (let ((clairn.css:*base-url* (clairn.css:stylesheet-url s)))
+                    (clairn.css:parse-stylesheet text :url (clairn.css:stylesheet-url s)))))
+      (dolist (rule (clairn.css:stylesheet-rules parsed))
+        (setf (gethash rule (rule-owner-table)) s))
+      (setf (clairn.css:stylesheet-rules s) (clairn.css:stylesheet-rules parsed))
+      (sheet-changed s)
+      (resolved-promise %this))))
+
+(definterface "CSSRule" (:type clairn.css:rule)
+  (:const "STYLE_RULE" 1) (:const "CHARSET_RULE" 2) (:const "IMPORT_RULE" 3)
+  (:const "MEDIA_RULE" 4) (:const "FONT_FACE_RULE" 5) (:const "PAGE_RULE" 6)
+  (:const "KEYFRAMES_RULE" 7) (:const "KEYFRAME_RULE" 8) (:const "NAMESPACE_RULE" 10)
+  (:const "SUPPORTS_RULE" 12)
+  (:get "type" :num (r)
+    (let ((iface (rule-interface r)))
+      (cond ((string= iface "CSSStyleRule") 1)
+            ((string= iface "CSSImportRule") 3)
+            ((string= iface "CSSMediaRule") 4)
+            ((string= iface "CSSFontFaceRule") 5)
+            ((string= iface "CSSKeyframesRule") 7)
+            ((string= iface "CSSSupportsRule") 12)
+            (t 0))))
+  (:get "cssText" :str (r) (rule-css-text r))
+  (:set "cssText" (r v) nil)
+  (:get "parentStyleSheet" :any (r)
+    (let ((sheet (rule-top-sheet r))) (if sheet (sheet-wrapper sheet) :null)))
+  (:get "parentRule" :any (r)
+    (let ((parent (clairn.css::rule-parent r))) (if parent (rule-wrapper parent) :null))))
+
+(defmacro define-grouping-rule (name)
+  `(definterface ,name (:parent "CSSRule" :type clairn.css:rule)
+     (:get "cssRules" :any (r) (rule-list-object (lambda () (rule-child-rules r))))
+     (:get "conditionText" :str (r)
+       (if (clairn.css:at-rule-p r)
+           (strip-ascii-whitespace
+            (clairn.css:serialize-component-values (clairn.css:at-rule-prelude r)))
+           ""))
+     (:get "name" :str (r)
+       (if (clairn.css:at-rule-p r)
+           (strip-ascii-whitespace
+            (clairn.css:serialize-component-values (clairn.css:at-rule-prelude r)))
+           ""))
+     (:get "media" :any (r)
+       (call-helper "mediaList"
+                    (js-string (if (clairn.css:at-rule-p r)
+                                   (strip-ascii-whitespace
+                                    (clairn.css:serialize-component-values
+                                     (clairn.css:at-rule-prelude r)))
+                                   ""))))
+     (:method "insertRule" :num (r (text :str) &optional (index :int))
+       (when (clairn.css:at-rule-p r)
+         (let ((rule (parse-one-rule text (rule-top-sheet r))))
+           (setf (clairn.css:at-rule-rules r) (insert-at (clairn.css:at-rule-rules r) rule index))
+           (rule-changed r)))
+       index)
+     (:method "deleteRule" :void (r (index :int))
+       (when (clairn.css:at-rule-p r)
+         (setf (clairn.css:at-rule-rules r) (delete-at (clairn.css:at-rule-rules r) index))
+         (rule-changed r)))))
+
+(define-grouping-rule "CSSGroupingRule")
+(define-grouping-rule "CSSMediaRule")
+(define-grouping-rule "CSSSupportsRule")
+(define-grouping-rule "CSSLayerBlockRule")
+(define-grouping-rule "CSSContainerRule")
+(define-grouping-rule "CSSKeyframesRule")
+
+(definterface "CSSStyleRule" (:parent "CSSRule" :type clairn.css:rule)
+  (:get "selectorText" :str (r) (rule-selector-text r))
+  (:set "selectorText" (r (v :str)) nil)
+  (:get "style" :any (r)
+    (or (getf (wdata :rule-styles) r)
+        (setf (getf (wdata :rule-styles) r)
+              (make-host-object (wclass "CSSStyleDeclaration")
+                                (make-style-decl :kind :rule :owner r)))))
+  (:get "cssRules" :any (r) (rule-list-object (lambda () (rule-child-rules r))))
+  (:get "styleMap" :any (r) (js-object)))
+
+(definterface "CSSImportRule" (:parent "CSSRule" :type clairn.css:rule)
+  (:get "href" :str (r) "")
+  (:get "styleSheet" :any (r) :null))
+
+(definterface "CSSFontFaceRule" (:parent "CSSRule" :type clairn.css:rule)
+  (:get "style" :any (r) (js-object)))

@@ -1,0 +1,64 @@
+#!/bin/sh
+# M7: TodoMVC (JavaScript ES6 and React) on SBCL and clysm: add two items,
+# complete one, delete one; the list and the counter are printed after each
+# step and compared with what Chrome shows.  Exits non-zero on a mismatch.
+#   scripts/check-m7 [sbcl|clysm]...
+here=$(cd "$(dirname "$0")" && pwd)
+out=${TMPDIR:-/tmp}/clairn-m7
+mkdir -p "$out"
+[ $# = 0 ] && set -- sbcl clysm
+items='eval JSON.stringify([...document.querySelectorAll(".todo-list li")].map(e => (e.classList.contains("completed") ? "[x] " : "[ ] ") + e.textContent.trim()))'
+count='eval document.querySelector(".todo-count") ? document.querySelector(".todo-count").textContent.trim() : "(no counter)"'
+status=0
+
+run() {    # run IMPL NAME URL
+  "$here/clairn-$1" open "$3" \
+    print-title "$items" \
+    "click-on .new-todo" "type Buy milk" "key Enter" "$items" "$count" \
+    "type Walk the dog" "key Enter" "$items" "$count" \
+    "click-on .todo-list li:first-child .toggle" "$items" "$count" \
+    "hover-on .todo-list li:first-child" "click-on .todo-list li:first-child .destroy" \
+    "$items" "$count" \
+    "screenshot $out/$2-$1.png" print-errors 2>/dev/null | grep -v '^;\|^screenshot\|^script error\|^    at '
+}
+
+check() {  # check IMPL NAME URL EXPECTED
+  echo "== $1: $2 ($3)"
+  actual=$(run "$1" "$2" "$3")
+  if [ "$actual" = "$4" ]; then
+    echo "ok"
+  else
+    echo "MISMATCH"
+    echo "--- expected"; echo "$4"
+    echo "--- actual"; echo "$actual"
+    status=1
+  fi
+}
+
+es6='title TodoMVC: JavaScript Es6 Webpack
+[]
+["[ ] Buy milk"]
+1 item left
+["[ ] Walk the dog","[ ] Buy milk"]
+2 items left
+["[x] Walk the dog","[ ] Buy milk"]
+1 item left
+["[ ] Buy milk"]
+1 item left'
+
+react='title TodoMVC: React
+[]
+["[ ] Buy milk"]
+1 item left!
+["[ ] Buy milk","[ ] Walk the dog"]
+2 items left!
+["[x] Buy milk","[ ] Walk the dog"]
+1 item left!
+["[ ] Walk the dog"]
+1 item left!'
+
+for impl in "$@"; do
+  check "$impl" es6 https://todomvc.com/examples/javascript-es6/dist/ "$es6"
+  check "$impl" react https://todomvc.com/examples/react/dist/ "$react"
+done
+exit $status
