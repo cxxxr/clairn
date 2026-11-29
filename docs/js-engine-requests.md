@@ -137,3 +137,16 @@ SyntaxError のメッセージの末尾の `(line N)` しか手がかりがな�
 try { eval("\n\n  foo.bar()") } catch (e) { e.stack }
 // => "ReferenceError: foo is not defined"   期待: 行 3、列 3 が分かること
 ```
+
+## 10. `TextDecoder` が UTF-8 以外の符号化を知らない
+
+`new TextDecoder("utf-16le")`、`"shift_jis"`、`"iso-8859-2"` などが RangeError になる。
+`TextDecoderStream` はこの `TextDecoder` を使うので、WPT の `encoding/streams/` で
+UTF-16 と Shift_JIS などの 28 件が落ちる。`clairn.encoding` は WHATWG Encoding の
+符号化を持っているので、ストリーム(`{stream: true}` で途中のバイトを持ち越す)の
+デコードを `clairn.encoding` に足して使えるとよい。
+
+```js
+new TextDecoder("utf-16le").decode(new Uint8Array([0x41, 0]))   // RangeError; 期待 "A"
+new TextDecoder("ascii").encoding                                 // RangeError; 期待 "windows-1252"
+```
