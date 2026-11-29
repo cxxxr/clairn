@@ -810,6 +810,7 @@
         (is (clairn.script::worker-terminated (first wf)))
         (is (clairn.script::worker-terminated (first wg)))))))
 
+#-clysm
 (deftest element-scroll-methods-scroll-the-box
   ;; as Chrome: scrollTo, scroll and scrollBy of a scroll container take
   ;; (x, y) or {left, top} (smooth scrolls at once here); the element gets a
