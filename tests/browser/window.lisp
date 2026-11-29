@@ -81,6 +81,32 @@
     (is-equal "#x" (browser-js browser "location.hash"))))
 
 #-clysm
+(deftest going-back-to-a-fragment-entry-scrolls-to-its-target
+  ;; as Chrome: going back or forward to an entry of the same document with
+  ;; a fragment scrolls to its target, not to where the page was scrolled
+  ;; when it was left; history.scrollRestoration = 'manual' leaves the scroll
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><a id=a1 href='#t1'>1</a><div style='height:2000px'></div><p id=t1 style='margin:0'>t1 <a id=a2 href='#t2'>2</a></p><div style='height:2000px'></div><p id=t2 style='margin:0'>t2</p><div style='height:2000px'></div>")))
+    (flet ((top (id)
+             (browser-js browser (format nil "String(document.getElementById('~A').getBoundingClientRect().top)" id))))
+      (browser-js browser "a1.click()")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "0" (top "t1"))
+      (browser-js browser "scrollTo(0, scrollY + 300); a2.click()")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "0" (top "t2"))
+      (clairn.browser:browser-back browser)
+      (is-equal "#t1" (browser-js browser "location.hash"))
+      (is-equal "0" (top "t1"))
+      (browser-js browser "scrollTo(0, scrollY + 300)")
+      (clairn.browser:browser-forward browser)
+      (is-equal "0" (top "t2"))
+      (browser-js browser "history.scrollRestoration = 'manual'")
+      (clairn.browser:browser-back browser)
+      (is-equal "#t1" (browser-js browser "location.hash"))
+      (is-equal "0" (top "t2")))))
+
+#-clysm
 (deftest record-frames-prints-what-the-window-shows
   ;; scripts/explore.py reads these lines: a box with position: sticky is
   ;; at the top of the page area after a scroll, in every picture

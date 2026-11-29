@@ -735,6 +735,11 @@ True when the page took the key (the window should not use it)."
   (with-window (window)
     (js-entry (call-helper "layoutChanged"))))
 
+(defun manual-scroll-restoration-p (window)
+  "history.scrollRestoration of WINDOW is \"manual\": going back or forward
+in its document leaves the scroll where it is."
+  (equal (wdata :scroll-restoration window) "manual"))
+
 (defun notify-popstate (window url-string state)
   "The user went back or forward to an entry of this document."
   (with-window (window)

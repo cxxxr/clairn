@@ -65,6 +65,7 @@
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused
    #:notify-scroll #:notify-resize #:notify-popstate #:notify-layout-done
+   #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames
    #:open-select #:close-select #:select-option-labels #:choose-select-option
    ;; state of form controls

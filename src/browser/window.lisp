@@ -113,16 +113,20 @@
            (setf (browser-index browser) (1- (length history)))))
     (setf (browser-url-text browser) (browser-url browser))))
 
+(defun fragment-target (browser fragment)
+  "The element whose id (or the anchor whose name) is FRAGMENT, or nil."
+  (let ((document (page-document (browser-page browser)))
+        (name (clairn.url:percent-decode-to-string fragment)))
+    (and (plusp (length name))
+         (or (clairn.dom:get-element-by-id document name)
+             (clairn.dom:find-element
+              document
+              (lambda (e) (and (string= (clairn.dom:element-local-name e) "a")
+                               (equal (clairn.dom:get-attribute e "name") name))))))))
+
 (defun scroll-to-fragment (browser fragment)
   "Scroll to the element whose id (or the anchor whose name) is FRAGMENT."
-  (let* ((page (browser-page browser))
-         (document (page-document page))
-         (name (clairn.url:percent-decode-to-string fragment))
-         (target (or (clairn.dom:get-element-by-id document name)
-                     (clairn.dom:find-element
-                      document
-                      (lambda (e) (and (string= (clairn.dom:element-local-name e) "a")
-                                       (equal (clairn.dom:get-attribute e "name") name)))))))
+  (let ((target (fragment-target browser fragment)))
     (cond ((and target (clairn.dom:element-box target)
                 (clairn.layout:inside-fixed-p (clairn.dom:element-box target)))
            ;; scrolling does not move a fixed element into view
@@ -131,7 +135,7 @@
            (multiple-value-bind (x y) (clairn.layout:element-rect target)
              (declare (ignore x))
              (set-scroll browser y)))
-          ((zerop (length name)) (set-scroll browser 0d0)))))
+          ((zerop (length fragment)) (set-scroll browser 0d0)))))
 
 (defun browser-load (browser url-string scroll-y &rest request)
   "Show the page at URL-STRING.  True when it could be loaded.  REQUEST:
@@ -217,7 +221,14 @@
              (when parsed (setf (page-url page) parsed)))
            (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
            (setf (browser-url-text browser) (browser-url browser))
-           (set-scroll browser (second entry))
+           ;; scroll restoration "auto": as Chrome, an entry with a fragment
+           ;; whose target is there goes to the target; otherwise to where the
+           ;; entry was scrolled when it was left
+           (unless (clairn.script:manual-scroll-restoration-p (page-window page))
+             (let ((fragment (clairn.url:url-fragment (page-url page))))
+               (if (and fragment (fragment-target browser fragment))
+                   (scroll-to-fragment browser fragment)
+                   (set-scroll browser (second entry)))))
            t)
           ((browser-load browser (first entry) (second entry))
            (setf (browser-index browser) index
