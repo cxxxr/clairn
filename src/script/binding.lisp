@@ -414,6 +414,9 @@ the global object, else NIL."
 
 ;;; ---- entering JavaScript
 
+(defvar *default-locale* "ja-JP"
+  "The locale of the user: the default of Intl and of toLocaleString.")
+
 (defvar *script-time-limit-ms* 20000
   "A script that runs longer than this in one go is stopped.")
 
@@ -447,7 +450,9 @@ the global object, else NIL."
       (funcall function)
       (let ((*window* window)
             (clairn.loop:*loop* (window-loop window))
-            (clairn.js:*console-output* #'console-output))
+            (clairn.js:*console-output* #'console-output)
+            ;; what navigator.language says (the prelude): the default locale of Intl
+            (clairn.js::*intl-default-locale* *default-locale*))
         (flet ((run ()
                  (with-realm ((window-realm window))
                    (handler-bind ((error #'lisp-error-to-js))

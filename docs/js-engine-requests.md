@@ -26,3 +26,31 @@
 
 - `clairn.js::make-uint8-array`(オクテットのベクタから Uint8Array を作る。fetch / XHR の応答本体)
 - `clairn.js::buffer-source-bytes`(ArrayBuffer やビューからオクテットを取り出す。リクエスト本体、TextDecoder 相当)
+
+## 3. 既定のロケールを埋め込み側から決めたい
+
+`navigator.language` は `ja` を返すので、`Intl` と `toLocaleString` の既定のロケールも `ja-JP` で
+ないと、サーバが描いたテキストとクライアントが描くテキストが食い違う(Zenn のトップページで
+React のハイドレーションが失敗していた: `new Date(...).toLocaleDateString()` が
+`2027/1/3` でなく `1/3/2027` になる)。
+
+今は内部の変数 `clairn.js::*intl-default-locale*` を `src/script/binding.lisp` の
+`call-with-window` で `"ja-JP"` に束縛している。API として export してほしい
+(レルムごとの設定でもよい)。
+
+## 4. `Date.prototype.toString` のタイムゾーン名がロケールに従わない(軽微)
+
+```js
+new Date(1700000000000).toString()
+// Chrome(ja): "Wed Nov 15 2023 07:13:20 GMT+0900 (日本標準時)"
+// Clairn:      "Wed Nov 15 2023 07:13:20 GMT+0900 (Japan Standard Time)"
+```
+
+## 5. `Intl.DateTimeFormat` が知らないロケールを en-US にする(軽微)
+
+```js
+new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Tokyo"}).format(new Date("2027-01-03T14:59:59Z"))
+// Chrome: "2027-01-03"   Clairn: "1/3/2027"
+```
+
+`sv-SE` は ISO 形式の日付を得る定石として使われる。
