@@ -124,8 +124,12 @@
     (clairn.dom:do-descendants (node (clairn.browser:page-document page))
       (when (clairn.dom:element-p node)
         (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
-          (format t "{\"i\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
-                  index (clairn.json:json-string (element-label node))
+          ;; (d: how deep in the tree the element is)
+          (format t "{\"i\":~D,\"d\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
+                  index
+                  (loop for p = (clairn.dom:node-parent node) then (clairn.dom:node-parent p)
+                        while p count (clairn.dom:element-p p))
+                  (clairn.json:json-string (element-label node))
                   (round-2 x) (round-2 y) (round-2 w) (round-2 h)))
         (incf index)))))
 

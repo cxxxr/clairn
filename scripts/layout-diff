@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compare Clairn's layout with Chrome's for a URL or a local HTML file:
-#   scripts/layout-diff URL-OR-FILE [WIDTH HEIGHT] [-v] [--clysm] [--js] [--relative]
+#   scripts/layout-diff URL-OR-FILE [WIDTH HEIGHT] [-v] [--clysm] [--js] [--relative] [--ignore=REGEX]
 here=$(cd "$(dirname "$0")" && pwd)
 target=$1; shift
 impl=sbcl; verbose=; nojs=--nojs; relative=; width=1280; height=720; n=0
@@ -10,6 +10,7 @@ for a in "$@"; do
     --clysm) impl=clysm ;;
     --js) nojs= ;;
     --relative) relative=--relative ;;
+    --ignore=*) ignore=$a ;;
     *) n=$((n+1)); if [ $n = 1 ]; then width=$a; else height=$a; fi ;;
   esac
 done
@@ -21,7 +22,7 @@ tmp=$(mktemp -d)
 node "$here/chrome-ref.mjs" rects "$url" "$width" "$height" $nojs > "$tmp/chrome.jsonl"
 "$here/clairn-$impl" rects "$url" "$width" "$height" $nojs > "$tmp/ours.jsonl" 2> "$tmp/err"
 grep -v '^;' "$tmp/err" | head -5
-python3 "$here/compare-rects.py" "$tmp/ours.jsonl" "$tmp/chrome.jsonl" 2 $verbose $relative
+python3 "$here/compare-rects.py" "$tmp/ours.jsonl" "$tmp/chrome.jsonl" 2 $verbose $relative "${ignore:---}"
 status=$?
 rm -rf "$tmp"
 exit $status

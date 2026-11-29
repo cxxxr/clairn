@@ -51,7 +51,9 @@ const scripts = {
       const skipped = !e.checkVisibility();
       const r = skipped ? { x: -scrollX, y: -scrollY, width: 0, height: 0 } : e.getBoundingClientRect();
       const round = (x) => Math.round(x * 100) / 100;
-      return JSON.stringify({ i, el: label(e), x: round(r.x + scrollX), y: round(r.y + scrollY),
+      let d = 0;
+      for (let p = e.parentElement; p; p = p.parentElement) d++;
+      return JSON.stringify({ i, d, el: label(e), x: round(r.x + scrollX), y: round(r.y + scrollY),
                               w: round(r.width), h: round(r.height) }); }).join('\\n'); })()`,
 };
 

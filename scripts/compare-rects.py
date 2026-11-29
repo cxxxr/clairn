@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare layout: scripts/compare-rects.py OURS.jsonl CHROME.jsonl [TOLERANCE] [-v] [--relative]
+"""Compare layout: scripts/compare-rects.py OURS.jsonl CHROME.jsonl [TOLERANCE] [-v] [--relative] [--ignore=REGEX]
 
 Both files have one JSON object per element in tree order with x, y, w, h
 (the output of `clairn rects URL` and `scripts/chrome-ref.mjs rects URL`).
@@ -38,7 +38,22 @@ SVG = {'path', 'g', 'circle', 'rect', 'use', 'defs', 'line', 'polygon', 'polylin
        'desc', 'text', 'tspan', 'image', 'pattern', 'filter', 'animate', 'animatetransform',
        'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix', 'foreignobject', 'style',
        'metadata', 'marker', 'switch', 'femerge', 'femergenode', 'feflood', 'fecomposite'}
+# --ignore=REGEX: the elements whose name matches, and what is inside them,
+# are not compared (advertisements, which differ from load to load)
+import re
+ignore = next((re.compile(a.split('=', 1)[1]) for a in sys.argv if a.startswith('--ignore=')), None)
+ignored_depth = None
+ignored = 0
 for o, c in pairs:
+    if ignore and 'd' in o:
+        if ignored_depth is not None and o['d'] > ignored_depth:
+            ignored += 1
+            continue
+        ignored_depth = None
+        if ignore.search(o['el']):
+            ignored_depth = o['d']
+            ignored += 1
+            continue
     if o['el'].split('.')[0].split('#')[0].lower() in SVG:
         continue
     if c['w'] == 0 and c['h'] == 0 and o['w'] == 0 and o['h'] == 0:
@@ -59,5 +74,7 @@ for o, c in pairs:
             shown += 1
             print('%4d %-34s ours %8.1f %8.1f %8.1f %8.1f   chrome %8.1f %8.1f %8.1f %8.1f' % (
                 o['i'], o['el'][:34], o['x'], o['y'], o['w'], o['h'], c['x'], c['y'], c['w'], c['h']))
+if ignored:
+    print('%d elements ignored' % ignored)
 print('%d boxes compared, %d differ (%.1f%% agree)' % (n, bad, 100.0 * (n - bad) / max(n, 1)))
 sys.exit(1 if bad else 0)

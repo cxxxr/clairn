@@ -16,7 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 status=0
 quiet='^;\|^[0-9]*: \|^    at \|^\[\(error\|warn\|log\|info\)\]\|^https://goo\.gle'
 
-site() {   # site IMPL URL LINK-SELECTOR
+site() {   # site IMPL URL LINK-SELECTOR [IGNORE-REGEX]
   echo "== $1 $2"
   readable=$(python3 "$here/check-readable.py" "$2" "$1" --js 2>&1 | grep -v "$quiet")
   # (the lines of the checks that fail, with their details)
@@ -25,7 +25,8 @@ site() {   # site IMPL URL LINK-SELECTOR
   else
     echo "readable ok    text, overlap, hidden, images, links, height"
   fi
-  result=$("$here/layout-diff" "$2" --js --relative $( [ "$1" = clysm ] && echo --clysm ) 2>/dev/null | tail -1)
+  result=$("$here/layout-diff" "$2" --js --relative ${4:+"--ignore=$4"} \
+           $( [ "$1" = clysm ] && echo --clysm ) 2>/dev/null | tail -1)
   percent=$(echo "$result" | sed -n 's/.*(\([0-9.]*\)% agree).*/\1/p')
   if [ -n "$percent" ] && [ "${percent%.*}" -ge 85 ]; then
     echo "layout   ok    $result"
@@ -46,7 +47,11 @@ for impl in "$@"; do
   site "$impl" https://ja.wikipedia.org/wiki/Common_Lisp '#mw-content-text p a[href*="/wiki/"]'
   site "$impl" https://www.nhk.or.jp/ 'a[href*="/nhkone/"]'
   site "$impl" https://github.com/cxxxr/clysm 'a[href$="/clysm/issues"]'
-  site "$impl" https://www.yahoo.co.jp/ 'a[href*="news.yahoo.co.jp/pickup"]'
+  # (the advertisements of Yahoo! JAPAN are other ones on every load, of other
+  # sizes: their boxes are not compared.  The news in the stream differ too;
+  # two loads in Chrome itself agree to 91-94 %.)
+  site "$impl" https://www.yahoo.co.jp/ 'a[href*="news.yahoo.co.jp/pickup"]' \
+       'STREAMAD|yads|#TCBX|#CenterBanner|ssp_|#TBP|iframe'
   site "$impl" https://zenn.dev/ 'a[href^="/topics"], a[href*="/articles/"]'
   # (an article of Zenn: the one that the top page links to first)
   article=$("$here/clairn-$impl" eval https://zenn.dev/ \
