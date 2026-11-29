@@ -619,6 +619,38 @@ scroll by DX, DY.  True when one did (the page is painted again)."
           (paint-page page)
           (return t))))))
 
+(defun key-scroll-container (browser key shift)
+  "The keys that scroll (KEY: :down, :page-down, :home ...) scroll first the
+scroll container around the focused element, or around what was clicked
+last (as Chrome), and those around it, that can still scroll that way.
+True when one did."
+  (let* ((window (browser-window browser))
+         (page (browser-page browser))
+         (node (and window (or (clairn.script:focused-element window)
+                               (clairn.script:focus-start window))))
+         (box (do ((n node (clairn.dom:node-parent n)))
+                  ((null n) nil)
+                (when (and (clairn.dom:element-p n) (clairn.dom:element-box n))
+                  (return (clairn.dom:element-box n))))))
+    (when (and page box)
+      (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
+          ((null c) nil)
+        (when (clairn.layout:box-scrollable-p c)
+          (let* ((view (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
+                          (clairn.layout:box-border-bottom c)))
+                 (page-step (coerce (floor (* 0.875d0 view)) 'double-float))
+                 (dy (case key
+                       (:down 40d0)
+                       (:up -40d0)
+                       (:page-down page-step)
+                       (:page-up (- page-step))
+                       (:space (if shift (- page-step) page-step))
+                       (:home -1d9)
+                       (:end 1d9))))
+            (when (and dy (clairn.layout:scroll-box-by c 0d0 dy))
+              (paint-page page)
+              (return t))))))))
+
 (defvar *last-click* nil "Time (ms) and position of the last click: (time x y).")
 
 (defun click-count (x y)
@@ -747,6 +779,7 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
             nil)
+           ((key-scroll-container browser name shift) t)
            (t
             (case name
               (:down (set-scroll browser (+ (browser-scroll-y browser) line)))

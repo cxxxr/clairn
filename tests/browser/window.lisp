@@ -596,3 +596,23 @@
       (browser-js browser "n1.focus(), L.length = 0")
       (press-key browser :down)
       (is-equal "n1 g3 40 " (state)))))
+
+#-clysm
+(deftest keys-scroll-the-scroll-container-clicked-in
+  ;; as Chrome: the keys scroll the scroll container around the focused
+  ;; element, or around what was clicked last, by its own page (87.5 % of
+  ;; its height); at its end, the page scrolls
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=box style='height:300px;overflow:auto'><p id=p1 style='height:200px;margin:0'>a</p><p style='height:200px;margin:0'>b</p><a href='#' id=l style='display:block;height:200px'>c</a><p style='height:400px;margin:0'>d</p></div><p id=out style='height:2000px'>page</p>")))
+    (flet ((state () (browser-js browser "box.scrollTop+' '+scrollY")))
+      (click-element browser "#p1")
+      (is-equal '("262 0" "302 0" "262 0" "700 0" "700 493" "0 493" "0 0")
+                (loop for (key shift) in '((:page-down) (:down) (:up) (:end) (:space) (:home) (:home))
+                      collect (progn (press-key browser key :shift shift) (state))))
+      (browser-js browser "l.focus(), scrollTo(0, 0)")
+      (press-key browser :page-down)
+      (is-equal "612 0" (state))
+      (click-element browser "#out")
+      (let ((y (round (clairn.browser:browser-scroll-y browser))))
+        (press-key browser :page-down)
+        (is-equal (format nil "612 ~D" (+ y 493)) (state))))))
