@@ -592,6 +592,17 @@ when ELEMENT is inside a fixed box."
                                               (+ y (page-scroll-y page))
                                               :scroll-x (page-scroll-x page)
                                               :scroll-y (page-scroll-y page))))
+     :element-rects (lambda (element)
+                      (clairn.layout:element-rects element :scroll-x (page-scroll-x page)
+                                                           :scroll-y (page-scroll-y page)))
+     :text-rects (lambda (node from to)
+                   (clairn.layout:text-node-rects node from to :scroll-x (page-scroll-x page)
+                                                               :scroll-y (page-scroll-y page)))
+     :caret-position (lambda (x y)
+                       (and (page-boxes page)
+                            (clairn.layout:text-position-at
+                             (page-boxes page) (+ x (page-scroll-x page)) (+ y (page-scroll-y page))
+                             :scroll-x (page-scroll-x page) :scroll-y (page-scroll-y page))))
      :navigate (lambda (url &rest keys)
                  (let ((f (hook :navigate)))
                    (if f

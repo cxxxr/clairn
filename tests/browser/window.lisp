@@ -1221,3 +1221,21 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "300px|run width,end width 0.1"
               (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))
+(deftest range-rects-are-those-of-its-text
+  ;; the rectangles of a range are those of its text (one for each line)
+  ;; and of the elements it contains, not the box of the element around
+  ;; it; an inline element has one rectangle for each line; and
+  ;; caretPositionFromPoint finds the place in the text
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><p id=p style='margin:0'>Hello <b id=b>world</b> again</p><div style='width:120px'><span id=s>one two three four five six</span></div>")))
+    (is-equal "1 true 4 true 2 0 true"
+              (browser-js browser "var t = p.firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5);
+var r5 = r.getBoundingClientRect(), all = document.createRange(); all.selectNodeContents(p);
+var c = document.createRange(); c.setStart(t, 2); c.collapse(true);
+[r.getClientRects().length, r5.width > 0 && r5.width < b.getBoundingClientRect().left,
+ all.getClientRects().length, all.getBoundingClientRect().width < p.getBoundingClientRect().width / 2,
+ s.getClientRects().length, c.getClientRects()[0].width, c.getClientRects()[0].left > 0].join(' ')"))
+    (is-equal "true 0 true 5 true"
+              (browser-js browser "var t = p.firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5);
+var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top + 5), z = document.caretRangeFromPoint(q.right - 1, q.top + 5);
+[a.offsetNode === t, a.offset, z.startContainer === t, z.startOffset, z.collapsed].join(' ')"))))

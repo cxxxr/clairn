@@ -34,7 +34,7 @@
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:scroll-container-at
    #:box-scrollable-p #:stacking-context-p #:layered-box-p #:stacking-layers #:layer-placement
    #:text-position-at #:text-selection-rects #:control-text-index
-   #:control-selection-rects))
+   #:control-selection-rects #:text-node-rects #:element-rects))
 
 (in-package :clairn.layout)
 

@@ -111,6 +111,17 @@ nothing, so that a window works without a browser."
   ;; :if-needed (the default) as focusing does: only as far as needed
   (reveal (lambda (element &optional block inline) (declare (ignore element block inline))))
   (hit-test (lambda (x y) (declare (ignore x y)) nil))
+  ;; (element) -> a list of (x y width height), page coordinates: the
+  ;; border boxes of ELEMENT (an inline box: one for each line), or NIL
+  ;; when the host does not know them (the ELEMENT-RECT then)
+  (element-rects (lambda (element) (declare (ignore element)) nil))
+  ;; (text-node from to) -> a list of (x y width height), page coordinates:
+  ;; the characters FROM to TO of the text, one for each line they are on
+  ;; (FROM = TO: the caret there, no width)
+  (text-rects (lambda (node from to) (declare (ignore node from to)) nil))
+  ;; (x y), viewport coordinates -> the text node and the character
+  ;; offset nearest to the point, or NIL
+  (caret-position (lambda (x y) (declare (ignore x y)) nil))
   ;; (url-string &key replace method body content-type download) : go to
   ;; another page; DOWNLOAD (the download attribute of a link): save the
   ;; file instead

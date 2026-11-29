@@ -575,3 +575,65 @@ the user presses there.  NIL when the control shows no text."
       (when best
         (min (length raw)
              (aref (text-offset-map best-box raw) (frag-offset-at best-box best x best-fx)))))))
+
+;;; ---- rectangles of text and of inline boxes (Range and Element.getClientRects)
+
+(defun text-node-boxes (node)
+  "The text boxes that show the text NODE: in the box of the nearest
+ancestor element that has one."
+  (let ((element (do ((n (node-parent node) (node-parent n)))
+                     ((or (null n) (and (element-p n) (element-box n))) n)))
+        (boxes '()))
+    (when element
+      (do-boxes (box (element-box element))
+        (when (and (eq (box-kind box) :text) (eq (box-node box) node) (box-fragments box))
+          (push box boxes))))
+    (nreverse boxes)))
+
+(defun text-node-rects (node from to &key (scroll-x 0d0) (scroll-y 0d0))
+  "The rectangles (x y w h, page coordinates) of the characters FROM to TO
+of the text NODE, one for each fragment (line) of its text that they
+are in.  FROM = TO: the place of the caret there, a rectangle of no width."
+  (let ((rects '()))
+    (dolist (box (text-node-boxes node))
+      (let ((map (text-offset-map box)))
+        (if (< from to)
+            (setf rects (revappend (box-span-rects box map from to scroll-x scroll-y) rects))
+            (let ((at (or (position-if (lambda (r) (>= r from)) map) (1- (length map)))))
+              (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+                (dolist (frag (box-fragments box))
+                  (when (and (eq (frag-kind frag) :text)
+                             (<= (frag-start frag) at (frag-end frag)))
+                    (let ((font (frag-font frag)))
+                      (push (list (+ ox (frag-x frag)
+                                     (if (and font (> at (frag-start frag)))
+                                         (clairn.platform:text-width font (box-text box)
+                                                                     (frag-start frag) at)
+                                         0d0))
+                                  (+ oy (frag-y frag)) 0d0 (frag-height frag))
+                            rects))
+                    (return))))))))
+    (nreverse rects)))
+
+(defun element-rects (element &key (scroll-x 0d0) (scroll-y 0d0))
+  "The rectangles (x y w h, page coordinates) of the border boxes of
+ELEMENT, as getClientRects() gives them: for an inline box, one for each
+of its fragments (lines); NIL when it has no box."
+  (let ((box (element-box element)))
+    (cond
+      ((null box) nil)
+      ((and (eq (box-kind box) :inline) (box-fragments box) (box-container box))
+       (let ((rects '()))
+         (dolist (b (cons box (remove-if-not (lambda (c) (eq (box-kind c) :inline))
+                                             (getf (box-plist box) :continuations))))
+           (let ((container (box-container b)))
+             (when container
+               (multiple-value-bind (cx cy) (box-absolute-position container)
+                 (when (inside-fixed-p container) (incf cx scroll-x) (incf cy scroll-y))
+                 (dolist (f (box-fragments b))
+                   (when (eq (frag-kind f) :inline)
+                     (push (list (+ cx (frag-x f)) (+ cy (frag-y f))
+                                 (frag-width f) (frag-height f))
+                           rects)))))))
+         (nreverse rects)))
+      (t (list (multiple-value-list (element-rect element :scroll-x scroll-x :scroll-y scroll-y)))))))

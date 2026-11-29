@@ -357,9 +357,58 @@ length of the new part; else all of OLD)."
                                       :end-node en :end-offset eo :static t)))
                (setf (dom-range-js r) (instance-for new-target "StaticRange" r)))))))))
 
-(defun range-rect-element (r)
-  (let ((n (dom-range-start-node r)))
-    (if (element-p n) n (parent-element n))))
+(defun range-client-rects (r)
+  "The rectangles (x y w h, relative to the viewport) of the range R, as
+getClientRects() gives them (CSSOM View): the border boxes of the
+elements it contains whose parents it does not contain, and the parts of
+the text nodes it has, in tree order."
+  (flush-layout)
+  (let* ((host (window-host *window*))
+         (sn (dom-range-start-node r)) (so (dom-range-start-offset r))
+         (en (dom-range-end-node r)) (eo (dom-range-end-offset r))
+         (common (range-common-ancestor sn en))
+         (rects '()))
+    (flet ((text (node from to)
+             (setf rects (revappend (funcall (host-text-rects host) node
+                                             (units-offset-chars node from)
+                                             (units-offset-chars node to))
+                                    rects))))
+      (cond
+        ((null common))
+        ((and (eq sn en) (character-data-p sn))
+         (when (text-p sn) (text sn so eo)))
+        (t
+         (when (text-p sn) (text sn so (point-length sn)))
+         (let ((node (node-first-child common)))
+           (loop while node
+                 do (when (contained-p node sn so en eo)
+                      (cond ((text-p node) (text node 0 (point-length node)))
+                            ((and (element-p node)
+                                  (not (let ((parent (node-parent node)))
+                                         (and (not (eq parent common))
+                                              (contained-p parent sn so en eo)))))
+                             (setf rects (revappend
+                                          (or (funcall (host-element-rects host) node)
+                                              (multiple-value-bind (x y w h)
+                                                  (funcall (host-element-rect host) node)
+                                                (and (element-box node) (list (list x y w h)))))
+                                          rects)))))
+                    (setf node (next-in-tree node common))))
+         (when (text-p en) (text en 0 eo)))))
+    (viewport-rects (nreverse rects))))
+
+(defun range-bounding-rect (r)
+  "x y w h of the union of the rectangles of the range R that are not
+empty (all are: the first one; none: zeros)."
+  (let ((rects (range-client-rects r)) (x0 nil) (y0 nil) (x1 nil) (y1 nil))
+    (dolist (q rects)
+      (destructuring-bind (x y w h) q
+        (unless (and (zerop w) (zerop h))
+          (setf x0 (if x0 (min x0 x) x) y0 (if y0 (min y0 y) y)
+                x1 (if x1 (max x1 (+ x w)) (+ x w)) y1 (if y1 (max y1 (+ y h)) (+ y h))))))
+    (cond (x0 (values x0 y0 (- x1 x0) (- y1 y0)))
+          (rects (values-list (first rects)))
+          (t (values 0 0 0 0)))))
 
 (definterface "Range"
     (:parent "AbstractRange" :type dom-range
@@ -475,22 +524,44 @@ length of the new part; else all of OLD)."
             (remf (node-plist d) :script-started)))
         fragment)))
   (:method "getBoundingClientRect" :any (r)
-    (let ((element (range-rect-element r)))
-      (if element
-          (multiple-value-bind (x y w h) (element-client-rect element) (make-dom-rect x y w h))
-          (make-dom-rect 0 0 0 0))))
+    (multiple-value-call #'make-dom-rect (range-bounding-rect r)))
   (:method "getClientRects" :any (r)
-    (let ((element (range-rect-element r)))
-      (if element
-          (multiple-value-bind (x y w h) (element-client-rect element)
-            (if (and (zerop w) (zerop h))
-                (js-list '())
-                (js-list (list (make-dom-rect x y w h)))))
-          (js-list '()))))
+    (js-list (mapcar (lambda (q) (apply #'make-dom-rect q)) (range-client-rects r))))
   (:method "toString" :str (r) (range-text r)))
+
+(defstruct caret-position node (offset 0))
+
+(defun caret-from-point (x y)
+  "The text node and the offset (UTF-16 units) in it nearest to the
+viewport point X, Y, or NIL."
+  (let ((host (window-host *window*)))
+    (funcall (host-flush-layout host))
+    (when (and (realp x) (realp y))
+      (multiple-value-bind (node offset) (funcall (host-caret-position host) x y)
+        (when (and node (eq (node-document node) (window-document *window*)))
+          (values node (char-offset-units node offset)))))))
+
+(definterface "CaretPosition" (:type caret-position)
+  (:get "offsetNode" :node (c) (caret-position-node c))
+  (:get "offset" :num (c) (caret-position-offset c))
+  (:method "getClientRect" :any (c)
+    (let ((r (make-dom-range :start-node (caret-position-node c)
+                             :start-offset (caret-position-offset c)
+                             :end-node (caret-position-node c)
+                             :end-offset (caret-position-offset c))))
+      (multiple-value-call #'make-dom-rect (range-bounding-rect r)))))
 
 (definterface "Document" ()
   (:method "createRange" :any (d) (range-object (make-live-range d 0)))
+  (:method "caretPositionFromPoint" :any (d (x :num) (y :num) &optional options)
+    (multiple-value-bind (node offset) (caret-from-point x y)
+      (if node
+          (make-host-object (wclass "CaretPosition")
+                            (make-caret-position :node node :offset offset))
+          :null)))
+  (:method "caretRangeFromPoint" :any (d (x :num) (y :num))
+    (multiple-value-bind (node offset) (caret-from-point x y)
+      (if node (range-object (make-live-range node offset)) :null)))
   (:method "getSelection" :any (d) (selection-object)))
 
 ;;; ---- Selection

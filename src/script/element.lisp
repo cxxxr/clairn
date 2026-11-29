@@ -67,6 +67,26 @@
       (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
         (values (- x sx) (- y sy) w h)))))
 
+(defun viewport-rects (page-rects)
+  "PAGE-RECTS, a list of (x y w h) in page coordinates, relative to the viewport."
+  (multiple-value-bind (sx sy) (funcall (host-scroll-position (window-host *window*)))
+    (mapcar (lambda (r) (list (- (first r) sx) (- (second r) sy) (third r) (fourth r)))
+            page-rects)))
+
+(defun element-client-rects (element)
+  "The rectangles (x y w h) relative to the viewport of ELEMENT's border
+boxes, as getClientRects() gives them: an inline box has one for each
+line.  NIL when it has no box."
+  (let ((host (window-host *window*)))
+    (funcall (host-flush-layout host))
+    (let ((rects (funcall (host-element-rects host) element)))
+      (if rects
+          (viewport-rects rects)
+          (multiple-value-bind (x y w h) (element-client-rect element)
+            (if (and (zerop w) (zerop h) (null (element-box element)))
+                '()
+                (list (list x y w h))))))))
+
 (defun make-dom-rect (x y w h)
   (call-helper "makeRect" (jnum x) (jnum y) (jnum w) (jnum h)))
 
@@ -299,10 +319,7 @@ scrolled before that."
     (multiple-value-bind (x y w h) (element-client-rect e)
       (make-dom-rect x y w h)))
   (:method "getClientRects" :any (e)
-    (multiple-value-bind (x y w h) (element-client-rect e)
-      (if (and (zerop w) (zerop h) (null (element-box e)))
-          (js-list '())
-          (js-list (list (make-dom-rect x y w h))))))
+    (js-list (mapcar (lambda (r) (apply #'make-dom-rect r)) (element-client-rects e))))
   (:method "checkVisibility" :bool (e)
     (flush-layout)
     (element-box e))
