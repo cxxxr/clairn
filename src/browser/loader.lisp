@@ -291,12 +291,36 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
   "The :viewport box of PAGE's box tree (after LAYOUT-PAGE)."
   (getf (page-data page) :boxes))
 
+(defun container-box-size (element)
+  "The size of the content box of ELEMENT's box, (width . height), or NIL."
+  (let ((box (clairn.dom:element-box element)))
+    (and box
+         (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
+         (cons (clairn.layout:box-content-width box)
+               (clairn.layout:box-content-height box)))))
+
+(defparameter *container-query-passes* 4
+  "How many times a page is laid out again because the sizes of its query
+containers changed the styles of their contents.")
+
 (defun layout-page (page)
-  "Lay out PAGE for its viewport.  Returns the :viewport box."
+  "Lay out PAGE for its viewport.  Returns the :viewport box.  When the
+sizes of query containers change what their container queries (and cq
+units) say, the styles under them are computed again and the page is laid
+out again (a few times at most)."
   (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
-         (viewport (clairn.layout:layout-document (page-document page) (page-engine page)
+         (engine (page-engine page))
+         (viewport (clairn.layout:layout-document (page-document page) engine
                                                   :width (page-width page)
                                                   :height (page-height page))))
+    (loop repeat *container-query-passes*
+          do (let ((changed (clairn.css:update-container-sizes engine #'container-box-size)))
+               (unless (and changed (clairn.css:restyle-containers engine changed))
+                 (return))
+               (load-images page)
+               (setf viewport (clairn.layout:layout-document (page-document page) engine
+                                                             :width (page-width page)
+                                                             :height (page-height page)))))
     ;; the layout puts boxes with position: sticky where they are at the
     ;; top of the page: put them where they stick at the current scrolling
     ;; (a page laid out again while scrolled must not move them back)

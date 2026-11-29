@@ -468,7 +468,10 @@ right of left floats by setting its x."
         ;; a BFC root grows to contain its floats
         (setf content-height (max content-height (- (floats-bottom own-fctx)
                                                     (box-content-y box)))))
-      (let ((final (clamp-height box (or height content-height) cb-height)))
+      (let ((final (clamp-height box (or height (if (size-contained-p box t)
+                                                     0d0
+                                                     content-height))
+                                 cb-height)))
         (setf (box-height box) (+ final (vertical-edges box))
               (box-scroll-height box) (max content-height final)))
       (when (eq (sref style +display+) :list-item)
@@ -633,7 +636,10 @@ its height."
                                   (and height (clamp-height box height cb-height))
                                   fctx (box-content-x box) (box-content-y box))))
     (setf content-height (max content-height (- (floats-bottom fctx) (box-content-y box))))
-    (let ((final (clamp-height box (or height content-height) cb-height)))
+    (let ((final (clamp-height box (or height (if (size-contained-p box t)
+                                                   0d0
+                                                   content-height))
+                               cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))
             (box-scroll-height box) (max content-height final)))
     (when (and (box-style box) (eq (sref (box-style box) +display+) :list-item))

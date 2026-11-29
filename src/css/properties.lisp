@@ -659,6 +659,31 @@ list (x y)."
   (let ((v (single values)))
     (and v (if (eq (value-keyword v) :auto) :auto (parse-color v)))))
 
+(defun p-container-type (values)
+  "normal | [ size | inline-size ] || scroll-state  (scroll-state is not kept)"
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((member nil keys) nil)
+          ((equal keys '(:normal)) :normal)
+          ((equal keys '(:scroll-state)) :normal)
+          (t (let ((size (remove :scroll-state keys)))
+               (and (= (length size) 1)
+                    (<= (count :scroll-state keys) 1)
+                    (member (first size) '(:size :inline-size))
+                    (first size)))))))
+
+(defun p-container-name (values)
+  "none | <custom-ident>+ : :NONE or a list of the names (strings)."
+  (cond ((null values) nil)
+        ((and (null (cdr values)) (eq (value-keyword (first values)) :none)) :none)
+        ((every (lambda (v)
+                  (and (ident-p v)
+                       (not (member (value-keyword v)
+                                    '(:none :and :or :not :initial :inherit :unset
+                                      :revert :revert-layer :default)))))
+                values)
+         (mapcar #'ident-name values))
+        (t nil)))
+
 (defprops
   ;; name inherited initial parser compute
   ("display" nil :inline #'p-display)
@@ -852,6 +877,8 @@ list (x y)."
   ("will-change" nil :auto #'p-raw)
   ("contain" nil :none #'p-raw)
   ("perspective" nil :none #'p-raw)
+  ("container-type" nil :normal #'p-container-type)
+  ("container-name" nil :none #'p-container-name)
   ("isolation" nil :auto (p-kw :auto :isolate))
   ("mix-blend-mode" nil :normal (lambda (values) (value-keyword (single values))))
   ("column-count" nil :auto #'p-columns-count)
@@ -1292,6 +1319,14 @@ list (x y)."
                   (list (cons "flex-grow" (or grow 1))
                         (cons "flex-shrink" (or shrink 1))
                         (cons "flex-basis" (or basis (make-pct 0))))))))))
+
+(defshorthand "container" ("container-name" "container-type") (values)
+  ;; <'container-name'> [ / <'container-type'> ]?
+  (let* ((slash (position #\/ values))
+         (name (p-container-name (if slash (subseq values 0 slash) values)))
+         (type (if slash (p-container-type (nthcdr (1+ slash) values)) :normal)))
+    (and name type
+         (list (cons "container-name" name) (cons "container-type" type)))))
 
 (defshorthand "flex-flow" ("flex-direction" "flex-wrap") (values)
   (let ((direction nil) (wrap nil))

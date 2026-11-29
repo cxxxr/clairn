@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-inline-size</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.c { container-type: inline-size; background: #eee; margin-bottom: 6px; }
+.item { height: 20px; background: #6c6; }
+.icon { display: inline-block; width: 30px; height: 20px; background: #e66; }
+@container (width < 400px) { .item { width: 50%; background: #66e; } .icon { display: none; } }
+@container (width >= 400px) and (width <= 600px) { .item { width: 200px; } }
+@container (600px < width) { .item { width: 75%; } }
+@container not (min-width: 300px) { .item { height: 30px; } }
+.flex { display: flex; gap: 8px; }
+.flex > .c { flex: none; }
+.sized { container-type: size; width: 200px; height: 100px; background: #ddd; }
+@container (orientation: landscape) and (aspect-ratio > 1.5) { .inner { height: 40px; background: #cc5; } }
+@container (height > 80px) { .inner { width: 120px; } }
+</style></head><body>
+<div class="c" style="width: 250px"><div class="item"></div><span class="icon"></span> text</div>
+<div class="c" style="width: 500px"><div class="item"></div><span class="icon"></span> text</div>
+<div class="c" style="width: 700px"><div class="item"></div><span class="icon"></span> text</div>
+<div class="flex"><div class="c"><span class="icon"></span>contained</div><div style="background: #5cc">after</div></div>
+<div class="sized"><div class="inner"></div></div>
+</body></html>

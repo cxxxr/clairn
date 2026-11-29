@@ -7,9 +7,16 @@
 (defvar *media-width* 1280d0 "The viewport's width in px, for media queries.")
 (defvar *media-height* 720d0)
 
+(defvar *query-feature* nil
+  "When true, a function from a feature name to its value (as
+MEDIA-FEATURE-VALUE returns it): container queries evaluate their size
+features with it instead of the viewport's media features.")
+
+(defvar *query-em* 16d0 "What em in a query's lengths is, in px.")
+
 (defun media-length (value)
   "px of a media feature's length value (em is 16px), or NIL."
-  (let ((*em* 16d0) (*rem* 16d0) (*vw* *media-width*) (*vh* *media-height*))
+  (let ((*em* *query-em*) (*rem* 16d0) (*vw* *media-width*) (*vh* *media-height*))
     (let ((l (parse-length value t)))
       (cond ((null l) (and (token-number-p value) (coerce (cdr value) 'double-float)))
             (t (compute-length l))))))
@@ -17,7 +24,8 @@
 (defun media-feature-value (name)
   "The value of the media feature NAME: a number (px for lengths), a
 keyword, or NIL when the feature is not known."
-  (cond ((string= name "width") *media-width*)
+  (cond (*query-feature* (funcall *query-feature* name))
+        ((string= name "width") *media-width*)
         ((string= name "height") *media-height*)
         ((string= name "device-width") *media-width*)
         ((string= name "device-height") *media-height*)

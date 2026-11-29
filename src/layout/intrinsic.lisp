@@ -63,8 +63,21 @@ width with padding, border and margins, or its fixed width."
              (setf widest (max widest (outer-intrinsic-width child which))))))
     widest))
 
+(defun size-contained-p (box &optional block)
+  "True when the size of BOX does not depend on its content: its
+container-type is inline-size or size (only size with BLOCK, for the
+height)."
+  (let ((style (box-style box)))
+    (and style
+         (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
+         (let ((type (sref style +container-type+)))
+           (if block (eq type :size) (member type '(:size :inline-size)))))))
+
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."
+  (when (size-contained-p box)
+    ;; inline-size containment: sized as if it were empty
+    (return-from compute-intrinsic-widths (values 0d0 0d0)))
   (case (box-kind box)
     ((:replaced :inline-replaced)
      (let ((w (replaced-intrinsic-width box)))

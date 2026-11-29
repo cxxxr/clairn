@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-named-units</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.outer { container: outer / inline-size; width: 600px; background: #eee; padding: 10px; }
+.inner { container-name: inner; container-type: inline-size; width: 300px; background: #ddd; }
+.box { height: 20px; background: #6c6; }
+@container outer (width > 500px) { .box { width: 400px; } }
+@container (width > 500px) { .box { margin-left: 20px; } }
+@container inner (width < 350px) { .box { height: 30px; } }
+@container nothere (width > 0px) { .box { height: 99px; } }
+.u1 { width: 50cqw; height: 10px; background: #e66; }
+.u2 { width: calc(20cqi + 10px); height: 10px; background: #66e; }
+.u3 { font-size: 5cqw; }
+.s { container-type: size; width: 400px; height: 200px; background: #ccc; }
+.u4 { width: 25cqmax; height: 50cqh; background: #cc5; }
+.u5 { width: 10cqmin; height: 10cqb; background: #5cc; }
+.none { width: 10cqw; height: 10px; background: #c5c; }
+</style></head><body>
+<div class="outer"><div class="box"></div><div class="inner"><div class="box"></div><div class="u1"></div><div class="u2"></div><div class="u3">text</div></div><div class="u1"></div></div>
+<div class="s"><div class="u4"></div><div class="u5"></div></div>
+<div class="none"></div>
+</body></html>

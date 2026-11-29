@@ -253,6 +253,15 @@ QUIRK: a unitless number is px (presentational attributes, quirks mode)."
 (defvar *rem* 16d0 "The root element's font size, in px.")
 (defvar *vw* 1280d0 "The viewport's width, in px.")
 (defvar *vh* 720d0 "The viewport's height, in px.")
+(defvar *container-size* nil
+  "NIL, or a function of :width or :height that returns the size in px of
+the query container that the cq units of the element being computed refer
+to (NIL when there is none: they then refer to the viewport).")
+
+(defun cq-size (axis)
+  (or (and *container-size* (funcall *container-size* axis))
+      (if (eq axis :width) *vw* *vh*)))
+
 (defvar *line-height-px* 19.2d0
   "What the lh unit refers to: px, or a function that returns them (called
 only when the unit is used).")
@@ -272,10 +281,14 @@ only when the unit is used).")
                       (funcall *line-height-px*)
                       *line-height-px*)))
       ((:rlh) (* v 1.2d0 *rem*))
-      ((:vw :svw :lvw :dvw :vi :svi :lvi :dvi :cqw :cqi) (* v *vw* 0.01d0))
-      ((:vh :svh :lvh :dvh :vb :svb :lvb :dvb :cqh :cqb) (* v *vh* 0.01d0))
-      ((:vmin :svmin :lvmin :dvmin :cqmin) (* v (min *vw* *vh*) 0.01d0))
-      ((:vmax :svmax :lvmax :dvmax :cqmax) (* v (max *vw* *vh*) 0.01d0))
+      ((:vw :svw :lvw :dvw :vi :svi :lvi :dvi) (* v *vw* 0.01d0))
+      ((:vh :svh :lvh :dvh :vb :svb :lvb :dvb) (* v *vh* 0.01d0))
+      ((:vmin :svmin :lvmin :dvmin) (* v (min *vw* *vh*) 0.01d0))
+      ((:vmax :svmax :lvmax :dvmax) (* v (max *vw* *vh*) 0.01d0))
+      ((:cqw :cqi) (* v (cq-size :width) 0.01d0))
+      ((:cqh :cqb) (* v (cq-size :height) 0.01d0))
+      (:cqmin (* v (min (cq-size :width) (cq-size :height)) 0.01d0))
+      (:cqmax (* v (max (cq-size :width) (cq-size :height)) 0.01d0))
       (:cm (* v (/ 96d0 2.54d0)))
       (:mm (* v (/ 96d0 25.4d0)))
       (:q (* v (/ 96d0 101.6d0)))

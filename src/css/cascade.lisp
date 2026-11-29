@@ -15,13 +15,16 @@
           pseudo-style style-custom-property initial-style
           computed-value-string property-value-string
           stylesheet-import-rules font-face-rules keyframes-rules
-          style-display style-none-p used-color))
+          style-display style-none-p used-color
+          update-container-sizes restyle-containers engine-containers))
 
 ;;; ---- the index of rules
 
-(defstruct (entry (:constructor make-entry (csel rule origin layer position)))
+(defstruct (entry (:constructor make-entry (csel rule origin layer position
+                                             &optional conditions)))
   csel
   rule
+  (conditions '())           ; the CONTAINER-QUERYs of the @container rules around it
   (origin 0 :type fixnum)    ; 0 user agent, 1 user, 2 presentational hints, 3 author
   (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
   (position 0 :type fixnum)) ; order of appearance
@@ -43,6 +46,11 @@
   (ua-sheets '())
   (author-sheets '())
   (index nil)
+  ;; query containers: element -> the size of its content box, (width . height)
+  ;; in px, at the last layout (NIL before it has been laid out)
+  (containers (make-hash-table :test 'eq))
+  ;; the containers that a container query or a cq unit has looked at
+  (queried (make-hash-table :test 'eq))
   (width 1280d0)
   (height 720d0)
   (scripting nil)
@@ -109,12 +117,16 @@
                (:class (push entry (gethash (cdr key) (index-classes index))))
                (:tag (push entry (gethash (cdr key) (index-tags index)))))))))
 
+(defvar *rule-conditions* '()
+  "The container queries of the @container rules around the rules being indexed.")
+
 (defun index-rules (index rules origin layer layer-name)
   (dolist (rule rules)
     (cond
       ((style-rule-p rule)
        (dolist (csel (rule-selectors rule))
-         (add-entry index (make-entry csel rule origin layer (incf (index-count index)))))
+         (add-entry index (make-entry csel rule origin layer (incf (index-count index))
+                                      *rule-conditions*)))
        (when (style-rule-has-nested rule)
          (index-rules index (style-rule-children rule) origin layer layer-name)))
       ((at-rule-p rule)
@@ -146,7 +158,12 @@
                       (let ((rank (layer-rank index import-layer)))
                         (index-rules index (at-rule-rules rule) origin rank import-layer))
                       (index-rules index (at-rule-rules rule) origin layer layer-name))))))
-           ((member name '("container" "scope" "starting-style" "document") :test #'string=)
+           ((string= name "container")
+            (let ((query (parse-container-prelude (at-rule-prelude rule))))
+              (when query
+                (let ((*rule-conditions* (append *rule-conditions* (list query))))
+                  (index-rules index (at-rule-rules rule) origin layer layer-name)))))
+           ((member name '("scope" "starting-style" "document") :test #'string=)
             (when (member name '("scope") :test #'string=)
               (index-rules index (at-rule-rules rule) origin layer layer-name)))
            ((string= name "font-face") (push rule (index-font-faces index)))
@@ -685,6 +702,7 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
             (*rem* (engine-root-font-size engine))
             (*vw* (engine-width engine))
             (*vh* (engine-height engine))
+            (*container-size* (lambda (axis) (cq-container-size engine element axis pseudo)))
             (*line-height-px* 19.2d0))
         (labels ((resolve-pending (pending prop)
                    ;; substitute var() and parse; the value for PROP or :unset
@@ -833,6 +851,108 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
   ;; white-space set through the legacy property implies the wrap mode
   style)
 
+;;; ---- container queries
+
+(defun flat-tree-parent (node)
+  "The parent element of NODE, the host for the top of a shadow tree."
+  (let ((p (clairn.dom:node-parent node)))
+    (cond ((clairn.dom:element-p p) p)
+          ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
+          (t nil))))
+
+(defun find-container (element include-self test)
+  "The nearest ancestor of ELEMENT (or ELEMENT itself with INCLUDE-SELF)
+that is a query container and whose style satisfies TEST, a function of
+the style and the container type."
+  (let ((node (if include-self element (flat-tree-parent element))))
+    (loop while node
+          do (let ((style (clairn.dom:element-style node)))
+               (when style
+                 (let ((type (svref style +container-type+)))
+                   (when (and (not (eq type :normal)) (funcall test style type))
+                     (return node)))))
+             (setf node (flat-tree-parent node)))))
+
+(defun query-container (element query include-self)
+  "The query container of ELEMENT for the container query QUERY, or NIL."
+  (let ((name (container-query-name query))
+        (block (member :block (container-query-axes query))))
+    (find-container element include-self
+                    (lambda (style type)
+                      (and (or (not block) (eq type :size))
+                           (or (null name)
+                               (let ((names (svref style +container-name+)))
+                                 (and (consp names)
+                                      (member name names :test #'string=)))))))))
+
+(defun container-conditions-hold-p (engine conditions element include-self)
+  "True when each container query of CONDITIONS holds for ELEMENT."
+  (every (lambda (query)
+           (let ((container (query-container element query include-self)))
+             (and container
+                  (let ((style (clairn.dom:element-style container)))
+                    (setf (gethash container (engine-queried engine)) t)
+                    (container-condition-matches-p
+                     query (gethash container (engine-containers engine))
+                     (svref style +container-type+) (svref style +font-size+))))))
+         conditions))
+
+(defun cq-container-size (engine element axis include-self)
+  "The size along AXIS (:width or :height) of the container that the cq
+units of ELEMENT refer to, or NIL (the viewport's is used)."
+  (let ((container (find-container element include-self
+                                   (lambda (style type)
+                                     (declare (ignore style))
+                                     (or (eq axis :width) (eq type :size))))))
+    (and container
+         (progn
+           (setf (gethash container (engine-queried engine)) t)
+           (let ((size (gethash container (engine-containers engine))))
+             (and size (if (eq axis :width) (car size) (cdr size))))))))
+
+(defun note-container (engine element style)
+  "Keep the query containers of the engine up to date with ELEMENT's STYLE."
+  (let ((table (engine-containers engine)))
+    (if (eq (svref style +container-type+) :normal)
+        (when (plusp (hash-table-count table))
+          (remhash element table))
+        (unless (nth-value 1 (gethash element table))
+          (setf (gethash element table) nil)))))
+
+(defun update-container-sizes (engine size-of)
+  "Record the sizes of the query containers after a layout.  SIZE-OF gives
+the size of an element's content box, (width . height), or NIL when it has
+no box.  Returns the containers whose size changed and that a container
+query or a cq unit looked at: their descendants' styles must be computed
+again."
+  (let ((changed '())
+        (table (engine-containers engine))
+        (queried (engine-queried engine)))
+    (maphash (lambda (element old)
+               (let ((style (clairn.dom:element-style element)))
+                 (if (or (null style) (eq (svref style +container-type+) :normal))
+                     (progn (remhash element table) (remhash element queried))
+                     (let ((new (funcall size-of element)))
+                       (unless (equal old new)
+                         (setf (gethash element table) new)
+                         (when (gethash element queried)
+                           (push element changed)))))))
+             table)
+    changed))
+
+(defun restyle-containers (engine containers)
+  "Compute again the styles under the CONTAINERS (whose sizes changed).
+True when a style changed."
+  (let ((changed nil))
+    (dolist (container containers)
+      (unless (some (lambda (other)
+                      (and (not (eq other container))
+                           (clairn.dom:contains-p other container)))
+                    containers)
+        (when (style-subtree engine container)
+          (setf changed t))))
+    changed))
+
 ;;; ---- elements
 
 (defun compute-element-style (engine element parent-style)
@@ -852,10 +972,21 @@ attribute or hints).  PARENT is the parent's computed style, or NIL."
     (dolist (entry entries)
       (if (csel-pseudo-element (entry-csel entry))
           (push entry pseudo-entries)
-          (push entry own)))
+          (when (or (null (entry-conditions entry))
+                    (container-conditions-hold-p engine (entry-conditions entry) element nil))
+            (push entry own))))
     (let ((style (cascade-and-compute engine element parent-style
                                       (sort own #'entry<) nil)))
       (setf (clairn.dom:element-style element) style)
+      (note-container engine element style)
+      ;; (a pseudo-element's query container may be the element itself)
+      (when (some #'entry-conditions pseudo-entries)
+        (setf pseudo-entries
+              (remove-if-not (lambda (entry)
+                               (or (null (entry-conditions entry))
+                                   (container-conditions-hold-p
+                                    engine (entry-conditions entry) element t)))
+                             pseudo-entries)))
       ;; the entries of pseudo-elements, kept for PSEUDO-STYLE
       (if pseudo-entries
           (setf (getf (clairn.dom:node-plist element) :pseudo-entries) pseudo-entries)
@@ -1032,6 +1163,7 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
              ((consp value) (concat (format-px (* (cdr value) (svref style +font-size+))) "px"))
              (t (serialize-value value))))
       ((string= name "font-weight") (format nil "~D" (round value)))
+      ((and (string= name "container-name") (consp value)) (join-strings value " "))
       ((and (eq value :auto) (member name '("min-width" "min-height") :test #'string=)
             (not (and parent-style
                       (member (svref parent-style +display+)

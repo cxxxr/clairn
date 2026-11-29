@@ -142,6 +142,78 @@
     (is-equal "2px" (cv d "a" "height"))
     (is-equal "grid" (cv d "a" "display"))))
 
+;;; ---- container queries
+
+(defun prelude-query (text)
+  (parse-container-prelude (at-rule-prelude (first (stylesheet-rules
+                                                    (parse-stylesheet
+                                                     (concat "@container " text " {}")))))))
+
+(deftest container-query-parsing
+  (let ((q (prelude-query "card (width > 400px)")))
+    (is-equal "card" (container-query-name q))
+    (is-equal '(:inline) (container-query-axes q)))
+  (let ((q (prelude-query "(400px <= inline-size <= 800px) and (orientation: portrait)")))
+    (is (null (container-query-name q)))
+    (is (and (member :inline (container-query-axes q)) (member :block (container-query-axes q)))))
+  (is (null (prelude-query "none (width > 1px)")))
+  (is (null (prelude-query "")))
+  (is (null (prelude-query "a b (width > 1px)")))
+  (flet ((holds (text w h &optional (type :size))
+           (container-condition-matches-p (prelude-query text) (cons w h) type 16d0)))
+    (is (holds "(width > 400px)" 500d0 100d0))
+    (is (not (holds "(width > 400px)" 400d0 100d0)))
+    (is (holds "(400px <= width <= 800px)" 400d0 100d0))
+    (is (not (holds "(400px <= width <= 800px)" 801d0 100d0)))
+    (is (holds "(min-width: 30em)" 480d0 100d0))
+    (is (holds "(width < 34rem)" 500d0 0d0 :inline-size))
+    (is (holds "not (width < 300px)" 300d0 0d0))
+    (is (holds "(width > 1000px) or (height > 50px)" 300d0 60d0))
+    (is (not (holds "(width > 100px) and (height > 50px)" 300d0 40d0)))
+    (is (holds "(orientation: landscape) and (aspect-ratio > 1.5)" 300d0 100d0))
+    (is (not (holds "(aspect-ratio > 3/1)" 300d0 100d0)))
+    ;; the height of an inline-size container is not known
+    (is (not (holds "(height > 1px)" 300d0 100d0 :inline-size)))
+    (is (not (container-condition-matches-p (prelude-query "(width > 1px)") nil :size 16d0)))))
+
+(deftest container-properties-and-rules
+  (let* ((d (doc "<!doctype html><div id=a><p id=b><span id=c>x</span></p></div><div id=n><i id=m></i></div>"))
+         (engine (make-style-engine
+                  d :author-sheets
+                  (list (parse-stylesheet
+                         "#a { container: card main / inline-size } #b { container-type: size }
+                          #n { container-name: other }
+                          @container card (width > 500px) { #b { color: red } #c { color: blue } }
+                          @container (width > 100px) { #c { width: 50cqw; height: 10cqh } }
+                          @container (width > 1px) { #m { color: red } }
+                          @container card { @container (height > 10px) { #c { margin-left: 5cqmin } } }")))))
+    (style-document engine)
+    (is-equal "card main" (cv d "a" "container-name"))
+    (is-equal "inline-size" (cv d "a" "container-type"))
+    (is-equal "size" (cv d "b" "container-type"))
+    (is-equal "none" (cv d "b" "container-name"))
+    (is-equal "normal" (cv d "n" "container-type"))
+    ;; not laid out yet: no size, nothing matches
+    (is-equal "rgb(0, 0, 0)" (cv d "b" "color"))
+    (is-equal "auto" (cv d "c" "width"))
+    (flet ((size-of (element)
+             (cond ((eq element (clairn.dom:get-element-by-id d "a")) (cons 600d0 300d0))
+                   ((eq element (clairn.dom:get-element-by-id d "b")) (cons 200d0 40d0))
+                   (t nil))))
+      (let ((changed (update-container-sizes engine #'size-of)))
+        (is (member (clairn.dom:get-element-by-id d "a") changed))
+        (is (restyle-containers engine changed)))
+      (is-equal "rgb(255, 0, 0)" (cv d "b" "color"))
+      ;; #c: the unnamed query finds #b (200px), the named one #a
+      (is-equal "rgb(0, 0, 255)" (cv d "c" "color"))
+      (is-equal "100px" (cv d "c" "width"))
+      (is-equal "4px" (cv d "c" "height"))
+      (is-equal "2px" (cv d "c" "margin-left"))
+      ;; #n is not a container (container-type: normal)
+      (is-equal "rgb(0, 0, 0)" (cv d "m" "color"))
+      ;; the same sizes again: nothing to do
+      (is (null (update-container-sizes engine #'size-of))))))
+
 (deftest ua-defaults
   (let ((d (styled "<!doctype html><body id=body><h1 id=h>t</h1><pre id=pre>x</pre><a id=a href=x>l</a><table id=t><tr><td id=td>c</td></table><ul id=ul><li id=li>i</ul><font id=f color=red size=5>f</font>")))
     (is-equal "8px" (cv d "body" "margin-top"))
