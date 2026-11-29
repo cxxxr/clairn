@@ -1109,13 +1109,24 @@ decimals of the number or range field ELEMENT."
       (when (and min (< v min)) (setf v (steps min :up)))
       v)))
 
+;; html.lisp's control-value calls this before the file defines it
+(defun sanitized-range-value (element text)
+  "The value of the range field ELEMENT whose value is TEXT (or NIL), as
+Chrome sanitizes it: a number within min and max on the steps (the
+nearest, the upper one of two), else the one in the middle."
+  (multiple-value-bind (step min max base places) (step-parameters element)
+    (let* ((number (and text (parse-html-float text)))
+           (v (or number (+ min (/ (- max min) 2))))
+           (q (/ (- (max min (min max v)) base) step))
+           (aligned (+ base (* step (ffloor (+ q 1/2 1d-9))))))
+      (when (> aligned max) (setf aligned (- aligned step)))
+      (when (< aligned min) (setf aligned (+ aligned step)))
+      (format-step-value (round-places aligned places)))))
+
 (defun current-step-value (element)
-  "The number of the value of the number or range field ELEMENT, or NIL:
-a range field without a number is in the middle."
-  (or (parse-html-float (control-value element))
-      (and (string= (input-type element) "range")
-           (multiple-value-bind (step min max base) (step-parameters element)
-             (aligned-value (+ min (/ (- max min) 2)) step min max base :nearest)))))
+  "The number of the value of the number or range field ELEMENT, or NIL
+(a range field's value is always a number)."
+  (parse-html-float (control-value element)))
 
 (defun stepped-value (element key)
   "The value that KEY gives the number or range field ELEMENT (Up and

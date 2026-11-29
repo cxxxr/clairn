@@ -472,6 +472,15 @@ third</textarea><input id=i value='hello big world'></body>"))
                         (loop repeat 3
                               collect (progn (key :right :ctrl t) (js w "i.selectionStart"))))))))
 
+(deftest range-value-sanitized
+  ;; as Chrome: a range field's value is a number within min and max on
+  ;; the steps (the upper of two nearest), else the one in the middle
+  (let ((w (make-test-window "<!doctype html><body><input type=range id=a><input type=range id=b value=50.0><input type=range id=c min=0 max=5 step=2><input type=range id=d value=abc min=10 max=20><input type=range id=e value=150><input type=range id=f value=35 step=10><input type=range id=h min=0.5 max=1.5 step=0.25><input type=range id=i min=20 max=10><input type=range id=l min=1 step=3></body>")))
+    (is-equal "a=50 b=50 c=2 d=15 e=100 f=35 h=1 i=20 l=52"
+              (js w "[...document.querySelectorAll('input')].map(e => e.id + '=' + e.value).join(' ')"))
+    (is-equal "50 8 50 null"
+              (js w "var r = []; a.value = 'abc'; r.push(a.value); a.value = '7.50'; r.push(a.value); a.value = ''; r.push(a.value); r.push(String(a.getAttribute('value'))); r.join(' ')"))))
+
 (deftest number-range-and-search-keys
   ;; as Chrome: Up and Down step a number field onto its steps, within min
   ;; and max; the arrows, Home, End, PageUp and PageDown move a range;
