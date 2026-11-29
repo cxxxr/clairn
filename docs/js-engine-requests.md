@@ -97,7 +97,7 @@ SET フックは「処理した」か「しない」しか返せない(いまは
 ほしいもの: OWN-KEYS が返すキーごと(またはクラス全体の名前付きキー)に enumerable を指定する方法と、
 SET / DELETE フックが「失敗」(strict なら TypeError)を返す方法。
 
-## 8. (解決済み)ルートの形の遷移が 512 を超えると、arguments オブジェクトを作れない(内部エラー)
+## 8. (解決済み b44046f)ルートの形の遷移が 512 を超えると、arguments オブジェクトを作れない(内部エラー)
 
 `compile-core.lisp` の `arguments-object-shape` は、オブジェクトのルートの形から
 `shape-transition` で length、@@iterator、callee を足して arguments の形を作る。
