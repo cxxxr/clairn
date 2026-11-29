@@ -1580,7 +1580,7 @@ get writable() { return this._ts.writable; }
 }
 const checkCompressionFormat = (format, name) => {
 format = String(format);
-if (format !== \"gzip\" && format !== \"deflate\" && format !== \"deflate-raw\")
+if (format !== \"gzip\" && format !== \"deflate\" && format !== \"deflate-raw\" && format !== \"brotli\")
 throw new TypeError(\"Failed to construct '\" + name + \"': Unsupported compression format: '\" + format + \"'\");
 return format;
 };
@@ -1589,59 +1589,17 @@ if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk);
 if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
 throw new TypeError(\"The provided value is not of type '(ArrayBuffer or ArrayBufferView)'\");
 };
-let crcTable = null;
-const crc32 = (crc, bytes) => {
-if (!crcTable) {
-crcTable = new Int32Array(256);
-for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c; }
-}
-crc = ~crc;
-for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
-return ~crc >>> 0;
-};
-const storedBlocks = (bytes, final) => {
-const n = bytes.length, count = Math.max(final ? 1 : 0, Math.ceil(n / 65535));
-const out = new Uint8Array(n + count * 5);
-let o = 0;
-for (let i = 0; i < count; i++) {
-const start = i * 65535, len = Math.min(65535, n - start);
-out[o++] = final && i === count - 1 ? 1 : 0;
-out[o++] = len & 255; out[o++] = len >>> 8;
-out[o++] = ~len & 255; out[o++] = (~len >>> 8) & 255;
-out.set(bytes.subarray(start, start + len), o);
-o += len;
-}
-return out;
-};
-const u32le = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
 class CompressionStream {
 constructor(format) {
 if (arguments.length < 1) throw new TypeError(\"Failed to construct 'CompressionStream': 1 argument required, but only 0 present.\");
 format = checkCompressionFormat(format, \"CompressionStream\");
-let headerDone = false, crc = 0, size = 0, a = 1, b = 0;
-const header = (c) => {
-if (headerDone) return;
-headerDone = true;
-if (format === \"gzip\") c.enqueue(new Uint8Array([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff]));
-else if (format === \"deflate\") c.enqueue(new Uint8Array([0x78, 0x01]));
-};
+const deflate = $host.deflater(format);
 this._ts = new TransformStream({
 transform(chunk, c) {
-const bytes = chunkBytes(chunk);
-if (bytes.length === 0) return;
-if (format === \"gzip\") { crc = crc32(crc, bytes); size = (size + bytes.length) >>> 0; }
-else if (format === \"deflate\") {
-for (let i = 0; i < bytes.length; i++) { a += bytes[i]; if (a >= 65521) a -= 65521; b += a; if (b >= 65521) b -= 65521; }
-}
-header(c);
-c.enqueue(storedBlocks(bytes.slice(), false));
+const out = deflate(chunkBytes(chunk), false);
+if (out.length) c.enqueue(out);
 },
-flush(c) {
-header(c);
-c.enqueue(storedBlocks(new Uint8Array(0), true));
-if (format === \"gzip\") c.enqueue(new Uint8Array(u32le(crc).concat(u32le(size))));
-else if (format === \"deflate\") c.enqueue(new Uint8Array([b >>> 8, b & 255, a >>> 8, a & 255]));
-},
+flush(c) { c.enqueue(deflate(new Uint8Array(0), true)); },
 });
 }
 get readable() { return this._ts.readable; }

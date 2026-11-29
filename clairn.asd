@@ -7,8 +7,7 @@
 
 (defsystem "clairn/core"
   :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
-  :depends-on ("chipz"
-               (:feature :sbcl "cl+ssl")
+  :depends-on ((:feature :sbcl "cl+ssl")
                (:feature :sbcl "cffi")
                (:feature :sbcl "sb-bsd-sockets"))
   :pathname "src/"
@@ -32,6 +31,14 @@
                              (:file "sbcl-window" :if-feature :sbcl)
                              (:file "clysm" :if-feature :clysm)
                              (:file "clysm-canvas" :if-feature :clysm)))
+               (:module "compress"
+                :serial t
+                :components ((:file "package")
+                             (:file "common")
+                             (:file "inflate")
+                             (:file "brotli-data")
+                             (:file "brotli")
+                             (:file "deflate")))
                (:module "net"
                 :serial t
                 :components ((:file "http")
@@ -46,7 +53,8 @@
   :serial t
   :components ((:file "url")
                (:file "encoding")
-               (:file "http")))
+               (:file "http")
+               (:file "compress")))
 
 ;;; ---- HTML parser
 

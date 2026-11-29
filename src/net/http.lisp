@@ -59,7 +59,7 @@
               (unless (assoc "Accept" headers :test #'ascii-equal)
                 (line "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
               (line "Accept-Language: ~A" *accept-language*)
-              (line "Accept-Encoding: gzip, deflate")
+              (line "Accept-Encoding: gzip, deflate, br")
               (line "Connection: close")
               (loop for (name . value) in headers
                     do (line "~A: ~A" name value))
@@ -125,14 +125,16 @@
   (handler-case
       (cond ((zerop (length octets)) octets)
             ((or (string= encoding "gzip") (string= encoding "x-gzip"))
-             (coerce (chipz:decompress nil 'chipz:gzip octets) 'octets))
+             (clairn.compress:decompress-octets octets :gzip :lenient t))
+            ((string= encoding "br")
+             (clairn.compress:decompress-octets octets :brotli :lenient t))
             ((string= encoding "deflate")
              ;; zlib-wrapped by the specification, raw deflate from some servers
              (if (and (>= (length octets) 2)
                       (= (logand (aref octets 0) #x0F) 8)
                       (zerop (mod (+ (* 256 (aref octets 0)) (aref octets 1)) 31)))
-                 (coerce (chipz:decompress nil 'chipz:zlib octets) 'octets)
-                 (coerce (chipz:decompress nil 'chipz:deflate octets) 'octets)))
+                 (clairn.compress:decompress-octets octets :zlib :lenient t)
+                 (clairn.compress:decompress-octets octets :deflate :lenient t)))
             (t octets))
     (error (e) (http-error "cannot decode Content-Encoding ~A: ~A" encoding e))))
 

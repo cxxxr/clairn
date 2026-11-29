@@ -20,7 +20,7 @@ scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドし�
 - 文字の大小変換は ASCII だけを対象にする(`clairn.util` の `ascii-downcase` など)。`string-equal` や `char-downcase` を HTML/CSS の名前に使わない。
 - 深い再帰を避ける。DOM の走査はループで書く(`do-descendants`)。Wasm のスタックは浅い。
 - 入力は `(unsigned-byte 8)` のベクタで受け、`clairn.encoding` でデコードする。ストリームの external-format に頼らない。
-- 依存ライブラリは増やさない(今は chipz と、SBCL だけ cl+ssl)。
+- 依存ライブラリは増やさない(今は SBCL だけ cl+ssl。圧縮は `src/compress/` に自前で書いている)。
 - テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests` に加える。
 - 名前の衝突に注意: テスト名は関数として定義されるので、CL のシンボル名(`labels` など)を使わない。
 - 区切りごとに main にコミットして push する。コミットメッセージは日本語。

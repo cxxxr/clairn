@@ -165,7 +165,7 @@ function clear() { x.reset(); }
            (idat (search (map 'vector #'char-code "IDAT") png))
            (length (+ (ash (aref png (- idat 4)) 24) (ash (aref png (- idat 3)) 16)
                       (ash (aref png (- idat 2)) 8) (aref png (- idat 1))))
-           (raw (chipz:decompress nil 'chipz:zlib (subseq png (+ idat 4) (+ idat 4 length)))))
+           (raw (clairn.compress:decompress-octets (subseq png (+ idat 4) (+ idat 4 length)) :zlib)))
       (is-equal '(137 80 78 71) (coerce (subseq png 0 4) 'list))
       ;; Sub filter: each byte less the one four before
       (is-equal '(1 255 0 0 255 0 0 0 0 0 0 0 0  1 0 0 0 0 0 0 255 128 0 0 0 0)
