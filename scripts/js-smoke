@@ -1,0 +1,35 @@
+#!/bin/sh
+# Smoke tests of the JavaScript engine with real libraries.
+#
+#   scripts/js-smoke sbcl|clysm NODE_MODULES_DIR
+#
+# NODE_MODULES_DIR must hold (npm install):
+#   react@18 react-dom@18 lodash underscore moment handlebars immutable marked vue@3 rxjs
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cd "$root" || exit 1
+[ $# = 2 ] || { sed -n '2,7p' "$0"; exit 2; }
+case "$2" in /*) modules=$2;; *) modules=$OLDPWD/$2;; esac
+case "$1" in
+  sbcl)
+    exec sbcl --noinform --non-interactive --no-userinit \
+      --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+      --load "$here/sbcl-load.lisp" \
+      --eval '(let ((*standard-output* (make-broadcast-stream))) (ql:quickload "clairn/js" :silent t))' \
+      --load "$here/js-smoke.lisp" \
+      --eval "(sb-ext:exit :code (if (clairn.js.smoke:run \"$modules\") 0 1) :abort t)";;
+  clysm)
+    CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+    mkdir -p build
+    cat > build/js-smoke.asd <<ASD
+(defsystem "js-smoke"
+  :depends-on ("clairn/js")
+  :pathname #p"$here/"
+  :components ((:file "js-smoke")))
+ASD
+    "$CLYSM" build --asd "$root/build/js-smoke.asd" --asd "$root/clairn.asd" --system js-smoke \
+      --eval '(clairn.platform:run-main (function clairn.js.smoke:main))' \
+      -o build/js-smoke.wasm 2>&1 | grep -v '^;' | head -20
+    exec "$CLYSM" exec build/js-smoke.wasm "$modules";;
+  *) sed -n '2,7p' "$0"; exit 2;;
+esac
