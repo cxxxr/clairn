@@ -1051,3 +1051,20 @@
                 '("drag 10 46 10 116" "eval log.join(' ')"))))
     (is (member "a moved 0 false gotpointercapture:a a moved 1 true a moved 1 true a moved 1 true a moved 1 true a moved 1 true pointerup:a lostpointercapture:a click:a"
                 lines :test #'string=))))
+
+#-clysm
+(deftest dragging-the-thumb-of-a-scroll-bar-scrolls
+  ;; the thumb of the page's scroll bar follows the pointer, and so does
+  ;; the one that a scroll container paints; the page gets no click
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><div id=box style='margin-top:100px;width:300px;height:200px;overflow:auto'><div style='height:1000px'>in</div></div><div style='height:3000px'></div><script>clicks = 0; onclick = () => clicks++</script>"
+                ;; the page: 3300 px in 564, the thumb 96 px tall from 36: 220 px
+                ;; of the 468 it moves along
+                '("drag 795 50 795 270" "print-scroll" "eval clicks"
+                  "eval scrollTo(0, 0)"
+                  ;; the box: 1000 px in 200 (from y 136 in the window), its
+                  ;; thumb 40 px at x 293 to 298
+                  "drag 295 140 295 220" "eval box.scrollTop + ' ' + clicks"))))
+    (is (member "scroll 1287 of 2736" lines :test #'string=))
+    (is (member "0" lines :test #'string=))
+    (is (member "400 0" lines :test #'string=))))

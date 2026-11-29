@@ -556,25 +556,114 @@ anchoring), the window follows.  True when it did."
             (clairn.platform:canvas-fill-rect canvas caret 9 1 18 20 20 20))))
       (clairn.platform:canvas-pop-clip canvas))))
 
+(defun scrollbar-thumb (browser axis)
+  "Where the thumb of the page's scroll bar AXIS (:y at the right edge, :x
+at the bottom edge) is drawn in the window: start (top or left), length,
+and the length of the track it moves along; NIL when the page does not
+scroll that way."
+  (if (eq axis :y)
+      (let ((total (content-height browser))
+            (area (page-area-height browser)))
+        (when (> total (+ area 1))
+          (let* ((track area)
+                 (thumb (max 24d0 (* track (/ area total)))))
+            (values (+ +toolbar-height+
+                       (* (- track thumb) (/ (browser-scroll-y browser) (- total area))))
+                    thumb track))))
+      (let ((total (content-width browser))
+            (area (browser-width browser)))
+        (when (> total (+ area 1))
+          (let* ((track (- area 10))
+                 (thumb (max 24d0 (* track (/ area total)))))
+            (values (* (- track thumb) (/ (browser-scroll-x browser) (- total area)))
+                    thumb track))))))
+
 (defun draw-scrollbar (browser canvas)
-  (let ((total (content-height browser))
-        (area (page-area-height browser)))
-    (when (> total (+ area 1))
-      (let* ((track area)
-             (thumb (max 24d0 (* track (/ area total))))
-             (top (+ +toolbar-height+
-                     (* (- track thumb) (/ (browser-scroll-y browser) (- total area))))))
-        (clairn.platform:canvas-fill-rect canvas (- (browser-width browser) 8) top 6 thumb
-                                          120 120 120 0.5d0))))
+  (multiple-value-bind (top thumb) (scrollbar-thumb browser :y)
+    (when top
+      (clairn.platform:canvas-fill-rect canvas (- (browser-width browser) 8) top 6 thumb
+                                        120 120 120 0.5d0)))
   ;; across, at the bottom edge
-  (let ((total (content-width browser))
-        (area (browser-width browser)))
-    (when (> total (+ area 1))
-      (let* ((track (- area 10))
-             (thumb (max 24d0 (* track (/ area total))))
-             (left (* (- track thumb) (/ (browser-scroll-x browser) (- total area)))))
-        (clairn.platform:canvas-fill-rect canvas left (- (browser-height browser) 8) thumb 6
-                                          120 120 120 0.5d0)))))
+  (multiple-value-bind (left thumb) (scrollbar-thumb browser :x)
+    (when left
+      (clairn.platform:canvas-fill-rect canvas left (- (browser-height browser) 8) thumb 6
+                                        120 120 120 0.5d0))))
+
+;;; ---- dragging the thumbs of the scroll bars
+
+(defun page-thumb-at (browser x y)
+  "When X, Y (in the window) is on a thumb of the page's scroll bars: the
+press that drags it, a plist (:kind :scrollbar :axis A :grab G)."
+  (multiple-value-bind (top thumb) (scrollbar-thumb browser :y)
+    (when (and top (>= x (- (browser-width browser) 12)) (<= top y (+ top thumb)))
+      (return-from page-thumb-at (list :kind :scrollbar :axis :y :grab (- y top)))))
+  (multiple-value-bind (left thumb) (scrollbar-thumb browser :x)
+    (when (and left (>= y (- (browser-height browser) 12)) (<= left x (+ left thumb)))
+      (list :kind :scrollbar :axis :x :grab (- x left)))))
+
+(defun container-thumb (box)
+  "Where the thumb that PAINT-SCROLLBAR draws for the scroll container BOX
+is, in page coordinates: left, top, length and the length of its track;
+NIL when it has none."
+  (multiple-value-bind (content-width content-height) (clairn.layout:box-scroll-extent box)
+    (declare (ignore content-width))
+    (let ((view (- (clairn.layout:box-height box) (clairn.layout:box-border-top box)
+                   (clairn.layout:box-border-bottom box))))
+      (when (and (> content-height (+ view 1)) (> view 20)
+                 (member (svref (clairn.layout:box-style box) clairn.css:+overflow-y+)
+                         '(:auto :scroll)))
+        (multiple-value-bind (bx by) (clairn.layout:box-absolute-position box)
+          (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+            (declare (ignore sx))
+            (let ((thumb (max 16d0 (* view (/ view content-height)))))
+              (values (- (+ bx (clairn.layout:box-width box))
+                         (clairn.layout:box-border-right box) 7)
+                      (+ by (clairn.layout:box-border-top box)
+                         (* (- view thumb) (/ sy (- content-height view))))
+                      thumb (- view thumb) (- content-height view)))))))))
+
+(defun container-thumb-at (browser x y)
+  "When X, Y (in the window) is on the thumb of a scroll container: the
+press that drags it, (:kind :scrollbar :box BOX :grab G)."
+  (let ((page (browser-page browser)))
+    (when (and page (page-boxes page) (>= y +toolbar-height+))
+      (let ((px (+ x (browser-scroll-x browser)))
+            (py (+ (- y +toolbar-height+) (browser-scroll-y browser))))
+        (dolist (box (clairn.layout:scroll-container-at (page-boxes page) px py) nil)
+          (multiple-value-bind (left top thumb) (container-thumb box)
+            (when (and left (<= (- left 4) px (+ left 7)) (<= top py (+ top thumb)))
+              (return (list :kind :scrollbar :box box :grab (- py top))))))))))
+
+(defun drag-thumb (browser press x y)
+  "Move the thumb that PRESS holds so that the point it was held at is at
+X, Y.  True when something scrolled."
+  (let ((box (getf press :box)) (grab (getf press :grab)))
+    (cond
+      (box
+       (let ((page (browser-page browser)))
+         (multiple-value-bind (left top thumb range content-range) (container-thumb box)
+           (declare (ignore left thumb))
+           (when (and top (plusp range))
+             (let* ((py (+ (- y +toolbar-height+) (browser-scroll-y browser)))
+                    (track-top (- top (* range (/ (nth-value 1 (clairn.layout:box-scroll-offset box))
+                                                  content-range))))
+                    (want (* content-range (/ (max 0d0 (min range (- py grab track-top))) range)))
+                    (dy (- want (nth-value 1 (clairn.layout:box-scroll-offset box)))))
+               (when (clairn.layout:scroll-box-by box 0d0 dy)
+                 (paint-page page)
+                 t))))))
+      ((eq (getf press :axis) :y)
+       (multiple-value-bind (top thumb track) (scrollbar-thumb browser :y)
+         (declare (ignore top))
+         (when (and thumb (> track thumb))
+           (set-scroll browser (* (max-scroll browser)
+                                  (/ (- y grab +toolbar-height+) (- track thumb)))))))
+      (t
+       (multiple-value-bind (left thumb track) (scrollbar-thumb browser :x)
+         (declare (ignore left))
+         (when (and thumb (> track thumb))
+           (set-scroll browser (browser-scroll-y browser)
+                       (* (max-scroll-x browser) (/ (- x grab) (- track thumb))))))))))
 
 ;;; ---- the list of an open select element (clairn.script keeps which one is open)
 
@@ -741,6 +830,12 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
       ((and (= button 1) (browser-window browser) (select-list-click browser x y))
        (setf (browser-press browser) nil)
        t)
+      ((and (= button 1) (or (page-thumb-at browser x y) (container-thumb-at browser x y)))
+       ;; a thumb of a scroll bar: it follows the pointer until the release
+       (setf (browser-press browser)
+             (list* :button button
+                    (or (page-thumb-at browser x y) (container-thumb-at browser x y))))
+       nil)
       ((browser-window browser)
        ;; the scripts get the press; the rest comes with the release
        (apply-pending-hover browser)
@@ -796,8 +891,10 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
 (defun browser-drag (browser x y)
   "The pointer moved to X, Y while a button is held: what the browser
 itself drags.  True when the window has to be drawn again."
-  (declare (ignore browser x y))
-  nil)
+  (let ((press (browser-press browser)))
+    (case (getf press :kind)
+      (:scrollbar (drag-thumb browser press x y))
+      (t nil))))
 
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
