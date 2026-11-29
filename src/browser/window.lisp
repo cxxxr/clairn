@@ -207,9 +207,12 @@ shown loaded, applied now that the page has its history entry."
 (defun browser-navigate (browser url-string &rest request &key replace &allow-other-keys)
   "Go to URL-STRING, adding it to the history (REPLACE: in place of the current entry)."
   (remember-scroll browser)
-  (when (apply #'browser-load browser url-string nil
-               (loop for (k v) on request by #'cddr
-                     unless (eq k :replace) append (list k v)))
+  (when (let* ((index (browser-index browser))
+               (new (if (and replace (>= index 0)) index (1+ index)))
+               (*load-history-position* (cons (1+ new) new)))
+          (apply #'browser-load browser url-string nil
+                 (loop for (k v) on request by #'cddr
+                       unless (eq k :replace) append (list k v))))
     (let ((history (browser-history browser))
           (entry (list (browser-url browser) 0d0 nil (browser-page browser))))
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
@@ -245,7 +248,8 @@ shown loaded, applied now that the page has its history entry."
                    (scroll-to-fragment browser fragment)
                    (set-scroll browser (second entry)))))
            t)
-          ((browser-load browser (first entry) (second entry))
+          ((let ((*load-history-position* (cons (length history) index)))
+             (browser-load browser (first entry) (second entry)))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
            (adopt-load-history browser)
@@ -259,7 +263,10 @@ shown loaded, applied now that the page has its history entry."
     (let ((url (browser-url browser)) (scroll (browser-scroll-y browser)))
       (clear-resource-cache)
       (setf (browser-page browser) nil)
-      (when (browser-load browser url scroll)
+      (when (let ((*load-history-position*
+                    (cons (max 1 (length (browser-history browser)))
+                          (max 0 (browser-index browser)))))
+              (browser-load browser url scroll))
         (let ((index (browser-index browser))
               (history (browser-history browser)))
           (when (<= 0 index (1- (length history)))

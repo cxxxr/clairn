@@ -374,6 +374,20 @@
                          ((stringp final) final)
                          (t (clairn.url:url-string final))))))))
 
+(defvar *load-history-position* '(1 . 0)
+  "While a page loads: (length . index) of the session history as it will
+be when the page has its entry (the browser window binds it).")
+
+(defun load-history-length (page)
+  "history.length for the scripts of PAGE while it loads: the entries of
+the session before it, its own and those its pushState added."
+  (let ((length (car *load-history-position*))
+        (index (cdr *load-history-position*)))
+    (loop for (nil replace nil) in (getf (page-data page) :load-history)
+          unless replace
+            do (setf index (1+ index) length (1+ index)))
+    length))
+
 (defun make-page-host (page)
   (flet ((hook (name) (page-hook page name)))
     (clairn.script:make-host
@@ -413,7 +427,7 @@
                      (when f (funcall f delta))))
      :history-length (lambda ()
                        (let ((f (hook :history-length)))
-                         (if f (funcall f) 1)))
+                         (if f (funcall f) (load-history-length page))))
      :alert (lambda (message)
               (when *script-log* (format *error-output* "~&[alert] ~A~%" message)))
      :confirm (lambda (message)

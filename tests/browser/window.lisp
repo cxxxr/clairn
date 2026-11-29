@@ -9,13 +9,15 @@
 
 (in-package :clairn.browser.tests)
 
+(defun test-data-url (html)
+  ;; (a "#" would start the fragment of the data: URL; a "?" is part of
+  ;; the body, as in browsers)
+  (format nil "data:text/html,~{~A~^%23~}" (clairn.util:split-string html #\#)))
+
 (defun open-test-browser (html)
   (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
         (clairn.script:*console-to-stderr* nil))
-    ;; (a "#" would start the fragment of the data: URL; a "?" is part of
-    ;; the body, as in browsers)
-    (clairn.browser:browser-navigate
-     browser (format nil "data:text/html,~{~A~^%23~}" (clairn.util:split-string html #\#)))
+    (clairn.browser:browser-navigate browser (test-data-url html))
     (is-equal nil (clairn.browser::browser-error browser))
     (clairn.browser::browser-run-loop browser)
     browser))
@@ -159,3 +161,26 @@
                   "<body style='margin:0'><div style='height:5000px'>x</div><script>scrollTo(0, 1000)</script>")))
     (is (= 1000 (clairn.browser:browser-scroll-y browser)))
     (is-equal "1000" (browser-js browser "scrollY"))))
+
+#-clysm
+(deftest history-length-while-the-page-loads
+  ;; as Chrome: the scripts of a page that loads see the entries of the
+  ;; session before it and its own, also after a pushState (it was 1)
+  (let ((browser (open-test-browser "<p>first</p>"))
+        (clairn.script:*console-to-stderr* nil)
+        (lengths "[L1, L2, L3, history.length].join(' ')"))
+    (clairn.browser:browser-navigate
+     browser (test-data-url "<script>L1 = history.length; history.pushState(null, '', '#p'); L2 = history.length; setTimeout(() => { L3 = history.length }, 0)</script>"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "2 3 3 3" (browser-js browser lengths))
+    (clairn.browser:browser-back browser)
+    (clairn.browser:browser-back browser)
+    (is-equal "first" (browser-js browser "document.body.textContent"))
+    ;; going forward loads the page again: its pushState replaces the
+    ;; entries after it
+    (clairn.browser:browser-forward browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "3 3 3 3" (browser-js browser lengths))
+    (clairn.browser:browser-reload browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "3 4 4 4" (browser-js browser lengths))))
