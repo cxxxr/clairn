@@ -533,6 +533,10 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
                              (if (and root (element-style root))
                                  (anonymous-style (element-style root))
                                  (initial-style)))))
+    ;; the elements that get no box this time (display: none and what is
+    ;; inside it) must not keep the box of an earlier layout
+    (clairn.dom:do-descendants (node document)
+      (when (element-p node) (setf (element-box node) nil)))
     (when (and root (element-style root))
       (build-element viewport root)
       (setf (box-children viewport) (nreverse (box-children viewport))))

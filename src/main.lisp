@@ -13,7 +13,10 @@
 
 (defun load-page* (url &key (width 1280) (height 720))
   "The page at URL for a command: with scripts (run until the page is idle) or without."
-  (clairn.browser:load-page-settled url :width width :height height :scripting *scripting*))
+  ;; (the commands wait longer than a window would: what they print should
+  ;; not depend on how busy the machine is)
+  (clairn.browser:load-page-settled url :width width :height height :scripting *scripting*
+                                        :max-ms 20000))
 
 (defmacro define-command (name (&rest lambda-list) documentation &body body)
   `(setf (gethash ,name *commands*)
