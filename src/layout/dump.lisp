@@ -247,13 +247,25 @@ ones), wherever they are in the box's subtree."
                                       (return (or (box-node fbox)
                                                   (let ((p (box-parent fbox)))
                                                     (and p (box-node p))))))))))
-                             (dolist (frag (reverse (line-fragments line)) nil)
-                               (when (and (eq (frag-kind frag) :inline)
-                                          (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
-                                                  (frag-width frag) (frag-height frag))
-                                          (hittable (frag-box frag))
-                                          (box-node (frag-box frag)))
-                                 (return (box-node (frag-box frag))))))))
+                             ;; an inline box there (its text may not take
+                             ;; the pointer): the innermost one.  A line
+                             ;; lists an inline box after those inside it,
+                             ;; so from the end, a box inside the one found
+                             ;; replaces it; other boxes are drawn below it.
+                             (let ((best nil))
+                               (dolist (frag (reverse (line-fragments line)))
+                                 (let ((fbox (frag-box frag)))
+                                   (when (and (eq (frag-kind frag) :inline)
+                                              (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
+                                                      (frag-width frag) (frag-height frag))
+                                              (hittable fbox)
+                                              (box-node fbox)
+                                              (or (null best)
+                                                  (do ((b (box-parent fbox) (box-parent b)))
+                                                      ((null b) nil)
+                                                    (when (eq b best) (return t)))))
+                                     (setf best fbox))))
+                               (and best (box-node best))))))
                    (when found (return found)))))
              (hit-phase (box cx cy which)
                ;; One paint phase over the subtree of BOX, last drawn first.

@@ -65,6 +65,22 @@
     (is-equal "0" (browser-js browser "String(scrollY)"))))
 
 #-clysm
+(deftest clicking-a-link-whose-text-ignores-the-pointer
+  ;; the text of the link does not take the pointer: the click goes to the
+  ;; innermost inline box there that does (the link, not the sup around it)
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><p>see <sup id=s><a id=go href='#x'><span style='pointer-events:none'><span>[</span>1<span>]</span></span></a></sup> here</p><div style='height:2000px'></div><p id=x>x</p><div style='height:2000px'></div>"))
+         (link (first (clairn.css:query-selector-all
+                       (clairn.browser::page-document (clairn.browser:browser-page browser))
+                       "#go"))))
+    (multiple-value-bind (x y) (clairn.browser::element-center browser link)
+      (is-equal "go" (browser-js browser (format nil "document.elementFromPoint(~D, ~D).id"
+                                                 x (- y clairn.browser::+toolbar-height+))))
+      (clairn.browser:browser-event browser (list :mouse-down x y 1)))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "#x" (browser-js browser "location.hash"))))
+
+#-clysm
 (deftest record-frames-prints-what-the-window-shows
   ;; scripts/explore.py reads these lines: a box with position: sticky is
   ;; at the top of the page area after a scroll, in every picture
