@@ -123,7 +123,60 @@
 
 ;;; ---- what scripts ask about layout
 
+(defun element-or-pseudo-box (element pseudo)
+  "The box of ELEMENT, or of its pseudo-element PSEUDO (:before, :after ...)."
+  (let ((box (clairn.dom:element-box element)))
+    (if (and box pseudo)
+        (find pseudo (clairn.layout:box-children box) :key #'clairn.layout:box-pseudo)
+        box)))
+
+(defun used-box-values (box)
+  "For getComputedStyle: the used sizes of BOX in px, as a plist; NIL for inline boxes."
+  (unless (member (clairn.layout:box-kind box) '(:inline :text :br))
+    (let* ((style (clairn.layout:box-style box))
+           (out-of-flow (and style (member (svref style clairn.css:+position+)
+                                           '(:absolute :fixed))))
+           (cb (do ((p (clairn.layout:box-parent box) (clairn.layout:box-parent p)))
+                   ((null p) nil)
+                 (let ((ps (clairn.layout:box-style p)))
+                   (when (if out-of-flow
+                             (or (null (clairn.layout:box-parent p))
+                                 (and ps (not (eq (svref ps clairn.css:+position+) :static))))
+                             (not (member (clairn.layout:box-kind p) '(:inline :text))))
+                     (return p))))))
+      (list :width (clairn.layout:box-content-width box)
+            :height (clairn.layout:box-content-height box)
+            :margin-top (clairn.layout:box-margin-top box)
+            :margin-right (clairn.layout:box-margin-right box)
+            :margin-bottom (clairn.layout:box-margin-bottom box)
+            :margin-left (clairn.layout:box-margin-left box)
+            :padding-top (clairn.layout:box-padding-top box)
+            :padding-right (clairn.layout:box-padding-right box)
+            :padding-bottom (clairn.layout:box-padding-bottom box)
+            :padding-left (clairn.layout:box-padding-left box)
+            :cb-width (if cb
+                          (if out-of-flow
+                              (- (clairn.layout:box-width cb) (clairn.layout:box-border-left cb)
+                                 (clairn.layout:box-border-right cb))
+                              (clairn.layout:box-content-width cb))
+                          0d0)
+            :cb-height (if cb
+                           (if out-of-flow
+                               (- (clairn.layout:box-height cb) (clairn.layout:box-border-top cb)
+                                  (clairn.layout:box-border-bottom cb))
+                               (clairn.layout:box-content-height cb))
+                           0d0)))))
+
 (defun element-metric (page element kind)
+  (when (consp kind)
+    ;; (:used-box pseudo) and (:transform-matrix pseudo), for getComputedStyle
+    (let ((box (element-or-pseudo-box element (second kind))))
+      (return-from element-metric
+        (and box
+             (ecase (first kind)
+               (:used-box (used-box-values box))
+               (:transform-matrix
+                (multiple-value-list (clairn.layout::box-transform-matrix box))))))))
   (let* ((document (page-document page))
          (box (clairn.dom:element-box element))
          (root (clairn.dom:document-element document)))

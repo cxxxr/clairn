@@ -137,3 +137,15 @@
     "with (a) { typeof remove + typeof append + typeof id }" "undefinedundefinedstring"
     "(document.createElement('font') instanceof HTMLFontElement) + Object.keys(document.getElementsByTagName('div')).join()" "true0,1"
     "a.setAttribute('k', 'v'); var attr = a.getAttributeNode('k'); a.removeAttribute('k'); String(attr.ownerElement)" "null"))
+
+(deftest computed-style-resolved-values
+  ;; used sizes in px, shorthands from their longhands, pseudo-elements;
+  ;; without layout (no host) the values are the computed ones
+  (when (fonts-available-p)
+    (js-all "<!doctype html><style>#a { width: 30px; padding: 1px 6px; margin: 3px; border: 2px solid red; border-radius: 4px; position: relative; top: 5px }
+#b::before { content: 'x'; color: rgb(1, 2, 3) } #b { color: rgb(9, 8, 7); gap: 4px 8px }</style><body><div id=a>A</div><div id=b>B</div><span id=d>D</span></body>"
+      "var a = getComputedStyle(document.getElementById('a')); [a.width, a.paddingLeft, a.padding, a.margin, a.overflow, a.borderRadius, a.borderWidth, a.borderStyle, a.borderColor, a.border, a.flex].join('|')"
+      "30px|6px|1px 6px|3px|visible|4px|2px|solid|rgb(255, 0, 0)|2px solid rgb(255, 0, 0)|0 1 auto"
+      "a.gap + '|' + getComputedStyle(document.getElementById('b')).gap + '|' + a.backgroundPosition + '|' + a.transform" "normal|4px 8px|0% 0%|none"
+      "var bb = getComputedStyle(document.getElementById('b'), '::before'); bb.content + '|' + bb.color + '|' + bb.display" "\"x\"|rgb(1, 2, 3)|inline"
+      "var db = getComputedStyle(document.getElementById('b'), '::after'); db.content + '|' + db.color + '|' + db.display + '|' + db.width" "none|rgb(9, 8, 7)|inline|auto")))

@@ -221,21 +221,162 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     (funcall (host-flush-layout host))
     (or (funcall (host-style-engine host)) (own-style-engine))))
 
+(defun pseudo-keyword (pseudo)
+  "The keyword of the pseudo-element argument of getComputedStyle (\"::before\"), or NIL."
+  (and pseudo (plusp (length pseudo))
+       (intern (string-upcase (string-left-trim ":" pseudo)) :keyword)))
+
 (defun computed-style-vector (element &optional pseudo)
-  (let ((engine (current-style-engine)))
-    (if (and pseudo (plusp (length pseudo)))
-        (ignore-errors
-         (clairn.css:pseudo-style engine element
-                                  (intern (string-upcase (string-left-trim ":" pseudo)) :keyword)))
+  (let ((engine (current-style-engine))
+        (pseudo (pseudo-keyword pseudo)))
+    (if pseudo
+        (let ((own (clairn.css:element-computed-style engine element)))
+          (or (ignore-errors (clairn.css:pseudo-style engine element pseudo))
+              ;; no rule mentions it: the style it would have (the inherited
+              ;; properties of the element, the initial values of the others)
+              (and own
+                   (ignore-errors
+                    (clairn.css::cascade-and-compute engine element own '() t)))))
         (clairn.css:element-computed-style engine element))))
 
 (defun px-string (x)
+  (concat (clairn.css:format-px (coerce x 'double-float)) "px"))
+
+(defun number-string (x)
   (clairn.css:format-px (coerce x 'double-float)))
 
 (defun parse-px (string)
   (let ((n (ignore-errors (clairn.util:parse-decimal string :end (or (search "px" string)
                                                                      (length string))))))
     (if (realp n) n 0)))
+
+(defparameter *used-size-properties*
+  '(("width" . :width) ("height" . :height)
+    ("margin-top" . :margin-top) ("margin-right" . :margin-right)
+    ("margin-bottom" . :margin-bottom) ("margin-left" . :margin-left)
+    ("padding-top" . :padding-top) ("padding-right" . :padding-right)
+    ("padding-bottom" . :padding-bottom) ("padding-left" . :padding-left))
+  "The properties whose resolved value is the used value in px when the element has a box.")
+
+(defun percentage-value (string)
+  "The number of the percentage STRING (\"50%\"), or NIL."
+  (let ((n (length string)))
+    (and (> n 1) (char= (char string (1- n)) #\%)
+         (let ((v (ignore-errors (clairn.util:parse-decimal string :end (1- n)))))
+           (and (realp v) v)))))
+
+(defun computed-longhand (sd style name)
+  "The resolved value of the longhand NAME, as getComputedStyle gives it."
+  (let* ((element (style-decl-owner sd))
+         (pseudo (pseudo-keyword (style-decl-pseudo sd)))
+         (parent (if pseudo element (node-parent element)))
+         (value (or (ignore-errors
+                     (clairn.css:property-value-string
+                      style name (and (element-p parent) (element-style parent))))
+                    ""))
+         (host (window-host *window*)))
+    (flet ((used-box ()
+             (and (element-box element)
+                  (not (eq (svref style clairn.css:+display+) :none))
+                  (funcall (host-element-metric host) element (list :used-box pseudo)))))
+      (cond
+        ((assoc name *used-size-properties* :test #'string=)
+         (let ((box (used-box)))
+           (if (consp box)
+               (px-string (max (if (string-prefix-p "margin" name) -1d9 0)
+                               (getf box (cdr (assoc name *used-size-properties*
+                                                     :test #'string=)))))
+               value)))
+        ((member name '("top" "bottom" "left" "right") :test #'string=)
+         (let ((percent (percentage-value value))
+               (box (and (percentage-value value) (used-box))))
+           (cond
+             ((consp box)
+              (px-string (* (/ percent 100)
+                            (getf box (if (member name '("top" "bottom") :test #'string=)
+                                          :cb-height :cb-width)))))
+             ((and (string= value "auto")
+                   (eq (svref style clairn.css:+position+) :relative)
+                   (element-box element))
+              ;; relative positioning: auto is the opposite side negated, or 0
+              (let* ((other (cdr (assoc name '(("top" . "bottom") ("bottom" . "top")
+                                               ("left" . "right") ("right" . "left"))
+                                        :test #'string=)))
+                     (raw (or (ignore-errors
+                               (clairn.css:property-value-string style other nil))
+                              "auto"))
+                     (opposite (if (string= raw "auto")
+                                   "auto"
+                                   (computed-longhand sd style other))))
+                (if (and (search "px" opposite) (not (zerop (parse-px opposite))))
+                    (px-string (- (parse-px opposite)))
+                    "0px")))
+             (t value))))
+        ((string= name "transform")
+         (let ((matrix (and (element-box element)
+                            (funcall (host-element-metric host) element
+                                     (list :transform-matrix pseudo)))))
+           (cond ((and (consp matrix) (first matrix) (= (length matrix) 6))
+                  (format nil "matrix(~{~A~^, ~})" (mapcar #'number-string matrix)))
+                 ((element-box element) "none")
+                 (t value))))
+        ((and pseudo (string= name "content") (string= value "normal")) "none")
+        (t value)))))
+
+(defun compress-sides (values)
+  "top right bottom left -> the shortest form of a four-sided shorthand."
+  (destructuring-bind (top right bottom left) values
+    (cond ((and (string= top right) (string= top bottom) (string= top left)) top)
+          ((and (string= top bottom) (string= right left)) (concat top " " right))
+          ((string= right left) (concat top " " right " " bottom))
+          (t (join-strings values " ")))))
+
+(defun order-sides (longhands)
+  "LONGHANDS in the order top, right, bottom, left (corners: top-left ...), or NIL."
+  (flet ((pick (key) (find-if (lambda (n) (search key n)) longhands)))
+    (let ((ordered (if (some (lambda (n) (search "radius" n)) longhands)
+                       (mapcar #'pick '("top-left" "top-right" "bottom-right" "bottom-left"))
+                       (mapcar #'pick '("top" "right" "bottom" "left")))))
+      (and (every #'identity ordered)
+           (= (length (remove-duplicates ordered :test #'string=)) 4)
+           ordered))))
+
+(defun computed-shorthand (sd style name longhands)
+  "The resolved value of the shorthand NAME, serialized from its LONGHANDS."
+  (flet ((value (longhand) (computed-longhand sd style longhand)))
+    (let ((n (length longhands)))
+      (cond
+        ((and (= n 4) (order-sides longhands))
+         (compress-sides (mapcar #'value (order-sides longhands))))
+        ((and (member name '("border" "border-top" "border-right" "border-bottom" "border-left"
+                             "outline" "column-rule")
+                      :test #'string=))
+         ;; width style color, when the sides agree
+         (flet ((part (suffix)
+                  (let ((values (remove-duplicates
+                                 (mapcar #'value
+                                         (remove-if-not (lambda (l) (string-suffix-p suffix l))
+                                                        longhands))
+                                 :test #'string=)))
+                    (and values (null (rest values)) (first values)))))
+           (let ((width (part "-width")) (line (part "-style")) (color (part "-color")))
+             (if (and width line color)
+                 (concat width " " line " " color)
+                 ""))))
+        ((= n 2)
+         (let ((a (value (first longhands))) (b (value (second longhands))))
+           (if (and (string= a b)
+                    (not (member name '("background-position" "flex-flow") :test #'string=)))
+               a
+               (concat a " " b))))
+        ((<= n 4)
+         (let ((values (mapcar #'value longhands)))
+           (if (some (lambda (v) (zerop (length v))) values)
+               ""
+               (join-strings values " "))))
+        (t
+         (let ((values (remove-duplicates (mapcar #'value longhands) :test #'string=)))
+           (if (and values (null (rest values))) (first values) "")))))))
 
 (defun computed-value (sd name)
   (let* ((element (style-decl-owner sd))
@@ -248,28 +389,9 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
                ((stringp v) v)
                (t (strip-ascii-whitespace (clairn.css:serialize-component-values v))))))
       ((not (clairn.css:property-known-p name)) "")
-      (t
-       (let* ((parent (node-parent element))
-              (value (or (ignore-errors
-                          (clairn.css:property-value-string
-                           style name (and (element-p parent) (element-style parent))))
-                         "")))
-         (if (and (member name '("width" "height") :test #'string=)
-                  (not (style-decl-pseudo sd))
-                  (not (search "px" value))
-                  (element-box element))
-             ;; the used value
-             (flet ((px (n) (parse-px (clairn.css:property-value-string style n nil))))
-               (multiple-value-bind (x y w h)
-                   (funcall (host-element-rect (window-host *window*)) element)
-                 (declare (ignore x y))
-                 (px-string
-                  (if (string= name "width")
-                      (max 0 (- w (px "padding-left") (px "padding-right")
-                                (px "border-left-width") (px "border-right-width")))
-                      (max 0 (- h (px "padding-top") (px "padding-bottom")
-                                (px "border-top-width") (px "border-bottom-width")))))))
-             value))))))
+      ((clairn.css:shorthand-longhands name)
+       (computed-shorthand sd style name (clairn.css:shorthand-longhands name)))
+      (t (computed-longhand sd style name)))))
 
 (defun style-get-property (sd name)
   (if (eq (style-decl-kind sd) :computed)
