@@ -113,6 +113,10 @@ other scripts draw some of it and reach further than FONT; else NIL.
                                             (cdr entry))))))))))
     (values ascent descent)))
 
+(defvar *hyphen-in-word* nil
+  "True when the last character is a hyphen that follows a letter or a
+digit (\"2016-\", \"well-\"): a line may break after it.")
+
 (defun break-between-p (previous next word-break &optional strict)
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
@@ -125,7 +129,9 @@ other scripts draw some of it and reach further than FONT; else NIL.
           ((eq word-break :break-all) t)
           ((or (cjk-char-p p) (cjk-char-p n))
            (not (and (eq word-break :keep-all) (cjk-char-p p) (cjk-char-p n))))
-          ((and (char= previous #\-) (ascii-alpha-p next)) t)
+          ((char= previous #\-)
+           ;; after a hyphen inside a word or a number (not a minus sign)
+           (and *hyphen-in-word* (ascii-alphanumeric-p next)))
           ((and (= p #x2010)) t)
           ((or (= p #x2014) (= n #x2014)) t)      ; em dash
           ((= p #xAD) t)                          ; soft hyphen
@@ -342,6 +348,8 @@ white space as its white-space property says."
                (end-part c)
                (flush-word t))
              (vector-push-extend c out)
+             (setf *hyphen-in-word* (and (char= c #\-) *last-char*
+                                         (ascii-alphanumeric-p *last-char*)))
              (setf *last-char* c *after-space* nil)))))
       (end-part))
     (setf (box-text box) (coerce out 'simple-string))))
@@ -426,6 +434,7 @@ white space as its white-space property says."
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
+        (*hyphen-in-word* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
         (*previous-text-depth* nil) (*previous-text-wrap* t) (*previous-content-box* nil))
     (dolist (child (box-children box))
