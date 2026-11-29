@@ -46,8 +46,14 @@
            (<= #x20000 code #x3FFFF))))
 
 (defparameter *no-break-before*
-  "、。，．・：；？！゛゜ヽヾゝゞ々ー」』）〕］｝〉》】〙〗〟’”»ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ…‥〜～)]}!?,.:;/%‰℃"
+  "、。，．・：；？！゛゜ヽヾゝゞ々」』）〕］｝〉》】〙〗〟’”»…‥〜～)]}!?,.:;/%‰℃"
   "A line does not start with these.")
+
+(defparameter *no-break-before-strict*
+  "ーぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ"
+  "With line-break: strict, a line does not start with these either (the
+small kana and the prolonged sound mark: class CJ of UAX #14, which is
+like an ideograph otherwise).")
 
 (defparameter *no-break-after* "「『（〔［｛〈《【〘〖〝‘“«([{$¥£＄￥"
   "A line does not end with these.")
@@ -107,13 +113,14 @@ other scripts draw some of it and reach further than FONT; else NIL.
                                             (cdr entry))))))))))
     (values ascent descent)))
 
-(defun break-between-p (previous next word-break)
+(defun break-between-p (previous next word-break &optional strict)
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
   (let ((p (char-code previous)) (n (char-code next)))
     (cond ((= p #x200B) t)                        ; zero width space
           ((or (= p #xA0) (= n #xA0) (= n #x200B) (= p #x2060) (= n #x2060)) nil)
           ((find next *no-break-before*) nil)
+          ((and strict (find next *no-break-before-strict*)) nil)
           ((find previous *no-break-after*) nil)
           ((eq word-break :break-all) t)
           ((or (cjk-char-p p) (cjk-char-p n))
@@ -329,7 +336,9 @@ white space as its white-space property says."
                    (t (emit-space t) (setf *last-char* nil *after-space* nil))))
             (t
              ;; a break opportunity between the previous character and this one
-             (when (and *last-char* (break-between-p *last-char* c word-break))
+             (when (and *last-char*
+                        (break-between-p *last-char* c word-break
+                                         (eq (sref style +line-break+) :strict)))
                (end-part c)
                (flush-word t))
              (vector-push-extend c out)

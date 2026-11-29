@@ -59,6 +59,9 @@ const dir = mkdtempSync(join(tmpdir(), 'clairn-chrome-'));
 const chrome = spawn(process.env.CHROME || 'google-chrome', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`,
   '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars',
+  // (sites serve a headless browser other content, such as no advertisements:
+  // the reference says it is an ordinary Chrome)
+  '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
   // headless Chrome ignores the locale's minimum font size (10 in Japanese),
   // which Clairn applies (clairn.layout:*minimum-font-size*)
   `--window-size=${width},${height}`, 'about:blank',
