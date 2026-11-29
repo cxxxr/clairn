@@ -69,7 +69,13 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
 
 (defun activate (element event)
   (cond
-    ((html-named-p element "a" "area") (follow-link element))
+    ((html-named-p element "a" "area")
+     ;; Ctrl, Shift or Meta with the click: Chrome opens the link in
+     ;; another tab or window; this window stays where it is
+     (unless (and (event-trusted event)
+                  (some (lambda (key) (eq (event-field event key nil) t))
+                        '("ctrlKey" "shiftKey" "metaKey")))
+       (follow-link element)))
     ((html-named-p element "input" "button")
      (let ((type (button-type element)))
        (cond ((member type '("checkbox" "radio") :test #'string=)
