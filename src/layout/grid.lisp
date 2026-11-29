@@ -536,7 +536,9 @@ tracks take the free space."
         (loop for tr across tracks
               do (when (and (gt-fit tr) (gt-limit tr))
                    (setf (gt-limit tr) (max (gt-base tr) (min (gt-limit tr) (gt-fit tr)))))
-                 (when (gt-flexible-p tr) (setf (gt-limit tr) (gt-base tr))))
+                 ;; a growth limit that is still infinite is the base size
+                 (when (or (gt-flexible-p tr) (null (gt-limit tr)))
+                   (setf (gt-limit tr) (gt-base tr))))
         (fix-limits)
         ;; maximize the tracks
         (case constraint

@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>empty-tracks</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.a { background: #e66; } .b { background: #6c6; }
+.g { display: grid; background: #eee; width: 300px; margin-bottom: 5px; }
+.btn { display: inline-grid; grid-template-columns: min-content minmax(0, auto) min-content; grid-template-areas: "lead text trail"; align-items: center; justify-content: center; background: #ddd; padding: 4px 8px; }
+</style></head><body>
+<div class="g" style="grid-template-columns: min-content minmax(0, auto) min-content; justify-content: center"><div class="a" style="width: 16px; height: 16px; margin-right: 8px"></div><div class="b">Label</div></div>
+<div class="g" style="grid-template-columns: auto auto auto; justify-content: start"><div class="a">one</div><div class="b" style="grid-column: 3">three</div></div>
+<div class="g" style="grid-template-columns: auto auto auto"><div class="a">one</div><div class="b" style="grid-column: 3">three</div></div>
+<div class="g" style="grid-template-columns: max-content min-content 1fr"><div class="a">one</div><div class="b" style="grid-column: 3">three</div></div>
+<p><a class="btn"><span class="a" style="grid-area: lead; width: 16px; height: 16px; margin-right: 8px"></span><span class="b" style="grid-area: text">Notifications</span></a> after</p>
+</body></html>
