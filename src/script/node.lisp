@@ -35,9 +35,9 @@
 
 (defun resolve-url (string &optional (document (window-document *window*)))
   "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL."
-  (let ((url (ignore-errors
+  (let ((url (handler-case
               (clairn.url:parse-url (strip-ascii-whitespace string)
-                                    (and document (document-base document))))))
+                                    (and document (document-base document))) (error () nil))))
     (and url (clairn.url:url-string url))))
 
 (defun document-url-string (document)
@@ -252,7 +252,10 @@ for each parent (see observers.lisp).")
                            (eq (element-namespace n) :html))
                       (image-connected n))
                      ((eq name (load-time-value (intern-name "input")))
-                      (sync-checked-state n))))
+                      (sync-checked-state n))
+                     ((and (eq name (load-time-value (intern-name "details")))
+                           (eq (element-namespace n) :html))
+                      (details-connected n))))
              (when (wdata :custom-elements)
                (custom-element-connected n)))))
     (visit node)
@@ -319,6 +322,10 @@ for each parent (see observers.lisp).")
     (when (and (string= name "checked")
                (eq (element-local-name element) (load-time-value (intern-name "input"))))
       (sync-checked-state element))
+    (when (and (member name '("open" "name") :test #'string=)
+               (eq (element-local-name element) (load-time-value (intern-name "details")))
+               (eq (element-namespace element) :html))
+      (details-attribute-changed element name old new))
     (when (and (string= name "popover") (getf (node-plist element) :popover-open)
                (not (eq (popover-state element) (getf (node-plist element) :popover-kind))))
       ;; a showing popover whose kind changes is hidden
@@ -763,7 +770,7 @@ like) stands for."
   (:method "before" :void (n &rest nodes)
     (let ((parent (node-parent n)))
       (when parent
-        (let* ((previous (viable-sibling n nodes :previous))
+        (let ((previous (viable-sibling n nodes :previous))
                (node (nodes-to-node (node-owner n) nodes)))
           (dom-insert parent node (if previous
                                       (node-next-sibling previous)
@@ -771,13 +778,13 @@ like) stands for."
   (:method "after" :void (n &rest nodes)
     (let ((parent (node-parent n)))
       (when parent
-        (let* ((next (viable-sibling n nodes :next))
+        (let ((next (viable-sibling n nodes :next))
                (node (nodes-to-node (node-owner n) nodes)))
           (dom-insert parent node next)))))
   (:method "replaceWith" :void (n &rest nodes)
     (let ((parent (node-parent n)))
       (when parent
-        (let* ((next (viable-sibling n nodes :next))
+        (let ((next (viable-sibling n nodes :next))
                (node (nodes-to-node (node-owner n) nodes)))
           (if (eq (node-parent n) parent)
               (dom-replace parent node n)

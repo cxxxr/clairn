@@ -187,6 +187,24 @@
     "log.join(' ')"
     "beforetoggle:open>closed:false:ToggleEvent:true beforetoggle:closed>open:true:ToggleEvent:false open=false beforetoggle:closed>open:true:ToggleEvent:false open=false toggle:open>closed:false:ToggleEvent:false close:>:false:Event:false"))
 
+(deftest details-exclusive-accordion
+  ;; as Chrome: opening a details closes the others with the same name
+  ;; (an exclusive accordion); toggle is a ToggleEvent with the states,
+  ;; fired from a task (one for the changes before it runs); a parsed
+  ;; open details gets one too; changing the name closes a details
+  ;; whose new group has an open one
+  (js-all "<!doctype html><body><details name=acc id=x1><summary id=s1>A1</summary>one</details><details name=acc id=x2><summary>A2</summary>two</details><details name=acc id=x3 open><summary>A3</summary>three</details><details name=other id=y1 open><summary>B</summary>b</details><script>var L = []; for (const d of document.querySelectorAll('details')) d.addEventListener('toggle', e => L.push(e.target.id + ':' + e.constructor.name + ':' + e.oldState + '>' + e.newState)); function state() { return L.splice(0).join(' ') + ' | ' + [x1.open, x2.open, x3.open].join() }</script>"
+    "1" nil
+    "state()" "x3:ToggleEvent:closed>open y1:ToggleEvent:closed>open | false,false,true"
+    "s1.click(); 1" nil
+    "state()" "x1:ToggleEvent:closed>open x3:ToggleEvent:open>closed | true,false,false"
+    "x2.open = true; 1" nil
+    "state()" "x2:ToggleEvent:closed>open x1:ToggleEvent:open>closed | false,true,false"
+    "x3.open = true; x3.open = false; x3.open = true; 1" nil
+    "state()" "x2:ToggleEvent:open>closed x3:ToggleEvent:closed>open | false,false,true"
+    "x1.setAttribute('open', ''); x1.name = 'other'; x1.open + ' ' + y1.open" "false true"
+    "state()" "x3:ToggleEvent:open>closed x1:ToggleEvent:closed>closed | false,false,false"))
+
 (deftest keyboard-selection-in-text-controls
   ;; as Chrome: Shift and the keys that move the caret select, from where
   ;; the selection began; Ctrl+A selects all; what is typed replaces the
@@ -558,7 +576,7 @@ third</textarea><input id=i value='hello big world'></body>"))
 (deftest clipboard-copy-cut-paste
   ;; Ctrl+C, X, V: copy, cut and paste fire with clipboardData; the page
   ;; may cancel them or put its own text; navigator.clipboard
-  (let* ((w (make-test-window "<!doctype html><body><input id=t value='abcdef'><textarea id=ta></textarea><script>var log = []; for (const t of ['copy', 'cut', 'paste']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + JSON.stringify(e.clipboardData.getData('text/plain'))))</script></body>")))
+  (let ((w (make-test-window "<!doctype html><body><input id=t value='abcdef'><textarea id=ta></textarea><script>var log = []; for (const t of ['copy', 'cut', 'paste']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + JSON.stringify(e.clipboardData.getData('text/plain'))))</script></body>")))
     (js w "t.focus(); t.setSelectionRange(1, 3)")
     (clairn.script:user-clipboard-key w :x)
     (is-equal "cut:t:\"\" adef" (js w "log.splice(0).join(' ') + ' ' + t.value"))

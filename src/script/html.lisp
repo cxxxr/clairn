@@ -724,9 +724,9 @@ and end in characters) or NIL (the text of a selection)."
 (defun hyperlink-url (element)
   (let ((href (get-attribute element "href")))
     (and href
-         (ignore-errors
+         (handler-case
           (clairn.url:parse-url (strip-ascii-whitespace href)
-                                (document-base (node-owner element)))))))
+                                (document-base (node-owner element))) (error () nil)))))
 
 (defun define-hyperlink-members (iface)
   (loop for (name . part) in *url-parts*
@@ -741,7 +741,7 @@ and end in characters) or NIL (the text of a selection)."
                            (let* ((e (this-data this))
                                   (url (and (element-p e) (hyperlink-url e))))
                              (when url
-                               (let ((new (ignore-errors (url-with-component url part (str v)))))
+                               (let ((new (handler-case (url-with-component url part (str v)) (error () nil))))
                                  (when new (set-attribute e "href" new))))
                              :undefined)))))
   (add-member iface :getter "origin"
@@ -976,6 +976,52 @@ so that one event reports the change."
                     (fire-event element "toggle" :iface "ToggleEvent"
                                 :fields (list "oldState" (js-string old)
                                               "newState" (js-string new))))))))
+
+;;; ---- details (HTML Standard, "the details element")
+
+(defun details-element-p (node)
+  (and (element-p node) (eq (element-namespace node) :html)
+       (string= (element-local-name node) "details")))
+
+(defun details-group-open (element)
+  "The other details elements in the tree of ELEMENT with the same
+(non-empty) name that are open: those of its exclusive accordion."
+  (let ((name (get-attribute element "name")) (open '()))
+    (when (and name (plusp (length name)))
+      (do-descendants (d (node-root element))
+        (when (and (details-element-p d) (not (eq d element))
+                   (equal (get-attribute d "name") name)
+                   (has-attribute d "open"))
+          (push d open))))
+    (nreverse open)))
+
+(defun details-attribute-changed (element name old new)
+  "The attribute NAME of the details ELEMENT changed from OLD to NEW
+(strings, NIL when absent)."
+  (cond
+    ((string= name "name")
+     ;; "ensure details exclusivity by closing the given element if needed"
+     (when (and (has-attribute element "open") (details-group-open element))
+       (remove-attribute element "open")))
+    ((string= name "open")
+     (setf (getf (node-plist element) :details-seen) t)
+     (cond ((and new (not old))
+            (queue-toggle-event element "closed" "open")
+            ;; "ensure details exclusivity by closing other elements"
+            (dolist (other (details-group-open element))
+              (remove-attribute other "open")))
+           ((and old (not new))
+            (queue-toggle-event element "open" "closed"))))))
+
+(defun details-connected (element)
+  "The details ELEMENT was inserted into the document."
+  (unless (getf (node-plist element) :details-seen)
+    ;; made with the open attribute (by the parser): its toggle event
+    (setf (getf (node-plist element) :details-seen) t)
+    (when (has-attribute element "open")
+      (queue-toggle-event element "closed" "open")))
+  (when (and (has-attribute element "open") (details-group-open element))
+    (remove-attribute element "open")))
 
 (defun open-dialog (dialog modal)
   "show() and showModal()."

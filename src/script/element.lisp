@@ -14,7 +14,7 @@
     (set-inner-html-1 node markup)))
 
 (defun set-inner-html-1 (node markup)
-  (let* ((context (cond ((element-p node) node)
+  (let ((context (cond ((element-p node) node)
                         ((and (document-fragment-p node) (document-fragment-host node)))
                         (t (make-element (node-owner node) "body"))))
          (target (or (and (element-p node) (element-template-content node)) node)))
@@ -188,7 +188,7 @@ scrolled before that."
     (setf (getf (node-plist r) :adopted-sheets) v
           ;; what the style engine reads (clairn.css: shadow-root-sheets)
           (getf (node-plist r) :adopted-css-sheets)
-          (loop for o in (ignore-errors (js-array-to-list v))
+          (loop for o in (handler-case (js-array-to-list v) (error () nil))
                 for sheet = (unwrap o)
                 when (clairn.css::stylesheet-p sheet) collect sheet))
     (when (in-main-document-p r) (invalidate :sheets nil)))

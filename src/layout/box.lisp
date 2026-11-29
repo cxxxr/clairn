@@ -234,7 +234,7 @@ applied by the style system: clairn.css:*minimum-logical-font-size*.")
 
 (defun style-font (style)
   "The platform font for the computed STYLE."
-  (let* ((families (sref style +font-family+))
+  (let ((families (sref style +font-family+))
          (weight (let ((w (sref style +font-weight+))) (if (realp w) w 400)))
          (italic (not (eq (sref style +font-style+) :normal)))
          (size (let ((size (sref style +font-size+)))

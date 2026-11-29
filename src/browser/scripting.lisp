@@ -72,7 +72,7 @@
 
 (defun restyle-roots (page)
   "Compute again the styles under the recorded roots.  True when a style changed."
-  (let* ((roots (getf (page-data page) :restyle-roots))
+  (let ((roots (getf (page-data page) :restyle-roots))
          (document (page-document page))
          (changed nil))
     (setf (getf (page-data page) :restyle-roots) nil)
@@ -309,7 +309,7 @@
        (and cb out-of-flow
             (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
               (multiple-value-bind (cx cy cw ch) (clairn.layout:box-absolute-rect cb)
-                (let* ((left (- x (clairn.layout:box-margin-left box)
+                (let ((left (- x (clairn.layout:box-margin-left box)
                                 cx (clairn.layout:box-border-left cb)))
                        (top (- y (clairn.layout:box-margin-top box)
                                cy (clairn.layout:box-border-top cb)))
@@ -450,7 +450,7 @@ breaks (see the textarea wrapping transformation in clairn.script)."
   "The load-image of the host: the image of the img ELEMENT is fetched away
 from the main flow, then decoded (and cached for layout) in the main flow;
 CALLBACK gets its URL and natural size (NIL when it fails)."
-  (let ((url (ignore-errors (element-image-url (page-document page) element))))
+  (let ((url (handler-case (element-image-url (page-document page) element) (error () nil))))
     (flet ((finish (&rest ignore)
              (declare (ignore ignore))
              (let ((image (and url (fetch-image url))))
@@ -632,9 +632,9 @@ when ELEMENT is inside a fixed box."
      :fetch #'script-fetch
      :load-image (lambda (element callback) (load-element-image page element callback))
      :get-cookies (lambda ()
-                    (or (ignore-errors (clairn.net::cookie-header-for (page-url page))) ""))
+                    (or (handler-case (clairn.net::cookie-header-for (page-url page)) (error () nil)) ""))
      :set-cookie (lambda (string)
-                   (ignore-errors (clairn.net::store-cookie (page-url page) string)))
+                   (handler-case (clairn.net::store-cookie (page-url page) string) (error () nil)))
      :title-changed (lambda ()
                       (let ((f (hook :title-changed)))
                         (when f (funcall f))))

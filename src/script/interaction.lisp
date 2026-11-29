@@ -109,10 +109,10 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
     ((html-named-p element "summary")
      (let ((details (summary-details element)))
        (when details
+         ;; (the toggle event: DETAILS-ATTRIBUTE-CHANGED)
          (if (has-attribute details "open")
              (remove-attribute details "open")
-             (set-attribute details "open" ""))
-         (queue-task (lambda () (fire-event details "toggle"))))))))
+             (set-attribute details "open" "")))))))
 
 (setf *activation-hooks*
       (list #'activation-target-p #'pre-activate #'activate #'cancel-activation))

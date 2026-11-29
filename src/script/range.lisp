@@ -126,7 +126,7 @@
   "The contents between the boundary points as a document fragment.  MODE:
 :CLONE leaves the tree alone, :EXTRACT moves the nodes out.  Second and
 third value: the boundary point where the range collapses (:EXTRACT)."
-  (let* ((extract (eq mode :extract))
+  (let ((extract (eq mode :extract))
          (fragment (make-document-fragment (node-owner sn))))
     (cond
       ((and (eq sn en) (= so eo)) (values fragment sn so))
@@ -232,7 +232,7 @@ third value: the boundary point where the range collapses (:EXTRACT)."
       new)))
 
 (defun range-insert-node (r node)
-  (let* ((sn (dom-range-start-node r)) (so (dom-range-start-offset r)))
+  (let ((sn (dom-range-start-node r)) (so (dom-range-start-offset r)))
     (when (or (processing-instruction-p sn) (comment-p sn)
               (and (text-p sn) (null (node-parent sn)))
               (eq sn node))
