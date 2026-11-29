@@ -108,7 +108,8 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
   if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
   const loaded = waitFor('Page.loadEventFired', sessionId, 20000);
-  await send('Page.navigate', { url }, sessionId);
+  // (not awaited: navigating to a host that does not answer never returns)
+  send('Page.navigate', { url }, sessionId).catch(() => {});
   await loaded;
   await new Promise((r) => setTimeout(r, nojs ? 300 : 1500));
   if (command === 'screenshot') {
