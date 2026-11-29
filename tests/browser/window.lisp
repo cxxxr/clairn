@@ -161,7 +161,7 @@
               (list (window-pixel browser 250 70) (window-pixel browser 120 210)
                     (window-pixel browser 20 20)))
     (clairn.browser:browser-event browser '(:key :right))
-    (is-equal 348 (round (clairn.browser::browser-scroll-x browser)))
+    (is-equal 340 (round (clairn.browser::browser-scroll-x browser)))
     (browser-js browser "scrollTo(310, 50)")
     (clairn.browser::browser-run-loop browser)
     (is-equal "310 310 50 310 190 100 10  fx row 100 500" (browser-js browser expression))
@@ -561,3 +561,14 @@
           (is-equal #xFFFFFF (window-pixel browser (- left 1) y))
           (press-key browser :a)
           (is-equal "b true" (state)))))))
+
+#-clysm
+(deftest key-scroll-steps-are-chrome-s
+  ;; as Chrome: an arrow key scrolls 40 px, a page (PageDown, Space) 87.5 %
+  ;; of the view (564 px here), in whole pixels
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:5000px'></div>")))
+    (is-equal '(40 533 1026 533 493)
+              (loop for (key shift) in '((:down) (:page-down) (:space) (:space t) (:up))
+                    collect (progn (press-key browser key :shift shift)
+                                   (round (clairn.browser:browser-scroll-y browser)))))))

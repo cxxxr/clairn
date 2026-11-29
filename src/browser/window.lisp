@@ -639,8 +639,9 @@ scroll by DX, DY.  True when one did (the page is painted again)."
         (or (browser-settle browser) result))))
 
 (defun browser-event-1 (browser event)
-  (let ((line 48d0)
-        (page-step (* 0.9d0 (page-area-height browser))))
+  ;; as Chrome: an arrow key scrolls 40 px, a page 87.5 % of the view
+  (let ((line 40d0)
+        (page-step (coerce (floor (* 0.875d0 (page-area-height browser))) 'double-float)))
     (case (first event)
       (:quit :quit)
       (:init t)
