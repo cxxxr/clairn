@@ -274,4 +274,7 @@
 
 (defsystem "clairn/tests"
   :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"
-               "clairn/script-tests"))
+               "clairn/script-tests")
+  :pathname "tests/browser/"
+  :serial t
+  :components ((:file "window")))

@@ -292,11 +292,16 @@ event loop of the page (RUN-PAGE-LOOP, or the ticks of the window)."
 
 (defun layout-page (page)
   "Lay out PAGE for its viewport.  Returns the :viewport box."
-  (let ((clairn.layout:*image-source* (lambda (element) (page-image page element))))
-    (setf (getf (page-data page) :boxes)
-          (clairn.layout:layout-document (page-document page) (page-engine page)
-                                         :width (page-width page)
-                                         :height (page-height page)))))
+  (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
+         (viewport (clairn.layout:layout-document (page-document page) (page-engine page)
+                                                  :width (page-width page)
+                                                  :height (page-height page))))
+    ;; the layout puts boxes with position: sticky where they are at the
+    ;; top of the page: put them where they stick at the current scrolling
+    ;; (a page laid out again while scrolled must not move them back)
+    (when (plusp (page-scroll-y page))
+      (clairn.layout:apply-sticky-positions viewport (page-scroll-y page)))
+    (setf (getf (page-data page) :boxes) viewport)))
 
 ;;; ---- images
 
