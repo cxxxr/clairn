@@ -586,13 +586,107 @@ there for the handlers of the click and for one paint)."
       (fire-event select "input" :bubbles t :composed t)
       (fire-event select "change" :bubbles t))))
 
-(defun choose-adjacent-option (select delta)
-  (let* ((options (remove-if (lambda (o) (has-attribute o "disabled")) (select-options select)))
-         (position (position (select-selected-option select) options))
-         (next (and options
-                    (nth (max 0 (min (1- (length options)) (+ (or position 0) delta)))
-                         options))))
-    (choose-option select next)))
+(defun select-highlight (select)
+  "The option that the open list of SELECT shows as the one the keys are
+on: the one chosen with the keys while the list is open, else the
+selected one."
+  (let ((option (getf (node-plist select) :highlight)))
+    (if (and option (eq (option-select option) select))
+        option
+        (select-selected-option select))))
+
+(defun set-select-highlight (select option)
+  (if option
+      (setf (getf (node-plist select) :highlight) option)
+      (remf (node-plist select) :highlight))
+  (invalidate :control select))
+
+(defun next-valid-option (options index direction skip)
+  "As Chrome (NextValidIndex): from the option at INDEX of OPTIONS (it may
+be -1 or the length), going by DIRECTION (1 or -1), the last option not
+disabled before SKIP steps are done (disabled ones count as steps); the
+one at INDEX when there is none."
+  (let ((size (length options))
+        (good index))
+    (loop for i = (+ index direction) then (+ i direction)
+          while (and (>= i 0) (< i size))
+          do (decf skip)
+             (unless (has-attribute (nth i options) "disabled")
+               (setf good i)
+               (when (<= skip 0) (return))))
+    (and (>= good 0) (< good size) (nth good options))))
+
+(defun type-ahead-option (select options current char)
+  "The option that typing CHAR goes to (as Chrome's type-ahead find): the
+letters typed within a second make a prefix; one letter, or the same
+letter again, goes to the next option that begins with it, going round.
+NIL when it finds nothing, or a disabled option."
+  (let* ((now (now-ms))
+         (state (getf (node-plist select) :type-ahead))
+         (buffer (if (and state (< (- now (first state)) 1000))
+                     (concat (second state) (string char))
+                     (string char)))
+         (cycle (every (lambda (c) (char= (ascii-downcase-char c) (ascii-downcase-char char))) buffer))
+         (prefix (if cycle (string char) buffer))
+         (size (length options))
+         (start (mod (+ (or (position current options) 0) (if (or cycle (= (length buffer) 1)) 1 0))
+                     (max size 1))))
+    (setf (getf (node-plist select) :type-ahead) (list now buffer))
+    (loop for i from 0 below size
+          for option = (nth (mod (+ start i) size) options)
+          when (ascii-prefix-p prefix (option-label option))
+            return (and (not (has-attribute option "disabled")) option))))
+
+(defun option-label (option)
+  (strip-ascii-whitespace (or (get-attribute option "label") (option-text option))))
+
+(defun select-key-option (select key current)
+  "The option that KEY moves to from CURRENT in the drop-down SELECT, or NIL."
+  (let* ((options (select-options select))
+         (index (or (position current options) -1)))
+    (case key
+      (:up (next-valid-option options index -1 1))
+      (:down (next-valid-option options index 1 1))
+      (:home (next-valid-option options -1 1 1))
+      (:end (next-valid-option options (length options) -1 1))
+      (:page-up (next-valid-option options index -1 3))
+      (:page-down (next-valid-option options index 1 3))
+      (t (let ((name (and (keywordp key) (symbol-name key))))
+           (when (and name (= (length name) 1)
+                      (or (ascii-alpha-p (char name 0)) (ascii-digit-p (char name 0))))
+             (type-ahead-option select options current (char name 0))))))))
+
+(defun select-navigation-key-p (key)
+  (or (member key '(:up :down :home :end :page-up :page-down))
+      (and (keywordp key) (= (length (symbol-name key)) 1)
+           (let ((c (char (symbol-name key) 0)))
+             (or (ascii-alpha-p c) (ascii-digit-p c))))))
+
+(defun select-key (window select key)
+  "A key on the focused drop-down SELECT (as Chrome).  Closed, the keys
+that move choose an option at once (input and change).  Open, they only
+move the highlight of the list; Enter or Space chooses it and closes the
+list, and so do Escape and Tab.  True when the key was for the select."
+  (let ((open (eq (open-select window) select)))
+    (cond ((select-navigation-key-p key)
+           (if open
+               (let ((next (select-key-option select key (select-highlight select))))
+                 (when next (set-select-highlight select next)))
+               (let ((next (select-key-option select key (select-selected-option select))))
+                 (remf (node-plist select) :highlight)
+                 (when next (choose-option select next))))
+           t)
+          ((member key '(:return :enter :space :escape :tab))
+           (cond (open
+                  (let ((option (select-highlight select)))
+                    (setf (wdata :open-select window) nil)
+                    (set-select-highlight select nil)
+                    (choose-option select option)))
+                 ((member key '(:return :enter :space))
+                  (setf (wdata :open-select window) select)
+                  (set-select-highlight select nil)))
+           (or open (member key '(:return :enter :space))))
+          (t nil))))
 
 (defun open-select (window)
   "The select element whose list of options is open, or NIL."
@@ -600,15 +694,21 @@ there for the handlers of the click and for one paint)."
     (and select (connected-p select) select)))
 
 (defun close-select (window)
+  "The list closes without a click on an entry: what the keys highlighted
+is chosen (as Chrome)."
   (with-window (window)
     (let ((select (wdata :open-select window)))
       (when select
         (setf (wdata :open-select window) nil)
-        (invalidate :control select)))))
+        (let ((option (getf (node-plist select) :highlight)))
+          (set-select-highlight select nil)
+          (when (and option (connected-p select) (eq (option-select option) select))
+            (choose-option select option)))))))
 
 (defun select-option-labels (select)
-  "What the open list of SELECT shows: a list of (label selected-p disabled-p)."
-  (let ((current (select-selected-option select)))
+  "What the open list of SELECT shows: a list of (label selected-p disabled-p);
+selected-p is true for the highlighted option."
+  (let ((current (select-highlight select)))
     (mapcar (lambda (o)
               (list (or (get-attribute o "label") (option-text o))
                     (eq o current)
@@ -624,7 +724,7 @@ its value (a string).  The list closes.  True when there is such an option."
                        (and (>= chosen 0) (nth chosen options))
                        (find chosen options :key #'option-value :test #'string=))))
       (setf (wdata :open-select window) nil)
-      (invalidate :control select)
+      (set-select-highlight select nil)
       (when option
         (choose-option select option)
         t))))
@@ -956,147 +1056,140 @@ True when the page took the key (the window should not use it)."
            (handled (not proceed)))
       (when proceed
         (let ((target (focused-element window)))
-          (case key
-            ((:return :enter)
-             (when target
-               (dispatch-key-event window "keypress" key)
-               (cond ((html-named-p target "textarea")
-                      (when (text-control-p target)
-                        (replace-selection target (string #\Newline) "insertLineBreak" nil))
-                      (setf handled t))
-                     ((and (html-named-p target "select") (has-attribute target "multiple"))
-                      ;; a list box submits, as in Chrome
-                      (implicit-submission target nil)
-                      (setf handled t))
-                     ((html-named-p target "select")
-                      ;; the list opens, or closes with what is chosen
-                      (setf (wdata :open-select window)
-                            (if (eq (wdata :open-select window) target) nil target))
-                      (invalidate :control target)
-                      (setf handled t))
-                     ((implicit-submission-field-p target)
-                      (commit-change target)
-                      (implicit-submission target t)
-                      (setf handled t))
-                     ((text-control-p target)     ; the date and time fields
-                      (commit-change target)
-                      (implicit-submission target nil)
-                      (setf handled t))
-                     ((or (html-named-p target "a" "button" "summary")
-                          (and (html-named-p target "input")
-                               (member (input-type target) '("submit" "button" "reset" "image")
-                                       :test #'string=)))
-                      (synthetic-click target)
-                      (setf handled t))
-                     ((html-named-p target "input" "select")
-                      ;; check boxes, radio buttons and the date fields
-                      ;; submit with a submit button (as in Chrome; the
-                      ;; others open a chooser there)
-                      (when (and (html-named-p target "input")
-                                 (not (member (input-type target) '("color" "file" "hidden")
-                                              :test #'string=)))
-                        (implicit-submission target nil))
-                      (setf handled t)))))
-            (:backspace
-             (when (and target (text-control-p target))
-               (multiple-value-bind (start end) (selection-range target)
-                 (when (or (/= start end) (plusp start))
-                   (replace-selection target "" "deleteContentBackward" nil :delete :back)))
-               (setf handled t)))
-            (:delete
-             (when (and target (text-control-p target))
-               (multiple-value-bind (start end) (selection-range target)
-                 (when (or (/= start end)
-                           (< end (length (js-string (control-value target)))))
-                   (replace-selection target "" "deleteContentForward" nil :delete :forward)))
-               (setf handled t)))
-            ((:left :right :home :end)
-             (when (and target (member key '(:left :right)) (radio-p target)
-                        (move-radio target (eq key :left)))
-               (setf handled t))
-             (when (and target (text-control-p target) shift)
-               ;; the selection grows or shrinks at its moving end
-               (multiple-value-bind (start end) (selection-range target)
-                 (let* ((units (js-string (control-value target)))
-                        (backward (eq (getf (node-plist target) :selection-direction) :backward))
-                        (anchor (if backward end start))
-                        (moving (if backward start end)))
-                   (extend-selection target anchor
-                                     (ecase key
-                                       (:left (caret-step units moving :back))
-                                       (:right (caret-step units moving :forward))
-                                       (:home 0)
-                                       (:end (length units))))))
-               (setf handled t))
-             (when (and target (text-control-p target) (not shift))
-               (multiple-value-bind (start end) (selection-range target)
-                 (let ((units (js-string (control-value target))))
-                   (set-caret target
-                              (ecase key
-                                (:left (if (/= start end)
-                                           (min start end)
-                                           (caret-step units start :back)))
-                                (:right (if (/= start end)
-                                            (max start end)
-                                            (caret-step units end :forward)))
-                                (:home 0)
-                                (:end (length units))))))
-               (setf handled t)))
-            ((:up :down)
-             (cond ((and target (html-named-p target "select")
-                         (not (control-disabled-p target)))
-                    (choose-adjacent-option target (if (eq key :up) -1 1))
-                    (setf handled t))
-                   ((and target (text-control-p target))
-                    (setf handled t))
-                   ((and target (radio-p target) (move-radio target (eq key :up)))
-                    (setf handled t))))
-            (:space
-             (cond ((and target (text-control-p target))
-                    (when (dispatch-key-event window "keypress" #\Space)
-                      (replace-selection target " " "insertText" " "))
-                    (setf handled t))
-                   ((and target (html-named-p target "select"))
-                    (setf (wdata :open-select window)
-                          (if (eq (wdata :open-select window) target) nil target))
-                    (invalidate :control target)
-                    (setf handled t))
-                   ((and target (or (html-named-p target "button" "summary")
-                                    (html-named-p target "input")))
-                    (synthetic-click target)
-                    (setf handled t))))
-            (:tab
-             (let ((next (next-focus (window-document window) target
-                                     (or target (focus-start window)) shift)))
-               (cond ((eq next :none)
-                      ;; the focus leaves the page: the next Tab starts again
-                      (focus-element-1 nil)
-                      (set-focus-start nil)
-                      (setf handled t))
-                     (next
-                      (focus-element-1 next :scroll t :visible t)
-                      (setf handled t)))))
-            (:a
-             ;; Ctrl+A: all the text of the control
-             (when (and ctrl target (text-control-p target))
-               (set-caret target 0 (length (js-string (control-value target))))
-               (setf handled t)))
-            (:escape
-             (let ((modal (blocking-modal (window-document window))))
-               (cond ((wdata :open-select window)
-                      (invalidate :control (wdata :open-select window))
-                      (setf (wdata :open-select window) nil)
-                      (setf handled t))
-                     ;; a close request: the topmost auto popover is hidden,
-                     ;; or the topmost modal dialog is canceled
-                     ((popover-close-request (window-document window))
-                      (setf handled t))
-                     (modal
-                      (dialog-cancel modal)
-                      (setf handled t))
-                     ((and target (text-control-p target))
-                      (setf handled t)))))
-            (t nil))))
+          (when (and target (html-named-p target "select") (not (has-attribute target "multiple"))
+                     (not (control-disabled-p target)) (not (or ctrl alt meta))
+                     (member key '(:return :enter :space))
+                     (not (eq (open-select window) target)))
+            (dispatch-key-event window "keypress" key))
+          (if (and target (html-named-p target "select") (not (has-attribute target "multiple"))
+                   (not (control-disabled-p target)) (not (or ctrl alt meta))
+                   (select-key window target key))
+              (setf handled t)
+              (case key
+                ((:return :enter)
+                 (when target
+                   (dispatch-key-event window "keypress" key)
+                   (cond ((html-named-p target "textarea")
+                          (when (text-control-p target)
+                            (replace-selection target (string #\Newline) "insertLineBreak" nil))
+                          (setf handled t))
+                         ((and (html-named-p target "select") (has-attribute target "multiple"))
+                          ;; a list box submits, as in Chrome
+                          (implicit-submission target nil)
+                          (setf handled t))
+                         ((implicit-submission-field-p target)
+                          (commit-change target)
+                          (implicit-submission target t)
+                          (setf handled t))
+                         ((text-control-p target)     ; the date and time fields
+                          (commit-change target)
+                          (implicit-submission target nil)
+                          (setf handled t))
+                         ((or (html-named-p target "a" "button" "summary")
+                              (and (html-named-p target "input")
+                                   (member (input-type target) '("submit" "button" "reset" "image")
+                                           :test #'string=)))
+                          (synthetic-click target)
+                          (setf handled t))
+                         ((html-named-p target "input" "select")
+                          ;; check boxes, radio buttons and the date fields
+                          ;; submit with a submit button (as in Chrome; the
+                          ;; others open a chooser there)
+                          (when (and (html-named-p target "input")
+                                     (not (member (input-type target) '("color" "file" "hidden")
+                                                  :test #'string=)))
+                            (implicit-submission target nil))
+                          (setf handled t)))))
+                (:backspace
+                 (when (and target (text-control-p target))
+                   (multiple-value-bind (start end) (selection-range target)
+                     (when (or (/= start end) (plusp start))
+                       (replace-selection target "" "deleteContentBackward" nil :delete :back)))
+                   (setf handled t)))
+                (:delete
+                 (when (and target (text-control-p target))
+                   (multiple-value-bind (start end) (selection-range target)
+                     (when (or (/= start end)
+                               (< end (length (js-string (control-value target)))))
+                       (replace-selection target "" "deleteContentForward" nil :delete :forward)))
+                   (setf handled t)))
+                ((:left :right :home :end)
+                 (when (and target (member key '(:left :right)) (radio-p target)
+                            (move-radio target (eq key :left)))
+                   (setf handled t))
+                 (when (and target (text-control-p target) shift)
+                   ;; the selection grows or shrinks at its moving end
+                   (multiple-value-bind (start end) (selection-range target)
+                     (let* ((units (js-string (control-value target)))
+                            (backward (eq (getf (node-plist target) :selection-direction) :backward))
+                            (anchor (if backward end start))
+                            (moving (if backward start end)))
+                       (extend-selection target anchor
+                                         (ecase key
+                                           (:left (caret-step units moving :back))
+                                           (:right (caret-step units moving :forward))
+                                           (:home 0)
+                                           (:end (length units))))))
+                   (setf handled t))
+                 (when (and target (text-control-p target) (not shift))
+                   (multiple-value-bind (start end) (selection-range target)
+                     (let ((units (js-string (control-value target))))
+                       (set-caret target
+                                  (ecase key
+                                    (:left (if (/= start end)
+                                               (min start end)
+                                               (caret-step units start :back)))
+                                    (:right (if (/= start end)
+                                                (max start end)
+                                                (caret-step units end :forward)))
+                                    (:home 0)
+                                    (:end (length units))))))
+                   (setf handled t)))
+                ((:up :down)
+                 (cond ((and target (text-control-p target))
+                        (setf handled t))
+                       ((and target (radio-p target) (move-radio target (eq key :up)))
+                        (setf handled t))))
+                (:space
+                 (cond ((and target (text-control-p target))
+                        (when (dispatch-key-event window "keypress" #\Space)
+                          (replace-selection target " " "insertText" " "))
+                        (setf handled t))
+                       ((and target (or (html-named-p target "button" "summary")
+                                        (html-named-p target "input")))
+                        (synthetic-click target)
+                        (setf handled t))))
+                (:tab
+                 (let ((next (next-focus (window-document window) target
+                                         (or target (focus-start window)) shift)))
+                   (cond ((eq next :none)
+                          ;; the focus leaves the page: the next Tab starts again
+                          (focus-element-1 nil)
+                          (set-focus-start nil)
+                          (setf handled t))
+                         (next
+                          (focus-element-1 next :scroll t :visible t)
+                          (setf handled t)))))
+                (:a
+                 ;; Ctrl+A: all the text of the control
+                 (when (and ctrl target (text-control-p target))
+                   (set-caret target 0 (length (js-string (control-value target))))
+                   (setf handled t)))
+                (:escape
+                 (let ((modal (blocking-modal (window-document window))))
+                   (cond ((wdata :open-select window)
+                          (close-select window)
+                          (setf handled t))
+                         ;; a close request: the topmost auto popover is hidden,
+                         ;; or the topmost modal dialog is canceled
+                         ((popover-close-request (window-document window))
+                          (setf handled t))
+                         (modal
+                          (dialog-cancel modal)
+                          (setf handled t))
+                         ((and target (text-control-p target))
+                          (setf handled t)))))
+                (t nil)))))
       (dispatch-key-event window "keyup" key :ctrl ctrl :shift shift :alt alt :meta meta
                                              :target (or (focused-element window) target))
       handled)))
