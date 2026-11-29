@@ -85,3 +85,34 @@ a.some((v, i) => v !== b[i])" "true"
     "/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(crypto.randomUUID())" "true"
     "try { crypto.getRandomValues(new Float64Array(2)) } catch (e) { e.name }" "TypeMismatchError"
     "try { crypto.getRandomValues(new Uint8Array(65537)) } catch (e) { e.name }" "QuotaExceededError"))
+
+(deftest structured-clone-crypto-key
+  (let ((w (make-test-window "<p>")))
+    ;; a key that structuredClone (and so IndexedDB and postMessage) copies still works
+    (is-equal "true secret HMAC SHA-256 sign,verify false true true true"
+              (js-async w "const S = crypto.subtle;
+const k = await S.generateKey({name: 'HMAC', hash: 'SHA-256'}, false, ['sign', 'verify']);
+const c = structuredClone(k);
+const data = new TextEncoder().encode('message');
+const sig = await S.sign('HMAC', k, data);
+return [c instanceof CryptoKey, c.type, c.algorithm.name, c.algorithm.hash.name, c.usages,
+        c.extractable, await S.verify('HMAC', c, sig, data), c !== k,
+        c.algorithm !== k.algorithm].join(' ');"))
+    ;; a key pair, and the same key twice in one graph
+    (is-equal "true true private public true"
+              (js-async w "const k = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, false, ['sign', 'verify']);
+const c = structuredClone({keys: [k.privateKey, k.publicKey, k.privateKey]});
+const data = new TextEncoder().encode('x');
+const sig = await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, c.keys[0], data);
+return [c.keys[0] === c.keys[2], c.keys[1] instanceof CryptoKey, c.keys[0].type, c.keys[1].type,
+        await crypto.subtle.verify({name: 'ECDSA', hash: 'SHA-256'}, k.publicKey, sig, data)].join(' ');"))
+    ;; Blob, File and FileList are serializable too
+    (is-equal "true text/plain abc true a.txt 5 abc true 0"
+              (js-async w "const b = structuredClone(new Blob(['abc'], {type: 'text/plain'}));
+const f = structuredClone(new File(['abc'], 'a.txt', {lastModified: 5}));
+const l = structuredClone(Object.create(FileList.prototype));
+return [b instanceof Blob, b.type, await b.text(), f instanceof File, f.name, f.lastModified,
+        await f.text(), l instanceof FileList, l.length].join(' ');"))
+    ;; an instance of a class of the page stays an ordinary object
+    (is-equal "false 1"
+              (js w "class A { constructor() { this.x = 1; } } const a = structuredClone(new A()); [a instanceof A, a.x].join(' ')"))))

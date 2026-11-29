@@ -2364,6 +2364,22 @@ return key;
 const slots = (key) => { const s = isObj(key) && keySlots.get(key); if (!s) throw new TypeError(\"parameter is not of type 'CryptoKey'.\"); return s; };
 helpers.cryptoKeySlots = (key) => keySlots.get(key);
 helpers.makeCryptoKey = makeKey;
+helpers.cloneSerializable = (v) => {
+const s = keySlots.get(v);
+if (s) return makeKey(s.type, s.extractable, G.structuredClone(s.algorithm), s.usages.slice(), s.data);
+if (v instanceof File) {
+const f = new File([], v.name, { type: v.type, lastModified: v.lastModified });
+f._bytes = v._bytes.slice();
+return f;
+}
+if (v instanceof Blob) {
+const b = new Blob([], { type: v.type });
+b._bytes = v._bytes.slice();
+return b;
+}
+if (v instanceof FileList) return Object.create(FileList.prototype);
+return undefined;
+};
 const useKey = (key, alg, usage) => {
 const s = slots(key);
 if (s.algorithm.name !== alg.name) throw cryptoError(\"InvalidAccessError\", \"The requested operation is not valid for the provided key\");

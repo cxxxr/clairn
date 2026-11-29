@@ -86,7 +86,11 @@
 ;;;;   (setf (realm-hook realm :global-missing) (lambda (name) ...)) -> value or :ABSENT
 ;;;; Other hooks: :promise-rejection (lambda (promise operation)), with
 ;;;; OPERATION :reject or :handle; :uncaught-exception (lambda (value)) for
-;;;; errors of microtasks; :import-meta (lambda (meta-object module-name)).
+;;;; errors of microtasks; :import-meta (lambda (meta-object module-name));
+;;;; :structured-clone (lambda (object)) -> the copy that structuredClone
+;;;; makes of OBJECT, a serializable platform object of the embedder, or NIL
+;;;; for an ordinary object (asked only when the prototype is not
+;;;; Object.prototype).
 ;;;;
 ;;;; RUNAWAY SCRIPTS.  (setf (step-budget) n) allows N steps (calls and loop
 ;;;; iterations); when they are used up, the function set with

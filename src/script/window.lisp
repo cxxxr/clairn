@@ -876,6 +876,13 @@ its workers and frames."
   (let ((realm (window-realm window)))
     (setf (realm-hook realm :uncaught-exception)
           (lambda (value) (report-exception value)))
+    (setf (realm-hook realm :structured-clone)
+          (lambda (value)
+            (let ((helpers (window-helpers window)))
+              (and helpers
+                   (let ((copy (call-function (property helpers "cloneSerializable")
+                                              :undefined value)))
+                     (and (js-object-p copy) copy))))))
     (setf (realm-hook realm :import-meta)
           (lambda (meta name)
             (let ((url (lisp-string name)))

@@ -1579,7 +1579,21 @@ embedder when the global object has one)."
            (js-iterator-object-p value) (js-module-namespace-p value) (host-object-p value)
            (js-text-codec-p value) (js-arguments-p value))
        (throw-data-clone-error "~A could not be cloned" (object-to-string value)))
+      ((let ((copy (sc-platform-clone value))) (and copy (remember copy))))
       (t (sc-copy-properties value (remember (make-object)) memory)))))
+
+(defun sc-platform-clone (value)
+  "The copy that the :structured-clone hook of the realm makes of VALUE (a
+serializable platform object of the embedder, such as a CryptoKey), or NIL.
+The hook is asked only for an object whose prototype is not
+Object.prototype."
+  (let ((hook (getf (realm-hooks *realm*) :structured-clone))
+        (proto (js-get-prototype-of value)))
+    (and hook
+         (js-object-p proto)
+         (not (eq proto (realm-object-prototype *realm*)))
+         (let ((copy (funcall hook value)))
+           (and (js-object-p copy) copy)))))
 
 (defun sc-clone (value memory)
   (cond ((js-object-p value)
