@@ -56,3 +56,19 @@ scripts/wpt-run                                   # WPT の一部(dom/)を実行
 ## 共有パッケージの名前
 
 多くのパッケージが `clairn.util` を `:use` している。`clairn.util` が export している名前(`string-suffix-p`、`index`、`concat`、`while` など)と同じ名前の関数、マクロ、型を別のファイルで定義すると、共有の定義を上書きしてしまう。定義する前に名前を確かめ、必要なら `defpackage` で `:shadow` する。`scripts/lint` がこれを検査する。コミットの前に `scripts/test-sbcl`(全体)と `scripts/lint` を通す。
+
+## Chrome との比較
+
+レイアウトを変えたら、Chrome と比べて確かめる。小さい再現を `tests/layout/` に置くと `scripts/check-layout-tests` が毎回比べる。
+
+```sh
+scripts/layout-diff FILE-OR-URL [-v] [--js] [--relative] [--clysm]   # 全要素の矩形を Chrome と比べる
+scripts/check-layout-tests                                           # tests/layout/ の全ページ
+python3 scripts/check-readable.py URL [sbcl|clysm] [--js]            # 読めるか(テキスト、重なり、画像、リンク)
+scripts/check-m6                                                     # M6 のサイト(JavaScript なし)
+scripts/check-m7-sites                                               # 最終ゴールのサイト(JavaScript あり)
+node scripts/chrome-ref.mjs eval URL 'JS の式'                        # Chrome 側の値を調べる
+```
+
+- スクリプトのあるページは読み込みのたびに内容が変わる(広告、記事)。`--relative` は直前の要素からの相対位置でも比べる。
+- CL のシンボルと同じ名前のローカル関数を作らない(`phase` など。SBCL のパッケージロックに当たる)。
