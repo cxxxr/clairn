@@ -240,8 +240,11 @@
                                              +ft-load-no-hinting+
                                              +ft-load-color+)))
                   (let ((slot (cffi:mem-ref pointer :pointer 152)))
-                    (make-glyph :advance (* (sized-face-scale sized)
-                                            (/ (cffi:mem-ref slot :long 128) 64d0))))
+                    (make-glyph :advance (if (face-scalable face)
+                                             ;; the unhinted advance, 16.16 fixed point
+                                             (/ (cffi:mem-ref slot :long 112) 65536d0)
+                                             (* (sized-face-scale sized)
+                                                (/ (cffi:mem-ref slot :long 128) 64d0)))))
                   (make-glyph))))))
 
 (defun render-glyph (sized index)
@@ -485,16 +488,17 @@ faces of FONT yet; NIL when fontconfig knows none."
       (setf *hb-buffer* (cffi:foreign-funcall "hb_buffer_create" :pointer))))
 
 (defun sized-hb-font (sized)
-  "The hb_font_t of SIZED (made with the face set to its size)."
+  "The hb_font_t of SIZED: it works in font units (the scale is the units
+per em), so advances are exact and are scaled to px here."
   (or (sized-face-hb-font sized)
-      (progn
-        (set-face-size sized)
-        (let ((font (cffi:foreign-funcall "hb_ft_font_create_referenced"
-                                          :pointer (face-pointer (sized-face-face sized))
-                                          :pointer)))
-          (cffi:foreign-funcall "hb_ft_font_set_load_flags" :pointer font
-                                                            :int +ft-load-no-hinting+ :void)
-          (setf (sized-face-hb-font sized) font)))))
+      (let* ((face (sized-face-face sized))
+             (hb-face (cffi:foreign-funcall "hb_ft_face_create_referenced"
+                                            :pointer (face-pointer face) :pointer))
+             (font (cffi:foreign-funcall "hb_font_create" :pointer hb-face :pointer))
+             (upem (face-units-per-em face)))
+        (cffi:foreign-funcall "hb_ot_font_set_funcs" :pointer font :void)
+        (cffi:foreign-funcall "hb_font_set_scale" :pointer font :int upem :int upem :void)
+        (setf (sized-face-hb-font sized) font))))
 
 (defstruct (shaped (:constructor make-shaped (sized glyph advance x-offset y-offset)))
   sized
@@ -514,9 +518,8 @@ faces of FONT yet; NIL when fontconfig knows none."
         (let ((buffer (hb-buffer))
               (font (sized-hb-font sized))
               (n (length codes))
-              (scale (sized-face-scale sized)))
-          (set-face-size sized)
-          (cffi:foreign-funcall "hb_ft_font_changed" :pointer font :void)
+              ;; font units to px
+              (scale (/ (sized-face-size sized) (face-units-per-em face))))
           (cffi:foreign-funcall "hb_buffer_reset" :pointer buffer :void)
           (cffi:with-foreign-object (text :uint32 (max 1 n))
             (loop for code in codes
@@ -537,10 +540,9 @@ faces of FONT yet; NIL when fontconfig knows none."
                     collect (make-shaped
                              sized
                              (cffi:mem-ref infos :uint32 (* i 20))
-                             (* scale (/ (cffi:mem-ref positions :int32 (* i 20)) 64d0))
-                             (* scale (/ (cffi:mem-ref positions :int32 (+ (* i 20) 8)) 64d0))
-                             (* scale (/ (cffi:mem-ref positions :int32 (+ (* i 20) 12))
-                                         64d0))))))))))
+                             (* scale (cffi:mem-ref positions :int32 (* i 20)))
+                             (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 8)))
+                             (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 12)))))))))))
 
 (defun shape-text (font string start end)
   "The glyphs of STRING[START,END) in FONT: a list of SHAPED (cached)."
