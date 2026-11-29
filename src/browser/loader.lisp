@@ -10,7 +10,7 @@
            #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
            #:page-display-list #:paint-page #:element-image-url
            #:page-window #:page-loop #:page-flush #:page-dirty-p #:run-page-loop
-           #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled))
+           #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
 
 (in-package :clairn.browser)
 

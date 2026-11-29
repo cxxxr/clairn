@@ -285,7 +285,63 @@
      :title-changed (lambda ()
                       (let ((f (hook :title-changed)))
                         (when f (funcall f))))
-     :style-engine (lambda () (page-engine page)))))
+     :style-engine (lambda () (page-engine page))
+     :frame-host (lambda (element document) (make-frame-page-host page element document))
+     :window-created (lambda (window)
+                       (unless (page-window page) (setf (page-window page) window))))))
+
+;;; ---- frames
+;;;
+;;; The document of an iframe is a page of its own (document, style
+;;; engine, boxes), kept in the plist of the iframe element under
+;;; :FRAME-PAGE.  It is laid out for the content box of the iframe when its
+;;; scripts ask about layout, or when FRAME-PAGE-LAID-OUT is called: that is
+;;; what painting the frame inside its box needs (not done yet).
+
+(defun frame-page (element)
+  "The page of the document that the iframe ELEMENT shows, or NIL."
+  (getf (clairn.dom:node-plist element) :frame-page))
+
+(defun frame-content-size (element)
+  "Width and height (px) of the content box of the iframe ELEMENT."
+  (let ((box (clairn.dom:element-box element)))
+    (flet ((attribute (name default)
+             (let* ((s (clairn.dom:get-attribute element name))
+                    (n (and s (parse-integer s :junk-allowed t))))
+               (if (and n (plusp n)) n default))))
+      (if (and box (plusp (clairn.layout:box-content-width box)))
+          (values (max 1 (round (clairn.layout:box-content-width box)))
+                  (max 1 (round (clairn.layout:box-content-height box))))
+          (values (attribute "width" 300) (attribute "height" 150))))))
+
+(defun frame-page-laid-out (element)
+  "The page of the iframe ELEMENT, styled and laid out for the size of its
+content box; NIL when the frame has no document of its own."
+  (let ((page (frame-page element)))
+    (when (and page (page-engine page))
+      (multiple-value-bind (width height) (frame-content-size element)
+        (unless (and (= width (page-width page)) (= height (page-height page)))
+          (setf (page-width page) width (page-height page) height)
+          (clairn.css:engine-set-viewport (page-engine page) width height)
+          (setf (page-style-dirty page) t)))
+      (unless (page-boxes page) (setf (page-layout-dirty page) t))
+      (page-flush page)
+      page)))
+
+(defun make-frame-page-host (parent element document)
+  "The host for the window of DOCUMENT, which is loaded into the iframe ELEMENT of PARENT."
+  (multiple-value-bind (width height) (frame-content-size element)
+    (let ((page (make-page :url (clairn.dom:document-url document) :document document
+                           :encoding "UTF-8" :width width :height height
+                           :scripting t :loop (page-loop parent))))
+      (setf (page-engine page)
+            (clairn.css:make-style-engine document :author-sheets '()
+                                                   :width width :height height
+                                                   :scripting t)
+            (page-sheets-dirty page) t
+            (page-hooks page) (list :redraw (lambda () (request-redraw parent))))
+      (setf (getf (clairn.dom:node-plist element) :frame-page) page)
+      (make-page-host page))))
 
 ;;; ---- loading
 

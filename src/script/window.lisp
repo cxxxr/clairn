@@ -114,17 +114,21 @@
       do (let ((part part))
            (add-member "Location" :getter name
                        (lambda (this)
-                         (declare (ignore this))
-                         (let ((u (current-url)))
-                           (js-string (url-component (and (not (stringp u)) u) part)))))
+                         (with-window ((location-window this))
+                           (let ((u (current-url)))
+                             (js-string (url-component (and (not (stringp u)) u) part))))))
            (add-member "Location" :setter name
                        (lambda (this v)
-                         (declare (ignore this))
-                         (let* ((u (current-url))
-                                (new (and u (not (stringp u))
-                                          (ignore-errors (url-with-component u part (str v))))))
-                           (when new (navigate-to new))
-                           :undefined)))))
+                         (with-window ((location-window this))
+                           (let* ((u (current-url))
+                                  (new (and u (not (stringp u))
+                                            (ignore-errors (url-with-component u part (str v))))))
+                             (when new (navigate-to new))))
+                         :undefined))))
+
+(defun location-window (this)
+  (let ((d (this-data this)))
+    (if (window-p d) d *window*)))
 
 (definterface "History" (:type window)
   (:get "length" :num (w) (funcall (host-history-length (window-host w))))
@@ -236,7 +240,14 @@
          (name (lisp-string name)))
     (if (and document (plusp (length name)))
         (let ((e (get-element-by-id document name)))
-          (if e (wrap e) :absent))
+          (cond (e (wrap e))
+                ((wdata :frames window)
+                 (let ((frame (find-if (lambda (w)
+                                         (equal (get-attribute (wdata :frame-element w) "name")
+                                                name))
+                                       (connected-frames window))))
+                   (if frame (window-js frame) :absent)))
+                (t :absent)))
         :absent)))
 
 (definterface "Window" (:parent "EventTarget" :type window)
@@ -262,7 +273,7 @@
   (:get "screenX" :num (w) 0) (:get "screenY" :num (w) 0)
   (:get "screenLeft" :num (w) 0) (:get "screenTop" :num (w) 0)
   (:get "devicePixelRatio" :num (w) (host-device-pixel-ratio (window-host w)))
-  (:get "length" :num (w) 0)
+  (:get "length" :num (w) (length (connected-frames w)))
   (:get "closed" :bool (w) nil)
   (:get "isSecureContext" :bool (w) t)
   (:get "crossOriginIsolated" :bool (w) nil)
@@ -324,12 +335,14 @@
   (:method "resizeTo" :void (w) nil) (:method "resizeBy" :void (w) nil)
   (:method "captureEvents" :void (w) nil) (:method "releaseEvents" :void (w) nil)
   (:method "postMessage" :void (w message &optional options)
-    (let ((data (call-function (property (window-js w) "structuredClone") :undefined message))
-          (origin (let ((u (current-url))) (url-component (and (not (stringp u)) u) :origin))))
+    (let* ((data (call-function (property (window-js w) "structuredClone") :undefined message))
+           (source (or *calling-window* w))
+           (origin (let ((u (current-url source)))
+                     (url-component (and (not (stringp u)) u) :origin))))
       (queue-task (lambda ()
                     (fire-event w "message" :iface "MessageEvent"
                                 :fields (list "data" data "origin" (js-string origin)
-                                              "source" (window-js w)
+                                              "source" (window-js source)
                                               "ports" (js-list '()))))
                   w))))
 
@@ -482,6 +495,7 @@
                                           :writable (not (string= name "window"))
                                           :configurable (not (string= name "window"))))
     (define-property global "opener" :null :enumerable t)
+
     (setf (realm-hook (window-realm window) :global-missing) #'window-named-property)))
 
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
@@ -522,20 +536,165 @@ PARENT: the window of which this one is a frame."
     (watch-document window document)
     window))
 
+(defvar *load-frames* t
+  "When true, the documents of iframes are fetched and their scripts run.")
+
+(defparameter *frame-depth-limit* 3)
+
+(defun window-depth-in-frames (window)
+  (loop for w = window then (wdata :parent-window w)
+        while (wdata :parent-window w)
+        count t))
+
+(defun make-frame-window (element document)
+  "A window for DOCUMENT in the iframe ELEMENT of the current window; it
+replaces the window that the frame had."
+  (let* ((parent *window*)
+         (old (getf (node-plist element) :content-window))
+         (host (or (funcall (host-frame-host (window-host parent)) element document)
+                   (make-host :fetch (host-fetch (window-host parent))
+                              :user-agent (host-user-agent (window-host parent))))))
+    (when old
+      (setf (window-closed old) t)
+      (setf (wdata :frames parent) (remove old (wdata :frames parent))))
+    ;; the frame navigates itself; it has no history or title of its own
+    (setf (host-navigate host)
+          (lambda (url &rest keys)
+            (declare (ignore keys))
+            (unless (window-closed parent)
+              (with-window (parent) (load-frame-url element url))))
+          (host-history-push host) (lambda (url replace state)
+                                     (declare (ignore url replace state)))
+          (host-history-go host) (lambda (delta) (declare (ignore delta)))
+          (host-title-changed host) (lambda ()))
+    (let ((window (make-window document :host host :loop (window-loop parent)
+                                        :url (document-url document) :parent parent)))
+      (setf (wdata :frame-element window) element)
+      (setf (getf (node-plist element) :content-window) window)
+      (funcall (host-window-created host) window)
+      (sync-frame-properties parent)
+      window)))
+
+(defun sync-frame-properties (window)
+  "window[0], window[1] ... and window[name]: the frames of WINDOW."
+  (let ((global (window-js window)) (i 0))
+    (dolist (frame (connected-frames window))
+      (setf (property global i) (window-js frame))
+      (incf i)
+      (let ((name (get-attribute (wdata :frame-element frame) "name")))
+        (when (and name (plusp (length name))
+                   (not (has-property-p global name)))
+          (let ((element (wdata :frame-element frame)))
+            (define-accessor global name
+              (lambda (this)
+                (declare (ignore this))
+                (let ((w (getf (node-plist element) :content-window)))
+                  (if (and w (connected-p element)) (window-js w) :undefined))))))))))
+
 (defun frame-window (element)
-  "The window of the iframe ELEMENT: an about:blank document of its own
-(the document that src names is not loaded)."
+  "The window of the iframe ELEMENT (an about:blank document until its own is loaded)."
   (or (getf (node-plist element) :content-window)
-      (let* ((parent *window*)
-             (document (build-html-document nil)))
+      (let ((document (build-html-document nil)))
         (setf (document-url document) (clairn.url:parse-url "about:blank"))
-        (let ((window (make-window document :host (window-host parent)
-                                            :loop (window-loop parent)
-                                            :url (document-url document)
-                                            :parent parent)))
+        (let ((window (make-frame-window element document)))
           (setf (window-ready-state window) "complete")
-          (setf (wdata :frame-element window) element)
-          (setf (getf (node-plist element) :content-window) window)))))
+          window))))
+
+(defun load-frame-document (element html url)
+  "Parse HTML as the new document of the iframe ELEMENT and run its scripts."
+  (let* ((parent *window*)
+         (document (make-document :url url))
+         (window (make-frame-window element document)))
+    (declare (ignorable parent))
+    (handler-case (load-document-with-scripts window html)
+      (js-condition (c) (report-js-condition c)))
+    window))
+
+(defun fire-frame-load (element)
+  (when (connected-p element)
+    (fire-event element "load")))
+
+(defun load-frame-url (element url-string)
+  "Navigate the iframe ELEMENT of the current window to URL-STRING."
+  (let* ((parent *window*)
+         (url (ignore-errors (clairn.url:parse-url url-string)))
+         (generation (incf (getf (node-plist element) :frame-generation 0))))
+    (cond
+      ((or (null url) (string= url-string "about:blank") (string= url-string ""))
+       (let ((document (build-html-document nil)))
+         (setf (document-url document) (clairn.url:parse-url "about:blank"))
+         (setf (window-ready-state (make-frame-window element document)) "complete"))
+       (queue-task (lambda () (fire-frame-load element))))
+      ((string= (clairn.url:url-scheme url) "javascript")
+       (let ((window (frame-window element)))
+         (queue-task (lambda ()
+                       (with-window (window) (run-javascript-url url-string))))))
+      ((or (not *load-frames*)
+           (>= (window-depth-in-frames parent) *frame-depth-limit*))
+       (frame-window element)
+       (queue-task (lambda () (fire-frame-load element))))
+      (t
+       (let ((fetch (host-fetch (window-host parent))))
+         (clairn.loop:start-async
+          (window-loop parent)
+          (lambda () (funcall fetch url-string :cache t))
+          (lambda (&optional status reason headers body final)
+            (declare (ignore reason))
+            (unless (or (window-closed parent)
+                        (/= generation (getf (node-plist element) :frame-generation 0)))
+              (with-window (parent)
+                (cond
+                  ((and status body (connected-p element))
+                   (let ((type (clairn.net:content-type-mime
+                                (cdr (assoc "content-type" headers :test #'string=)))))
+                     (if (or (null type) (search "html" type) (search "xml" type)
+                             (string= type "text/plain"))
+                         (load-frame-document
+                          element (decode-script body headers nil)
+                          (or (ignore-errors (clairn.url:parse-url (or final url-string))) url))
+                         (progn (frame-window element)
+                                (fire-frame-load element)))))
+                  (t (frame-window element)
+                     (fire-frame-load element))))))))))))
+
+(defun frame-source-changed (element)
+  "The src or srcdoc of the iframe ELEMENT changed, or it was inserted."
+  (when (in-main-document-p element)
+    (let ((srcdoc (get-attribute element "srcdoc"))
+          (src (get-attribute element "src")))
+      (cond (srcdoc
+             (incf (getf (node-plist element) :frame-generation 0))
+             (queue-task
+              (lambda ()
+                (when (connected-p element)
+                  (load-frame-document element srcdoc
+                                       (clairn.url:parse-url "about:srcdoc"))))))
+            ((and src (plusp (length (strip-ascii-whitespace src))))
+             (load-frame-url element (or (resolve-url src (node-owner element)) "about:blank")))
+            (t (load-frame-url element "about:blank"))))))
+
+(defun frame-connected (element)
+  (unless (getf (node-plist element) :frame-started)
+    (setf (getf (node-plist element) :frame-started) t)
+    (frame-source-changed element)))
+
+(defun frame-loaded (window)
+  "The load event of WINDOW was fired: when it is a frame, that of its element follows."
+  (let ((element (wdata :frame-element window))
+        (parent (wdata :parent-window window)))
+    (when (and element parent (not (window-closed parent))
+               (eq (getf (node-plist element) :content-window) window))
+      (with-window (parent) (fire-frame-load element)))))
+
+(defun connected-frames (&optional (window *window*))
+  "The windows of the iframes of WINDOW's document, in tree order."
+  (let ((document (window-document window)))
+    (and (wdata :frames window)
+         (loop for e in (find-elements document
+                                       (lambda (e) (member (element-local-name e)
+                                                           '("iframe" "frame") :test #'string=)))
+               for w = (getf (node-plist e) :content-window)
+               when w collect w))))
 
 (defun destroy-window (window)
   "The page is left: its timers and tasks no longer run."

@@ -111,3 +111,19 @@
     "var log = []; customElements.define('x-in', class extends HTMLElement { connectedCallback() { log.push('in connected ' + this.isConnected) } }); var host = document.getElementById('host'); var root = host.attachShadow({mode: 'open'}); root.innerHTML = '<p>shadow <slot name=a></slot><x-in></x-in></p>'; log.join()" "in connected true"
     "root.querySelector('p').isConnected + ',' + (root.querySelector('p').getRootNode() === root) + ',' + (root.querySelector('p').getRootNode({composed: true}) === document) + ',' + (document.querySelector('p') === null)" "true,true,true,true"
     "var path = []; host.addEventListener('ping', e => path.push('host')); root.addEventListener('ping', e => path.push('root')); root.querySelector('p').dispatchEvent(new Event('ping', {bubbles: true, composed: true})); root.querySelector('p').dispatchEvent(new Event('ping', {bubbles: true})); path.join()" "root,host,root"))
+
+(deftest frame-documents
+  (js-all "<!doctype html><body><script>var log = []; window.addEventListener('message', e => log.push('parent got ' + e.data + ' from child:' + (e.source === frames[0])));</script>
+<iframe id=f name=kid srcdoc=\"<p id=x>inner</p><script>window.inner = 7; parent.log.push('child ran'); window.addEventListener('message', e => { parent.log.push('child got ' + e.data + (e.source === parent)); e.source.postMessage('pong', '*') });</script>\"></iframe>
+<iframe id=g src='data:text/html,<title>G</title><b>data frame</b>'></iframe></body>"
+    "var f = document.getElementById('f'); f.contentWindow.inner + f.contentDocument.getElementById('x').textContent + log.join()" "7innerchild ran"
+    "window.length + ',' + (frames[0] === f.contentWindow) + ',' + (window.kid === f.contentWindow) + ',' + (f.contentWindow.frameElement === f) + ',' + f.contentWindow.location.href" "2,true,true,true,about:srcdoc"
+    "document.getElementById('g').contentDocument.title + document.getElementById('g').contentDocument.body.textContent" "Gdata frame"
+    "log = []; f.contentWindow.postMessage('ping', '*'); 'x'" "x"
+    "log.join()" "child got pingtrue,parent got pong from child:true"
+    "var loads = 0; var g = document.getElementById('g'); g.onload = () => loads++; g.src = 'data:text/html,<i>second</i>'; 'x'" "x"
+    "loads + g.contentDocument.body.innerHTML" "1<i>second</i>"
+    "g.contentWindow.location.href = 'data:text/html,<u>third</u>'; 'x'" "x"
+    "loads + g.contentDocument.body.innerHTML" "2<u>third</u>"
+    "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
+    "loads" "12"))

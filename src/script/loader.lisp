@@ -234,7 +234,8 @@ HTML before parsing starts."
       (call-helper "setTiming" (js-string "loadEventStart"))
       (fire-event window "load")
       (call-helper "setTiming" (js-string "loadEventEnd"))
-      (fire-event window "pageshow" :iface "PageTransitionEvent"))))
+      (fire-event window "pageshow" :iface "PageTransitionEvent")
+      (frame-loaded window))))
 
 (defun scan-script-urls (html document)
   "The URLs of the <script src> of the text HTML (a cheap scan, for fetching ahead)."

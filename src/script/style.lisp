@@ -570,9 +570,7 @@ the element under :SHEET-CACHE as (key . sheet)."
                     (fire-event element (if (plusp (length src)) "load" "error")))))))
 
 (defun iframe-connected (element)
-  (unless (getf (node-plist element) :load-fired)
-    (setf (getf (node-plist element) :load-fired) t)
-    (queue-task (lambda () (fire-event element "load")))))
+  (frame-connected element))
 
 ;;; ---- rules
 
