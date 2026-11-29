@@ -1205,6 +1205,8 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                              value)
                      ", "))
       ((string= name "font-weight") (format nil "~D" (round value)))
+      ((and (string= name "clip") (consp value))
+       (format nil "rect(~{~A~^, ~})" (mapcar #'serialize-value (rest value))))
       ((and (string= name "container-name") (consp value)) (join-strings value " "))
       ((and (eq value :auto) (member name '("min-width" "min-height") :test #'string=)
             (not (and parent-style

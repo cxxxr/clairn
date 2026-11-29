@@ -297,7 +297,7 @@ optional offset.  Returns a specified length-percentage."
 
 (defun p-position (values)
   "<position>: a cons (x . y) of specified length-percentages."
-  (let* ((n (length values))
+  (let ((n (length values))
          (keys (mapcar #'value-keyword values)))
     (flet ((horizontal-p (k) (member k '(:left :right)))
            (vertical-p (k) (member k '(:top :bottom))))
@@ -702,6 +702,26 @@ list (x y)."
   "Keep the component values as they are (for properties not interpreted yet)."
   (and values (cons :raw values)))
 
+;;; clip: rect(top, right, bottom, left) (commas or spaces), each a
+;;; length or auto: (:rect top right bottom left)
+(defun p-clip (values)
+  (let ((v (single values)))
+    (cond ((eq (value-keyword v) :auto) :auto)
+          ((and (fn-p v) (string= (fn-name v) "rect"))
+           (let* ((args (fn-args v))
+                  (parts (if (find #\, args)
+                             (mapcar (lambda (part) (and part (null (cdr part)) (first part)))
+                                     (split-on-comma args))
+                             (split-on-ws args))))
+             (and (= (length parts) 4)
+                  (let ((edges (mapcar (lambda (e)
+                                         (cond ((null e) nil)
+                                               ((eq (value-keyword e) :auto) :auto)
+                                               (t (parse-length e t))))
+                                       parts)))
+                    (and (every #'identity edges) (cons :rect edges))))))
+          (t nil))))
+
 (defun p-line-clamp (values)
   (let ((v (single values)))
     (and v (if (eq (value-keyword v) :none) :none (parse-integer-value v)))))
@@ -953,7 +973,7 @@ list (x y)."
   ("resize" nil :none (p-kw :none :both :horizontal :vertical :block :inline))
   ("filter" nil :none #'p-raw)
   ("clip-path" nil :none #'p-raw)
-  ("clip" nil :auto #'p-raw)
+  ("clip" nil :auto #'p-clip)
   ("mask-image" nil '(:none) (p-comma-list #'p-image))
   ("mask-position" nil (list (cons (make-pct 0) (make-pct 0))) (p-comma-list #'p-position))
   ("mask-size" nil '((:auto . :auto)) (p-comma-list #'p-bg-size))

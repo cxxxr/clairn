@@ -113,3 +113,24 @@
     (is-equal "skew" (element-at browser 715 60))
     (is-equal #x00FF00 (page-pixel browser 715 60))
     (is-equal #xFFFFFF (page-pixel browser 610 60))))
+
+#-clysm
+(deftest clip-rect-of-absolute-boxes
+  ;; clip: rect() clips an absolutely positioned box (auto: the edge of
+  ;; its border box); a box clipped away is not hit either (skip links
+  ;; hidden with rect(1px, 1px, 1px, 1px))
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div id=under style='width:300px;height:200px;background:#00f'></div>
+<a id=skip href=#x style='position:absolute;top:0;left:0;width:100px;height:50px;background:#f00;clip:rect(1px,1px,1px,1px)'>skip</a>
+<div id=part style='position:absolute;top:100px;left:0;width:100px;height:50px;background:#0f0;clip:rect(0 50px auto auto)'></div>")))
+    (is-equal "under" (element-at browser 20 20))
+    (is-equal #x0000FF (page-pixel browser 20 20))
+    (is-equal "part" (element-at browser 20 120))
+    (is-equal #x00FF00 (page-pixel browser 20 120))
+    (is-equal "under" (element-at browser 70 120))
+    (is-equal #x0000FF (page-pixel browser 70 120))
+    (is-equal "rect(1px, 1px, 1px, 1px)"
+              (browser-js browser "getComputedStyle(document.getElementById('skip')).clip"))
+    (is-equal "rect(0px, 50px, auto, auto) auto"
+              (browser-js browser "getComputedStyle(document.getElementById('part')).clip + ' ' + getComputedStyle(document.body).clip"))))

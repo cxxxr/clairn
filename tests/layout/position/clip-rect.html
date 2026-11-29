@@ -1,0 +1,8 @@
+<!doctype html>
+<title>clip: rect() on absolutely positioned boxes (the layout does not change)</title>
+<style>
+.a{position:absolute;clip:rect(1px,1px,1px,1px);top:20px;left:10px;background:#fcc}
+.d{position:absolute;clip:rect(0px,60px,20px,0px);top:140px;left:10px;background:#ff8}
+.e{position:absolute;height:1px;width:1px;overflow:hidden;clip:rect(1px,1px,1px,1px);white-space:nowrap;top:180px;left:10px}
+</style>
+<p>text <a class=a href=#>skip link</a> <span class=d>partially clipped</span> <span class=e>screen reader text</span> after</p>

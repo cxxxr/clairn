@@ -242,3 +242,14 @@
     (is-equal "-webkit-center" (cv d "p" "text-align"))
     ;; plain center is kept
     (is-equal "center" (cv d "t3" "text-align"))))
+
+(deftest clip-property
+  (let ((d (styled "<!doctype html><div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div>"
+                   :css "#a { clip: rect(1px, 1px, 1px, 1px) } #b { clip: rect(0 0 0 0) }
+                         #c { clip: rect(1em auto 2px auto) } #d { clip: rect(1px, 2px, 3px) }
+                         #e { clip: rect(1px, 2px, 3%, 4px) }")))
+    (is-equal "rect(1px, 1px, 1px, 1px)" (cv d "a" "clip"))
+    (is-equal "rect(0px, 0px, 0px, 0px)" (cv d "b" "clip"))
+    (is-equal "rect(16px, auto, 2px, auto)" (cv d "c" "clip"))
+    (is-equal "auto" (cv d "d" "clip"))
+    (is-equal "auto" (cv d "e" "clip"))))

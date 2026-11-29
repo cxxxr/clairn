@@ -168,6 +168,22 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
          (or (not (eq (sref style +overflow-x+) :visible))
              (not (eq (sref style +overflow-y+) :visible))))))
 
+(defun box-clip-rect (box)
+  "The rectangle that the clip property of BOX (absolutely positioned)
+clips it and its contents to, relative to its border box: x, y, width,
+height; or NIL.  An auto edge is the edge of the border box."
+  (let* ((style (box-style box))
+         (clip (and style (sref style +clip+))))
+    (when (and (consp clip) (eq (car clip) :rect)
+               (member (sref style +position+) '(:absolute :fixed))
+               (not (member (box-kind box) '(:text :inline))))
+      (destructuring-bind (top right bottom left) (rest clip)
+        (flet ((edge (value auto)
+                 (if (realp value) (coerce value 'double-float) auto)))
+          (let ((x0 (edge left 0d0)) (y0 (edge top 0d0))
+                (x1 (edge right (box-width box))) (y1 (edge bottom (box-height box))))
+            (values x0 y0 (max 0d0 (- x1 x0)) (max 0d0 (- y1 y0)))))))))
+
 (defun box-positioned-p (box)
   (let ((style (box-style box)))
     (and style (box-node box)
@@ -389,6 +405,10 @@ and the box itself (see STACKING-LAYERS)."
                          (setf x saved-x y saved-y)))
                      (hit-untransformed-box box bx by))))
              (hit-untransformed-box (box bx by)
+               (multiple-value-bind (cx cy cw ch) (box-clip-rect box)
+                 ;; (nothing outside the clip property's rectangle is hit)
+                 (when (and cx (not (inside (+ bx cx) (+ by cy) cw ch)))
+                   (return-from hit-untransformed-box nil)))
                (let ((in (inside bx by (box-width box) (box-height box)))
                      (context (stacking-context-p box)))
                  (multiple-value-bind (negative others)

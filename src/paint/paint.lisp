@@ -252,7 +252,7 @@ content (CSS: outlines are drawn last)."
                                              :table-row-group :table-row
                                              :table-column :table-column-group)))
                (not (hidden-empty-cell-p box)))
-      (let* ((w (box-width box)) (h (box-height box))
+      (let ((w (box-width box)) (h (box-height box))
              (grid-top (getf (box-plist box) :grid-top)))
         ;; a table with captions: the box of the table is around the grid
         (when grid-top
@@ -336,7 +336,7 @@ of the table BOX is at X, Y)."
          (style (box-style box)))
     (when (and (visible-p style)
                (or (frag-text frag) (> (frag-end frag) (frag-start frag))))
-      (let* ((font (frag-font frag))
+      (let ((font (frag-font frag))
              (x (+ ox (frag-x frag)))
              (y (+ oy (frag-y frag)))
              (baseline (+ oy (frag-baseline frag)))
@@ -357,7 +357,7 @@ of the table BOX is at X, Y)."
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))
-            (let* ((thickness (max 1d0 (fround (/ (clairn.platform:font-size font) 16d0))))
+            (let ((thickness (max 1d0 (fround (/ (clairn.platform:font-size font) 16d0))))
                    (ly (ecase line
                          (:underline (+ baseline (max 1d0 (clairn.platform:font-underline-offset
                                                            font))))
@@ -377,7 +377,7 @@ of the table BOX is at X, Y)."
 ;;; ---- replaced content
 
 (defun paint-replaced (box x y)
-  (let* ((style (box-style box))
+  (let ((style (box-style box))
          (cx (+ x (box-border-left box) (box-padding-left box)))
          (cy (+ y (box-border-top box) (box-padding-top box)))
          (cw (box-content-width box))
@@ -403,7 +403,7 @@ of the table BOX is at X, Y)."
                   (emit :unclip)
                   t))))
         (image
-         (let* ((iw (coerce (clairn.platform:image-width image) 'double-float))
+         (let ((iw (coerce (clairn.platform:image-width image) 'double-float))
                 (ih (coerce (clairn.platform:image-height image) 'double-float))
                 (fit (sref style +object-fit+)))
            (if (or (eq fit :fill) (zerop iw) (zerop ih))
@@ -530,7 +530,7 @@ makes a stacking context, its layers too."
          (context (stacking-context-p box))
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
-         (translucent nil) (scaled nil) (scrollbar nil)
+         (translucent nil) (scaled nil) (scrollbar nil) (clip-rect nil)
          (*outlines* '()) (own-outline '()))
     (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
     (when fixed (emit :fixed))
@@ -545,6 +545,11 @@ makes a stacking context, its layers too."
                (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
                  (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
                        (+ x ox) (+ y oy)))))))
+    ;; clip: rect() of an absolutely positioned box
+    (multiple-value-bind (cx cy cw ch) (box-clip-rect box)
+      (when cx
+        (setf clip-rect t)
+        (emit :clip (+ x cx) (+ y cy) cw ch)))
     (multiple-value-bind (negative others)
         (if context (stacking-layers box) (values '() '()))
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
@@ -588,6 +593,7 @@ makes a stacking context, its layers too."
           (paint-scrollbar box x y scrollbar)
           (emit end)))
       (when translucent (emit :unlayer)))
+    (when clip-rect (emit :unclip))
     (when scaled (emit scaled))
     (when fixed (emit :unfixed))))
 
