@@ -76,8 +76,17 @@
          (document (clairn.script:window-document w))
          (select (clairn.dom:get-element-by-id document "s")))
     (js w "var log = []; var s = document.getElementById('s'); s.addEventListener('change', () => log.push(s.value))")
+    ;; a click opens the list; an entry is chosen; the list closes
     (clairn.script:user-click w select 5 5)
-    (clairn.script:user-click w select 5 5)
+    (is (eq select (clairn.script:open-select w)))
+    (is-equal '(("A" t nil) ("B" nil nil) ("C" nil nil))
+              (clairn.script:select-option-labels select))
+    (is (clairn.script:choose-select-option w select 1))
+    (is (null (clairn.script:open-select w)))
+    ;; the arrow keys choose too
+    (clairn.script:user-key w :down)
+    (clairn.script:user-key w :down)
+    (clairn.script:choose-select-option w select "C")
     (is-equal "B,C|2" (js w "log.join() + '|' + s.selectedIndex"))
     (is-equal "c" (js w "[...document.querySelectorAll(':checked')].filter(e => e.localName == 'input').map(e => e.id).join()"))
     (is-equal "u" (js w "document.getElementById('c').checked = false; document.getElementById('u').checked = true; [...document.querySelectorAll('input:checked')].map(e => e.id).join()"))))
@@ -87,3 +96,39 @@
     "var d = document.getElementById('d'), out = []; window.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.dispatchEvent(new Event('touchstart', {bubbles: true, cancelable: true})); out.join()" "true,true"
     "out = []; window.addEventListener('wheel', e => { e.preventDefault(); out.push(e.defaultPrevented) }); window.dispatchEvent(new Event('wheel', {cancelable: true})); out.join()" "false"
     "try { d.addEventListener('x', () => 0, {signal: null}) } catch (e) { e.constructor.name }" "TypeError"))
+
+(deftest caret-and-active
+  (let* ((w (make-test-window "<!doctype html><style>#b:active { color: red }</style><body><input id=t value='abcd'><button id=b>B</button><input id=dc type=checkbox disabled></body>"))
+         (document (clairn.script:window-document w))
+         (txt (clairn.dom:get-element-by-id document "t")))
+    (js w "var t = document.getElementById('t'), log = []")
+    (clairn.script:user-click w txt 5 5)
+    (is-equal "4,4" (js w "t.selectionStart + ',' + t.selectionEnd"))
+    (clairn.script:user-key w :left)
+    (clairn.script:user-key w :left)
+    (clairn.script:user-type-text w "XY")
+    (is-equal "abXYcd|4" (js w "t.value + '|' + t.selectionStart"))
+    (clairn.script:user-key w :backspace)
+    (clairn.script:user-key w :delete)
+    (is-equal "abXd|3" (js w "t.value + '|' + t.selectionStart"))
+    (clairn.script:user-key w :home)
+    (clairn.script:user-type-text w ">")
+    (clairn.script:user-key w :end)
+    (clairn.script:user-type-text w "<")
+    (is-equal ">abXd<" (js w "t.value"))
+    (js w "t.setSelectionRange(1, 5)")
+    (clairn.script:user-type-text w "-")
+    (is-equal ">-<|2" (js w "t.value + '|' + t.selectionEnd"))
+    (js w "t.value = 'new'")
+    (clairn.script:user-type-text w "!")
+    (is-equal "new!" (js w "t.value"))
+    ;; :active while the click is handled
+    (js w "var b = document.getElementById('b'); b.addEventListener('click', () => log.push(b.matches(':active') + ',' + document.body.matches(':active')))")
+    (clairn.script:user-click w (clairn.dom:get-element-by-id document "b") 5 5)
+    (js w "1")                          ; the state ends a moment later
+    (is-equal "true,true|false" (js w "log.join() + '|' + b.matches(':active')"))
+    ;; a disabled check box: no click from the user, but a dispatched click toggles it
+    (js w "var dc = document.getElementById('dc'); log = []; dc.addEventListener('click', () => log.push('click'))")
+    (clairn.script:user-click w (clairn.dom:get-element-by-id document "dc") 5 5)
+    (is-equal "|false" (js w "log.join() + '|' + dc.checked"))
+    (is-equal "click|true" (js w "dc.dispatchEvent(new MouseEvent('click')); log.join() + '|' + dc.checked"))))

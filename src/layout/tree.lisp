@@ -44,7 +44,11 @@ while the control has the focus."
          (value (if (getf plist :dirty-value) (getf plist :value) default)))
     (if (and value (plusp (length value))
              (logtest (clairn.dom:element-state element) clairn.css:+state-focus+))
-        (concat value "|")
+        ;; the caret: where clairn.script keeps the end of the selection
+        (let ((caret (getf plist :selection-end)))
+          (if (and (integerp caret) (<= 0 caret) (< caret (length value)))
+              (concat (subseq value 0 caret) "|" (subseq value caret))
+              (concat value "|")))
         value)))
 
 (defun form-control-text (element)

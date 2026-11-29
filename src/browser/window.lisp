@@ -373,6 +373,50 @@ page up to date.  True when the window has to be drawn again."
         (clairn.platform:canvas-fill-rect canvas (- (browser-width browser) 8) top 6 thumb
                                           120 120 120 0.5d0)))))
 
+;;; ---- the list of an open select element (clairn.script keeps which one is open)
+
+(defun select-list-geometry (browser)
+  "The open select of the page and where its list is drawn in the window:
+select, x, y, width, row height, labels; NIL when no list is open."
+  (let* ((window (browser-window browser))
+         (select (and window (clairn.script:open-select window))))
+    (when (and select (clairn.dom:element-box select))
+      (multiple-value-bind (x y w h) (clairn.layout:element-rect select)
+        (let* ((labels (clairn.script:select-option-labels select))
+               (font (ui-font))
+               (width (max w (+ 24 (reduce #'max labels :initial-value 0
+                                           :key (lambda (l)
+                                                  (clairn.platform:text-width font (first l))))))))
+          (values select x (+ (- (+ y h) (browser-scroll-y browser)) +toolbar-height+)
+                  width 22 labels))))))
+
+(defun draw-select-list (browser canvas)
+  (multiple-value-bind (select x y width row labels) (select-list-geometry browser)
+    (when select
+      (let ((font (ui-font)) (height (* row (length labels))))
+        (clairn.platform:canvas-fill-rect canvas (1- x) (1- y) (+ width 2) (+ height 2) 120 120 120)
+        (clairn.platform:canvas-fill-rect canvas x y width height 255 255 255)
+        (loop for (label selected disabled) in labels
+              for top from y by row
+              do (when selected
+                   (clairn.platform:canvas-fill-rect canvas x top width row 210 228 255))
+                 (let ((shade (if disabled 150 20)))
+                   (clairn.platform:canvas-draw-text
+                    canvas font label 0 (length label) (+ x 8d0)
+                    (+ top 4d0 (clairn.platform:font-ascent font)) shade shade shade)))))))
+
+(defun select-list-click (browser x y)
+  "A click while a select list is open: an entry is chosen, or the list
+closes.  True when the click was for the list."
+  (multiple-value-bind (select lx ly width row labels) (select-list-geometry browser)
+    (when select
+      (let ((window (browser-window browser)))
+        (cond ((and (<= lx x (+ lx width)) (<= ly y (+ ly (* row (length labels)))))
+               (clairn.script:choose-select-option
+                window select (min (1- (length labels)) (floor (- y ly) row)))
+               t)
+              (t (clairn.script:close-select window) nil))))))
+
 (defun browser-draw (browser canvas)
   "Draw the window's contents on CANVAS."
   (let ((width (browser-width browser)) (height (browser-height browser))
@@ -388,6 +432,7 @@ page up to date.  True when the window has to be drawn again."
                                              :scroll-y (browser-scroll-y browser)
                                              :origin-y (coerce +toolbar-height+ 'double-float))))
     (clairn.platform:canvas-pop-clip canvas)
+    (draw-select-list browser canvas)
     (draw-scrollbar browser canvas)
     (draw-toolbar browser canvas)
     (values width height)))
@@ -480,6 +525,9 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                   (t (setf (browser-url-focus browser) t
                            (browser-url-text browser) (browser-url browser))
                      t)))
+           ((and (= button 1) (browser-window browser) (>= y +toolbar-height+)
+                 (select-list-click browser x y))
+            t)
            ((and (= button 1) (browser-window browser))
             ;; the scripts get the click; following a link is its default action
             (apply-pending-hover browser)
@@ -664,6 +712,14 @@ Returns the browser."
                      (if element
                          (collapse-ascii-whitespace (clairn.dom:text-content element))
                          "(no element)"))))
+          ((string= name "select-option")
+           ;; select-option SELECTOR VALUE: choose the option as the user does in the list
+           (let* ((space (position #\Space rest :from-end t))
+                  (element (and space (selected-element browser (subseq rest 0 space)))))
+             (unless (and element (browser-window browser)
+                          (clairn.script:choose-select-option
+                           (browser-window browser) element (subseq rest (1+ space))))
+               (format t "no option ~A~%" rest))))
           ((string= name "print-value")
            (let ((element (selected-element browser rest)))
              (format t "value ~A~%"

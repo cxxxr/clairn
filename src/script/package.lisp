@@ -57,7 +57,7 @@
    #:host-navigate #:host-history-push #:host-history-go #:host-history-length
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-resolve-url #:host-get-cookies #:host-set-cookie
-   #:host-title-changed #:host-inner-text #:host-style-engine #:host-user-agent #:host-device-pixel-ratio
+   #:host-title-changed #:host-inner-text #:host-style-engine #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts
@@ -66,6 +66,7 @@
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused
    #:notify-scroll #:notify-resize #:notify-popstate #:notify-layout-done
    #:set-hover-target #:run-animation-frames
+   #:open-select #:close-select #:select-option-labels #:choose-select-option
    ;; state of form controls
    #:control-value #:control-checked-p #:select-selected-option
    #:form-control-display-text
@@ -115,6 +116,12 @@ nothing, so that a window works without a browser."
   (title-changed (lambda ()))
   ;; (element) -> the rendered text, or NIL when the host has no layout
   (inner-text (lambda (element) (declare (ignore element)) nil))
+  ;; (iframe-element document) -> a HOST for the window of the frame whose
+  ;; document DOCUMENT is being loaded, or NIL (the window then has a host
+  ;; without layout)
+  (frame-host (lambda (element document) (declare (ignore element document)) nil))
+  ;; (window): the window that uses this host was made
+  (window-created (lambda (window) (declare (ignore window))))
   ;; () -> the clairn.css style engine of the page, with styles up to date
   ;; after FLUSH-LAYOUT; NIL: the window keeps a style engine of its own
   (style-engine (lambda () nil))
