@@ -155,6 +155,22 @@
     (is-equal "3px" (cv d "b" "width"))
     (is-equal "1px" (cv d "c" "width"))))
 
+;; Unknown features and values are unknown (not false): not keeps them unknown,
+;; and an unknown query does not match.  The expected values are Chrome's.
+(deftest media-unknown-three-valued
+  (let ((*media-width* 800d0) (*media-height* 600d0))
+    (flet ((m (text) (media-matches-p (component-values-from-string text))))
+      (loop for (text expected)
+              in '(("not (inverted-colors: none)" nil) ("(inverted-colors: none)" nil)
+                   ("not (foo)" nil) ("not all and (foo)" nil) ("not screen and (foo: 1)" nil)
+                   ("(foo) or (width > 0)" t) ("not ((foo) and (width < 0))" t)
+                   ("not ((foo) or (width > 0))" nil) ("not (foo > 3px)" nil)
+                   ("not (min-foo: 3px)" nil) ("not (width: bogus)" nil) ("not func(x)" nil)
+                   ("(width > 0) or func(x)" t) ("(width > 0) and func(x)" nil)
+                   ("not ((width > 0) and func(x))" nil) ("not ((width < 0) and (foo))" t)
+                   ("not (width < 0)" t) ("not (hover: none)" t))
+            do (is-equal (list text expected) (list text (m text)))))))
+
 ;;; ---- container queries
 
 (defun prelude-query (text)

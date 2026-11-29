@@ -88,8 +88,24 @@ resolutions in dppx), or NIL."
           ((= (length values) 1) (media-value-number (first values)))
           (t nil))))
 
+(defun media-not (a)
+  "Three-valued not: T, NIL or :UNKNOWN (an unknown feature or value)."
+  (if (eq a :unknown) :unknown (not a)))
+
+(defun media-and (a b)
+  (cond ((or (null a) (null b)) nil)
+        ((or (eq a :unknown) (eq b :unknown)) :unknown)
+        (t t)))
+
+(defun media-or (a b)
+  (cond ((or (eq a t) (eq b t)) t)
+        ((or (eq a :unknown) (eq b :unknown)) :unknown)
+        (t nil)))
+
 (defun eval-media-feature (values)
-  "Evaluate the contents of ( ... ) in a media query."
+  "Evaluate the contents of ( ... ) in a media query: T, NIL, or :UNKNOWN
+when the feature or its value is not known (Media Queries 4: unknown stays
+unknown under not, and a query that is unknown does not match)."
   (let ((values (strip-ws values)))
     (cond
       ;; nested condition
@@ -104,20 +120,21 @@ resolutions in dppx), or NIL."
             (let* ((name-token (first values))
                    (name (and (ident-p name-token) (ascii-downcase (ident-name name-token))))
                    (rest (strip-ws (nthcdr (1+ colon) values))))
-              (and name
+              (if (null name)
+                   :unknown
                    (let* ((min (string-prefix-p "min-" name))
                           (max (string-prefix-p "max-" name))
                           (base (if (or min max) (subseq name 4) name))
                           (actual (media-feature-value base)))
-                     (cond ((null actual) nil)
+                     (cond ((null actual) :unknown)
                            ((keywordp actual)
                             (eq actual (value-keyword (first rest))))
                            (t
                             (let ((wanted (ratio-or-number rest)))
-                              (and wanted
-                                   (cond (min (>= actual wanted))
-                                         (max (<= actual wanted))
-                                         (t (= actual wanted)))))))))))
+                              (cond ((null wanted) :unknown)
+                                    (min (>= actual wanted))
+                                    (max (<= actual wanted))
+                                    (t (= actual wanted))))))))))
            (comparison
             ;; range syntax:  width >= 600px   400px <= width <= 700px
             (let ((parts '()) (ops '()) (current '()) (rest (split-on-ws values)))
@@ -141,25 +158,27 @@ resolutions in dppx), or NIL."
                        (ecase op (:< (< a b)) (:> (> a b)) (:<= (<= a b)) (:>= (>= a b))
                          (:= (= a b)))))
                 (let ((numbers (mapcar #'operand parts)))
-                  (and (notany #'null numbers)
-                       (= (length numbers) (1+ (length ops)))
-                       (loop for op in ops
-                             for (a b) on numbers
-                             always (compare op a b)))))))
+                  (if (and (notany #'null numbers)
+                           (= (length numbers) (1+ (length ops))))
+                      (loop for op in ops
+                            for (a b) on numbers
+                            always (compare op a b))
+                      :unknown)))))
            (t
             ;; boolean context: (color), (hover)
             (let* ((name (and (ident-p (first values)) (ascii-downcase (ident-name (first values)))))
                    (actual (and name (media-feature-value name))))
-              (cond ((null actual) nil)
+              (cond ((null actual) :unknown)
                     ((keywordp actual) (not (member actual '(:none :no-preference))))
                     (t (not (zerop actual))))))))))))
 
 (defun eval-media-condition (values)
-  "A media condition: features joined by and / or, with not."
+  "A media condition: features joined by and / or, with not.  T, NIL or
+:UNKNOWN (see EVAL-MEDIA-FEATURE)."
   (let ((values (split-on-ws values)))
     (cond ((null values) t)
           ((ident-is (first values) "not")
-           (not (eval-media-condition (rest values))))
+           (media-not (eval-media-condition (rest values))))
           (t
            (let ((result nil) (op nil) (first t))
              (dolist (v values result)
@@ -168,13 +187,16 @@ resolutions in dppx), or NIL."
                      ((and (consp v) (eq (car v) :block) (eql (cadr v) #\())
                       (let ((value (eval-media-feature (cddr v))))
                         (setf result (cond (first value)
-                                           ((eq op :or) (or result value))
-                                           (t (and result value)))
+                                           ((eq op :or) (media-or result value))
+                                           (t (media-and result value)))
                               first nil)))
                      ((fn-p v)
-                      ;; general-enclosed, e.g. selector(): unknown is false
-                      (setf result (and (not first) (eq op :or) result) first nil))
-                     (t (return nil)))))))))
+                      ;; general-enclosed, e.g. selector(): unknown
+                      (setf result (cond (first :unknown)
+                                         ((eq op :or) (media-or result :unknown))
+                                         (t (media-and result :unknown)))
+                            first nil))
+                     (t (return :unknown)))))))))
 
 (defun eval-media-query (values)
   (let ((values (split-on-ws values)) (negate nil) (result t))
@@ -191,7 +213,8 @@ resolutions in dppx), or NIL."
                    (setf result (and result (eval-media-condition (rest values))))
                    (setf result nil)))))
           (t (setf result (eval-media-condition values))))
-    (if negate (not result) result)))
+    ;; An unknown result does not match, with or without not.
+    (eq (if negate (media-not result) result) t)))
 
 (defun media-matches-p (values)
   "True when the media query list VALUES (component values) matches.  An

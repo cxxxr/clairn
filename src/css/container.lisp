@@ -85,4 +85,4 @@ to FONT-SIZE."
                      ((string= name "orientation")
                       (and width height (if (>= height width) :portrait :landscape)))
                      (t nil))))))
-    (eval-media-condition (container-query-condition query))))
+    (eq (eval-media-condition (container-query-condition query)) t)))
