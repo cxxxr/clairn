@@ -417,8 +417,11 @@ the global object, else NIL."
 (defvar *default-locale* "ja-JP"
   "The locale of the user: the default of Intl and of toLocaleString.")
 
-(defvar *script-time-limit-ms* 20000
+(defvar *script-time-limit-ms* 10000
   "A script that runs longer than this in one go is stopped.")
+
+(defvar *runaway-time-limit-ms* 1000
+  "The limit for the scripts of a window one of whose scripts was stopped already.")
 
 (defvar *debug-internal-errors* nil
   "When true, a Lisp error inside a binding is described on *ERROR-OUTPUT*.")
@@ -438,11 +441,14 @@ the global object, else NIL."
            (format *error-output* "~&[~(~A~)] ~A~%" level (lisp-string text))))))
 
 (defun watchdog ()
+  ;; the engine has put the budget back to its maximum: look again soon
+  (setf (step-budget) 200000)
   (let ((window *window*))
     (when (and window (window-deadline window)
                (> (clairn.platform:current-time-ms) (window-deadline window)))
       ;; give the handlers of the script a little time, then stop it again
-      (setf (window-deadline window) (+ (clairn.platform:current-time-ms) 500))
+      (setf (window-deadline window) (+ (clairn.platform:current-time-ms) 300))
+      (incf (gethash :terminations (window-data window) 0))
       (throw-js-error :error "Script terminated: it ran too long"))))
 
 (defun call-with-window (window function)
@@ -472,16 +478,51 @@ be called inside (see JS-ENTRY)."
 (defun microtask-checkpoint (window)
   (unless (wdata :in-checkpoint window)
     (setf (wdata :in-checkpoint window) t)
-    (unwind-protect (run-jobs (window-realm window))
+    ;; microtasks that keep queuing microtasks are stopped like a long script
+    (setf (window-deadline window)
+          (max (or (window-deadline window) 0)
+               (+ (clairn.platform:current-time-ms) *runaway-time-limit-ms*)))
+    (setf (step-budget) 200000
+          (interrupt-hook) #'watchdog)
+    (unwind-protect (run-jobs-bounded window)
       (setf (wdata :in-checkpoint window) nil))))
+
+(defun run-jobs-bounded (window)
+  "RUN-JOBS of the engine, but microtasks that queue microtasks without end
+are dropped when the deadline of the window has passed.  (The step budget
+of the engine counts loop iterations only, so it does not see them; this
+uses the queue of the realm directly: see docs/js-engine-requests.md.)"
+  (let ((realm (window-realm window))
+        (count 0))
+    (loop
+      (let ((cell (clairn.js::realm-microtasks-head realm)))
+        (when (null cell) (return count))
+        (setf (clairn.js::realm-microtasks-head realm) (cdr cell))
+        (when (null (cdr cell)) (setf (clairn.js::realm-microtasks-tail realm) nil))
+        (incf count)
+        (catching-js-exceptions ((funcall (the function (car cell))))
+          (lambda (e) (report-exception e)))
+        (when (and (zerop (mod count 1000))
+                   (> (clairn.platform:current-time-ms) (window-deadline window)))
+          (setf (clairn.js::realm-microtasks-head realm) nil
+                (clairn.js::realm-microtasks-tail realm) nil)
+          (incf (gethash :terminations (window-data window) 0))
+          (console-output :error "Microtasks terminated: they kept queuing microtasks")
+          (return count))))))
+
+(defun arm-watchdog (window)
+  "A script of WINDOW starts to run: it is stopped when it runs too long."
+  (setf (window-deadline window)
+        (+ (clairn.platform:current-time-ms)
+           (if (gethash :terminations (window-data window))
+               *runaway-time-limit-ms*
+               *script-time-limit-ms*)))
+  (setf (step-budget) 200000
+        (interrupt-hook) #'watchdog))
 
 (defun call-js-entry (function)
   (let ((window *window*))
-    (when (zerop (window-depth window))
-      (setf (window-deadline window)
-            (+ (clairn.platform:current-time-ms) *script-time-limit-ms*))
-      (setf (step-budget) 200000
-            (interrupt-hook) #'watchdog))
+    (when (zerop (window-depth window)) (arm-watchdog window))
     (incf (window-depth window))
     (let ((result
             (unwind-protect

@@ -273,9 +273,9 @@ MAX-MS), then bring the page up to date."
       (loop repeat 4
             do (clairn.loop:run-until-idle
                 (page-loop page)
-                :max-ms (max 0 (- max-ms (- (clairn.platform:current-time-ms) start))))
+                :max-ms (max 1 (- max-ms (- (clairn.platform:current-time-ms) start))))
                (unless (page-flush page) (return))
-               (when (> (- (clairn.platform:current-time-ms) start) max-ms) (return)))))
+               (when (>= (- (clairn.platform:current-time-ms) start) max-ms) (return)))))
   page)
 
 (defun page-errors (page)

@@ -276,8 +276,17 @@
   (:method "setTimeout" :num (w handler &optional delay &rest args)
     (set-window-timer (timer-callback handler args) (timer-delay delay) nil w))
   (:method "setInterval" :num (w handler &optional delay &rest args)
-    (let ((delay (timer-delay delay)))
-      (set-window-timer (timer-callback handler args) delay (max 4 delay) w)))
+    (let* ((delay (timer-delay delay))
+           (callback (timer-callback handler args))
+           (id nil))
+      (setf id (set-window-timer
+                (lambda ()
+                  (let ((before (wdata :terminations w)))
+                    (funcall callback)
+                    ;; a callback that had to be stopped is not called again
+                    (unless (eql before (wdata :terminations w))
+                      (clairn.loop:clear-timer (window-loop w) id))))
+                delay (max 4 delay) w))))
   (:method "clearTimeout" :void (w &optional id)
     (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
   (:method "clearInterval" :void (w &optional id)
@@ -449,6 +458,11 @@
 
 (defnative "currentWindow" () (window-js *window*))
 
+(defnative "iteratorCreated" ()
+  ;; a NodeIterator exists: the prelude wants to know of removed nodes
+  (setf (wdata :node-iterators) t)
+  :undefined)
+
 ;;; ---- making a window
 
 (defvar *prelude-function* nil "Set by prelude.lisp: (lambda (window host-object)).")
@@ -575,6 +589,7 @@ PARENT: the window of which this one is a frame."
 value).  An exception is signalled as JS-CONDITION."
   (with-window (window)
     (let ((result :undefined) (failed nil))
+      (when (zerop (window-depth window)) (arm-watchdog window))
       (incf (window-depth window))
       (unwind-protect
            (setf result (catching-js-exceptions ((evaluate source :name name))

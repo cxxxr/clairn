@@ -54,3 +54,29 @@ new Intl.DateTimeFormat("sv-SE", {timeZone: "Asia/Tokyo"}).format(new Date("2027
 ```
 
 `sv-SE` は ISO 形式の日付を得る定石として使われる。
+
+## 6. マイクロタスクの洪水を止められない(ステップ予算が関数呼び出しを数えない)
+
+`step-budget` はループの反復だけを数える(`count-step` は定義だけで、呼び出し側にない)。
+ループを持たず、マイクロタスクがマイクロタスクを積み続けるスクリプトは、割り込みフックに
+一度も来ないので、`run-jobs` が戻らない。
+
+```js
+new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) });
+```
+
+```lisp
+(clairn.js:with-realm (realm)
+  (setf (clairn.js:step-budget) 1000
+        (clairn.js:interrupt-hook) (lambda () (clairn.js:throw-js-error :error "stop")))
+  (clairn.js:evaluate "new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) });")
+  (clairn.js:run-jobs))      ; 戻らない
+```
+
+回避: `src/script/binding.lisp` の `run-jobs-bounded` が、レルムのマイクロタスクのキュー
+(`clairn.js::realm-microtasks-head` / `-tail`)を自分で回し、期限を過ぎたらキューを捨てている。
+ほしいもの: 関数呼び出しでもステップを数える、または `(run-jobs realm :max-jobs n)` や
+期限つきの `run-jobs`。
+
+なお、割り込みフックが呼ばれる前に予算が最大値(536870911)に戻るので、フックの側で
+`(setf (step-budget) n)` をし直さないと、次の確認が 5 億ステップ先になる。文書にあると助かる。
