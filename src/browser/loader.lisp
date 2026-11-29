@@ -436,6 +436,12 @@ layout knows their sizes."
                   (ignore-errors
                    (clairn.platform:decode-svg (string-to-utf8 text) width height))))))))
 
+(setf clairn.layout:*frame-hit-test*
+      (lambda (element x y)
+        (let ((page (ignore-errors (frame-page-laid-out element))))
+          (and page (page-boxes page)
+               (clairn.layout:hit-test (page-boxes page) x y)))))
+
 (defvar *frame-depth* 0)
 
 (defun frame-display-list (element)

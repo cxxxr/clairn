@@ -193,6 +193,11 @@ it goes.  True when the scroll position changed."
       (walk viewport 0d0 0d0))
     found))
 
+(defvar *frame-hit-test* nil
+  "A function of an iframe element and a point x, y in its content box:
+the node of the frame's document that is there, or NIL.  (Set by the
+browser, which knows the documents of the frames.)")
+
 (defun hit-test (viewport x y)
   "The DOM node drawn topmost at the page coordinates X, Y, or NIL.
 As when painting, inside a box: positioned boxes are on top, then floats,
@@ -271,7 +276,15 @@ ones), wherever they are in the box's subtree."
                (let* ((bx (+ ox (box-x box))) (by (+ oy (box-y box)))
                       (in (inside bx by (box-width box) (box-height box))))
                  (unless (and (box-clips-p box) (not in))
-                   (or (multiple-value-bind (sx sy) (box-scroll-offset box)
+                   (or (and in *frame-hit-test*
+                            (member (box-kind box) '(:replaced :inline-replaced))
+                            (element-p (box-node box))
+                            (string= (element-local-name (box-node box)) "iframe")
+                            ;; inside a frame: what its document has there
+                            (funcall *frame-hit-test* (box-node box)
+                                     (- x bx (box-border-left box) (box-padding-left box))
+                                     (- y by (box-border-top box) (box-padding-top box))))
+                       (multiple-value-bind (sx sy) (box-scroll-offset box)
                          (let ((cx (- bx sx)) (cy (- by sy)))
                            (or (hit-phase box cx cy :positioned)
                                (hit-phase box cx cy :float)

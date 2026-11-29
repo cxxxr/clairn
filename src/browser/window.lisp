@@ -315,7 +315,9 @@ page up to date.  True when the window has to be drawn again."
           (when (and (clairn.dom:element-p n)
                      (member (clairn.dom:element-local-name n) '("a" "area") :test #'string=)
                      (clairn.dom:get-attribute n "href"))
-            (let ((url (resolve-url (page-document page) (clairn.dom:get-attribute n "href"))))
+            ;; (the link may be in the document of a frame)
+            (let ((url (resolve-url (or (clairn.dom:node-document n) (page-document page))
+                                    (clairn.dom:get-attribute n "href"))))
               (return (and url (clairn.url:url-string url))))))))))
 
 ;;; ---- drawing
