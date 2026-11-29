@@ -750,6 +750,29 @@ the last one, it goes round to the first."
                                  order))
                    (first order))))))))
 
+(defun radio-p (element)
+  (and (html-named-p element "input") (string= (input-type element) "radio")))
+
+(defun move-radio (radio backward)
+  "An arrow key on the radio button RADIO, as Chrome: the next (BACKWARD:
+the previous) button of its group that the user can reach, going round,
+is focused and clicked (it is checked, with input and change).  True when
+there is one."
+  (let* ((others (radio-group radio))
+         (group (and others
+                     (find-elements (or (control-form radio) (node-root radio))
+                                    (lambda (e) (or (eq e radio) (member e others))))))
+         (group (if backward (reverse group) group))
+         (next (find-if (lambda (e)
+                          (and (not (control-disabled-p e)) (focus-rendered-p e)))
+                        (append (rest (member radio group)) (ldiff group (member radio group))))))
+    (when next
+      (focus-element-1 next :scroll t :visible t)
+      (dispatch-event next (make-js-event "PointerEvent" "click" :bubbles t :cancelable t
+                                                                :composed t
+                                                                :fields (mouse-fields 0 0)))
+      t)))
+
 (defun user-key (window key &key ctrl shift alt meta)
   "The user pressed KEY (a keyword such as :return, :backspace, :tab).
 True when the page took the key (the window should not use it)."
@@ -802,6 +825,9 @@ True when the page took the key (the window should not use it)."
                    (replace-selection target "" "deleteContentForward" nil :delete :forward)))
                (setf handled t)))
             ((:left :right :home :end)
+             (when (and target (member key '(:left :right)) (radio-p target)
+                        (move-radio target (eq key :left)))
+               (setf handled t))
              (when (and target (text-control-p target))
                (multiple-value-bind (start end) (selection-range target)
                  (let ((units (js-string (control-value target))))
@@ -822,6 +848,8 @@ True when the page took the key (the window should not use it)."
                     (choose-adjacent-option target (if (eq key :up) -1 1))
                     (setf handled t))
                    ((and target (text-control-p target))
+                    (setf handled t))
+                   ((and target (radio-p target) (move-radio target (eq key :up)))
                     (setf handled t))))
             (:space
              (cond ((and target (text-control-p target))

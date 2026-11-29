@@ -572,3 +572,27 @@
               (loop for (key shift) in '((:down) (:page-down) (:space) (:space t) (:up))
                     collect (progn (press-key browser key :shift shift)
                                    (round (clairn.browser:browser-scroll-y browser)))))))
+
+#-clysm
+(deftest arrow-keys-check-the-next-radio-button
+  ;; as Chrome: the arrow keys focus and click the next (previous) radio
+  ;; button of the group, going round and passing by the disabled and the
+  ;; hidden ones; the page does not scroll.  A radio button alone lets the
+  ;; page scroll
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><input type=radio name=g id=g1><input type=radio name=g id=g2 disabled><input type=radio name=g id=g3 checked><input type=radio name=g id=g4 style='display:none'><input type=radio id=n1><div style='height:3000px'></div>
+<script>L=[];for(const t of ['click','input','change','focus']) document.addEventListener(t,e=>L.push(t+':'+e.target.id+':'+e.isTrusted),true)</script>")))
+    (flet ((state ()
+             (prog1 (browser-js browser "document.activeElement.id+' '+document.querySelector(':checked').id+' '+scrollY+' '+L.join(',')")
+               (browser-js browser "L.length = 0"))))
+      (browser-js browser "g3.focus(), L.length = 0")
+      (press-key browser :down)
+      (is-equal "g1 g1 0 focus:g1:true,click:g1:true,input:g1:true,change:g1:true" (state))
+      (press-key browser :right)
+      (is-equal "g3 g3 0 focus:g3:true,click:g3:true,input:g3:true,change:g3:true" (state))
+      (press-key browser :up)
+      (press-key browser :left)
+      (is-equal "g3 g3 0 focus:g1:true,click:g1:true,input:g1:true,change:g1:true,focus:g3:true,click:g3:true,input:g3:true,change:g3:true" (state))
+      (browser-js browser "n1.focus(), L.length = 0")
+      (press-key browser :down)
+      (is-equal "n1 g3 40 " (state)))))
