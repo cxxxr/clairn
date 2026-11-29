@@ -245,6 +245,19 @@
          (clairn.layout:hit-test (page-boxes page) x
                                  (+ (- y +toolbar-height+) (browser-scroll-y browser))))))
 
+(defvar *pending-hover* nil
+  "Where the pointer moved to, when the page has not been told yet: (time x y).")
+
+(defun apply-pending-hover (browser)
+  "Tell the scripts and the styles (:hover) where the pointer is."
+  (let ((pending *pending-hover*)
+        (window (browser-window browser)))
+    (setf *pending-hover* nil)
+    (when (and pending window)
+      (destructuring-bind (x y) (rest pending)
+        (clairn.script:set-hover-target window (node-at browser x y)
+                                        x (- y +toolbar-height+))))))
+
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the
 page up to date.  True when the window has to be drawn again."
@@ -270,6 +283,7 @@ page up to date.  True when the window has to be drawn again."
 
 (defun browser-run-loop (browser &key (max-ms 3000))
   "Without a window: let the scripts of the page run until they are idle."
+  (apply-pending-hover browser)
   (loop repeat 5
         do (let ((page (browser-page browser)))
              (when (and page (page-loop page))
@@ -420,6 +434,9 @@ scroll by DX, DY.  True when one did (the page is painted again)."
       (:quit :quit)
       (:init t)
       (:tick
+       (when (and *pending-hover*
+                  (>= (- (clairn.platform:current-time-ms) (first *pending-hover*)) 30))
+         (apply-pending-hover browser))
        (let ((page (browser-page browser)))
          (and page (page-loop page)
               (clairn.loop:run-ready (page-loop page))
@@ -432,13 +449,14 @@ scroll by DX, DY.  True when one did (the page is painted again)."
            (set-scroll browser (+ (browser-scroll-y browser) (third event)))))
       (:mouse-move
        (setf *pointer* (cons (second event) (third event)))
-       (let ((link (link-at browser (second event) (third event)))
-             (window (browser-window browser)))
-         (when window
-           (clairn.script:set-hover-target window
-                                           (node-at browser (second event) (third event))
-                                           (second event)
-                                           (- (third event) +toolbar-height+)))
+       (let ((link (link-at browser (second event) (third event))))
+         (when (browser-window browser)
+           ;; the hover state and the mouse events wait until the pointer
+           ;; rests a moment (APPLY-PENDING-HOVER): each change of :hover
+           ;; makes the page compute its styles again
+           (setf *pending-hover* (list (clairn.platform:current-time-ms)
+                                       (second event) (third event)))
+           (clairn.platform:schedule-tick 40))
          (unless (equal link (browser-hover browser))
            (setf (browser-hover browser) link)
            t)))
@@ -455,6 +473,8 @@ scroll by DX, DY.  True when one did (the page is painted again)."
                      t)))
            ((and (= button 1) (browser-window browser))
             ;; the scripts get the click; following a link is its default action
+            (apply-pending-hover browser)
+            (browser-settle browser)
             (let ((was-focused (browser-url-focus browser))
                   (node (node-at browser x y)))
               (setf (browser-url-focus browser) nil)

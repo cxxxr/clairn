@@ -118,7 +118,10 @@ nothing, so that a window works without a browser."
   ;; () -> the clairn.css style engine of the page, with styles up to date
   ;; after FLUSH-LAYOUT; NIL: the window keeps a style engine of its own
   (style-engine (lambda () nil))
-  (user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Clairn/0.1")
+  ;; Chrome's tokens, for the feature detection of scripts and of servers,
+  ;; and who we really are (Wikimedia refuses a browser-like User-Agent
+  ;; without a contact from a client that does not look like the browser)
+  (user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Clairn/0.1 (+https://github.com/cxxxr/clairn)")
   (device-pixel-ratio 1))
 
 ;;; ---- windows
