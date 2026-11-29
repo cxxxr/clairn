@@ -142,6 +142,19 @@
     (is-equal "2px" (cv d "a" "height"))
     (is-equal "grid" (cv d "a" "display"))))
 
+;; Chrome's defaults: no preference for reduced motion; inverted-colors is unknown.
+(deftest media-user-preferences
+  (let ((d (styled "<!doctype html><div id=a></div><div id=b></div><div id=c></div>"
+                   :css "#a, #b, #c { width: 1px }
+                         @media (prefers-reduced-motion: reduce) { #a { width: 2px } }
+                         @media (prefers-reduced-motion: no-preference) { #b { width: 3px } }
+                         @media (inverted-colors: none) { #c { width: 4px } }
+                         @media (inverted-colors) { #c { width: 5px } }"
+                   :width 800)))
+    (is-equal "1px" (cv d "a" "width"))
+    (is-equal "3px" (cv d "b" "width"))
+    (is-equal "1px" (cv d "c" "width"))))
+
 ;;; ---- container queries
 
 (defun prelude-query (text)
