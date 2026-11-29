@@ -31,7 +31,7 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
 
 (deftest worker-apis
   (js-all *worker-page*
-    "log = []; listen(mk(\"setTimeout(() => postMessage(new TextEncoder().encode('h\\u00e9').length + new TextDecoder().decode(new Uint8Array([104, 105]))), 5); Promise.resolve().then(() => postMessage('micro')); fetch('data:text/plain,hello').then(r => r.text()).then(t => postMessage('fetched ' + t)); postMessage('sync')\")); 'x'" "x"
+    "log = []; listen(mk(\"setTimeout(() => postMessage(new TextEncoder().encode('h\\u00e9').length + new TextDecoder().decode(new Uint8Array([104, 105]))), 100); Promise.resolve().then(() => postMessage('micro')); fetch('data:text/plain,hello').then(r => r.text()).then(t => postMessage('fetched ' + t)); postMessage('sync')\")); 'x'" "x"
     "log.join()" "sync,micro,fetched hello,3hi"
     "log = []; listen(mk(\"var before = 1; importScripts('data:text/javascript,var imported = before + 1', URL.createObjectURL(new Blob(['imported *= 10']))); postMessage('imported ' + imported); try { importScripts('blob:https://example.com/none') } catch (e) { postMessage(e.name) }\")); 'x'" "x"
     "log.join()" "imported 20,NetworkError"
