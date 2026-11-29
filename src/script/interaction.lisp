@@ -423,7 +423,16 @@ moving.  True when the hover state of an element changed."
               (setf (element-state e) (logior (element-state e) clairn.css:+state-hover+))
               (setf changed t)))
           (setf (wdata :hover window) new)
-          (when changed (invalidate :state (or new old)))
+          (when changed
+            ;; the topmost element of each branch whose state changed
+            (flet ((top (chain other)
+                     (let ((top nil))
+                       (dolist (e chain top)
+                         (unless (member e other) (setf top e))))))
+              (let ((a (top old-chain new-chain)) (b (top new-chain old-chain)))
+                (when a (invalidate :state a))
+                (when b (invalidate :state b))
+                (unless (or a b) (invalidate :state (or new old))))))
           (when old
             (dispatch-mouse-event window "pointerout" old x y :related new)
             (dispatch-mouse-event window "mouseout" old x y :related new)

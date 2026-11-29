@@ -937,6 +937,52 @@ from the host and see only the rules of their own tree."
                               (clairn.dom:next-skipping-children node shadow-root)
                               (clairn.dom:next-in-tree node shadow-root)))))))
 
+(defun style-subtree (engine element)
+  "Compute again the styles of ELEMENT and of its descendants (those of
+shadow trees included), the styles of its ancestors being up to date.
+True when a style (or the set of rules for a pseudo-element) changed."
+  (let* ((changed nil)
+         (parent (clairn.dom:node-parent element))
+         (root (clairn.dom:node-root element))
+         (host (and (clairn.dom:document-fragment-p root) (clairn.dom:document-fragment-host root)))
+         (*shadow-scope-index* (and host (shadow-root-index engine root)))
+         (*shadow-host* host)
+         (node element))
+    (flet ((parent-style-of (node)
+             (let ((p (clairn.dom:node-parent node)))
+               (cond ((clairn.dom:element-p p) (clairn.dom:element-style p))
+                     ((and host (eq p root)) (clairn.dom:element-style host))
+                     (t nil)))))
+      ;; an element whose parent has no style is not rendered (display: none above)
+      (when (and (or (clairn.dom:element-p parent) host)
+                 (null (parent-style-of element)))
+        (return-from style-subtree nil))
+      (loop while node
+            do (let ((skip nil))
+                 (when (clairn.dom:element-p node)
+                   (let* ((old (clairn.dom:element-style node))
+                          (old-pseudo (getf (clairn.dom:node-plist node) :pseudo-entries))
+                          (style (compute-element-style engine node (parent-style-of node))))
+                     (unless (and (equalp old style)
+                                  (equal old-pseudo
+                                         (getf (clairn.dom:node-plist node) :pseudo-entries)))
+                       (setf changed t))
+                     (cond ((eq (svref style +display+) :none)
+                            (setf skip t)
+                            (clear-descendant-styles node))
+                           ((and (clairn.dom:node-plist node)
+                                 (getf (clairn.dom:node-plist node) :shadow-root))
+                            (style-shadow-tree engine
+                                               (getf (clairn.dom:node-plist node) :shadow-root)
+                                               style)
+                            ;; (changes inside the shadow tree are not compared)
+                            (setf changed t)))))
+                 (setf node (if skip
+                                (clairn.dom:next-skipping-children node element)
+                                (clairn.dom:next-in-tree node element))))))
+    changed))
+(export 'style-subtree)
+
 (defun clear-descendant-styles (element)
   (clairn.dom:do-descendants (d element)
     (when (clairn.dom:element-p d)

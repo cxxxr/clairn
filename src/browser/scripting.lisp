@@ -19,7 +19,105 @@
 
 (defun page-dirty-p (page)
   (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
-      (page-paint-dirty page)))
+      (page-paint-dirty page) (getf (page-data page) :restyle-roots)))
+
+;;; ---- which styles to compute again
+;;;
+;;; A change of the tree, of an attribute or of a state makes only a
+;;; subtree dirty (its root is kept under :RESTYLE-ROOTS); PAGE-STYLE-DIRTY
+;;; means the whole document.
+
+(defvar *incremental-restyle* t
+  "When true, only the subtrees that changed get their styles computed again.")
+
+(defvar *verify-incremental-restyle* nil
+  "Debugging: after an incremental restyle, do the full one too and report differences.")
+
+(defun sheet-features (page)
+  "What the selectors of PAGE's sheets use, as a plist: :has, :siblings, :focus-within."
+  (or (getf (page-data page) :sheet-features)
+      (let ((has nil) (siblings nil) (focus-within nil))
+        (dolist (sheet (clairn.css:engine-sheets (page-engine page)))
+          (let ((tokens (clairn.css:stylesheet-tokens sheet)))
+            (loop for token across tokens
+                  do (cond ((or (eql token #\+) (eql token #\~)) (setf siblings t))
+                           ((consp token)
+                            (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
+                                   (setf has t))
+                                  ((and (eq (car token) :ident)
+                                        (equal (cdr token) "focus-within"))
+                                   (setf focus-within t))))))))
+        (setf (getf (page-data page) :sheet-features)
+              (list :known t :has has :siblings siblings :focus-within focus-within)))))
+
+(defun note-restyle-root (page kind node)
+  "Remember that the styles under NODE may have changed; or make the whole document dirty."
+  (let* ((document (page-document page))
+         (features (and *incremental-restyle* (page-engine page) (sheet-features page)))
+         (root (and features (not (getf features :has))
+                    (clairn.dom:element-p node)
+                    (not (and (eq kind :state) (getf features :focus-within)))
+                    (if (and (not (eq kind :tree)) (getf features :siblings))
+                        ;; the siblings after it may depend on it
+                        (let ((parent (clairn.dom:node-parent node)))
+                          (cond ((clairn.dom:element-p parent) parent)
+                                ((clairn.dom:document-fragment-p parent) node)
+                                (t nil)))
+                        node))))
+    (cond ((or (null root) (page-style-dirty page)
+               (eq root (clairn.dom:document-element document))
+               (> (length (getf (page-data page) :restyle-roots)) 40))
+           (setf (page-style-dirty page) t))
+          (t (pushnew root (getf (page-data page) :restyle-roots))))))
+
+(defun restyle-roots (page)
+  "Compute again the styles under the recorded roots.  True when a style changed."
+  (let* ((roots (getf (page-data page) :restyle-roots))
+         (document (page-document page))
+         (changed nil))
+    (setf (getf (page-data page) :restyle-roots) nil)
+    (flet ((in-document-p (node)
+             (loop
+               (let ((root (clairn.dom:node-root node)))
+                 (cond ((eq root document) (return t))
+                       ((and (clairn.dom:document-fragment-p root)
+                             (clairn.dom:document-fragment-host root))
+                        (setf node (clairn.dom:document-fragment-host root)))
+                       (t (return nil))))))
+           (inside-p (node other)
+             (and (not (eq node other)) (clairn.dom:contains-p other node))))
+      (dolist (root roots)
+        (when (and (in-document-p root)
+                   (notany (lambda (other) (inside-p root other)) roots))
+          (when (clairn.css:style-subtree (page-engine page) root)
+            (setf changed t)))))
+    (when *verify-incremental-restyle*
+      (let ((before '()))
+        (clairn.dom:do-descendants (d document)
+          (when (clairn.dom:element-p d)
+            (push (cons d (clairn.dom:element-style d)) before)))
+        (restyle-page page)
+        ;; (an element inside display: none may keep a style that
+        ;; getComputedStyle computed for it; the full restyle drops it: no difference)
+        (let ((different (remove-if (lambda (cell)
+                                      (or (null (clairn.dom:element-style (car cell)))
+                                          (equalp (cdr cell)
+                                                  (clairn.dom:element-style (car cell)))))
+                                    before)))
+          (format *error-output* "~&; incremental restyle of ~D roots: ~:[same as the full one~;~:*~D elements DIFFER, e.g. ~A~]~@[ in the properties ~A~]~%"
+                  (length roots) (and different (length different))
+                  (car (first different))
+                  (and different
+                       (let ((old (cdr (first different)))
+                             (new (clairn.dom:element-style (car (first different)))))
+                         (if (and old new)
+                             (loop for i from 0 below (length old)
+                                   unless (equalp (svref old i) (svref new i))
+                                     collect (let ((p (svref clairn.css:*props* i)))
+                                               (if p (clairn.css:prop-name p) i)))
+                             (list (if old "style lost" "style gained"))))))
+          (when different (setf changed t)))))
+    changed))
 
 (defvar *trace-invalidate* nil
   "When true, each invalidation that makes a clean page dirty is written to *ERROR-OUTPUT*.")
@@ -66,8 +164,12 @@
     (format *error-output* "~&; invalidate ~(~A~) ~A ~@[~A~]~%" kind node detail))
   (case kind
     (:sheets (setf (page-sheets-dirty page) t)
-     (remf (page-data page) :selector-attributes))
+     (remf (page-data page) :selector-attributes)
+     (remf (page-data page) :sheet-features))
     ((:text :control) (setf (page-layout-dirty page) t))
+    (:tree (note-restyle-root page kind node)
+     (setf (page-layout-dirty page) t))
+    ((:attribute :state :style) (note-restyle-root page kind node))
     (t (setf (page-style-dirty page) t)))
   (request-redraw page))
 
@@ -85,7 +187,8 @@
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
   (when (and (page-engine page) (not (page-flushing page))
-             (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)))
+             (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
+                 (getf (page-data page) :restyle-roots)))
     (setf (page-flushing page) t)
     (unwind-protect
          (let ((document (page-document page)))
@@ -98,14 +201,23 @@
                         (and (page-window page)
                              (clairn.script:with-window ((page-window page))
                                (clairn.script:document-adopted-stylesheets document)))))
+               (remf (page-data page) :selector-attributes)
+               (remf (page-data page) :sheet-features)
                (note-time page :sheets start))
              (setf (page-style-dirty page) t))
-           (when (page-style-dirty page)
-             (setf (page-style-dirty page) nil)
-             (let ((start (clairn.platform:current-time-ms)))
-               (restyle-page page)
-               (note-time page :style start))
-             (setf (page-layout-dirty page) t))
+           (cond
+             ((page-style-dirty page)
+              (setf (page-style-dirty page) nil
+                    (getf (page-data page) :restyle-roots) nil)
+              (let ((start (clairn.platform:current-time-ms)))
+                (restyle-page page)
+                (note-time page :style start))
+              (setf (page-layout-dirty page) t))
+             ((getf (page-data page) :restyle-roots)
+              (let ((start (clairn.platform:current-time-ms)))
+                (when (restyle-roots page)
+                  (setf (page-layout-dirty page) t))
+                (note-time page :style-part start))))
            (when (page-layout-dirty page)
              (setf (page-layout-dirty page) nil)
              (let ((*base-url-cache* (cons document (document-base-url document))))
