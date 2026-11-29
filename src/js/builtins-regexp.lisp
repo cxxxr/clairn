@@ -151,7 +151,7 @@
           compiled))))
 
 (defun rx-shape-for (proto)
-  (shape-transition (root-shape proto) (key "lastIndex") +attr-writable+))
+  (shape-extend (root-shape proto) (key "lastIndex") +attr-writable+))
 
 (declaim (inline rx-set-last-index))
 (defun rx-set-last-index (rx value st)
@@ -947,13 +947,13 @@ searched instead of being tried at each position with a sticky copy."
     (init-regexp-methods proto st)
     (init-regexp-symbol-methods proto st)
     ;; the shapes of the results of exec
-    (let* ((s1 (shape-transition (realm-array-shape realm) (key "index") +attr-default+))
-           (s2 (shape-transition s1 (key "input") +attr-default+))
-           (s3 (shape-transition s2 (key "groups") +attr-default+)))
+    (let* ((s1 (shape-extend (realm-array-shape realm) (key "index") +attr-default+))
+           (s2 (shape-extend s1 (key "input") +attr-default+))
+           (s3 (shape-extend s2 (key "groups") +attr-default+)))
       (setf (rxs-match-shape st) s3
-            (rxs-match-shape-d st) (shape-transition s3 (key "indices") +attr-default+)
-            (rxs-indices-shape st) (shape-transition (realm-array-shape realm) (key "groups")
-                                                     +attr-default+)))
+            (rxs-match-shape-d st) (shape-extend s3 (key "indices") +attr-default+)
+            (rxs-indices-shape st) (shape-extend (realm-array-shape realm) (key "groups")
+                                                 +attr-default+)))
     ;; what the fast paths check
     (let* ((keys (vector (key "exec") (key "flags") (key "hasIndices") (key "global")
                          (key "ignoreCase") (key "multiline") (key "dotAll") (key "unicode")

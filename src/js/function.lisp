@@ -150,8 +150,8 @@ string (or a symbol key), LENGTH its number of expected arguments."
   "The shape of a function with the properties length and name whose
 prototype is PROTO."
   (let* ((root (root-shape proto))
-         (s1 (shape-transition root (key "length") +attr-configurable+)))
-    (shape-transition s1 (key "name") +attr-configurable+)))
+         (s1 (shape-extend root (key "length") +attr-configurable+)))
+    (shape-extend s1 (key "name") +attr-configurable+)))
 
 (defun make-native-constructor (name length function prototype
                                 &key (realm *realm*) call
@@ -316,16 +316,16 @@ generator; 4: constructor; 5: class."
                               (1 (realm-async-function-prototype realm))
                               (2 (realm-generator-function-prototype realm))
                               (3 (realm-async-generator-function-prototype realm))))
-                     (s (shape-transition (shape-transition (root-shape proto)
-                                                            (key "length") +attr-configurable+)
-                                          (key "name") +attr-configurable+)))
+                     (s (shape-extend (shape-extend (root-shape proto)
+                                                    (key "length") +attr-configurable+)
+                                      (key "name") +attr-configurable+)))
                 (ecase index
                   ((0 1) s)
                   ((2 3 4)
-                   (let ((s2 (shape-transition s (key "prototype") +attr-writable+)))
+                   (let ((s2 (shape-extend s (key "prototype") +attr-writable+)))
                      (setf (shape-lazy s2) t)
                      s2))
-                  (5 (shape-transition s (key "prototype") +attr-none+))))))))
+                  (5 (shape-extend s (key "prototype") +attr-none+))))))))
 
 (defun lazy-closure-entry (fn this argc a0 a1 a2 a3 rest)
   "The CALL of a closure whose code is not compiled yet."

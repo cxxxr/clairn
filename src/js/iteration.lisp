@@ -7,8 +7,8 @@
   (let* ((realm *realm*)
          (shape (or (intrinsic :iter-result-shape realm)
                     (setf (intrinsic :iter-result-shape realm)
-                          (shape-transition
-                           (shape-transition (realm-object-shape realm) (key "value") +attr-default+)
+                          (shape-extend
+                           (shape-extend (realm-object-shape realm) (key "value") +attr-default+)
                            (key "done") +attr-default+)))))
     (%make-object shape (vector value (and done t)))))
 

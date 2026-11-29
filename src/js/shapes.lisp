@@ -76,26 +76,41 @@ caches of properties found on prototypes must miss."
           (when (and (eq (shape-key s) key) (= (info-attrs (shape-info s)) attrs))
             (return s))))))
 
+(defun shape-add-transition (shape key attrs)
+  "A new shape for SHAPE with the property KEY, recorded among the
+transitions of SHAPE."
+  (let* ((tr (shape-transitions shape))
+         (count (shape-count shape))
+         (new (%make-shape :proto (shape-proto shape) :parent shape :key key
+                           :info (make-info count attrs) :count (1+ count)
+                           :lazy (shape-lazy shape)
+                           :vtable (shape-vtable shape))))
+    (cond ((hash-table-p tr) (push new (gethash key tr)))
+          ((< (length tr) 8) (push new (shape-transitions shape)))
+          (t (let ((table (make-hash-table :test 'eq)))
+               (dolist (s tr) (push s (gethash (shape-key s) table)))
+               (push new (gethash key table))
+               (setf (shape-transitions shape) table))))
+    new))
+
 (defun shape-transition (shape key attrs)
   "The shape of an object of SHAPE once it gets the property KEY, or NIL
-when the object had better become a dictionary."
+when the object had better become a dictionary.  The engine's own objects
+use SHAPE-EXTEND instead."
   (or (shape-find-transition shape key attrs)
-      (let ((tr (shape-transitions shape))
-            (count (shape-count shape)))
-        (cond ((>= count 96) nil)
+      (let ((tr (shape-transitions shape)))
+        (cond ((>= (shape-count shape) 96) nil)
               ((and (hash-table-p tr) (> (hash-table-count tr) 512)) nil)
-              (t
-               (let ((new (%make-shape :proto (shape-proto shape) :parent shape :key key
-                                       :info (make-info count attrs) :count (1+ count)
-                                       :lazy (shape-lazy shape)
-                                       :vtable (shape-vtable shape))))
-                 (cond ((hash-table-p tr) (push new (gethash key tr)))
-                       ((< (length tr) 8) (push new (shape-transitions shape)))
-                       (t (let ((table (make-hash-table :test 'eq)))
-                            (dolist (s tr) (push s (gethash (shape-key s) table)))
-                            (push new (gethash key table))
-                            (setf (shape-transitions shape) table))))
-                 new))))))
+              (t (shape-add-transition shape key attrs))))))
+
+(defun shape-extend (shape key attrs)
+  "Like SHAPE-TRANSITION, but never NIL: for the shapes the engine gives its
+own objects (arguments objects, iterator results, functions, regexps), which
+must not depend on how many transitions the program gave SHAPE.  The limits
+are for the keys of the program; the engine adds only a few known keys, so
+it may go past them."
+  (or (shape-find-transition shape key attrs)
+      (shape-add-transition shape key attrs)))
 
 (defun make-root-shape (proto vtable)
   (let ((s (%make-shape :proto proto :vtable vtable)))

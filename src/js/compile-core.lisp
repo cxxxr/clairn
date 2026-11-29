@@ -481,10 +481,10 @@ NAME (a string) becomes its name."
         (setf (intrinsic name realm)
               (let ((s (root-shape (realm-object-prototype realm)
                                    (if mapped *arguments-vtable* nil))))
-                (setf s (shape-transition s (key "length") +attr-hidden+))
-                (setf s (shape-transition s *symbol-iterator* +attr-hidden+))
-                (shape-transition s (key "callee")
-                                  (if strict +attr-accessor+ +attr-hidden+)))))))
+                (setf s (shape-extend s (key "length") +attr-hidden+))
+                (setf s (shape-extend s *symbol-iterator* +attr-hidden+))
+                (shape-extend s (key "callee")
+                              (if strict +attr-accessor+ +attr-hidden+)))))))
 
 (defun make-arguments-object (realm args env mapped-count callee strict)
   "The arguments object for the argument vector ARGS (owned by the object

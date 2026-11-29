@@ -169,7 +169,8 @@
                (:file "builtins-intl")
                (:file "builtins-collections")
                (:file "builtins-promise")
-               (:file "builtins-reflect")))
+               (:file "builtins-reflect")
+               (:file "shapes")))
 
 ;;; ---- CSS: syntax, selectors, the cascade and computed styles
 

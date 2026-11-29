@@ -97,7 +97,7 @@ SET フックは「処理した」か「しない」しか返せない(いまは
 ほしいもの: OWN-KEYS が返すキーごと(またはクラス全体の名前付きキー)に enumerable を指定する方法と、
 SET / DELETE フックが「失敗」(strict なら TypeError)を返す方法。
 
-## 8. ルートの形の遷移が 512 を超えると、arguments オブジェクトを作れない(内部エラー)
+## 8. (解決済み)ルートの形の遷移が 512 を超えると、arguments オブジェクトを作れない(内部エラー)
 
 `compile-core.lisp` の `arguments-object-shape` は、オブジェクトのルートの形から
 `shape-transition` で length、@@iterator、callee を足して arguments の形を作る。
@@ -119,3 +119,8 @@ g(1, 2);   // => Internal error: The value NIL is not of type CLAIRN.JS::SHAPE  
 読み込みの途中で止まり、ページがほとんど描かれない(要素数 Chrome 1915、Clairn 864)。
 `?cid=` を URL から消すスクリプトも動かない。`scripts/explore.py https://www.nhk.or.jp/`
 で「キッズ」のリンクをたどると見える。回避は入れていない。
+
+直した: エンジンが自分のオブジェクトに与える形(arguments、イテレータの結果、関数、
+RegExp とその exec の結果)は `shape-extend` で作る。遷移の上限を見ないので NIL を返さない。
+上限はプログラムのキーのためのもので、エンジンが足すキーは決まった少数なので越えてよい。
+NHK キッズの要素数は 1915 になり、`?cid=` も消える。
