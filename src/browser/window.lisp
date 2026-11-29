@@ -55,6 +55,10 @@
       (let ((page (browser-page browser)))
         (when page
           (setf (page-scroll-y page) new)
+          ;; boxes with position: sticky follow the scrolling
+          (when (and (page-boxes page)
+                     (clairn.layout:apply-sticky-positions (page-boxes page) new))
+            (paint-page page))
           (when (page-window page)
             (clairn.script:notify-scroll (page-window page)))))
       t)))

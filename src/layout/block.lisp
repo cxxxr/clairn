@@ -839,6 +839,57 @@ not.)"
             (incf (box-x box) dx)
             (incf (box-y box) dy)))))))
 
+(defun apply-sticky-positions (root scroll-y)
+  "Move the boxes under ROOT with position: sticky to where they stick
+when the page is scrolled to SCROLL-Y: no further than top (or bottom)
+from the edge of the viewport, and never out of their containing block.
+True when a box moved.  (Sticking inside a scrolling box other than the
+viewport, and to the left or right, are not done.)"
+  (let ((moved nil)
+        (view-height (box-height root)))
+    (do-boxes (box root)
+      (let ((style (box-style box)))
+        (when (and style (eq (sref style +position+) :sticky)
+                   (not (member (box-kind box) '(:text :marker :inline :viewport))))
+          (let ((container (box-container box))
+                (old (getf (box-plist box) :sticky-dy 0d0)))
+            (when (and container
+                       ;; (inside a scrolling box: left where it is)
+                       (do ((c container (box-container c)))
+                           ((or (null c) (eq (box-kind c) :viewport)) t)
+                         (when (and (box-style c) (scroll-container-p (box-style c))
+                                    (not (getf (box-plist c) :no-clip)))
+                           (return nil))))
+              (decf (box-y box) old)
+              (multiple-value-bind (cx cy) (box-absolute-position container)
+                (declare (ignore cx))
+                (let* ((y (+ cy (box-y box)))                 ; where it is without sticking
+                       (height (box-height box))
+                       (cb-top (+ cy (box-border-top container) (box-padding-top container)))
+                       (cb-bottom (- (+ cy (box-height container))
+                                     (box-border-bottom container)
+                                     (box-padding-bottom container)))
+                       (top (resolve-lp (sref style +top+) view-height nil))
+                       (bottom (resolve-lp (sref style +bottom+) view-height nil))
+                       (dy 0d0))
+                  (when bottom
+                    ;; its bottom edge stays above the bottom of the viewport ...
+                    (let ((limit (- (+ scroll-y view-height) bottom)))
+                      (when (> (+ y height) limit)
+                        ;; ... but it does not leave its containing block
+                        (setf dy (max (- limit (+ y height))
+                                      (min 0d0 (- (+ cb-top (box-margin-top box)) y)))))))
+                  (when top
+                    (let ((limit (+ scroll-y top)))
+                      (when (< (+ y dy) limit)
+                        (setf dy (min (- limit y)
+                                      (max 0d0 (- cb-bottom (box-margin-bottom box)
+                                                  (+ y height))))))))
+                  (incf (box-y box) dy)
+                  (setf (getf (box-plist box) :sticky-dy) dy)
+                  (unless (= dy old) (setf moved t)))))))))
+    moved))
+
 (defun shift-inline-box (box dx dy)
   "Move the fragments of the inline BOX and of the boxes inside it."
   (labels ((walk (b)
@@ -880,6 +931,7 @@ the page."
                    (layout-positioned box))))
       (apply-relative-positions viewport)
       (apply-transform-translations viewport)
+      (apply-sticky-positions viewport 0d0)
       (setf (box-scroll-width viewport) *viewport-width*
             (box-scroll-height viewport) *viewport-height*)
       (let ((bottom (+ (box-y root) (box-height root)
