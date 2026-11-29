@@ -230,3 +230,25 @@
     (clairn.browser:browser-back browser)
     (clairn.browser::browser-run-loop browser :max-ms 50)
     (is-equal "pop new " (browser-js browser "document.title + ' ' + marker + ' ' + location.hash"))))
+
+#-clysm
+(deftest popstate-and-hashchange-on-back-within-the-document
+  ;; as Chrome (HTML: traverse the history): popstate fires before the
+  ;; scroll is restored, hashchange is a task that comes after it
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:1000px'></div><div id=a style='height:2000px'>a</div><div id=b style='height:4000px'>b</div><script>L = []; addEventListener('popstate', () => { L.push('pop ' + scrollY + ' ' + location.hash); setTimeout(() => L.push('timeout ' + scrollY), 0); Promise.resolve().then(() => L.push('micro ' + scrollY)) }); addEventListener('hashchange', () => L.push('hash ' + scrollY + ' ' + location.hash))</script>")))
+    (browser-js browser "location.hash = 'a'")
+    (clairn.browser::browser-run-loop browser)
+    (browser-js browser "location.hash = 'b'")
+    (clairn.browser::browser-run-loop browser)
+    (is (= 3000 (clairn.browser:browser-scroll-y browser)))
+    (browser-js browser "L.length = 0")
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "pop 3000 #a, micro 3000, hash 1000 #a, timeout 1000"
+              (browser-js browser "L.join(', ')"))
+    (browser-js browser "L.length = 0")
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "pop 1000 , micro 1000, hash 0 , timeout 0"
+              (browser-js browser "L.join(', ')"))))

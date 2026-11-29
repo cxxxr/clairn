@@ -741,7 +741,9 @@ in its document leaves the scroll where it is."
   (equal (wdata :scroll-restoration window) "manual"))
 
 (defun notify-popstate (window url-string state)
-  "The user went back or forward to an entry of this document."
+  "The user went back or forward to an entry of this document.  As HTML
+(traverse the history): popstate fires now, before the window restores the
+scroll; hashchange is a task, so it sees the restored scroll."
   (with-window (window)
     (let ((old (current-url-string)))
       (set-current-url url-string)
@@ -753,9 +755,11 @@ in its document leaves the scroll where it is."
         (when (and old-url new-url
                    (not (equal (clairn.url:url-fragment old-url)
                                (clairn.url:url-fragment new-url))))
-          (fire-event window "hashchange" :iface "HashChangeEvent"
-                                          :fields (list "oldURL" (js-string old)
-                                                        "newURL" (js-string url-string))))))))
+          (queue-task
+           (lambda ()
+             (fire-event *window* "hashchange" :iface "HashChangeEvent"
+                                               :fields (list "oldURL" (js-string old)
+                                                             "newURL" (js-string url-string))))))))))
 
 (defun run-animation-frames (window)
   (declare (ignore window))
