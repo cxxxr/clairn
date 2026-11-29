@@ -13,6 +13,9 @@
 //         key NAME (Clairn's names: Return, Space, Tab, Page-Down, Up, End,
 //           ... with Ctrl+, Shift+, Alt+) | type TEXT | click X Y
 //         hover-on SELECTOR | dblclick-on SELECTOR | focus-on SELECTOR
+//         mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
+//         mouse-up X Y [BUTTON] [MODIFIERS] | mouse-move X Y [MODIFIERS]
+//         drag X1 Y1 X2 Y2 (X Y in Clairn's window, as click)
 //         select-option SELECTOR VALUE | reload | goto URL
 //         resize W H (Clairn's window: the page area is H less the toolbar)
 //         print-url | print-title | print-scroll | print-value SELECTOR
@@ -237,6 +240,10 @@ try {
       await loaded;
       await sleep(1000);
     };
+    // the buttons held (mouse-down without mouse-up)
+    const held = new Set();
+    const heldButtons = () => (held.has('left') ? 1 : 0) | (held.has('right') ? 2 : 0) |
+                              (held.has('middle') ? 4 : 0);
     let pageHeight = height;
     for (const step of steps) {
       const space = step.indexOf(' ');
@@ -293,6 +300,30 @@ try {
         await mouse('mouseMoved', x, y - 36);
         await mouse('mousePressed', x, y - 36, { button: 'left', clickCount: 1 });
         await mouse('mouseReleased', x, y - 36, { button: 'left', clickCount: 1 });
+      } else if (name === 'mouse-down' || name === 'mouse-up' || name === 'mouse-move') {
+        const words = arg.split(/\s+/);
+        const [x, y] = words.slice(0, 2).map(Number);
+        const button = words.includes('right') ? 'right' : words.includes('middle') ? 'middle' : 'left';
+        const count = Number((words.find((w) => w.startsWith('count=')) || 'count=1').slice(6));
+        const modifiers = (words.includes('alt') ? 1 : 0) | (words.includes('ctrl') ? 2 : 0) |
+                          (words.includes('meta') ? 4 : 0) | (words.includes('shift') ? 8 : 0);
+        if (name === 'mouse-move') {
+          await mouse('mouseMoved', x, y - 36, { modifiers, buttons: heldButtons(),
+                                                 button: held.size ? [...held][0] : 'none' });
+        } else {
+          if (name === 'mouse-down') held.add(button); else held.delete(button);
+          await mouse(name === 'mouse-down' ? 'mousePressed' : 'mouseReleased', x, y - 36,
+                      { button, clickCount: count, modifiers, buttons: heldButtons() });
+        }
+      } else if (name === 'drag') {
+        // press, move in five steps, release (as Clairn)
+        const [x1, y1, x2, y2] = arg.split(/\s+/).map(Number);
+        await mouse('mouseMoved', x1, y1 - 36);
+        await mouse('mousePressed', x1, y1 - 36, { button: 'left', clickCount: 1, buttons: 1 });
+        for (let i = 1; i <= 5; i++)
+          await mouse('mouseMoved', Math.round(x1 + (x2 - x1) * i / 5),
+                      Math.round(y1 + (y2 - y1) * i / 5) - 36, { button: 'left', buttons: 1 });
+        await mouse('mouseReleased', x2, y2 - 36, { button: 'left', clickCount: 1, buttons: 0 });
       } else if (name === 'hover-on' || name === 'dblclick-on') {
         const at = await middleOf(arg);
         if (!at) { process.stdout.write(`no element ${arg}\n`); continue; }

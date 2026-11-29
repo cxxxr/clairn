@@ -202,7 +202,8 @@
     (multiple-value-bind (x y) (clairn.browser::element-center browser link)
       (is-equal "go" (browser-js browser (format nil "document.elementFromPoint(~D, ~D).id"
                                                  x (- y clairn.browser::+toolbar-height+))))
-      (clairn.browser:browser-event browser (list :mouse-down x y 1)))
+      (clairn.browser:browser-event browser (list :mouse-down x y 1))
+      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
     (clairn.browser::browser-run-loop browser)
     (is-equal "#x" (browser-js browser "location.hash"))))
 
@@ -429,6 +430,7 @@
         ;; the button behind gets no click (the backdrop does: as in
         ;; Chrome, the dialog takes the focus)
         (clairn.browser:browser-event browser (list :mouse-down bx by 1))
+        (clairn.browser:browser-event browser (list :mouse-up bx by 1))
         (clairn.browser::browser-run-loop browser)
         (is-equal "d" (browser-js browser "log.join() + document.activeElement.id"))
         (clairn.browser:browser-event browser '(:key :escape))
@@ -443,7 +445,8 @@
   (let ((element (clairn.browser::shown-element browser selector)))
     (multiple-value-bind (x y) (clairn.browser::element-center browser element)
       (clairn.browser:browser-event browser (list :mouse-move x y))
-      (clairn.browser:browser-event browser (list :mouse-down x y 1)))
+      (clairn.browser:browser-event browser (list :mouse-down x y 1))
+      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
     (clairn.browser::browser-run-loop browser)))
 
 (defun press-key (browser name &key ctrl alt shift)
@@ -1008,6 +1011,7 @@
     (flet ((click-at (fraction)
              (let ((y (+ clairn.browser::+toolbar-height+ 8)))
                (clairn.browser:browser-event browser (list :mouse-down (round (* 129 fraction)) y 1))
+               (clairn.browser:browser-event browser (list :mouse-up (round (* 129 fraction)) y 1))
                (clairn.browser::browser-run-loop browser))))
       (is-equal "129" (browser-js browser "String(r.getBoundingClientRect().width)"))
       (click-at 1/4)
@@ -1017,3 +1021,33 @@
       (browser-js browser "log = []")
       (click-at 0.08)                   ; on the thumb
       (is-equal "0 " (browser-js browser "r.value + ' ' + log.join()")))))
+;;; ---- the mouse: press, move, release
+
+#-clysm
+(deftest press-and-release-are-separate
+  ;; the press gives pointerdown and mousedown; moving with the button held
+  ;; gives pointermove and mousemove with buttons 1; the release gives
+  ;; pointerup, mouseup and the click, at the nearest common ancestor of
+  ;; where it was pressed and released (as Chrome).  (The whole sequence
+  ;; came with the press.)
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><div id=p style='height:200px'><div id=a style='height:50px'>a</div><div id=b style='height:50px'>b</div></div><script>log = []; for (const t of ['pointerdown', 'mousedown', 'pointermove', 'mousemove', 'pointerup', 'mouseup', 'click']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + e.buttons))</script>"
+                '("mouse-move 10 60" "eval log.splice(0).join(' ')"
+                  "mouse-down 10 60" "eval log.splice(0).join(' ')"
+                  "mouse-move 10 110" "eval log.splice(0).join(' ')"
+                  "mouse-up 10 110" "eval log.splice(0).join(' ')"))))
+    (is-equal '("pointermove:a:0 mousemove:a:0"
+                "pointerdown:a:1 mousedown:a:1"
+                "pointermove:b:1 mousemove:b:1"
+                "pointerup:b:0 mouseup:b:0 click:p:0")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest drag-command-and-pointer-capture
+  ;; drag X1 Y1 X2 Y2; an element that captures the pointer gets the moves
+  ;; and the release, and gotpointercapture and lostpointercapture
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><div id=a style='height:50px'>a</div><div id=b style='height:50px'>b</div><script>log = []; a.onpointerdown = e => a.setPointerCapture(e.pointerId); for (const t of ['gotpointercapture', 'lostpointercapture', 'pointerup', 'click']) addEventListener(t, e => log.push(t + ':' + e.target.id)); b.onpointermove = () => log.push('b moved'); a.onpointermove = e => log.push('a moved ' + e.buttons + ' ' + a.hasPointerCapture(1))</script>"
+                '("drag 10 46 10 116" "eval log.join(' ')"))))
+    (is (member "a moved 0 false gotpointercapture:a a moved 1 true a moved 1 true a moved 1 true a moved 1 true a moved 1 true pointerup:a lostpointercapture:a click:a"
+                lines :test #'string=))))

@@ -511,6 +511,16 @@ of the host, or NIL when it cannot be decoded."
          (intern (string (char-upcase (char key 0))) :keyword))
         (t nil)))
 
+(defun platform-button (button)
+  "The button number of the window events (1 left, 2 middle, 3 right, 4
+back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
+  (case button (0 1) (1 2) (2 3) (3 4) (4 5) (t 1)))
+
+(defun modifiers (e)
+  "The modifier keys of the DOM event E: (ctrl shift alt meta)."
+  (list (and (js:get e "ctrlKey") t) (and (js:get e "shiftKey") t)
+        (and (js:get e "altKey") t) (and (js:get e "metaKey") t)))
+
 (defun run-window (handler &key (title "Clairn") (width 1280) (height 800))
   "Show the window of the Electron shell and call HANDLER with each event
 and the canvas to draw on: (funcall handler event canvas).  The first
@@ -566,15 +576,26 @@ when the window is closed."
       (listen window "mousemove"
               (lambda (e)
                 (unless busy
-                  (dispatch (list :mouse-move (js:get e "clientX") (js:get e "clientY"))))
+                  (dispatch (list* :mouse-move (js:get e "clientX") (js:get e "clientY")
+                                   (modifiers e))))
                 nil))
       (listen window "mousedown"
               (lambda (e)
-                ;; DOM buttons: 0 left, 1 middle, 2 right, 3 back, 4 forward
-                (let ((button (js:get e "button")))
-                  (dispatch (list :mouse-down (js:get e "clientX") (js:get e "clientY")
-                                  (case button (0 1) (1 2) (2 3) (3 4) (4 5) (t 1)))))
+                (let ((count (js:get e "detail")))
+                  (dispatch (list* :mouse-down (js:get e "clientX") (js:get e "clientY")
+                                   (platform-button (js:get e "button"))
+                                   (if (and (integerp count) (plusp count)) count 1)
+                                   (modifiers e))))
                 nil))
+      (listen window "mouseup"
+              (lambda (e)
+                (dispatch (list* :mouse-up (js:get e "clientX") (js:get e "clientY")
+                                 (platform-button (js:get e "button"))
+                                 (modifiers e)))
+                nil))
+      ;; (the shell's own menu does not open: the page gets the right button)
+      (listen window "contextmenu"
+              (lambda (e) (js:call e "preventDefault") nil))
       (listen window "keydown"
               (lambda (e)
                 (let* ((key (js:get e "key"))

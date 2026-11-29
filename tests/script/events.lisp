@@ -122,11 +122,11 @@
     (js w "t.value = 'new'")
     (clairn.script:user-type-text w "!")
     (is-equal "new!" (js w "t.value"))
-    ;; :active while the click is handled
-    (js w "var b = document.getElementById('b'); b.addEventListener('click', () => log.push(b.matches(':active') + ',' + document.body.matches(':active')))")
+    ;; :active while the button is down; as Chrome, no more when the
+    ;; click (after the release) is handled
+    (js w "var b = document.getElementById('b'); b.addEventListener('mousedown', () => log.push(b.matches(':active') + ',' + document.body.matches(':active'))); b.addEventListener('click', () => log.push(b.matches(':active')))")
     (clairn.script:user-click w (clairn.dom:get-element-by-id document "b") 5 5)
-    (js w "1")                          ; the state ends a moment later
-    (is-equal "true,true|false" (js w "log.join() + '|' + b.matches(':active')"))
+    (is-equal "true,true,false|false" (js w "log.join() + '|' + b.matches(':active')"))
     ;; a disabled check box: no click from the user, but a dispatched click toggles it
     (js w "var dc = document.getElementById('dc'); log = []; dc.addEventListener('click', () => log.push('click'))")
     (clairn.script:user-click w (clairn.dom:get-element-by-id document "dc") 5 5)
@@ -539,3 +539,18 @@ third</textarea><input id=i value='hello big world'></body>"))
         (is-equal "hello&nbsp;" (after "hello world" "e.firstChild" 11 '((:backspace :ctrl t))))
         (is-equal "ab<div><br></div>" (after "ab" "e.firstChild" 2 '(:return :return :backspace)))
         (is-equal "ab" (progn (key :backspace) (html)))))))
+(deftest press-and-release-at-different-elements
+  ;; the click goes to the nearest common ancestor of where the button was
+  ;; pressed and where it was released; the double click with the second
+  ;; release
+  (let* ((w (make-test-window "<!doctype html><body><div id=p><span id=a>a</span><span id=b>b</span></div><script>var log = []; for (const t of ['mousedown', 'mouseup', 'click', 'dblclick']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + e.detail))</script></body>"))
+         (document (clairn.script:window-document w))
+         (a (clairn.dom:get-element-by-id document "a"))
+         (b (clairn.dom:get-element-by-id document "b")))
+    (clairn.script:user-mouse-down w a 5 5)
+    (is-equal "mousedown:a:1" (js w "log.splice(0).join(' ')"))
+    (clairn.script:user-mouse-up w b 5 5)
+    (is-equal "mouseup:b:1 click:p:1" (js w "log.splice(0).join(' ')"))
+    (clairn.script:user-mouse-down w a 5 5 :count 2)
+    (clairn.script:user-mouse-up w a 5 5 :count 2)
+    (is-equal "mousedown:a:2 mouseup:a:2 click:a:2 dblclick:a:2" (js w "log.splice(0).join(' ')"))))

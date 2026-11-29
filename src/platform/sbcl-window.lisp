@@ -29,6 +29,11 @@
         ((= sym #x4000003E) :f5)
         (t nil)))
 
+(defun sdl-modifiers ()
+  "The modifier keys held now: (ctrl shift alt meta)."
+  (let ((mod (cffi:foreign-funcall "SDL_GetModState" :int)))
+    (list (logtest mod #x00C0) (logtest mod #x0003) (logtest mod #x0300) (logtest mod #x0C00))))
+
 (defun present-canvas (window canvas)
   "Copy CANVAS to the surface of WINDOW and show it."
   (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
@@ -94,11 +99,24 @@
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
                                (cffi:mem-ref e :int32 16) (first numbers)))))
-      ((string= name "click")
+      ((member name '("click" "down" "up") :test #'string=)
+       ;; click X Y | down X Y [right|middle] | up X Y [right|middle]
+       (let ((button (cond ((member "right" words :test #'string=) 3)
+                           ((member "middle" words :test #'string=) 2)
+                           (t 1))))
+         (flet ((press (type)
+                  (push-sdl-event (lambda (e)
+                                    (setf (cffi:mem-ref e :uint32 0) type
+                                          (cffi:mem-ref e :uint8 16) button
+                                          (cffi:mem-ref e :uint8 17) (if (= type #x401) 1 0)
+                                          (cffi:mem-ref e :uint8 18) 1
+                                          (cffi:mem-ref e :int32 20) (first numbers)
+                                          (cffi:mem-ref e :int32 24) (second numbers))))))
+           (unless (string= name "up") (press #x401))
+           (unless (string= name "down") (press #x402)))))
+      ((string= name "move")
        (push-sdl-event (lambda (e)
-                         (setf (cffi:mem-ref e :uint32 0) #x401
-                               (cffi:mem-ref e :uint8 16) 1
-                               (cffi:mem-ref e :uint8 17) 1
+                         (setf (cffi:mem-ref e :uint32 0) #x400
                                (cffi:mem-ref e :int32 20) (first numbers)
                                (cffi:mem-ref e :int32 24) (second numbers)))))
       ((string= name "key")
@@ -205,14 +223,23 @@ closes.  Returns when the window is closed."
                         (when (plusp (length text))
                           (dispatch (list :text text)))))
                      (#x400                                ; SDL_MOUSEMOTION
-                      (dispatch (list :mouse-move (cffi:mem-ref event :int32 20)
-                                      (cffi:mem-ref event :int32 24))))
+                      (dispatch (list* :mouse-move (cffi:mem-ref event :int32 20)
+                                       (cffi:mem-ref event :int32 24)
+                                       (sdl-modifiers))))
                      (#x401                                ; SDL_MOUSEBUTTONDOWN
                       (let ((button (cffi:mem-ref event :uint8 16)))
-                        (dispatch (list :mouse-down (cffi:mem-ref event :int32 20)
-                                        (cffi:mem-ref event :int32 24)
-                                        ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
-                                        button))))
+                        (dispatch (list* :mouse-down (cffi:mem-ref event :int32 20)
+                                         (cffi:mem-ref event :int32 24)
+                                         ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
+                                         button
+                                         ;; the click count
+                                         (max 1 (cffi:mem-ref event :uint8 18))
+                                         (sdl-modifiers)))))
+                     (#x402                                ; SDL_MOUSEBUTTONUP
+                      (dispatch (list* :mouse-up (cffi:mem-ref event :int32 20)
+                                       (cffi:mem-ref event :int32 24)
+                                       (cffi:mem-ref event :uint8 16)
+                                       (sdl-modifiers))))
                      (#x403                                ; SDL_MOUSEWHEEL
                       (let ((dx (cffi:mem-ref event :int32 16))
                             (dy (cffi:mem-ref event :int32 20)))

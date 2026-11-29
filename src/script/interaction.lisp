@@ -498,81 +498,175 @@ ring now, and so do those that scripts focus."
                                           (list "pointerId" 1 "pointerType" (js-string "mouse")
                                                 "isPrimary" t))))))))))
 
-(defun user-click (window node x y &key (count 1) ctrl shift alt meta)
-  "The user pressed and released the main button at NODE (viewport
-coordinates X, Y).  Dispatches the events and runs the default actions."
+(defun dom-button-bit (button)
+  "The bit of BUTTON (0 main, 1 middle, 2 secondary, 3 back, 4 forward) in `buttons`."
+  (case button (0 1) (1 4) (2 2) (3 8) (4 16) (t 0)))
+
+(defun disabled-control-around-p (target)
+  "True when TARGET is in a disabled control: the user's clicks do not reach it."
+  (do ((n target (node-parent n)))
+      ((not (element-p n)) nil)
+    (when (and (html-named-p n "button" "input" "select" "textarea")
+               (control-disabled-p n))
+      (return t))))
+
+(defun pointer-capture-target (window)
+  "The element that has captured the pointer (setPointerCapture), or NIL."
+  (let ((e (wdata :pointer-capture window)))
+    (and e (connected-p e) e)))
+
+(defun fire-pending-capture (window)
+  "As Pointer Events: gotpointercapture fires before the next pointer event
+after setPointerCapture."
+  (let ((pending (wdata :pending-capture window)))
+    (when pending
+      (setf (wdata :pending-capture window) nil)
+      (let ((old (wdata :pointer-capture window)))
+        (unless (eq old pending)
+          (when (and old (connected-p old))
+            (dispatch-mouse-event window "lostpointercapture" old 0 0 :cancelable nil))
+          (setf (wdata :pointer-capture window) (and (connected-p pending) pending))
+          (when (connected-p pending)
+            (dispatch-mouse-event window "gotpointercapture" pending 0 0 :cancelable nil)))))))
+
+(defun release-pointer-capture (window)
+  (setf (wdata :pending-capture window) nil)
+  (let ((old (wdata :pointer-capture window)))
+    (setf (wdata :pointer-capture window) nil)
+    (when (and old (connected-p old))
+      (dispatch-mouse-event window "lostpointercapture" old 0 0 :cancelable nil))))
+
+(defun focus-on-press (window target)
+  "A press of the main button at TARGET: the nearest focusable ancestor is
+focused (in a modal dialog or on its backdrop, the dialog itself)."
+  (let ((focusable (do ((n target (node-parent n)))
+                       ((not (element-p n)) nil)
+                     (when (focusable-p n) (return n))))
+        (modal (blocking-modal (window-document window))))
+    ;; a ring only on what the keyboard types into
+    (when focusable (setf (wdata :pointer-focus window) t))
+    (let ((element (or focusable
+                       (and modal (contains-p modal target) modal))))
+      (focus-element-1 element :visible (and element (text-control-p element))))))
+
+(defun user-mouse-down (window node x y &key (button 0) (count 1) ctrl shift alt meta)
+  "The user pressed BUTTON (DOM numbering: 0 main, 1 middle, 2 secondary)
+at NODE (viewport coordinates X, Y): pointerdown and mousedown, the focus,
+and for the secondary button contextmenu (as Chrome on Linux: on the
+press).  True when the page let the press have its default action (the
+browser may then start a selection)."
   (with-window (window)
     (let ((target (event-target-element node))
-          (popover-down nil))
+          (buttons (logior (or (wdata :buttons window) 0) (dom-button-bit button))))
+      (setf (wdata :buttons window) buttons)
+      (cond
+        ((or (null target) (inert-p target))
+         (setf (wdata :press window) nil)
+         nil)
+        (t
+         (setf (wdata :press window) (list target button))
+         (flet ((mouse (type &rest args)
+                  (apply #'dispatch-mouse-event window type target x y :button button
+                         :ctrl ctrl :shift shift :alt alt :meta meta args)))
+           (when (= button 0)
+             (set-active-chain window target)
+             (set-focus-start target))
+           ;; light dismiss: the popover that the press keeps open
+           (let ((document (window-document window)))
+             (setf (wdata :popover-down window)
+                   (and (light-dismiss-pending-p document)
+                        (popover-pointer-target document target))))
+           (mouse "pointerdown" :buttons buttons)
+           (let ((proceed (mouse "mousedown" :buttons buttons :detail count)))
+             (when (and proceed (member button '(0 2)))
+               (focus-on-press window target))
+             (when (and proceed (= button 0))
+               ;; a range field takes the value under the pointer
+               (range-click target x))
+             (when (= button 2)
+               (setf proceed (and (mouse "contextmenu" :buttons buttons :detail 0)
+                                  proceed)))
+             proceed)))))))
+
+(defun common-inclusive-ancestor (a b)
+  "The nearest element that is A or an ancestor of A and B or an ancestor of B."
+  (let ((chain (loop for n = a then (node-parent n) while n collect n)))
+    (do ((n b (node-parent n)))
+        ((null n) nil)
+      (when (and (member n chain) (element-p n)) (return n)))))
+
+(defun user-mouse-up (window node x y &key (button 0) (count 1) ctrl shift alt meta)
+  "The user released BUTTON at NODE: pointerup and mouseup, then click (the
+main button) or auxclick (the others) at the nearest common ancestor of
+where it was pressed and where it is released."
+  (with-window (window)
+    (let* ((capture (pointer-capture-target window))
+           (target (or capture (event-target-element node)))
+           (press (wdata :press window))
+           (buttons (logandc2 (or (wdata :buttons window) 0) (dom-button-bit button))))
+      (setf (wdata :buttons window) buttons)
+      (when (eql (second press) button)
+        (setf (wdata :press window) nil))
+      (when (= button 0) (clear-active-chain window))
       (when (and target (not (inert-p target)))
-        (flet ((mouse (type &rest args)
-                 (apply #'dispatch-mouse-event window type target x y
+        (flet ((mouse (type at &rest args)
+                 (apply #'dispatch-mouse-event window type at x y :button button
                         :ctrl ctrl :shift shift :alt alt :meta meta args)))
-          (set-active-chain window target)
-          (set-focus-start target)
-          (setf popover-down (and (light-dismiss-pending-p (window-document window))
-                                  (popover-pointer-target (window-document window) target)))
-          (mouse "pointerdown" :buttons 1)
-          (when (mouse "mousedown" :buttons 1 :detail count)
-            ;; focus the nearest focusable ancestor
-            (let ((focusable (do ((n target (node-parent n)))
-                                 ((not (element-p n)) nil)
-                               (when (focusable-p n) (return n))))
-                  (modal (blocking-modal (window-document window))))
-              ;; a ring only on what the keyboard types into
-              (when focusable (setf (wdata :pointer-focus window) t))
-              ;; (as Chrome: in a modal dialog or on its backdrop, the
-              ;; dialog itself)
-              (let ((element (or focusable
-                                 (and modal (contains-p modal target) modal))))
-                (focus-element-1 element
-                                 :visible (and element (text-control-p element))))
-              ;; a range field takes the value under the pointer
-              (range-click target x)))
-          (mouse "pointerup")
+          (fire-pending-capture window)
+          (mouse "pointerup" target :buttons buttons)
           ;; light dismiss: the auto popovers above the one pressed close
           (let ((document (window-document window)))
             (when (light-dismiss-pending-p document)
-              (popover-light-dismiss document popover-down
+              (popover-light-dismiss document (wdata :popover-down window)
                                      (popover-pointer-target document target))))
-          (mouse "mouseup" :detail count)
-          ;; a disabled control gets no click from the user
-          (when (and (connected-p target)
-                     (not (do ((n target (node-parent n)))
-                              ((not (element-p n)) nil)
-                            (when (and (html-named-p n "button" "input" "select" "textarea")
-                                       (control-disabled-p n))
-                              (return t)))))
-            (when (mouse "click" :detail count)
-              ;; a drop-down list opens (the browser shows it: OPEN-SELECT) or closes
-              (let ((select (do ((n target (node-parent n)))
-                                ((not (element-p n)) nil)
-                              (when (html-named-p n "select") (return n))))
-                    (open (wdata :open-select window)))
-                (when open (invalidate :control open))
-                (setf (wdata :open-select window)
-                      (and select (not (eq select open))
-                           (not (control-disabled-p select))
-                           (not (has-attribute select "multiple"))
-                           select))
-                (when (wdata :open-select window) (invalidate :control select))))
-            (when (= count 2) (mouse "dblclick" :detail count))))))))
+          (mouse "mouseup" target :buttons buttons :detail count)
+          (when (pointer-capture-target window) (release-pointer-capture window))
+          (let ((at (and press (eql (second press) button)
+                         (connected-p (first press))
+                         (common-inclusive-ancestor (first press) target))))
+            (when (and at (connected-p at) (not (inert-p at)))
+              (cond
+                ((/= button 0)
+                 ;; (a middle click on a link opens it in a new tab in
+                 ;; Chrome: nothing here)
+                 (mouse "auxclick" at :buttons buttons :detail count))
+                ;; a disabled control gets no click from the user
+                ((disabled-control-around-p at) nil)
+                (t
+                 (when (mouse "click" at :buttons buttons :detail count)
+                   (toggle-select-list window at))
+                 (when (= count 2) (mouse "dblclick" at :buttons buttons :detail count)))))))))))
+
+(defun toggle-select-list (window target)
+  "A click at TARGET: the drop-down list of the select element around it
+opens (the browser shows it: OPEN-SELECT), or the open one closes."
+  (let ((select (do ((n target (node-parent n)))
+                    ((not (element-p n)) nil)
+                  (when (html-named-p n "select") (return n))))
+        (open (wdata :open-select window)))
+    (when open (invalidate :control open))
+    (setf (wdata :open-select window)
+          (and select (not (eq select open))
+               (not (control-disabled-p select))
+               (not (has-attribute select "multiple"))
+               select))
+    (when (wdata :open-select window) (invalidate :control select))))
+
+(defun user-click (window node x y &key (count 1) ctrl shift alt meta)
+  "The user pressed and released the main button at NODE (viewport
+coordinates X, Y).  Dispatches the events and runs the default actions."
+  (user-mouse-down window node x y :count count :ctrl ctrl :shift shift :alt alt :meta meta)
+  (user-mouse-up window node x y :count count :ctrl ctrl :shift shift :alt alt :meta meta))
 
 (defun set-active-chain (window target)
-  "TARGET and its ancestors are :active while the button is down.  The
-window tells only of the press, so the state ends a moment later (it is
-there for the handlers of the click and for one paint)."
+  "TARGET and its ancestors are :active while the button is down."
   (clear-active-chain window)
   (let ((chain (loop for n = target then (node-parent n)
                      while (element-p n) collect n)))
     (dolist (e chain)
       (setf (element-state e) (logior (element-state e) clairn.css:+state-active+)))
     (setf (wdata :active-chain window) chain)
-    (when chain (invalidate :state target))
-    (set-window-timer (lambda ()
-                        (when (eq (wdata :active-chain window) chain)
-                          (clear-active-chain window)))
-                      120 nil window)))
+    (when chain (invalidate :state target))))
 
 (defun clear-active-chain (window)
   (let ((chain (wdata :active-chain window)))
@@ -739,12 +833,18 @@ its value (a string).  The list closes.  True when there is such an option."
         (choose-option select option)
         t))))
 
-(defun set-hover-target (window node x y)
+(defun set-hover-target (window node x y &key ctrl shift alt meta)
   "The pointer is over NODE now: hover state and the mouse events of
-moving.  True when the hover state of an element changed."
+moving (with the buttons that are held: a drag).  While an element has
+captured the pointer, the events go to it and the hover state stays.
+True when the hover state of an element changed."
   (with-window (window)
-    (let* ((new (let ((e (event-target-element node)))
-                  (and e (not (inert-p e)) e)))
+    (fire-pending-capture window)
+    (let* ((capture (pointer-capture-target window))
+           (buttons (or (wdata :buttons window) 0))
+           (new (or capture
+                    (let ((e (event-target-element node)))
+                      (and e (not (inert-p e)) e))))
            (old (wdata :hover window))
            (changed nil))
       (when (and old (not (connected-p old))) (setf old nil))
@@ -786,10 +886,14 @@ moving.  True when the hover state of an element changed."
               (unless (member e old-chain)
                 (dispatch-mouse-event window "mouseenter" e x y :related old :bubbles nil
                                                                 :cancelable nil))))))
-      (when (and new (type-listened-p (intern-name "mousemove")))
-        (dispatch-mouse-event window "mousemove" new x y))
       (when (and new (type-listened-p (intern-name "pointermove")))
-        (dispatch-mouse-event window "pointermove" new x y))
+        (dispatch-mouse-event window "pointermove" new x y :button -1 :buttons buttons
+                                                           :ctrl ctrl :shift shift :alt alt
+                                                           :meta meta))
+      (when (and new (type-listened-p (intern-name "mousemove")))
+        (dispatch-mouse-event window "mousemove" new x y :buttons buttons
+                                                         :ctrl ctrl :shift shift :alt alt
+                                                         :meta meta))
       changed)))
 
 ;;; ---- the keyboard

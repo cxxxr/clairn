@@ -27,6 +27,7 @@
   (error nil)
   (scripting nil)            ; true: the pages run their scripts
   (downloads '())            ; the paths of the files saved, newest first
+  (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
   (pending nil))             ; what scripts asked for: (:navigate url . keys) or (:go delta)
 
 (defun browser-url (browser)
@@ -437,9 +438,10 @@ to the window of the page."
         (window (browser-window browser)))
     (setf *pending-hover* nil)
     (when (and pending window)
-      (destructuring-bind (x y) (rest pending)
+      (destructuring-bind (x y &optional ctrl shift alt meta) (rest pending)
         (clairn.script:set-hover-target window (node-at browser x y)
-                                        x (- y +toolbar-height+))))))
+                                        x (- y +toolbar-height+)
+                                        :ctrl ctrl :shift shift :alt alt :meta meta)))))
 
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the
@@ -713,6 +715,90 @@ True when one did."
     (setf *last-click* (if double nil (list now x y)))
     (if double 2 1)))
 
+(defun dom-button (button)
+  "The DOM number of the platform's BUTTON (1 left, 2 middle, 3 right, 4 back, 5 forward)."
+  (case button (1 0) (2 1) (3 2) (4 3) (5 4) (t 0)))
+
+(defun browser-mouse-down (browser x y &optional (button 1) count ctrl shift alt meta)
+  "(:mouse-down x y button count ctrl shift alt meta): a button is pressed.
+COUNT is the click count the platform gives (or run-browser-script); when
+NIL it is counted by the timing.  The page gets pointerdown and mousedown
+now, the rest when the button is released (BROWSER-MOUSE-UP)."
+  (setf *pointer* (cons x y))
+  (let ((count (or count (if (= button 1) (click-count x y) 1))))
+    (cond
+      ((< y +toolbar-height+)
+       (setf (browser-press browser) nil)
+       (cond ((/= button 1) nil)
+             ((< x 34) (setf (browser-url-focus browser) nil) (browser-back browser) t)
+             ((< x 66) (setf (browser-url-focus browser) nil) (browser-forward browser) t)
+             ((< x 100) (setf (browser-url-focus browser) nil) (browser-reload browser) t)
+             (t (setf (browser-url-focus browser) t
+                      (browser-url-text browser) (browser-url browser))
+                t)))
+      ((= button 4) (browser-back browser) t)       ; the "back" mouse button
+      ((= button 5) (browser-forward browser) t)
+      ((and (= button 1) (browser-window browser) (select-list-click browser x y))
+       (setf (browser-press browser) nil)
+       t)
+      ((browser-window browser)
+       ;; the scripts get the press; the rest comes with the release
+       (apply-pending-hover browser)
+       (browser-settle browser)
+       (let* ((was-focused (browser-url-focus browser))
+              (node (node-at browser x y))
+              (window (if node (click-window browser node) (browser-window browser))))
+         (setf (browser-url-focus browser) nil
+               (browser-press browser) (list :kind :page :button button :count count
+                                             :window window :page (browser-page browser)))
+         (clairn.script:user-mouse-down window node x (- y +toolbar-height+)
+                                        :button (dom-button button) :count count
+                                        :ctrl ctrl :shift shift :alt alt :meta meta)
+         was-focused))
+      (t
+       ;; without scripts: a link is followed when the button is released on it
+       (let ((was-focused (browser-url-focus browser)))
+         (multiple-value-bind (link download) (link-at browser x y)
+           (setf (browser-url-focus browser) nil
+                 (browser-press browser) (list :kind :link :button button
+                                               :link link :download download)))
+         was-focused)))))
+
+(defun browser-mouse-up (browser x y &optional (button 1) ctrl shift alt meta)
+  "(:mouse-up x y button ctrl shift alt meta): a button is released."
+  (setf *pointer* (cons x y))
+  (let ((press (browser-press browser)))
+    (when (eql (getf press :button) button)
+      (setf (browser-press browser) nil)
+      (case (getf press :kind)
+        (:page
+         (let ((window (getf press :window)))
+           ;; (the page that got the press may be gone: a script navigated)
+           (when (and (eq (getf press :page) (browser-page browser))
+                      (browser-window browser))
+             (apply-pending-hover browser)
+             (let ((node (node-at browser x y)))
+               (clairn.script:user-mouse-up window node x (- y +toolbar-height+)
+                                            :button (dom-button button)
+                                            :count (getf press :count)
+                                            :ctrl ctrl :shift shift :alt alt :meta meta)))
+           nil))
+        (:link
+         ;; (a middle click opens a link in a new tab in Chrome: not here)
+         (let ((link (getf press :link)))
+           (when (and link (= button 1) (equal link (link-at browser x y)))
+             (if (getf press :download)
+                 (browser-navigate browser link :download (getf press :download))
+                 (browser-navigate browser link))
+             t)))
+        (t nil)))))
+
+(defun browser-drag (browser x y)
+  "The pointer moved to X, Y while a button is held: what the browser
+itself drags.  True when the window has to be drawn again."
+  (declare (ignore browser x y))
+  nil)
+
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
 :QUIT when the window is to be closed."
@@ -744,56 +830,22 @@ True when one did."
            (set-scroll browser (+ (browser-scroll-y browser) (third event))
                        (user-scroll-x browser (second event)))))
       (:mouse-move
+       ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
-       (let ((link (link-at browser (second event) (third event))))
+       (let ((link (link-at browser (second event) (third event)))
+             (dragged (browser-drag browser (second event) (third event))))
          (when (browser-window browser)
            ;; the hover state and the mouse events wait until the pointer
            ;; rests a moment (APPLY-PENDING-HOVER): each change of :hover
            ;; makes the page compute its styles again
-           (setf *pending-hover* (list (clairn.platform:current-time-ms)
-                                       (second event) (third event)))
+           (setf *pending-hover* (list* (clairn.platform:current-time-ms) (rest event)))
            (clairn.platform:schedule-tick 40))
-         (unless (equal link (browser-hover browser))
-           (setf (browser-hover browser) link)
-           t)))
-      (:mouse-down
-       (setf *pointer* (cons (second event) (third event)))
-       ;; (:mouse-down x y button count): COUNT, given by run-browser-script,
-       ;; is the click count; a window counts the clicks by their timing
-       (destructuring-bind (x y &optional (button 1) count) (rest event)
-         (cond
-           ((< y +toolbar-height+)
-            (cond ((< x 34) (setf (browser-url-focus browser) nil) (browser-back browser) t)
-                  ((< x 66) (setf (browser-url-focus browser) nil) (browser-forward browser) t)
-                  ((< x 100) (setf (browser-url-focus browser) nil) (browser-reload browser) t)
-                  (t (setf (browser-url-focus browser) t
-                           (browser-url-text browser) (browser-url browser))
-                     t)))
-           ((and (= button 1) (browser-window browser) (>= y +toolbar-height+)
-                 (select-list-click browser x y))
-            t)
-           ((and (= button 1) (browser-window browser))
-            ;; the scripts get the click; following a link is its default action
-            (apply-pending-hover browser)
-            (browser-settle browser)
-            (let ((was-focused (browser-url-focus browser))
-                  (node (node-at browser x y)))
-              (setf (browser-url-focus browser) nil)
-              (when node
-                (clairn.script:user-click (click-window browser node) node
-                                          x (- y +toolbar-height+)
-                                          :count (or count (click-count x y))))
-              was-focused))
-           ((= button 1)
-            (multiple-value-bind (link download) (link-at browser x y)
-              (let ((was-focused (browser-url-focus browser)))
-                (setf (browser-url-focus browser) nil)
-                (cond ((and link download) (browser-navigate browser link :download download) t)
-                      (link (browser-navigate browser link) t)
-                      (t was-focused)))))
-           ((= button 4) (browser-back browser) t)       ; the "back" mouse button
-           ((= button 5) (browser-forward browser) t)
-           (t nil))))
+         (or (unless (equal link (browser-hover browser))
+               (setf (browser-hover browser) link)
+               t)
+             dragged)))
+      (:mouse-down (apply #'browser-mouse-down browser (rest event)))
+      (:mouse-up (apply #'browser-mouse-up browser (rest event)))
       (:text
        (cond ((browser-url-focus browser)
               (setf (browser-url-text browser)
@@ -988,6 +1040,8 @@ without input is a flicker."
   "Drive a browser without a window: go to URL, then run COMMANDS, a list
 of strings:
   click X Y | scroll DY | hscroll DX | key NAME | back | forward | reload | goto URL
+  mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
+  mouse-up X Y [BUTTON] [MODIFIERS] | mouse-move X Y [MODIFIERS] | drag X1 Y1 X2 Y2
   type TEXT | resize W H | screenshot FILE | print-url | print-title
   print-scroll | print-link X Y | print-error
   record-frames on|off: after each command, print the pictures the window
@@ -1014,16 +1068,55 @@ Returns the browser."
                               (split-ascii-whitespace rest))))
         (cond
           ((string= name "click")
-           (browser-event browser (list :mouse-down (first numbers) (second numbers) 1)))
+           (browser-event browser (list :mouse-down (first numbers) (second numbers) 1 1))
+           (browser-event browser (list :mouse-up (first numbers) (second numbers) 1)))
+          ((member name '("mouse-down" "mouse-up" "mouse-move") :test #'string=)
+           ;; mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
+           (let* ((words (split-ascii-whitespace rest))
+                  (x (first numbers)) (y (second numbers))
+                  (button (cond ((member "middle" words :test #'string=) 2)
+                                ((member "right" words :test #'string=) 3)
+                                (t 1)))
+                  (count (let ((w (find-if (lambda (w) (string-prefix-p "count=" w)) words)))
+                           (if w (or (parse-integer w :start 6 :junk-allowed t) 1) 1)))
+                  (mods (mapcar (lambda (m) (and (member m words :test #'string=) t))
+                                '("ctrl" "shift" "alt" "meta"))))
+             (cond ((not (and x y)) (format t "bad command ~A~%" command))
+                   ((string= name "mouse-down")
+                    (browser-event browser (list* :mouse-down x y button count mods)))
+                   ((string= name "mouse-up")
+                    (browser-event browser (list* :mouse-up x y button mods)))
+                   (t (browser-event browser (list* :mouse-move x y mods))
+                      (apply-pending-hover browser)
+                      (browser-settle browser)))))
+          ((string= name "drag")
+           ;; drag X1 Y1 X2 Y2: press at the first point, move to the second
+           ;; in steps, release there
+           (destructuring-bind (&optional x1 y1 x2 y2) numbers
+             (if (and x1 y1 x2 y2)
+                 (progn
+                   (browser-event browser (list :mouse-move x1 y1))
+                   (apply-pending-hover browser)
+                   (browser-event browser (list :mouse-down x1 y1 1 1))
+                   (loop for i from 1 to 5
+                         do (browser-event browser (list :mouse-move
+                                                         (round (+ x1 (* (- x2 x1) (/ i 5))))
+                                                         (round (+ y1 (* (- y2 y1) (/ i 5))))))
+                            (apply-pending-hover browser)
+                            (browser-settle browser))
+                   (browser-event browser (list :mouse-up x2 y2 1)))
+                 (format t "bad command ~A~%" command))))
           ((member name '("click-on" "dblclick-on" "hover-on") :test #'string=)
            (let ((element (or (shown-element browser rest) (selected-element browser rest))))
              (if (and element (clairn.dom:element-box element))
                  (multiple-value-bind (x y) (element-center browser element)
                    (browser-event browser (list :mouse-move x y))
                    (unless (string= name "hover-on")
-                     (browser-event browser (list :mouse-down x y 1)))
+                     (browser-event browser (list :mouse-down x y 1 1))
+                     (browser-event browser (list :mouse-up x y 1)))
                    (when (string= name "dblclick-on")
-                     (browser-event browser (list :mouse-down x y 1 2))))
+                     (browser-event browser (list :mouse-down x y 1 2))
+                     (browser-event browser (list :mouse-up x y 1))))
                  (format t "no element ~A~%" rest))))
           ((string= name "focus-on")
            (let ((element (selected-element browser rest)))

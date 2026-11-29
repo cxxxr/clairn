@@ -111,15 +111,24 @@ async function runTest(win, steps) {
   await settle();     // the first page
   const keys = { left: 'Left', right: 'Right', up: 'Up', down: 'Down', pagedown: 'PageDown',
                  end: 'End', home: 'Home', return: 'Return' };
+  const held = new Set();
   for (const step of [...steps, 'quit']) {
     const [name, ...rest] = step.split(/\s+/);
     const n = rest.map((x) => parseInt(x, 10));
     if (name === 'wheel') {
       contents.sendInputEvent({ type: 'mouseWheel', x: 400, y: 400, deltaX: 0, deltaY: -n[0] * 100 });
       await settle();
-    } else if (name === 'click') {
-      contents.sendInputEvent({ type: 'mouseDown', x: n[0], y: n[1], button: 'left', clickCount: 1 });
-      contents.sendInputEvent({ type: 'mouseUp', x: n[0], y: n[1], button: 'left', clickCount: 1 });
+    } else if (name === 'click' || name === 'down' || name === 'up') {
+      // click X Y | down X Y [right|middle] | up X Y [right|middle]
+      const button = rest.includes('right') ? 'right' : rest.includes('middle') ? 'middle' : 'left';
+      if (name !== 'up') contents.sendInputEvent({ type: 'mouseDown', x: n[0], y: n[1], button, clickCount: 1 });
+      if (name !== 'down') contents.sendInputEvent({ type: 'mouseUp', x: n[0], y: n[1], button, clickCount: 1 });
+      if (name === 'down') held.add(button); else held.delete(button);
+      await settle();
+    } else if (name === 'move') {
+      // (with the buttons that are held: a drag)
+      contents.sendInputEvent({ type: 'mouseMove', x: n[0], y: n[1],
+                                modifiers: [...held].map((b) => b + 'ButtonDown') });
       await settle();
     } else if (name === 'key') {
       const modifiers = rest.slice(1).map((m) => ({ ctrl: 'control' }[m] || m));
