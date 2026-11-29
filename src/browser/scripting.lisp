@@ -382,7 +382,7 @@ breaks (see the textarea wrapping transformation in clairn.script)."
 (defun script-fetch (url &key (method "GET") headers body cache)
   "The fetch of the host interface: status, reason, headers, body, final URL."
   (let ((response (if (and cache (string= method "GET") (null body))
-                      (fetch-resource url)
+                      (fetch-resource url :headers headers)
                       (handler-case
                           (progn
                             (when *log-fetches*

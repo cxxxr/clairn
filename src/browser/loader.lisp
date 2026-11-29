@@ -53,11 +53,14 @@
 
 (defun clear-resource-cache () (clrhash *resource-cache*))
 
-(defun fetch-resource (url &key referrer)
+(defun fetch-resource (url &key referrer headers)
   "The response for URL (a string or URL), from the cache when there.
-NIL when the request fails."
+NIL when the request fails.  HEADERS (an alist) are sent and are part of the key."
   (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
          (key (and url (clairn.url:url-string url :fragment nil))))
+    (when (and key headers)
+      (dolist (header headers)
+        (setf key (concat key " " (car header) ":" (cdr header)))))
     (and url
          (or (clairn.platform:with-global-lock (gethash key *resource-cache*))
              (let ((response
@@ -65,7 +68,7 @@ NIL when the request fails."
                          (progn
                            (when *log-fetches*
                              (format *error-output* "~&; fetch ~A~%" key))
-                           (clairn.net:fetch url :referrer referrer))
+                           (clairn.net:fetch url :referrer referrer :headers headers))
                        (error (e)
                          (when *log-fetches*
                            (format *error-output* "~&; fetch failed ~A: ~A~%" key e))
