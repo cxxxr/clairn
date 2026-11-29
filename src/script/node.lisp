@@ -104,6 +104,15 @@
           (lambda (kind node &rest details)
             (dom-mutated window kind node details)))))
 
+(defun document-window (document)
+  "The window that shows DOCUMENT: the current one, one of its frames or its parent; or NIL."
+  (let ((window *window*))
+    (cond ((eq document (window-document window)) window)
+          ((find document (wdata :frames window) :key #'window-document))
+          ((let ((parent (wdata :parent-window window)))
+             (and parent (eq document (window-document parent)) parent)))
+          (t nil))))
+
 (defun main-document-p (document)
   (and *window* (eq document (window-document *window*))))
 
@@ -800,7 +809,9 @@ like) stands for."
         (make-attr-wrapper (make-attr qname "" namespace prefix local) nil))))
   (:method "createEvent" :any (d (name :str)) (create-legacy-event name))
   ;; -- HTML
-  (:get "defaultView" :any (d) (if (main-document-p d) (window-js *window*) :null))
+  (:get "defaultView" :any (d)
+    (let ((window (document-window d)))
+      (if window (window-js window) :null)))
   (:get "location" :any (d) (if (main-document-p d) (property (window-js *window*) "location") :null))
   (:set "location" (d (v :str))
     (when (main-document-p d) (navigate-to v)))

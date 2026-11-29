@@ -268,7 +268,7 @@
   (:get "crossOriginIsolated" :bool (w) nil)
   (:get "origin" :str (w)
     (let ((u (current-url))) (url-component (and (not (stringp u)) u) :origin)))
-  (:get "frameElement" :any (w) :null)
+  (:get "frameElement" :node (w) (wdata :frame-element w))
   (:get "name" :str (w) (or (wdata :name w) ""))
   (:set "name" (w (v :str)) (setf (wdata :name w) v))
   (:get "status" :str (w) (or (wdata :status w) ""))
@@ -474,8 +474,10 @@
     (define-property global "opener" :null :enumerable t)
     (setf (realm-hook (window-realm window) :global-missing) #'window-named-property)))
 
-(defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url)
-  "A window for DOCUMENT: a new realm with the DOM and the Web APIs."
+(defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
+                               parent)
+  "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
+PARENT: the window of which this one is a frame."
   (let* ((realm (make-realm))
          (window (%make-window :realm realm :document document :loop loop :host host
                                :url (or url (document-url document))
@@ -490,12 +492,40 @@
         (when *prelude-function*
           (funcall *prelude-function* window host-object)))
       (install-realm-hooks window))
-    (setf (clairn.loop::event-loop-after-task loop)
-          (lambda ()
-            (unless (window-closed window)
-              (with-window (window) (microtask-checkpoint window)))))
+    (cond (parent
+           (setf (wdata :parent-window window) parent)
+           (push window (wdata :frames parent))
+           (with-window (window)
+             (dolist (name '("parent" "top"))
+               (define-property (window-js window) name
+                 (window-js (if (string= name "top")
+                                (loop for w = parent then (wdata :parent-window w)
+                                      while (wdata :parent-window w)
+                                      finally (return w))
+                                parent))
+                 :enumerable t))))
+          (t
+           (setf (clairn.loop::event-loop-after-task loop)
+                 (lambda ()
+                   (unless (window-closed window)
+                     (with-window (window) (microtask-checkpoint window)))))))
     (watch-document window document)
     window))
+
+(defun frame-window (element)
+  "The window of the iframe ELEMENT: an about:blank document of its own
+(the document that src names is not loaded)."
+  (or (getf (node-plist element) :content-window)
+      (let* ((parent *window*)
+             (document (build-html-document nil)))
+        (setf (document-url document) (clairn.url:parse-url "about:blank"))
+        (let ((window (make-window document :host (window-host parent)
+                                            :loop (window-loop parent)
+                                            :url (document-url document)
+                                            :parent parent)))
+          (setf (window-ready-state window) "complete")
+          (setf (wdata :frame-element window) element)
+          (setf (getf (node-plist element) :content-window) window)))))
 
 (defun destroy-window (window)
   "The page is left: its timers and tasks no longer run."

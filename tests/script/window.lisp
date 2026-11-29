@@ -94,3 +94,14 @@
     (is-equal "undefined" (progn
                             (js w "document.body.insertAdjacentHTML('beforeend', '<script>window.inner = 1</scr' + 'ipt>')")
                             (js w "typeof inner")))))
+
+(deftest frames
+  (js-all "<!doctype html><body><iframe id=f></iframe><div id=d></div></body>"
+    "var f = document.getElementById('f'), w = f.contentWindow; (w !== window) + ',' + (w.parent === window) + ',' + (w.top === window) + ',' + (w.frameElement === f) + ',' + (f.contentDocument === w.document) + ',' + (w.document.defaultView === w)"
+    "true,true,true,true,true,true"
+    "var cd = w.document; cd.open(); cd.write('<p id=x>hi</p>'); cd.close(); cd.body.innerHTML + cd.getElementById('x').textContent" "<p id=\"x\">hi</p>hi"
+    "w.eval('typeof document + (parent === top) + parent.document.getElementById(\"d\").id')" "objecttrued"
+    "try { w.eval('throw new TypeError(\"inner\")') } catch (e) { 'caught ' + e.message }" "caught inner"
+    "w.foo = 5; w.eval('foo + 1') + document.title + (document.defaultView === window)" "6true"
+    "var l = []; w.setTimeout(() => l.push('t'), 0); w.addEventListener('message', e => l.push(e.data)); w.postMessage('m', '*'); 'x'" "x"
+    "l.join()" "m,t"))

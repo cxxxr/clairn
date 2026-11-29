@@ -769,8 +769,10 @@ value; NIL when layout should use the attributes."
 (define-reflections "HTMLCanvasElement" ("width" "width" :uint 300) ("height" "height" :uint 150))
 
 (definterface "HTMLIFrameElement" (:parent "HTMLElement" :type element)
-  (:get "contentWindow" :any (e) :null)
-  (:get "contentDocument" :any (e) :null)
+  (:get "contentWindow" :any (e)
+    (if (connected-p e) (window-js (frame-window e)) :null))
+  (:get "contentDocument" :node (e)
+    (and (connected-p e) (window-document (frame-window e))))
   (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin"))))
 (define-reflections "HTMLIFrameElement"
   ("src" "src" :url) ("srcdoc") ("name") ("width") ("height") ("allow") ("loading")

@@ -49,7 +49,18 @@
 (defun this-data (this)
   "The Lisp object behind the this value: the data of a host object; the
 window for the global object (and for undefined)."
-  (if (host-object-p this) (host-object-data this) *window*))
+  (cond ((host-object-p this) (host-object-data this))
+        ((or (not (js-object-p this)) (eq this (window-js *window*))) *window*)
+        (t (other-window this))))
+
+(defun other-window (global)
+  "The window whose global object is GLOBAL (a frame of the current window,
+or its parent); else the current window."
+  (let* ((window *window*)
+         (parent (gethash :parent-window (window-data window))))
+    (cond ((and parent (eq global (window-js parent))) parent)
+          ((find global (gethash :frames (window-data window)) :key #'window-js))
+          (t window))))
 
 (defun js-type-error (control &rest args)
   (apply #'throw-js-error :type-error control args))
@@ -167,6 +178,15 @@ number of required arguments."
                         (incf i))))))
     (values (nreverse bindings) required)))
 
+(defun in-window-form (this-var type form)
+  "FORM, run inside the window THIS-VAR when the interface is that of windows
+and the call came from another window (a frame and its parent)."
+  (if (eq type 'window)
+      `(if (eq ,this-var *window*)
+           ,form
+           (with-window (,this-var) ,form))
+      form))
+
 (defun this-binding (this-var type)
   `(,this-var (let ((d (this-data %this)))
                 ,@(and type (not (eq type t))
@@ -182,7 +202,8 @@ number of required arguments."
                       (lambda (%this)
                         (let (,(this-binding this type))
                           (declare (ignorable ,this))
-                          ,(convert-ret-form ret `(progn ,@body)))))))
+                          ,(in-window-form this type
+                                           (convert-ret-form ret `(progn ,@body))))))))
       (:set
        (destructuring-bind ((this value) &body body) rest
          (let ((var (if (consp value) (first value) value))
@@ -192,7 +213,7 @@ number of required arguments."
                           (let* (,(this-binding this type)
                                  (,var ,(convert-arg-form vtype '%value)))
                             (declare (ignorable ,this ,var))
-                            ,@body
+                            ,(in-window-form this type `(progn ,@body))
                             :undefined))))))
       (:method
        (destructuring-bind (ret (this &rest params) &body body) rest
@@ -206,7 +227,8 @@ number of required arguments."
                                                  ,name ,required (length %args)))))
                           (let* (,(this-binding this type) ,@bindings)
                             (declare (ignorable ,this ,@(mapcar #'first bindings)))
-                            ,(convert-ret-form ret `(progn ,@body))))
+                            ,(in-window-form this type
+                                             (convert-ret-form ret `(progn ,@body)))))
                         ,required))))
       (:static
        (destructuring-bind (ret (&rest params) &body body) rest
@@ -426,9 +448,16 @@ the global object, else NIL."
       (let ((*window* window)
             (clairn.loop:*loop* (window-loop window))
             (clairn.js:*console-output* #'console-output))
-        (with-realm ((window-realm window))
-          (handler-bind ((error #'lisp-error-to-js))
-            (funcall function))))))
+        (flet ((run ()
+                 (with-realm ((window-realm window))
+                   (handler-bind ((error #'lisp-error-to-js))
+                     (funcall function)))))
+          (if clairn.js::*in-javascript*
+              ;; called from the script of another window (a frame and its
+              ;; parent): an exception goes on to the caller
+              (handler-case (run)
+                (js-condition (c) (throw-js-value (js-condition-value c))))
+              (run))))))
 
 (defmacro with-window ((window) &body body)
   "Evaluate BODY with WINDOW current: its realm, its loop.  JavaScript can
