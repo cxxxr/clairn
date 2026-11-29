@@ -898,6 +898,16 @@ parent's baseline; or :top / :bottom."
           ((realp value) (coerce value 'double-float))
           (t 0d0))))
 
+(declaim (inline leading-over leading-under))
+(defun leading-over (half)
+  "The part of the leading (2 x HALF) above the glyphs: half of it, rounded
+down to a whole px (as Chrome does it)."
+  (ffloor half))
+
+(defun leading-under (half)
+  "The part of the leading (2 x HALF) under the glyphs: the rest."
+  (- (* 2 half) (ffloor half)))
+
 (defun make-line-from-segments (container segments x y available strut-font strut-height
                                 more-lines)
   "Make the LINE holding SEGMENTS at X, Y (relative to the content box of
@@ -914,8 +924,8 @@ CONTAINER): positions the fragments and aligns them."
          (half-leading (/ (- strut-height strut-ascent strut-descent) 2))
          ;; the line-height quirk: in quirks mode the strut and the inline
          ;; boxes count only when they have text of their own
-         (above (if *quirks* 0d0 (+ strut-ascent half-leading)))
-         (below (if *quirks* 0d0 (+ strut-descent half-leading)))
+         (above (if *quirks* 0d0 (+ strut-ascent (leading-over half-leading))))
+         (below (if *quirks* 0d0 (+ strut-descent (leading-under half-leading))))
          (top-aligned '()) (bottom-aligned '())
          (root-text nil) (text-parents '())
          (has-content nil))
@@ -952,7 +962,7 @@ CONTAINER): positions the fragments and aligns them."
                  (if (and (box-parent box) (eq (box-kind (box-parent box)) :inline))
                      (pushnew (box-parent box) text-parents)
                      (setf root-text t))
-                 (note-extent (+ ascent half) (+ descent half) shift)
+                 (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) shift)
                  (if (and previous (eq (frag-kind previous) :text)
                           (eq (frag-box previous) box)
                           (= (frag-end previous) (part-start part))
@@ -991,7 +1001,7 @@ CONTAINER): positions the fragments and aligns them."
                               (or (not *quirks*)
                                   (plusp (+ (box-border-top box) (box-border-bottom box)
                                             (box-padding-top box) (box-padding-bottom box)))))
-                     (note-extent (+ ascent half) (+ descent half) (current-shift))))))
+                     (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) (current-shift))))))
              (close-box (box last-p)
                (let ((entry (find box open :key #'first)))
                  (when entry
@@ -1062,8 +1072,8 @@ CONTAINER): positions the fragments and aligns them."
                        (let ((half (/ (- (font-line-height bstyle (style-font bstyle))
                                          outer-height)
                                       2)))
-                         (setf above (max above (- half top))
-                               below (max below (+ top outer-height half))))
+                         (setf above (max above (- (leading-over half) top))
+                               below (max below (+ top outer-height (leading-under half)))))
                        (setf above (max above (- top))
                              below (max below (+ top outer-height)))))
                  (push (make-frag :kind :atomic :box box :x pen :y (or top 0d0)
@@ -1093,7 +1103,7 @@ CONTAINER): positions the fragments and aligns them."
                            (ascent (clairn.platform:font-ascent font))
                            (descent (clairn.platform:font-descent font))
                            (half (/ (- (font-line-height pstyle font) ascent descent) 2)))
-                      (note-extent (+ ascent half) (+ descent half) (current-shift))))
+                      (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) (current-shift))))
                    (t (setf root-text t)))
              (setf has-content t)
              (when (and box (eq (box-kind box) :br))
@@ -1122,8 +1132,8 @@ CONTAINER): positions the fragments and aligns them."
         ;; (also after a forced break: more of them follows)
         (setf (getf (box-plist container) :open-inlines) still-open)))
     (when (and *quirks* root-text)
-      (setf above (max above (+ strut-ascent half-leading))
-            below (max below (+ strut-descent half-leading))))
+      (setf above (max above (+ strut-ascent (leading-over half-leading)))
+            below (max below (+ strut-descent (leading-under half-leading)))))
     ;; boxes aligned to the top or bottom of the line may make it taller
     (let ((height (+ above below)))
       (dolist (box (append top-aligned bottom-aligned))
