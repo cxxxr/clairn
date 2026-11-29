@@ -77,4 +77,4 @@ node scripts/chrome-ref.mjs eval URL 'JS の式'                        # Chrome
 
 `python3 scripts/explore.py URL --out DIR` が、スクロール、ページ内リンク、リンクと戻るを Clairn と Chrome に同じ入力で行い、
 URL、スクロール、見えている部分、箱の動き、ちらつき(Clairn が入力なしに描き直して箱が動く)を比べる。手順は
-`.claude/skills/explore-bugs/SKILL.md`。見つかった不具合とその状態は `docs/known-bugs.md` で管理する(探す前に読み、直したら更新する)。`open` のコマンドに `record-frames on` を入れると、ウィンドウが描く絵を順に出す。
+`.claude/skills/explore-bugs/SKILL.md`。見つかった不具合は GitHub の Issue で管理する(探す前に `gh issue list` で読み、直したらコミットで閉じる)。`open` のコマンドに `record-frames on` を入れると、ウィンドウが描く絵を順に出す。
