@@ -156,10 +156,14 @@ may be NIL."
                                     (/ (third numbers) (fourth numbers)))))
                             (t nil))))
            (values (or w (and (null ratio) 300d0)) (or h (and (null ratio) 150d0)) ratio))))
-      ((html-element-named node "iframe" "embed" "object" "video" "canvas")
+      ((html-element-named node "iframe" "embed" "object")
+       ;; no natural size or ratio: the default object size (its width and
+       ;; height attributes are presentational hints for the properties)
+       (values 300d0 150d0 nil))
+      ((html-element-named node "video" "canvas")
        (let ((w (or (attribute-pixels node "width") 300d0))
              (h (or (attribute-pixels node "height") 150d0)))
-         (values w h (/ w h))))
+         (values w h (if (plusp h) (/ w h) nil))))
       ((html-element-named node "audio") (values 300d0 54d0 nil))
       ((html-element-named node "img" "input")
        ;; an image that is not loaded: the size of its alt text, or nothing

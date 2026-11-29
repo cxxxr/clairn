@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>zero-size</title>
+<style>
+/* An iframe with width="0" height="0" (a tracking frame, as on qiita.com's
+   articles) has no aspect ratio: laying it out must not divide 0 by 0.
+   An iframe has no natural ratio: its height stays 150px. */
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.ib { display: inline-block; background: #eee; }
+</style></head><body>
+<div><div class="ib"><iframe width="0" height="0" style="display: none; visibility: hidden"></iframe><iframe width="0" height="0" style="border: 0"></iframe>after</div></div>
+<div class="ib"><iframe width="0" height="0" style="border: 0; width: auto"></iframe></div>
+<div><iframe style="width: 500px; border: 0; background: #ccf"></iframe></div>
+<div><iframe width="400" style="border: 0; background: #ccf"></iframe></div>
+<div><iframe style="width: 50%; border: 0; background: #ccf"></iframe></div>
+<p>text after</p>
+</body></html>
