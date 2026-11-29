@@ -169,6 +169,9 @@ try {
     }
   };
   if (!nojs) await settle(3000, 30000);
+  // (Chrome starts at about:blank: "back" must not go there, as Clairn has
+  // no entry before the page)
+  await send('Page.resetNavigationHistory', {}, sessionId).catch(() => {});
   if (command === 'scenario') {
     const mouse = (type, x, y, extra = {}) =>
       send('Input.dispatchMouseEvent', { type, x, y, button: 'none', ...extra }, sessionId);

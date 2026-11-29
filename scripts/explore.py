@@ -168,6 +168,16 @@ def keyed(state):
     return out
 
 
+def frame_keyed(boxes):
+    """(label, n) -> box of a frame of Clairn: the Nth box of that label."""
+    out, count = {}, {}
+    for b in boxes:
+        n = count.get(b[1], 0)
+        count[b[1]] = n + 1
+        out[(b[1], n)] = b
+    return out
+
+
 def document_url(url):
     return urllib.parse.unquote(url.split('#')[0])
 
@@ -239,7 +249,12 @@ def compare(actions, chrome, clairn):
                 if key in ck and key in c0 and key in r0 and (visible(box, height) or visible(ck[key], height)):
                     dc = (ck[key][1] + c['scrollY']) - (c0[key][1] + cs[0]['scrollY'])
                     dr = (box[1] + r['scrollY']) - (r0[key][1] + rs[0]['scrollY'])
-                    if abs(dc - dr) > MOVE:
+                    # (and how it moved in the view: when the scrolling
+                    # differs, a sticky or fixed box moves in the document
+                    # by another amount, but stays at the same place in the view)
+                    vc = ck[key][1] - c0[key][1]
+                    vr = box[1] - r0[key][1]
+                    if abs(dc - dr) > MOVE and abs(vc - vr) > MOVE:
                         moved.append((key, box, dc, dr))
             moved.sort(key=lambda m: -m[1][2] * m[1][3])
             for key, box, dc, dr in outermost(moved, lambda m: m[1])[:8]:
@@ -250,24 +265,26 @@ def compare(actions, chrome, clairn):
         frames = clairn['frames'].get(k, [])
         if len(frames) > 1:
             first_scroll, first = frames[0]
-            start = {(b[0], b[1]): b for b in first}
+            # (the boxes are matched by label and how-manieth of that label:
+            # the index in document order shifts when elements come or go)
+            start = frame_keyed(first)
             jumps = {}
             for scroll, boxes in frames[1:]:
                 if scroll != first_scroll:
                     continue
-                for b in boxes:
-                    s = start.get((b[0], b[1]))
+                for key, b in frame_keyed(boxes).items():
+                    s = start.get(key)
                     if s and abs(b[3] - s[3]) > MOVE:
-                        jumps.setdefault((b[0], b[1]), [s[3]]).append(b[3])
+                        jumps.setdefault(key, [s[3]]).append(b[3])
             items = sorted(((key, start[key], ys) for key, ys in jumps.items()),
                            key=lambda j: -j[1][4] * j[1][5])
             said = set()
             for key, s, ys in outermost(items, lambda j: (j[1][2], j[1][3], j[1][4], j[1][5]))[:8]:
                 text = '%s was drawn at y %s, then at y %s (%d pictures after the input)' \
-                    % (key[1], s[3], ', '.join(str(y) for y in ys[1:]), len(frames))
+                    % (key[0], s[3], ', '.join(str(y) for y in ys[1:]), len(frames))
                 if text not in said:
                     said.add(text)
-                    add('flicker', text, element=key[1])
+                    add('flicker', text, element=key[0])
     return findings
 
 
