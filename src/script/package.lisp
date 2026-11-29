@@ -88,10 +88,14 @@ nothing, so that a window works without a browser."
   ;; :sheets :state :control :viewport, and :attribute (DETAIL: its name)
   (invalidate (lambda (kind node &optional detail) (declare (ignore kind node detail))))
   ;; (element) -> x y width height of the border box, in page coordinates
+  ;; (the viewport position plus the scroll: a box inside a fixed box
+  ;; moves down with the scroll)
   (element-rect #'no-rect)
   ;; (element kind) -> a number.  KIND: :client-width :client-height
-  ;; :client-top :client-left :scroll-width :scroll-height :offset-parent
-  (element-metric (lambda (element kind) (declare (ignore element kind)) 0))
+  ;; :client-top :client-left :scroll-width :scroll-height :offset-parent;
+  ;; :fixed -> true when the element is inside a fixed box (it stays in
+  ;; the viewport)
+  (element-metric (lambda (element kind) (declare (ignore element)) (if (eq kind :fixed) nil 0)))
   (viewport-size (lambda () (values 1280 720)))
   (scroll-position (lambda () (values 0 0)))
   (scroll-to (lambda (x y) (declare (ignore x y))))

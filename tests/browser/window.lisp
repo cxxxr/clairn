@@ -34,6 +34,23 @@
               (browser-js browser "mark.textContent + ' ' + document.elementFromPoint(10, 10).id + ' ' + side.getBoundingClientRect().top"))))
 
 #-clysm
+(deftest fixed-box-stays-in-the-viewport-after-a-scroll
+  ;; a fixed box is drawn at the same place of the viewport whatever the
+  ;; scroll: so are its rectangle and what is hit there (they moved with
+  ;; the page)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=bar style='position:fixed;top:100px;left:0;width:300px;height:50px'><span id=label>bar</span></div><div style='height:3000px'></div>")))
+    (clairn.browser:browser-event browser '(:wheel 0 500))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "500 100 100 bar null"
+              (browser-js browser "[scrollY, bar.getBoundingClientRect().top, bar.offsetTop, document.elementFromPoint(250, 120).id, String(bar.offsetParent)].join(' ')"))
+    ;; a click in the window at the box
+    (is-equal "bar"
+              (clairn.dom:get-attribute
+               (clairn.browser::node-at browser 250 (+ clairn.browser::+toolbar-height+ 120))
+               "id"))))
+
+#-clysm
 (deftest following-a-fragment-link-scrolls-to-its-target
   ;; the id is not ASCII: the URL has it percent-encoded
   (let ((browser (open-test-browser

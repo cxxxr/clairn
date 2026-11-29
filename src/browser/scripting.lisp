@@ -317,8 +317,12 @@
              (let ((boxes (page-boxes page)))
                (max size (if boxes (funcall accessor boxes) 0d0)))))
       (cond
+        ((eq kind :fixed) (and box (clairn.layout:inside-fixed-p box)))
         ((eq kind :offset-parent)
+         ;; (none for a fixed element)
          (and box (not (eq element root)) (not (eq element (clairn.dom:document-body document)))
+              (let ((style (clairn.dom:element-style element)))
+                (not (and style (eq (svref style clairn.css:+position+) :fixed))))
               (or (do ((p (clairn.dom:node-parent element) (clairn.dom:node-parent p)))
                       ((not (clairn.dom:element-p p)) nil)
                     (let ((style (clairn.dom:element-style p)))
@@ -375,7 +379,8 @@
     (clairn.script:make-host
      :flush-layout (lambda () (page-flush page))
      :invalidate (lambda (kind node &optional detail) (page-invalidate page kind node detail))
-     :element-rect (lambda (element) (clairn.layout:element-rect element))
+     :element-rect (lambda (element)
+                     (clairn.layout:element-rect element :scroll-y (page-scroll-y page)))
      :element-metric (lambda (element kind) (element-metric page element kind))
      :viewport-size (lambda () (values (page-width page) (page-height page)))
      :scroll-position (lambda () (values 0 (page-scroll-y page)))
@@ -387,7 +392,8 @@
                         (setf (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
      :hit-test (lambda (x y)
                  (and (page-boxes page)
-                      (clairn.layout:hit-test (page-boxes page) x (+ y (page-scroll-y page)))))
+                      (clairn.layout:hit-test (page-boxes page) x (+ y (page-scroll-y page))
+                                              :scroll-y (page-scroll-y page))))
      :navigate (lambda (url &rest keys)
                  (let ((f (hook :navigate)))
                    (if f

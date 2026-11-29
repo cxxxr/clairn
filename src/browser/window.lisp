@@ -123,7 +123,11 @@
                       document
                       (lambda (e) (and (string= (clairn.dom:element-local-name e) "a")
                                        (equal (clairn.dom:get-attribute e "name") name)))))))
-    (cond (target
+    (cond ((and target (clairn.dom:element-box target)
+                (clairn.layout:inside-fixed-p (clairn.dom:element-box target)))
+           ;; scrolling does not move a fixed element into view
+           nil)
+          (target
            (multiple-value-bind (x y) (clairn.layout:element-rect target)
              (declare (ignore x))
              (set-scroll browser y)))
@@ -252,7 +256,8 @@
   (let ((page (browser-page browser)))
     (and page (page-boxes page) (>= y +toolbar-height+)
          (clairn.layout:hit-test (page-boxes page) x
-                                 (+ (- y +toolbar-height+) (browser-scroll-y browser))))))
+                                 (+ (- y +toolbar-height+) (browser-scroll-y browser))
+                                 :scroll-y (browser-scroll-y browser)))))
 
 (defun click-window (browser node)
   "The window that gets a click on NODE: that of the frame whose document
@@ -343,7 +348,8 @@ page up to date.  True when the window has to be drawn again."
     (when (and page (page-boxes page) (>= y +toolbar-height+))
       (let ((node (clairn.layout:hit-test (page-boxes page) x
                                           (+ (- y +toolbar-height+)
-                                             (browser-scroll-y browser)))))
+                                             (browser-scroll-y browser))
+                                          :scroll-y (browser-scroll-y browser))))
         (do ((n node (clairn.dom:node-parent n)))
             ((null n) nil)
           (when (and (clairn.dom:element-p n)
@@ -678,7 +684,8 @@ a user could click), scrolled into view."
                          (ignore-errors
                           (clairn.css:query-selector-all (page-document page) selector))))))
     (when element
-      (multiple-value-bind (x y w h) (clairn.layout:element-rect element)
+      (multiple-value-bind (x y w h)
+          (clairn.layout:element-rect element :scroll-y (browser-scroll-y browser))
         (declare (ignore x w))
         (let ((middle (+ y (/ h 2)))
               (top (browser-scroll-y browser))
@@ -689,7 +696,8 @@ a user could click), scrolled into view."
 
 (defun element-center (browser element)
   "The window position of the middle of ELEMENT."
-  (multiple-value-bind (x y w h) (clairn.layout:element-rect element)
+  (multiple-value-bind (x y w h)
+      (clairn.layout:element-rect element :scroll-y (browser-scroll-y browser))
     (values (round (+ x (/ w 2)))
             (round (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+)))))
 
@@ -718,7 +726,7 @@ document order."
         (when (clairn.dom:element-p node)
           (incf index)
           (when (clairn.dom:element-box node)
-            (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+            (multiple-value-bind (x y w h) (clairn.layout:element-rect node :scroll-y top)
               (when (and (plusp w) (plusp h) (< y bottom) (> (+ y h) top))
                 (push (list index (element-label node) (round x) (round (- y top))
                             (round w) (round h))

@@ -2,9 +2,21 @@
 
 (in-package :clairn.layout)
 
-(defun element-rect (element)
-  "x, y, width, height of ELEMENT's border box in page coordinates (as
-getBoundingClientRect at scroll position 0); zeros when it has no box."
+(defun fixed-box-p (box)
+  "True when BOX is position: fixed."
+  (and (box-style box) (eq (sref (box-style box) +position+) :fixed)))
+
+(defun inside-fixed-p (box)
+  "True when BOX or one of its ancestors is position: fixed: BOX is drawn
+relative to the viewport, and does not move when the page scrolls."
+  (do ((b box (box-parent b)))
+      ((null b) nil)
+    (when (fixed-box-p b) (return t))))
+
+(defun element-rect (element &key (scroll-y 0d0))
+  "x, y, width, height of ELEMENT's border box in page coordinates with
+the page scrolled by SCROLL-Y (getBoundingClientRect plus SCROLL-Y): a box
+inside a fixed box moves down with the scroll.  Zeros when it has no box."
   (let ((box (element-box element)))
     (if box
         (multiple-value-bind (x y w h) (box-absolute-rect box)
@@ -37,7 +49,7 @@ getBoundingClientRect at scroll position 0); zeros when it has no box."
                             y (+ cy (* sy (- y cy)))
                             w (* w sx)
                             h (* h sy))))))))
-          (values x y w h))
+          (values x (if (inside-fixed-p box) (+ y scroll-y) y) w h))
         (values 0d0 0d0 0d0 0d0))))
 
 (defun dump-boxes (root &optional (out *standard-output*) (depth 0))
@@ -198,12 +210,14 @@ it goes.  True when the scroll position changed."
 the node of the frame's document that is there, or NIL.  (Set by the
 browser, which knows the documents of the frames.)")
 
-(defun hit-test (viewport x y)
-  "The DOM node drawn topmost at the page coordinates X, Y, or NIL.
+(defun hit-test (viewport x y &key (scroll-y 0d0))
+  "The DOM node drawn topmost at the page coordinates X, Y, or NIL, with
+the page scrolled by SCROLL-Y (the fixed boxes are drawn that much lower).
 As when painting, inside a box: positioned boxes are on top, then floats,
 then the inline content, then the blocks (the later ones over the earlier
 ones), wherever they are in the box's subtree."
-  (let ((x (coerce x 'double-float)) (y (coerce y 'double-float)))
+  (let ((x (coerce x 'double-float)) (y (coerce y 'double-float))
+        (scroll-y (coerce scroll-y 'double-float)))
     (labels ((inside (bx by w h)
                (and (>= x bx) (< x (+ bx w)) (>= y by) (< y (+ by h))))
              (hittable (box)
@@ -273,7 +287,14 @@ ones), wherever they are in the box's subtree."
                     (when found (return found))))))
              (hit-box (box ox oy)
                ;; everything of BOX, in the order of the phases
-               (let* ((bx (+ ox (box-x box))) (by (+ oy (box-y box)))
+               (let* ((bx (+ ox (box-x box)))
+                      (by (+ oy (box-y box)
+                             ;; a fixed box (not inside another): it stays
+                             ;; in the viewport
+                             (if (and (fixed-box-p box) (box-parent box)
+                                      (not (inside-fixed-p (box-parent box))))
+                                 scroll-y
+                                 0d0)))
                       (in (inside bx by (box-width box) (box-height box))))
                  (unless (and (box-clips-p box) (not in))
                    (or (and in *frame-hit-test*

@@ -92,7 +92,10 @@ top of the document for \"\" and \"top\".  (HTML: scroll to the fragment.)"
                (and (or (zerop (length decoded)) (string= (ascii-downcase decoded) "top"))
                     :top)))
          (host (window-host *window*)))
-    (when target
+    ;; (scrolling does not move a fixed element into view)
+    (when (and target
+               (or (eq target :top)
+                   (not (funcall (host-element-metric host) target :fixed))))
       (let ((y (if (eq target :top)
                    0
                    (progn (flush-layout)
