@@ -30,6 +30,7 @@
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
   (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta)
+  (scrolled nil)             ; true: a script scrolled the page since it was last drawn
   (cached '()))              ; the pages left that history entries keep (the back/forward cache)
 
 (defparameter *page-cache-limit* 3
@@ -124,8 +125,11 @@ position changed."
                                        (append keys (list :referrer (page-url page)))))
                           (clairn.platform:schedule-tick 0))
               :scroll-to (lambda (x y)
-                           (when (eq page (browser-page browser))
-                             (set-scroll browser y x)))
+                           ;; (from a task, as a smooth scroll does: the
+                           ;; window draws it in BROWSER-SETTLE)
+                           (when (and (eq page (browser-page browser))
+                                      (set-scroll browser y x))
+                             (setf (browser-scrolled browser) t)))
               :history-go (lambda (delta)
                             (setf (browser-pending browser) (list :go delta))
                             (clairn.platform:schedule-tick 0))
@@ -572,7 +576,9 @@ page up to date.  True when the window has to be drawn again."
         (setf changed t))
       ;; (a layout that a script asked for may have moved the anchor)
       (when (and page (adopt-anchored-scroll browser))
-        (setf changed t)))
+        (setf changed t))
+      (when (browser-scrolled browser)
+        (setf (browser-scrolled browser) nil changed t)))
     (or (take-selection-redraw browser) changed)))
 
 (defun adopt-anchored-scroll (browser)

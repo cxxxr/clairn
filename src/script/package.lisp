@@ -69,7 +69,7 @@
    #:has-selection-p #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
-   #:notify-scroll #:note-element-scroll #:notify-resize #:notify-popstate #:notify-layout-done
+   #:notify-scroll #:note-element-scroll #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames #:dispatch-animation-events #:window-time-origin
    #:open-select #:close-select #:select-option-labels #:choose-select-option
@@ -108,8 +108,11 @@ nothing, so that a window works without a browser."
   ;; (element &optional block inline): scroll ELEMENT into view (the
   ;; scroll containers around it, then the page).  BLOCK and INLINE: as
   ;; scrollIntoView() aligns it (:start :end :center :nearest), or
-  ;; :if-needed (the default) as focusing does: only as far as needed
-  (reveal (lambda (element &optional block inline) (declare (ignore element block inline))))
+  ;; :if-needed (the default) as focusing does: only as far as needed.
+  ;; BEHAVIOR: :instant (the default), :smooth, or :auto (as the
+  ;; scroll-behavior of each scroll container; SMOOTH-SCROLL-TO)
+  (reveal (lambda (element &optional block inline behavior)
+            (declare (ignore element block inline behavior))))
   (hit-test (lambda (x y) (declare (ignore x y)) nil))
   ;; (element) -> a list of (x y width height), page coordinates: the
   ;; border boxes of ELEMENT (an inline box: one for each line), or NIL

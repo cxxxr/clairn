@@ -100,20 +100,26 @@ line.  NIL when it has no box."
 keeps it there, and the user's scrolling changes it)."
   (or (getf (node-plist element) :scroll) (cons 0d0 0d0)))
 
-(defun set-element-scroll (element x y)
-  "element.scrollTop = ... : as far as the content goes; nothing for an
-element whose overflow is visible."
+(defun element-scroll-limits (element)
+  "How far the content of the scroll container ELEMENT goes: the largest
+scrollLeft and scrollTop; NIL for an element whose overflow is visible."
   (flush-layout)
   (let ((style (element-style element)))
     (when (and style
                (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
                          (eq (svref style clairn.css:+overflow-y+) :visible))))
+      (values (max 0 (- (metric element :scroll-width) (metric element :client-width)))
+              (max 0 (- (metric element :scroll-height) (metric element :client-height)))))))
+
+(defun set-element-scroll (element x y)
+  "element.scrollTop = ... : as far as the content goes; nothing for an
+element whose overflow is visible."
+  (multiple-value-bind (max-x max-y) (element-scroll-limits element)
+    (when max-x
       (flet ((clamp (v most)
                (let ((v (if (realp v) v 0)))
-                 (coerce (max 0 (min (round v) (max 0 most))) 'double-float))))
-        (let ((new (cons (clamp x (- (metric element :scroll-width) (metric element :client-width)))
-                         (clamp y (- (metric element :scroll-height)
-                                     (metric element :client-height))))))
+                 (coerce (max 0 (min (round v) most)) 'double-float))))
+        (let ((new (cons (clamp x max-x) (clamp y max-y))))
           (unless (equal new (element-scroll element))
             (setf (getf (node-plist element) :scroll) new)
             (invalidate :scroll element)
@@ -131,19 +137,177 @@ scrolled before that."
                         (let ((elements (reverse (wdata :scrolled-elements))))
                           (setf (wdata :scrolled-elements) nil)
                           (dolist (e elements) (fire-event e "scroll"))
-                          (dolist (e elements) (fire-event e "scrollend"))))
+                          ;; (a smooth scroll that goes on ends later)
+                          (dolist (e elements)
+                            (unless (smooth-scroll-of e) (fire-event e "scrollend")))))
                       window))
         (push element (wdata :scrolled-elements window))))))
 
+;;; ---- smooth scrolling
+
+;;; As Chrome: behavior: "smooth" (or scroll-behavior: smooth on the scroll
+;;; container, the root element for the page, when behavior is "auto")
+;;; scrolls in the frames after the call, along cubic-bezier(0.4, 0, 0, 1),
+;;; in sqrt(distance) / 60 s, at most 1.48 s (measured in Chrome).  Each
+;;; frame scrolls (a scroll event); a scrollend event follows the last.  An
+;;; instant scroll of the same box, or the user's, stops it.
+
+(defstruct (smooth-scroll (:conc-name smooth-))
+  target                                ; :viewport or a scroll container
+  from-x from-y to-x to-y start duration
+  x y                                   ; where the last frame put it
+  (moved nil))
+
+(defun scroll-behavior-option (options)
+  "The behavior member of the scroll options OPTIONS: :smooth, :instant or :auto."
+  (let ((value (if (js-object-p options) (property options "behavior") :undefined)))
+    (if (eq value :undefined)
+        :auto
+        (let ((name (str value)))
+          (cond ((string= name "smooth") :smooth)
+                ((string= name "instant") :instant)
+                (t :auto))))))
+
+(defun smooth-behavior-p (behavior element &optional (flush t))
+  "Whether a scroll of ELEMENT (the root element for the page) with
+BEHAVIOR (:smooth :instant :auto) is smooth: for :auto, as its
+scroll-behavior (FLUSH: the styles are brought up to date first)."
+  (case behavior
+    (:smooth t)
+    (:instant nil)
+    (t (when flush (flush-layout))
+       (let ((style (and element (element-style element))))
+         (and style (eq (svref style clairn.css:+scroll-behavior+) :smooth))))))
+
+(defun smooth-scroll-of (target &optional (window *window*))
+  (find target (wdata :smooth-scrolls window) :key #'smooth-target))
+
+(defun cancel-smooth-scroll (target &optional (window *window*))
+  (setf (wdata :smooth-scrolls window)
+        (remove target (wdata :smooth-scrolls window) :key #'smooth-target)))
+
+(defun scroll-target-position (target)
+  (if (eq target :viewport)
+      (scroll-position)
+      (let ((s (element-scroll target))) (values (car s) (cdr s)))))
+
+(defun put-scroll-target (target x y)
+  (if (eq target :viewport)
+      (funcall (host-scroll-to (window-host *window*)) x y)
+      (set-element-scroll target x y)))
+
+(defun scroll-ease (p)
+  "cubic-bezier(0.4, 0, 0, 1) at P (0 to 1)."
+  (let ((lo 0d0) (hi 1d0) (u 0.5d0))
+    (dotimes (i 40)
+      (setf u (/ (+ lo hi) 2))
+      ;; x(u) = 3(1-u)^2 u 0.4 + u^3
+      (if (< (+ (* 1.2d0 (- 1 u) (- 1 u) u) (* u u u)) p)
+          (setf lo u)
+          (setf hi u)))
+    ;; y(u) = 3(1-u) u^2 + u^3
+    (+ (* 3 (- 1 u) u u) (* u u u))))
+
+(defun schedule-smooth-scroll-frame (window)
+  (unless (wdata :smooth-scroll-frame window)
+    (setf (wdata :smooth-scroll-frame window) t)
+    (set-window-timer #'smooth-scroll-frame 16 nil window)))
+
+(defun smooth-scroll-to (window target x y)
+  "Scroll TARGET (:viewport, or a scroll container) of WINDOW smoothly to
+X, Y (as far as it goes)."
+  (let ((*window* window))
+    (multiple-value-bind (max-x max-y)
+        (if (eq target :viewport)
+            (let ((root (document-element (window-document window))))
+              (multiple-value-bind (w h) (viewport-size)
+                (if root
+                    (values (max 0 (- (metric root :scroll-width) w))
+                            (max 0 (- (metric root :scroll-height) h)))
+                    (values 0 0))))
+            (element-scroll-limits target))
+      (when max-x
+        (cancel-smooth-scroll target)
+        (multiple-value-bind (sx sy) (scroll-target-position target)
+          (flet ((clamp (v most)
+                   (coerce (max 0 (min (if (realp v) (round v) 0) most)) 'double-float)))
+            (let* ((x (clamp x max-x))
+                   (y (clamp y max-y))
+                   (distance (max (abs (- x sx)) (abs (- y sy)))))
+              (cond ((< distance 1) (put-scroll-target target x y))
+                    (t
+                     (push (make-smooth-scroll
+                            :target target :from-x sx :from-y sy :to-x x :to-y y
+                            :start (now-ms) :x sx :y sy
+                            :duration (min 1480d0 (/ (* 1000 (sqrt (coerce distance 'double-float)))
+                                                     60)))
+                           (wdata :smooth-scrolls window))
+                     (schedule-smooth-scroll-frame window))))))))))
+
+(defun smooth-scroll-step (s now)
+  "Put the smooth scroll S where it is at NOW (ms)."
+  (let ((target (smooth-target s)))
+    (multiple-value-bind (cx cy) (scroll-target-position target)
+      (if (not (and (= cx (smooth-x s)) (= cy (smooth-y s))))
+          ;; someone else scrolled it
+          (cancel-smooth-scroll target)
+          (let* ((p (min 1d0 (/ (- now (smooth-start s)) (smooth-duration s))))
+                 (e (scroll-ease p))
+                 (done (>= p 1)))
+            (flet ((at (from to)
+                     (if done to (coerce (round (+ from (* e (- to from)))) 'double-float))))
+              (when done (cancel-smooth-scroll target))
+              (put-scroll-target target (at (smooth-from-x s) (smooth-to-x s))
+                                 (at (smooth-from-y s) (smooth-to-y s)))
+              (multiple-value-bind (nx ny) (scroll-target-position target)
+                (let ((changed (not (and (= nx cx) (= ny cy)))))
+                  (when changed (setf (smooth-moved s) t))
+                  (setf (smooth-x s) nx (smooth-y s) ny)
+                  ;; (the scrollend of a scroll container that moved comes
+                  ;; with its last scroll: NOTE-ELEMENT-SCROLL)
+                  (when (and done (smooth-moved s) (or (eq target :viewport) (not changed)))
+                    (queue-task (lambda ()
+                                  (if (eq target :viewport)
+                                      (fire-event (window-document *window*) "scrollend"
+                                                  :bubbles t)
+                                      (fire-event target "scrollend")))))))))))))
+
+(defun smooth-scroll-frame ()
+  "A frame of the smooth scrolls of the window."
+  (let ((window *window*)
+        (now (now-ms)))
+    (setf (wdata :smooth-scroll-frame window) nil)
+    (dolist (s (reverse (wdata :smooth-scrolls window)))
+      (smooth-scroll-step s now))
+    (when (wdata :smooth-scrolls window)
+      (schedule-smooth-scroll-frame window))))
+
+(defun scroll-element (element x y behavior)
+  "Scroll the scroll container ELEMENT to X, Y, smoothly as BEHAVIOR and its
+scroll-behavior ask."
+  (if (smooth-behavior-p behavior element)
+      (smooth-scroll-to *window* element x y)
+      (progn (cancel-smooth-scroll element)
+             (set-element-scroll element x y))))
+
+(defun scroll-viewport (x y behavior)
+  "Scroll the page to X, Y, smoothly as BEHAVIOR and the scroll-behavior of
+the root element ask."
+  (if (smooth-behavior-p behavior (document-element (window-document *window*)))
+      (smooth-scroll-to *window* :viewport x y)
+      (progn (cancel-smooth-scroll :viewport)
+             (funcall (host-scroll-to (window-host *window*)) x y))))
+
 (defun element-scroll-to (element x y relative)
-  "element.scrollTo(x, y) or scrollTo({left, top}); RELATIVE: scrollBy."
+  "element.scrollTo(x, y) or scrollTo({left, top, behavior}); RELATIVE: scrollBy."
   (if (eq element (document-element (node-owner element)))
       (window-scroll-to x y relative)
       (multiple-value-bind (nx ny) (scroll-arguments x y)
         (let ((old (element-scroll element)))
-          (set-element-scroll element
-                              (if nx (if relative (+ (car old) nx) nx) (car old))
-                              (if ny (if relative (+ (cdr old) ny) ny) (cdr old)))))))
+          (scroll-element element
+                          (if nx (if relative (+ (car old) nx) nx) (car old))
+                          (if ny (if relative (+ (cdr old) ny) ny) (cdr old))
+                          (scroll-behavior-option x))))))
 
 (defun scroll-alignment (value default)
   "The keyword for the block or inline option of scrollIntoView()."
@@ -341,7 +505,7 @@ scrolled before that."
                        (scroll-alignment (property arg "inline") :nearest)))
               ((or (eq arg :undefined) (value-to-boolean arg)) (values :start :nearest))
               (t (values :end :nearest)))
-      (funcall (host-reveal (window-host *window*)) e block inline)))
+      (funcall (host-reveal (window-host *window*)) e block inline (scroll-behavior-option arg))))
   (:method "scrollIntoViewIfNeeded" :void (e)
     (funcall (host-reveal (window-host *window*)) e :if-needed :if-needed))
   (:method "scroll" :void (e &optional x y) (element-scroll-to e x y nil))
@@ -353,18 +517,18 @@ scrolled before that."
         (round-px (cdr (element-scroll e)))))
   (:set "scrollTop" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (funcall (host-scroll-to (window-host *window*))
-                 (nth-value 0 (funcall (host-scroll-position (window-host *window*)))) v)
-        (set-element-scroll e (car (element-scroll e)) v)))
+        (scroll-viewport (nth-value 0 (funcall (host-scroll-position (window-host *window*)))) v
+                         :auto)
+        (scroll-element e (car (element-scroll e)) v :auto)))
   (:get "scrollLeft" :num (e)
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
         (round-px (nth-value 0 (funcall (host-scroll-position (window-host *window*)))))
         (round-px (car (element-scroll e)))))
   (:set "scrollLeft" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (funcall (host-scroll-to (window-host *window*))
-                 v (nth-value 1 (funcall (host-scroll-position (window-host *window*)))))
-        (set-element-scroll e v (cdr (element-scroll e)))))
+        (scroll-viewport v (nth-value 1 (funcall (host-scroll-position (window-host *window*))))
+                         :auto)
+        (scroll-element e v (cdr (element-scroll e)) :auto)))
   (:get "scrollWidth" :num (e) (round-px (metric e :scroll-width)))
   (:get "scrollHeight" :num (e) (round-px (metric e :scroll-height)))
   (:get "clientTop" :num (e) (round-px (metric e :client-top)))

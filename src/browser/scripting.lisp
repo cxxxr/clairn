@@ -548,7 +548,8 @@ scrollIntoView() aligns (CSSOM View): :start, :end, :center, :nearest."
               start)
              (t (- end view-size)))))))
 
-(defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to)
+(defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to
+                                          (behavior :instant))
   "Scroll the scroll containers around ELEMENT and the page so that it is
 in view: aligned as BLOCK (down) and INLINE (across) ask (see
 SCROLL-ALIGNMENT-POSITION; :if-needed only as far as needed).  As Chrome
@@ -556,12 +557,18 @@ SCROLL-ALIGNMENT-POSITION; :if-needed only as far as needed).  As Chrome
 scroll-margin, and the view of each scroll container is its scrollport
 less its scroll-padding (the page: the root element's).  The page is
 scrolled with SCROLL-TO (x y), by default as the scripts scroll it; not
-when ELEMENT is inside a fixed box."
+when ELEMENT is inside a fixed box.  BEHAVIOR (:instant :smooth :auto, as
+scrollIntoView()): a scroll container (the page: the root element) that
+scrolls smoothly is put back and goes there in the next frames
+(CLAIRN.SCRIPT:SMOOTH-SCROLL-TO)."
   (page-flush page)
-  (let ((box (clairn.dom:element-box element))
-        (scrolled nil)
-        (block (or block :if-needed))
-        (inline (or inline :if-needed)))
+  (let* ((box (clairn.dom:element-box element))
+         (scrolled nil)
+         (window (page-window page))
+         (smooth '())                    ; (container . its scroll before)
+         (behavior (if window behavior :instant))
+         (block (or block :if-needed))
+         (inline (or inline :if-needed)))
     (when box
       (multiple-value-bind (mt mr mb ml) (clairn.layout:element-scroll-margins element)
         (flet ((place (x y w h vx vy vw vh node)
@@ -587,12 +594,15 @@ when ELEMENT is inside a fixed box."
                                (clairn.layout:box-border-bottom c))))
                     (multiple-value-bind (nx ny)
                         (place x y w h vx vy vw vh (clairn.layout:box-node c))
-                      (when (clairn.layout:scroll-box-by c (if nx (- nx vx) 0d0)
-                                                         (if ny (- ny vy) 0d0))
-                        (setf scrolled t)
-                        (when (page-window page)
-                          (clairn.script:note-element-scroll (clairn.layout:box-node c)
-                                                             (page-window page))))))))))
+                      (let* ((node (clairn.layout:box-node c))
+                             (before (getf (clairn.dom:node-plist node) :scroll)))
+                        (when (clairn.layout:scroll-box-by c (if nx (- nx vx) 0d0)
+                                                           (if ny (- ny vy) 0d0))
+                          (setf scrolled t)
+                          (cond ((clairn.script:smooth-behavior-p behavior node nil)
+                                 (push (cons node (or before (cons 0d0 0d0))) smooth))
+                                (window
+                                 (clairn.script:note-element-scroll node window)))))))))))
           (when scrolled (setf (page-paint-dirty page) t))
           ;; (scrolling does not move a fixed element into view)
           (unless (clairn.layout:inside-fixed-p box)
@@ -607,9 +617,16 @@ when ELEMENT is inside a fixed box."
                   (let ((f (or scroll-to (page-hook page :scroll-to)))
                         (sx (max 0d0 (or nx (page-scroll-x page))))
                         (sy (max 0d0 (or ny (page-scroll-y page)))))
-                    (if f
-                        (funcall f sx sy)
-                        (setf (page-scroll-x page) sx (page-scroll-y page) sy))))))))))))
+                    (cond ((clairn.script:smooth-behavior-p
+                            behavior (clairn.dom:document-element (page-document page)) nil)
+                           (clairn.script:smooth-scroll-to window :viewport sx sy))
+                          (f (funcall f sx sy))
+                          (t (setf (page-scroll-x page) sx (page-scroll-y page) sy))))))))
+          ;; the smooth ones go from where they were
+          (loop for (node . before) in smooth
+                for after = (getf (clairn.dom:node-plist node) :scroll)
+                do (setf (getf (clairn.dom:node-plist node) :scroll) before)
+                   (clairn.script:smooth-scroll-to window node (car after) (cdr after))))))))
 
 (defun page-history-length (page)
   "history.length for the scripts of PAGE."
@@ -642,8 +659,8 @@ when ELEMENT is inside a fixed box."
                         (funcall f x y)
                         (setf (page-scroll-x page) (max 0d0 (coerce x 'double-float))
                               (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
-     :reveal (lambda (element &optional block inline)
-               (reveal-element page element :block block :inline inline))
+     :reveal (lambda (element &optional block inline (behavior :instant))
+               (reveal-element page element :block block :inline inline :behavior behavior))
      :hit-test (lambda (x y)
                  (and (page-boxes page)
                       (clairn.layout:hit-test (page-boxes page) (+ x (page-scroll-x page))

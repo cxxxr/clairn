@@ -100,9 +100,10 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
     ;; as scrollIntoView(): the scroll containers around the target too,
     ;; and across when it is not in view (scrolling does not move a fixed
     ;; element into view)
+    ;; (smoothly as the scroll-behavior of the scroll containers asks)
     (cond ((eq target :top)
-           (funcall (host-scroll-to host) (nth-value 0 (funcall (host-scroll-position host))) 0))
-          (target (funcall (host-reveal host) target :start :nearest)))
+           (scroll-viewport (nth-value 0 (funcall (host-scroll-position host))) 0 :auto))
+          (target (funcall (host-reveal host) target :start :nearest :auto)))
     ;; the focusing steps for the target, and Tab goes on from it
     (when (element-p target)
       (focus-fragment-target *window* target))))
@@ -319,7 +320,7 @@ used (the origins used since the browser started stay as they are)."
 
 (defun scroll-arguments (x y)
   "The left and top that scrollTo(x, y) or scrollTo({left, top}) ask for:
-NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
+NIL for one that is not given."
   (let ((nx nil) (ny nil))
     (cond ((js-object-p x)
            (let ((left (property x "left")) (top (property x "top")))
@@ -332,12 +333,12 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
     (values nx ny)))
 
 (defun window-scroll-to (x y relative)
-  "scrollTo(x, y) or scrollTo({left, top}); RELATIVE: scrollBy."
+  "scrollTo(x, y) or scrollTo({left, top, behavior}); RELATIVE: scrollBy."
   (multiple-value-bind (sx sy) (scroll-position)
     (multiple-value-bind (nx ny) (scroll-arguments x y)
-      (funcall (host-scroll-to (window-host *window*))
-               (if nx (if relative (+ sx nx) nx) sx)
-               (if ny (if relative (+ sy ny) ny) sy)))))
+      (scroll-viewport (if nx (if relative (+ sx nx) nx) sx)
+                       (if ny (if relative (+ sy ny) ny) sy)
+                       (scroll-behavior-option x)))))
 
 ;;; ---- Window
 

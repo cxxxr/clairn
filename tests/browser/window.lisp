@@ -909,7 +909,7 @@ shown as they end."
 #-clysm
 (deftest element-scroll-methods-scroll-the-box
   ;; as Chrome: scrollTo, scroll and scrollBy of a scroll container take
-  ;; (x, y) or {left, top} (smooth scrolls at once here); the element gets a
+  ;; (x, y) or {left, top}; the element gets a
   ;; scroll and a scrollend event in a task, once for several scrolls.
   ;; offsetTop does not change with the scroll
   (let ((browser (open-test-browser
@@ -925,8 +925,82 @@ shown as they end."
     (clairn.browser::browser-run-loop browser)
     (is-equal "s1800,e1800" (browser-js browser "log.join()"))
     ;; across: the content of a flex box that overflows
-    (is-equal "900 600" (browser-js browser "track.scrollBy({left: 600, behavior: 'smooth'}), track.scrollWidth + ' ' + track.scrollLeft"))
+    (is-equal "900 600" (browser-js browser "track.scrollBy({left: 600}), track.scrollWidth + ' ' + track.scrollLeft"))
     (is-equal "0" (browser-js browser "track.scrollBy(-600, 0), String(track.scrollLeft)"))))
+
+#-clysm
+(deftest smooth-scroll-of-the-page-takes-frames
+  ;; as Chrome: behavior: 'smooth' (or scroll-behavior: smooth on the root
+  ;; element) does not scroll at once: the page goes there in the frames
+  ;; after, with a scroll event in each and a scrollend at the end.
+  ;; 'instant' scrolls at once, and stops a smooth scroll
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:5000px'></div><script>var log = []; onscroll = () => log.push('s'); document.onscrollend = () => log.push('e' + scrollY)</script>")))
+    (is-equal "0" (browser-js browser "scrollTo({top: 1000, behavior: 'smooth'}), String(scrollY)"))
+    (clairn.browser::browser-wait browser 150)
+    (is (< 0 (parse-integer (browser-js browser "String(scrollY)")) 1000))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "1000" (browser-js browser "String(scrollY)"))
+    (let ((log (browser-js browser "log.join('')")))
+      (is (> (length log) 5))
+      (is-equal "se1000" (subseq log (- (length log) 6)))
+      (is-equal 1 (count #\e log)))
+    ;; scroll-behavior: smooth on the root element: scrollTo(x, y), scrollBy
+    ;; and scrollTop too
+    (is-equal "1000" (browser-js browser "document.documentElement.style.scrollBehavior = 'smooth', scrollTo(0, 3000), String(scrollY)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "3000" (browser-js browser "String(scrollY)"))
+    (is-equal "3000" (browser-js browser "document.documentElement.scrollTop = 2000, String(scrollY)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "2000" (browser-js browser "String(scrollY)"))
+    ;; as far as it goes
+    (browser-js browser "scrollBy(0, 1e6)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "true" (browser-js browser "String(scrollY == document.documentElement.scrollHeight - innerHeight)"))
+    ;; an instant scroll stops it
+    (browser-js browser "scrollTo({top: 0}); scrollTo({top: 100, behavior: 'instant'})")
+    (is-equal "100" (browser-js browser "String(scrollY)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "100" (browser-js browser "String(scrollY)"))))
+
+#-clysm
+(deftest smooth-scroll-of-a-scroll-container
+  ;; as Chrome: a scroll container scrolls smoothly as behavior or its
+  ;; scroll-behavior ask; scroll events as it goes, one scrollend at the end
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=box style='height:200px;overflow:auto'><div style='height:3000px'></div></div><script>var log = []; box.onscroll = () => log.push('s'); box.onscrollend = () => log.push('e' + box.scrollTop)</script>")))
+    (is-equal "0" (browser-js browser "box.scrollTo({top: 800, behavior: 'smooth'}), String(box.scrollTop)"))
+    (clairn.browser::browser-wait browser 150)
+    (is (< 0 (parse-integer (browser-js browser "String(box.scrollTop)")) 800))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "800" (browser-js browser "String(box.scrollTop)"))
+    (let ((log (browser-js browser "log.join('')")))
+      (is (> (length log) 5))
+      (is-equal "se800" (subseq log (- (length log) 5)))
+      (is-equal 1 (count #\e log)))
+    (is-equal "800" (browser-js browser "box.style.scrollBehavior = 'smooth', box.scrollTop = 100, String(box.scrollTop)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "100" (browser-js browser "String(box.scrollTop)"))
+    (is-equal "50" (browser-js browser "box.scrollBy({top: -50, behavior: 'instant'}), String(box.scrollTop)"))))
+
+#-clysm
+(deftest smooth-scroll-into-view-and-to-a-fragment
+  ;; as Chrome: scrollIntoView({behavior: 'smooth'}) scrolls the scroll
+  ;; containers and the page smoothly to where an instant one goes; a
+  ;; fragment does as the scroll-behavior of the root element asks
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='height:1000px'></div><div id=box style='height:200px;overflow:auto'><div style='height:1000px'></div><p id=item style='margin:0;height:20px'>x</p><div style='height:1000px'></div></div><div style='height:2000px'></div><p id=far style='margin:0'>far</p><div style='height:2000px'></div>")))
+    (flet ((state () (browser-js browser "box.scrollTop + ',' + scrollY")))
+      (browser-js browser "item.scrollIntoView({behavior: 'smooth'})")
+      (is-equal "0,0" (state))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "1000,1000" (state))
+      (browser-js browser "scrollTo(0, 0); box.scrollTop = 0; item.scrollIntoView()")
+      (is-equal "1000,1000" (state))
+      (browser-js browser "scrollTo(0, 0); document.documentElement.style.scrollBehavior = 'smooth'; location.hash = '#far'")
+      (is-equal "0,0" (browser-js browser "box.scrollTop = 0, state = box.scrollTop + ',' + scrollY"))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "0,3200" (state)))))
 
 #-clysm
 (deftest scroll-into-view-aligns-in-scroll-containers
