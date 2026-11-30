@@ -3,7 +3,17 @@
 ;;;; (decode octets "Shift_JIS") => string.  Malformed input becomes U+FFFD,
 ;;;; as the standard's "replacement" error mode says.
 
-(in-package :clairn.encoding)
+(defpackage :clairn/encoding/decode
+  (:use :cl :clairn.util)
+  (:import-from :clairn/encoding/tables
+                #:*single-byte-indexes* #:*index-jis0208-source* #:*index-jis0212-source*
+                #:*index-euc-kr-source* #:*index-big5-source* #:*index-gb18030-source*
+                #:*gb18030-ranges*)
+  (:import-from :clairn/encoding/labels #:*encoding-labels*)
+  (:export #:get-encoding #:decode #:sniff-bom #:decode-utf8 #:encode-utf8
+           #:utf8-decode-without-bom
+           #:make-stream-decoder #:stream-decode #:stream-decoder-reset))
+(in-package :clairn/encoding/decode)
 
 ;;; ---- labels
 

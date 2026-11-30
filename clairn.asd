@@ -5,23 +5,32 @@
 ;;;; its tests (clairn/core-tests, ...); "clairn" is the whole browser and
 ;;;; "clairn/tests" every test.
 
+;;;
+;;; The source is moving to one package for each file (docs/packages.md):
+;;; "clairn" is a package-inferred system, and the system of a file is the
+;;; name of its package, clairn/ and its path under src/ (clairn/encoding/decode
+;;; is src/encoding/decode.lisp).  The parts not moved yet are listed below as
+;;; ever; register-system-packages names the system of their packages.
+
+(defsystem "clairn/util"
+  :description "Small utilities shared by every part"
+  :pathname "src/"
+  :components ((:file "util")))
+
+(register-system-packages "clairn/util" '(:clairn.util))
+
 (defsystem "clairn/core"
   :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
   :depends-on ((:feature :sbcl "cl+ssl")
                (:feature :sbcl "cffi")
-               (:feature :sbcl "sb-bsd-sockets"))
+               (:feature :sbcl "sb-bsd-sockets")
+               "clairn/util"
+               "clairn/encoding")
   :pathname "src/"
   :serial t
-  :components ((:file "util")
-               (:file "test")
+  :components ((:file "test")
                (:file "url")
                (:file "json")
-               (:module "encoding"
-                :serial t
-                :components ((:file "package")
-                             (:file "tables")
-                             (:file "labels")
-                             (:file "decode")))
                (:module "platform"
                 :serial t
                 :components ((:file "package")
@@ -325,6 +334,7 @@
 
 (defsystem "clairn"
   :description "A web browser written from scratch in Common Lisp"
+  :class :package-inferred-system
   :license "MIT"
   :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/layout" "clairn/paint"
                "clairn/script")

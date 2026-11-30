@@ -1,0 +1,45 @@
+# パッケージとファイル
+
+ソースを「1 つのファイルが 1 つのパッケージを定義する」形に、部品ごとに段階的に移している。
+この文書はその決まりと、どこまで移したかを書く。
+
+## clysm と package-inferred-system
+
+clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `package-inferred-system` をそのまま使える。
+`clysm build`(`scripts/test-clysm`、`scripts/clysm-build` が使う)も、主システムが package-inferred で、
+同じ `.asd` に `:components` で並べた従来のシステムが混ざっていても読める(SBCL と clysm の両方で確かめた)。
+ファイルごとのシステムになっても、`clysm build` は全体を 1 つのモジュールにまとめるので、ファイルの間の呼び出しは遅くならない。
+
+## 決まり
+
+- **名前はパスから付ける。** `src/css/cascade.lisp` のパッケージは `clairn/css/cascade`。
+  package-inferred-system ではパッケージ名がそのままシステム名になる(主システム `clairn` の `:pathname` が `src/`)。
+- **ファイルの先頭で `defpackage` し、すぐ `in-package` する。** ほかのファイルで `in-package` しない。
+- **`:use` は `:cl` と `:clairn.util` だけ。** ほかのパッケージの名前は `:import-from` で一つずつ書く。
+  ほかのファイルが使う名前は `:export` する。ASDF は `:use` と `:import-from` から依存を読み取るので、
+  `:serial t` や `:depends-on` は書かない(パッケージの接頭辞 `pkg:name` だけで参照すると依存が読まれない)。
+- **部品の入口は `src/<部品>.lisp`(パッケージ `clairn/<部品>`)。** 部品の外が使う名前を中のファイルから
+  `:import-from` して `:export` し直すだけで、コードは書かない。今までの名前(`clairn.encoding` など)は
+  入口の `:nicknames` に残すので、呼ぶ側はそのまま動く。呼ぶ側を新しい名前に直し終えたら nickname を消してよい。
+- **まだ移していない部品は今の形のまま。** `clairn.asd` に `:components` で並べ、移した部品は
+  `:depends-on` に入口の名前(`"clairn/encoding"`)で書く。移した部品が使う、まだ移していないパッケージは
+  `register-system-packages` でシステムの名前を教える(例: `clairn.util` は `"clairn/util"`)。
+- **生成するファイル**(`tables.lisp` など)は、生成するスクリプトが `defpackage` も出す。
+- `scripts/lint` の「`clairn.util` の名前を定義しない」の検査はそのまま使う(各ファイルのパッケージも
+  `clairn.util` を `:use` するので、意味は変わらない)。
+
+## 移す手順(1 部品)
+
+1. 部品のファイルごとに `defpackage` を書き、`in-package` を直す。`package.lisp` は消し、入口 `src/<部品>.lisp` を作る。
+2. 関数の中身は変えない。ファイルの間でコードを動かさない(必要なら別のコミット)。
+3. `clairn.asd` から部品の `:components` を消し、使っていたシステムの `:depends-on` に入口を書く。
+4. `scripts/test-sbcl`、`scripts/test-clysm`、`scripts/lint`、`scripts/check-layout-tests`、`scripts/clysm-build` を通す。
+
+順は葉から根へ: encoding、bidi、compress、crypto、regex、url/json/util、net、html、canvas、css、layout、paint、js、script、browser。
+テスト(`tests/`)は本体が終わってから同じ形にする。
+
+## 移した部品
+
+| 部品 | 入口 | 備考 |
+|------|------|------|
+| encoding | `clairn/encoding`(nickname `clairn.encoding`) | `src/util.lisp` を `clairn/util` システムに分けた |
