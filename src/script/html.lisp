@@ -441,7 +441,7 @@ value; NIL when layout should use the attributes."
     "object" "svg" "meter" "progress")
   "Elements a selection takes as one thing (Chrome stops a selection after them).")
 
-(defun rendered-text (element &optional span trim end-space)
+(defun rendered-text (element &optional span trim end-space start-space)
   "An approximation of innerText from the computed styles.  SPAN: a
 function of a text node that gives the part of its data to take (start
 and end in characters) or NIL, and of an element, whether it is taken
@@ -453,7 +453,8 @@ the last content of the page, which Chrome moves back to the last place
 the caret can be (what comes after it is left out).  END-SPACE: a
 collapsible space at the end is kept (content follows it in its line or
 the line wraps there); a selection that starts after content keeps the
-space at its start too."
+space at its start too.  START-SPACE: content comes before the start of
+the selection in its line (a collapsible space at the start is kept)."
   (flush-layout)
   (if (null (element-style element))
       (text-content element)
@@ -471,12 +472,14 @@ space at its start too."
                  (newlines (n)
                    (when any (setf pending (max pending n))))
                  (block-start ()
+                   (setf start-space nil)
                    (when (eq last-space :pending) (setf last-space t))
                    (if selection
                        (when (and any (not (last-newline-p))) (put #\Newline))
                        (newlines 1))
                    (setf last-space t))
                  (block-end (p)
+                   (setf start-space nil)
                    (when (eq last-space :pending) (setf last-space t))
                    (if selection
                        (when any
@@ -517,9 +520,12 @@ space at its start too."
                                   ;; (a space after content before the
                                   ;; selection is rendered)
                                   (when (and selection collapse (not any) (eq last-space t)
-                                             (< 0 start (1+ (length data)))
-                                             (not (ascii-whitespace-p (char data (1- start)))))
+                                             (or start-space
+                                                 (and (< 0 start (1+ (length data)))
+                                                      (not (ascii-whitespace-p
+                                                            (char data (1- start)))))))
                                     (setf last-space nil))
+                                  (setf start-space nil)
                                   (emit (subseq data start end) collapse)))))))
                        ((element-p child)
                         (let* ((style (element-style child))

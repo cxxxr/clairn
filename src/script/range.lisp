@@ -1097,8 +1097,74 @@ rendered (white space collapsed, line breaks between blocks), as innerText."
                              ;; follows it in its block (one where the line
                              ;; wraps too)
                              (content-after-p (dom-range-end-node r)
-                                              (dom-range-end-offset r) t))
+                                              (dom-range-end-offset r) t)
+                             ;; a space at the start is rendered when
+                             ;; content comes before it in its line
+                             (content-before-p (dom-range-start-node r)
+                                               (dom-range-start-offset r)))
               (range-text r))))))
+
+(defun content-before-p (node offset)
+  "True when the first character before the boundary point (NODE, OFFSET)
+in its block and line is rendered content (not a collapsible space, which
+would take the place of a space after the point): text, or a replaced
+element."
+  (labels ((stop-p (element)
+             ;; the start of the line: a block, a line break or the root
+             (let ((style (element-style element)))
+               (or (null style)
+                   (string= (element-local-name element) "br")
+                   (not (member (svref style clairn.css:+display+)
+                                '(:inline :contents :ruby :ruby-text))))))
+           (hidden-p (element)
+             (let ((style (element-style element)))
+               (or (null style) (eq (svref style clairn.css:+display+) :none)
+                   (member (element-local-name element)
+                           '("script" "style" "noscript" "template" "head")
+                           :test #'string=))))
+           (text-before (text end)
+             ;; :content, :space or NIL (nothing there)
+             (let ((data (text-data text)))
+               (when (plusp end)
+                 (if (ascii-whitespace-p (char data (1- end))) :space :content))))
+           (previous (n)
+             ;; the node before N in reverse tree order, its descendants
+             ;; after it; NIL at the start of the line
+             (let ((p (node-previous-sibling n)))
+               (if p
+                   (loop (if (and (element-p p) (not (hidden-p p))
+                                  (not (stop-p p))
+                                  (not (member (element-local-name p) *replaced-elements*
+                                               :test #'string=))
+                                  (node-last-child p))
+                             (setf p (node-last-child p))
+                             (return p)))
+                   (let ((parent (node-parent n)))
+                     (and (element-p parent) (not (stop-p parent))
+                          (previous parent)))))))
+    (let ((n (cond ((text-p node)
+                    (let ((r (text-before node (min (units-offset-chars node offset)
+                                                    (length (text-data node))))))
+                      (when r (return-from content-before-p (eq r :content))))
+                    (previous node))
+                   ((plusp offset)
+                    (let ((c (node-first-child node)))
+                      (dotimes (i (1- offset)) (setf c (node-next-sibling c)))
+                      c))
+                   ((element-p node)
+                    (and (not (stop-p node)) (previous node))))))
+      (loop while n
+            do (cond ((text-p n)
+                      (let ((parent (node-parent n)))
+                        (when (and (element-p parent) (element-style parent))
+                          (let ((r (text-before n (length (text-data n)))))
+                            (when r (return (eq r :content)))))))
+                     ((not (element-p n)))
+                     ((hidden-p n))
+                     ((member (element-local-name n) *replaced-elements* :test #'string=)
+                      (return t))
+                     ((stop-p n) (return nil)))
+               (setf n (previous n))))))
 
 (defun inline-display-p (element)
   (let ((style (element-style element)))

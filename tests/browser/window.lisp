@@ -1540,6 +1540,16 @@ shown as they end."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest selection-text-keeps-a-space-after-content-at-its-start
+  ;; as Chrome: a selection from the space at the start of a text node
+  ;; keeps it when content comes before it in its line, not when a space
+  ;; or the start of the block does
+  (let ((browser (open-test-browser
+                  "<div id=a><span>ab</span><span>ww</span> same</div><div id=b><span>ab </span> same</div><div id=c> same</div><div id=d><img width=5 height=5> x</div>")))
+    (is-equal "[\" same\",\"same\",\"same\",\" x\",\"ww same\"]"
+              (browser-js browser "var s = getSelection(), out = []; for (var e of [a, b, c]) { s.setBaseAndExtent(e.lastChild, 0, e.lastChild, 5); out.push(s.toString()) } s.setBaseAndExtent(d.lastChild, 0, d.lastChild, 2); out.push(s.toString()); s.setBaseAndExtent(a.childNodes[1].firstChild, 0, a.lastChild, 5); out.push(s.toString()); JSON.stringify(out)"))))
+
+#-clysm
 (deftest pressing-and-dragging-in-a-text-field
   ;; as Chrome: the caret goes where the field is pressed (not to the
   ;; end), a drag selects (selectionchange at the field), a double click
