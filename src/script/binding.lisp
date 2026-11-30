@@ -513,7 +513,39 @@ the global object, else NIL."
 be called inside (see JS-ENTRY)."
   `(call-with-window ,window (lambda () ,@body)))
 
+(defvar *draining-frames* nil)
+
 (defun microtask-checkpoint (window)
+  "Run the microtasks of WINDOW, then those that the frames of its page (and
+its parents) queued meanwhile: a function of a frame called by the page
+queues its jobs in the realm of the frame (HTML: the frames share one
+microtask queue)."
+  (%microtask-checkpoint window)
+  (unless *draining-frames*
+    (let ((*draining-frames* t))
+      (loop repeat 1000
+            for found = nil
+            do (dolist (w (page-windows window))
+                 (when (and (not (window-closed w))
+                            (clairn.js::realm-microtasks-head (window-realm w))
+                            (not (wdata :in-checkpoint w)))
+                   (setf found t)
+                   (with-window (w) (%microtask-checkpoint w))))
+            while found))))
+
+(defun page-windows (window)
+  "WINDOW's top window and all the frames under it."
+  (let ((top window))
+    (loop while (wdata :parent-window top)
+          do (setf top (wdata :parent-window top)))
+    (let ((result '()) (todo (list top)))
+      (loop while todo
+            do (let ((w (pop todo)))
+                 (push w result)
+                 (dolist (f (wdata :frames w)) (push f todo))))
+      (nreverse result))))
+
+(defun %microtask-checkpoint (window)
   (unless (wdata :in-checkpoint window)
     (setf (wdata :in-checkpoint window) t)
     ;; microtasks that keep queuing microtasks are stopped like a long script

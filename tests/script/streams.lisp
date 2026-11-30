@@ -45,6 +45,22 @@
     "out = []; const [b1, b2] = new ReadableStream({ type: 'bytes', start(c) { c.enqueue(new Uint8Array([1, 2])); c.close(); } }).tee(); b1.getReader({ mode: 'byob' }).read(new Uint8Array(4)).then(r => collect(b2).then(v => out.push(Array.from(r.value).join('.') + '/' + v))); 'x'" "x"
     "out.join()" "1.2/1.2"))
 
+(deftest streams-transfer-patched-then-and-realms
+  (js-all "<!doctype html><body><iframe id=f></iframe></body>"
+    *streams-helpers* "x"
+    ;; the buffers given to enqueue() and read(view) are transferred (detached), not copied
+    "out = []; (async () => { const rs = new ReadableStream({ type: 'bytes', start(c) { const ch = new Uint8Array([1, 2, 3]); c.enqueue(ch); out.push(ch.buffer.detached); c.close(); } }); const r = rs.getReader({ mode: 'byob' }); const v = new Uint8Array(new ArrayBuffer(8), 2, 4); const p = r.read(v); out.push(v.buffer.detached); const res = await p; out.push(res.value.byteOffset + ':' + res.value.byteLength + ':' + res.value.buffer.byteLength); })(); 'x'" "x"
+    "out.join()" "true,true,2:3:8"
+    ;; a Blob's bytes stay when it is read as a stream
+    "out = []; const b = new Blob(['ab']); collect(b.stream()).then(() => b.text()).then(t => out.push(t)); 'x'" "x"
+    "out.join()" "ab"
+    ;; the streams do not call a patched Promise.prototype.then
+    "out = []; const then = Promise.prototype.then; let calls = 0; Promise.prototype.then = function (...a) { calls++; return then.apply(this, a); }; const [t1, t2] = new ReadableStream({ start(c) { c.enqueue('a'); c.close(); } }).tee(); const r1 = t1.getReader(), r2 = t2.getReader(); r1.read(); r2.read(); new ReadableStream({ start(c) { c.enqueue(1); c.close(); } }).pipeTo(new WritableStream()); Promise.prototype.then = then; setTimeout(() => out.push(calls), 0); 'x'" "x"
+    "out.join()" "0"
+    ;; a reader of this realm on a stream of a frame, and the jobs the frame queues
+    "out = []; const FW = f.contentWindow; const fs = new FW.ReadableStream({ start(c) { c.enqueue('z'); c.close(); } }); const fr = ReadableStream.prototype.getReader.call(fs); out.push(fr instanceof FW.ReadableStreamDefaultReader); fr.read().then(r => out.push(r.value + r.done)); const ts = new FW.TransformStream(); ts.readable.getReader().read().then(r => out.push(r.value)); ts.writable.getWriter().write('w'); 'x'" "x"
+    "out.join()" "true,zfalse,w"))
+
 (deftest writable-and-transform-streams
   (js-all "<!doctype html><body></body>"
     *streams-helpers* "x"
