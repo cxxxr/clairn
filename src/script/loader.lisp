@@ -212,11 +212,13 @@ the page was left, given back to the form controls in a task."
       (setf (window-parser window) parser)
       (unwind-protect (clairn.html:run-parser parser)
         (setf (window-parser window) nil))
+      ;; The parsing ends: interactive, then the deferred and module scripts
+      ;; run before DOMContentLoaded.
+      (set-ready-state window "interactive")
+      (call-helper "setTiming" (js-string "domInteractive"))
       (dolist (element (reverse (wdata :deferred-scripts)))
         (run-pending-script element))
       (setf (wdata :deferred-scripts) '())
-      (set-ready-state window "interactive")
-      (call-helper "setTiming" (js-string "domInteractive"))
       (fire-event document "DOMContentLoaded" :bubbles t)
       (call-helper "setTiming" (js-string "domContentLoadedEventEnd"))
       (dolist (element (reverse (wdata :async-scripts)))

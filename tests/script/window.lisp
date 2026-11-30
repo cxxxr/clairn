@@ -101,17 +101,17 @@
     "var host = document.createElement('div'); var root = host.attachShadow({mode: 'open'}); root.innerHTML = '<slot></slot>'; (host.shadowRoot === root) + root.host.tagName + root.childNodes.length + root.mode" "trueDIV1open"))
 
 (deftest script-loading
-  (let ((w (make-test-window "<!doctype html><head><script>var order = ['head']; document.addEventListener('DOMContentLoaded', () => order.push('DCL')); window.addEventListener('load', () => order.push('load'));</script>
-<script defer src='data:text/javascript,order.push(\"defer\")'></script>
+  (let ((w (make-test-window "<!doctype html><head><script>var order = ['head']; document.addEventListener('DOMContentLoaded', () => order.push('DCL')); window.addEventListener('load', () => order.push('load')); document.addEventListener('readystatechange', () => order.push('rs-' + document.readyState));</script>
+<script defer src='data:text/javascript,order.push(\"defer-\" + document.readyState)'></script>
 <script src='data:text/javascript,order.push(\"external\" + (document.currentScript.src.length > 0))'></script></head>
 <body><script>order.push('body' + document.body.childNodes.length + document.readyState); document.write('<p id=w>written</p>');</script>
 <script type='text/template'>order.push('template')</script>
-<script type=module>order.push('module' + (document.currentScript === null))</script>
+<script type=module>order.push('module' + (document.currentScript === null) + document.readyState)</script>
 <script>order.push('after-write' + !!document.getElementById('w'))</script>
 <script>throw new Error('one bad script')</script>
 <script>order.push('still running')</script>
 <noscript><p id=ns>no script</p></noscript></body>")))
-    (is-equal "head,externaltrue,body1loading,after-writetrue,still running,defer,moduletrue,DCL,load"
+    (is-equal "head,externaltrue,body1loading,after-writetrue,still running,rs-interactive,defer-interactive,moduletrueinteractive,DCL,rs-complete,load"
               (js w "order.join()"))
     (is-equal "null" (js w "String(document.getElementById('ns'))"))
     (is-equal 1 (length (clairn.script:window-errors w)))
