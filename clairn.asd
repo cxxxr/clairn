@@ -64,7 +64,8 @@
                (:file "compress")
                (:file "bidi")
                (:file "svg-colors")
-               (:file "stages")))
+               (:file "stages")
+               (:file "octets")))
 
 ;;; ---- HTML parser
 

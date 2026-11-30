@@ -1003,7 +1003,7 @@ failure."
               (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4))))))) (error () nil)))
 
 (defun svg-octets-search (string octets &key (start 0))
-  (search (map '(vector (unsigned-byte 8)) #'char-code string) octets :start2 start))
+  (search-octets (map '(vector (unsigned-byte 8)) #'char-code string) octets :start start))
 
 (defun svg-file-viewports-p (octets)
   "True when OCTETS may be an SVG file that SVG-FILE-VIEWPORTS-IMAGE draws."
@@ -1109,11 +1109,11 @@ and its markers written where they are drawn, when the platform's
 rasterizer does not do that itself; else OCTETS."
   (let ((use (map '(vector (unsigned-byte 8)) #'char-code "<use"))
         (svg (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
-    (if (and (search svg octets :end2 (min (length octets) 1024))
-             (or (and (not (clairn.platform:svg-use-supported-p)) (search use octets))
+    (if (and (search-octets svg octets :end (min (length octets) 1024))
+             (or (and (not (clairn.platform:svg-use-supported-p)) (search-octets use octets))
                  (and (not (clairn.platform:svg-marker-supported-p))
-                      (search (map '(vector (unsigned-byte 8)) #'char-code "<marker")
-                              octets))))
+                      (search-octets (map '(vector (unsigned-byte 8)) #'char-code "<marker")
+                                     octets))))
         (or (svg-file-with-uses-expanded octets) octets)
         octets)))
 

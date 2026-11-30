@@ -972,6 +972,6 @@ drawn over it."
 (defun svg-octets-with-text-p (octets)
   (let ((svg (map '(vector (unsigned-byte 8)) #'char-code "<svg"))
         (text (map '(vector (unsigned-byte 8)) #'char-code "<text")))
-    (and (search svg octets :end2 (min (length octets) 1024))
-         (search text octets)
+    (and (search-octets svg octets :end (min (length octets) 1024))
+         (search-octets text octets)
          t)))

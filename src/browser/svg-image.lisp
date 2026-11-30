@@ -595,6 +595,6 @@ them drawn (only data: URLs: an SVG shown as an image loads nothing)."
   "True when OCTETS look like an SVG file that contains TAG (\"<image\")."
   (let ((svg (map '(vector (unsigned-byte 8)) #'char-code "<svg"))
         (tag (map '(vector (unsigned-byte 8)) #'char-code tag)))
-    (and (search svg octets :end2 (min (length octets) 1024))
-         (search tag octets)
+    (and (search-octets svg octets :end (min (length octets) 1024))
+         (search-octets tag octets)
          t)))

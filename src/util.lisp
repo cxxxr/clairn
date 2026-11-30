@@ -230,12 +230,33 @@
 
 (defun search-octets (needle haystack &key (start 0) (end (length haystack)))
   "Position of the octet sequence NEEDLE in HAYSTACK, or NIL."
-  (let ((n (length needle)))
-    (loop for i from start to (- end n)
-          do (when (dotimes (j n t)
-                     (unless (= (aref needle j) (aref haystack (+ i j)))
-                       (return nil)))
-               (return i)))))
+  (if (and (typep needle '(simple-array (unsigned-byte 8) (*)))
+           (typep haystack '(simple-array (unsigned-byte 8) (*))))
+      (search-simple-octets needle haystack start end)
+      (let ((n (length needle)))
+        (loop for i from start to (- end n)
+              do (when (dotimes (j n t)
+                         (unless (= (aref needle j) (aref haystack (+ i j)))
+                           (return nil)))
+                   (return i))))))
+
+(defun search-simple-octets (needle haystack start end)
+  ;; (the files of images are searched for the tags of SVG: megabytes)
+  (declare (type (simple-array (unsigned-byte 8) (*)) needle haystack)
+           (fixnum start end)
+           (optimize (speed 3) (safety 0)))
+  (let ((n (length needle))
+        (end (min end (length haystack))))
+    (if (zerop n)
+        (and (<= start end) start)
+        (let ((first (aref needle 0))
+              (last (- end n)))
+          (declare (fixnum last))
+          (loop for i of-type fixnum from start to last
+                do (when (and (= (aref haystack i) first)
+                              (loop for j of-type fixnum from 1 below n
+                                    always (= (aref needle j) (aref haystack (+ i j)))))
+                     (return i)))))))
 
 ;;; ---- lists and tables
 

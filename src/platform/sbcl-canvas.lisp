@@ -271,34 +271,39 @@ NIL when it cannot be decoded."
   (when (svg-octets-p octets)
     (setf octets (svg-for-rasterizer octets)))
   (when (plusp (length octets))
-    (handler-case
-        (cffi:with-foreign-object (buffer :uint8 (length octets))
-          (dotimes (i (length octets))
-            (setf (cffi:mem-aref buffer :uint8 i) (aref octets i)))
-          (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem" :pointer buffer
-                                                                :int (length octets) :pointer))
-                 (surface (if (cffi:null-pointer-p rw)
-                              rw
-                              (cffi:foreign-funcall "IMG_Load_RW" :pointer rw :int 1 :pointer))))
-            (unless (cffi:null-pointer-p surface)
-              (let ((converted (cffi:foreign-funcall "SDL_ConvertSurfaceFormat"
-                                                     :pointer surface
-                                                     :uint32 #x16362004    ; ARGB8888
-                                                     :uint32 0 :pointer)))
-                (cffi:foreign-funcall "SDL_FreeSurface" :pointer surface :void)
-                (unless (cffi:null-pointer-p converted)
-                  (let* ((w (cffi:mem-ref converted :int 16))
-                         (h (cffi:mem-ref converted :int 20))
-                         (pitch (cffi:mem-ref converted :int 24))
-                         (source (cffi:mem-ref converted :pointer 32))
-                         (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
-                    (dotimes (y h)
-                      (dotimes (x w)
-                        (setf (aref pixels (+ (* y w) x))
-                              (cffi:mem-ref source :uint32 (+ (* y pitch) (* 4 x))))))
-                    (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
-                    (make-image :width w :height h :data pixels)))))))
-      (error () nil))))
+    (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+      (handler-case
+          ;; (SDL reads the octets where they are, and the rows of pixels are
+          ;; copied whole: byte by byte, it took longer than the decoding)
+          (sb-sys:with-pinned-objects (octets)
+            (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem"
+                                             :pointer (sb-sys:vector-sap octets)
+                                             :int (length octets) :pointer))
+                   (surface (if (cffi:null-pointer-p rw)
+                                rw
+                                (cffi:foreign-funcall "IMG_Load_RW" :pointer rw :int 1 :pointer))))
+              (unless (cffi:null-pointer-p surface)
+                (let ((converted (cffi:foreign-funcall "SDL_ConvertSurfaceFormat"
+                                                       :pointer surface
+                                                       :uint32 #x16362004 ; ARGB8888
+                                                       :uint32 0 :pointer)))
+                  (cffi:foreign-funcall "SDL_FreeSurface" :pointer surface :void)
+                  (unless (cffi:null-pointer-p converted)
+                    (let* ((w (cffi:mem-ref converted :int 16))
+                           (h (cffi:mem-ref converted :int 20))
+                           (pitch (cffi:mem-ref converted :int 24))
+                           (source (cffi:mem-ref converted :pointer 32))
+                           (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
+                      (sb-sys:with-pinned-objects (pixels)
+                        (let ((base (sb-sys:vector-sap pixels)))
+                          (dotimes (y h)
+                            (cffi:foreign-funcall "memcpy"
+                                                  :pointer (sb-sys:sap+ base (* 4 y w))
+                                                  :pointer (cffi:inc-pointer source (* y pitch))
+                                                  :unsigned-long (* 4 w) :pointer))))
+                      (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
+                      (make-image :width w :height h :data pixels)))))))
+        (error () nil)))))
 
 (defun canvas-draw-image (canvas image x y w h)
   "Draw IMAGE scaled to the rectangle X,Y,W,H."
@@ -1087,7 +1092,7 @@ masks it too."
 (defun svg-octets-p (octets)
   "True when the file in OCTETS looks like an SVG document."
   (let ((tag (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
-    (search tag octets :end2 (min (length octets) 1024))))
+    (search-octets tag octets :end (min (length octets) 1024))))
 
 (defun svg-use-supported-p ()
   "False: the rasterizer does not follow <use> (the caller expands them)."
