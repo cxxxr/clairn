@@ -1142,6 +1142,24 @@ rasterizer does not do that itself; else OCTETS."
           (scan (clairn.dom:attr-value a)))))
     ids))
 
+(defun svg-resource-markup (element)
+  "The markup of the SVG elements that ELEMENT refers to by url(#id) or
+href (gradients, patterns...), and of those they refer to, to put in the
+<defs> of an <svg> drawing ELEMENT's content alone."
+  (let ((document (clairn.dom:node-document element))
+        (queue (svg-referenced-ids element))
+        (seen '()))
+    (with-output-to-string (out)
+      (loop while (and queue (< (length seen) 64))
+            do (let* ((id (pop queue))
+                      (target (and (not (member id seen :test #'string=))
+                                   (clairn.dom:get-element-by-id document id))))
+                 (push id seen)
+                 (when (and target (not (eq target element))
+                            (eq (clairn.dom:element-namespace target) :svg))
+                   (write-string (clairn.dom:outer-html target) out)
+                   (setf queue (append queue (svg-referenced-ids target)))))))))
+
 (defvar *svg-mask-elements* (make-hash-table :test 'equal)
   "The markup of a <mask> made into an <svg> (SVG-CSS-MASK) -> its element.")
 
@@ -1150,10 +1168,9 @@ rasterizer does not do that itself; else OCTETS."
 mask's region, and that region in px from the corner of the box: (values
 text x y width height).  The elements its content refers to (gradients,
 patterns...) are copied into its <defs>."
-  (let ((document (clairn.dom:node-document mask))
-         (bounding (not (equal (clairn.dom:get-attribute mask "maskUnits") "userSpaceOnUse")))
-         (content-bounding (equal (clairn.dom:get-attribute mask "maskContentUnits")
-                                  "objectBoundingBox")))
+  (let ((bounding (not (equal (clairn.dom:get-attribute mask "maskUnits") "userSpaceOnUse")))
+        (content-bounding (equal (clairn.dom:get-attribute mask "maskContentUnits")
+                                 "objectBoundingBox")))
     (flet ((region (name default reference)
              (let ((v (clairn.dom:get-attribute mask name)))
                (coerce (or (and v (if bounding
@@ -1163,23 +1180,12 @@ patterns...) are copied into its <defs>."
                        'double-float))))
       (let ((x (region "x" -1/10 w)) (y (region "y" -1/10 h))
             (rw (region "width" 12/10 w)) (rh (region "height" 12/10 h))
-            (resources '()) (seen '()))
-        ;; the elements referred to, and those they refer to
-        (let ((queue (svg-referenced-ids mask)))
-          (loop while (and queue (< (length seen) 64))
-                do (let* ((id (pop queue))
-                          (target (and (not (member id seen :test #'string=))
-                                       (clairn.dom:get-element-by-id document id))))
-                     (push id seen)
-                     (when (and target (not (eq target mask))
-                                (eq (clairn.dom:element-namespace target) :svg))
-                       (push (clairn.dom:outer-html target) resources)
-                       (setf queue (append queue (svg-referenced-ids target)))))))
+            (resources (svg-resource-markup mask)))
         (values
          (with-output-to-string (out)
            (format out "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"~,3F\" height=\"~,3F\" viewBox=\"~,3F ~,3F ~,3F ~,3F\" preserveAspectRatio=\"none\"><defs>"
                    rw rh x y rw rh)
-           (dolist (r (reverse resources)) (write-string r out))
+           (write-string resources out)
            (write-string "</defs><g" out)
            ;; the presentation attributes of the <mask> (its content
            ;; inherits them)

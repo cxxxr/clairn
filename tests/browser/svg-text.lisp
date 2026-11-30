@@ -325,6 +325,49 @@ ones), with how many there are; NIL when there are none."
     (is-equal #xffffff (logand (svg-pixel browser 60 25) #xffffff))))
 
 #-clysm
+(deftest svg-filter-primitives-and-subregions
+  ;; the subregion (x y width height) of a primitive clips its result
+  (let ((image (svg-file-image "width='100' height='100'><filter id='f' x='0' y='0' width='1' height='1'><feFlood flood-color='#00ff00' x='20' y='20' width='40' height='30'/><feComposite in2='SourceGraphic'/></filter><rect width='100' height='100' fill='#f00' filter='url(#f)'/></svg>")))
+    (is-equal #xff00ff00 (image-pixel image 30 30))
+    (is-equal #xffff0000 (image-pixel image 70 30))
+    (is-equal #xffff0000 (image-pixel image 30 60)))
+  ;; feTile repeats the subregion of its input (the union of those of a
+  ;; feMerge's inputs)
+  (let ((image (svg-file-image "width='100' height='100'><filter id='f' x='0' y='0' width='1' height='1'><feFlood flood-color='#f00' x='10' y='10' width='10' height='10' result='a'/><feFlood flood-color='#00f' x='20' y='10' width='10' height='10' result='b'/><feMerge><feMergeNode in='a'/><feMergeNode in='b'/></feMerge><feTile/></filter><rect width='100' height='100' fill='#000' filter='url(#f)'/></svg>")))
+    (is-equal #xffff0000 (image-pixel image 35 35))
+    (is-equal #xff0000ff (image-pixel image 45 75))
+    (is-equal #xff0000ff (image-pixel image 5 5))
+    (is-equal #xffff0000 (image-pixel image 55 5)))
+  ;; feConvolveMatrix: the identity kernel; an edge detector leaves a
+  ;; flat area transparent
+  (let ((image (svg-file-image "width='100' height='50'><filter id='i' x='0' y='0' width='1' height='1'><feConvolveMatrix order='3' kernelMatrix='0 0 0 0 1 0 0 0 0'/></filter><filter id='e' x='0' y='0' width='1' height='1'><feConvolveMatrix order='3' kernelMatrix='1 1 1 1 -8 1 1 1 1' edgeMode='none'/></filter><rect width='50' height='50' fill='#f00' filter='url(#i)'/><rect x='50' width='50' height='50' fill='#f00' filter='url(#e)'/></svg>")))
+    (is-equal #xffff0000 (image-pixel image 25 25))
+    (is-equal 0 (ldb (byte 8 24) (image-pixel image 75 25))))
+  ;; feDiffuseLighting: a flat surface lit from above has the light's
+  ;; color; feSpecularLighting's alpha is that of its brightest channel
+  (let ((image (svg-file-image "width='100' height='50'><filter id='d' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'><feDiffuseLighting lighting-color='#00ff00'><feDistantLight elevation='90'/></feDiffuseLighting></filter><filter id='s' x='0' y='0' width='1' height='1' color-interpolation-filters='sRGB'><feSpecularLighting lighting-color='#0000ff'><feDistantLight elevation='90'/></feSpecularLighting></filter><rect width='50' height='50' fill='#f00' filter='url(#d)'/><rect x='50' width='50' height='50' fill='#f00' filter='url(#s)'/></svg>")))
+    (is-equal #xff00ff00 (image-pixel image 25 25))
+    (is-equal #xff0000ff (image-pixel image 75 25)))
+  ;; feImage of an element, at the corner of its subregion; feTurbulence
+  ;; draws something
+  (let ((image (svg-file-image "width='100' height='50'><defs><rect id='r' width='10' height='10' fill='#00f'/></defs><filter id='m' x='0' y='0' width='1' height='1'><feImage href='#r'/></filter><filter id='t' x='0' y='0' width='1' height='1'><feTurbulence baseFrequency='0.1'/></filter><rect x='10' y='10' width='30' height='30' fill='#f00' filter='url(#m)'/><rect x='50' width='50' height='50' fill='#f00' filter='url(#t)'/></svg>")))
+    (is-equal #xff0000ff (image-pixel image 15 15))
+    (is-equal 0 (ldb (byte 8 24) (image-pixel image 30 30)))
+    (is (> (count-if (lambda (x) (plusp (ldb (byte 8 24) (image-pixel image x 25))))
+                     '(55 60 65 70 75 80 85 90 95))
+           4))))
+
+(deftest svg-turbulence-stitched-tiles-repeat
+  ;; with stitchTiles, the noise is the same a tile's width away
+  (let ((noise (clairn.browser::svg-make-noise 3)))
+    (flet ((at (x y)
+             (clairn.browser::svg-turbulence noise 0 x y 0.07d0 0.07d0 2 nil
+                                             '(10d0 10d0 40d0 40d0))))
+      (is (< (abs (- (at 12.5d0 17.25d0) (at 52.5d0 17.25d0))) 1d-9))
+      (is (< (abs (- (at 12.5d0 17.25d0) (at 12.5d0 57.25d0))) 1d-9))
+      (is (> (abs (- (at 12.5d0 17.25d0) (at 22.5d0 17.25d0))) 1d-6)))))
+
+#-clysm
 (deftest svg-text-stroke
   ;; stroke and stroke-width outline the glyphs (only the fill was drawn)
   (flet ((red-p (p) (and (> (ldb (byte 8 16) p) 200) (< (ldb (byte 8 8) p) 100)))
