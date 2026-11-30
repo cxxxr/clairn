@@ -137,6 +137,19 @@
               (list (window-pixel browser 440 420) (window-pixel browser 540 470)))))
 
 #-clysm
+(deftest absolute-box-outside-a-scroll-container-does-not-scroll
+  ;; an absolute box in a scroll container whose containing block is
+  ;; outside it: the container neither scrolls nor clips it (as it is
+  ;; drawn).  Its rectangle and offsetTop moved with the content.  A box
+  ;; whose containing block is inside the container scrolls.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=cb style='position:relative'><div id=s style='overflow:auto;height:100px;width:200px;margin-top:20px'><div style='height:30px'></div><div id=a style='position:absolute;top:10px;left:300px;width:50px;height:20px;background:red'><div id=c style='height:10px'></div></div><div id=r style='position:relative;height:80px'><div id=b style='position:absolute;top:5px;left:5px;width:20px;height:20px;background:blue'></div></div><div style='height:300px'></div></div></div><script>s.scrollTop = 40</script>")))
+    (is-equal "30 300 30 15 c b 10 0 5 30"
+              (browser-js browser "[a.getBoundingClientRect().top, a.getBoundingClientRect().left, c.getBoundingClientRect().top, b.getBoundingClientRect().top, document.elementFromPoint(320, 35).id, document.elementFromPoint(10, 20).id, a.offsetTop, c.offsetTop, b.offsetTop, r.offsetTop].join(' ')"))
+    (is-equal '(#xFF0000 #x0000FF)
+              (list (window-pixel browser 320 45) (window-pixel browser 10 20)))))
+
+#-clysm
 (deftest page-scrolls-across
   ;; a page wider than the window scrolls across: the wheel, the right
   ;; key and scrollTo; scrollX, the rectangles, what is hit and what is

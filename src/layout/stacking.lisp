@@ -143,12 +143,6 @@ tree order)."
             (stable-sort (remove-if (lambda (b) (minusp (box-layer-z b))) found)
                          #'< :key #'box-layer-z))))
 
-(defun position-mode (box)
-  (case (and (box-style box) (sref (box-style box) +position+))
-    (:absolute :absolute)
-    (:fixed :fixed)
-    (t :normal)))
-
 (defun layer-placement (box context)
   "Where the layer BOX is painted in its stacking context CONTEXT: the
 offset of its border box from CONTEXT's, and the boxes that clip it,
@@ -161,19 +155,10 @@ viewport, or a transformed box ...: FIXED-CONTAINING-BLOCK-P)."
         (mode (position-mode box)))
     (do ((c (box-container box) (box-container c)))
         ((null c))
-      (let ((style (box-style c)))
-        (case mode
-          (:absolute
-           (when (or (null (box-parent c))
-                     (and style (not (eq (sref style +position+) :static)))
-                     (fixed-containing-block-p c))
-             (setf mode :normal)))
-          (:fixed
-           (when (fixed-containing-block-p c)
-             (setf mode :normal))))
-        (push (cons c (and (eq mode :normal) (box-clips-p c))) chain)
-        (when (eq c context) (return))
-        (when (eq mode :normal) (setf mode (position-mode c)))))
+      (setf mode (containing-block-mode mode c))
+      (push (cons c (and (eq mode :normal) (box-clips-p c))) chain)
+      (when (eq c context) (return))
+      (when (eq mode :normal) (setf mode (position-mode c))))
     ;; from CONTEXT down
     (let ((x 0d0) (y 0d0) (clips '()))
       (dolist (entry chain)

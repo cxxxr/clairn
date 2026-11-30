@@ -159,26 +159,42 @@ in px (kept on its element, so that it survives a new layout)."
         (values (car scroll) (cdr scroll))
         (values 0d0 0d0))))
 
-(defun fixed-scroll-limit (box)
-  "When BOX is position: fixed: its containing block (or :viewport), up to
-which the scroll containers around BOX do not move it.  Else NIL."
-  (and (box-style box) (box-parent box)
-       (eq (sref (box-style box) +position+) :fixed)
-       (or (fixed-containing-block box) :viewport)))
+(defun position-mode (box)
+  "How BOX escapes the boxes around it: :absolute or :fixed (until its
+containing block), else :normal."
+  (case (and (box-style box) (sref (box-style box) +position+))
+    (:absolute :absolute)
+    (:fixed :fixed)
+    (t :normal)))
+
+(defun containing-block-mode (mode ancestor)
+  "MODE (of POSITION-MODE) once the walk up from a box reaches ANCESTOR:
+:normal when ANCESTOR is the containing block of the absolute or fixed
+box; its scroll position and clip apply from there up."
+  (case mode
+    (:absolute
+     (let ((style (box-style ancestor)))
+       (if (or (null (box-parent ancestor))
+               (and style (not (eq (sref style +position+) :static)))
+               (fixed-containing-block-p ancestor))
+           :normal
+           :absolute)))
+    (:fixed (if (fixed-containing-block-p ancestor) :normal :fixed))
+    (t mode)))
 
 (defun box-absolute-position (box)
   "The page coordinates of the top left corner of BOX's border box.  The
-scroll containers between a fixed box and its containing block do not
-move it."
+scroll containers between an absolute or fixed box and its containing
+block do not move it (as LAYER-PLACEMENT paints it)."
   (let ((x (box-x box)) (y (box-y box))
-        (limit (fixed-scroll-limit box)))
+        (mode (position-mode box)))
     (do ((c (box-container box) (box-container c)))
         ((null c) (values x y))
-      (when (eq c limit) (setf limit nil))
-      (multiple-value-bind (sx sy) (if limit (values 0d0 0d0) (box-scroll-offset c))
+      (setf mode (containing-block-mode mode c))
+      (multiple-value-bind (sx sy) (if (eq mode :normal) (box-scroll-offset c) (values 0d0 0d0))
         (incf x (- (box-x c) sx))
         (incf y (- (box-y c) sy)))
-      (unless limit (setf limit (fixed-scroll-limit c))))))
+      (when (eq mode :normal) (setf mode (position-mode c))))))
 
 (defun box-absolute-rect (box)
   "x, y, width and height of BOX's border box in page coordinates.  For an
