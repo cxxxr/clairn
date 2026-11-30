@@ -1132,7 +1132,7 @@ longhand, for the longhands of NAME)."
          (cond ((null v) "")
                ((stringp v) v)
                (t (strip-ascii-whitespace
-                   (or (clairn.css:style-custom-property-text style name)
+                   (or (clairn.css:style-custom-property-source-text style name)
                        (clairn.css:serialize-component-values v)))))))
       ((not (clairn.css:property-known-p name)) "")
       ((clairn.css:shorthand-longhands name)

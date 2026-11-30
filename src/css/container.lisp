@@ -20,11 +20,14 @@
           vertical-writing-mode-p container-known-axes container-supports-query-p
           physical-axis))
 
-(defstruct (container-query (:constructor make-container-query (name condition axes scroll-state-p)))
+(defstruct (container-query (:constructor make-container-query
+                                (name condition axes scroll-state-p &optional texts)))
   (name nil)          ; the container name it asks for (a string), or NIL
   (condition '())     ; the component values of the <container-condition>
   (axes '())          ; what the size features need: :width, :height, :inline, :block
-  (scroll-state-p nil)) ; true when it has scroll-state()
+  (scroll-state-p nil)  ; true when it has scroll-state()
+  (texts nil))          ; the contents of its blocks and functions as written
+                        ; (see PRELUDE-TEXTS), or NIL
 
 (defparameter *container-width-features* '("width"))
 (defparameter *container-height-features* '("height"))
@@ -112,9 +115,10 @@ VALUES need, and as a second value, true when VALUES has scroll-state()."
                           (setf scroll-state t)))))))
     (values axes scroll-state)))
 
-(defun parse-container-prelude (prelude)
+(defun parse-container-prelude (prelude &optional texts)
   "The CONTAINER-QUERY of the prelude of an @container rule, or NIL when
-it is not valid."
+it is not valid.  TEXTS: the contents of its blocks and functions as
+written (PRELUDE-TEXTS)."
   (let* ((values (strip-ws prelude))
          (first (first values))
          (name nil))
@@ -135,7 +139,7 @@ it is not valid."
                    values)
       (return-from parse-container-prelude nil))
     (multiple-value-bind (axes scroll-state) (container-condition-features values)
-      (make-container-query name values axes scroll-state))))
+      (make-container-query name values axes scroll-state texts))))
 
 ;;; ---- the conditions inside style() and scroll-state()
 
@@ -163,11 +167,28 @@ joined by and / or, with not.  T, NIL or :UNKNOWN."
 it has none (the guaranteed-invalid value)."
   (and style (strip-ws (style-custom-property style name))))
 
-(defun eval-style-feature (values style parent-style)
+(defun style-feature-text (text bang)
+  "The value of the style feature whose text is TEXT (--name: value) as
+written, trimmed, without !important when BANG (it has it), or NIL when it
+is not clear where the value starts."
+  (let ((colon (position #\: text))
+        (end (if bang (position #\! text :from-end t) (length text))))
+    (when (and colon end (< colon end)
+               ;; the name and the colon: no comment or escape
+               (not (find #\/ text :end colon)) (not (find #\\ text :end colon)))
+      (let ((start (or (position-if-not #'css-whitespace-p text :start (1+ colon) :end end)
+                       end)))
+        (loop while (and (> end start) (css-whitespace-p (char text (1- end))))
+              do (decf end))
+        (subseq text start end)))))
+
+(defun eval-style-feature (values style parent-style &optional text)
   "Evaluate a style feature, --name or --name: value, against the computed
 STYLE of the container (PARENT-STYLE is its parent's, for inherit): T, NIL
-or :UNKNOWN.  As Chrome, only custom properties can be queried; values are
-compared as component values, with var() taken from the container."
+or :UNKNOWN.  As Chrome, only custom properties can be queried.  TEXT is
+the feature as written, or NIL: as Chrome, the values are compared as text
+(after var(), taken from the container, is replaced), or as component values
+when the text of either is not known."
   (let* ((values (strip-ws values))
          (name-token (first values)))
     (cond ((not (custom-property-name-p name-token)) :unknown)
@@ -190,6 +211,19 @@ compared as component values, with var() taken from the container."
                      ((keyword-p "initial") (null actual))
                      ((or (keyword-p "inherit") (keyword-p "unset"))
                       (equal actual (style-feature-value parent-style name)))
+                     ((let ((wanted-text (and text style (style-feature-text text bang)))
+                            (actual-text (and style (style-custom-property-source-text
+                                                     style name))))
+                        (when (and wanted-text actual-text)
+                          (when (search "var(" (ascii-downcase wanted-text))
+                            (setf wanted-text (substitute-var-text
+                                               wanted-text
+                                               (style-ref style +custom-properties+))))
+                          (cond ((eq wanted-text :invalid)
+                                 (return-from eval-style-feature nil))
+                                (wanted-text
+                                 (return-from eval-style-feature
+                                   (string= wanted-text actual-text)))))))
                      (t
                       (let ((wanted (if (contains-var-p wanted)
                                         (substitute-vars wanted
@@ -303,7 +337,10 @@ state (see above)."
              (cond ((string= (fn-name v) "style")
                     (eval-feature-query (fn-args v)
                                         (lambda (values)
-                                          (eval-style-feature values style parent-style))))
+                                          (eval-style-feature
+                                           values style parent-style
+                                           (let ((texts (container-query-texts query)))
+                                             (and texts (gethash values texts)))))))
                    ((string= (fn-name v) "scroll-state")
                     (eval-feature-query (fn-args v)
                                         (lambda (values)

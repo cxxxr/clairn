@@ -506,6 +506,9 @@ length of SOURCE at the end."
 (defstruct (at-rule (:include rule))
   (name "" :type simple-string)   ; lowercase, without @
   (prelude '())                   ; component values
+  (prelude-texts nil)             ; for @container: the contents of each ( ... )
+                                  ; and function of the prelude as written
+                                  ; (PRELUDE-TEXTS), or NIL
   (has-block nil)
   (rules '())                     ; child rules (@media, @supports, @layer ...)
   (body nil)
@@ -578,6 +581,9 @@ style rule or a grouping rule nested in one, so declarations may appear."
                                         :order (next-order)
                                         :prelude (strip-ws (parse-component-values
                                                             tokens (1+ i) prelude-end)))))
+               (when (string= name "container")
+                 (setf (at-rule-prelude-texts rule)
+                       (prelude-texts (at-rule-prelude rule) tokens (1+ i) prelude-end)))
                (cond ((and (< prelude-end end) (eql (svref tokens prelude-end) #\{))
                       (let ((block-end (find-block-end tokens (1+ prelude-end) end)))
                         (setf (at-rule-has-block rule) t)
@@ -649,6 +655,46 @@ text of custom properties."
             (*decl-source* (and ,s (stylesheet-source ,s)))
             (*decl-positions* (and ,s (stylesheet-positions ,s))))
        ,@body)))
+
+;;; The contents of the blocks and functions of an at-rule's prelude as
+;;; written, for the container queries' style(), which compares the values
+;;; of custom properties as text.
+
+(defun prelude-texts (values tokens start end)
+  "A hash table (EQ) from the contents (the list after :block or :fn and
+its name) of each ( ... ), [ ... ], { ... } and function in VALUES, the
+component values of TOKENS[START,END), to its text in the style sheet, or
+NIL when the text of TOKENS is not known."
+  (declare (simple-vector tokens) (fixnum start end))
+  (when (and (eq tokens *decl-tokens*) (< end (length *decl-positions*)))
+    (let ((positions *decl-positions*)
+          (spans '()) (open '()))
+      ;; the openers in order, each with the index of its closer
+      (loop for i from start below end
+            for token = (svref tokens i)
+            do (cond ((or (eql token #\() (eql token #\[) (eql token #\{)
+                          (and (consp token) (eq (car token) :function)))
+                      (let ((span (cons i end)))
+                        (push span spans)
+                        (push (cons (if (characterp token) (closing-char token) #\))
+                                    span)
+                              open)))
+                     ((and open (eql token (car (first open))))
+                      (setf (cdr (cdr (pop open))) i))))
+      (setf spans (nreverse spans))
+      (let ((table (make-hash-table :test 'eq))
+            (stack (list values)))
+        ;; the blocks and functions of VALUES in the same order (preorder)
+        (loop while (and stack spans)
+              do (let ((v (pop (first stack))))
+                   (when (null (first stack)) (pop stack))
+                   (when (and (consp v) (member (car v) '(:block :fn)))
+                     (let ((span (pop spans)))
+                       (setf (gethash (cddr v) table)
+                             (subseq *decl-source* (svref positions (1+ (car span)))
+                                     (svref positions (cdr span)))))
+                     (when (cddr v) (push (cddr v) stack)))))
+        table))))
 
 (defun declaration-start-p (tokens start end)
   "Called for TOKENS[START,END) followed by a { block inside a style rule:

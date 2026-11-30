@@ -409,6 +409,35 @@
       (is-equal (list (first case) (if (second case) "rgb(255, 0, 0)" "rgb(0, 0, 0)"))
                 (list (first case) (cv d (first case) "color"))))))
 
+(deftest container-style-queries-as-text
+  ;; Chrome compares the values as written (trimmed), after var() is
+  ;; replaced by the text of the variable
+  (let* ((cases '(("foo bar" "foo  bar" nil) ("foo  bar" "foo  bar" t) ("1" "01" nil)
+                  ("1" "+1" nil) ("1" "1.0" nil) ("foo bar" "foo/**/ bar" nil)
+                  ("foo/**/bar" "foo/**/bar" t) ("'a'" "\"a\"" nil) ("x" "x  " t)
+                  ("var(--y)" "foo  bar" t) ("var(--y)" "foo bar" nil)
+                  ("var(--z)" "var(--y)" nil) ("foo bar" "var(--z)" t)
+                  ("a  var(--z)" "a  foo bar" t) ("var(--q, b  c )" "b  c" t)
+                  ("1" "1 !important" t)))
+         (sheet (with-output-to-string (s)
+                  (format s "#a { --y: foo  bar; --z: foo bar }~%")
+                  (loop for (declared query) in cases
+                        for i from 0
+                        do (format s "#c~D { --x: ~A } @container style(--x: ~A) { #t~D { color: red } }~%"
+                                   i declared query i))
+                  (format s "#c99 { --x: a b } @container style(not (--x: a  b)) { #t99 { color: red } }")))
+         (d (doc (with-output-to-string (s)
+                   (format s "<!doctype html><div id=a>")
+                   (loop for i from 0 below (length cases)
+                         do (format s "<div id=c~D><i id=t~D></i></div>" i i))
+                   (format s "<div id=c99><i id=t99></i></div></div>"))))
+         (engine (make-style-engine d :author-sheets (list (parse-stylesheet sheet)))))
+    (style-document engine)
+    (loop for (declared query expected) in (append cases '((nil nil t)))
+          for i in (append (loop for i from 0 below (length cases) collect i) '(99))
+          do (is-equal (list declared query (if expected "rgb(255, 0, 0)" "rgb(0, 0, 0)"))
+                       (list declared query (cv d (format nil "t~D" i) "color"))))))
+
 (deftest container-scroll-state-queries
   (let* ((d (doc "<!doctype html><div id=s><i id=a></i><i id=b></i><i id=c></i><i id=e></i><i id=f></i><i id=g></i><i id=h></i></div><div id=z><i id=y></i></div>"))
          (engine (make-style-engine

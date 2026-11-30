@@ -193,7 +193,8 @@ has one: its transitions start from it (ANIMATE-OWN-STYLE).")
                         (index-rules index (at-rule-rules rule) origin rank import-layer))
                       (index-rules index (at-rule-rules rule) origin layer layer-name))))))
            ((string= name "container")
-            (let ((query (parse-container-prelude (at-rule-prelude rule))))
+            (let ((query (parse-container-prelude (at-rule-prelude rule)
+                                                 (at-rule-prelude-texts rule))))
               (when query
                 (let ((*rule-conditions* (append *rule-conditions* (list query))))
                   (index-rules index (at-rule-rules rule) origin layer layer-name)))))
@@ -485,7 +486,8 @@ one (and lose to them when important)."
 (defstruct (vars (:constructor make-vars (table parent &optional texts)))
   table                      ; name -> component values, or :invalid
   parent
-  texts)                     ; name -> the value as written (without var()), or NIL
+  texts)                     ; name -> the value as written, or (:var . text)
+                             ; when it has var(), or NIL
 
 (defun lookup-var (vars name)
   (loop while vars
@@ -566,10 +568,10 @@ no fallback."
               ((and keyword (or (ident-is keyword "inherit") (ident-is keyword "unset")))
                (remhash (car pair) table))
               (t (setf (gethash (car pair) table) (cons :raw (cdr pair)))))
-        (cond ((and text (not (eq (gethash (car pair) table :none) :none))
-                    (not (contains-var-p (cdr pair))))
+        (cond ((and text (not (eq (gethash (car pair) table :none) :none)))
                (unless texts (setf texts (make-hash-table :test 'equal)))
-               (setf (gethash (car pair) texts) text))
+               (setf (gethash (car pair) texts)
+                     (if (contains-var-p (cdr pair)) (cons :var text) text)))
               (texts (remhash (car pair) texts)))))
     (setf vars (make-vars table parent-vars texts))
     (labels ((resolve (name)
@@ -668,9 +670,87 @@ known (not set, or made with var())."
           do (multiple-value-bind (value found) (gethash name (vars-table vars))
                (when found
                  (return (and (not (eq value :invalid)) (vars-texts vars)
-                              (values (gethash name (vars-texts vars)))))))
+                              (let ((text (gethash name (vars-texts vars))))
+                                (and (stringp text) text))))))
              (setf vars (vars-parent vars)))))
-(export 'style-custom-property-text)
+(export '(style-custom-property-text style-custom-property-source-text))
+
+;;; The text of a custom property with var() replaced, as Chrome keeps it
+;;; (the container queries' style() compare it): the text as written, with
+;;; each var() replaced by the text of the variable or of its fallback.
+
+(defun var-text (vars name &optional (depth 0))
+  "The text of the custom property NAME in VARS with var() replaced, NIL
+when it is not known, or :INVALID when it has no value."
+  (loop while vars
+        do (multiple-value-bind (value found) (gethash name (vars-table vars))
+             (when found
+               (when (eq value :invalid) (return :invalid))
+               (let ((text (and (vars-texts vars) (gethash name (vars-texts vars)))))
+                 (return (cond ((stringp text) text)
+                               ((consp text) (substitute-var-text (cdr text) vars (1+ depth)))
+                               (t nil))))))
+           (setf vars (vars-parent vars))
+        finally (return :invalid)))
+
+(defun substitute-var-text (text vars &optional (depth 0))
+  "TEXT, the value of a custom property as written, with its var() replaced
+by the text of the variables of VARS (VAR-TEXT), trimmed; NIL when the text
+of one is not known (or TEXT has env()), :INVALID when one has no value and
+no fallback."
+  (when (> depth 40) (return-from substitute-var-text :invalid))
+  (multiple-value-bind (tokens positions) (tokenize text :positions t)
+    (let ((out (make-string-output-stream))
+          (n (length tokens))
+          (copied 0)
+          (i 0))
+      (flet ((closer (start)
+               ;; the index of the ) that closes the function at START
+               (let ((level 0))
+                 (loop for j from start below n
+                       for token = (svref tokens j)
+                       do (cond ((or (eql token #\() (and (consp token) (eq (car token) :function)))
+                                 (incf level))
+                                ((eql token #\))
+                                 (decf level)
+                                 (when (zerop level) (return j))))
+                       finally (return n)))))
+        (loop while (< i n)
+              do (let ((token (svref tokens i)))
+                   (if (and (consp token) (eq (car token) :function)
+                            (member (ascii-downcase (cdr token)) '("var" "env") :test #'string=))
+                       (let* ((close (closer i))
+                              (name-index (position :ws tokens :start (1+ i) :end close
+                                                               :test-not #'eq))
+                              (name (and name-index (svref tokens name-index)))
+                              (comma (position #\, tokens :start (1+ i) :end close))
+                              (value (and (string= (ascii-downcase (cdr token)) "var")
+                                          (consp name) (eq (car name) :ident)
+                                          (var-text vars (cdr name) depth))))
+                         (when (or (null value) (and (eq value :invalid) (null comma)))
+                           (return-from substitute-var-text (or value :invalid)))
+                         (write-string text out :start copied :end (svref positions i))
+                         (if (eq value :invalid)
+                             (let ((fallback (substitute-var-text
+                                              (subseq text (svref positions (1+ comma))
+                                                      (svref positions close))
+                                              vars (1+ depth))))
+                               (unless (stringp fallback)
+                                 (return-from substitute-var-text fallback))
+                               (write-string fallback out))
+                             (write-string value out))
+                         (setf copied (svref positions (min n (1+ close)))
+                               i (1+ close)))
+                       (incf i)))))
+      (write-string text out :start copied)
+      (string-trim '(#\Space #\Tab #\Newline #\Return #\Page)
+                   (get-output-stream-string out)))))
+
+(defun style-custom-property-source-text (style name)
+  "The text of the custom property NAME of STYLE with var() replaced, as
+Chrome keeps it, or NIL when it is not known or it has no value."
+  (let ((text (var-text (style-ref style +custom-properties+) name)))
+    (and (stringp text) text)))
 
 ;;; ---- initial and inherited styles
 
@@ -1956,7 +2036,7 @@ when the property is not known."
           ((string-prefix-p "--" name)
            (let ((value (style-custom-property style name)))
              (and value
-                  (or (style-custom-property-text style name)
+                  (or (style-custom-property-source-text style name)
                       (serialize-component-values value)))))
           (t nil))))
 
