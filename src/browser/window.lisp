@@ -32,6 +32,7 @@
   (scripting nil)            ; true: the pages run their scripts
   (downloads '())            ; the paths of the files saved, newest first
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
+  (select-frame nil)         ; the page of the frame pressed last (its selection is drawn), or NIL
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
   (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta)
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
@@ -852,6 +853,14 @@ when nothing more would happen in that time.  A page that a script goes
 to meanwhile has the rest of the time."
   (let ((end (+ (clairn.platform:current-time-ms) ms)))
     (apply-pending-hover browser)
+    ;; a dragged selection with the pointer beyond an edge: it scrolls as
+    ;; with the ticks of a window, each 16 ms
+    (loop repeat (floor ms 16)
+          while (selection-autoscroll browser)
+          do (let ((page (browser-page browser)))
+               (when (and page (page-loop page))
+                 (clairn.loop:run-for (page-loop page) 16)
+                 (page-flush page))))
     (loop
       (let ((page (browser-page browser))
             (left (- end (clairn.platform:current-time-ms))))
@@ -1114,72 +1123,161 @@ closes.  True when the click was for the list."
                nil)
               (t (clairn.script:close-select window) nil))))))
 
+(defstruct frame-view
+  "Where the window shows the viewport of a document: that of the page,
+or of a frame in it."
+  window page                    ; the window and the page of the document
+  (x 0d0) (y 0d0)                ; the top left corner of the viewport, in the window
+  (sx 0d0) (sy 0d0)              ; how far the document is scrolled
+  clip)                          ; (x y w h): the part of the window that shows it
+
+(defun top-view (browser)
+  "The view of the page itself."
+  (let ((top (coerce +toolbar-height+ 'double-float)))
+    (make-frame-view :window (browser-window browser) :page (browser-page browser)
+                     :x 0d0 :y top
+                     :sx (browser-scroll-x browser) :sy (browser-scroll-y browser)
+                     :clip (list 0d0 top (coerce (view-width browser) 'double-float)
+                                 (coerce (view-height browser) 'double-float)))))
+
+(defun frame-path (page document depth)
+  "The iframes from PAGE down to the frame that shows DOCUMENT: a list of
+(iframe . page of the frame), or NIL."
+  (when (< depth 4)
+    (clairn.dom:do-descendants (node (page-document page) nil)
+      (when (and (clairn.dom:element-p node)
+                 (string= (clairn.dom:element-local-name node) "iframe"))
+        (let ((frame (frame-page node)))
+          (when frame
+            (when (eq (page-document frame) document)
+              (return (list (cons node frame))))
+            (let ((inner (frame-path frame document (1+ depth))))
+              (when inner (return (cons (cons node frame) inner))))))))))
+
+(defun clip-intersection (a b)
+  (destructuring-bind (ax ay aw ah) a
+    (destructuring-bind (bx by bw bh) b
+      (let ((x (max ax bx)) (y (max ay by)))
+        (list x y (max 0d0 (- (min (+ ax aw) (+ bx bw)) x))
+              (max 0d0 (- (min (+ ay ah) (+ by bh)) y)))))))
+
+(defun view-of-frame (browser frame)
+  "The view of the page of a frame FRAME (NIL: of the page itself), or
+NIL when the page does not show it (any more)."
+  (let ((view (top-view browser))
+        (page (browser-page browser)))
+    (cond
+      ((null frame) view)
+      ((null page) nil)
+      (t
+       (let ((path (frame-path page (page-document frame) 0)))
+         (when path
+           (dolist (step path view)
+             (let* ((iframe (car step))
+                    (box (clairn.dom:element-box iframe)))
+               (unless (and box (page-window (cdr step))) (return nil))
+               (multiple-value-bind (bx by)
+                   (clairn.layout:element-rect iframe :scroll-x (frame-view-sx view)
+                                                      :scroll-y (frame-view-sy view))
+                 (let ((x (+ (frame-view-x view) (- bx (frame-view-sx view))
+                             (clairn.layout:box-border-left box)
+                             (clairn.layout:box-padding-left box)))
+                       (y (+ (frame-view-y view) (- by (frame-view-sy view))
+                             (clairn.layout:box-border-top box)
+                             (clairn.layout:box-padding-top box))))
+                   (setf view (make-frame-view
+                               :window (page-window (cdr step)) :page (cdr step) :x x :y y
+                               :sx (page-scroll-x (cdr step)) :sy (page-scroll-y (cdr step))
+                               :clip (clip-intersection
+                                      (frame-view-clip view)
+                                      (list x y (clairn.layout:box-content-width box)
+                                            (clairn.layout:box-content-height box)))))))))))))))
+
+(defun drawn-views (browser)
+  "The views whose selections are drawn: the page, and the frame where
+the last press was."
+  (let ((frame (and (browser-select-frame browser)
+                    (view-of-frame browser (browser-select-frame browser)))))
+    (if frame (list (top-view browser) frame) (list (top-view browser)))))
+
+(defun fill-frame-rect (browser canvas view rect)
+  "Fill the rectangle RECT (x y w h, page coordinates of the document of
+VIEW) with the color of the highlight."
+  (destructuring-bind (x y w h) rect
+    (fill-view-rect browser canvas (+ (frame-view-x view) (- x (frame-view-sx view)))
+                    (+ (frame-view-y view) (- y (frame-view-sy view)))
+                    w h 51 144 255 0.4d0)))
+
+(defun push-view-clip (browser canvas x y w h)
+  "Clip the drawing on CANVAS to the rectangle X Y W H of the view (see
+VIEW-POINT)."
+  (let ((zoom (browser-zoom browser)))
+    (multiple-value-bind (wx wy) (window-point browser x y t)
+      (clairn.platform:canvas-push-clip canvas wx wy (* w zoom) (* h zoom)))))
+
 (defun draw-selection (browser canvas)
-  "The selected text of the page is highlighted (over the text: the
-color of the highlight with the text showing through)."
-  (let ((window (browser-window browser))
-         (page (browser-page browser)))
-    (when (and window page (page-boxes page) (null (browser-error browser))
-               (clairn.script:has-selection-p window))
-      (dolist (rect (clairn.layout:text-selection-rects
-                     (page-boxes page)
-                     (lambda (node) (clairn.script:selection-node-span window node))
-                     :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)))
-        (destructuring-bind (x y w h) rect
-          (fill-view-rect browser canvas (- x (browser-scroll-x browser))
-                          (+ (- y (browser-scroll-y browser)) +toolbar-height+)
-                          w h 51 144 255 0.4d0))))))
+  "The selected text of the page (and of the frame pressed last) is
+highlighted (over the text: the color of the highlight with the text
+showing through)."
+  (unless (browser-error browser)
+    (dolist (view (drawn-views browser))
+      (let ((window (frame-view-window view))
+            (page (frame-view-page view)))
+        (when (and window page (page-boxes page)
+                   (clairn.script:has-selection-p window))
+          (apply #'push-view-clip browser canvas (frame-view-clip view))
+          (dolist (rect (clairn.layout:text-selection-rects
+                         (page-boxes page)
+                         (lambda (node) (clairn.script:selection-node-span window node))
+                         :scroll-x (frame-view-sx view) :scroll-y (frame-view-sy view)))
+            (fill-frame-rect browser canvas view rect))
+          (clairn.platform:canvas-pop-clip canvas))))))
 
 (defun draw-control-selection (browser canvas)
   "The text selected in the focused text control is highlighted."
-  (let* ((window (browser-window browser))
-         (control (and window (clairn.script:focused-element window))))
-    (when (and control (clairn.script:text-control-p control)
-               (clairn.dom:element-box control))
-      (let* ((plist (clairn.dom:node-plist control))
-             (start (getf plist :selection-start)) (end (getf plist :selection-end)))
-        (if (and (integerp start) (integerp end) (< start end))
-            (dolist (rect (clairn.layout:control-selection-rects
-                           control (clairn.script:control-value control) start end
-                           :scroll-x (browser-scroll-x browser)
-                           :scroll-y (browser-scroll-y browser)))
-              (destructuring-bind (x y w h) rect
-                (fill-view-rect browser canvas (- x (browser-scroll-x browser))
-                                (+ (- y (browser-scroll-y browser)) +toolbar-height+)
-                                w h 51 144 255 0.4d0)))
-            (draw-control-caret browser canvas control))))))
+  (dolist (view (drawn-views browser))
+    (let* ((window (frame-view-window view))
+           (control (and window (clairn.script:focused-element window))))
+      (when (and control (clairn.script:text-control-p control)
+                 (clairn.dom:element-box control))
+        (let* ((plist (clairn.dom:node-plist control))
+               (start (getf plist :selection-start)) (end (getf plist :selection-end)))
+          (apply #'push-view-clip browser canvas (frame-view-clip view))
+          (if (and (integerp start) (integerp end) (< start end))
+              (dolist (rect (clairn.layout:control-selection-rects
+                             control (clairn.script:control-value control) start end
+                             :scroll-x (frame-view-sx view) :scroll-y (frame-view-sy view)))
+                (fill-frame-rect browser canvas view rect))
+              (draw-control-caret browser view canvas control))
+          (clairn.platform:canvas-pop-clip canvas))))))
 
-(defun draw-control-caret (browser canvas control)
+(defun draw-control-caret (browser view canvas control)
   "The caret of the focused text control CONTROL (nothing is selected in
 it): a line 1px wide where its selection ends, in the color of its text,
 inside its padding box."
   (let* ((value (clairn.script:control-value control))
          (end (getf (clairn.dom:node-plist control) :selection-end))
+         (sx (frame-view-sx view)) (sy (frame-view-sy view))
          (rect (clairn.layout:control-caret-rect
                 control value (if (and (integerp end) (<= 0 end (length value)))
                                   end
                                   (length value))
-                :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)))
+                :scroll-x sx :scroll-y sy))
          (box (clairn.dom:element-box control)))
     (when rect
       (destructuring-bind (x y w h) rect
         (multiple-value-bind (bx by bw bh)
-            (clairn.layout:element-rect control :scroll-x (browser-scroll-x browser)
-                                                :scroll-y (browser-scroll-y browser))
+            (clairn.layout:element-rect control :scroll-x sx :scroll-y sy)
           ;; (inside the padding box: a caret scrolled out is not drawn; at
           ;; its right edge, as Chrome, it is drawn inside)
           (let* ((left (+ bx (clairn.layout:box-border-left box)))
                  (right (- (+ bx bw) (clairn.layout:box-border-right box)))
                  (x (if (<= (- right w) x right) (- right w) x))
-                 (sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
+                 (ox (- (frame-view-x view) sx)) (oy (- (frame-view-y view) sy)))
             (when (<= left x (- right w))
-              (multiple-value-bind (cx cy)
-                  (window-point browser (- left sx) (+ (- by sy) +toolbar-height+) t)
-                (let ((zoom (browser-zoom browser)))
-                  (clairn.platform:canvas-push-clip canvas cx cy (* zoom (- right left))
-                                                    (* zoom bh))))
+              (push-view-clip browser canvas (+ left ox) (+ by oy) (- right left) bh)
               (multiple-value-bind (r g b) (caret-color control)
-                (fill-view-rect browser canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b))
+                (fill-view-rect browser canvas (+ x ox) (+ y oy) w h r g b))
               (clairn.platform:canvas-pop-clip canvas))))))))
 
 (defun draw-editable-caret (browser canvas)
@@ -1299,16 +1397,28 @@ True when one did."
               (clairn.script:note-element-scroll (clairn.layout:box-node c) window)
               (return t))))))))
 
-(defvar *last-click* nil "Time (ms) and position of the last click: (time x y).")
+(defvar *last-click* nil
+  "Time (ms), position and count of the last click: (time x y count).")
 
 (defun click-count (x y)
-  "1, or 2 when this click at X, Y follows another one closely (a double click)."
+  "1, or 2, 3 ... when this click at X, Y follows the one before closely
+(a double click, a triple click)."
   (let* ((now (clairn.platform:current-time-ms))
          (last *last-click*)
-         (double (and last (< (- now (first last)) 400)
-                      (< (abs (- x (second last))) 5) (< (abs (- y (third last))) 5))))
-    (setf *last-click* (if double nil (list now x y)))
-    (if double 2 1)))
+         (count (if (and last (< (- now (first last)) 400)
+                         (< (abs (- x (second last))) 5) (< (abs (- y (third last))) 5))
+                    (1+ (fourth last))
+                    1)))
+    (setf *last-click* (list now x y count))
+    count))
+
+(defun pressed-frame (browser node)
+  "The page of the frame whose document NODE is in, or NIL (the page itself)."
+  (let ((page (browser-page browser))
+        (document (and node (clairn.dom:node-document node))))
+    (and page document (not (eq document (page-document page)))
+         (let ((frame (frame-page-of-document page document 0)))
+           (and frame (page-window frame) frame)))))
 
 (defun dom-button (button)
   "The DOM number of the platform's BUTTON (1 left, 2 middle, 3 right, 4 back, 5 forward)."
@@ -1355,19 +1465,35 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
        (browser-settle browser)
        (let* ((was-focused (browser-url-focus browser))
               (node (pointer-node browser x y))
-              (window (if node (click-window browser node) (browser-window browser))))
+              (window (if node (click-window browser node) (browser-window browser)))
+              (frame (pressed-frame browser node)))
          (setf (browser-url-focus browser) nil
                (browser-press browser) (list :kind :page :button button :count count
                                              :window window :page (browser-page browser)))
+         (when (= button 1)
+           ;; (Ctrl+C and Ctrl+A go to the document pressed, as the
+           ;; selection that is drawn)
+           (setf (browser-select-frame browser) frame))
          (when (and (clairn.script:user-mouse-down window node x (- y +toolbar-height+)
                                                    :button (dom-button button) :count count
                                                    :ctrl ctrl :shift shift :alt alt :meta meta)
                     (= button 1)
-                    (eq window (browser-window browser)))
-           ;; the default action of the press: a selection starts
-           (let ((select (start-selection browser node x y count shift)))
+                    (or frame (eq window (browser-window browser))))
+           ;; the default action of the press: a selection starts (in the
+           ;; document of the frame that was pressed)
+           (let* ((view (view-of-frame browser frame))
+                  ;; on the selected text: it may be dragged (BROWSER-DRAG)
+                  (drag (and view (null frame) (not shift) (eql count 1)
+                             (selected-text-at view node x y)))
+                  (select (and view (not drag)
+                               (start-selection view node x y count shift))))
+             (when drag
+               (setf (getf (browser-press browser) :drag) (list* x y drag)))
              (when select
-               (setf (getf (browser-press browser) :select) select))))
+               (setf (getf (browser-press browser) :select) select
+                     (getf (browser-press browser) :frame) frame
+                     (getf (browser-press browser) :scroller)
+                     (and (null frame) (scroll-container-of node))))))
          (or was-focused (take-selection-redraw browser))))
       (t
        ;; without scripts: a link is followed when the button is released on it
@@ -1390,12 +1516,31 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
            ;; (the page that got the press may be gone: a script navigated)
            (when (and (eq (getf press :page) (browser-page browser))
                       (browser-window browser))
-             (apply-pending-hover browser)
              (let ((node (pointer-node browser x y)))
-               (clairn.script:user-mouse-up window node x (- y +toolbar-height+)
-                                            :button (dom-button button)
-                                            :count (getf press :count)
-                                            :ctrl ctrl :shift shift :alt alt :meta meta)))
+               (cond
+                 ((getf press :dragging)
+                  ;; the dragged text is dropped there (no mouseup or click)
+                  (let* ((view (top-view browser))
+                         (control (and node (form-control-around node)))
+                         (index (and control (clairn.script:text-control-p control)
+                                     (control-index view control x y))))
+                    (multiple-value-bind (text offset)
+                        (if control (values nil nil) (page-text-position view x y))
+                      (clairn.script:user-drop window node x (- y +toolbar-height+)
+                                               :index index :text text :offset offset)))
+                  (return-from browser-mouse-up (take-selection-redraw browser)))
+                 (t
+                  (apply-pending-hover browser)
+                  (clairn.script:user-mouse-up window node x (- y +toolbar-height+)
+                                               :button (dom-button button)
+                                               :count (getf press :count)
+                                               :ctrl ctrl :shift shift :alt alt :meta meta)
+                  (let ((drag (getf press :drag)))
+                    (when drag
+                      ;; a click on the selected text: the selection
+                      ;; collapses there
+                      (clairn.script:user-select-at window (third drag) (fourth drag))
+                      (return-from browser-mouse-up (take-selection-redraw browser))))))))
            nil))
         (:link
          ;; (a middle click opens a link in a new tab in Chrome: not here)
@@ -1429,28 +1574,47 @@ or, as auto computes, on an ancestor)."
                        :test #'string=))
       (return n))))
 
-(defun page-text-position (browser x y)
+(defun page-text-position (view x y)
   "The text node and the character offset in it nearest to the window
-position X, Y (where a selection made with the mouse goes), or NIL."
-  (let ((page (browser-page browser)))
+position X, Y (where a selection made with the mouse goes) in the
+document of VIEW, or NIL."
+  (let ((page (frame-view-page view)))
     (when (and page (page-boxes page))
       (multiple-value-bind (node offset)
-          (clairn.layout:text-position-at (page-boxes page) (+ x (browser-scroll-x browser))
-                                          (+ (- (max y +toolbar-height+) +toolbar-height+)
-                                             (browser-scroll-y browser))
-                                          :scroll-x (browser-scroll-x browser)
-                                          :scroll-y (browser-scroll-y browser))
+          (clairn.layout:text-position-at (page-boxes page)
+                                          (+ (- x (frame-view-x view)) (frame-view-sx view))
+                                          (+ (- (max y (second (frame-view-clip view)))
+                                                (frame-view-y view))
+                                             (frame-view-sy view))
+                                          :scroll-x (frame-view-sx view)
+                                          :scroll-y (frame-view-sy view))
         (when (and node (eq (clairn.dom:node-document node) (page-document page))
                    (not (user-select-none-p node)))
           (values node offset))))))
 
-(defun start-selection (browser node x y count shift)
+(defun selected-text-at (view node x y)
+  "When the press at NODE (X, Y in the window) is on the selected text of
+the document of VIEW: the text node and the character offset there, as
+a list."
+  (let ((window (frame-view-window view)))
+    (when (and window node (not (form-control-around node)))
+      (multiple-value-bind (text offset) (page-text-position view x y)
+        (when (and text
+                   (do ((n text (clairn.dom:node-parent n)))
+                       ((null n) nil)
+                     (when (eq n node) (return t)))
+                   (clairn.script:user-point-in-selection-p window text offset))
+          (list text offset))))))
+
+(defun start-selection (view node x y count shift)
   "The main button was pressed at NODE (X, Y in the window) and the page
-let it have its default action: the selection collapses at the text
-there, or takes the word there (COUNT 2), or goes on to there (SHIFT).
-True when a selection is being made (dragging changes it)."
-  (let ((window (browser-window browser))
-        (control (and node (form-control-around node))))
+let it have its default action: the selection of the document of VIEW
+collapses at the text there, or takes the word there (COUNT 2) or the
+paragraph (COUNT 3), or goes on to there (SHIFT).  True when a selection
+is being made (dragging changes it)."
+  (let ((window (frame-view-window view))
+        (control (and node (form-control-around node)))
+        (paragraph (and (integerp count) (>= count 3))))
     (cond
       ((null window) nil)
       (control
@@ -1458,36 +1622,113 @@ True when a selection is being made (dragging changes it)."
        ;; was pressed (the control is what is dragged over)
        (when (clairn.script:text-control-p control)
          (clairn.script:user-select-none window)
-         (let ((index (control-index browser control x y)))
+         (let ((index (control-index view control x y)))
            (when index
              (clairn.script:user-control-select-at window control index
-                                                   :extend shift :word (eql count 2))
+                                                   :extend shift :word (eql count 2)
+                                                   :paragraph paragraph)
              control))))
       ((and node (user-select-none-p node)) nil)
       (t
-       (multiple-value-bind (text offset) (page-text-position browser x y)
+       (multiple-value-bind (text offset) (page-text-position view x y)
          (cond ((and (not shift)
                      (clairn.script:user-select-in-editing-host window node text))
                 t)
                (text
                 (clairn.script:user-select-at window text offset :extend shift
-                                                                  :word (eql count 2))
+                                                                  :word (eql count 2)
+                                                                  :paragraph paragraph)
                 t)
                ((not shift) (clairn.script:user-select-none window) nil)))))))
 
-(defun control-index (browser control x y)
+(defun control-index (view control x y)
   "The character of the value of the text control CONTROL nearest to the
 window position X, Y, or NIL."
   (clairn.layout:control-text-index control (clairn.script:control-value control)
-                                    (+ x (browser-scroll-x browser))
-                                    (+ (- y +toolbar-height+) (browser-scroll-y browser))
-                                    :scroll-x (browser-scroll-x browser)
-                                    :scroll-y (browser-scroll-y browser)))
+                                    (+ (- x (frame-view-x view)) (frame-view-sx view))
+                                    (+ (- y (frame-view-y view)) (frame-view-sy view))
+                                    :scroll-x (frame-view-sx view)
+                                    :scroll-y (frame-view-sy view)))
 
 (defun take-selection-redraw (browser)
-  "True when the selection of the page changed since it was last drawn."
-  (let ((window (browser-window browser)))
-    (and window (clairn.script:take-selection-dirty window))))
+  "True when the selection of the page (or of the frame pressed last)
+changed since it was last drawn."
+  (let ((changed nil))
+    (dolist (view (drawn-views browser) changed)
+      (let ((window (frame-view-window view)))
+        (when (and window (clairn.script:take-selection-dirty window))
+          (setf changed t))))))
+
+(defun key-window (browser)
+  "The window that Ctrl+C and Ctrl+A act in: that of the frame pressed
+last, or of the page."
+  (let ((view (and (browser-select-frame browser)
+                   (view-of-frame browser (browser-select-frame browser)))))
+    (if view (frame-view-window view) (browser-window browser))))
+
+;;; While a selection is dragged with the pointer beyond the edge of the
+;;; scroll container it started in, or of the page, they scroll toward the
+;;; pointer.  As Chrome (LayoutBox::Autoscroll): each frame by as far as the
+;;; pointer is beyond the edge, and the selection goes on to what is then
+;;; at the pointer.
+
+(defun scroll-container-of (node)
+  "The innermost scroll container the user can scroll around NODE, or NIL."
+  (let ((box (do ((n node (clairn.dom:node-parent n)))
+                 ((null n) nil)
+               (when (and (clairn.dom:element-p n) (clairn.dom:element-box n))
+                 (return (clairn.dom:element-box n))))))
+    (do ((c box (clairn.layout:box-container c)))
+        ((null c) nil)
+      (when (clairn.layout:box-scrollable-p c)
+        (return c)))))
+
+(defun edge-distance (v low high)
+  "How far V is beyond LOW .. HIGH (negative below LOW), or 0."
+  (cond ((< v low) (- v low))
+        ((> v high) (- v high))
+        (t 0)))
+
+(defun selection-autoscroll (browser)
+  "One step of the scrolling while a selection is dragged with the pointer
+beyond an edge.  True when something scrolled (the selection then
+extends, and the window has to be drawn again)."
+  (let ((press (browser-press browser))
+        (page (browser-page browser)))
+    (when (and press *pointer* page (page-boxes page)
+               (eq (getf press :kind) :page) (getf press :select)
+               (null (getf press :frame)) (eq (getf press :page) page))
+      (let ((px (car *pointer*)) (py (cdr *pointer*))
+            (box (getf press :scroller))
+            (moved nil))
+        (when (and box (clairn.dom:element-box (clairn.layout:box-node box))
+                   (eq (clairn.dom:element-box (clairn.layout:box-node box)) box))
+          ;; the padding box of the container, in the window
+          (multiple-value-bind (bx by bw bh) (clairn.layout:box-absolute-rect box)
+            (let* ((x0 (+ (- bx (browser-scroll-x browser)) (clairn.layout:box-border-left box)))
+                   (y0 (+ (- by (browser-scroll-y browser)) +toolbar-height+
+                          (clairn.layout:box-border-top box)))
+                   (x1 (+ x0 (- bw (clairn.layout:box-border-left box)
+                                (clairn.layout:box-border-right box)) -1))
+                   (y1 (+ y0 (- bh (clairn.layout:box-border-top box)
+                                (clairn.layout:box-border-bottom box)) -1)))
+              (when (clairn.layout:scroll-box-by box (edge-distance px x0 x1)
+                                                 (edge-distance py y0 y1))
+                (setf moved t)
+                (paint-page page)
+                (when (page-window page)
+                  (clairn.script:note-element-scroll (clairn.layout:box-node box)
+                                                     (page-window page)))))))
+        (when (set-scroll browser
+                          (+ (browser-scroll-y browser)
+                             (edge-distance py +toolbar-height+
+                                            (+ +toolbar-height+ (view-height browser) -1)))
+                          (user-scroll-x browser (edge-distance px 0 (1- (view-width browser)))))
+          (setf moved t))
+        (when moved
+          ;; (as Chrome: to what is now at the pointer)
+          (browser-drag browser px py)
+          t)))))
 
 (defun browser-drag (browser x y)
   "The pointer moved to X, Y while a button is held: what the browser
@@ -1496,18 +1737,48 @@ itself drags.  True when the window has to be drawn again."
     (case (getf press :kind)
       (:scrollbar (drag-thumb browser press x y))
       (:page
-       (let ((select (getf press :select)))
-         (when (and select (eq (getf press :page) (browser-page browser)))
-           (if (eq select t)
-               (multiple-value-bind (text offset) (page-text-position browser x y)
-                 (when text
-                   (clairn.script:user-select-to (browser-window browser) text offset)
-                   (take-selection-redraw browser)))
-               (let ((index (control-index browser select x y)))
-                 (when index
-                   (clairn.script:user-control-select-to (browser-window browser) select index)
-                   t))))))
+       (cond
+         ((not (eq (getf press :page) (browser-page browser))) nil)
+         ((getf press :dragging)
+          ;; the selected text is dragged
+          (clairn.script:user-drag-over (getf press :window) (pointer-node browser x y)
+                                        x (- y +toolbar-height+))
+          nil)
+         ((getf press :drag)
+          ;; pressed on the selected text: moved far enough, it is dragged
+          (destructuring-bind (px py text offset) (getf press :drag)
+            (declare (ignore offset))
+            (when (>= (max (abs (- x px)) (abs (- y py))) 4)
+              (setf (getf (browser-press browser) :drag) nil)
+              ;; (as Chrome: the page gets the mousemove of this move first,
+              ;; then no more mouse events until the drop)
+              (setf *pending-hover* (list (clairn.platform:current-time-ms) x y))
+              (apply-pending-hover browser)
+              (when (clairn.script:user-drag-start (getf press :window) text
+                                                   px (- py +toolbar-height+))
+                (setf (getf (browser-press browser) :dragging) t)
+                (clairn.script:user-drag-over (getf press :window) (pointer-node browser x y)
+                                              x (- y +toolbar-height+))))
+            nil))
+         (t (drag-selection browser press x y))))
       (t nil))))
+
+(defun drag-selection (browser press x y)
+  "The pointer moved to X, Y with the button held after a press that
+started a selection: it goes on to there.  True when the window has to
+be drawn again."
+  (let* ((select (getf press :select))
+         (view (and select (view-of-frame browser (getf press :frame)))))
+    (when view
+      (if (eq select t)
+          (multiple-value-bind (text offset) (page-text-position view x y)
+            (when text
+              (clairn.script:user-select-to (frame-view-window view) text offset)
+              (take-selection-redraw browser)))
+          (let ((index (control-index view select x y)))
+            (when index
+              (clairn.script:user-control-select-to (frame-view-window view) select index)
+              t))))))
 
 (defun browser-event (browser event)
   "Handle EVENT.  Returns true when the window has to be drawn again, and
@@ -1530,6 +1801,8 @@ itself drags.  True when the window has to be drawn again."
       (:quit :quit)
       (:init t)
       (:tick
+       (when (selection-autoscroll browser)
+         (clairn.platform:schedule-tick 16))
        (when (and *pending-hover*
                   (>= (- (clairn.platform:current-time-ms) (first *pending-hover*)) 30))
          (apply-pending-hover browser))
@@ -1556,7 +1829,12 @@ itself drags.  True when the window has to be drawn again."
        (setf *pointer* (cons (second event) (third event)))
        (let ((link (link-at browser (second event) (third event)))
              (dragged (browser-drag browser (second event) (third event))))
-         (when (browser-window browser)
+         (when (getf (browser-press browser) :select)
+           ;; (beyond an edge, the selection scrolls it: SELECTION-AUTOSCROLL)
+           (clairn.platform:schedule-tick 16))
+         (when (and (browser-window browser) (not (getf (browser-press browser) :dragging)))
+           ;; (while text is dragged, the page gets drag events, not
+           ;; mouse events)
            ;; the hover state and the mouse events wait until the pointer
            ;; rests a moment (APPLY-PENDING-HOVER): each change of :hover
            ;; makes the page compute its styles again
@@ -1610,7 +1888,7 @@ itself drags.  True when the window has to be drawn again."
            ((zoom-key-command browser name ctrl alt))
            ((and ctrl (not alt) (member name '(:c :x :v :a)) (browser-window browser))
             ;; the clipboard, and select all
-            (clairn.script:user-clipboard-key (browser-window browser) name)
+            (clairn.script:user-clipboard-key (key-window browser) name)
             (take-selection-redraw browser))
            ((key-scroll-container browser name shift (browser-zoom browser)) t)
            (t

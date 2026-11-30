@@ -324,6 +324,17 @@ and the box itself (see STACKING-LAYERS)."
                  (and style
                       (eq (sref style +visibility+) :visible)
                       (not (eq (sref style +pointer-events+) :none)))))
+             (frame-hit (box bx by)
+               ;; inside an iframe (border box at BX, BY): what its document
+               ;; has there
+               (and *frame-hit-test*
+                    (member (box-kind box) '(:replaced :inline-replaced))
+                    (element-p (box-node box))
+                    (string= (element-local-name (box-node box)) "iframe")
+                    (inside bx by (box-width box) (box-height box))
+                    (funcall *frame-hit-test* (box-node box)
+                             (- x bx (box-border-left box) (box-padding-left box))
+                             (- y by (box-border-top box) (box-padding-top box)))))
              (floating (box)
                (and (box-style box)
                     (not (member (box-kind box) '(:text :br :marker :inline)))
@@ -395,7 +406,8 @@ and the box itself (see STACKING-LAYERS)."
                              (let* ((bx (+ cx (box-x child))) (by (+ cy (box-y child)))
                                     (in (inside bx by (box-width child) (box-height child))))
                                (unless (and (box-clips-p child) (not in))
-                                 (or (multiple-value-bind (sx sy) (box-scroll-offset child)
+                                 (or (and (eq which :block) (frame-hit child bx by))
+                                     (multiple-value-bind (sx sy) (box-scroll-offset child)
                                        (hit-phase child (- bx sx) (- by sy) which))
                                      (and (eq which :block) in (hittable child)
                                           (box-node child)))))))))
@@ -450,14 +462,7 @@ and the box itself (see STACKING-LAYERS)."
                                 (hit-phase box bx by :float)
                                 (hit-phase box bx by :block)))
                        (unless (or inline (and (box-clips-p box) (not in)))
-                         (or (and in *frame-hit-test*
-                                  (member (box-kind box) '(:replaced :inline-replaced))
-                                  (element-p (box-node box))
-                                  (string= (element-local-name (box-node box)) "iframe")
-                                  ;; inside a frame: what its document has there
-                                  (funcall *frame-hit-test* (box-node box)
-                                           (- x bx (box-border-left box) (box-padding-left box))
-                                           (- y by (box-border-top box) (box-padding-top box))))
+                         (or (and in (frame-hit box bx by))
                              (multiple-value-bind (sx sy) (box-scroll-offset box)
                                (let ((cx (- bx sx)) (cy (- by sy)))
                                  (or (hit-phase box cx cy :inline)

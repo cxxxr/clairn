@@ -3378,15 +3378,36 @@ close() {}
 }
 Notification.permission = \"denied\";
 def(\"Notification\", Notification);
+const dataType = (type) => {
+const t = String(type).toLowerCase();
+return t === \"text\" ? \"text/plain\" : t === \"url\" ? \"text/uri-list\" : t;
+};
 class DataTransfer {
-constructor() { this._data = new Map(); this.dropEffect = \"none\"; this.effectAllowed = \"none\"; this.files = helpers.fileList(); this.items = helpers.emptyList(); }
+constructor() { this._data = new Map(); this._mode = \"rw\"; this.dropEffect = \"none\"; this.effectAllowed = \"none\"; this.files = helpers.fileList(); this.items = helpers.emptyList(); }
 get types() { return Array.from(this._data.keys()); }
-getData(type) { return this._data.get(type) || \"\"; }
-setData(type, data) { this._data.set(String(type), String(data)); }
-clearData(type) { if (type === undefined) this._data.clear(); else this._data.delete(type); }
+getData(type) { return this._mode === \"protected\" ? \"\" : this._data.get(dataType(type)) || \"\"; }
+setData(type, data) { if (this._mode === \"rw\") this._data.set(dataType(type), String(data)); }
+clearData(type) { if (this._mode !== \"rw\") return; if (type === undefined) this._data.clear(); else this._data.delete(dataType(type)); }
 setDragImage() {}
 }
 def(\"DataTransfer\", DataTransfer);
+helpers.makeDragData = (text) => {
+const d = new DataTransfer();
+try {
+const s = G.getSelection();
+if (s.rangeCount) {
+const div = G.document.createElement(\"div\");
+div.appendChild(s.getRangeAt(0).cloneContents());
+d.setData(\"text/html\", div.innerHTML);
+}
+} catch (e) {}
+d.setData(\"text/plain\", text);
+d.effectAllowed = \"uninitialized\";
+return d;
+};
+helpers.setDragState = (d, mode, effectAllowed, dropEffect) => {
+d._mode = mode; d.effectAllowed = effectAllowed; d.dropEffect = dropEffect;
+};
 helpers.makeClipboardData = (text) => {
 const d = new DataTransfer();
 if (text !== null) d.setData(\"text/plain\", text);

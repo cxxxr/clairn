@@ -2355,3 +2355,107 @@ String(n)"))))
       (clairn.browser::browser-run-loop browser)
       (is-equal "1" (browser-js browser "d.textContent"))
       (press-key browser :|0| :ctrl t))))
+
+#-clysm
+(deftest triple-click-selects-a-paragraph
+  ;; as Chrome: a triple click selects the paragraph, to the start of the
+  ;; next one (the element after it, or after the line break); dragging
+  ;; on goes by paragraphs; in a textarea, the line with its line break.
+  ;; A selection from a line end has its line break (#131), and after
+  ;; Ctrl+A the anchor and the focus are the first and the last caret
+  ;; positions.
+  (let* ((html "<body style='margin:0;font:16px/20px sans-serif'><p id=a style='margin:0'>alpha beta</p><p id=b style='margin:0'>second</p><div id=c>third<br>fourth</div><textarea id=t style='display:block;margin:0;font:16px/20px monospace'>one&#10;two&#10;three</textarea><script>s=getSelection(); f=n=>n.nodeType==3?n.data:n.id||n.nodeName; p=()=>JSON.stringify(s.toString())+' '+f(s.anchorNode)+'/'+s.anchorOffset+' '+f(s.focusNode)+'/'+s.focusOffset</script>")
+         (lines (flet ((triple (x y &optional (up t))
+                         (append (list (format nil "mouse-down ~D ~D count=1" x y)
+                                       (format nil "mouse-up ~D ~D" x y)
+                                       (format nil "mouse-down ~D ~D count=2" x y)
+                                       (format nil "mouse-up ~D ~D" x y)
+                                       (format nil "mouse-down ~D ~D count=3" x y))
+                                 (and up (list (format nil "mouse-up ~D ~D" x y))))))
+                  (script-output
+                   (test-data-url html)
+                   (append (triple 20 46) '("eval p()")
+                           (triple 20 86) '("eval p()")
+                           (triple 20 106 nil)
+                           '("mouse-move 20 86" "mouse-move 20 66" "mouse-up 20 66" "eval p()"
+                             "eval s.setBaseAndExtent(a.firstChild,10,c.firstChild,2); p()"
+                             "key Ctrl+A" "eval p()")
+                           (triple 10 150)
+                           '("eval t.selectionStart+' '+t.selectionEnd"))))))
+    (is-equal '("\"alpha beta\\n\\n\" alpha beta/0 b/0"
+                "\"third\\n\" third/0 c/2"
+                "\"second\\n\\nthird\\nfourth\\n\" BODY/3 second/0"
+                "\"\\nsecond\\n\\nth\" alpha beta/10 third/2"
+                "\"alpha beta\\n\\nsecond\\n\\nthird\\nfourth\\n\" alpha beta/0 BODY/4"
+                "4 8")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest selecting-in-an-iframe
+  ;; a drag, a triple click and Ctrl+A in a frame select in its document
+  (let ((lines (script-output
+                (test-data-url
+                 "<body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>top text here</p><iframe id=f style='border:0;margin:0;display:block;width:400px;height:100px' srcdoc=\"<body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>inner alpha beta</p><p style='margin:0'>inner second</p></body>\"></iframe>")
+                '("wait 300" "drag 10 60 100 80"
+                  "eval JSON.stringify([getSelection().toString(), f.contentWindow.getSelection().toString()])"
+                  "mouse-down 30 60 count=1" "mouse-up 30 60" "mouse-down 30 60 count=2"
+                  "mouse-up 30 60" "mouse-down 30 60 count=3" "mouse-up 30 60"
+                  "eval JSON.stringify([getSelection().toString(), f.contentWindow.getSelection().toString()])"
+                  "key Ctrl+A"
+                  "eval JSON.stringify([getSelection().toString(), f.contentWindow.getSelection().toString()])"))))
+    (is-equal '("[\"\",\"ner alpha beta\\n\\ninner second\"]"
+                "[\"\",\"inner alpha beta\\n\\n\"]"
+                "[\"\",\"inner alpha beta\\n\\ninner second\"]")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest a-dragged-selection-scrolls-at-the-edge
+  ;; the pointer beyond the edge of the page, or of the scroll container
+  ;; the selection started in: it scrolls each 16 ms by as far as the
+  ;; pointer is beyond (as Chrome), and the selection goes on to what is
+  ;; at the pointer
+  (let ((lines (script-output
+                (test-data-url
+                 (format nil "<body style='margin:0;font:16px/20px sans-serif'><div id=box style='overflow:auto;height:100px;width:300px'>~{<p style='margin:0'>inner ~D</p>~}</div>~{<p style='margin:0'>line ~D</p>~}</body>"
+                         (loop for i below 30 collect i) (loop for i below 100 collect i)))
+                '("mouse-move 20 46" "mouse-down 20 46" "mouse-move 20 100" "mouse-move 20 200"
+                  "wait 50"
+                  "eval [scrollY, box.scrollTop, getSelection().focusNode.data].join()"
+                  "mouse-up 20 200" "click 600 500"
+                  "mouse-move 20 166" "mouse-down 20 166" "mouse-move 20 300" "mouse-move 20 650"
+                  "wait 50"
+                  "eval [scrollY, getSelection().focusNode.data].join()"
+                  "mouse-up 20 650"))))
+    ;; the container: 200 is 64 px below it; the page: 650 is 51 px below
+    ;; the window, 3 steps
+    (is-equal '("0,195,line 3" "153,line 33")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest dragging-the-selected-text
+  ;; as Chrome: a press on the selected text and a move drag it
+  ;; (dragstart at the text, dragenter, dragleave, dragover, drop and
+  ;; dragend, and no more mouse events); a drop into a textarea inserts
+  ;; it there and selects it; from an editing host it is moved; a click on
+  ;; the selection collapses it; a page that cancels dragover gets the drop
+  (let* ((html "<body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0'>hello world here</p><textarea id=t style='display:block;margin:0;width:300px;height:60px'>xy</textarea><div id=e contenteditable style='height:40px'>ed</div><script>log=[];for (const k of ['mousedown','mouseup','click','mousemove','dragstart','dragenter','dragover','dragleave','drop','dragend','input']) document.addEventListener(k, ev => { if ((k=='mousemove'||k=='dragover') && log.length && log[log.length-1].startsWith(k)) return; log.push(k + '@' + (ev.target.id||ev.target.nodeName) + (ev.dataTransfer?('['+ev.dataTransfer.getData('text/plain')+'|'+ev.dataTransfer.dropEffect+']'):'') + (k=='input'?ev.inputType:'')) }, true)</script>")
+         (lines (script-output
+                 (test-data-url html)
+                 '("eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); log.length=0; ''"
+                   "mouse-move 20 46" "mouse-down 20 46" "mouse-move 25 46" "mouse-move 40 70"
+                   "mouse-up 40 70"
+                   "eval JSON.stringify([log.join(' '), t.value, t.selectionStart, t.selectionEnd, document.activeElement.id])"
+                   "eval getSelection().setBaseAndExtent(e.firstChild,0,e.firstChild,1); log.length=0; ''"
+                   "mouse-move 4 140" "mouse-down 4 140" "mouse-move 10 140" "mouse-move 40 70"
+                   "mouse-up 40 70"
+                   "eval JSON.stringify([log.join(' '), t.value, e.textContent])"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); log.length=0; p.ondragover = ev => ev.preventDefault(); p.ondrop = ev => { ev.preventDefault(); log.push('got ' + ev.dataTransfer.getData('text')) }; ''"
+                   "mouse-down 10 46" "mouse-move 20 46" "mouse-move 100 46" "mouse-up 100 46"
+                   "eval JSON.stringify([log.join(' '), p.textContent])"
+                   "mouse-down 20 46" "mouse-up 20 46"
+                   "eval JSON.stringify([getSelection().toString(), getSelection().anchorOffset])"))))
+    (is-equal '("[\"mousemove@p mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] dragenter@t[|copy] dragleave@p[|none] dragover@t[|copy] drop@t[hello|copy] input@tinsertFromDrop dragend@#text[|copy]\",\"xyhello\",2,7,\"t\"]"
+                "[\"mousemove@e mousedown@e mousemove@e dragstart@#text[e|none] dragenter@e[|copy] dragover@e[|copy] dragenter@t[|copy] dragleave@e[|none] dragover@t[|copy] drop@t[e|move] input@edeleteByDrag input@tinsertFromDrop dragend@#text[|move]\",\"xyhelleo\",\"d\"]"
+                "[\"mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] drop@p[hello|copy] got hello dragend@#text[|copy]\",\"hello world here\"]"
+                "[\"\",2]")
+              (remove "" lines :test #'string=))))

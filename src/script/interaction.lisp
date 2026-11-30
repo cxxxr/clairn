@@ -1991,6 +1991,174 @@ clipboardData.setData.  True when something was done."
            (user-select-all window)
            t))))))
 
+;;; ---- dragging the selected text (as Chrome)
+;;;
+;;; A press on the selected text does not collapse the selection: moving
+;;; the pointer drags it (dragstart at the text pressed, dragenter,
+;;; dragleave and dragover at the elements under the pointer, drop where it
+;;; is let go when the last dragover was canceled or it is editable, then
+;;; dragend).  A drop into a text control or an editing host inserts the
+;;; text (insertFromDrop); from an editing host it is moved (deleteByDrag).
+
+(defun user-point-in-selection-p (window node offset)
+  "True when the character OFFSET of the text NODE is in the selection of
+WINDOW (a press there may drag it)."
+  (with-window (window)
+    (let ((r (selection-state-range (unwrap (selection-object)))))
+      (and r (not (range-collapsed-p r))
+           (let ((units (char-offset-units node offset)))
+             (and (<= (point-compare (dom-range-start-node r) (dom-range-start-offset r)
+                                     node units)
+                      0)
+                  (< (point-compare node units (dom-range-end-node r) (dom-range-end-offset r))
+                     0)))))))
+
+(defun drag-event (target type data x y)
+  "Dispatch the DragEvent TYPE at the node TARGET.  True unless canceled."
+  (let ((cancelable (not (member type '("dragleave" "dragend") :test #'string=))))
+    (dispatch-event target
+                    (make-js-event "DragEvent" type :bubbles t :cancelable cancelable :composed t
+                                   :fields (append (mouse-fields x y) (list "dataTransfer" data))))))
+
+(defun drag-state (data mode effect-allowed drop-effect)
+  (call-helper "setDragState" data (js-string mode) (js-string effect-allowed)
+               (js-string drop-effect)))
+
+(defun drop-target-editable (element)
+  "What a drop at ELEMENT inserts into: a text control, an editing host, or NIL."
+  (cond ((null element) nil)
+        ((text-control-p element) element)
+        (t (find-editing-host element))))
+
+(defun user-drag-start (window node x y)
+  "The user drags the selection of WINDOW, pressed at the text NODE
+(viewport coordinates X, Y): dragstart.  True when the page let the drag
+begin."
+  (with-window (window)
+    (let* ((r (selection-state-range (unwrap (selection-object))))
+           (text (selection-string window))
+           (data (call-helper "makeDragData" (js-string text))))
+      (when (and r (not (range-collapsed-p r)) (drag-event node "dragstart" data x y))
+        (setf (wdata :drag window)
+              (list :data data :source node :target nil :accept nil
+                    :range (make-live-range (dom-range-start-node r) (dom-range-start-offset r)
+                                            (dom-range-end-node r) (dom-range-end-offset r))
+                    :host (let ((parent (node-parent node)))
+                            (and (element-p parent) (find-editing-host parent)))))
+        t))))
+
+(defun user-drag-over (window node x y)
+  "The dragged selection is over NODE: dragenter (and dragleave at the
+element it left) when the element under it changed, then dragover.  True
+when a drop there would be taken."
+  (with-window (window)
+    (let ((drag (wdata :drag window)))
+      (when drag
+        (let ((data (getf drag :data))
+              (target (event-target-element node))
+              (old (getf drag :target)))
+          (drag-state data "protected" "all" "copy")
+          (unless (eq target old)
+            (when target (drag-event target "dragenter" data x y))
+            (when (and old (connected-p old))
+              (drag-state data "protected" "all" "none")
+              (drag-event old "dragleave" data x y)
+              (drag-state data "protected" "all" "copy"))
+            (setf (getf drag :target) target))
+          (setf (getf drag :accept)
+                (and target (or (not (drag-event target "dragover" data x y))
+                                (drop-target-editable target))
+                     t))
+          (setf (wdata :drag window) drag)
+          (getf drag :accept))))))
+
+(defun user-drop (window node x y &key index text offset)
+  "The dragged selection is let go at NODE: drop, when the last dragover
+took it; unless the page cancels it, the text goes into the text control
+there (INDEX: the character of its value at the pointer) or into the
+editing host (TEXT, OFFSET: the character there).  Then dragend.  (No
+mouseup or click follows a drag.)"
+  (with-window (window)
+    (let ((drag (wdata :drag window)))
+      (setf (wdata :drag window) nil
+            (wdata :press window) nil
+            (wdata :buttons window) 0)
+      (clear-active-chain window)
+      (when drag
+        (let* ((data (getf drag :data))
+               (source (getf drag :source))
+               (target (event-target-element node))
+               (into (drop-target-editable target))
+               (host (getf drag :host))
+               (move (and into host (connected-p host)))
+               (effect (if move "move" "copy"))
+               (dropped nil))
+          (when (and target (getf drag :accept) (eq target (getf drag :target)))
+            (setf dropped t)
+            (drag-state data "ro" "uninitialized" effect)
+            (when (and (drag-event target "drop" data x y) into)
+              (let ((string (let ((set (call-helper "clipboardDataText" data)))
+                              (if (stringp set) (lisp-string set) "")))
+                    (range (getf drag :range)))
+                (cond
+                  ((zerop (length string)))
+                  ((and (text-control-p into) index)
+                   (drop-into-control into index string (and move (list host range))))
+                  ((and text (not (text-control-p into)) (contains-p into text))
+                   (drop-into-host into text offset string (and move host) range))))))
+          (when (connected-p source)
+            (drag-state data "protected" "uninitialized" (if dropped effect "none"))
+            (drag-event source "dragend" data x y))
+          t)))))
+
+(defun delete-dragged (host range)
+  "Moving the dragged text: it is taken from the editing host HOST."
+  (let ((s (unwrap (selection-object))))
+    (selection-set s (dom-range-start-node range) (dom-range-start-offset range)
+                   (dom-range-end-node range) (dom-range-end-offset range))
+    (edit-host-input host "deleteByDrag" nil (lambda () (delete-edit-selection host)))))
+
+(defun drop-into-control (control index string source)
+  "The dropped STRING goes into the text CONTROL at the character INDEX of
+its value, and is selected there.  SOURCE: (host range), where it is moved
+from."
+  (let ((string (if (html-named-p control "input")
+                    (remove-if (lambda (c) (member (char-code c) '(10 13))) string)
+                    string)))
+    (when source (delete-dragged (first source) (second source)))
+    (focus-element-1 control)
+    (let ((at (min (control-units-offset control index)
+                   (length (js-string (control-value control))))))
+      (set-caret control at)
+      (replace-selection control string "insertFromDrop" string)
+      (set-caret control at (min (+ at (length (js-string string)))
+                                 (length (js-string (control-value control))))))))
+
+(defun drop-into-host (host text offset string source range)
+  "The dropped STRING goes into the editing HOST at the character OFFSET of
+the text node TEXT, and is selected there.  SOURCE: the host it is moved
+from (the dragged RANGE)."
+  (let* ((units (char-offset-units text offset))
+         (point (make-live-range text units)))
+    ;; (not into what is dragged itself)
+    (unless (and (<= (point-compare (dom-range-start-node range) (dom-range-start-offset range)
+                                    text units)
+                     0)
+                 (<= (point-compare text units (dom-range-end-node range)
+                                    (dom-range-end-offset range))
+                     0))
+      (when source (delete-dragged source range))
+      (let ((s (unwrap (selection-object)))
+            (node (dom-range-start-node point))
+            (at (dom-range-start-offset point)))
+        (focus-element-1 host)
+        (selection-set s node at node at)
+        (edit-host-input host "insertFromDrop" nil
+                         (lambda () (insert-text-at-caret host string)))
+        (multiple-value-bind (end-node end-offset) (edit-selection host)
+          (when (and (connected-p node) end-node)
+            (selection-set s node at end-node end-offset "forward")))))))
+
 ;;; ---- the caret and the selection of a text control, with the mouse
 
 (defun control-units-offset (element chars)
@@ -1998,11 +2166,12 @@ clipboardData.setData.  True when something was done."
   (let ((value (control-value element)))
     (length (js-string (subseq value 0 (min chars (length value)))))))
 
-(defun user-control-select-at (window element chars &key extend word)
+(defun user-control-select-at (window element chars &key extend word paragraph)
   "The user pressed the main button at the character CHARS of the value of
 the text control ELEMENT: the caret goes there (EXTEND, Shift: the
 selection goes from its anchor to there; WORD, a double click: the word
-there is selected)."
+there is selected; PARAGRAPH, a triple click: the line there, with its
+line break)."
   (with-window (window)
     (let ((at (control-units-offset element chars)))
       (multiple-value-bind (start end) (selection-range element)
@@ -2012,6 +2181,17 @@ there is selected)."
                              end start)))
              (setf (wdata :control-anchor window) (cons element anchor))
              (extend-selection element anchor at)))
+          (paragraph
+           (let* ((value (control-value element))
+                  (chars (min chars (length value)))
+                  (ls (let ((p (position #\Newline value :end chars :from-end t)))
+                        (if p (1+ p) 0)))
+                  (le (let ((p (position #\Newline value :start chars)))
+                        (if p (1+ p) (length value)))))
+             (set-caret element (control-units-offset element ls)
+                        (control-units-offset element le))
+             (setf (wdata :control-anchor window)
+                   (cons element (control-units-offset element ls)))))
           (word
            (let ((value (control-value element)))
              (multiple-value-bind (ws we) (word-bounds value chars)

@@ -763,11 +763,125 @@ click selects).  Not a word: the one character there."
                             finally (return i)))
               (values at (1+ at)))))))
 
-(defun user-select-at (window node offset &key extend word)
+;;; The paragraphs, as Chrome finds them for a triple click: the content
+;;; between two block boundaries (the start or end of a block, a <br>).
+
+(defparameter *inline-displays*
+  '(:inline :inline-block :inline-flex :inline-grid :contents :ruby :ruby-text :inline-table))
+
+(defun shown-element-p (element)
+  (let ((style (element-style element)))
+    (and style (not (eq (svref style clairn.css:+display+) :none))
+         (not (member (element-local-name element)
+                      '("script" "style" "noscript" "template" "head")
+                      :test #'string=)))))
+
+(defun caret-block-p (element)
+  (not (member (svref (element-style element) clairn.css:+display+) *inline-displays*)))
+
+(defun text-visible-span (text)
+  "The part of the data of TEXT that is shown (white space at its ends
+collapses away): start and end in characters, or NIL when nothing is."
+  (let* ((parent (node-parent text))
+         (style (and (element-p parent) (element-style parent)))
+         (data (text-data text)))
+    (when (and style (eq (svref style clairn.css:+visibility+) :visible))
+      (if (member (svref style clairn.css:+white-space+) '(:pre :pre-wrap :pre-line :break-spaces))
+          (and (plusp (length data)) (values 0 (length data)))
+          (let ((start (position-if-not #'ascii-whitespace-p data)))
+            (and start
+                 (values start (1+ (position-if-not #'ascii-whitespace-p data :from-end t)))))))))
+
+(defun caret-items (root)
+  "What is rendered in ROOT, in tree order: a vector of (KIND . NODE), KIND
+:text (a text that shows something), :atom (a replaced element), :br,
+:enter and :exit (a block starts and ends)."
+  (flush-layout)
+  (let ((items (make-array 32 :adjustable t :fill-pointer 0))
+        (n (node-first-child root)))
+    (flet ((add (kind node) (vector-push-extend (cons kind node) items)))
+      (loop while n
+            do (let ((descend nil))
+                 (cond ((text-p n) (when (text-visible-span n) (add :text n)))
+                       ((and (element-p n) (shown-element-p n))
+                        (cond ((string= (element-local-name n) "br") (add :br n))
+                              ((member (element-local-name n) *replaced-elements*
+                                       :test #'string=)
+                               (add :atom n))
+                              ((caret-block-p n) (add :enter n) (setf descend t))
+                              (t (setf descend t)))))
+                 (if (and descend (node-first-child n))
+                     (setf n (node-first-child n))
+                     (progn
+                       (when (and descend (caret-block-p n)) (add :exit n))
+                       (loop
+                         (let ((next (node-next-sibling n)))
+                           (when next (setf n next) (return)))
+                         (setf n (node-parent n))
+                         (when (or (null n) (eq n root)) (setf n nil) (return))
+                         (when (caret-block-p n) (add :exit n))))))))
+    items))
+
+(defun item-start (item)
+  "The first place the caret can be at ITEM (:text or :atom): node, offset."
+  (if (eq (car item) :text)
+      (values (cdr item) (char-offset-units (cdr item) (text-visible-span (cdr item))))
+      (values (node-parent (cdr item)) (node-index (cdr item)))))
+
+(defun item-end (item)
+  "The last place the caret can be at ITEM (:text or :atom): node, offset."
+  (if (eq (car item) :text)
+      (multiple-value-bind (start end) (text-visible-span (cdr item))
+        (declare (ignore start))
+        (values (cdr item) (char-offset-units (cdr item) end)))
+      (values (node-parent (cdr item)) (1+ (node-index (cdr item))))))
+
+(defun content-item-p (item) (member (car item) '(:text :atom)))
+
+(defun paragraph-bounds (node)
+  "The paragraph that the text NODE is in, as a triple click selects it in
+Chrome: from its first character to the start of the next paragraph (its
+line break is selected too), or to its last character at the end of the
+document.  Start node and offset, end node and offset; NIL when NODE
+shows nothing."
+  (let* ((root (or (document-body (node-document node)) (document-element (node-document node))))
+         (items (and root (caret-items root)))
+         (i (and items (position node items :key #'cdr))))
+    (when i
+      (let* ((first (loop for j downfrom i to 0
+                          while (content-item-p (aref items j))
+                          finally (return (1+ j))))
+             (boundary (loop for j from i below (length items)
+                             while (content-item-p (aref items j))
+                             finally (return j)))
+             (last (1- boundary)))
+        (multiple-value-bind (sn so) (item-start (aref items first))
+          (let ((next (loop for j from (1+ boundary) below (length items)
+                            unless (eq (car (aref items j)) :exit)
+                              return (aref items j))))
+            (multiple-value-bind (en eo)
+                (cond ((null next) (item-end (aref items last)))
+                      ((eq (car next) :enter) (values (cdr next) 0))
+                      (t (values (node-parent (cdr next)) (node-index (cdr next)))))
+              (values sn so en eo))))))))
+
+(defun select-all-bounds (root)
+  "Where Ctrl+A puts the selection in ROOT, as Chrome (the places the
+caret can be): the start of the first thing shown and the end of the
+last.  NIL when nothing is shown."
+  (let* ((items (caret-items root))
+         (first (find-if #'content-item-p items))
+         (last (find-if #'content-item-p items :from-end t)))
+    (when first
+      (multiple-value-bind (sn so) (item-start first)
+        (multiple-value-bind (en eo) (item-end last)
+          (values sn so en eo))))))
+
+(defun user-select-at (window node offset &key extend word paragraph)
   "The user pressed the main button at the character OFFSET of the text
 NODE: the selection collapses there (WORD: a double click, the word
-there is selected; EXTEND: Shift, the selection goes from its anchor to
-there)."
+there is selected; PARAGRAPH: a triple click, the paragraph; EXTEND:
+Shift, the selection goes from its anchor to there)."
   (with-window (window)
     (let ((s (unwrap (selection-object)))
           (units (char-offset-units node offset)))
@@ -775,6 +889,11 @@ there)."
         ((and extend (selection-state-range s))
          (multiple-value-bind (anchor ao) (selection-anchor s)
            (selection-set-base-and-extent s anchor ao node units)))
+        ((and paragraph (paragraph-bounds node))
+         (multiple-value-bind (sn so en eo) (paragraph-bounds node)
+           (selection-set s sn so en eo "forward")
+           ;; dragging on goes by paragraphs, from this one
+           (setf (wdata :select-word window) (list :paragraph sn so en eo))))
         (word
          (multiple-value-bind (start end) (word-bounds (text-data node) offset)
            (let ((start (char-offset-units node start)) (end (char-offset-units node end)))
@@ -794,6 +913,16 @@ there.  (After a double click, by whole words.)"
           (units (char-offset-units node offset))
           (word (wdata :select-word window)))
       (cond
+        ((eq (first word) :paragraph)
+         (destructuring-bind (sn so en eo) (rest word)
+           (multiple-value-bind (tsn tso ten teo) (paragraph-bounds node)
+             (cond ((not (and (connected-p sn) (connected-p en))))
+                   ((null tsn))
+                   ((>= (point-compare node units sn so) 0)
+                    (if (> (point-compare ten teo en eo) 0)
+                        (selection-set-base-and-extent s sn so ten teo)
+                        (selection-set-base-and-extent s sn so en eo)))
+                   (t (selection-set-base-and-extent s en eo tsn tso))))))
         ((and word (connected-p (first word)))
          (destructuring-bind (wnode wstart wend) word
            (multiple-value-bind (ws we) (word-bounds (text-data node) offset)
@@ -819,7 +948,12 @@ there.  (After a double click, by whole words.)"
     (let ((root (or (document-body (window-document window))
                     (document-element (window-document window)))))
       (when root
-        (selection-set (unwrap (selection-object)) root 0 root (point-length root) "forward")))))
+        ;; (as Chrome: from the first place the caret can be to the last)
+        (multiple-value-bind (sn so en eo) (select-all-bounds root)
+          (if sn
+              (selection-set (unwrap (selection-object)) sn so en eo "forward")
+              (selection-set (unwrap (selection-object)) root 0 root (point-length root)
+                             "forward")))))))
 
 (defun selection-node-span (window node)
   "The part of the data of the text NODE that the selection of WINDOW
@@ -831,7 +965,7 @@ covers: start and end in characters, or NIL."
   "The part of the data of the text NODE that the range R covers: start
 and end in characters, or NIL.  For an element: true when R has all of
 it, then whether its start is before the end of R and whether its end
-is in R."
+is in R, and whether the start of R is in it."
   (if (not (character-data-p node))
       (if (and r (node-parent node)
                (eq (node-root node) (node-root (dom-range-start-node r))))
@@ -843,7 +977,9 @@ is in R."
                          (>= (point-compare en eo parent (1+ i)) 0))
                     (< (point-compare node 0 en eo) 0)
                     (and (< (point-compare sn so node length) 0)
-                         (<= (point-compare node length en eo) 0))))
+                         (<= (point-compare node length en eo) 0))
+                    (and (< (point-compare node 0 sn so) 0)
+                         (< (point-compare sn so node length) 0))))
           nil)
     (when (and r (not (range-collapsed-p r))
                (eq (node-root node) (node-root (dom-range-start-node r))))

@@ -453,11 +453,11 @@ the caret can be (what comes after it is left out)."
   (if (null (element-style element))
       (text-content element)
       (let ((out (make-array 64 :element-type 'character :adjustable t :fill-pointer 0))
-            (pending 0) (any nil) (last-space t) (mark 0)
+            (pending 0) (any nil) (last-space t) (mark 0) (after-atom nil)
             (selection (and span t)))
-        (labels ((put (c) (vector-push-extend c out))
+        (labels ((put (c) (setf after-atom nil) (vector-push-extend c out))
                  (last-newline-p ()
-                   (and (plusp (fill-pointer out))
+                   (and (not after-atom) (plusp (fill-pointer out))
                         (char= (char out (1- (fill-pointer out))) #\Newline)))
                  (flush ()
                    (when (plusp pending)
@@ -528,7 +528,9 @@ the caret can be (what comes after it is left out)."
                              (when (funcall span child)
                                (flush)
                                (when (eq last-space :pending) (put #\Space))
-                               (setf mark (fill-pointer out) any t last-space nil)))
+                               (setf mark (fill-pointer out) any t last-space nil
+                                     ;; (Chrome: a line break comes after it)
+                                     after-atom t)))
                             ((member display '(:inline :inline-block :inline-flex :inline-grid
                                                :contents :ruby :ruby-text :inline-table))
                              (walk child))
@@ -537,12 +539,18 @@ the caret can be (what comes after it is left out)."
                              (when (next-element-sibling child)
                                (put #\Tab) (setf last-space t)))
                             (t
-                             (multiple-value-bind (all start-in end-in)
+                             (multiple-value-bind (all start-in end-in has-start)
                                  (if span (funcall span child) (values t t t))
                                (declare (ignore all))
                                (when start-in (block-start))
                                (walk child)
-                               (when end-in (block-end (string= name "p"))))))))))))
+                               (when end-in
+                                 (if (and selection has-start (not any))
+                                     ;; (a selection that starts at the end
+                                     ;; of the block: Chrome gives the one
+                                     ;; line break of leaving it)
+                                     (progn (put #\Newline) (setf any t last-space t))
+                                     (block-end (string= name "p")))))))))))))
           (walk element))
         (when trim (setf (fill-pointer out) (min mark (fill-pointer out))))
         (coerce out 'simple-string))))
