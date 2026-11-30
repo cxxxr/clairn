@@ -690,8 +690,12 @@ Each pixel is the mean of SAMPLES x SAMPLES points."
 ;;; the region is kept only where the rounded rectangle covers it, and with
 ;;; the layer's opacity.  This gives rounded clips and group opacity.
 
-(defun gradient-stops-alpha (stops tt)
-  "The alpha (0..1) of the linear gradient STOPS (position r g b a) at TT."
+(defun gradient-stops-color (stops tt &optional repeating)
+  "The color (values r g b a), r g b 0..255 and a 0..1, of the gradient
+STOPS (position r g b a) at TT.  REPEATING: the stops repeat."
+  (let ((first (first (first stops))) (last (first (car (last stops)))))
+    (when (and repeating (> (- last first) 1d-9))
+      (setf tt (+ first (mod (- tt first) (- last first))))))
   (let ((lower (first stops)) (upper (first stops)))
     (dolist (stop stops)
       (if (<= (first stop) tt)
@@ -699,55 +703,75 @@ Each pixel is the mean of SAMPLES x SAMPLES points."
           (progn (setf upper stop) (return))))
     (let* ((span (- (first upper) (first lower)))
            (f (if (plusp span) (/ (- tt (first lower)) span) 0d0)))
-      (max 0d0 (min 1d0 (coerce (+ (fifth lower) (* f (- (fifth upper) (fifth lower))))
-                                'double-float))))))
+      (flet ((mix (a b) (+ a (* f (- b a)))))
+        (values (mix (second lower) (second upper))
+                (mix (third lower) (third upper))
+                (mix (fourth lower) (fourth upper))
+                (max 0d0 (min 1d0 (coerce (mix (fifth lower) (fifth upper)) 'double-float))))))))
 
-(defun mask-alpha-function (mask)
-  "A function of a point x, y that gives the alpha (0..1) of MASK there.
-MASK: (kind tx ty tw th repeat-x repeat-y . data), the first tile
-TX TY TW TH (repeated along the axes REPEAT-X, REPEAT-Y) of an image:
-KIND :linear, DATA (angle stops) (STOPS: (position r g b a)); :radial,
-DATA (cx cy rx ry stops), the center from the tile's corner; :image,
-DATA (image)."
-  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) mask
+(defun tiles-color-function (tiles)
+  "A function of a point x, y that gives the color (values r g b a) of
+TILES there, or NIL outside them.  TILES: (kind tx ty tw th repeat-x
+repeat-y . data), the first tile TX TY TW TH (repeated along the axes
+REPEAT-X, REPEAT-Y) of an image: KIND :linear, DATA (angle stops
+repeating) (STOPS: (position r g b a)); :radial, DATA (cx cy rx ry stops
+repeating), the center from the tile's corner; :conic, DATA (cx cy angle
+stops repeating); :image, DATA (image), its alpha in black."
+  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) tiles
     (let ((tx (coerce tx 'double-float)) (ty (coerce ty 'double-float))
           (tw (coerce tw 'double-float)) (th (coerce th 'double-float)))
-      (if (or (< tw 1d-6) (< th 1d-6))
-          (lambda (x y) (declare (ignore x y)) 0d0)
-          (let ((alpha-at
+      (if (or (< tw 1d-6) (< th 1d-6) (and (not (eq kind :image)) (null (car (last data 2)))))
+          (lambda (x y) (declare (ignore x y)) nil)
+          (let ((color-at
                   (ecase kind
                     (:linear
-                     (destructuring-bind (angle stops) data
+                     (destructuring-bind (angle stops repeating) data
                        (let* ((radians (* angle (/ pi 180d0)))
                               (dx (sin radians)) (dy (- (cos radians)))
                               (length (+ (abs (* tw dx)) (abs (* th dy)))))
                          (lambda (u v)
-                           (if (plusp length)
-                               (gradient-stops-alpha
-                                stops
-                                (max 0d0 (min 1d0 (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx)
-                                                                 (* (- v (/ th 2)) dy))
-                                                              length)))))
-                               0d0)))))
+                           (gradient-stops-color
+                            stops
+                            (if (plusp length)
+                                (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
+                                            length))
+                                0d0)
+                            repeating)))))
                     (:radial
-                     (destructuring-bind (cx cy rx ry stops) data
+                     (destructuring-bind (cx cy rx ry stops repeating) data
+                       (let ((cx (coerce cx 'double-float)) (cy (coerce cy 'double-float))
+                             (rx (coerce rx 'double-float)) (ry (coerce ry 'double-float)))
+                         (declare (double-float cx cy rx ry))
+                         (lambda (u v)
+                           (declare (double-float u v))
+                           (gradient-stops-color
+                            stops
+                            (if (and (plusp rx) (plusp ry))
+                                (let ((p (/ (- u cx) rx)) (q (/ (- v cy) ry)))
+                                  (sqrt (+ (* p p) (* q q))))
+                                1d300)
+                            (and repeating (plusp rx) (plusp ry)))))))
+                    (:conic
+                     (destructuring-bind (cx cy angle stops repeating) data
                        (lambda (u v)
-                         (if (and (plusp rx) (plusp ry))
-                             (gradient-stops-alpha
-                              stops (sqrt (+ (expt (/ (- u cx) rx) 2)
-                                             (expt (/ (- v cy) ry) 2))))
-                             (gradient-stops-alpha stops 1d300)))))
+                         (let ((du (- u cx)) (dv (- v cy)))
+                           (gradient-stops-color
+                            stops
+                            (mod (/ (- (* (atan du (- dv)) (/ 180d0 pi)) angle) 360d0) 1d0)
+                            repeating)))))
                     (:image
                      (let* ((image (first data))
                             (source (image-data image))
                             (iw (image-width image)) (ih (image-height image)))
                        (declare (type (simple-array (unsigned-byte 32) (*)) source))
                        (lambda (u v)
-                         (if (and (plusp iw) (plusp ih))
-                             (let ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
-                                   (sy (max 0 (min (1- ih) (floor (* v ih) th)))))
-                               (/ (ldb (byte 8 24) (aref source (+ (* sy iw) sx))) 255d0))
-                             0d0)))))))
+                         (values 0 0 0
+                                 (if (and (plusp iw) (plusp ih))
+                                     (let ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
+                                           (sy (max 0 (min (1- ih) (floor (* v ih) th)))))
+                                       (/ (ldb (byte 8 24) (aref source (+ (* sy iw) sx)))
+                                          255d0))
+                                     0d0))))))))
             (flet ((local (p origin size repeat)
                      (let ((u (- p origin)))
                        (cond (repeat (mod u size))
@@ -755,7 +779,37 @@ DATA (image)."
                              (t u)))))
               (lambda (x y)
                 (let ((u (local x tx tw repeat-x)) (v (local y ty th repeat-y)))
-                  (if (and u v) (funcall alpha-at u v) 0d0)))))))))
+                  (and u v (funcall color-at u v))))))))))
+
+(defun mask-alpha-function (mask)
+  "A function of a point x, y that gives the alpha (0..1) of MASK there
+\(TILES-COLOR-FUNCTION)."
+  (let ((color (tiles-color-function mask)))
+    (lambda (x y)
+      (multiple-value-bind (r g b a) (funcall color x y)
+        (declare (ignore g b))
+        (if r a 0d0)))))
+
+(defun canvas-fill-gradient-tiles (canvas x y w h tiles)
+  "Fill the rectangle with the gradient TILES (TILES-COLOR-FUNCTION)."
+  (let ((pixels (canvas-pixels canvas))
+        (width (canvas-width canvas))
+        (x0 (max (canvas-clip-x0 canvas) (round x)))
+        (y0 (max (canvas-clip-y0 canvas) (round y)))
+        (x1 (min (canvas-clip-x1 canvas) (round (+ x w))))
+        (y1 (min (canvas-clip-y1 canvas) (round (+ y h))))
+        (color (tiles-color-function tiles)))
+    (when (and (< x0 x1) (< y0 y1))
+      (loop for py from y0 below y1
+            do (loop for px from x0 below x1
+                     do (multiple-value-bind (r g b a)
+                            (funcall color (+ px 0.5d0) (+ py 0.5d0))
+                          (when (and r (plusp a))
+                            (let ((index (+ (* py width) px)))
+                              (setf (aref pixels index)
+                                    (blend-pixel (aref pixels index) (round r) (round g)
+                                                 (round b) (round (* 255 a))))))))))
+    canvas))
 
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded rectangle

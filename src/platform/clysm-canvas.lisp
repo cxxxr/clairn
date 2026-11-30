@@ -160,40 +160,102 @@
     const x0 = rx ? tx - tw * Math.ceil((tx - e.x) / tw) : tx;
     const y0 = ry ? ty - th * Math.ceil((ty - e.y) / th) : ty;
     const x1 = rx ? e.x + e.w : tx + tw, y1 = ry ? e.y + e.h : ty + th;
+    // tiles side by side meet at a pixel's edge (no seam between them)
+    const m = mc.getTransform(), straight = m.b === 0 && m.c === 0 && m.a > 0 && m.d > 0;
+    const snapX = (v) => straight ? (Math.round(v * m.a + m.e) - m.e) / m.a : v;
+    const snapY = (v) => straight ? (Math.round(v * m.d + m.f) - m.f) / m.d : v;
     let count = 0;
     for (let ay = y0; ay < y1 && count < 4000; ay += th)
       for (let ax = x0; ax < x1 && count < 4000; ax += tw, count++) {
-        mc.save(); mc.beginPath(); mc.rect(ax, ay, tw, th); mc.clip();
-        if (e.kind === 'linear') {
-          this.gradient(mc, ax, ay, tw, th, e.geom[6], e.stops, true);
-        } else if (e.kind === 'radial') {
-          const [cx, cy, rw, rh] = e.geom.slice(6);
-          const stops = e.stops, n = stops.length;
-          if (rw > 0 && rh > 0) {
-            // stops past the ray: a longer ray
-            const far = Math.max(1, n ? stops[n - 5] : 1);
-            mc.translate(ax + cx, ay + cy); mc.scale(1, rh / rw);
-            const g = mc.createRadialGradient(0, 0, 0, 0, 0, rw * far);
-            for (let i = 0; i < n; i += 5)
-              g.addColorStop(Math.min(1, Math.max(0, stops[i] / far)), `rgba(${stops[i + 1]},${stops[i + 2]},${stops[i + 3]},${stops[i + 4]})`);
-            mc.fillStyle = g;
-            mc.fillRect(-1e5, -1e5, 2e5, 2e5);
-          } else if (n) {
-            mc.fillStyle = `rgba(0,0,0,${stops[n - 1]})`;
-            mc.fillRect(ax, ay, tw, th);
-          }
-        } else if (e.image) {
-          mc.drawImage(e.image, ax, ay, tw, th);
+        const cx0 = snapX(ax), cy0 = snapY(ay);
+        mc.save(); mc.beginPath(); mc.rect(cx0, cy0, snapX(ax + tw) - cx0, snapY(ay + th) - cy0); mc.clip();
+        if (e.kind === 'image') {
+          if (e.image) mc.drawImage(e.image, ax, ay, tw, th);
+        } else {
+          this.gradientTile(mc, e.kind, ax, ay, tw, th, e.geom, e.stops);
         }
         mc.restore();
       }
+  },
+  addStops(g, stops, lo, hi, repeating) {
+    // STOPS (position r g b a, flat) from LO to HI of the gradient line,
+    // repeated when REPEATING, as the color stops 0..1 of G
+    const n = stops.length;
+    if (!n) return;
+    const list = [];
+    const first = stops[0], period = stops[n - 5] - first;
+    if (repeating && period > 1e-9 && (hi - lo) / period < 4000) {
+      const k0 = Math.floor((lo - first) / period), k1 = Math.ceil((hi - first) / period);
+      for (let k = k0; k <= k1; k++)
+        for (let i = 0; i < n; i += 5)
+          list.push([stops[i] + k * period, stops[i + 1], stops[i + 2], stops[i + 3], stops[i + 4]]);
+    } else {
+      for (let i = 0; i < n; i += 5) list.push(stops.slice(i, i + 5));
+    }
+    // the color at T; BELOW: as it comes to T from below (at a hard stop)
+    const at = (t, below) => {
+      let lower = list[0], upper = list[0];
+      for (const s of list) {
+        if (below ? s[0] < t : s[0] <= t) { lower = upper = s; } else { upper = s; break; }
+      }
+      const span = upper[0] - lower[0], f = span > 0 ? (t - lower[0]) / span : 0;
+      return [t, ...[1, 2, 3, 4].map((j) => lower[j] + f * (upper[j] - lower[j]))];
+    };
+    const span = hi - lo > 1e-9 ? hi - lo : 1e-9;
+    const css = (s) => 'rgba(' + Math.round(s[1]) + ',' + Math.round(s[2]) + ',' + Math.round(s[3]) + ',' + s[4] + ')';
+    g.addColorStop(0, css(at(lo)));
+    for (const s of list) if (s[0] > lo && s[0] < hi) g.addColorStop((s[0] - lo) / span, css(s));
+    g.addColorStop(1, css(at(hi, true)));
+  },
+  gradientTile(mc, kind, ax, ay, tw, th, geom, stops) {
+    // one tile of a gradient at AX, AY (clipped by the caller)
+    const repeating = geom[geom.length - 1] > 0, n = stops.length;
+    if (kind === 'linear') {
+      const rad = geom[6] * Math.PI / 180, dx = Math.sin(rad), dy = -Math.cos(rad);
+      const len = Math.abs(tw * dx) + Math.abs(th * dy), cx = ax + tw / 2, cy = ay + th / 2;
+      const g = mc.createLinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2);
+      this.addStops(g, stops, 0, 1, repeating);
+      mc.fillStyle = g;
+      mc.fillRect(ax - tw, ay - th, 3 * tw, 3 * th);  // (the caller clips it)
+    } else if (kind === 'radial') {
+      const [cx, cy, rw, rh] = geom.slice(6);
+      if (rw > 0 && rh > 0) {
+        // the farthest corner of the tile, in radii
+        let far = 1;
+        for (const [px, py] of [[0, 0], [tw, 0], [0, th], [tw, th]])
+          far = Math.max(far, Math.hypot((px - cx) / rw, (py - cy) / rh));
+        mc.save();
+        mc.translate(ax + cx, ay + cy); mc.scale(1, rh / rw);
+        const g = mc.createRadialGradient(0, 0, 0, 0, 0, rw * far);
+        this.addStops(g, stops, 0, far, repeating);
+        mc.fillStyle = g;
+        mc.fillRect(-1e5, -1e5, 2e5, 2e5);
+        mc.restore();
+      } else if (n) {
+        mc.fillStyle = 'rgba(' + stops[n - 4] + ',' + stops[n - 3] + ',' + stops[n - 2] + ',' + stops[n - 1] + ')';
+        mc.fillRect(ax - tw, ay - th, 3 * tw, 3 * th);  // (the caller clips it)
+      }
+    } else if (kind === 'conic') {
+      const [cx, cy, angle] = geom.slice(6);
+      const g = mc.createConicGradient((angle - 90) * Math.PI / 180, ax + cx, ay + cy);
+      this.addStops(g, stops, 0, 1, repeating);
+      mc.fillStyle = g;
+      mc.fillRect(ax - tw, ay - th, 3 * tw, 3 * th);  // (the caller clips it)
+    }
+  },
+  gradientTiles(ctx, x, y, w, h, kind, geom, stops) {
+    ctx.save(); ctx.beginPath();
+    const x0 = Math.round(x), y0 = Math.round(y);
+    ctx.rect(x0, y0, Math.round(x + w) - x0, Math.round(y + h) - y0); ctx.clip();
+    this.drawMask(ctx, { x, y, w, h, kind, geom, stops });
+    ctx.restore();
+    ctx.clairnFill = '';
   },
   gradient(ctx, x, y, w, h, angle, stops, exact) {
     const rad = angle * Math.PI / 180, dx = Math.sin(rad), dy = -Math.cos(rad);
     const len = Math.abs(w * dx) + Math.abs(h * dy), cx = x + w / 2, cy = y + h / 2;
     const g = ctx.createLinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2);
-    for (let i = 0; i < stops.length; i += 5)
-      g.addColorStop(Math.min(1, Math.max(0, stops[i])), `rgba(${stops[i + 1]},${stops[i + 2]},${stops[i + 3]},${stops[i + 4]})`);
+    this.addStops(g, stops, 0, 1, false);
     ctx.fillStyle = g; ctx.clairnFill = '';
     if (exact) ctx.fillRect(x, y, w, h);
     else ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
@@ -544,28 +606,46 @@ INNER: (x y w h radii) of a rounded rectangle that is left out."
                               (coerce (fifth inner) 'vector))))
   canvas)
 
+(defun tiles-js-arguments (tiles)
+  "TILES (kind tx ty tw th repeat-x repeat-y . data) as the helpers of
+GFX take them: (values kind geometry stops image).  GEOMETRY: tx ty tw th
+repeat-x repeat-y, then angle (:linear), cx cy rx ry (:radial) or cx cy
+angle (:conic), then 1 when the stops repeat."
+  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) tiles
+    (let ((numbers (list tx ty tw th (if repeat-x 1 0) (if repeat-y 1 0))))
+      (if (eq kind :image)
+          (values "image" (map 'vector (lambda (v) (coerce v 'double-float)) numbers)
+                  (vector) (image-data (first data)))
+          (let* ((n (length data))
+                 (stops (nth (- n 2) data)) (repeating (nth (- n 1) data)))
+            (values (case kind (:linear "linear") (:radial "radial") (t "conic"))
+                    (map 'vector (lambda (v) (coerce v 'double-float))
+                         (append numbers (subseq data 0 (- n 2))
+                                 (list (if repeating 1 0))))
+                    (gradient-stops-vector stops)
+                    nil))))))
+
+(defun canvas-fill-gradient-tiles (canvas x y w h tiles)
+  "Fill the rectangle with the gradient TILES: (kind tx ty tw th repeat-x
+repeat-y . data), the first tile TX TY TW TH and DATA (angle stops
+repeating) for KIND :linear, (cx cy rx ry stops repeating) for :radial
+\(the center from the tile's corner), (cx cy angle stops repeating) for
+:conic.  STOPS: a list of (position r g b a)."
+  (multiple-value-bind (kind geometry stops) (tiles-js-arguments tiles)
+    (when (plusp (length stops))
+      (js:call (gfx) "gradientTiles" (canvas-context canvas) x y w h kind geometry stops)))
+  canvas)
+
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
 rectangle and drawn with OPACITY.  MASK: (kind tx ty tw th repeat-x
-repeat-y . data), an image whose alpha masks it too: the first tile TX TY
-TW TH, and DATA (angle stops) for KIND :linear, (cx cy rx ry stops) for
-:radial (the center from the tile's corner), (image) for :image."
+repeat-y . data), an image whose alpha masks it too: a gradient's tiles
+\(CANVAS-FILL-GRADIENT-TILES), or (image) for KIND :image."
   (if mask
-      (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) mask
-        (let ((numbers (list tx ty tw th (if repeat-x 1 0) (if repeat-y 1 0))))
-          (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
-                   (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
-                   (case kind (:linear "linear") (:radial "radial") (t "image"))
-                   (map 'vector (lambda (v) (coerce v 'double-float))
-                        (append numbers
-                                (case kind
-                                  (:linear (list (first data)))
-                                  (:radial (subseq data 0 4)))))
-                   (case kind
-                     (:linear (gradient-stops-vector (second data)))
-                     (:radial (gradient-stops-vector (fifth data)))
-                     (t (vector)))
-                   (and (eq kind :image) (image-data (first data))))))
+      (multiple-value-bind (kind geometry stops image) (tiles-js-arguments mask)
+        (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
+                 (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
+                 kind geometry stops image))
       (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
                (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
                "" (vector) (vector) nil))

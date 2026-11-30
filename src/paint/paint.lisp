@@ -8,7 +8,7 @@
 ;;;;   #(:border x y w h widths colors styles)     each a list: top right bottom left
 ;;;;   #(:text x y w h string start end font color baseline-y)
 ;;;;   #(:image x y w h image)
-;;;;   #(:gradient x y w h gradient)
+;;;;   #(:gradient x y w h tiles)                  TILES: GRADIENT-TILE-SPEC
 ;;;;   #(:rrect x y w h color radii)               radii: top-left, top-right,
 ;;;;                                               bottom-right, bottom-left
 ;;;;   #(:ring x y w h color radii inner)          a border: INNER is (x y w h radii)
@@ -161,65 +161,114 @@ background-size SIZE, in a W x H area."
       (values (max 0d0 (resolve-lp (car size) w w))
               (max 0d0 (resolve-lp (cdr size) h h)))))
 
+(defun transparent-stops-premultiplied (stops)
+  "STOPS (position r g b a) with each transparent stop taking the color of
+the stops beside it (two stops where they differ): a gradient's colors
+mix with premultiplied alpha, and a canvas mixes them without."
+  (let ((result '()) (previous nil))
+    (loop for (stop . rest) on stops
+          do (if (and (zerop (fifth stop)) (or previous rest))
+                 (let ((next (first rest)))
+                   (when previous
+                     (push (list (first stop) (second previous) (third previous)
+                                 (fourth previous) 0d0)
+                           result))
+                   (when (and next (not (and previous (equal (subseq previous 1 4)
+                                                             (subseq next 1 4)))))
+                     (push (list (first stop) (second next) (third next) (fourth next) 0d0)
+                           result)))
+                 (push stop result))
+             (setf previous stop))
+    (nreverse result)))
+
+(defun gradient-tile-spec (gradient color size position repeat w h
+                           &optional (ax 0d0) (ay 0d0) (aw w) (ah h))
+  "How GRADIENT (COLOR: currentColor) is painted in a W x H area, or NIL:
+\(kind repeat-x repeat-y x y w h . data), x y w h the first tile as
+fractions of W and H.  SIZE, POSITION, REPEAT: the layer's background-size
+\(or mask-size) and so on; AX AY AW AH: the positioning area in the area.
+DATA is (angle stops repeating) for KIND :linear, (cx cy rx ry stops
+repeating) for :radial and (cx cy angle stops repeating) for :conic, the
+geometry in fractions of the tile; STOPS (position r g b a)."
+  (when (or (<= w 0) (<= h 0)) (return-from gradient-tile-spec nil))
+  (multiple-value-bind (tw th) (gradient-tile-size size aw ah)
+    (let* ((args (gradient-args gradient))
+           (repeating (gradient-repeating gradient))
+           (data
+             (ecase (gradient-kind gradient)
+               (:linear
+                (let* ((angle (or args 180d0))
+                       (radians (* angle (/ pi 180d0)))
+                       (length (+ (abs (* tw (sin radians))) (abs (* th (cos radians))))))
+                  (list angle (resolved-gradient-stops gradient color length))))
+               (:radial
+                (unless args (return-from gradient-tile-spec nil))
+                (destructuring-bind (cx cy rx ry) (radial-gradient-geometry args tw th)
+                  (list (if (plusp tw) (/ cx tw) 0d0) (if (plusp th) (/ cy th) 0d0)
+                        (if (plusp tw) (/ rx tw) 0d0) (if (plusp th) (/ ry th) 0d0)
+                        (resolved-gradient-stops gradient color rx))))
+               (:conic
+                (destructuring-bind (angle center) (or args (list 0d0 (cons (make-pct 50)
+                                                                            (make-pct 50))))
+                  (list (if (plusp tw) (/ (resolve-lp (car center) tw 0d0) tw) 0d0)
+                        (if (plusp th) (/ (resolve-lp (cdr center) th 0d0) th) 0d0)
+                        angle
+                        (resolved-gradient-stops gradient color 360d0)))))))
+      (setf (car (last data)) (transparent-stops-premultiplied (car (last data))))
+      (list* (gradient-kind gradient)
+             (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
+             (/ (+ ax (resolve-lp (car position) (- aw tw) 0d0)) w)
+             (/ (+ ay (resolve-lp (cdr position) (- ah th) 0d0)) h)
+             (/ tw w) (/ th h)
+             (append data (list (and repeating t)))))))
+
 (defun layer-mask (style w h)
   "The mask of STYLE for a :layer item over the W x H border box (the
 first mask layer; mask-origin and mask-clip border-box), or NIL:
 \(kind repeat-x repeat-y x y w h . data) where x y w h is the first tile
-as fractions of W and H.  KIND :linear has (angle stops), :radial
-\(cx cy rx ry stops) with the geometry in fractions of the tile, :image
+as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
 \(image).  A url() whose image is not decoded gives NIL."
   (let ((image (first (sref style +mask-image+)))
         (size (first (sref style +mask-size+)))
         (position (first (sref style +mask-position+)))
         (repeat (or (first (sref style +mask-repeat+)) '(:repeat . :repeat))))
     (when (or (<= w 0) (<= h 0)) (return-from layer-mask nil))
-    (multiple-value-bind (kind tw th data)
-        (cond
-          ((and (gradient-p image) (eq (gradient-kind image) :linear))
-           (multiple-value-bind (tw th) (gradient-tile-size size w h)
-             (let* ((angle (or (gradient-args image) 180d0))
-                    (radians (* angle (/ pi 180d0)))
-                    (length (+ (abs (* tw (sin radians))) (abs (* th (cos radians))))))
-               (values :linear tw th
-                       (list angle (resolved-gradient-stops image +black+ length))))))
-          ((and (gradient-p image) (eq (gradient-kind image) :radial) (gradient-args image))
-           (multiple-value-bind (tw th) (gradient-tile-size size w h)
-             (destructuring-bind (cx cy rx ry)
-                 (radial-gradient-geometry (gradient-args image) tw th)
-               (values :radial tw th
-                       (list (if (plusp tw) (/ cx tw) 0d0) (if (plusp th) (/ cy th) 0d0)
-                             (if (plusp tw) (/ rx tw) 0d0) (if (plusp th) (/ ry th) 0d0)
-                             (resolved-gradient-stops image +black+ rx))))))
-          ((css-url-p image)
-           (let ((decoded (mask-image-of style)))
-             (if (and decoded (plusp (clairn.platform:image-width decoded))
-                      (plusp (clairn.platform:image-height decoded)))
-                 (multiple-value-bind (tw th)
-                     (background-image-size
-                      (coerce (clairn.platform:image-width decoded) 'double-float)
-                      (coerce (clairn.platform:image-height decoded) 'double-float)
-                      size w h)
-                   (values :image tw th (list decoded)))
-                 (return-from layer-mask nil))))
-          (t (return-from layer-mask nil)))
-      (list* kind
-             (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
-             (/ (resolve-lp (car position) (- w tw) 0d0) w)
-             (/ (resolve-lp (cdr position) (- h th) 0d0) h)
-             (/ tw w) (/ th h)
-             data))))
+    (cond
+      ((gradient-p image)
+       (gradient-tile-spec image +black+ size position repeat w h))
+      ((css-url-p image)
+       (let ((decoded (mask-image-of style)))
+         (when (and decoded (plusp (clairn.platform:image-width decoded))
+                    (plusp (clairn.platform:image-height decoded)))
+           (multiple-value-bind (tw th)
+               (background-image-size
+                (coerce (clairn.platform:image-width decoded) 'double-float)
+                (coerce (clairn.platform:image-height decoded) 'double-float)
+                size w h)
+             (list :image
+                   (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
+                   (/ (resolve-lp (car position) (- w tw) 0d0) w)
+                   (/ (resolve-lp (cdr position) (- h th) 0d0) h)
+                   (/ tw w) (/ th h)
+                   decoded)))))
+      (t nil))))
 
 (defun canvas-mask (mask x y w h)
-  "The MASK of a :layer item (LAYER-MASK) over the rectangle X Y W H, as
-CANVAS-PUSH-LAYER takes it: (kind tx ty tw th repeat-x repeat-y . data)
-with the tile and the geometry in canvas coordinates."
+  "The MASK of a :layer item (LAYER-MASK), or the tiles of a :gradient item
+\(GRADIENT-TILE-SPEC), over the rectangle X Y W H, as CANVAS-PUSH-LAYER
+and CANVAS-FILL-GRADIENT-TILES take it: (kind tx ty tw th repeat-x
+repeat-y . data) with the tile and the geometry in canvas coordinates."
   (destructuring-bind (kind repeat-x repeat-y fx fy fw fh &rest data) mask
     (let ((tw (* fw w)) (th (* fh h)))
       (list* kind (+ x (* fx w)) (+ y (* fy h)) tw th repeat-x repeat-y
-             (if (eq kind :radial)
-                 (destructuring-bind (cx cy rx ry stops) data
-                   (list (* cx tw) (* cy th) (* rx tw) (* ry th) stops))
-                 data)))))
+             (case kind
+               (:radial
+                (destructuring-bind (cx cy rx ry &rest more) data
+                  (list* (* cx tw) (* cy th) (* rx tw) (* ry th) more)))
+               (:conic
+                (destructuring-bind (cx cy &rest more) data
+                  (list* (* cx tw) (* cy th) more)))
+               (t data))))))
 
 (defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii
                                                   (icon t))
@@ -254,7 +303,13 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
             do (let ((image (nth i images)))
                  (cond
                    ((gradient-p image)
-                    (emit :gradient x y w h image))
+                    (let ((spec (gradient-tile-spec
+                                 image (used-color style +color+)
+                                 (nth-or-last i (sref style +background-size+))
+                                 (nth-or-last i (sref style +background-position+))
+                                 (nth-or-last i (sref style +background-repeat+))
+                                 w h (- bx x) (- by y) bw bh)))
+                      (when spec (emit :gradient x y w h spec))))
                    ((css-url-p image)
                     (let ((decoded (and *image-for-url*
                                         (funcall *image-for-url* (css-url-string image)))))
@@ -1000,9 +1055,11 @@ the bottom of the frame (play, the time, the timeline, the menu)."
                 (dim (make-color 255 255 255 0.5d0)))
             ;; the frame darkens toward the bottom, under the controls
             (emit :gradient x (- (+ y h) shade) w shade
-                  (make-gradient :kind :linear :args 180d0
-                                 :stops (mapcar (lambda (a) (cons (make-color 0 0 0 a) nil))
-                                                '(0d0 0.12d0 0.4d0 0.66d0 0.9d0 1d0))))
+                  (gradient-tile-spec
+                   (make-gradient :kind :linear :args 180d0
+                                  :stops (mapcar (lambda (a) (cons (make-color 0 0 0 a) nil))
+                                                 '(0d0 0.12d0 0.4d0 0.66d0 0.9d0 1d0)))
+                   +black+ '(:auto . :auto) '(0d0 . 0d0) '(:no-repeat . :no-repeat) w shade))
             (play-triangle (+ x 20) center 12d0 dim)
             (time-text "0:00" (+ x 48) center +white+)
             (menu-dots (+ x w -24) center dim)
@@ -1652,11 +1709,8 @@ be transformed)."
                              canvas (svref item 5) x y w h
                              (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:gradient
-                          (let ((gradient (svref item 5)))
-                            (when (eq (gradient-kind gradient) :linear)
-                              (clairn.platform:canvas-fill-gradient
-                               canvas x y w h (or (gradient-args gradient) 180d0)
-                               (resolved-gradient-stops gradient +black+)))))
+                          (clairn.platform:canvas-fill-gradient-tiles
+                           canvas x y w h (canvas-mask (svref item 5) x y w h)))
                          (:border
                           (render-border canvas x y w h (svref item 5) (svref item 6)
                                          (svref item 7)))))))))))

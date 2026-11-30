@@ -156,7 +156,7 @@
   (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
     (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 1
                        (list :linear 0 0 +canvas-width+ +canvas-height+ nil nil
-                             90d0 '((0d0 0 0 0 1d0) (1d0 0 0 0 0d0))))
+                             90d0 '((0d0 0 0 0 1d0) (1d0 0 0 0 0d0)) nil))
     (canvas-fill-rect canvas -10 -10 100 100 255 0 0)
     (canvas-pop-layer canvas)
     (is (< (ldb (byte 8 8) (pixel canvas 0 10)) 10))

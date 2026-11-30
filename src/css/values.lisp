@@ -847,13 +847,30 @@ when VALUES are not a shape (the legacy -webkit- syntax)."
                    (or size lengths :farthest-corner)
                    position)))))
 
+(defun parse-conic-gradient-args (values)
+  "The start and the center of a conic gradient: (angle position), ANGLE
+in degrees clockwise from the top, POSITION a cons (x . y) of
+length-percentages.  `from <angle>' and `at <position>', both optional."
+  (let ((angle 0d0) (position (cons (make-pct 50) (make-pct 50))))
+    (when (and values (ident-is (first values) "from"))
+      (let* ((v (second values))
+             (d (and v (token-dimension-p v) (dimension-value v))))
+        (when (and d (member (dim-unit d) *angle-units*))
+          (setf angle (dim-px d))))
+      (setf values (cddr values)))
+    (when (and values (ident-is (first values) "at"))
+      (setf position (or (p-position (rest values)) position)))
+    (list angle position)))
+
 (defun parse-gradient-args (kind values)
   "For a linear gradient: the angle in degrees (0 = to top).  For a radial
-one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS).  Else NIL."
+one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS); a conic one:
+\(angle position) (PARSE-CONIC-GRADIENT-ARGS).  Else NIL."
   (case kind
     (:radial
      (or (and values (parse-radial-gradient-args values))
          (list :ellipse :farthest-corner (cons (make-pct 50) (make-pct 50)))))
+    (:conic (parse-conic-gradient-args values))
     (:linear
      (cond ((null values) 180d0)
            ((token-dimension-p (first values))

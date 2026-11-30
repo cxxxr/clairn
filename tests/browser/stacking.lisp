@@ -392,3 +392,72 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
                                                       200d0 100d0))
     (is-equal '(100d0 50d0 50d0 25d0)
               (clairn.paint::radial-gradient-geometry (args "25% 25%") 200d0 100d0))))
+
+#-clysm
+(deftest radial-and-conic-gradient-backgrounds-are-painted
+  ;; only linear gradients were painted: a radial one is red in the middle
+  ;; and blue at the corners; a conic one turns from the top clockwise
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:radial-gradient(circle 40px, #f00 39px, #00f 41px)'></div>
+<div style='width:200px;height:100px;background:conic-gradient(#f00 0 25%, #0f0 0 50%, #00f 0 75%, #ff0 0)'></div>
+<div style='width:200px;height:100px;background:conic-gradient(from 90deg at 0 0, #f00 0 25%, #0f0 0)'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 100 50))
+    (is-equal #xFF0000 (page-pixel browser 130 50))
+    (is-equal #x0000FF (page-pixel browser 150 50))
+    (is-equal #x0000FF (page-pixel browser 5 5))
+    (is-equal #xFF0000 (page-pixel browser 150 125))
+    (is-equal #x00FF00 (page-pixel browser 150 175))
+    (is-equal #x0000FF (page-pixel browser 50 175))
+    (is-equal #xFFFF00 (page-pixel browser 50 125))
+    ;; from the right of the corner, a quarter turn down to the bottom
+    (is-equal #xFF0000 (page-pixel browser 150 205))
+    (is-equal #xFF0000 (page-pixel browser 5 290))))
+
+#-clysm
+(deftest repeating-gradients-repeat-their-stops
+  ;; the last color went on after the stops of a repeating gradient
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:repeating-linear-gradient(to right, #f00 0 10px, #00f 10px 20px)'></div>
+<div style='width:200px;height:100px;background:repeating-radial-gradient(circle at 0 0, #f00 0 10px, #00f 10px 20px)'></div>
+<div style='width:200px;height:100px;background:#0f0;mask-image:repeating-linear-gradient(to right, #000 0 10px, transparent 10px 20px)'></div>
+<div style='width:200px;height:100px;background:#0f0;mask-image:conic-gradient(#000 0 50%, transparent 0)'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 5 50))
+    (is-equal #x0000FF (page-pixel browser 15 50))
+    (is-equal #xFF0000 (page-pixel browser 165 50))
+    (is-equal #x0000FF (page-pixel browser 195 50))
+    (is-equal #xFF0000 (page-pixel browser 45 100))
+    (is-equal #x0000FF (page-pixel browser 55 100))
+    (is-equal #xFF0000 (page-pixel browser 185 100))
+    (is-equal #x00FF00 (page-pixel browser 165 250))
+    (is-equal #xFFFFFF (page-pixel browser 175 250))
+    ;; a conic mask: the right half
+    (is-equal #x00FF00 (page-pixel browser 150 350))
+    (is-equal #xFFFFFF (page-pixel browser 50 350))))
+
+#-clysm
+(deftest gradient-backgrounds-are-tiled-by-background-size
+  ;; a gradient filled the whole box whatever its background-size
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:radial-gradient(circle, #f00 5px, #00f 6px) 0 0 / 20px 20px'></div>
+<div style='width:200px;height:100px;background:#0f0 linear-gradient(#f00, #f00) right bottom / 50px 50px no-repeat'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 10 10))
+    (is-equal #xFF0000 (page-pixel browser 170 90))
+    (is-equal #x0000FF (page-pixel browser 20 20))
+    (is-equal #xFF0000 (page-pixel browser 175 175))
+    (is-equal #x00FF00 (page-pixel browser 125 175))
+    (is-equal #x00FF00 (page-pixel browser 175 125))))
+
+(deftest conic-gradient-arguments
+  (flet ((args (text)
+           (clairn.css:gradient-args
+            (clairn.css:parse-image
+             (first (clairn.css::parse-component-values
+                     (clairn.css::tokenize
+                      (concatenate 'string "conic-gradient(" text "red, blue)"))))))))
+    (is-equal 0d0 (first (args "")))
+    (is-equal 45d0 (first (args "from 45deg, ")))
+    (is-equal 90d0 (first (args "from 0.25turn at 10px 20%, ")))
+    (is-equal 10 (car (second (args "from 0.25turn at 10px 20%, "))))))
