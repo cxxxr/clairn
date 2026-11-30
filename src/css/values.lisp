@@ -26,6 +26,7 @@
           resolve-scheme light-color
           css-url css-url-p css-url-string css-url-referrer make-css-url *url-referrer*
           gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
+          gradient-interpolation
           parse-length parse-length-percentage parse-number-value parse-integer-value
           parse-calc parse-image
           compute-value compute-length resolve-lp resolve-lp-or-zero lp-auto-p lp-definite-p
@@ -60,8 +61,11 @@ was fetched (the Referer of their requests), or NIL (the document's).")
   (kind :linear)             ; :linear :radial :conic
   (repeating nil)
   (args nil)                 ; direction / shape arguments (component values, parsed)
-  (stops '())                ; list of (color . position or NIL)
-  (prelude nil))             ; the direction / shape as written (a string), or NIL
+  (stops '())                ; list of (color . position or NIL); (:hint . position)
+  (prelude nil)              ; the direction / shape as written (a string), or NIL
+  ;; the color space the colors are mixed in and how hues go (space . hue
+  ;; method): (:oklch . :shorter) ...; NIL: sRGB (all colors are legacy ones)
+  (interpolation nil))
 
 (defstruct (light-dark (:constructor make-light-dark (light dark)))
   light                      ; the value for a light color scheme
@@ -775,46 +779,136 @@ QUIRK: accept hex colors without # (quirks mode)."
            (and (consp arg) (eq (car arg) :string) (resolve-css-url (cdr arg)))))
         (t nil)))
 
+(defparameter *gradient-color-spaces*
+  '(:srgb :srgb-linear :display-p3 :a98-rgb :prophoto-rgb :rec2020 :lab :oklab
+    :xyz :xyz-d50 :xyz-d65 :hsl :hwb :lch :oklch)
+  "The color spaces a gradient's colors can be mixed in (`in oklch').")
+
+(defun parse-color-interpolation (values)
+  "The <color-interpolation-method> in VALUES (the first part of a
+gradient): (values interpolation rest), INTERPOLATION (space . hue method)
+or NIL when there is none, REST the VALUES without it.  :invalid when it
+is not one."
+  (let ((at (position-if (lambda (v) (ident-is v "in")) values)))
+    (if (null at)
+        (values nil values)
+        (let* ((space (let ((k (value-keyword (nth (1+ at) values))))
+                        (and (member k *gradient-color-spaces*) k)))
+               (polar (member space '(:hsl :hwb :lch :oklch)))
+               (hue (and polar (ident-is (nth (+ at 3) values) "hue")
+                         (let ((k (value-keyword (nth (+ at 2) values))))
+                           (and (member k '(:shorter :longer :increasing :decreasing)) k))))
+               (end (+ at (if hue 4 2))))
+          (if (or (null space)
+                  ;; (one method, before or after the direction)
+                  (find-if (lambda (v) (ident-is v "in")) values :start end))
+              (values :invalid nil)
+              (values (cons (if (eq space :xyz-d65) :xyz space) (or hue :shorter))
+                      (append (subseq values 0 at) (nthcdr end values))))))))
+
+(defun legacy-color-value-p (value)
+  "True when the color VALUE (a component value) is written in a legacy
+syntax (a name, a hex color, rgb(), hsl(), hwb()): gradients of those
+colors mix them in sRGB."
+  (or (not (fn-p value))
+      (member (ascii-downcase (fn-name value))
+              '("rgb" "rgba" "hsl" "hsla" "hwb" "light-dark") :test #'string=)))
+
+(defun parse-gradient-stop-position (kind value)
+  "The position of a color stop or a hint: a length-percentage for a
+linear or radial gradient, an angle (in degrees) or a percentage for a
+conic one; NIL when VALUE is not one."
+  (if (eq kind :conic)
+      (let ((d (and (token-dimension-p value) (dimension-value value))))
+        (cond ((token-percentage-p value) (make-pct (cdr value)))
+              ((and (token-number-p value) (zerop (cdr value))) 0d0)
+              ((and d (member (dim-unit d) *angle-units*)) (dim-px d))
+              (t nil)))
+      (parse-length-percentage value)))
+
+(defun linear-direction-p (values)
+  "Are VALUES the direction of a linear-gradient: an angle or to and one
+or two sides?"
+  (if (ident-is (first values) "to")
+      (let ((sides (mapcar (lambda (v) (and (ident-p v) (ascii-downcase (ident-name v))))
+                           (rest values))))
+        (and sides (null (cddr sides))
+             (every (lambda (side) (member side '("left" "right" "top" "bottom")
+                                           :test #'equal))
+                    sides)
+             (or (null (cdr sides))
+                 (not (eq (null (member (first sides) '("left" "right") :test #'equal))
+                          (null (member (second sides) '("left" "right") :test #'equal)))))))
+      (and (null (rest values))
+           (let ((v (first values)))
+             (or (and (token-number-p v) (zerop (cdr v)))
+                 (let ((d (and (token-dimension-p v) (dimension-value v))))
+                   (and d (member (dim-unit d) *angle-units*))))))))
+
 (defun parse-gradient (name args)
   (let* ((repeating (string-prefix-p "repeating-" name))
          (base (if repeating (subseq name 10) name))
-         (base (if (string-prefix-p "-webkit-" base) (subseq base 8) base))
+         (prefixed (string-prefix-p "-webkit-" base))
+         (base (if prefixed (subseq base 8) base))
          (kind (cond ((string= base "linear-gradient") :linear)
                      ((string= base "radial-gradient") :radial)
                      ((string= base "conic-gradient") :conic)
                      (t (return-from parse-gradient nil))))
          (parts (split-on-comma args))
          (first-args nil)
+         (interpolation nil)
+         (legacy t)
          (stops '()))
     ;; the first part is a direction/shape unless it starts with a color
     (let ((first (first parts)))
       (unless (and first (parse-color (first first)))
         (setf first-args (split-on-ws first))
         (pop parts)))
+    (unless prefixed
+      (multiple-value-bind (method rest) (parse-color-interpolation first-args)
+        (when (eq method :invalid) (return-from parse-gradient nil))
+        (setf interpolation method)
+        (when method
+          (setf first-args rest)))
+      (when (and (eq kind :linear) first-args (not (linear-direction-p first-args)))
+        (return-from parse-gradient nil)))
     (dolist (part parts)
       (let* ((values (split-on-ws part))
              (color (and values (parse-color (first values)))))
         (cond (color
-               (let ((positions (mapcar (lambda (v) (or (parse-length-percentage v)
-                                                        (let ((d (dimension-value v)))
-                                                          (and d (dim-px d)))))
+               (let ((positions (mapcar (lambda (v) (parse-gradient-stop-position kind v))
                                         (rest values))))
+                 (when (or (cddr positions) (member nil positions))
+                   (return-from parse-gradient nil))
+                 (unless (legacy-color-value-p (first values)) (setf legacy nil))
                  (push (cons color (first positions)) stops)
                  (when (second positions)
                    (push (cons color (second positions)) stops))))
               ((and values (null (rest values))
-                    (parse-length-percentage (first values)))
-               ;; a color hint: ignored
-               nil)
+                    (parse-gradient-stop-position kind (first values)))
+               ;; a color hint: between two color stops
+               (when (or (null stops) (eq (car (first stops)) :hint))
+                 (return-from parse-gradient nil))
+               (push (cons :hint (parse-gradient-stop-position kind (first values))) stops))
               (t (return-from parse-gradient nil)))))
-    (and (>= (length stops) 1)
+    (and stops
+         (not (eq (car (first stops)) :hint))
          (make-gradient :kind kind :repeating repeating
-                        :prelude (and first-args
-                                      (format nil "~{~A~^ ~}"
-                                              (mapcar (lambda (v)
-                                                        (serialize-component-values (list v)))
-                                                      first-args)))
+                        :prelude (let ((direction
+                                         (and first-args
+                                              (format nil "~{~A~^ ~}"
+                                                      (mapcar (lambda (v)
+                                                                (serialize-component-values
+                                                                 (list v)))
+                                                              first-args)))))
+                                   (if interpolation
+                                       (format nil "~@[~A ~]in ~(~A~)~:[ ~(~A~) hue~;~*~]"
+                                               direction (car interpolation)
+                                               (eq (cdr interpolation) :shorter)
+                                               (cdr interpolation))
+                                       direction))
                         :args (parse-gradient-args kind first-args)
+                        :interpolation (or interpolation (and (not legacy) '(:oklab . :shorter)))
                         :stops (nreverse stops)))))
 
 (defun parse-radial-gradient-args (values)
@@ -948,9 +1042,11 @@ properties get them) separated by spaces, and commas followed by one."
                            (member prelude '("to bottom" "180deg") :test #'string=)))
                  prelude)
             (mapcar (lambda (stop)
-                      (if (cdr stop)
-                          (concat (serialize-value (car stop)) " " (serialize-value (cdr stop)))
-                          (serialize-value (car stop))))
+                      (cond
+                        ((eq (car stop) :hint) (serialize-value (cdr stop)))
+                        ((cdr stop)
+                         (concat (serialize-value (car stop)) " " (serialize-value (cdr stop))))
+                        (t (serialize-value (car stop)))))
                     (gradient-stops gradient)))))
 
 (defun serialize-value (value)

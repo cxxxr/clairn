@@ -260,7 +260,7 @@
   :depends-on ("clairn/core" "clairn/css" "clairn/layout")
   :pathname "src/paint/"
   :serial t
-  :components ((:file "paint")))
+  :components ((:file "paint") (:file "gradient-color")))
 
 ;;; ---- the 2D context of <canvas>
 

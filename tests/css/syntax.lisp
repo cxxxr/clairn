@@ -457,6 +457,26 @@
     (is-equal "rgb(170, 170, 170)" (cv d "g" "color"))
     (is-equal "rgba(19, 1, 1, 0.3)" (cv d "h" "background-color"))))
 
+(deftest gradient-hints-and-color-spaces
+  (flet ((text (css)
+           (let ((g (clairn.css:parse-image
+                     (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
+             (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+    (is-equal "linear-gradient(to right in oklch, rgb(255, 0, 0), rgb(0, 0, 255))"
+              (text "linear-gradient(to right in oklch, red, blue)"))
+    (is-equal "linear-gradient(in hsl longer hue, rgb(255, 0, 0), 30%, rgb(0, 0, 255))"
+              (text "linear-gradient(in hsl longer hue, red, 30%, blue)"))
+    (is-equal "radial-gradient(circle in oklab, rgb(255, 255, 255), 30%, rgb(0, 0, 0))"
+              (text "radial-gradient(circle in oklab, white, 30%, black)"))
+    ;; invalid: two hints in a row, a hint first, an unknown space, three
+    ;; positions, an angle position, a length as the direction
+    (is (null (text "linear-gradient(red, 10%, 20%, blue)")))
+    (is (null (text "linear-gradient(red, blue, 10%)")))
+    (is (null (text "linear-gradient(in foo, red, blue)")))
+    (is (null (text "linear-gradient(red 10% 20% 30%, blue)")))
+    (is (null (text "linear-gradient(red 30deg, blue)")))
+    (is (null (text "linear-gradient(10%, red, blue)")))))
+
 (deftest computed-value-shapes
   (let ((d (styled "<!doctype html><div id=a>a</div><div id=b>b</div><input id=c type=checkbox>"
                    :css "#a { --x: #000; --y:  1.50  .5em ; box-shadow: inset 1px 2px 3px 4px red, 0 0 1px blue;

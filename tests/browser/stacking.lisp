@@ -510,6 +510,31 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFFFFFF (page-pixel browser 85 70))))
 
 #-clysm
+(deftest gradient-color-interpolation
+  ;; gradients were mixed in sRGB without premultiplying, and color hints
+  ;; and "in <color space>" were not read
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:100px;height:20px;background:linear-gradient(to right, red, 20%, blue)'></div>
+<div style='width:360px;height:20px;background:linear-gradient(to right in oklch, red, blue)'></div>
+<div style='width:100px;height:20px;background:linear-gradient(to right, red, transparent)'></div>
+<div style='width:100px;height:20px;background:#0f0;background-image:linear-gradient(to right, red 30deg, blue)'></div>")))
+    (flet ((near (expected x y)
+             ;; each channel within 4 of EXPECTED (from Chrome)
+             (let ((actual (page-pixel browser x y)))
+               (is (loop for shift in '(16 8 0)
+                         always (<= (abs (- (ldb (byte 8 shift) expected)
+                                            (ldb (byte 8 shift) actual)))
+                                    4))))))
+      ;; half way at the hint
+      (near #x800080 20 10)
+      (near #xBC00BF 180 30)
+      ;; transparent is red with alpha 0 when premultiplied
+      (near #xFF8080 50 50)
+      ;; an angle is not a stop position of a linear gradient
+      (is-equal #x00FF00 (page-pixel browser 50 70)))))
+
+#-clysm
 (deftest gradient-backgrounds-are-tiled-by-background-size
   ;; a gradient filled the whole box whatever its background-size
   (let ((browser (open-test-browser

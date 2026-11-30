@@ -164,26 +164,6 @@ background-size SIZE, in a W x H area."
       (values (max 0d0 (resolve-lp (car size) w w))
               (max 0d0 (resolve-lp (cdr size) h h)))))
 
-(defun transparent-stops-premultiplied (stops)
-  "STOPS (position r g b a) with each transparent stop taking the color of
-the stops beside it (two stops where they differ): a gradient's colors
-mix with premultiplied alpha, and a canvas mixes them without."
-  (let ((result '()) (previous nil))
-    (loop for (stop . rest) on stops
-          do (if (and (zerop (fifth stop)) (or previous rest))
-                 (let ((next (first rest)))
-                   (when previous
-                     (push (list (first stop) (second previous) (third previous)
-                                 (fourth previous) 0d0)
-                           result))
-                   (when (and next (not (and previous (equal (subseq previous 1 4)
-                                                             (subseq next 1 4)))))
-                     (push (list (first stop) (second next) (third next) (fourth next) 0d0)
-                           result)))
-                 (push stop result))
-             (setf previous stop))
-    (nreverse result)))
-
 (defun tile-placement (repeat size tw th ax ay aw ah position)
   "Where the tiles of a background or mask layer go, a TW x TH image (its
 size after background-size or mask-size SIZE) in the positioning area AX
@@ -257,7 +237,6 @@ tile; STOPS (position r g b a)."
                         (if (plusp th) (/ (resolve-lp (cdr center) th 0d0) th) 0d0)
                         angle
                         (resolved-gradient-stops gradient color 360d0)))))))
-      (setf (car (last data)) (transparent-stops-premultiplied (car (last data))))
       (list* (gradient-kind gradient)
              (and period-x (/ period-x w)) (and period-y (/ period-y h))
              (/ tx w) (/ ty h) (/ tw w) (/ th h)
@@ -1501,10 +1480,12 @@ whatever the stacking contexts around their elements."
 
 (defun resolved-gradient-stops (gradient style-color &optional line-length)
   "The stops of GRADIENT as (position r g b a) with positions 0..1 of the
-gradient line.  LINE-LENGTH: its length in px, for the stops at lengths."
+gradient line, mixed as the gradient says (EXPAND-GRADIENT-STOPS).
+LINE-LENGTH: its length in px, for the stops at lengths."
   (let* ((stops (gradient-stops gradient))
          (n (length stops))
-         (positions (make-array n :initial-element nil)))
+         (positions (make-array n :initial-element nil))
+         (hint-p (map 'vector (lambda (stop) (eq (car stop) :hint)) stops)))
     (loop for stop in stops
           for i from 0
           do (let ((p (cdr stop)))
@@ -1517,7 +1498,7 @@ gradient line.  LINE-LENGTH: its length in px, for the stops at lengths."
                            (t nil)))))
     (when (plusp n)
       (unless (aref positions 0) (setf (aref positions 0) 0d0))
-      ;; a stop before the one before it is at that one's position
+      ;; a stop (or a hint) before the one before it is at that one's position
       (let ((before (aref positions 0)))
         (loop for i from 1 below n
               do (let ((p (aref positions i)))
@@ -1527,51 +1508,30 @@ gradient line.  LINE-LENGTH: its length in px, for the stops at lengths."
       (unless (aref positions (1- n))
         (setf (aref positions (1- n)) (max 1d0 (or (find-if #'identity positions :from-end t)
                                                    1d0))))
-      ;; fill the gaps evenly
+      ;; fill the gaps evenly between the color stops (not the hints)
       (let ((i 0))
         (loop while (< i n)
               do (if (aref positions i)
                      (incf i)
                      (let ((j i))
                        (loop while (null (aref positions j)) do (incf j))
-                       (let ((from (aref positions (1- i))) (to (aref positions j)))
-                         (loop for k from i below j
-                               do (setf (aref positions k)
-                                        (+ from (* (- to from) (/ (- k (1- i)) (- j (1- i)))))))
+                       (let* ((from (aref positions (1- i))) (to (aref positions j))
+                              (between (loop for k from i below j
+                                             unless (aref hint-p k) collect k))
+                              (count (1+ (length between))))
+                         (loop for k in between
+                               for m from 1
+                               do (setf (aref positions k) (+ from (* (- to from) (/ m count)))))
                          (setf i j)))))))
-    (premultiplied-stops
+    (expand-gradient-stops
      (loop for stop in stops
            for i from 0
-           collect (let ((c (if (color-p (car stop)) (car stop) style-color)))
-                     (list (aref positions i) (color-r c) (color-g c) (color-b c) (color-a c)))))))
-
-(defun premultiplied-stops (stops)
-  "STOPS ((position r g b a) ...), the colors of the transparent ones made
-those of their neighbors.  Gradients interpolate premultiplied colors, so
-that toward a transparent stop only the alpha changes (to transparent
-black, white stays white and does not turn gray); a transparent stop
-between two colors becomes two at its position, one of each color."
-  (if (notany (lambda (stop) (zerop (fifth stop))) stops)
-      stops
-      (let ((out '()))
-        (loop for (stop . rest) on stops
-              do (if (zerop (fifth stop))
-                     (let ((before (find-if (lambda (s) (plusp (fifth s))) out))
-                           (after (find-if (lambda (s) (plusp (fifth s))) rest))
-                           (position (first stop)))
-                       (cond ((and before after)
-                              (push (list position (second before) (third before)
-                                          (fourth before) 0)
-                                    out)
-                              (push (list position (second after) (third after)
-                                          (fourth after) 0)
-                                    out))
-                             ((or before after)
-                              (let ((c (or before after)))
-                                (push (list position (second c) (third c) (fourth c) 0) out)))
-                             (t (push stop out))))
-                     (push stop out)))
-        (nreverse out))))
+           collect (if (aref hint-p i)
+                       (list :hint (aref positions i))
+                       (let ((c (if (color-p (car stop)) (car stop) style-color)))
+                         (list (aref positions i) (color-r c) (color-g c) (color-b c)
+                               (color-a c)))))
+     (gradient-interpolation gradient))))
 
 (defun scaled-point (scales x y)
   "The canvas point X, Y as the open :scale items SCALES place it."
