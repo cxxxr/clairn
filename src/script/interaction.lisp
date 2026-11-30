@@ -2319,7 +2319,9 @@ begin."
 (defun user-drag-over (window node x y)
   "The dragged selection is over NODE: dragenter (and dragleave at the
 element it left) when the element under it changed, then dragover.  True
-when a drop there would be taken."
+when a drop there would be taken.  Second value: the text control or the
+editing host the text would go into (the page did not cancel dragover:
+the browser shows where it goes), or NIL."
   (with-window (window)
     (let ((drag (wdata :drag window)))
       (when drag
@@ -2334,12 +2336,11 @@ when a drop there would be taken."
               (drag-event old "dragleave" data x y)
               (drag-state data "protected" "all" "copy"))
             (setf (getf drag :target) target))
-          (setf (getf drag :accept)
-                (and target (or (not (drag-event target "dragover" data x y))
-                                (drop-target-editable target))
-                     t))
-          (setf (wdata :drag window) drag)
-          (getf drag :accept))))))
+          (let* ((canceled (and target (not (drag-event target "dragover" data x y))))
+                 (into (and target (not canceled) (drop-target-editable target))))
+            (setf (getf drag :accept) (and target (or canceled into) t))
+            (setf (wdata :drag window) drag)
+            (values (getf drag :accept) into)))))))
 
 (defun user-drop (window node x y &key index text offset)
   "The dragged selection is let go at NODE: drop, when the last dragover

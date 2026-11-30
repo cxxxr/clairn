@@ -3378,6 +3378,47 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest dragged-text-is-drawn-with-a-caret-where-it-would-go
+  ;; as Chrome: while the selected text is dragged, its picture (only the
+  ;; text, translucent) moves with the pointer, and over an editing host a
+  ;; caret shows where the text would go; both go when the drag ends
+  (let ((browser (open-test-browser "<body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0;background:yellow'>hello world</p><div style='height:100px'></div><div id=e contenteditable style='caret-color:red'>ab cd</div>"))
+        (canvas (clairn.platform:make-canvas 800 600)))
+    (flet ((count-in (x0 y0 x1 y1 test)
+             (clairn.browser:browser-draw browser canvas)
+             (loop for y from y0 below y1
+                   sum (loop for x from x0 below x1
+                             count (let ((c (aref (clairn.platform:canvas-pixels canvas)
+                                                  (+ (* (+ y clairn.browser::+toolbar-height+) 800)
+                                                     x))))
+                                     (funcall test (ldb (byte 8 16) c) (ldb (byte 8 8) c)
+                                              (ldb (byte 8 0) c))))))
+           (drag-to (x y)
+             (browser-js browser "getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5)")
+             (clairn.browser:browser-event browser '(:mouse-move 10 46))
+             (clairn.browser:browser-event browser '(:mouse-down 10 46 1 1))
+             (clairn.browser:browser-event browser '(:mouse-move 15 46))
+             (clairn.browser:browser-event browser (list :mouse-move x y))))
+      (flet ((ink (r g b) (< (+ r g b) 600))
+             (yellow (r g b) (and (> r 200) (> g 200) (< b 100)))
+             (red (r g b) (and (> r 200) (< g 80) (< b 80))))
+        ;; 50px below the text: its picture, without the background
+        (is-equal 0 (count-in 0 50 80 70 #'ink))
+        (drag-to 10 96)
+        (is (plusp (count-in 0 50 80 70 #'ink)))
+        (is-equal 0 (count-in 0 50 80 70 #'yellow))
+        (is-equal 0 (count-in 0 120 200 140 #'red))
+        (clairn.browser:browser-event browser '(:key :escape))
+        (clairn.browser:browser-event browser '(:mouse-up 10 96 1))
+        (is-equal 0 (count-in 0 50 80 70 #'ink))
+        ;; over the editing host: the caret, in its caret-color
+        (drag-to 22 166)
+        (is (plusp (count-in 0 120 200 140 #'red)))
+        (clairn.browser:browser-event browser '(:mouse-up 22 166 1))
+        (is-equal 0 (count-in 0 120 200 140 #'red))
+        (is-equal "ab hello cd" (browser-js browser "e.textContent"))))))
+
+#-clysm
 (deftest dropping-text-into-an-editing-host-rebalances-the-spaces
   ;; as Chrome (its innerHTML): where smart replace puts no space, the
   ;; first space after the dropped text is a no-break space, the spaces

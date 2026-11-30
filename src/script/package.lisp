@@ -70,6 +70,7 @@
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
    #:user-point-in-selection-p #:user-drag-start #:user-drag-over #:user-drop
+   #:char-offset-units
    #:user-select-all #:selection-node-span #:selection-string #:take-selection-dirty
    #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
