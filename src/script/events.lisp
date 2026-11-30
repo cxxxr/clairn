@@ -705,18 +705,20 @@ handlers that belong to the window follow at once."
     (lambda (e) (declare (ignore e)) nil)))
 
 (defun exception-position (value)
-  "Two values: the line and column (1-based) where the exception VALUE was
-thrown, as far as the engine tells it, or 0 and 0.  For a SyntaxError of a
-script, the line of the error (and column 0)."
+  "Three values: the line and column (1-based) where the exception VALUE was
+thrown, as far as the engine tells it, or 0 and 0, and the name (URL) of its
+script or \"\".  For a SyntaxError of a script, the line of the error (and
+column 0)."
   (let ((line (syntax-error-line value)))
     (if line
-        (values line 0)
-        (multiple-value-bind (line column) (clairn.js:exception-location value)
-          (if line (values line column) (values 0 0))))))
+        (values line 0 "")
+        (multiple-value-bind (line column name) (clairn.js:exception-location value)
+          (if line (values line column (or name "")) (values 0 0 ""))))))
 
-(defun fire-error-event (window value text &optional (line 0) (column 0))
+(defun fire-error-event (window value text &optional (line 0) (column 0) (filename ""))
   (dispatch-event window
                   (make-js-event "ErrorEvent" "error" :cancelable t
                                  :fields (list "message" (js-string text)
+                                               "filename" (js-string filename)
                                                "lineno" line "colno" column
                                                "error" value))))

@@ -38,7 +38,7 @@
     "log = []; window.onerror = (m, s, l, c) => { log.push(l + ':' + c); return true }; function deep() {
     null.x }
 setTimeout(() => deep(), 0); window.addEventListener('error', e => log.push(e.lineno + '/' + e.colno)); 'ok'" "ok"
-    "log.join()" "2:5,2/5"))
+    "log.join()" "2:10,2/10"))
 
 (deftest default-actions
   (js-all *event-page*
@@ -723,3 +723,16 @@ third</textarea><input id=i value='hello big world'></body>"))
     (is-equal "copy:t:\"\" paste:ta:\"mine\" bc" (js w "log.splice(0).join(' ') + ' ' + ta.value"))
     (js w "navigator.clipboard.writeText('from js').then(() => navigator.clipboard.readText()).then(s => log.push(s))")
     (is-equal "from js" (js w "log.join()"))))
+
+(deftest error-event-inline-script-position
+  ;; as Chrome: an inline script reports lines and columns of the document,
+  ;; the URL of the document as the filename, "Uncaught " before the message
+  (js-all (format nil "<!doctype html><script>var out = [];
+onerror = (m, s, l, c) => { out.push(l + ':' + c + ' ' + s.slice(0, 19) + ' ' + m) };
+</script>
+<p>x</p><script>  var o = {}; o.a.b;</script>
+<script>
+  function f() { return new Error('e').stack }
+  out.push(f());</script>")
+    "out.join('|')"
+    (format nil "4:35 https://example.com Uncaught TypeError: Cannot read properties of undefined (reading 'b')|Error: e~%    at f (https://example.com/dir/page.html?q=1#frag:6:25)~%    at https://example.com/dir/page.html?q=1#frag:7:12")))

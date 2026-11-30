@@ -611,8 +611,15 @@ xlink:, xml: and xmlns attributes their namespace."
         (setf tail (cdr tail))))))
 
 (defun parse-text-element (p tok state)
-  "The generic raw text and RCDATA element parsing algorithms."
+  "The generic raw text and RCDATA element parsing algorithms.  For a script
+that may run, its plist gets :SOURCE-POSITION (line . column), where its
+text starts in the document."
   (insert-html-element p tok)
+  (when (and (parser-script-hook p) (= state (st :script-data)))
+    (let ((element (current-node p)))
+      (when element
+        (multiple-value-bind (line column) (parser-line-column p)
+          (setf (getf (node-plist element) :source-position) (cons line column))))))
   (setf (parser-state p) state
         (parser-original-mode p) (parser-mode p)
         (parser-mode p) :text)

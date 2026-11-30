@@ -79,7 +79,8 @@ DEPTH levels up, specialized for the small depths."
   (cell nil)            ; the BINDING of a global lexical, once found
   (shape nil)           ; the shape of the global object when the property was found
   (index 0 :type fixnum)
-  (writable nil))       ; and it is a writable data property
+  (writable nil)        ; and it is a writable data property
+  (position nil))       ; where the reference is (for a ReferenceError)
 
 (defun global-site-lookup (site)
   "Find where the global variable of SITE is.  Returns :cell, :property or NIL."
@@ -122,12 +123,14 @@ DEPTH levels up, specialized for the small depths."
       (t (let ((v (global-missing site)))
            (cond ((not (eq v '%absent)) v)
                  (typeof :undefined)
-                 (t (throw-not-defined (global-site-key site)))))))))
+                 (t (mark-position-if (global-site-position site))
+                    (throw-not-defined (global-site-key site)))))))))
 
-(defun compile-global-get (key &optional typeof)
+(defun compile-global-get (key &optional typeof position)
   (let* ((realm (ctx-realm *ctx*))
          (site (make-global-site key realm))
          (global (realm-global realm)))
+    (setf (global-site-position site) position)
     (lambda (env)
       (declare (ignore env))
       (let ((cell (global-site-cell site)))
@@ -241,7 +244,7 @@ BINDING); when none has it, FALLBACK."
         (key (name-key (second node))))
     (let ((static (if var
                       (compile-var-get var (var-depth var *cscope*) (id-check node))
-                      (compile-global-get key typeof))))
+                      (compile-global-get key typeof (node-position node)))))
       (if dynamics
           (let ((steps (dynamic-steps dynamics)))
             (lambda (env)

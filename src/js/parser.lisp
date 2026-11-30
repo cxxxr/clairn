@@ -49,6 +49,12 @@
 (defvar *ps-offsets* nil
   "NIL, or an EQ hash table that receives the offset where each statement
 starts (and the expression body of each arrow function): see SOURCE-OFFSETS.")
+(declaim (inline ps-note))
+(defun ps-note (node offset)
+  "Record OFFSET as the position of NODE (see *PS-OFFSETS*); returns NODE."
+  (when *ps-offsets* (setf (gethash node *ps-offsets*) offset))
+  node)
+
 (defvar *ps-yield-pos* nil "Offset of a yield expression in what may be arrow parameters.")
 (defvar *ps-await-pos* nil "Offset of an await expression, likewise.")
 (defvar *ps-await-ident-pos* nil "Offset of the identifier await, likewise.")
@@ -490,8 +496,9 @@ what is pending about it is added to the cover variables."
                           (ps-to-assign-pattern left pos))
                          (t (ps-check-assign-target left pos) left))))
                  (setf *ps-cover-need* nil *ps-cover-no-assign* nil)
-                 (lx-next)
-                 (setf result (list :assign "=" target (ps-parse-assign no-in))))
+                 (let ((at *lx-tstart*))
+                   (lx-next)
+                   (setf result (ps-note (list :assign "=" target (ps-parse-assign no-in)) at))))
                (return))
               ((eq *lx-tt* :assign-op)
                (let ((op *lx-tv*))
@@ -499,8 +506,9 @@ what is pending about it is added to the cover variables."
                  (if (member op '("&&=" "||=" "??=") :test #'string=)
                      (ps-check-simple-target left pos)
                      (ps-check-assign-target left pos))
-                 (lx-next)
-                 (setf result (list :assign op left (ps-parse-assign no-in))))
+                 (let ((at *lx-tstart*))
+                   (lx-next)
+                   (setf result (ps-note (list :assign op left (ps-parse-assign no-in)) at))))
                (return))
               (t (setf result left) (return)))))
     (when pending
@@ -651,7 +659,7 @@ whole chain of operators with a stack of operands and one of operators."
              (when (or (eq tt :dot) (eq tt :lparen) (eq tt :lbracket) (eq tt :qdot)
                        (eq tt :backtick))
                (ps-settle)
-               (setf e (ps-parse-subscripts e nil))))
+               (setf e (ps-parse-subscripts e nil pos))))
            (when (and (eq *lx-tt* :incdec) (not *lx-tnl*))
              (ps-settle)
              (ps-check-assign-target e pos)
@@ -676,10 +684,14 @@ whole chain of operators with a stack of operands and one of operators."
     (lx-next)
     args))
 
-(defun ps-parse-subscripts (e no-call)
+(defun ps-parse-subscripts (e no-call &optional start)
   "Parse the member accesses, calls and templates that follow E.  With
-NO-CALL (the callee of new), stop at a parenthesis."
-  (let ((chain nil))
+NO-CALL (the callee of new), stop at a parenthesis.  START: where E starts.
+The positions noted (*PS-OFFSETS*) are those where an exception is reported:
+the name of a member, the bracket of an index, and for a call that of its
+callee member, the start of its callee identifier or its parenthesis."
+  (let ((chain nil)
+        (first e))
     (loop
       (case *lx-tt*
         (:dot
@@ -688,19 +700,23 @@ NO-CALL (the callee of new), stop at a parenthesis."
                 (ps-reference-private *lx-tv* *lx-tstart*)
                 (setf e (list :private-member e *lx-tv*)))
                ((ps-name-token-p)
-                (setf e (list :member e *lx-tv*)))
+                (setf e (ps-note (list :member e *lx-tv*) *lx-tstart*)))
                (t (ps-unexpected)))
          (lx-next))
         (:lparen
          (when no-call (return))
          (when (and (eq (car e) :id) (eq (second e) *js-s-eval*))
            (setf *ps-has-eval* t))
-         (setf e (list :call e (ps-parse-arguments))))
+         (let ((at (cond ((and *ps-offsets* (eq (car e) :member)) (gethash e *ps-offsets*))
+                         ((and start (eq e first) (eq (car e) :id)) start)
+                         (t *lx-tstart*))))
+           (setf e (ps-note (list :call e (ps-parse-arguments)) at))))
         (:lbracket
-         (lx-next)
-         (let ((index (ps-parse-expression nil)))
-           (ps-expect :rbracket)
-           (setf e (list :index e index))))
+         (let ((at *lx-tstart*))
+           (lx-next)
+           (let ((index (ps-parse-expression nil)))
+             (ps-expect :rbracket)
+             (setf e (ps-note (list :index e index) at)))))
         (:qdot
          (when no-call
            (lx-error *lx-tstart* "Invalid optional chain from new expression"))
@@ -766,7 +782,8 @@ NO-CALL (the callee of new), stop at a parenthesis."
              (when (eq callee *ps-arrow-node*) (ps-unexpected))
              (ps-settle)
              (setf callee (ps-parse-subscripts callee t))
-             (list :new callee (if (eq *lx-tt* :lparen) (ps-parse-arguments) '())))))))
+             (ps-note (list :new callee (if (eq *lx-tt* :lparen) (ps-parse-arguments) '()))
+                      pos))))))
 
 (defun ps-parse-primary ()
   (let ((tt *lx-tt*))
@@ -867,7 +884,7 @@ an arrow function of one parameter, or something async."
     (cond ((and (eq *lx-tt* :arrow) (= start *ps-arrow-start*) (not *lx-tnl*))
            (ps-check-binding-name name start)
            (ps-parse-arrow-rest (list (list :id name)) nil start line nil))
-          (t (list :id name)))))
+          (t (ps-note (list :id name) start)))))
 
 (defun ps-parse-async (start line)
   "The current token is the word async, at the start of a primary expression."

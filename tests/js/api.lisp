@@ -64,10 +64,12 @@
 
 (deftest api-exception-location
   ;; as Chrome's ErrorEvent: the line and column (1-based, UTF-16) of the
-  ;; statement that throws, inside the function that throws it
-  (is-equal '(2 3) (subseq (thrown-location (format nil "var a = 1;~%  null.x;")) 0 2))
+  ;; expression that fails (the name of a member, the bracket of an index,
+  ;; the = of an assignment, the callee of a call), inside the function that
+  ;; throws; a throw statement where it starts
+  (is-equal '(2 8) (subseq (thrown-location (format nil "var a = 1;~%  null.x;")) 0 2))
   (is-equal '(2 5) (subseq (thrown-location (format nil "function f() {~%    throw 1;~%}~%f();")) 0 2))
-  (is-equal '(2 2) (subseq (thrown-location (format nil "[1].map(v =>~% v.q.r)")) 0 2))
+  (is-equal '(2 6) (subseq (thrown-location (format nil "[1].map(v =>~% v.q.r)")) 0 2))
   (is-equal '(3 3) (subseq (thrown-location (format nil "1;~C~C2;~C~C  throw new Error('e')"
                                                     #\Return #\Newline #\Return #\Newline))
                            0 2))
@@ -76,8 +78,63 @@
                            0 2))
   (is-equal '(2 2 "eval") (thrown-location "1; eval('1;\\n throw 2')"))
   (is-equal '(2 3) (subseq (thrown-location (format nil "try { null.x } catch (e) {~%  throw e }")) 0 2))
-  (is-equal '(1 1) (subseq (thrown-location "1 + JSON.parse('{')") 0 2))
-  (is-equal '(1 7) (subseq (thrown-location "'😀'; null.x") 0 2)))
+  (is-equal '(1 10) (subseq (thrown-location "1 + JSON.parse('{')") 0 2))
+  (is-equal '(1 12) (subseq (thrown-location "'😀'; null.x") 0 2))
+  (let ((prefix "var x = {}, one = 1; f = function () {}; "))
+    (flet ((at (text) (second (thrown-location (concatenate 'string prefix text)))))
+      (is-equal 9 (- (at "  x.a.b = 1;") (length prefix)))       ; =
+      (is-equal 7 (- (at "  x.a.b;") (length prefix)))           ; b
+      (is-equal 6 (- (at "  x.a[0];") (length prefix)))          ; [
+      (is-equal 10 (- (at "  x.a[0] = 1;") (length prefix)))      ; =
+      (is-equal 3 (- (at "  undefinedName;") (length prefix)))   ; the name
+      (is-equal 5 (- (at "  x.foo();") (length prefix)))         ; foo
+      (is-equal 9 (- (at "  x[\"p\"]();") (length prefix)))     ; (
+      (is-equal 3 (- (at "  one();") (length prefix)))           ; one
+      (is-equal 6 (- (at "  f()();") (length prefix)))           ; the second (
+      (is-equal 3 (- (at "  new one;") (length prefix)))         ; new
+      (is-equal 5 (- (at "  x.p.q += 1;") (length prefix)))      ; p, as V8
+      (is-equal 5 (- (at "  x.a.b++;") (length prefix)))         ; a
+      (is-equal 9 (- (at "  x.a.b = f();") (length prefix)))     ; =, not the call
+      (is-equal 3 (- (at "  throw new Error('t');") (length prefix))))))
+
+(deftest api-exception-location-offset
+  ;; the source of an inline script starts at a line and column of its file
+  (let ((realm (make-realm)))
+    (is-equal '(12 25 "page.html")
+              (handler-case (progn (with-realm (realm)
+                                     (evaluate "var a = 1; null.x" :name "page.html"
+                                                                   :line 12 :column 9))
+                                   nil)
+                (js-condition (c)
+                  (with-realm (realm)
+                    (multiple-value-list (exception-location (js-condition-value c)))))))
+    (is-equal '(13 8)
+              (handler-case (progn (with-realm (realm)
+                                     (evaluate (format nil "1;~%  null.x") :line 12 :column 9))
+                                   nil)
+                (js-condition (c)
+                  (with-realm (realm)
+                    (subseq (multiple-value-list
+                             (exception-location (js-condition-value c)))
+                            0 2)))))))
+
+(deftest api-error-stack
+  ;; as V8: a frame per active call, innermost first, at the position of
+  ;; the call (or of the new that made the error)
+  (let ((realm (make-realm)))
+    (flet ((stack (text)
+             (with-realm (realm)
+               (lisp-string (evaluate text :name "s.js")))))
+      (is-equal (format nil "Error: k~%    at k (s.js:1:23)~%    at s.js:2:1")
+                (stack (format nil "function k() { return new Error('k') }~%k().stack")))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'p')~%    at g (s.js:1:28)~%    at s.js:1:41")
+                (stack "function g() { return null.p } try { 0; g() } catch (e) { e.stack }"))
+      (is-equal (format nil "Error: a~%    at a (s.js:1:24)~%    at s.js:1:44")
+                (stack "var a = () => { return new Error('a') }; a.call().stack"))
+      (is-equal (format nil "Error: c~%    at new C (s.js:1:36)~%    at s.js:1:62")
+                (stack "class C { constructor() { this.s = new Error('c').stack } }; new C().s"))
+      (is-equal (format nil "Error: q~%    at s.js:1:1")
+                (stack "Error('q').stack")))))
 
 (deftest api-host-objects
   (with-fresh-realm (realm)

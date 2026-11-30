@@ -7,6 +7,11 @@
 undefined (compound statements start that way)."
   `(ctx-completion *ctx*))
 
+(defun node-position (node)
+  "The position (SOURCE . offset) that the parser recorded for NODE (see
+*PS-OFFSETS*), or NIL."
+  (statement-position node))
+
 (defun statement-position (node)
   "The position (SOURCE . offset) where the statement NODE starts, or NIL
 when the parser did not record it."
@@ -127,9 +132,14 @@ runs it (VM-POSITIONS): that is the place of an exception it throws."
                (lambda (env) (declare (ignore env)) marker))
              (lambda (env) (declare (ignore env)) '%continue))))
       (:throw
-       (let ((f (compile-expr (second node))))
+       ;; (reported where the statement starts, not at a call in its expression)
+       (let ((f (compile-expr (second node)))
+             (position (statement-position node)))
          (declare (function f))
-         (lambda (env) (js-throw (funcall f env)))))
+         (lambda (env)
+           (let ((value (funcall f env)))
+             (mark-position-if position)
+             (js-throw value)))))
       (:try (compile-try node))
       (:switch (compile-switch node))
       (:labeled

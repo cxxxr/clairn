@@ -14,7 +14,8 @@
                                 ; an object: the prototype that has the property;
                                 ; for a store, the new shape of a transition
   (index 0 :type fixnum)
-  (epoch -1 :type fixnum))
+  (epoch -1 :type fixnum)
+  (position nil))               ; where the access is (for an exception), or NIL
 
 (defun ic-get-miss (ic o)
   (declare (optimize speed))
@@ -83,7 +84,9 @@
                     (let ((p (shape-proto hs)))
                       (when (eq p :null) (return :undefined))
                       (setf holder p))))))))
-      (t (get-value-primitive o key)))))
+      (t (when (or (eq o :undefined) (eq o :null))
+           (mark-position-if (ic-position ic)))
+         (get-value-primitive o key)))))
 
 (defmacro ic-load (ic object vm)
   "The property of OBJECT (any value) that the inline cache IC is for."
@@ -146,7 +149,9 @@
                                  (ic-epoch ic) (vm-proto-epoch *vm*)))
                          (add-property o key value +attr-default+))
                        (put-value o key value strict))))))))))
-      (t (put-value o key value strict)))
+      (t (when (or (eq o :undefined) (eq o :null))
+           (mark-position-if (ic-position ic)))
+         (put-value o key value strict)))
     value))
 
 (defmacro ic-store (ic object value strict vm)
@@ -168,9 +173,14 @@
 
 ;;; ---- property access
 
-(defun compile-member-get (object-fn key)
+(defun make-ic-at (key position)
+  (let ((ic (make-ic key)))
+    (setf (ic-position ic) position)
+    ic))
+
+(defun compile-member-get (object-fn key &optional position)
   (declare (function object-fn))
-  (let ((ic (make-ic key))
+  (let ((ic (make-ic-at key position))
         (vm *vm*))
     (if (eq key (key "length"))
         (lambda (env)
@@ -209,10 +219,14 @@
                (index-get-slow %o %k)))
          (index-get-slow %o %k))))
 
-(defun compile-index-get (object-fn key-fn)
+(defun compile-index-get (object-fn key-fn &optional position)
   (declare (function object-fn key-fn))
   (lambda (env)
-    (index-load (funcall object-fn env) (funcall key-fn env))))
+    (let ((o (funcall object-fn env))
+          (k (funcall key-fn env)))
+      (when (or (eq o :undefined) (eq o :null))
+        (mark-position-if position))
+      (index-load o k))))
 
 (defun index-set-slow (o k v strict)
   (cond ((js-object-p o)
@@ -367,12 +381,13 @@
           (let ((slot (local-slot (second node)))
                 (key (name-key (third node))))
             (if (and slot (not (eq key (key "length"))))
-                (let ((ic (make-ic key))
+                (let ((ic (make-ic-at key (node-position node)))
                       (vm *vm*))
                   (declare (fixnum slot))
                   (lambda (env) (ic-load ic (svref env slot) vm)))
-                (compile-member-get (compile-expr (second node)) key))))
-         (:index (compile-index-get (compile-expr (second node)) (compile-expr (third node))))
+                (compile-member-get (compile-expr (second node)) key (node-position node)))))
+         (:index (compile-index-get (compile-expr (second node)) (compile-expr (third node))
+                                    (node-position node)))
          (:private-member
           (let ((object (compile-expr (second node)))
                 (name (compile-private-name (third node))))
@@ -1056,7 +1071,7 @@ loop, so that neither compiling nor running it recurses along the chain."
 (defun compile-assign (node)
   (destructuring-bind (op target value-node) (cdr node)
     (cond
-      ((string= op "=") (compile-simple-assign target value-node))
+      ((string= op "=") (compile-simple-assign target value-node (node-position node)))
       ((member op '("&&=" "||=" "??=") :test #'string=)
        (compile-logical-assign op target value-node))
       (t (compile-compound-assign (subseq op 0 (1- (length op))) target value-node)))))
@@ -1076,7 +1091,7 @@ then throw a ReferenceError."
       (funcall f env)
       (throw-reference-error "Invalid left-hand side in assignment"))))
 
-(defun compile-simple-assign (target value-node)
+(defun compile-simple-assign (target value-node &optional assign-position)
   (let ((strict (strict-p))
         (vm *vm*))
     (ecase (car target)
@@ -1113,7 +1128,7 @@ then throw a ReferenceError."
        (let ((slot (local-slot (second target)))
              (object (compile-expr (second target)))
              (value (compile-expr value-node))
-             (ic (make-ic (name-key (third target)))))
+             (ic (make-ic-at (name-key (third target)) assign-position)))
          (declare (function object value))
          (if slot
              (let ((slot slot))
@@ -1135,6 +1150,8 @@ then throw a ReferenceError."
            (let ((o (funcall object env))
                  (k (funcall key env))
                  (v (funcall value env)))
+             (when (or (eq o :undefined) (eq o :null))
+               (mark-position-if assign-position))
              (index-store o k v strict)))))
       (:private-member
        (let ((object (compile-expr (second target)))
@@ -1202,20 +1219,27 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                      (lambda (env place value) (declare (ignore place)) (funcall set env value))))))
       (:member
        (let ((object (compile-expr (second target)))
-             (key (name-key (third target))))
+             (key (name-key (third target)))
+             ;; (as V8: an exception is reported where the object expression is)
+             (position (or (node-position (second target)) (node-position target))))
          (declare (function object))
          (values (lambda (env) (funcall object env))
-                 (lambda (env place) (declare (ignore env)) (get-value place key))
+                 (lambda (env place) (declare (ignore env))
+                   (when (or (eq place :undefined) (eq place :null))
+                     (mark-position-if position))
+                   (get-value place key))
                  (lambda (env place value) (declare (ignore env))
                    (put-value place key value strict)))))
       (:index
        (let ((object (compile-expr (second target)))
-             (key (compile-expr (third target))))
+             (key (compile-expr (third target)))
+             (position (or (node-position (second target)) (node-position target))))
          (declare (function object key))
          (values (lambda (env)
                    (let ((o (funcall object env))
                          (k (funcall key env)))
                      (when (or (eq o :undefined) (eq o :null))
+                       (mark-position-if position)
                        (throw-type-error "Cannot read properties of ~A"
                                          (if (eq o :null) "null" "undefined")))
                      (cons o (to-property-key k))))
@@ -1388,10 +1412,11 @@ which contain a spread."
           (replace v out)
           v)))))
 
-(defmacro call-variants (args bindings invoke)
+(defmacro call-variants (args bindings invoke &optional mark)
   "ARGS: a variable holding the list of argument nodes.  BINDINGS: let*
 bindings evaluated first in the closure, which (lambda (env)) may use ENV.
-INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
+INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call.
+MARK: a form evaluated just before it (after the arguments)."
   `(let ((%n (length ,args)))
      (if (some (lambda (a) (eq (car a) :spread)) ,args)
          (let ((%collect (compile-arguments-to-vector ,args)))
@@ -1401,30 +1426,30 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                     (%v (funcall %collect env))
                     (%len (length %v)))
                (declare (simple-vector %v))
-               (,invoke %len
+               (progn ,mark (,invoke %len
                         (if (> %len 0) (svref %v 0) :undefined)
                         (if (> %len 1) (svref %v 1) :undefined)
                         (if (> %len 2) (svref %v 2) :undefined)
                         (if (> %len 3) (svref %v 3) :undefined)
-                        (if (> %len 4) (subseq %v 4) nil)))))
+                        (if (> %len 4) (subseq %v 4) nil))))))
          (let ((%fns (coerce (compile-exprs ,args) 'simple-vector)))
            (case %n
              (0 (lambda (env)
                   (let* (,@bindings)
-                    (,invoke 0 :undefined :undefined :undefined :undefined nil))))
+                    (progn ,mark (,invoke 0 :undefined :undefined :undefined :undefined nil)))))
              (1 (let ((%x0 (svref %fns 0)))
                   (declare (function %x0))
                   (lambda (env)
                     (let* (,@bindings
                            (%a0 (funcall %x0 env)))
-                      (,invoke 1 %a0 :undefined :undefined :undefined nil)))))
+                      (progn ,mark (,invoke 1 %a0 :undefined :undefined :undefined nil))))))
              (2 (let ((%x0 (svref %fns 0)) (%x1 (svref %fns 1)))
                   (declare (function %x0 %x1))
                   (lambda (env)
                     (let* (,@bindings
                            (%a0 (funcall %x0 env))
                            (%a1 (funcall %x1 env)))
-                      (,invoke 2 %a0 %a1 :undefined :undefined nil)))))
+                      (progn ,mark (,invoke 2 %a0 %a1 :undefined :undefined nil))))))
              (3 (let ((%x0 (svref %fns 0)) (%x1 (svref %fns 1)) (%x2 (svref %fns 2)))
                   (declare (function %x0 %x1 %x2))
                   (lambda (env)
@@ -1432,7 +1457,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                            (%a0 (funcall %x0 env))
                            (%a1 (funcall %x1 env))
                            (%a2 (funcall %x2 env)))
-                      (,invoke 3 %a0 %a1 %a2 :undefined nil)))))
+                      (progn ,mark (,invoke 3 %a0 %a1 %a2 :undefined nil))))))
              (4 (let ((%x0 (svref %fns 0)) (%x1 (svref %fns 1)) (%x2 (svref %fns 2))
                       (%x3 (svref %fns 3)))
                   (declare (function %x0 %x1 %x2 %x3))
@@ -1442,7 +1467,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                            (%a1 (funcall %x1 env))
                            (%a2 (funcall %x2 env))
                            (%a3 (funcall %x3 env)))
-                      (,invoke 4 %a0 %a1 %a2 %a3 nil)))))
+                      (progn ,mark (,invoke 4 %a0 %a1 %a2 %a3 nil))))))
              (t (lambda (env)
                   (let* (,@bindings
                          (%a0 (funcall (the function (svref %fns 0)) env))
@@ -1453,7 +1478,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                     (loop for %i from 4 below %n
                           do (setf (svref %rest (- %i 4))
                                    (funcall (the function (svref %fns %i)) env)))
-                    (,invoke %n %a0 %a1 %a2 %a3 %rest)))))))))
+                    (progn ,mark (,invoke %n %a0 %a1 %a2 %a3 %rest))))))))))
 
 (defun throw-not-callable-node (f callee-node)
   (throw-type-error "~A is not a function" (describe-callee-node callee-node f)))
@@ -1473,14 +1498,15 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
 
 (defun compile-call (node)
   (destructuring-bind (callee args) (cdr node)
-    (let ((vm *vm*))
+    (let ((vm *vm*)
+          (position (node-position node)))
       (declare (ignorable vm))
       (progn
         (case (car callee)
           (:member
            (let* ((slot (local-slot (second callee)))
                   (object (if slot #'identity (compile-expr (second callee))))
-                  (ic (make-ic (name-key (third callee)))))
+                  (ic (make-ic-at (name-key (third callee)) (node-position callee))))
              (declare (function object))
              (macrolet ((invoke (argc a0 a1 a2 a3 rest)
                           `(let ((%c (if (js-function-p f) (fn-call f) nil)))
@@ -1491,10 +1517,11 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                            (svref env (the fixnum slot))
                                            (funcall object env)))
                                     (f (ic-load ic o vm)))
-                              invoke))))
+                              invoke (when position (mark-position vm position))))))
           (:index
            (let ((object (compile-expr (second callee)))
-                 (key (compile-expr (third callee))))
+                 (key (compile-expr (third callee)))
+                 (index-position (node-position callee)))
              (declare (function object key))
              (macrolet ((invoke (argc a0 a1 a2 a3 rest)
                           `(let ((%c (if (js-function-p f) (fn-call f) nil)))
@@ -1502,8 +1529,11 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                  (funcall (the function %c) f o ,argc ,a0 ,a1 ,a2 ,a3 ,rest)
                                  (throw-not-callable-node f callee)))))
                (call-variants args ((o (funcall object env))
-                                    (f (index-load o (funcall key env))))
-                              invoke))))
+                                    (f (let ((k (funcall key env)))
+                                         (when (or (eq o :undefined) (eq o :null))
+                                           (mark-position-if index-position))
+                                         (index-load o k))))
+                              invoke (when position (mark-position vm position))))))
           (:private-member
            (let ((object (compile-expr (second callee)))
                  (name (compile-private-name (third callee))))
@@ -1512,7 +1542,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                           `(%call f o ,argc ,a0 ,a1 ,a2 ,a3 ,rest)))
                (call-variants args ((o (funcall object env))
                                     (f (private-get o (funcall name env))))
-                              invoke))))
+                              invoke (when position (mark-position vm position))))))
           (:super-member
            (let ((fn (compile-special-get :fn))
                  (this (compile-special-get :this))
@@ -1522,7 +1552,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                           `(%call f o ,argc ,a0 ,a1 ,a2 ,a3 ,rest)))
                (call-variants args ((o (funcall this env))
                                     (f (super-get (funcall fn env) o key)))
-                              invoke))))
+                              invoke (when position (mark-position vm position))))))
           (:super-index
            (let ((fn (compile-special-get :fn))
                  (this (compile-special-get :this))
@@ -1533,7 +1563,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                (call-variants args ((o (funcall this env))
                                     (f (super-get (funcall fn env) o
                                                   (to-property-key (funcall key env)))))
-                              invoke))))
+                              invoke (when position (mark-position vm position))))))
           (:optional-chain
            (let ((ref (compile-chain-reference (second callee))))
              (declare (function ref))
@@ -1543,7 +1573,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                           (if (eq f '%short)
                                               (cons :undefined :undefined)
                                               (cons f o)))))
-                              invoke))))
+                              invoke (when position (mark-position vm position))))))
           (:id
            (if (id-dynamics callee)
                (let ((ref (compile-id-get-with-this callee)))
@@ -1552,7 +1582,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                               `(%call (car fo) (cdr fo) ,argc ,a0 ,a1 ,a2 ,a3 ,rest)))
                    (call-variants args ((fo (multiple-value-bind (f o) (funcall ref env)
                                               (cons f o))))
-                                  invoke)))
+                                  invoke (when position (mark-position vm position)))))
                (let ((fn (compile-id-get callee)))
                  (declare (function fn))
                  (macrolet ((invoke (argc a0 a1 a2 a3 rest)
@@ -1561,7 +1591,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                      (funcall (the function %c) f :undefined
                                               ,argc ,a0 ,a1 ,a2 ,a3 ,rest)
                                      (throw-not-callable-node f callee)))))
-                   (call-variants args ((f (funcall fn env))) invoke)))))
+                   (call-variants args ((f (funcall fn env))) invoke (when position (mark-position vm position)))))))
           (t
            (let ((fn (compile-expr callee)))
              (declare (function fn))
@@ -1571,7 +1601,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                                  (funcall (the function %c) f :undefined
                                           ,argc ,a0 ,a1 ,a2 ,a3 ,rest)
                                  (throw-not-callable-node f callee)))))
-               (call-variants args ((f (funcall fn env))) invoke)))))))))
+               (call-variants args ((f (funcall fn env))) invoke (when position (mark-position vm position)))))))))))
 
 (defun compile-call-this (node)
   (destructuring-bind (f-node this-node args) (cdr node)
@@ -1584,7 +1614,9 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
 
 (defun compile-new (node)
   (destructuring-bind (callee args) (cdr node)
-    (let ((fn (compile-expr callee)))
+    (let ((fn (compile-expr callee))
+          (vm *vm*)
+          (position (node-position node)))
       (declare (function fn))
       (macrolet ((invoke (argc a0 a1 a2 a3 rest)
                    `(let ((%c (if (js-function-p f) (fn-construct f) nil)))
@@ -1592,7 +1624,8 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call."
                           (funcall (the function %c) f f ,argc ,a0 ,a1 ,a2 ,a3 ,rest)
                           (throw-type-error "~A is not a constructor"
                                             (describe-callee-node callee f))))))
-        (call-variants args ((f (funcall fn env))) invoke)))))
+        (call-variants args ((f (funcall fn env))) invoke
+                       (when position (mark-position vm position)))))))
 
 (defun compile-super-call (node)
   (let* ((args (second node))

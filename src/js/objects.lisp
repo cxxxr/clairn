@@ -17,6 +17,16 @@ innermost call that has one (a native function has none)."
           do (let ((p (svref positions d)))
                (when p (return p))))))
 
+(defmacro mark-position (vm position)
+  "Record POSITION, (SOURCE . offset), as where the call that runs in VM is:
+an exception thrown now is reported there, and a stack trace shows it."
+  `(let ((%vm ,vm))
+     (setf (svref (vm-positions %vm) (vm-depth %vm)) ,position)))
+
+(defun mark-position-if (position)
+  "MARK-POSITION in *VM* when POSITION is not NIL (on the way to an exception)."
+  (when position (mark-position *vm* position)))
+
 (defun js-throw (value)
   "Throw the JavaScript value VALUE."
   (setf *exception* value)

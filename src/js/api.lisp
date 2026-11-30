@@ -167,14 +167,18 @@ other value is converted with ToString."
 (defun source-string (source)
   (js-string source))
 
-(defun evaluate (source &key (name "script"))
-  "Run the script SOURCE in the current realm; its completion value."
-  (run-script (source-string source) :name name :realm *realm*))
+(defun evaluate (source &key (name "script") (line 1) (column 1))
+  "Run the script SOURCE in the current realm; its completion value.
+LINE and COLUMN: where SOURCE starts in its file (for the positions of
+exceptions and stack traces)."
+  (run-script (source-string source) :name name :realm *realm* :line line :column column))
 
-(defun evaluate-module (source &key (name "module"))
+(defun evaluate-module (source &key (name "module") (line 1) (column 1))
   "Run the module SOURCE in the current realm.  Two values: its namespace
-object, and a promise when its evaluation is still pending, else NIL."
-  (multiple-value-bind (m result) (run-module (source-string source) :name name :realm *realm*)
+object, and a promise when its evaluation is still pending, else NIL.
+LINE and COLUMN: as for EVALUATE."
+  (multiple-value-bind (m result) (run-module (source-string source) :name name :realm *realm*
+                                                                     :line line :column column)
     (values (module-namespace-object m) (if (js-promise-p result) result nil))))
 
 (defun run-jobs (&optional (realm *realm*))

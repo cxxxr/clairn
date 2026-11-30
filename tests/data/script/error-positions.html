@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html><head><script>
+window.out = [];
+onerror = function (m, s, l, c, e) { out.push(l + ":" + c + " " + m); };
+</script></head><body>
+<script>var x = {}; x.a.b = 1;</script>
+<script>var y = {};
+  y.a.b;</script>
+<script>
+  undefinedFn();</script>
+<script>   var o = {}; o.foo();</script>
+<script> var o2 = {}; o2.bar.baz();</script>
+<script> null[0] = 1;</script>
+<script> var q = 1 +  zz;</script>
+<script>  throw new Error("t");</script>
+<script>  function g() { return h(); } function h() { return null.p; }
+  g();</script>
+<script>  new (void 0)();</script>
+<script>  JSON.parse("{");</script>
+<script>  var s = {a: 1}; s.a(3);</script>
+<script>  [1].map(function (v) { return v.x.y; });</script>
+<script>  function k() { throw new Error("k"); }
+  try { k(); } catch (e) { out.push("stack " + e.stack); }
+  try { null.p; } catch (e) { out.push("stack " + e.stack); }
+  try { [1].map(function m(v) { return v.x.y; }) } catch (e) { out.push("stack " + e.stack); }
+  var arrow = () => {
+    return new Error("a"); };
+  out.push("stack " + arrow().stack);
+</script>
+<script>  x.a
+   .b.c;</script>
+<script>  x.a.b.c = 2;</script>
+<script>  x.a[x.b.c];</script>
+<script>  let cc = 1; cc = 2; const dd = 1; dd = 3;</script>
+<script>  `${x.a.b}`;</script>
+<script>  for (const v of 5) {}</script>
+<script>  x.q();</script>
+<script>  x.a.q();</script>
+<script>  new x.q();</script>
+<script>  eval("\n  null.x");</script>
+<script>  x.p.q += 1;</script>
+<script>  x.p();</script>
+<script>  x["p"]();</script>
+<script>  x.a.b++;</script>
+</body></html>

@@ -200,13 +200,26 @@ OBJECT (evaluated)."
 
 ;;; ---- errors
 
+(defconstant +stack-trace-limit+ 10 "The frames a stack trace shows (V8's default).")
+
 (defun capture-stack ()
-  "The active functions, innermost first (at most 16)."
-  (let ((frames '())
-        (stack *call-stack*))
-    (loop for i from (max 1 (- *depth* 15)) to (min *depth* (1- (length stack)))
-          do (push (svref stack i) frames))
-    frames))
+  "The active calls, innermost first (at most +STACK-TRACE-LIMIT+): a list of
+(function . position), where the function is NIL for the code of a script,
+and the position (SOURCE . offset) is where that call is, or NIL."
+  (let* ((frames '())
+         (vm *vm*)
+         (stack (vm-stack vm))
+         (positions (vm-positions vm))
+         (n 0))
+    (declare (fixnum n))
+    (loop for d of-type fixnum from (min (vm-depth vm) (1- (length stack))) downto 0
+          while (< n +stack-trace-limit+)
+          do (let ((fn (if (> d 0) (svref stack d) nil))
+                   (position (svref positions d)))
+               (when (or (js-function-p fn) position)
+                 (push (cons (and (js-function-p fn) fn) position) frames)
+                 (incf n))))
+    (nreverse frames)))
 
 (defun make-error-object (proto message)
   (let ((e (make-js-error :shape (root-shape proto) :slots +no-slots+)))
@@ -262,7 +275,7 @@ functions that can recurse without calling a closure."
      (when (>= *depth* *max-depth*) (throw-stack-overflow))
      (incf *depth*)
      (setf (svref *positions* *depth*) nil)
-     ,@(when fn `((setf (svref *call-stack* *depth*) ,fn)))
+     (setf (svref *call-stack* *depth*) ,fn)
      (multiple-value-prog1 (progn ,@body)
        (decf *depth*))))
 
@@ -280,22 +293,35 @@ functions that can recurse without calling a closure."
                     (write-string ": " out)
                     (write-string (flat message) out)))
                 (dolist (f stack)
-                  (write-string (string #\Newline) out)
-                  (write-string "    at " out)
-                  (write-string (frame-description f) out)))))))
+                  (let ((text (frame-description (car f) (cdr f))))
+                    (when text
+                      (write-string (string #\Newline) out)
+                      (write-string "    at " out)
+                      (write-string text out)))))))))
 
-(defun frame-description (f)
-  (cond ((js-closure-p f)
-         (let* ((code (clo-code f))
-                (name (function-name-string f))
-                (source (code-source code)))
-           (format nil "~A (~A:~D)"
-                   (if (string= name "") "<anonymous>" name)
-                   (if source (source-name source) "?")
-                   (code-line code))))
-        ((js-function-p f)
-         (format nil "~A (native)" (function-name-string f)))
-        (t "?")))
+(defun position-description (position)
+  "URL:line:column of the POSITION (SOURCE . offset)."
+  (let ((source (car position)))
+    (multiple-value-bind (line column) (source-line-column source (cdr position))
+      (format nil "~A:~D:~D" (source-name source) line column))))
+
+(defun frame-description (fn position)
+  "The text of a frame of a stack trace, as V8 writes it, or NIL to leave it out."
+  (cond ((js-closure-p fn)
+         (let* ((code (clo-code fn))
+                (name (function-name-string fn))
+                (source (code-source code))
+                (where (cond (position (position-description position))
+                             (source (format nil "~A:~D" (source-name source) (code-line code)))
+                             (t "<anonymous>"))))
+           (cond ((member (code-kind code) '(:constructor :derived-constructor))
+                  (format nil "new ~A (~A)" (if (string= name "") "<anonymous>" name) where))
+                 ((string= name "") where)
+                 (t (format nil "~A (~A)" name where)))))
+        ((js-function-p fn)
+         (format nil "~A (<anonymous>)" (function-name-string fn)))
+        (position (position-description position))
+        (t nil)))
 
 ;;; ---- closures
 

@@ -5,6 +5,9 @@
 (defun syntax-error-to-js (condition)
   "Throw the SyntaxError object for a JS-SYNTAX-ERROR condition."
   (let ((line (js-syntax-error-line condition)))
+    ;; (the line in the file of the source, for an inline script)
+    (when (and line (> line 0) *current-source*)
+      (incf line (source-line-offset *current-source*)))
     (throw-syntax-error "~A~A" (js-syntax-error-message condition)
                         (if (and line (> line 0))
                             (format nil " (line ~D)" line)
@@ -132,12 +135,15 @@ completion value, and the prologue (lambda (env)) that prepares ENV."
           (let ((v (scope-find scope (name-key (second id)))))
             (when v (setf (var-data v) :const))))))))
 
-(defun run-script (text &key (name "script") (realm *realm*))
+(defun run-script (text &key (name "script") (realm *realm*) (line 1) (column 1))
   "Evaluate the script TEXT (a UTF-16 string) in REALM; returns its
-completion value.  Throws JavaScript exceptions (also for syntax errors)."
+completion value.  Throws JavaScript exceptions (also for syntax errors).
+LINE and COLUMN: where TEXT starts in its file."
   (let* ((*realm* realm)
          (source (make-source-with-offsets text name))
          (*current-source* source))
+    (setf (source-line-offset source) (1- line)
+          (source-column-offset source) (1- column))
     (multiple-value-bind (scope body)
         (with-syntax-errors
           (let* ((program (let ((*ps-offsets* (source-offsets source))) (parse-script text)))

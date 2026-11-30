@@ -146,7 +146,13 @@
   ;; the text node being filled: its data is in TEXT-BUF when TEXT-LOADED
   (text-node nil)
   (text-buf (make-sbuf) :type sbuf)
-  (text-loaded nil))
+  (text-loaded nil)
+  ;; the line and column (from 1, in UTF-16 code units) of LINE-POS in
+  ;; LINE-INPUT, counted so far (see PARSER-LINE-COLUMN)
+  (line-input nil)
+  (line-pos 0 :type fixnum)
+  (line 1 :type fixnum)
+  (column 1 :type fixnum))
 
 (defmethod print-object ((p parser) stream)
   (print-unreadable-object (p stream :type t :identity t)))
@@ -170,6 +176,28 @@
         (subseq out 0 j))
       (to-chars string)))
 
+(defun parser-line-column (parser)
+  "Two values: the line and column (from 1; the column in UTF-16 code units)
+in the document of the current position of PARSER.  The text that
+document.write inserted counts as if it were in the document."
+  (let ((input (parser-input parser))
+        (pos (parser-pos parser)))
+    (unless (and (eq input (parser-line-input parser)) (<= (parser-line-pos parser) pos))
+      (setf (parser-line-input parser) input
+            (parser-line-pos parser) 0))
+    (let ((line (parser-line parser))
+          (column (parser-column parser)))
+      (declare (fixnum line column))
+      (loop for i of-type fixnum from (parser-line-pos parser) below (min pos (length input))
+            do (let ((code (char-code (schar input i))))
+                 (cond ((= code 10) (incf line) (setf column 1))
+                       ((> code #xFFFF) (incf column 2))
+                       (t (incf column)))))
+      (setf (parser-line-pos parser) pos
+            (parser-line parser) line
+            (parser-column parser) column)
+      (values line column))))
+
 (defun insert-input (parser string)
   "Insert STRING into the input of PARSER at the insertion point: at the
 current position, or after the text that the writes before it inserted while
@@ -187,6 +215,11 @@ the tokenizer has not moved on (the writes of one script, in order)."
     (replace input old :start2 pos :end2 at)
     (replace input new :start1 (- at pos))
     (replace input old :start1 (+ (- at pos) (length new)) :start2 at :end2 end)
+    (when (parser-line-input parser)
+      ;; count up to here in the old input, then go on from the start of the new
+      (parser-line-column parser)
+      (setf (parser-line-input parser) input
+            (parser-line-pos parser) 0))
     (setf (parser-input parser) input
           (parser-pos parser) 0
           (parser-end parser) (length input)

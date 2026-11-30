@@ -643,10 +643,10 @@ outermost entry, the microtasks run afterwards."
 
 (defun report-exception (value)
   "An uncaught exception: remember it, tell the console, fire `error` on the window."
-  (multiple-value-bind (line column) (exception-position value) ; (before running more code)
-    (report-exception-at value line column)))
+  (multiple-value-bind (line column filename) (exception-position value) ; (before running more code)
+    (report-exception-at value line column filename)))
 
-(defun report-exception-at (value line column)
+(defun report-exception-at (value line column &optional (filename ""))
   (let ((window *window*)
         (text (describe-exception value)))
     (push text (window-errors window))
@@ -655,7 +655,8 @@ outermost entry, the microtasks run afterwards."
       (let ((*reporting-exception* t))
         ;; in a worker, an error that its global did not cancel goes on to
         ;; the Worker object of the page (worker.lisp)
-        (when (and (fire-error-event window value text line column) (wdata :worker window))
+        (when (and (fire-error-event window value (concat "Uncaught " (exception-text value))
+                                      line column filename) (wdata :worker window))
           (worker-error-to-parent (wdata :worker window) value line column))))
     nil))
 

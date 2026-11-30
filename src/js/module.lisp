@@ -35,9 +35,13 @@
 
 ;;; ---- loading
 
-(defun make-module-from-source (text name realm)
-  "Parse and analyze the module TEXT (UTF-16) named NAME."
-  (let* ((source (make-source-with-offsets text name))
+(defun make-module-from-source (text name realm &optional (line 1) (column 1))
+  "Parse and analyze the module TEXT (UTF-16) named NAME.  LINE and COLUMN:
+where TEXT starts in its file."
+  (let* ((source (let ((s (make-source-with-offsets text name)))
+                   (setf (source-line-offset s) (1- line)
+                         (source-column-offset s) (1- column))
+                   s))
          (*current-source* source)
          (program (with-syntax-errors
                     (let ((*ps-offsets* (source-offsets source))) (parse-module text))))
@@ -272,11 +276,11 @@ body of a module throws."
              (setf (module-promise m) r))
            r))))))
 
-(defun run-module (text &key (name "module") (realm *realm*))
+(defun run-module (text &key (name "module") (realm *realm*) (line 1) (column 1))
   "Load, link and evaluate the module TEXT (UTF-16).  Returns its record;
 the second value is :done or the promise of its evaluation."
   (let* ((*realm* realm)
-         (m (make-module-from-source text name realm)))
+         (m (make-module-from-source text name realm line column)))
     (load-requested-modules m)
     (link-module m)
     (values m (module-evaluate m))))

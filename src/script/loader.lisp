@@ -64,24 +64,29 @@
 
 ;;; ---- running
 
-(defun run-classic-script (element source name)
+(defun run-classic-script (element source name &optional position)
+  "POSITION: NIL, or (line . column) where SOURCE starts in the document."
   (let* ((window *window*)
          (previous (window-current-script window)))
     (setf (window-current-script window) element)
-    (unwind-protect (js-entry (evaluate source :name name))
+    (unwind-protect (js-entry (evaluate source :name name
+                                               :line (if position (car position) 1)
+                                               :column (if position (cdr position) 1)))
       (setf (window-current-script window) previous))))
 
-(defun run-module-script (source name)
+(defun run-module-script (source name &optional position)
   (let* ((window *window*)
          (previous (window-current-script window)))
     (setf (window-current-script window) nil)
-    (unwind-protect (js-entry (evaluate-module source :name name))
+    (unwind-protect (js-entry (evaluate-module source :name name
+                                                      :line (if position (car position) 1)
+                                                      :column (if position (cdr position) 1)))
       (setf (window-current-script window) previous))))
 
-(defun run-script-element (element source name)
+(defun run-script-element (element source name &optional position)
   (when (wdata :scripts-off) (return-from run-script-element nil))
   (ecase (script-kind element)
-    (:classic (run-classic-script element source name))
+    (:classic (run-classic-script element source name position))
     (:module
      (run-module-script
       source
@@ -94,11 +99,18 @@
                     (if (or (null url) (stringp url))
                         (or url "about:blank")
                         (clairn.url:url-string url :fragment nil))
-                    (incf (gethash :inline-modules (window-data *window*) 0)))))))))
+                    (incf (gethash :inline-modules (window-data *window*) 0)))))
+      position))))
 
 (defun inline-script-name (element)
+  "The name of the source of an inline script: the URL of the document, as Chrome."
   (declare (ignore element))
-  (concat (current-url-string) " (inline script)"))
+  (current-url-string))
+
+(defun inline-script-position (element)
+  "Where the text of the inline script ELEMENT starts in the document, (line
+. column), when the parser made it; else NIL."
+  (getf (node-plist element) :source-position))
 
 (defun run-external-script (element &optional text)
   "Fetch (unless TEXT is given) and run the external script of ELEMENT; its load or error event."
@@ -185,7 +197,8 @@
             (let ((text (text-content element)))
               (when (plusp (length text))
                 (await-script-blocking-sheets)
-                (run-classic-script element text (inline-script-name element)))))
+                (run-classic-script element text (inline-script-name element)
+                                    (inline-script-position element)))))
            ((has-attribute element "async") (push element (wdata :async-scripts)))
            ((has-attribute element "defer") (push element (wdata :deferred-scripts)))
            (t (await-script-blocking-sheets)
@@ -212,7 +225,8 @@ getComputedStyle)."
         (run-external-script element)
         (let ((text (text-content element)))
           (when (plusp (length text))
-            (run-script-element element text (inline-script-name element)))))))
+            (run-script-element element text (inline-script-name element)
+                                (inline-script-position element)))))))
 
 (defun set-ready-state (window state)
   (setf (window-ready-state window) state)
@@ -382,7 +396,8 @@ the text of a script inside it is not)."
                   (plusp (length (child-text-content element))))
              (setf (getf (node-plist element) :script-started) t)
              (run-script-element element (child-text-content element)
-                                 (inline-script-name element)))))))))
+                                 (inline-script-name element)
+                                 (inline-script-position element)))))))))
 
 ;;; ---- document.write, javascript: URLs
 

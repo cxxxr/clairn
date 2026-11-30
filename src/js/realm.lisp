@@ -122,7 +122,9 @@ OFFSET into the text of SOURCE.  Lines end with LF, CR, CRLF, U+2028 or U+2029."
                  (if (<= (svref starts mid) offset)
                      (setf lo mid)
                      (setf hi (1- mid)))))
-      (values (1+ lo) (1+ (- offset (svref starts lo)))))))
+      (values (+ 1 lo (source-line-offset source))
+              (+ 1 (- offset (svref starts lo))
+                 (if (= lo 0) (source-column-offset source) 0))))))
 
 (defun exception-location (value)
   "Where the exception VALUE was thrown, if it is the last value thrown and
