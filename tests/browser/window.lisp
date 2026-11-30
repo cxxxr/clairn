@@ -3087,3 +3087,51 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (clairn.browser::browser-run-loop browser)
       (is-equal "<pre>[1]</pre><div class=\"json-formatter-container\"></div> CSS1Compat application/ld+json"
                 (browser-js browser "var d = f.contentDocument; d.body.innerHTML + ' ' + d.compatMode + ' ' + d.contentType")))))
+
+#-clysm
+(deftest the-keys-go-to-the-frame-with-the-focus
+  ;; as Chrome: a click in a frame gives it the focus (blur and focus of
+  ;; the windows, activeElement the iframe, hasFocus); Tab goes into and
+  ;; out of frames; typing goes to the frame; a click on the page takes
+  ;; the focus back
+  (let* ((input "style='display:block;margin:0;height:20px;width:200px;box-sizing:border-box;border:1px solid;padding:0;font:12px sans-serif'")
+         (lines (script-output
+                 (test-data-url
+                  (format nil "<body style='margin:0;font:16px/20px sans-serif'><input id=a ~A><iframe id=f style='border:0;display:block;width:300px;height:100px' srcdoc=\"<body style='margin:0;font:16px/20px sans-serif'><input id=b ~A><input id=c ~A><p style=margin:0>frame text</p>\"></iframe><input id=d ~A><p style='margin:0'>top text</p><script>var log=[];function name(t){return t&&(t.id||t.nodeName||'win')};function hook(w,p){for(const k of ['focus','blur','keydown']) w.addEventListener(k,e=>log.push(p+k+'@'+(e.target===w?'win':name(e.target))+(k=='keydown'?':'+e.key:'')),true)};hook(window,'T.');onload=()=>{hook(f.contentWindow,'F.')};function st(){const fd=f.contentDocument;return log.splice(0).join(' ')+' | '+[name(document.activeElement),name(fd.activeElement),document.hasFocus(),fd.hasFocus(),'['+fd.getElementById('b').value+']'].join(' ')}</script>"
+                          input input input input))
+                 '("wait 50" "eval log.length=0;''"
+                   "click 20 106" "eval st()"
+                   "key Tab" "eval st()"
+                   "key Shift+Tab" "eval st()"
+                   "click 20 46" "eval log.length=0;''"
+                   "key Tab" "eval st()"
+                   "type q" "eval st()"
+                   "click 20 186" "eval st()"
+                   "click 20 76" "eval st()"))))
+    (is-equal '("T.blur@win F.focus@win | f BODY true true []"
+                "F.keydown@BODY:Tab F.blur@win T.focus@win T.focus@d | d BODY true false []"
+                "T.keydown@d:Tab T.blur@d T.blur@win F.focus@win F.focus@c | f c true true []"
+                "T.keydown@a:Tab T.blur@a T.blur@win F.focus@win F.focus@b | f b true true []"
+                "F.keydown@b:q | f b true true [q]"
+                "F.blur@b F.blur@win T.focus@win | BODY BODY true false [q]"
+                "T.blur@win F.focus@win F.focus@c | f c true true [q]")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest the-keys-scroll-the-frame-with-the-focus
+  ;; as Chrome: the arrow and page keys scroll the frame with the focus,
+  ;; then the page when it is at its end (the space bar does not go on);
+  ;; Tab into a frame with nothing to focus focuses its document
+  (let ((lines (script-output
+                (test-data-url
+                 (format nil "<body style='margin:0;font:16px/20px sans-serif'><input id=a><iframe id=f style='border:0;display:block;width:300px;height:100px' srcdoc=\"<body style='margin:0;font:16px/20px sans-serif'>~{<p style=margin:0>in ~D</p>~}\"></iframe>~{<p style='margin:0'>line ~D</p>~}<script>function st(){return [document.activeElement.id, scrollY, f.contentWindow.scrollY].join()}</script>"
+                         (loop for i below 30 collect i) (loop for i below 60 collect i)))
+                '("wait 50" "click 20 100"
+                  "key Down" "key Down" "eval st()"
+                  "key End" "key space" "eval st()"
+                  "key Down" "eval st()"
+                  "key Home" "key Up" "eval st()"
+                  "click 20 46" "key Tab" "eval st()"
+                  "key Shift+Tab" "eval st()"))))
+    (is-equal '("f,0,80" "f,0,500" "f,40,500" "f,0,0" "f,0,0" "a,0,0")
+              (remove "" lines :test #'string=))))

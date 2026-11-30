@@ -1593,33 +1593,56 @@ scroll by DX, DY.  True when one did (the page is painted again)."
 scroll container around the focused element, or around what was clicked
 last (as Chrome), and those around it, that can still scroll that way.
 True when one did."
-  (let* ((window (browser-window browser))
-         (page (browser-page browser))
-         (node (and window (or (clairn.script:focused-element window)
-                               (clairn.script:focus-start window))))
-         (box (do ((n node (clairn.dom:node-parent n)))
-                  ((null n) nil)
-                (when (and (clairn.dom:element-p n) (clairn.dom:element-box n))
-                  (return (clairn.dom:element-box n))))))
-    (when (and page box)
-      (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
-          ((null c) nil)
-        (when (clairn.layout:box-scrollable-p c)
-          (let* ((view (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
-                          (clairn.layout:box-border-bottom c)))
-                 (page-step (coerce (floor (* 0.875d0 view)) 'double-float))
-                 (dy (case key
-                       (:down (/ 40d0 zoom))
-                       (:up (/ -40d0 zoom))
-                       (:page-down page-step)
-                       (:page-up (- page-step))
-                       (:space (if shift (- page-step) page-step))
-                       (:home -1d9)
-                       (:end 1d9))))
-            (when (and dy (clairn.layout:scroll-box-by c 0d0 dy))
-              (paint-page page)
-              (clairn.script:note-element-scroll (clairn.layout:box-node c) window)
-              (return t))))))))
+  (flet ((key-dy (view)
+           (let ((page-step (coerce (floor (* 0.875d0 view)) 'double-float)))
+             (case key
+               (:down (/ 40d0 zoom))
+               (:up (/ -40d0 zoom))
+               (:page-down page-step)
+               (:page-up (- page-step))
+               (:space (if shift (- page-step) page-step))
+               (:home -1d9)
+               (:end 1d9)))))
+    ;; from the window with the focus (a frame: its scroll containers, its
+    ;; viewport, then on from its iframe) out to the page
+    (let* ((top (browser-window browser))
+           (window (and top (key-window browser)))
+           (node (and window (or (clairn.script:focused-element window)
+                                 (clairn.script:focus-start window)))))
+      (dotimes (depth 8 nil)
+        (let* ((frame (and window (not (eq window top))
+                           (browser-page browser)
+                           (frame-page-of-document (browser-page browser)
+                                                   (clairn.script:window-document window) 0)))
+               (page (if frame frame (browser-page browser)))
+               (box (do ((n node (clairn.dom:node-parent n)))
+                        ((null n) nil)
+                      (when (and (clairn.dom:element-p n) (clairn.dom:element-box n))
+                        (return (clairn.dom:element-box n))))))
+          (when (or (null window) (null page) (and (not (eq window top)) (null frame)))
+            (return nil))
+          (when box
+            (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
+                ((null c))
+              (when (clairn.layout:box-scrollable-p c)
+                (let ((dy (key-dy (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
+                                     (clairn.layout:box-border-bottom c)))))
+                  (when (and dy (clairn.layout:scroll-box-by c 0d0 dy))
+                    (paint-page (browser-page browser))
+                    (clairn.script:note-element-scroll (clairn.layout:box-node c) window)
+                    (return-from key-scroll-container t))))))
+          (when (eq window top) (return nil))
+          ;; the viewport of the frame
+          (let ((dy (key-dy (page-height frame))))
+            (when (and dy (page-boxes frame)
+                       (/= 0 (nth-value 1 (scroll-scroller-by browser (list* :viewport nil frame)
+                                                              0d0 dy))))
+              (paint-page (browser-page browser))
+              (return t)))
+          ;; (Chrome: the space bar does not go on out of a frame)
+          (when (eq key :space) (return t))
+          (setf node (clairn.script:window-frame-element window)
+                window (clairn.script:window-parent-window window)))))))
 
 (defvar *last-click* nil
   "Time (ms), position and count of the last click: (time x y count).")
@@ -1695,9 +1718,9 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                (browser-press browser) (list :kind :page :button button :count count
                                              :window window :page (browser-page browser)))
          (when (= button 1)
-           ;; (Ctrl+C and Ctrl+A go to the document pressed, as the
-           ;; selection that is drawn)
            (setf (browser-select-frame browser) frame))
+         ;; the keys go to the document pressed (as Chrome's focused frame)
+         (clairn.script:user-focus-window window)
          (when (and (clairn.script:user-mouse-down window node x (- y +toolbar-height+)
                                                    :button (dom-button button) :count count
                                                    :ctrl ctrl :shift shift :alt alt :meta meta)
@@ -1911,11 +1934,10 @@ changed since it was last drawn."
           (setf changed t))))))
 
 (defun key-window (browser)
-  "The window that Ctrl+C and Ctrl+A act in: that of the frame pressed
-last, or of the page."
-  (let ((view (and (browser-select-frame browser)
-                   (view-of-frame browser (browser-select-frame browser)))))
-    (if view (frame-view-window view) (browser-window browser))))
+  "The window that the keys go to (and Ctrl+C and Ctrl+A act in): the one
+with the focus, the page or a frame (a click or Tab moves it there)."
+  (let ((top (browser-window browser)))
+    (and top (clairn.script:focused-window top))))
 
 ;;; While a selection is dragged with the pointer near or beyond the edge
 ;;; of a scroll container, of a frame or of the page, they scroll toward
@@ -2278,7 +2300,7 @@ strip).  Two values: true when EVENT was for them, and the result."
                     (concat (browser-url-text browser) (second event)))
               t)
              ((browser-window browser)
-              (clairn.script:user-type-text (browser-window browser) (second event)))))
+              (clairn.script:user-type-text (key-window browser) (second event)))))
       (:key
        ;; (:key name ctrl alt shift), NAME a keyword
        (destructuring-bind (name &optional ctrl alt shift) (rest event)
@@ -2307,7 +2329,7 @@ strip).  Two values: true when EVENT was for them, and the result."
                    (setf (browser-url-text browser) "")
                    t))))
            ((and (browser-window browser)
-                 (clairn.script:user-key (browser-window browser) name
+                 (clairn.script:user-key (key-window browser) name
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
             nil)

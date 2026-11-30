@@ -619,6 +619,68 @@ ring now, and so do those that scripts focus."
   (let ((focus (window-focus window)))
     (and focus (connected-p focus) focus)))
 
+;;; Of the windows of a tab (the page and its frames) one has the focus:
+;;; the keys go to it (as Chrome's focused frame).  A click moves it to the
+;;; window of what is clicked, Tab to the frame it goes into or out to.
+
+(defun window-parent-window (window)
+  "The window of the document that the frame WINDOW is in, or NIL (the page)."
+  (wdata :parent-window window))
+
+(defun window-frame-element (window)
+  "The iframe that shows the frame WINDOW, or NIL."
+  (wdata :frame-element window))
+
+(defun frame-window-shown-p (window)
+  "True when WINDOW is the page, or a frame that its iframe still shows, in
+a frame shown so (up to the page)."
+  (do ((w window (wdata :parent-window w)))
+      ((null (wdata :parent-window w)) t)
+    (let ((element (wdata :frame-element w))
+          (parent (wdata :parent-window w)))
+      (unless (and element (connected-p element)
+                   (eq (getf (node-plist element) :content-window) w)
+                   (eq (node-owner element) (window-document parent)))
+        (return nil)))))
+
+(defun focused-window (window)
+  "The window that has the focus in the tab of WINDOW: the page, or a frame."
+  (let* ((top (top-window window))
+         (focused (wdata :focused-window top)))
+    (if (and focused (frame-window-shown-p focused)) focused top)))
+
+(defun window-inside-p (inner outer)
+  "True when the window INNER is OUTER or a frame in it (at any depth)."
+  (do ((w inner (wdata :parent-window w)))
+      ((null w) nil)
+    (when (eq w outer) (return t))))
+
+(defun window-active-element (window)
+  "document.activeElement of the document of WINDOW: its focused element;
+the iframe that the window with the focus is in; or the body."
+  (or (focused-element window)
+      (let ((focused (focused-window window)))
+        (and (not (eq focused window)) (window-inside-p focused window)
+             (do ((w focused (wdata :parent-window w)))
+                 ((null w) nil)
+               (when (eq (wdata :parent-window w) window)
+                 (return (wdata :frame-element w))))))
+      (document-body (window-document window))))
+
+(defun user-focus-window (window)
+  "The focus moves to WINDOW (the user pressed in it, or Tab went there):
+as Chrome, the element focused in the window that had it is blurred, that
+window gets blur and WINDOW focus."
+  (let* ((top (top-window window))
+         (old (focused-window top)))
+    (unless (eq old window)
+      (with-window (old)
+        (focus-element-1 nil)
+        (fire-event old "blur" :iface "FocusEvent"))
+      (setf (wdata :focused-window top) (if (eq window top) nil window))
+      (with-window (window)
+        (fire-event window "focus" :iface "FocusEvent")))))
+
 ;;; ---- the mouse
 
 (defun event-target-element (node)
@@ -1682,14 +1744,46 @@ controls); from there it goes round to the first."
              (do-descendants (e document)
                (when (element-p e) (setf (gethash e index) (incf i))))
              (let ((at (gethash element index)))
-               (or (and at
-                        (find-if (lambda (e)
-                                   (and (not (positive-tabindex-p e))
-                                        (if backward
-                                            (< (gethash e index) at)
-                                            (> (gethash e index) at))))
-                                 order))
-                   (first order))))))))
+               (cond ((null at) (first order))
+                     ((find-if (lambda (e)
+                                 (and (not (positive-tabindex-p e))
+                                      (if backward
+                                          (< (gethash e index) at)
+                                          (> (gethash e index) at))))
+                               order))
+                     ;; nothing after it: as after the last one (Chrome)
+                     (t :none))))))))
+
+(defun frame-tab-window (element window)
+  "The window of the frame that the iframe ELEMENT of WINDOW shows, or NIL."
+  (and (html-named-p element "iframe")
+       (let ((frame (getf (node-plist element) :content-window)))
+         (and frame (eq (wdata :parent-window frame) window)
+              (eq (wdata :frame-element frame) element)
+              frame))))
+
+(defun tab-destination (window current start backward)
+  "Where Tab (BACKWARD: Shift+Tab) goes from START (CURRENT focused) in
+WINDOW, across the frames as Chrome: (values window element), the element
+NIL for a frame with nothing to focus (its document has the focus); :NONE
+after the last one of the page; NIL when there is nothing."
+  (let ((entering nil))
+    (dotimes (i 64 nil)
+      (let ((next (next-focus (window-document window) current start backward)))
+        (cond ((and (member next '(nil :none)) entering)
+               ;; went into a frame that has nothing to focus
+               (return (values window nil)))
+              ((member next '(nil :none))
+               (let ((parent (wdata :parent-window window))
+                     (element (wdata :frame-element window)))
+                 (if (and parent element (connected-p element))
+                     ;; out of the frame: on in the parent from its iframe
+                     (setf current element start element window parent)
+                     (return next))))
+              ((frame-tab-window next window)
+               (setf window (frame-tab-window next window)
+                     current nil start nil entering t))
+              (t (return (values window next))))))))
 
 (defun radio-p (element)
   (and (html-named-p element "input") (string= (input-type element) "radio")))
@@ -1819,15 +1913,21 @@ True when the page took the key (the window should not use it)."
                         (synthetic-click target)
                         (setf handled t))))
                 (:tab
-                 (let ((next (next-focus (window-document window) target
-                                         (or target (focus-start window)) shift)))
-                   (cond ((eq next :none)
+                 (multiple-value-bind (to next)
+                     (tab-destination window target (or target (focus-start window)) shift)
+                   (cond ((eq to :none)
                           ;; the focus leaves the page: the next Tab starts again
-                          (focus-element-1 nil)
-                          (set-focus-start nil)
+                          (user-focus-window (top-window window))
+                          (with-window ((top-window window))
+                            (focus-element-1 nil)
+                            (set-focus-start nil))
                           (setf handled t))
-                         (next
-                          (focus-element-1 next :scroll t :visible t)
+                         (to
+                          (user-focus-window to)
+                          (with-window (to)
+                            (if next
+                                (focus-element-1 next :scroll t :visible t)
+                                (set-focus-start nil)))
                           (setf handled t)))))
                 (:a
                  ;; Ctrl+A: all the text of the control
