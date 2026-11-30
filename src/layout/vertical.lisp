@@ -229,8 +229,13 @@ size) is that of its content when auto.  Returns the shift beside floats."
           (declare (ignore r))
           (setf (getf (box-plist box) :float-shift) (- l bfc-x)
                 shift (- y bfc-y))))
-      (setf (box-x box) (+ (box-margin-left box)
-                           (or (getf (box-plist box) :float-shift) 0d0)))
+      (setf (box-x box)
+            (if (and root (vertical-rl-style-p (box-style box)))
+                ;; the root of vertical-rl starts at the right of the
+                ;; initial containing block
+                (- cb-width (box-width box) (box-margin-right box))
+                (+ (box-margin-left box)
+                   (or (getf (box-plist box) :float-shift) 0d0))))
       shift)))
 
 (defun layout-vertical-independent (box cb-width cb-height available-width)
