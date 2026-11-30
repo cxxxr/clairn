@@ -381,15 +381,35 @@ significant digits and a space after commas.  A value with var() is kept."
   (let ((engine (current-style-engine))
         (pseudo (pseudo-keyword pseudo)))
     (if pseudo
-        (let ((own (clairn.css:element-computed-style engine element)))
-          (or (handler-case (clairn.css:pseudo-style engine element pseudo) (error () nil))
-              ;; no rule mentions it: the style it would have (the inherited
-              ;; properties of the element, the initial values of the others)
-              (and own
-                   (handler-case
-                       (clairn.css::cascade-and-compute engine element own '() t)
-                     (error () nil)))))
+        (let* ((own (clairn.css:element-computed-style engine element))
+               (style
+                 (or (handler-case (clairn.css:pseudo-style engine element pseudo)
+                       (error () nil))
+                     ;; no rule mentions it: the style it would have (the inherited
+                     ;; properties of the element, the initial values of the others)
+                     (and own
+                          (handler-case
+                              (clairn.css::cascade-and-compute engine element own '() t)
+                            (error () nil))))))
+          (if (and style (eq pseudo :backdrop))
+              (backdrop-style style)
+              style))
         (clairn.css:element-computed-style engine element))))
+
+(defun backdrop-style (style)
+  "STYLE of a ::backdrop as Chrome computes it, in the top layer or not:
+a position other than absolute and fixed is absolute, and the display is
+blockified."
+  (let ((position (svref style clairn.css:+position+))
+        (display (svref style clairn.css:+display+)))
+    (if (and (member position '(:absolute :fixed))
+             (eq display (clairn.css::blockify display)))
+        style
+        (let ((s (copy-seq style)))
+          (unless (member position '(:absolute :fixed))
+            (setf (svref s clairn.css:+position+) :absolute))
+          (setf (svref s clairn.css:+display+) (clairn.css::blockify display))
+          s))))
 
 (defun px-string (x)
   "The used length X px as getComputedStyle writes it: 6 significant digits,

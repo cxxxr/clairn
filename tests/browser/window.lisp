@@ -508,6 +508,18 @@ shown as they end."
       (is-equal "behind false" (browser-js browser "log.join() + ' ' + p.matches(':popover-open')"))
       (is-equal #xFFFFFF (color-at 5 5)))))
 
+#-clysm
+(deftest computed-style-of-backdrops
+  ;; as Chrome: the ::backdrop of an element not in the top layer is
+  ;; absolute and block, without the UA background of modal dialogs; in
+  ;; the top layer it is fixed and as large as the viewport
+  (let ((browser (open-test-browser
+                  "<!doctype html><div id=d>x</div><dialog id=o open>open</dialog><dialog id=m>modal</dialog><div id=p popover>pop</div><div id=q popover>pop2</div><style>#q::backdrop{width:10px;background:red}</style>")))
+    (browser-js browser "m.showModal(); p.showPopover()")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "d absolute block rgba(0, 0, 0, 0) auto|o absolute block rgba(0, 0, 0, 0) auto|m fixed block rgba(0, 0, 0, 0.1) 0px|p fixed block rgba(0, 0, 0, 0) 0px|q absolute block rgb(255, 0, 0) 10px|true true"
+              (browser-js browser "[...'dompq'].map(i => { const s = getComputedStyle(document.getElementById(i), '::backdrop'); return i + ' ' + s.position + ' ' + s.display + ' ' + s.backgroundColor + ' ' + (i == 'q' ? s.width : s.top) }).join('|') + '|' + ['m', 'p'].map(i => getComputedStyle(document.getElementById(i), '::backdrop').width == innerWidth + 'px').join(' ')"))))
+
 ;;; ---- focus and the keyboard
 
 (defun click-element (browser selector)

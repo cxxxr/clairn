@@ -515,7 +515,14 @@ breaks (see the textarea wrapping transformation in clairn.script)."
       (return-from element-metric (and box (soft-wrap-offsets box)))))
   (when (consp kind)
     ;; (:used-box pseudo) and (:transform-matrix pseudo), for getComputedStyle
-    (let ((box (element-or-pseudo-box element (second kind))))
+    (let ((box (if (eq (second kind) :backdrop)
+                   ;; (the ::backdrop of the top layer is a box of the viewport)
+                   (and (page-boxes page)
+                        (find-if (lambda (b)
+                                   (and (eq (clairn.layout:box-pseudo b) :backdrop)
+                                        (eq (clairn.layout:box-node b) element)))
+                                 (clairn.layout:box-children (page-boxes page))))
+                   (element-or-pseudo-box element (second kind)))))
       (return-from element-metric
         (and box
              (ecase (first kind)

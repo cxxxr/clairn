@@ -175,7 +175,7 @@ dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-
          margin: auto; border: solid; padding: 1em; background: canvas; color: canvastext }
 dialog:modal { overflow: auto; position: fixed; top: 0; bottom: 0;
                max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em) }
-dialog::backdrop { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+dialog:modal::backdrop { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
                    background: rgba(0, 0, 0, 0.1) }
 :popover-open::backdrop { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0;
                           pointer-events: none !important; background-color: transparent }
