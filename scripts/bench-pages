@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""How fast Clairn opens the pages of the milestones and answers the user.
+
+  scripts/bench-pages [--impl sbcl,clysm] [--runs N] [--record] [NAME...]
+
+Each page is opened RUNS times (default 5) in one process (`clairn bench`):
+the median of the time of each stage of the loading (fetch: getting the
+bytes and decompressing them; decode, parse, css: parsing the style sheets,
+style, layout, images, paint: the display list, render: drawing it,
+script; total: all of them, without waiting for timers or the network;
+first: the total of the first time, when the caches of the process (and
+the compiled code of clysm) are cold) and
+of the time the window takes to show the result of an operation (scroll:
+the frame that answers the wheel, scroll-frame: a frame of the smooth
+scroll; click, key, type on TodoMVC).
+
+The pages are read from ~/.cache/clairn-bench (CLAIRN_BENCH_CACHE; given to
+Clairn as CLAIRN_CACHE), not from the network: a request not there fails.
+--record fetches the pages (with SBCL) and keeps what they need there.
+The numbers of different recordings are not to be compared (docs/perf.md).  NAME: the pages to measure (default: all).
+Prints a Markdown table for docs/perf.md."""
+import os, re, subprocess, sys, statistics, time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# (outside the repository: the images of the pages take tens of MB; the
+# worktrees of the machine share it)
+CACHE = os.environ.get("CLAIRN_BENCH_CACHE",
+                       os.path.join(os.path.expanduser("~"), ".cache", "clairn-bench"))
+
+SCROLL = ["scroll 400"]
+TODO = ["focus-on .new-todo", "type hello", "key Enter", "click-on .toggle"] + SCROLL
+# name, URL, scripts, operations
+PAGES = [
+    ("example", "https://example.com/", False, SCROLL),
+    ("npr", "https://text.npr.org/", False, SCROLL),
+    ("clhs-mapc", "https://www.lispworks.com/documentation/HyperSpec/Body/f_mapc_.htm", False, SCROLL),
+    ("rashomon", "https://www.aozora.gr.jp/cards/000879/files/127_15260.html", False, SCROLL),
+    ("sbcl", "https://www.sbcl.org/", False, SCROLL),
+    ("hn", "https://news.ycombinator.com/", False, SCROLL),
+    ("pg-avg", "https://www.paulgraham.com/avg.html", False, SCROLL),
+    ("gigamonkeys", "https://gigamonkeys.com/book/", False, SCROLL),
+    ("cliki", "https://www.cliki.net/", False, SCROLL),
+    ("lisp-lang", "https://lisp-lang.org/", False, SCROLL),
+    ("lem", "https://lem-project.github.io/", False, SCROLL),
+    ("cl-net", "https://common-lisp.net/", False, SCROLL),
+    ("wikipedia-ja", "https://ja.wikipedia.org/wiki/Common_Lisp", False, SCROLL),
+    ("todomvc-es6", "https://todomvc.com/examples/javascript-es6/dist/", True, TODO),
+    ("todomvc-react", "https://todomvc.com/examples/react/dist/", True, TODO),
+    ("nhk", "https://www.nhk.or.jp/", True, SCROLL),
+    ("zenn", "https://zenn.dev/", True, SCROLL),
+    ("github-clysm", "https://github.com/cxxxr/clysm", True, SCROLL),
+    ("yahoo-jp", "https://www.yahoo.co.jp/", True, SCROLL),
+]
+STAGES = ["first", "fetch", "decode", "parse", "css", "style", "layout", "images", "paint",
+          "render", "script", "other", "total"]
+OPS = ["scroll", "scroll-frame", "click-on", "key", "type"]
+
+
+def command(impl):
+    script = [os.path.join(ROOT, "scripts", "clairn-" + impl)]
+    # (clysm draws in Electron, which needs a display)
+    if impl == "clysm" and not os.environ.get("DISPLAY"):
+        return ["xvfb-run", "-a"] + script
+    return script
+
+
+def run(impl, url, scripts, ops, runs, record):
+    env = dict(os.environ, CLAIRN_CACHE=CACHE)
+    env.pop("CLAIRN_PROFILE", None)
+    if not record:
+        env["CLAIRN_CACHE_OFFLINE"] = "1"
+    args = command(impl) + ["bench", url, "--runs", str(runs)] + ops
+    if not scripts:
+        args.append("--nojs")
+    out = subprocess.run(args, env=env, cwd=ROOT, capture_output=True, text=True,
+                         timeout=3600).stdout
+    loads, measured = [], {}
+    for line in out.splitlines():
+        if line.startswith("run "):
+            loads.append({k: float(v) for k, v in re.findall(r"(\w[\w-]*)=([\d.]+)", line)})
+            if "error=" in line:
+                print("  ", line, file=sys.stderr)
+        elif line.startswith("op "):
+            m = re.match(r"op (\S+) ([\d.]+)", line)
+            if m:
+                measured.setdefault(m.group(1), []).append(float(m.group(2)))
+            else:
+                print("  ", line, file=sys.stderr)
+    return loads, measured
+
+
+def median(values):
+    return statistics.median(values) if values else None
+
+
+def fmt(v):
+    if v is None:
+        return "-"
+    return "%.0f" % v if v >= 10 else "%.1f" % v
+
+
+def main():
+    argv = sys.argv[1:]
+    impls, runs, record, names = ["sbcl", "clysm"], 5, False, []
+    while argv:
+        a = argv.pop(0)
+        if a == "--impl":
+            impls = argv.pop(0).split(",")
+        elif a == "--runs":
+            runs = int(argv.pop(0))
+        elif a == "--record":
+            record = True
+        elif a in ("-h", "--help"):
+            sys.exit(__doc__)
+        else:
+            names.append(a)
+    pages = [p for p in PAGES if not names or p[0] in names]
+    if record:
+        os.makedirs(CACHE, exist_ok=True)
+        for name, url, scripts, ops in pages:
+            print("recording", name, file=sys.stderr)
+            run("sbcl", url, scripts, ops, 1, True)
+        return
+    rows = []
+    for impl in impls:
+        for name, url, scripts, ops in pages:
+            start = time.time()
+            loads, measured = run(impl, url, scripts, ops, runs, False)
+            print("%s %s: %d runs, %.0f s" % (impl, name, len(loads), time.time() - start),
+                  file=sys.stderr)
+            rows.append((impl, name,
+                         [loads[0]["total"] if loads else None]
+                         + [median([l.get(s, 0) for l in loads]) if loads else None
+                            for s in STAGES[1:]],
+                         [median(measured.get(o, [])) for o in OPS]))
+    print("| impl | page | " + " | ".join(STAGES) + " | " + " | ".join(OPS) + " |")
+    print("|" + "---|" * (2 + len(STAGES) + len(OPS)))
+    for impl, name, stages, ops in rows:
+        print("| %s | %s | %s | %s |" % (impl, name, " | ".join(fmt(v) for v in stages),
+                                       " | ".join(fmt(v) for v in ops)))
+
+
+if __name__ == "__main__":
+    main()

@@ -1912,11 +1912,15 @@ where the page is on the canvas."
                (mapcar (lambda (w) (if (plusp w) (max 1d0 (* sx w)) w)) (svref item 5))))))
     new))
 
-(defun render-display-list (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
-                                           (origin-x 0d0) (origin-y 0d0) (zoom 1d0))
+(defun render-display-list (items canvas &rest args)
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
 SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas.
 ZOOM: canvas px per px of the page (the zoom of the page)."
+  (clairn.stages:with-stage (:render)
+    (apply #'render-display-list-1 items canvas args)))
+
+(defun render-display-list-1 (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
+                                             (origin-x 0d0) (origin-y 0d0) (zoom 1d0))
   (if (= zoom 1)
       (let ((dx (- origin-x scroll-x)) (dy (- origin-y scroll-y)))
         (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0))

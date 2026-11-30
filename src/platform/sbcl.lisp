@@ -100,6 +100,16 @@ return every octet the server sends until it closes the connection."
   (multiple-value-bind (seconds microseconds) (sb-ext:get-time-of-day)
     (+ (* seconds 1000) (floor microseconds 1000))))
 
+;;; The clock of the stages: the CPU time of the thread (GET-INTERNAL-REAL-TIME
+;;; of SBCL is coarse; and the time that passes depends on what else the
+;;; machine runs).  The other threads (CLAIRN.STAGES:WITHOUT-STAGES) are not
+;;; counted.
+(setf clairn.stages:*clock*
+      (lambda ()
+        (multiple-value-bind (seconds nanoseconds)
+            (sb-unix:clock-gettime sb-unix:clock-thread-cputime-id)
+          (+ (* seconds 1000d0) (/ nanoseconds 1d6)))))
+
 (defvar *random-state-fallback* nil)
 
 (defun random-octets (n)
@@ -117,6 +127,11 @@ return every octet the server sends until it closes the connection."
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
+  ;; (the time goes to fetching: see WITH-STAGE)
+  (clairn.stages:with-stage (:fetch)
+    (pmap-1 function list limit)))
+
+(defun pmap-1 (function list limit)
   (if (or (null list) (null (cdr list)))
       (mapcar (lambda (x) (handler-case (funcall function x) (error () nil))) list)
       (let* ((items (coerce list 'vector))
@@ -130,12 +145,13 @@ the network); the results in order.  An error in a call gives NIL."
                      collect (sb-thread:make-thread
                               (lambda ()
                                 (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-                                  (loop
-                                    (let ((i (sb-thread:with-mutex (lock)
-                                               (prog1 next (incf next)))))
-                                      (when (>= i (length items)) (return))
-                                      (setf (aref results i)
-                                            (handler-case (funcall function (aref items i)) (error () nil)))))))))))
+                                  (clairn.stages:without-stages
+                                   (loop
+                                     (let ((i (sb-thread:with-mutex (lock)
+                                                (prog1 next (incf next)))))
+                                       (when (>= i (length items)) (return))
+                                       (setf (aref results i)
+                                             (handler-case (funcall function (aref items i)) (error () nil))))))))))))
         (mapc #'sb-thread:join-thread threads)
         (coerce results 'list))))
 
@@ -171,6 +187,10 @@ the network); the results in order.  An error in a call gives NIL."
 
 (defun wait-for-posted (timeout-ms)
   "Wait until something is posted, at most TIMEOUT-MS."
+  (clairn.stages:with-stage (:idle)
+    (wait-for-posted-1 timeout-ms)))
+
+(defun wait-for-posted-1 (timeout-ms)
   (sb-thread:with-mutex (*posted-lock*)
     (unless *posted*
       (sb-thread:condition-wait *posted-queue* *posted-lock*
@@ -185,7 +205,8 @@ thread with its values (with NIL when it signalled an error)."
     (sb-thread:make-thread
      (lambda ()
        (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-         (let ((values (multiple-value-list (handler-case (funcall function)
+         (let ((values (multiple-value-list (handler-case (clairn.stages:without-stages
+                                                              (funcall function))
                                                              (error (c) (values nil c))))))
            (post (lambda () (apply callback values))))))
      :name "clairn async"))

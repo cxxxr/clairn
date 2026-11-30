@@ -29,7 +29,8 @@
                "clairn/bidi")
   :pathname "src/"
   :serial t
-  :components ((:file "test")
+  :components ((:file "stages")
+               (:file "test")
                (:file "url")
                (:file "json")
                (:module "platform"
@@ -68,7 +69,8 @@
                (:file "http")
                (:file "compress")
                (:file "bidi")
-               (:file "svg-colors")))
+               (:file "svg-colors")
+               (:file "stages")))
 
 ;;; ---- HTML parser
 
@@ -348,7 +350,8 @@
                              (:file "svg-image")
                              (:file "svg-paint")
                              (:file "svg-filter")
-                             (:file "svg-geometry")))
+                             (:file "svg-geometry")
+                             (:file "bench")))
                (:file "main")
                (:file "check")))
 

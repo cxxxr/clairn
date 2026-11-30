@@ -1423,6 +1423,10 @@ containing block of the fixed boxes inside it only when it is not none)."
 (defun style-document (engine)
   "Compute the style of every element of the engine's document.  The
 descendants of display:none elements get no style."
+  (clairn.stages:with-stage (:style)
+    (style-document-1 engine)))
+
+(defun style-document-1 (engine)
   (let* ((document (engine-document engine))
          (root (clairn.dom:document-element document)))
     (when root

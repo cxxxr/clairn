@@ -598,17 +598,18 @@ uses the queue of the realm directly: see docs/js-engine-requests.md.)"
         (interrupt-hook) #'watchdog))
 
 (defun call-js-entry (function)
-  (let ((window *window*))
-    (when (zerop (window-depth window)) (arm-watchdog window))
-    (incf (window-depth window))
-    (let ((result
-            (unwind-protect
-                 (catching-js-exceptions ((funcall function))
-                   (lambda (e) (report-exception e) :undefined))
-              (decf (window-depth window)))))
-      (when (zerop (window-depth window))
-        (microtask-checkpoint window))
-      result)))
+  (clairn.stages:with-stage (:script)
+    (let ((window *window*))
+      (when (zerop (window-depth window)) (arm-watchdog window))
+      (incf (window-depth window))
+      (let ((result
+              (unwind-protect
+                   (catching-js-exceptions ((funcall function))
+                     (lambda (e) (report-exception e) :undefined))
+                (decf (window-depth window)))))
+        (when (zerop (window-depth window))
+          (microtask-checkpoint window))
+        result))))
 
 (defmacro js-entry (&body body)
   "Run BODY, which calls JavaScript.  An exception it throws is reported

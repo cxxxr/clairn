@@ -1894,9 +1894,10 @@ its context (the HTML fragment parsing algorithm)."
 
 (defun run-parser (parser)
   "Parse the input of PARSER to its end.  Returns PARSER."
-  (run-tokenizer parser)
-  (flush-text parser)
-  parser)
+  (clairn.stages:with-stage (:parse)
+    (run-tokenizer parser)
+    (flush-text parser)
+    parser))
 
 (defun parse-html (string &key url scripting encoding script-hook (shadow-roots t))
   "Parse the HTML document in STRING and return the CLAIRN.DOM:DOCUMENT.

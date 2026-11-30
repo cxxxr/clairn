@@ -9,7 +9,7 @@ root=$(dirname "$here")
 CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
 [ -f "$root/build/clairn.wasm" ] || "$here/clysm-build" || exit 1
 case "$1" in
-  rects|boxes|screenshot|open|time|shown|eval|dump-dom-js)
+  rects|boxes|screenshot|open|time|bench|shown|eval|dump-dom-js)
     [ -d "$root/electron/node_modules/electron" ] ||
       (cd "$root/electron" && npm install --no-audit --no-fund >/dev/null) || exit 1
     CLAIRN_WASM="$root/build/clairn.wasm" CLYSM_ROOT="$(dirname "$(dirname "$CLYSM")")" \

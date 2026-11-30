@@ -85,6 +85,10 @@ return every octet the server sends until it closes the connection."
 (defun current-time-ms ()
   (values (floor (js:call (js:global "Date") "now"))))
 
+;;; (the clock of the stages: performance.now(), finer than ms)
+(setf clairn.stages:*clock*
+      (lambda () (float (js:call (js:global "performance") "now") 1d0)))
+
 (defvar *random-state-fallback* nil)
 
 (defun random-octets (n)
@@ -102,6 +106,11 @@ return every octet the server sends until it closes the connection."
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
+  ;; (the time goes to fetching: see WITH-STAGE)
+  (clairn.stages:with-stage (:fetch)
+    (pmap-1 function list limit)))
+
+(defun pmap-1 (function list limit)
   (declare (ignore limit))
   (if (or (null list) (null (cdr list)) (not (js:can-await-p)))
       (mapcar (lambda (x) (handler-case (funcall function x) (error () nil))) list)
@@ -146,6 +155,10 @@ the network); the results in order.  An error in a call gives NIL."
 
 (defun wait-for-posted (timeout-ms)
   "Wait until something is posted, at most TIMEOUT-MS."
+  (clairn.stages:with-stage (:idle)
+    (wait-for-posted-1 timeout-ms)))
+
+(defun wait-for-posted-1 (timeout-ms)
   (unless *posted*
     (let* ((maker (or *make-wait*
                       (setf *make-wait*

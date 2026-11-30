@@ -212,6 +212,18 @@ print-url ...; see RUN-BROWSER-SCRIPT)"
                       (clairn.paint:render-display-list items canvas)
                       (lap "render"))))))))))))
 
+(define-command "bench" (url &rest options)
+  "bench URL [--runs N] [OP...]: open URL N times (5) and print how long
+each stage took, then how long each OP (scroll DY, click-on SELECTOR,
+key NAME, type TEXT, focus-on SELECTOR) took to show (scripts/bench-pages)"
+  (let ((runs 5) (ops '()))
+    (loop while options
+          do (let ((option (pop options)))
+               (if (string= option "--runs")
+                   (setf runs (parse-integer (pop options)))
+                   (push option ops))))
+    (clairn.browser::bench-page url :runs runs :scripting *scripting* :ops (reverse ops))))
+
 (defun run-command (name &rest args)
   (let ((command (gethash name *commands*)))
     (unless command

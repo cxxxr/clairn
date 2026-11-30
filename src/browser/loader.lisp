@@ -999,6 +999,10 @@ containers changed the styles of their contents.")
 sizes of query containers change what their container queries (and cq
 units) say, the styles under them are computed again and the page is laid
 out again (a few times at most)."
+  (clairn.stages:with-stage (:layout)
+    (layout-page-1 page)))
+
+(defun layout-page-1 (page)
   (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
          (engine (page-engine page))
          (viewport (clairn.layout:layout-document (page-document page) engine
@@ -1375,6 +1379,10 @@ or NIL (the document's)."
 (defun load-images (page)
   "Fetch and decode the images of PAGE (several at a time), so that
 layout knows their sizes."
+  (clairn.stages:with-stage (:images)
+    (load-images-1 page)))
+
+(defun load-images-1 (page)
   (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
   (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
                                     (coerce (page-height page) 'double-float)))
@@ -1629,6 +1637,10 @@ it is scrolled, across and down, as two more values."
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
+  (clairn.stages:with-stage (:paint)
+    (paint-page-1 page)))
+
+(defun paint-page-1 (page)
   ;; (a scroll container may have been scrolled: the animations on its
   ;; scroll() timeline follow)
   (when (or (note-scroll-timelines page) (page-window page))

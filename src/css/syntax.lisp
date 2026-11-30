@@ -775,9 +775,13 @@ Returns the declarations and the nested rules."
                 '()))))
   (at-rule-%declarations rule))
 
-(defun parse-stylesheet (source &key url (origin :author) owner media referrer)
+(defun parse-stylesheet (source &rest args)
   "Parse the CSS text SOURCE into a STYLESHEET.  REFERRER: the URL string it
 was fetched from (see STYLESHEET-REFERRER)."
+  (clairn.stages:with-stage (:css)
+    (apply #'parse-stylesheet-1 source args)))
+
+(defun parse-stylesheet-1 (source &key url (origin :author) owner media referrer)
   (multiple-value-bind (tokens positions) (tokenize source :positions t)
     (let ((sheet (make-stylesheet :url url :origin origin :tokens tokens :referrer referrer
                                   :source (coerce source 'simple-string)

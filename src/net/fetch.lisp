@@ -587,6 +587,12 @@ subresource request (SameSite cookies are not sent to another site; see
 CROSS-SITE-P), or NIL for a top-level navigation.  INITIATOR is the URL of
 the document that starts a top-level navigation (NIL for the user): from
 another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
+  (clairn.stages:with-stage (:fetch)
+    (fetch-1 url method headers body max-redirects referrer site-for-cookies initiator
+             destination)))
+
+(defun fetch-1 (url method headers body max-redirects referrer site-for-cookies initiator
+                destination)
   (let* ((url (if (stringp url)
                   (or (parse-url url) (http-error "invalid URL ~S" url))
                   url))
@@ -795,6 +801,10 @@ The encoding's name, or NIL."
 
 (defun decode-document (response &key (default "windows-1252"))
   "The body of RESPONSE as a string, and the encoding used."
+  (clairn.stages:with-stage (:decode)
+    (decode-document-1 response default)))
+
+(defun decode-document-1 (response default)
   (let ((body (response-body response)))
     (multiple-value-bind (encoding source) (response-encoding response :default default)
       (let ((start (if (eq source :bom)

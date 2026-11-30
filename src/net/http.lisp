@@ -182,8 +182,17 @@
 ;;; With the environment variable CLAIRN_CACHE naming a directory, the
 ;;; octets of each successful GET are kept there and used again: pages can be
 ;;; examined repeatedly without the network (and without bothering servers).
+;;; With CLAIRN_CACHE_OFFLINE too (any value), a request that is not in the
+;;; cache fails instead of going to the network (scripts/bench-pages).
 
 (defvar *cache-directory* :unknown)
+
+(defvar *cache-offline* :unknown)
+
+(defun cache-offline-p ()
+  (when (eq *cache-offline* :unknown)
+    (setf *cache-offline* (and (clairn.platform:getenv "CLAIRN_CACHE_OFFLINE") t)))
+  *cache-offline*)
 
 (defun cache-directory ()
   (when (eq *cache-directory* :unknown)
@@ -222,6 +231,9 @@
                                               (clairn.platform:read-file-octets cache)
                                             (error () nil))))
                              (octets (or cached
+                                         (and (cache-directory) (cache-offline-p)
+                                              (http-error "not in the cache: ~A"
+                                                          (url-string url)))
                                          (clairn.platform:exchange
                                           host (url-effective-port url)
                                           (string= scheme "https") request)))

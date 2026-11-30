@@ -79,6 +79,10 @@
 
 (defun restyle-roots (page)
   "Compute again the styles under the recorded roots.  True when a style changed."
+  (clairn.stages:with-stage (:style)
+    (restyle-roots-1 page)))
+
+(defun restyle-roots-1 (page)
   (let ((roots (getf (page-data page) :restyle-roots))
          (document (page-document page))
          (changed nil))
