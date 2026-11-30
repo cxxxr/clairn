@@ -370,7 +370,9 @@ bitmap face, an error)."
   (ordered '())
   (chars (make-hash-table))  ; char code -> (sized-face . glyph-index), or :missing
   (shapes (make-hash-table :test 'equal))   ; string -> its SHAPED glyphs
-  weight italic)
+  weight italic
+  ;; the OpenType features (font-feature-settings): a list of (tag . value)
+  (features '()))
 
 (defvar *fonts* (make-hash-table :test 'equal))
 
@@ -478,10 +480,13 @@ before it, its own and those of its family."
            (face (open-face (second m) (third m))))
       (values face (append ordered (list (cons face nil)))))))
 
-(defun open-font (families size weight italic)
-  "The FONT for the computed font-family FAMILIES at SIZE px."
+(defun open-font (families size weight italic &optional features)
+  "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
+OpenType features to apply, a list of (tag . value) (font-feature-settings)."
   (let* ((size (coerce size 'double-float))
-         (key (list families size weight italic)))
+         (key (if features
+                  (list families size weight italic features)
+                  (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
               (multiple-value-bind (match entries) (font-family-faces families weight italic)
@@ -495,7 +500,8 @@ before it, its own and those of its family."
                                  (make-sized match size weight italic)))
                       (data (make-font-data :faces (list sized)
                                             :ordered (and (rest ordered) ordered)
-                                            :weight weight :italic italic))
+                                            :weight weight :italic italic
+                                            :features features))
                      (font (make-font :key key :families families :size size :weight weight
                                       :italic italic :data data)))
                 (multiple-value-bind (ascent descent gap) (face-vertical-metrics match size)
@@ -666,8 +672,16 @@ per em), so advances are exact and are scaled to px here."
   (x-offset 0d0 :type double-float)
   (y-offset 0d0 :type double-float))
 
-(defun shape-run (sized codes)
-  "Shape the code points CODES (a list) with the face SIZED: a list of SHAPED."
+(defun feature-tag (name)
+  "The HarfBuzz tag (a 32-bit number) of the feature NAME, four characters."
+  (let ((tag 0))
+    (dotimes (i 4 tag)
+      (setf tag (+ (* tag 256)
+                   (if (< i (length name)) (logand (char-code (char name i)) #xFF) 32))))))
+
+(defun shape-run (sized codes &optional features)
+  "Shape the code points CODES (a list) with the face SIZED: a list of
+SHAPED.  FEATURES: OpenType features, a list of (tag . value)."
   (let ((face (sized-face-face sized)))
     (if (not (harfbuzz-p))
         (loop for code in codes
@@ -688,8 +702,18 @@ per em), so advances are exact and are scaled to px here."
             (cffi:foreign-funcall "hb_buffer_add_utf32" :pointer buffer :pointer text
                                                         :int n :uint 0 :int n :void))
           (cffi:foreign-funcall "hb_buffer_guess_segment_properties" :pointer buffer :void)
-          (cffi:foreign-funcall "hb_shape" :pointer font :pointer buffer
-                                           :pointer (cffi:null-pointer) :uint 0 :void)
+          (let ((count (length features)))
+            ;; hb_feature_t: tag, value, start, end (all 32-bit)
+            (cffi:with-foreign-object (array :uint32 (* 4 (max 1 count)))
+              (loop for (tag . value) in features
+                    for i from 0
+                    do (setf (cffi:mem-aref array :uint32 (* 4 i)) (feature-tag tag)
+                             (cffi:mem-aref array :uint32 (+ (* 4 i) 1)) value
+                             (cffi:mem-aref array :uint32 (+ (* 4 i) 2)) 0
+                             (cffi:mem-aref array :uint32 (+ (* 4 i) 3)) #xFFFFFFFF))
+              (cffi:foreign-funcall "hb_shape" :pointer font :pointer buffer
+                                               :pointer (if features array (cffi:null-pointer))
+                                               :uint count :void)))
           (cffi:with-foreign-object (count :uint)
             (let ((infos (cffi:foreign-funcall "hb_buffer_get_glyph_infos"
                                                :pointer buffer :pointer count :pointer))
@@ -729,7 +753,9 @@ per em), so advances are exact and are scaled to px here."
                       (joined nil))     ; after a ZWJ of an emoji sequence
                   (flet ((flush ()
                            (when run
-                             (setf result (nconc result (shape-run run-face (nreverse run)))
+                             (setf result (nconc result
+                                                 (shape-run run-face (nreverse run)
+                                                            (font-data-features data)))
                                    run '()))))
                     (loop for i from start below end
                           do (let ((code (char-code (char string i))))
@@ -759,11 +785,17 @@ per em), so advances are exact and are scaled to px here."
 
 (defun char-width (font char)
   (let ((code (char-code char)))
-    (if (zero-width-code-p code)
-        0d0
-        (let ((entry (or (and (>= code #x1F000) (emoji-char font code))   ; (as presented-char)
-                         (font-char font code))))
-          (glyph-advance (sized-glyph (car entry) (cdr entry)))))))
+    (cond
+      ((zero-width-code-p code) 0d0)
+      ((font-data-features (font-data font))
+       ;; the features may change the advance (palt): shaped
+       (let ((width 0d0))
+         (dolist (g (shape-text font (string char) 0 1) width)
+           (incf width (shaped-advance g)))))
+      (t
+       (let ((entry (or (and (>= code #x1F000) (emoji-char font code))   ; (as presented-char)
+                        (font-char font code))))
+         (glyph-advance (sized-glyph (car entry) (cdr entry))))))))
 
 (defun text-width (font string &optional (start 0) (end (length string)))
   "The advance width in px of STRING[START,END) set in FONT."

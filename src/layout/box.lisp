@@ -257,6 +257,30 @@ inline box: the bounding box of its fragments."
 setting, 0 by default).  The minimum for sizes that are not absolute is
 applied by the style system: clairn.css:*minimum-logical-font-size*.")
 
+(defun font-feature-list (value)
+  "The OpenType features of the computed font-feature-settings VALUE: a
+list of (tag . value), as the platform takes them; NIL for normal."
+  (when (and (consp value) (eq (car value) :raw))
+    (let ((features '()))
+      (dolist (part (split-on-comma (cdr value)) (nreverse features))
+        (let ((tokens (remove-if-not #'consp (strip-ws part))))
+          (let ((tag (first tokens)) (setting (second tokens)))
+            ;; "tag" [<integer> | on | off]
+            (unless (and (consp tag) (eq (car tag) :string) (= (length (cdr tag)) 4)
+                         (every (lambda (c) (<= 32 (char-code c) 126)) (cdr tag))
+                         (null (cddr tokens)))
+              (return nil))
+            (let ((n (cond ((null setting) 1)
+                           ((ident-is setting "on") 1)
+                           ((ident-is setting "off") 0)
+                           ((and (token-number-p setting) (integerp (cdr setting))
+                                 (>= (cdr setting) 0))
+                            (cdr setting))
+                           (t (return nil)))))
+              ;; (the last of a tag wins)
+              (setf features (remove (cdr tag) features :key #'car :test #'string=))
+              (push (cons (cdr tag) n) features))))))))
+
 (defun style-font (style)
   "The platform font for the computed STYLE."
   (let ((families (sref style +font-family+))
@@ -273,7 +297,8 @@ applied by the style system: clairn.css:*minimum-logical-font-size*.")
              (aspect (/ (clairn.platform:font-x-height font) size)))
         (when (plusp aspect)
           (setf size (* size (/ adjust aspect))))))
-    (clairn.platform:open-font families size weight italic)))
+    (clairn.platform:open-font families size weight italic
+                               (font-feature-list (sref style +font-feature-settings+)))))
 
 (defun font-line-height (style font)
   "The used line-height in px for STYLE with FONT."

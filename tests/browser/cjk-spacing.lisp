@@ -59,3 +59,20 @@
     (is-equal '(0 66) (span-box browser "f"))
     ;; and inside a text it goes where the line breaks
     (is-equal '(0 64) (span-box browser "g"))))
+
+#-clysm
+(deftest font-feature-palt
+  ;; bold 16px Noto Sans CJK JP: palt narrows the kana and the punctuation
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:bold 16px/20px \"Noto Sans CJK JP\"'>
+<div><span id=a style='font-feature-settings:\"palt\" 1'>「バグ」を、見つけて直す。（テスト）</span></div>
+<div><span id=b>「バグ」を、見つけて直す。（テスト）</span></div>
+<div><span id=c style='font-feature-settings:\"palt\"'>あいう、えお。</span></div>
+<div><span id=d style='font-feature-settings:\"palt\" off, \"kern\" 0'>あいう、えお。</span></div>
+<div><span id=e style='font-feature-settings:\"palt\" 2x'>あいう、えお。</span></div>")))
+    (is-equal '(0 226.8) (span-box browser "a"))
+    (is-equal '(0 278.4) (span-box browser "b"))
+    (is-equal '(0 90.6) (span-box browser "c"))
+    ;; off, and a value that is not valid
+    (is-equal '(0 112) (span-box browser "d"))
+    (is-equal '(0 112) (span-box browser "e"))))

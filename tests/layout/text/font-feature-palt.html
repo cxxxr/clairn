@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>font-feature-settings: palt</title>
+<style>
+/* font-feature-settings: "palt" sets Japanese characters with their
+   proportional widths (punctuation half-width, kana narrower), as the
+   headings of note.com do: the lines break later than without it.
+   Punctuation that palt already narrows is not trimmed once more. */
+body { margin: 8px; font: 16px/20px 'Noto Sans CJK JP'; }
+h2 { font-size: 22px; line-height: 32px; margin: 0 0 8px; width: 300px; }
+.palt { font-feature-settings: "palt" 1; }
+div { margin-bottom: 4px; }
+</style></head><body>
+<h2 class="palt">「バグ」を見つけて直すための、小さな再現ページを作る方法について</h2>
+<h2>「バグ」を見つけて直すための、小さな再現ページを作る方法について</h2>
+<div class="palt"><b>「括弧」、句読点。（テスト）」と『二重』」</b></div>
+<div><b>「括弧」、句読点。（テスト）」と『二重』」</b></div>
+<div class="palt" style="font-family: sans-serif">ひらがなとカタカナ、漢字。ABC 123</div>
+<div style="font-feature-settings: 'palt' off">ひらがなとカタカナ、漢字。ABC 123</div>
+<div class="palt" style="width: 200px; font-weight: bold">あいうえおかきくけこさしすせそたちつてとなにぬねの</div>
+</body></html>

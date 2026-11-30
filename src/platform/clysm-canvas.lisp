@@ -74,10 +74,18 @@
     const r = p.span.getBoundingClientRect(), base = p.mark.getBoundingClientRect().bottom;
     return [Math.round(base - r.top), Math.round(r.bottom - base)];
   },
+  // Text in a family of featureFace: the canvas sets two fullwidth
+  // punctuation marks together half-width once more after palt has made
+  // them narrow (Chrome does not in a page); a word joiner keeps them apart.
+  featureText(font, text) {
+    return font.includes('clairn features ')
+      ? text.replace(/([、。，．「」『』（）〔〕［］｛｝〈〉《》【】〘〙〖〗〝〟：；・　“‘”’])(?=[、。，．「」『』（）〔〕［］｛｝〈〉《》【】〘〙〖〗〝〟：；・　“‘”’])/g, '$1\\u2060')
+      : text;
+  },
   measure(font, text) {
     const mc = this.measuring();
     if (font !== this.current) { mc.font = font; this.current = font; }
-    return mc.measureText(text).width;
+    return mc.measureText(this.featureText(font, text)).width;
   },
   makeCanvas(w, h) {
     const ctx = new OffscreenCanvas(w, h).getContext('2d');
@@ -114,14 +122,14 @@
   drawText(ctx, font, text, x, y, r, g, b, a) {
     if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
     this.fill(ctx, r, g, b, a);
-    ctx.fillText(text, x, Math.round(y));
+    ctx.fillText(this.featureText(font, text), x, Math.round(y));
   },
   strokeText(ctx, font, text, x, y, width, join, miter) {
     if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
     ctx.save();
     ctx.strokeStyle = 'rgb(0,0,0)'; ctx.lineWidth = width;
     ctx.lineJoin = join; ctx.miterLimit = miter;
-    ctx.strokeText(text, x, Math.round(y));
+    ctx.strokeText(this.featureText(font, text), x, Math.round(y));
     ctx.restore();
   },
   drawImage(ctx, image, x, y, w, h) {
@@ -352,6 +360,43 @@
       const face = new FontFace(family, bytes, { weight, style, unicodeRange });
       await face.load();
       document.fonts.add(face);
+      // (kept for the faces with OpenType features: featureFace)
+      const key = family.toLowerCase();
+      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange });
+      return true;
+    } catch (e) { return false; }
+  },
+  webFaces: {},
+  // Make ALIAS a family that draws FAMILY (a web font, or the installed face
+  // that fontconfig gives for it at WEIGHT and STYLE) with the OpenType
+  // features SETTINGS (canvas text has no font-feature-settings).  GENERIC:
+  // FAMILY is a fontconfig name that stands for another family.
+  async featureFace(alias, family, weight, style, settings, generic) {
+    try {
+      const faces = [];
+      const web = this.webFaces[family.toLowerCase()];
+      if (web) {
+        for (const f of web)
+          faces.push(new FontFace(alias, f.bytes, { weight: f.weight, style: f.style,
+                                                    unicodeRange: f.unicodeRange,
+                                                    featureSettings: settings }));
+      } else {
+        const fcWeight = weight <= 150 ? 0 : weight <= 250 ? 40 : weight <= 350 ? 50 : weight <= 450 ? 80
+                       : weight <= 550 ? 100 : weight <= 650 ? 180 : weight <= 750 ? 200 : weight <= 850 ? 205 : 210;
+        const name = family.replace(/[-:,]/g, (c) => '\\\\' + c);
+        const out = require('node:child_process').execFileSync('fc-match',
+          ['-f', '%{family}\\n%{fullname[0]}\\n%{postscriptname}',
+           name + ':weight=' + fcWeight + ':slant=' + (style === 'italic' ? 100 : 0)],
+          { encoding: 'utf8' }).split('\\n');
+        // (fontconfig gives another family for one that is not installed)
+        if (!generic && !out[0].split(',').some((f) => f.toLowerCase() === family.toLowerCase()))
+          return false;
+        const src = [out[1], out[2]].filter((n) => n).map((n) => 'local(\"' + n.replace(/\"/g, '') + '\")');
+        if (!src.length) return false;
+        faces.push(new FontFace(alias, src.join(', '), { weight: String(weight), style,
+                                                         featureSettings: settings }));
+      }
+      for (const face of faces) { await face.load(); document.fonts.add(face); }
       return true;
     } catch (e) { return false; }
   },
@@ -409,6 +454,12 @@
 
 (defvar *fonts* (make-hash-table :test 'equal))
 
+(defvar *feature-families* (make-hash-table :test 'equal)
+  "(family weight italic settings) -> the family made for it by
+featureFace, or :none.")
+
+(defvar *feature-family-count* 0)
+
 (defvar *default-font-family* nil)
 
 (defun default-font-family ()
@@ -461,13 +512,52 @@ fontconfig gives for a name it does not know, as on SBCL."
                        do (unless (or (char= c #\") (char= c #\\)) (write-char c out)))
                  (write-char #\" out)))))))
 
-(defun open-font (families size weight italic)
-  "The FONT for the computed font-family FAMILIES at SIZE px."
+(defun feature-settings-string (features)
+  "The CSS font-feature-settings for FEATURES, a list of (tag . value)."
+  (format nil "~{~A~^, ~}"
+          (mapcar (lambda (f) (format nil "\"~A\" ~D" (car f) (cdr f))) features)))
+
+(defun feature-families (families weight italic features)
+  "FAMILIES with each family replaced by one that applies FEATURES, where
+the host could make one."
+  (let ((settings (feature-settings-string features))
+        (style (if italic "italic" "normal")))
+    (mapcar
+     (lambda (family)
+       (let* ((name (cond ((stringp family) family)
+                          ((member family '(:sans-serif :serif :monospace :cursive :fantasy))
+                           (string-downcase (symbol-name family)))
+                          ((eq family :system-ui) (system-ui-family))
+                          ((eq family :standard) (default-font-family))
+                          (t nil)))
+              (key (list name (round weight) (and italic t) settings))
+              (made (and name
+                         (or (gethash key *feature-families*)
+                             (setf (gethash key *feature-families*)
+                                   (let ((alias (format nil "clairn features ~D"
+                                                        (incf *feature-family-count*))))
+                                     (if (eq (js:await (js:call (gfx) "featureFace" alias name
+                                                                (round weight) style settings
+                                                                (not (stringp family))))
+                                             t)
+                                         alias
+                                         :none)))))))
+         (if (stringp made) made family)))
+     families)))
+
+(defun open-font (families size weight italic &optional features)
+  "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
+OpenType features to apply, a list of (tag . value) (font-feature-settings)."
   (let* ((size (coerce size 'double-float))
-         (key (list families size weight italic)))
+         (key (if features
+                  (list families size weight italic features)
+                  (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
-              (let* ((css (css-font-string families size weight italic))
+              (let* ((css (css-font-string (if features
+                                               (feature-families families weight italic features)
+                                               families)
+                                           size weight italic))
                      (metrics (js:call (gfx) "metrics" css))
                      (number (lambda (i) (coerce (js:get metrics i) 'double-float))))
                 (make-font :key key :families families :size size :weight weight
@@ -498,7 +588,8 @@ code points; NIL: all).  True when the file could be used."
                                    "U+0-10FFFF")))))
     (when ok
       ;; what was measured before may have used another font for this family
-      (clrhash *fonts*))
+      (clrhash *fonts*)
+      (clrhash *feature-families*))
     ok))
 
 (declaim (inline zero-width-code-p))

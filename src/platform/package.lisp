@@ -45,8 +45,10 @@
 
 ;;; ---- fonts
 ;;;
-;;; (open-font families size weight italic) gives a FONT: FAMILIES is the
-;;; computed font-family (strings and generic keywords), SIZE is in px.  The
+;;; (open-font families size weight italic &optional features) gives a
+;;; FONT: FAMILIES is the computed font-family (strings and generic
+;;; keywords), SIZE is in px, FEATURES the OpenType features to apply (a
+;;; list of (tag . value), from font-feature-settings).  The
 ;;; platform chooses the faces (with fallbacks for characters the first
 ;;; face lacks) and measures text with them.
 
