@@ -384,6 +384,15 @@
     "getComputedStyle(document.getElementById('m')).mask.replace(/url\\(.*\\)/, 'url()') + '|' + getComputedStyle(document.getElementById('t4')).mask"
     "url() 50% 50% / contain no-repeat|none"))
 
+(deftest computed-mask-layers
+  ;; the boxes, the operator and the mode of each layer; -webkit-mask-composite
+  (js-all "<!doctype html><style>#a { mask: linear-gradient(red, red) subtract, url(a.png) 0 0 / 50% 50% no-repeat padding-box content-box luminance }
+#b { mask: url(a.png), url(b.png); -webkit-mask-composite: source-in } #c { mask: url(a.png) no-clip }</style><div id=a></div><div id=b></div><div id=c></div>"
+    "['a', 'b', 'c'].map(id => getComputedStyle(document.getElementById(id)).mask.replace(/url\\([^)]*\\)/g, 'url()')).join('|')"
+    "linear-gradient(rgb(255, 0, 0), rgb(255, 0, 0)) subtract, url() 0px 0px / 50% 50% no-repeat padding-box content-box luminance|url() intersect, url() intersect|url() border-box no-clip"
+    "['maskComposite', 'maskMode', 'maskClip', 'maskOrigin'].map(p => getComputedStyle(document.getElementById('a'))[p]).join('|')"
+    "subtract, add|match-source, luminance|border-box, content-box|border-box, padding-box"))
+
 (deftest element-from-point-on-the-canvas
   ;; CSSOM View: a point of the viewport where no box is hit gives the root
   ;; element (as Chrome does below a short page); one outside the viewport

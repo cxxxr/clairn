@@ -64,8 +64,8 @@ order, but for a flex or grid container order-modified document order
            (member (box-kind box) '(:text :marker :br)))
        nil)
       ((eq (box-kind box) :inline)
-       ;; (transform, contain, clip-path and mask do not apply to an
-       ;; inline box, or are not painted on one)
+       ;; (transform, contain and clip-path do not apply to an inline
+       ;; box, or are not painted on one)
        (let ((z (sref style +z-index+)))
          (or (and (integerp z) (not (eq (sref style +position+) :static)))
              (member (sref style +position+) '(:fixed :sticky))
@@ -73,6 +73,7 @@ order, but for a flex or grid container order-modified document order
                (and (realp opacity) (< opacity 1)))
              (eq (sref style +isolation+) :isolate)
              (not (member (sref style +mix-blend-mode+) '(:normal nil)))
+             (not (equal (sref style +mask-image+) '(:none)))
              (raw-mentions-p (sref style +will-change+) '(:opacity :z-index :isolation)))))
       (t
        (let ((position (sref style +position+))

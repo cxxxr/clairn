@@ -148,14 +148,38 @@
     this.unclip(ctx);
     const e = ctx.clairnLayers && ctx.clairnLayers.pop();
     if (!e || !e.saved) return;
-    const cw = e.x1 - e.x0, ch = e.y1 - e.y0;
-    const mc = new OffscreenCanvas(cw, ch).getContext('2d');
-    mc.setTransform(e.m.a, e.m.b, e.m.c, e.m.d, e.m.e - e.x0, e.m.f - e.y0);
-    this.drawMask(mc, e);
-    const mask = mc.getImageData(0, 0, cw, ch).data;
+    const cw = e.x1 - e.x0, ch = e.y1 - e.y0, n = cw * ch;
+    // the alpha of each group of layers (bottom layer first), added
+    const total = new Float32Array(n);
+    for (const group of e.groups) {
+      let alpha = null;
+      for (const layer of group) {
+        const mc = new OffscreenCanvas(cw, ch).getContext('2d');
+        mc.setTransform(e.m.a, e.m.b, e.m.c, e.m.d, e.m.e - e.x0, e.m.f - e.y0);
+        if (layer.clip.length) {
+          const [lx, ly, lw, lh] = layer.clip;
+          mc.beginPath(); mc.rect(lx, ly, lw, lh); mc.clip();
+        }
+        if (layer.kind) this.drawMask(mc, { x: e.x, y: e.y, w: e.w, h: e.h, kind: layer.kind,
+                                             geom: layer.geom, stops: layer.stops, image: layer.image });
+        const px = mc.getImageData(0, 0, cw, ch).data, s = new Float32Array(n);
+        for (let i = 0, j = 0; j < n; i += 4, j++)
+          s[j] = layer.mode === 'luminance'
+            ? px[i + 3] / 255 * (0.2125 * px[i] + 0.7154 * px[i + 1] + 0.0721 * px[i + 2]) / 255
+            : px[i + 3] / 255;
+        if (!alpha) { alpha = s; continue; }
+        const op = layer.composite;
+        for (let j = 0; j < n; j++) {
+          const a = s[j], b = alpha[j];
+          alpha[j] = op === 'subtract' ? a * (1 - b) : op === 'intersect' ? a * b
+            : op === 'exclude' ? a * (1 - b) + b * (1 - a) : a + b * (1 - a);
+        }
+      }
+      if (alpha) for (let j = 0; j < n; j++) total[j] += alpha[j];
+    }
     const now = ctx.getImageData(e.x0, e.y0, cw, ch), d = now.data, o = e.saved.data;
     for (let i = 0; i < d.length; i += 4) {
-      const a = mask[i + 3] / 255;
+      const a = Math.min(1, total[i >> 2]);
       if (a >= 1) continue;
       for (let k = 0; k < 4; k++) d[i + k] = o[i + k] + (d[i + k] - o[i + k]) * a;
     }
@@ -305,11 +329,19 @@
     ctx.restore();
     ctx.clairnFill = '';
   },
-  pushLayer(ctx, x, y, w, h, radii, opacity, kind, geom, stops, image) {
+  addMaskLayer(ctx, group, composite, mode, clip, kind, geom, stops, image) {
+    // a layer of the mask of the next pushLayer, on those of GROUP given before
+    const groups = ctx.clairnMask || (ctx.clairnMask = []);
+    while (groups.length <= group) groups.push([]);
+    groups[group].push({ composite, mode, clip, kind, geom, stops, image });
+  },
+  pushLayer(ctx, x, y, w, h, radii, opacity, masked) {
     // a mask: the pixels of the region are kept, to be mixed with what is
     // drawn by the mask's alpha when the layer ends
     let entry = null;
-    if (kind) {
+    const groups = ctx.clairnMask || [];
+    ctx.clairnMask = null;
+    if (masked) {
       const m = ctx.getTransform();
       const xs = [], ys = [];
       for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
@@ -318,7 +350,7 @@
       const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
       const x1 = Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)));
       const y1 = Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)));
-      entry = { x0, y0, x1, y1, m, x, y, w, h, kind, geom, stops, image,
+      entry = { x0, y0, x1, y1, m, x, y, w, h, groups,
                 saved: (x1 > x0 && y1 > y0) ? ctx.getImageData(x0, y0, x1 - x0, y1 - y0) : null };
     }
     (ctx.clairnLayers || (ctx.clairnLayers = [])).push(entry);
@@ -732,17 +764,33 @@ repeating) for KIND :linear, (cx cy rx ry stops repeating) for :radial
 
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
-rectangle and drawn with OPACITY.  MASK: (kind tx ty tw th period-x
-period-y . data), an image whose alpha masks it too: a gradient's tiles
-\(CANVAS-FILL-GRADIENT-TILES), or (image) for KIND :image."
-  (if mask
-      (multiple-value-bind (kind geometry stops image) (tiles-js-arguments mask)
-        (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
-                 (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
-                 kind geometry stops image))
-      (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
-               (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
-               "" (vector) (vector) nil))
+rectangle and drawn with OPACITY.  MASK: a list of groups whose alphas
+are added, a group a list of layers (composite mode clip tiles) top
+first: COMPOSITE the mask-composite operator, MODE :alpha or :luminance,
+CLIP (x y w h) or NIL, TILES (kind tx ty tw th period-x period-y . data)
+as CANVAS-FILL-GRADIENT-TILES takes them, or (image) for KIND :image;
+NIL: transparent."
+  (let ((context (canvas-context canvas)))
+    ;; (bottom layer first)
+    (loop for group in mask
+          for g from 0
+          do (dolist (layer (reverse group))
+               (destructuring-bind (composite mode clip tiles) layer
+                 (let ((clip (if clip
+                                 (map 'vector (lambda (v) (coerce v 'double-float)) clip)
+                                 (vector)))
+                       (composite (ascii-downcase (symbol-name composite)))
+                       (mode (ascii-downcase (symbol-name mode))))
+                   (if tiles
+                       (multiple-value-bind (kind geometry stops image)
+                           (tiles-js-arguments tiles)
+                         (js:call (gfx) "addMaskLayer" context g composite mode
+                                  clip kind geometry stops image))
+                       (js:call (gfx) "addMaskLayer" context g composite mode
+                                clip "" (vector) (vector) nil))))))
+    (js:call (gfx) "pushLayer" context x y w h
+             (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
+             (and mask t)))
   canvas)
 
 (defun canvas-pop-layer (canvas)

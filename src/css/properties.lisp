@@ -370,6 +370,18 @@ optional offset.  Returns a specified length-percentage."
                (and w h (cons w h)))))
           (t nil))))
 
+(defparameter *mask-boxes*
+  '(:border-box :padding-box :content-box :fill-box :stroke-box :view-box)
+  "The <geometry-box> values of mask-origin and mask-clip.")
+
+(defun p-mask-box (values)
+  "A <geometry-box> (mask-origin, mask-clip); the legacy -webkit- keywords
+border, padding and content are the boxes."
+  (let ((k (value-keyword (single values))))
+    (case k
+      (:border :border-box) (:padding :padding-box) (:content :content-box)
+      (t (and (member k *mask-boxes*) k)))))
+
 (defun p-bg-repeat (values)
   (let ((keys (mapcar #'value-keyword values)))
     (cond ((equal keys '(:repeat-x)) '(:repeat . :no-repeat))
@@ -1038,6 +1050,10 @@ document timeline.)"
   ("mask-position" nil (list (cons (make-pct 0) (make-pct 0))) (p-comma-list #'p-position))
   ("mask-size" nil '((:auto . :auto)) (p-comma-list #'p-bg-size))
   ("mask-repeat" nil '((:repeat . :repeat)) (p-comma-list #'p-bg-repeat))
+  ("mask-origin" nil '(:border-box) (p-comma-list #'p-mask-box))
+  ("mask-clip" nil '(:border-box) (p-comma-list (p-any #'p-mask-box (p-kw :no-clip))))
+  ("mask-mode" nil '(:match-source) (p-comma-list (p-kw :alpha :luminance :match-source)))
+  ("mask-composite" nil '(:add) (p-comma-list (p-kw :add :subtract :intersect :exclude)))
   ("will-change" nil :auto #'p-raw)
   ("contain" nil :none #'p-raw)
   ("perspective" nil :none (p-any (p-kw :none) #'p-length-nn))
@@ -1168,7 +1184,8 @@ document timeline.)"
         "-webkit-filter" "filter" "-webkit-clip-path" "clip-path"
         "-webkit-mask-image" "mask-image" "-webkit-mask" "mask"
         "-webkit-mask-size" "mask-size" "-webkit-mask-position" "mask-position"
-        "-webkit-mask-repeat" "mask-repeat" "-webkit-columns" "columns"
+        "-webkit-mask-repeat" "mask-repeat" "-webkit-mask-origin" "mask-origin"
+        "-webkit-mask-clip" "mask-clip" "-webkit-columns" "columns"
         "-webkit-column-count" "column-count" "-moz-column-count" "column-count"
         "-webkit-text-decoration" "text-decoration"
         "-webkit-hyphens" "hyphens" "-ms-hyphens" "hyphens" "-moz-hyphens" "hyphens"
@@ -1470,21 +1487,78 @@ document timeline.)"
           (cons "background-origin" (nreverse origins))
           (cons "background-clip" (nreverse clips)))))
 
-(defshorthand "mask" ("mask-image" "mask-position" "mask-size" "mask-repeat") (values)
-  ;; the same grammar as background, without a color
-  (let ((parsed (funcall (car (gethash "background" *shorthands*))
-                         (remove-if (lambda (v)
-                                      (member (value-keyword v)
-                                              '(:alpha :luminance :match-source :add :subtract
-                                                :intersect :exclude :no-clip :view-box
-                                                :fill-box :stroke-box)))
-                                    values))))
-    (and parsed
-         (flet ((value (name) (cdr (assoc name parsed :test #'string=))))
-           (list (cons "mask-image" (value "background-image"))
-                 (cons "mask-position" (value "background-position"))
-                 (cons "mask-size" (value "background-size"))
-                 (cons "mask-repeat" (value "background-repeat")))))))
+(defparameter *webkit-mask-composites*
+  '((:source-over . :add) (:source-out . :subtract) (:source-in . :intersect)
+    (:xor . :exclude) (:copy . :copy) (:clear . :clear) (:source-atop . :source-atop)
+    (:destination-over . :destination-over) (:destination-in . :destination-in)
+    (:destination-out . :destination-out) (:destination-atop . :destination-atop)
+    (:plus-lighter . :plus-lighter))
+  "The operators of -webkit-mask-composite and the mask-composite values
+they are (the ones mask-composite has no name for are kept).")
+
+(defshorthand "-webkit-mask-composite" ("mask-composite") (values)
+  (let ((list (loop for layer in (split-on-comma values)
+                    collect (let ((op (and (null (cdr layer))
+                                           (assoc (value-keyword (first layer))
+                                                  *webkit-mask-composites*))))
+                              (if op (cdr op) (return-from fail nil))))))
+    (and list (list (cons "mask-composite" list)))))
+
+(defshorthand "mask" ("mask-image" "mask-position" "mask-size" "mask-repeat"
+                      "mask-origin" "mask-clip" "mask-composite" "mask-mode")
+    (values)
+  ;; each layer: the grammar of a background layer without a color, and
+  ;; the boxes (origin, then clip), no-clip, the operator and the mode
+  (let ((images '()) (positions '()) (sizes '()) (repeats '())
+        (origins '()) (clips '()) (composites '()) (modes '()))
+    (dolist (layer (split-on-comma values))
+      (let ((boxes '()) (no-clip nil) (composite nil) (mode nil) (rest '()))
+        (dolist (v layer)
+          (let ((k (value-keyword v)))
+            (cond ((member k *mask-boxes*) (push k boxes))
+                  ((eq k :no-clip)
+                   (when no-clip (return-from fail nil))
+                   (setf no-clip t))
+                  ((member k '(:add :subtract :intersect :exclude))
+                   (when composite (return-from fail nil))
+                   (setf composite k))
+                  ((member k '(:alpha :luminance :match-source))
+                   (when mode (return-from fail nil))
+                   (setf mode k))
+                  (t (push v rest)))))
+        (setf boxes (nreverse boxes) rest (nreverse rest))
+        (when (or (cddr boxes) (and no-clip (cdr boxes)))
+          (return-from fail nil))
+        (let ((parsed (and rest (funcall (car (gethash "background" *shorthands*)) rest))))
+          (when (and rest
+                     (or (null parsed)
+                         (not (eq (cdr (assoc "background-color" parsed :test #'string=))
+                                  +transparent+))
+                         (not (equal (cdr (assoc "background-attachment" parsed
+                                                 :test #'string=))
+                                     '(:scroll)))))
+            (return-from fail nil))
+          (flet ((value (name default)
+                   (if parsed
+                       (first (cdr (assoc name parsed :test #'string=)))
+                       default)))
+            (push (value "background-image" :none) images)
+            (push (value "background-position" (cons (make-pct 0) (make-pct 0))) positions)
+            (push (value "background-size" '(:auto . :auto)) sizes)
+            (push (value "background-repeat" '(:repeat . :repeat)) repeats)))
+        (push (or (first boxes) :border-box) origins)
+        (push (cond (no-clip :no-clip) ((second boxes)) ((first boxes)) (t :border-box)) clips)
+        (push (or composite :add) composites)
+        (push (or mode :match-source) modes)))
+    (and images
+         (list (cons "mask-image" (nreverse images))
+               (cons "mask-position" (nreverse positions))
+               (cons "mask-size" (nreverse sizes))
+               (cons "mask-repeat" (nreverse repeats))
+               (cons "mask-origin" (nreverse origins))
+               (cons "mask-clip" (nreverse clips))
+               (cons "mask-composite" (nreverse composites))
+               (cons "mask-mode" (nreverse modes))))))
 
 (defshorthand "font" ("font-style" "font-variant-caps" "font-weight" "font-stretch"
                       "font-size" "line-height" "font-family")

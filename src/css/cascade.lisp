@@ -1657,8 +1657,9 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
             (consp value))
        (format nil "~{~A~^ ~}" (loop for (counter . n) in value
                                      collect (format nil "~A ~D" counter n))))
-      ((and (consp value) (member name '("background-image" "background-attachment"
-                                         "background-origin" "background-clip")
+      ((and (consp value) (member name '("background-image" "background-attachment" "mask-image"
+                                         "background-origin" "background-clip" "mask-origin"
+                                         "mask-clip" "mask-composite" "mask-mode")
                                   :test #'string=))
        (join-strings (mapcar #'serialize-value value) ", "))
       (t (serialize-value value)))))

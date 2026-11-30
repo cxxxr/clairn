@@ -256,45 +256,159 @@ tile; STOPS (position r g b a)."
              (/ tx w) (/ ty h) (/ tw w) (/ th h)
              (append data (list (and repeating t)))))))
 
-(defun layer-mask (style w h)
-  "The mask of STYLE for a :layer item over the W x H border box (the
-first mask layer; mask-origin and mask-clip border-box), or NIL:
-\(kind period-x period-y x y w h . data) where x y w h is the first tile
-as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
-\(image).  A url() whose image is not decoded gives NIL."
-  (let ((image (first (sref style +mask-image+)))
-        (size (first (sref style +mask-size+)))
-        (position (first (sref style +mask-position+)))
-        (repeat (or (first (sref style +mask-repeat+)) '(:repeat . :repeat))))
-    (when (or (<= w 0) (<= h 0)) (return-from layer-mask nil))
-    (cond
-      ((gradient-p image)
-       (gradient-tile-spec image +black+ size position repeat w h))
-      ((css-url-p image)
-       (let ((decoded (mask-image-of style)))
-         (when (and decoded (plusp (clairn.platform:image-width decoded))
-                    (plusp (clairn.platform:image-height decoded)))
-           (multiple-value-bind (tw th)
-               (background-image-size
-                (/ (coerce (clairn.platform:image-width decoded) 'double-float)
-                   (css-url-resolution image))
-                (/ (coerce (clairn.platform:image-height decoded) 'double-float)
-                   (css-url-resolution image))
-                size w h)
-             (multiple-value-bind (tw th tx ty period-x period-y)
-                 (tile-placement repeat size tw th 0d0 0d0 w h position)
-               (list :image (and period-x (/ period-x w)) (and period-y (/ period-y h))
-                     (/ tx w) (/ ty h) (/ tw w) (/ th h)
-                     (sharp-image decoded tw th)))))))
-      (t nil))))
+(defun layer-value (i list)
+  "The value of a list-valued property (mask-size and so on) for layer I:
+the list is repeated as many times as needed."
+  (and list (nth (mod i (length list)) list)))
 
-(defun canvas-mask (mask x y w h)
-  "The MASK of a :layer item (LAYER-MASK), or the tiles of a :gradient item
-\(GRADIENT-TILE-SPEC), over the rectangle X Y W H, as CANVAS-PUSH-LAYER
-and CANVAS-FILL-GRADIENT-TILES take it: (kind tx ty tw th repeat-x
-repeat-y . data) with the tile, the distances from a tile to the next
-\(NIL: not repeated) and the geometry in canvas coordinates."
-  (destructuring-bind (kind period-x period-y fx fy fw fh &rest data) mask
+(defun box-area-rect (box area w h)
+  "The border box, padding box or content box (AREA) of BOX in its W x H
+border box: (x y w h).  Any other AREA (fill-box ...) is the border box."
+  (let ((left 0d0) (top 0d0) (right 0d0) (bottom 0d0))
+    (when (and box (member area '(:padding-box :content-box)))
+      (incf left (box-border-left box)) (incf top (box-border-top box))
+      (incf right (box-border-right box)) (incf bottom (box-border-bottom box)))
+    (when (and box (eq area :content-box))
+      (incf left (box-padding-left box)) (incf top (box-padding-top box))
+      (incf right (box-padding-right box)) (incf bottom (box-padding-bottom box)))
+    (list left top (max 0d0 (- w left right)) (max 0d0 (- h top bottom)))))
+
+(defun mask-image-tiles (image style i area)
+  "The tiles of the mask layer I of STYLE, whose image is IMAGE, in px
+from the corner of the border box: (kind period-x period-y x y w h .
+data) as GRADIENT-TILE-SPEC makes them; KIND :image has DATA (image).
+AREA: the positioning area (x y w h).  NIL: the layer is transparent (an
+image that is not decoded)."
+  (destructuring-bind (ax ay aw ah) area
+    (let ((size (layer-value i (sref style +mask-size+)))
+          (position (layer-value i (sref style +mask-position+)))
+          (repeat (or (layer-value i (sref style +mask-repeat+)) '(:repeat . :repeat))))
+      (cond
+        ((gradient-p image)
+         ;; (in px: an area of 1 x 1)
+         (gradient-tile-spec image +black+ size position repeat 1d0 1d0 ax ay aw ah))
+        ((css-url-p image)
+         (let ((decoded (and *image-for-url* (funcall *image-for-url* (css-url-string image)))))
+           (when (and decoded (plusp (clairn.platform:image-width decoded))
+                      (plusp (clairn.platform:image-height decoded)))
+             (multiple-value-bind (tw th)
+                 (background-image-size
+                  (/ (coerce (clairn.platform:image-width decoded) 'double-float)
+                     (css-url-resolution image))
+                  (/ (coerce (clairn.platform:image-height decoded) 'double-float)
+                     (css-url-resolution image))
+                  size aw ah)
+               (multiple-value-bind (tw th tx ty period-x period-y)
+                   (tile-placement repeat size tw th ax ay aw ah position)
+                 (list :image period-x period-y tx ty tw th
+                       (sharp-image decoded tw th)))))))
+        (t nil)))))
+
+(defun mask-layers (style box w h)
+  "The mask layers of STYLE over the W x H border box of BOX, top first,
+or NIL when it has no mask: a list of (composite mode clip tiles) in px
+from the corner of the border box.  COMPOSITE: how the layer is put
+on the layers under it (:add :subtract :intersect :exclude); MODE
+:alpha or :luminance; CLIP: the rectangle (x y w h) out of which the
+layer is transparent, NIL for no-clip; TILES: MASK-IMAGE-TILES.  (A
+url(#id) of an SVG <mask> element is not painted: no mask.)"
+  (let ((images (sref style +mask-image+)))
+    (unless (or (<= w 0) (<= h 0) (every (lambda (image) (eq image :none)) images)
+                (some (lambda (image)
+                        (and (css-url-p image)
+                             (string-prefix-p "#" (css-url-string image))))
+                      images))
+      (loop for image in images
+            for i from 0
+            collect (let ((clip (layer-value i (sref style +mask-clip+)))
+                          (mode (layer-value i (sref style +mask-mode+))))
+                      (list (or (layer-value i (sref style +mask-composite+)) :add)
+                            (if (eq mode :luminance) :luminance :alpha)
+                            (and (not (eq clip :no-clip)) (box-area-rect box clip w h))
+                            (and (not (eq image :none))
+                                 (mask-image-tiles image style i
+                                                   (box-area-rect
+                                                    box (layer-value i (sref style +mask-origin+))
+                                                    w h)))))))))
+
+(defun mask-layers-in-frame (layers dx dy fx fy fw fh &optional piece)
+  "LAYERS (MASK-LAYERS) moved by DX, DY, with their rectangles as fractions
+of the frame FX FY FW FH, as a :layer item over the frame has them.
+PIECE (x y w h, after the move): the layers are transparent out of it."
+  (flet ((x (v) (/ (- (+ v dx) fx) fw))
+         (y (v) (/ (- (+ v dy) fy) fh)))
+    (mapcar (lambda (layer)
+              (destructuring-bind (composite mode clip tiles) layer
+                (let ((clip (cond ((and clip piece)
+                                   (destructuring-bind (cx cy cw ch) clip
+                                     (destructuring-bind (px py pw ph) piece
+                                       (let ((x0 (max (+ cx dx) px)) (y0 (max (+ cy dy) py))
+                                             (x1 (min (+ cx dx cw) (+ px pw)))
+                                             (y1 (min (+ cy dy ch) (+ py ph))))
+                                         (list (- x0 dx) (- y0 dy)
+                                               (max 0d0 (- x1 x0)) (max 0d0 (- y1 y0)))))))
+                                  (piece (destructuring-bind (px py pw ph) piece
+                                           (list (- px dx) (- py dy) pw ph)))
+                                  (t clip))))
+                  (list composite mode
+                        (and clip (destructuring-bind (cx cy cw ch) clip
+                                    (list (x cx) (y cy) (/ cw fw) (/ ch fh))))
+                        (and tiles
+                             (destructuring-bind (kind period-x period-y tx ty tw th &rest data)
+                                 tiles
+                               (list* kind (and period-x (/ period-x fw))
+                                      (and period-y (/ period-y fh))
+                                      (x tx) (y ty) (/ tw fw) (/ th fh) data)))))))
+            layers)))
+
+(defun box-mask (box style w h)
+  "The mask of the block BOX (STYLE) whose border box is W x H, for a
+:layer item: (values mask x y w h), the rectangle of the item from the
+corner of the border box (the border box, or with mask-clip no-clip what
+the box paints), MASK (CANVAS-MASK) a list of one group of layers.  NIL
+when it has no mask."
+  (let ((layers (mask-layers style box w h)))
+    (when layers
+      (multiple-value-bind (x0 y0 x1 y1)
+          (if (some (lambda (layer) (null (third layer))) layers)
+              (ink-extent box)
+              (values 0d0 0d0 w h))
+        (let ((fw (max 1d0 (- x1 x0))) (fh (max 1d0 (- y1 y0))))
+          (values (list (mask-layers-in-frame layers 0d0 0d0 x0 y0 fw fh))
+                  x0 y0 fw fh))))))
+
+(defun inline-box-mask (box style)
+  "The mask of the inline BOX (STYLE) for a :layer item over its
+fragments: (values mask x y w h) in the coordinates of its container, or
+NIL.  The fragments are painted as if they were one box, side by side
+\(box-decoration-break: slice): one group of layers for each fragment."
+  (let ((fragments (box-fragments box)))
+    (when fragments
+      (let* ((sw (reduce #'+ fragments :key #'frag-width))
+             (sh (reduce #'max fragments :key #'frag-height))
+             (layers (mask-layers style box sw sh)))
+        (when layers
+          (let ((x0 (reduce #'min fragments :key #'frag-x))
+                (y0 (reduce #'min fragments :key #'frag-y))
+                (x1 (reduce #'max fragments :key (lambda (f) (+ (frag-x f) (frag-width f)))))
+                (y1 (reduce #'max fragments :key (lambda (f) (+ (frag-y f) (frag-height f)))))
+                (offset 0d0) (groups '()))
+            (let ((fw (max 1d0 (- x1 x0))) (fh (max 1d0 (- y1 y0))))
+              (dolist (f fragments)
+                (let ((dx (- (frag-x f) offset)) (dy (frag-y f)))
+                  (push (mask-layers-in-frame layers dx dy x0 y0 fw fh
+                                              (list (frag-x f) (frag-y f)
+                                                    (frag-width f) (frag-height f)))
+                        groups)
+                  (incf offset (frag-width f))))
+              (values (nreverse groups) x0 y0 fw fh))))))))
+
+(defun canvas-tiles (tiles x y w h)
+  "The tiles of a :gradient item or a mask layer (GRADIENT-TILE-SPEC) over
+the rectangle X Y W H, as CANVAS-FILL-GRADIENT-TILES and CANVAS-PUSH-LAYER
+take them: (kind tx ty tw th period-x period-y . data) with the tile, the
+periods (NIL: not repeated) and the geometry in canvas coordinates."
+  (destructuring-bind (kind period-x period-y fx fy fw fh &rest data) tiles
     (let ((tw (* fw w)) (th (* fh h)))
       (list* kind (+ x (* fx w)) (+ y (* fy h)) tw th
              (and period-x (* period-x w)) (and period-y (* period-y h))
@@ -306,6 +420,23 @@ repeat-y . data) with the tile, the distances from a tile to the next
                 (destructuring-bind (cx cy &rest more) data
                   (list* (* cx tw) (* cy th) more)))
                (t data))))))
+
+(defun canvas-mask (mask x y w h)
+  "The MASK of a :layer item (BOX-MASK) over the rectangle X Y W H, as
+CANVAS-PUSH-LAYER takes it: a list of groups (what each masks is added),
+a group a list of layers (composite mode clip tiles), top first, CLIP
+\(x y w h) or NIL and TILES (CANVAS-TILES) in canvas coordinates (NIL:
+transparent)."
+  (mapcar (lambda (group)
+            (mapcar (lambda (layer)
+                      (destructuring-bind (composite mode clip tiles) layer
+                        (list composite mode
+                              (and clip (destructuring-bind (cx cy cw ch) clip
+                                          (list (+ x (* cx w)) (+ y (* cy h))
+                                                (* cw w) (* ch h))))
+                              (and tiles (canvas-tiles tiles x y w h)))))
+                    group))
+          mask))
 
 (defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii
                                                   (icon t))
@@ -1304,13 +1435,16 @@ the border box of its container.)"
             (if inline (inline-ink-extent box) (ink-extent box))
           (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
                 nil opacity)))
-      (let ((mask (and style (not inline)
-                       (layer-mask style (box-width box) (box-height box)))))
+      (multiple-value-bind (mask mx my mw mh)
+          (and style
+               (not (equal (sref style +mask-image+) '(:none)))
+               (if inline
+                   (inline-box-mask box style)
+                   (box-mask box style (box-width box) (box-height box))))
         (when mask
-          ;; the box and everything in it show through the mask's alpha,
-          ;; inside the border box (mask-clip: border-box)
+          ;; the box and everything in it show through the mask
           (setf masked t)
-          (emit :layer x y (box-width box) (box-height box) nil 1 mask)))
+          (emit :layer (+ x mx) (+ y my) mw mh nil 1 mask)))
       (unless inline                    ; (its fragments have them)
         (paint-box-decorations box x y)
         (paint-control box x y))
@@ -1769,7 +1903,7 @@ be transformed)."
                              (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:gradient
                           (clairn.platform:canvas-fill-gradient-tiles
-                           canvas x y w h (canvas-mask (svref item 5) x y w h)))
+                           canvas x y w h (canvas-tiles (svref item 5) x y w h)))
                          (:border
                           (render-border canvas x y w h (svref item 5) (svref item 6)
                                          (svref item 7)))))))))))

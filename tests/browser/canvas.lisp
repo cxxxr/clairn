@@ -155,8 +155,10 @@
   ;; of it on the left, none of it on the right
   (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
     (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 1
-                       (list :linear 0 0 +canvas-width+ +canvas-height+ nil nil
-                             90d0 '((0d0 0 0 0 1d0) (1d0 0 0 0 0d0)) nil))
+                       (list (list (list :add :alpha nil
+                                         (list :linear 0 0 +canvas-width+ +canvas-height+
+                                               nil nil 90d0
+                                               '((0d0 0 0 0 1d0) (1d0 0 0 0 0d0)) nil)))))
     (canvas-fill-rect canvas -10 -10 100 100 255 0 0)
     (canvas-pop-layer canvas)
     (is (< (ldb (byte 8 8) (pixel canvas 0 10)) 10))
@@ -164,3 +166,28 @@
       (is (< 110 g 145)))
     (is (> (ldb (byte 8 8) (pixel canvas 39 10)) 245))
     (is (= (ldb (byte 8 16) (pixel canvas 39 10)) 255))))
+
+#-clysm
+(deftest canvas-layer-with-mask-layers
+  ;; two layers: an opaque white one clipped to the left half, under one
+  ;; that is opaque everywhere, put on it with subtract (luminance of
+  ;; white: 1): only the right half is drawn
+  (flet ((solid (r g b)
+           (list :linear 0 0 +canvas-width+ +canvas-height+ nil nil 90d0
+                 (list (list 0d0 r g b 1d0) (list 1d0 r g b 1d0)) nil)))
+    (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+      (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 1
+                         (list (list (list :subtract :alpha nil (solid 0 0 0))
+                                     (list :add :luminance (list 0 0 20 +canvas-height+)
+                                           (solid 255 255 255)))))
+      (canvas-fill-rect canvas -10 -10 100 100 255 0 0)
+      (canvas-pop-layer canvas)
+      (is (= (ldb (byte 8 8) (pixel canvas 5 10)) 255))
+      (is (= (ldb (byte 8 8) (pixel canvas 30 10)) 0)))
+    ;; the luminance of black is 0: nothing is drawn
+    (let ((canvas (make-canvas +canvas-width+ +canvas-height+)))
+      (canvas-push-layer canvas 0 0 +canvas-width+ +canvas-height+ nil 1
+                         (list (list (list :add :luminance nil (solid 0 0 0)))))
+      (canvas-fill-rect canvas -10 -10 100 100 255 0 0)
+      (canvas-pop-layer canvas)
+      (is (= (ldb (byte 8 8) (pixel canvas 5 10)) 255)))))

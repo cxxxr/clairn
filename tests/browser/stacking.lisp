@@ -364,6 +364,35 @@
     (is-equal #xFFFFFF (page-pixel browser 55 150))))
 
 #-clysm
+(deftest mask-layers-are-composited
+  ;; subtract: the top layer without where the bottom one is; intersect;
+  ;; luminance (white: opaque, black: transparent); content-box clip
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><style>div { width:100px; height:50px; background:#f00 }</style>
+<div style='mask: linear-gradient(#000, #000) subtract, linear-gradient(#000, #000) 0 0 / 50% 100% no-repeat'></div>
+<div style='mask: linear-gradient(#000, #000) 0 0 / 50% 100% no-repeat, linear-gradient(#000, #000) 0 0 / 100% 50% no-repeat; mask-composite: intersect'></div>
+<div style='mask: linear-gradient(90deg, #fff 50%, #000 50%) luminance'></div>
+<div style='padding:0 10px; width:80px; mask: linear-gradient(#000, #000) content-box'></div>")))
+    (is-equal #xFFFFFF (page-pixel browser 25 25))
+    (is-equal #xFF0000 (page-pixel browser 75 25))
+    (is-equal #xFF0000 (page-pixel browser 25 60))
+    (is-equal #xFFFFFF (page-pixel browser 25 90))
+    (is-equal #xFFFFFF (page-pixel browser 75 60))
+    (is-equal #xFF0000 (page-pixel browser 25 125))
+    (is-equal #xFFFFFF (page-pixel browser 75 125))
+    (is-equal #xFFFFFF (page-pixel browser 5 175))
+    (is-equal #xFF0000 (page-pixel browser 50 175))))
+
+#-clysm
+(deftest mask-on-an-inline-box
+  ;; the fragments are masked side by side: the second line's is in the
+  ;; transparent part of the gradient
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div style='width:80px;font:20px/20px monospace'><span style='background:#f00;color:#f00;mask:linear-gradient(90deg, #000 50%, transparent 50%)'>xxxxxx xxxxxx</span></div>")))
+    (is-equal #xFF0000 (page-pixel browser 10 10))
+    (is-equal #xFFFFFF (page-pixel browser 10 30))))
+
+#-clysm
 (deftest mask-image-url-masks-the-content-too
   ;; an image mask keeps the box and its content where the image is
   ;; opaque (it masked only the background)

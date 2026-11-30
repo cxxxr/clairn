@@ -441,13 +441,18 @@ VALUE: a function from a property name to its resolved value."
                        color image repeat attachment position
                        (if (string= size "auto auto") "auto" size) origin clip)))))
       ((string= name "mask")
-       ;; each layer: image [position [/ size]] [repeat], leaving out initial values
+       ;; each layer: image [position [/ size]] [repeat] [origin [clip]]
+       ;; [composite] [mode], leaving out initial values
        (let ((lists (mapcar (lambda (p) (split-list-value (v p)))
-                            '("mask-image" "mask-position" "mask-size" "mask-repeat"))))
+                            '("mask-image" "mask-position" "mask-size" "mask-repeat"
+                              "mask-origin" "mask-clip" "mask-composite" "mask-mode"))))
          (join-strings
           (loop for i from 0 below (length (first lists))
-                collect (destructuring-bind (image position size repeat)
-                            (mapcar (lambda (list) (or (nth i list) "")) lists)
+                collect (destructuring-bind (image position size repeat origin clip
+                                             composite mode)
+                            (mapcar (lambda (list)
+                                      (or (nth i list) (and list (lastcar list)) ""))
+                                    lists)
                           (let ((out '())
                                 (sized (not (plain-p size "auto" ""))))
                             (unless (and (string= image "none")
@@ -458,6 +463,12 @@ VALUE: a function from a property name to its resolved value."
                               (push position out))
                             (when sized (push (concat "/ " size) out))
                             (unless (plain-p repeat "repeat" "") (push repeat out))
+                            (cond ((and (plain-p origin "border-box" "")
+                                        (plain-p clip "border-box" "")))
+                                  ((string= origin clip) (push origin out))
+                                  (t (push origin out) (push clip out)))
+                            (unless (plain-p composite "add" "") (push composite out))
+                            (unless (plain-p mode "match-source" "") (push mode out))
                             (join-strings (nreverse out) " "))))
           ", ")))
       ((string= name "list-style")

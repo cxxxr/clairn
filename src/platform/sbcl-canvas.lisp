@@ -716,7 +716,7 @@ period-y . data), the first tile TX TY TW TH (repeated every PERIOD-X,
 PERIOD-Y along the axes; NIL: not repeated) of an image: KIND :linear, DATA (angle stops
 repeating) (STOPS: (position r g b a)); :radial, DATA (cx cy rx ry stops
 repeating), the center from the tile's corner; :conic, DATA (cx cy angle
-stops repeating); :image, DATA (image), its alpha in black."
+stops repeating); :image, DATA (image)."
   (destructuring-bind (kind tx ty tw th period-x period-y &rest data) tiles
     (let ((tx (coerce tx 'double-float)) (ty (coerce ty 'double-float))
           (tw (coerce tw 'double-float)) (th (coerce th 'double-float)))
@@ -765,13 +765,13 @@ stops repeating); :image, DATA (image), its alpha in black."
                             (iw (image-width image)) (ih (image-height image)))
                        (declare (type (simple-array (unsigned-byte 32) (*)) source))
                        (lambda (u v)
-                         (values 0 0 0
-                                 (if (and (plusp iw) (plusp ih))
-                                     (let ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
-                                           (sy (max 0 (min (1- ih) (floor (* v ih) th)))))
-                                       (/ (ldb (byte 8 24) (aref source (+ (* sy iw) sx)))
-                                          255d0))
-                                     0d0))))))))
+                         (if (and (plusp iw) (plusp ih))
+                             (let* ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
+                                    (sy (max 0 (min (1- ih) (floor (* v ih) th))))
+                                    (p (aref source (+ (* sy iw) sx))))
+                               (values (ldb (byte 8 16) p) (ldb (byte 8 8) p) (ldb (byte 8 0) p)
+                                       (/ (ldb (byte 8 24) p) 255d0)))
+                             (values 0 0 0 0d0))))))))
             (flet ((local (p origin size period)
                      ;; (a gap between the tiles with background-repeat space)
                      (let ((u (if period (mod (- p origin) period) (- p origin))))
@@ -780,14 +780,55 @@ stops repeating); :image, DATA (image), its alpha in black."
                 (let ((u (local x tx tw period-x)) (v (local y ty th period-y)))
                   (and u v (funcall color-at u v))))))))))
 
+(defun mask-layer-alpha-function (layer)
+  "A function of a point x, y that gives the alpha (0..1) of the mask
+LAYER there: (composite mode clip tiles), CLIP (x y w h) out of which it
+is transparent (NIL: no clip), TILES (TILES-COLOR-FUNCTION; NIL:
+transparent), MODE :alpha or :luminance."
+  (destructuring-bind (composite mode clip tiles) layer
+    (declare (ignore composite))
+    (if (null tiles)
+        (lambda (x y) (declare (ignore x y)) 0d0)
+        (let ((color (tiles-color-function tiles))
+              (luminance (eq mode :luminance)))
+          (destructuring-bind (&optional (cx 0) (cy 0) (cw 0) (ch 0)) clip
+            (lambda (x y)
+              (if (and clip (or (< x cx) (< y cy) (>= x (+ cx cw)) (>= y (+ cy ch))))
+                  0d0
+                  (multiple-value-bind (r g b a) (funcall color x y)
+                    (cond ((null r) 0d0)
+                          (luminance
+                           (* a (/ (+ (* 0.2125d0 r) (* 0.7154d0 g) (* 0.0721d0 b)) 255d0)))
+                          (t a))))))))))
+
+(defun mask-composite (operator source destination)
+  "The alpha of a mask layer SOURCE put on the layers under it,
+DESTINATION, with the mask-composite OPERATOR."
+  (ecase operator
+    (:add (+ source (* destination (- 1 source))))
+    (:subtract (* source (- 1 destination)))
+    (:intersect (* source destination))
+    (:exclude (+ (* source (- 1 destination)) (* destination (- 1 source))))))
+
 (defun mask-alpha-function (mask)
-  "A function of a point x, y that gives the alpha (0..1) of MASK there
-\(TILES-COLOR-FUNCTION)."
-  (let ((color (tiles-color-function mask)))
+  "A function of a point x, y that gives the alpha (0..1) of MASK there:
+a list of groups whose alphas are added, a group a list of layers
+\(MASK-LAYER-ALPHA-FUNCTION) top first, each put on those under it with
+its mask-composite operator (the bottom layer's is not used)."
+  (let ((groups (mapcar (lambda (group)
+                          (reverse (mapcar (lambda (layer)
+                                             (cons (first layer)
+                                                   (mask-layer-alpha-function layer)))
+                                           group)))
+                        mask)))
     (lambda (x y)
-      (multiple-value-bind (r g b a) (funcall color x y)
-        (declare (ignore g b))
-        (if r a 0d0)))))
+      (let ((sum 0d0))
+        (dolist (group groups)
+          (let ((alpha (funcall (cdr (first group)) x y)))
+            (dolist (layer (rest group))
+              (setf alpha (mask-composite (car layer) (funcall (cdr layer) x y) alpha)))
+            (incf sum alpha)))
+        (min 1d0 sum)))))
 
 (defun canvas-fill-gradient-tiles (canvas x y w h tiles)
   "Fill the rectangle with the gradient TILES (TILES-COLOR-FUNCTION)."
