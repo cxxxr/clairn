@@ -1252,7 +1252,9 @@ Returns the lines; their coordinates are relative to the content box."
                (multiple-value-bind (left right) (available-edges)
                  (let ((line (make-line-from-segments
                               box (reverse (pl-segments current))
-                              (+ left (if first-line text-indent 0d0))
+                              ;; the indent is on the start side: the
+                              ;; right in a right-to-left block
+                              (+ left (if (and first-line (not rtl)) text-indent 0d0))
                               y (- right left (if first-line text-indent 0d0))
                               strut-font strut-height
                               (and (not forced) (not (null queue))))))

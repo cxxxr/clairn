@@ -3728,6 +3728,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
       (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))
 
+(deftest rtl-text-indent-on-the-right
+  ;; in a right-to-left block the text-indent is on the start side, the
+  ;; right, also with text-align:left; an absolutely positioned box on
+  ;; the line starts after it too
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<div dir=rtl style='text-indent:30px;position:relative;width:300px;height:20px'><span id=a style='position:absolute'>abs</span><span id=t style='display:inline-block'>text</span></div>
+<div dir=rtl style='text-indent:30px;width:300px;text-align:left'><span id=l style='display:inline-block'>text</span></div>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (let ((tb (box "t")))
+        (is (< (abs (- (+ (clairn.layout:box-x tb) (clairn.layout:box-width tb)) 270)) 0.01)))
+      (let ((ab (box "a")))
+        (is (< (abs (- (+ (clairn.layout:box-x ab) (clairn.layout:box-width ab)) 270)) 0.01)))
+      (is (< (abs (clairn.layout:box-x (box "l"))) 0.01)))))
+
 #-clysm
 (deftest textarea-columns-and-select-lines
   ;; a textarea is as wide as cols average characters of its own font (and
