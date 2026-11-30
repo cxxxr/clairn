@@ -35,7 +35,7 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image* #:*frame-items* #:*canvas-image*
+           #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image*
            #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*))
 
@@ -64,6 +64,14 @@ moves: the page is to be painted again soon).")
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
 returns the element rasterized to an image, or NIL.")
+
+(defvar *svg-mask* nil
+  "A function of an element, the id of an SVG <mask> (mask-image:
+url(#id)), the size of the element's border box in px and its style that
+returns the mask rasterized: (values image type x y w h), TYPE :luminance
+or :alpha (its mask-type), X Y W H its region in px from the corner of
+the border box; IMAGE :transparent when nothing of it is opaque.  NIL
+when there is no such <mask>.")
 
 (defvar *image-at-scale* nil
   "NIL, or a function of a decoded image and a width and a height in device
@@ -130,10 +138,14 @@ bottom-right, bottom-left), or NIL when all are 0."
                          (if (plusp (+ tr br)) (/ h (+ tr br)) 1d0))))
              (list (* f tl) (* f tr) (* f br) (* f bl)))))))
 
+(defun svg-mask-url-p (image)
+  "True when the mask layer IMAGE is url(#id): an SVG <mask> element."
+  (and (css-url-p image) (string-prefix-p "#" (css-url-string image))))
+
 (defun mask-image-of (style)
   "The decoded image of STYLE's mask, when it has one."
   (let ((mask (first (sref style +mask-image+))))
-    (and (css-url-p mask) *image-for-url*
+    (and (css-url-p mask) (not (svg-mask-url-p mask)) *image-for-url*
          (funcall *image-for-url* (css-url-string mask)))))
 
 (defun radial-gradient-geometry (args w h)
@@ -310,26 +322,46 @@ or NIL when it has no mask: a list of (composite mode clip tiles) in px
 from the corner of the border box.  COMPOSITE: how the layer is put
 on the layers under it (:add :subtract :intersect :exclude); MODE
 :alpha or :luminance; CLIP: the rectangle (x y w h) out of which the
-layer is transparent, NIL for no-clip; TILES: MASK-IMAGE-TILES.  (A
-url(#id) of an SVG <mask> element is not painted: no mask.)"
-  (let ((images (sref style +mask-image+)))
-    (unless (or (<= w 0) (<= h 0) (every (lambda (image) (eq image :none)) images)
-                (some (lambda (image)
-                        (and (css-url-p image)
-                             (string-prefix-p "#" (css-url-string image))))
-                      images))
-      (loop for image in images
-            for i from 0
-            collect (let ((clip (layer-value i (sref style +mask-clip+)))
-                          (mode (layer-value i (sref style +mask-mode+))))
-                      (list (or (layer-value i (sref style +mask-composite+)) :add)
-                            (if (eq mode :luminance) :luminance :alpha)
-                            (and (not (eq clip :no-clip)) (box-area-rect box clip w h))
-                            (and (not (eq image :none))
-                                 (mask-image-tiles image style i
-                                                   (box-area-rect
-                                                    box (layer-value i (sref style +mask-origin+))
-                                                    w h)))))))))
+layer is transparent, NIL for no-clip; TILES: MASK-IMAGE-TILES.  A
+url(#id) of an SVG <mask> element (*SVG-MASK*) is drawn over its region,
+neither tiled nor clipped by mask-clip, with its mask-type when mask-mode
+is match-source.  (When there is no such <mask>: no mask.)"
+  (let ((images (sref style +mask-image+))
+        (element (and box (box-node box))))
+    (unless (or (<= w 0) (<= h 0) (every (lambda (image) (eq image :none)) images))
+      (let ((svg-masks
+              (loop for image in images
+                    collect (and (svg-mask-url-p image)
+                                 (let ((found (and *svg-mask* (clairn.dom:element-p element)
+                                                   (multiple-value-list
+                                                    (funcall *svg-mask* element
+                                                             (subseq (css-url-string image) 1)
+                                                             w h style)))))
+                                   (if (first found)
+                                       found
+                                       (return-from mask-layers nil)))))))
+        (loop for image in images
+              for svg-mask in svg-masks
+              for i from 0
+              collect (let ((clip (layer-value i (sref style +mask-clip+)))
+                            (mode (layer-value i (sref style +mask-mode+)))
+                            (composite (or (layer-value i (sref style +mask-composite+)) :add)))
+                        (if svg-mask
+                            (destructuring-bind (picture type mx my mw mh) svg-mask
+                              (list composite
+                                    (if (member mode '(:luminance :alpha)) mode type)
+                                    nil
+                                    (and (not (eq picture :transparent))
+                                         (list :image nil nil mx my mw mh picture))))
+                            (list composite
+                                  (if (eq mode :luminance) :luminance :alpha)
+                                  (and (not (eq clip :no-clip)) (box-area-rect box clip w h))
+                                  (and (not (eq image :none))
+                                       (mask-image-tiles
+                                        image style i
+                                        (box-area-rect
+                                         box (layer-value i (sref style +mask-origin+))
+                                         w h)))))))))))
 
 (defun mask-layers-in-frame (layers dx dy fx fy fw fh &optional piece)
   "LAYERS (MASK-LAYERS) moved by DX, DY, with their rectangles as fractions
@@ -447,6 +479,7 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
         (mask (and (css-url-p (first (sref style +mask-image+))) (mask-image-of style))))
     (cond
       ((and (css-url-p (first (sref style +mask-image+)))
+            (not (svg-mask-url-p (first (sref style +mask-image+))))
             (or icon (null mask)))
        ;; an icon: the background shows through the mask image
        (when (and mask (not (transparent-p color)))

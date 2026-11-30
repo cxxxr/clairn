@@ -1362,7 +1362,9 @@ candidate's)."
 or NIL (the document's)."
   (let ((urls '()))
     (flet ((add (image)
-             (when (clairn.css:css-url-p image)
+             (when (and (clairn.css:css-url-p image)
+                        ;; (not url(#id): an element of the document)
+                        (not (string-prefix-p "#" (clairn.css:css-url-string image))))
                (push (cons (clairn.css:css-url-string image) (clairn.css:css-url-referrer image))
                      urls))))
       (dolist (image (svref style clairn.css:+background-image+)) (add image))
@@ -1600,6 +1602,7 @@ it is scrolled, across and down, as two more values."
   (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
          (clairn.paint:*image-for-url* #'cached-image)
          (clairn.paint:*svg-image* #'svg-element-image)
+         (clairn.paint:*svg-mask* #'svg-css-mask)
          (clairn.paint:*image-at-scale* #'svg-image-at-scale)
          (*svg-css-engine* (page-engine page))   ; (svg-paint.lisp)
          (clairn.paint:*frame-items* #'frame-display-list)

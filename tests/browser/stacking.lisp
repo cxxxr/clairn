@@ -384,6 +384,27 @@
     (is-equal #xFF0000 (page-pixel browser 50 175))))
 
 #-clysm
+(deftest svg-mask-element-as-a-css-mask
+  ;; mask: url(#id) of an SVG <mask>: its content in px from the corner of
+  ;; the border box (luminance), in fractions of it (objectBoundingBox),
+  ;; mask-type: alpha; a missing <mask>: no mask
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><style>div { width:100px; height:50px; background:#f00 }</style>
+<svg width=0 height=0 style='position:absolute'>
+<mask id=m1><rect width=50 height=50 fill=white /></mask>
+<mask id=m2 maskContentUnits=objectBoundingBox><rect x=.5 width=.5 height=1 fill=white /></mask>
+<mask id=m3 style='mask-type:alpha'><rect width=50 height=50 fill=black /></mask>
+</svg>
+<div style='mask:url(#m1)'></div><div style='mask:url(#m2)'></div><div style='mask:url(#m3)'></div><div style='mask:url(#none)'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 25 25))
+    (is-equal #xFFFFFF (page-pixel browser 75 25))
+    (is-equal #xFFFFFF (page-pixel browser 25 75))
+    (is-equal #xFF0000 (page-pixel browser 75 75))
+    (is-equal #xFF0000 (page-pixel browser 25 125))
+    (is-equal #xFFFFFF (page-pixel browser 75 125))
+    (is-equal #xFF0000 (page-pixel browser 75 175))))
+
+#-clysm
 (deftest mask-on-an-inline-box
   ;; the fragments are masked side by side: the second line's is in the
   ;; transparent part of the gradient

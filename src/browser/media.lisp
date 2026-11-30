@@ -1112,3 +1112,111 @@ rasterizer does not do that itself; else OCTETS."
                               octets))))
         (or (svg-file-with-uses-expanded octets) octets)
         octets)))
+
+;;; ---- an SVG <mask> as the mask of a CSS box (mask-image: url(#id))
+
+(defun svg-referenced-ids (node)
+  "The ids that NODE and its descendants refer to by url(#id) or href=\"#id\"."
+  (let ((ids '()))
+    (flet ((scan (value)
+             (let ((start 0))
+               (loop
+                 (let ((at (search "url(#" value :start2 start)))
+                   (unless at (return))
+                   (let* ((from (+ at 5))
+                          (end (or (position-if (lambda (c) (find c ")\"' ")) value
+                                                :start from)
+                                   (length value))))
+                     (pushnew (subseq value from end) ids :test #'string=)
+                     (setf start end)))))))
+      (clairn.dom:do-descendants (e node)
+        (when (clairn.dom:element-p e)
+          (dolist (a (clairn.dom:element-attributes e))
+            (let ((name (clairn.dom:attr-name a)) (value (clairn.dom:attr-value a)))
+              (if (and (member name '("href" "xlink:href") :test #'string=)
+                       (string-prefix-p "#" value))
+                  (pushnew (subseq value 1) ids :test #'string=)
+                  (scan value))))))
+      (when (clairn.dom:element-p node)
+        (dolist (a (clairn.dom:element-attributes node))
+          (scan (clairn.dom:attr-value a)))))
+    ids))
+
+(defvar *svg-mask-elements* (make-hash-table :test 'equal)
+  "The markup of a <mask> made into an <svg> (SVG-CSS-MASK) -> its element.")
+
+(defun svg-css-mask-markup (mask w h)
+  "The <mask> MASK, for a W x H px box, as the text of an <svg> over the
+mask's region, and that region in px from the corner of the box: (values
+text x y width height).  The elements its content refers to (gradients,
+patterns...) are copied into its <defs>."
+  (let ((document (clairn.dom:node-document mask))
+         (bounding (not (equal (clairn.dom:get-attribute mask "maskUnits") "userSpaceOnUse")))
+         (content-bounding (equal (clairn.dom:get-attribute mask "maskContentUnits")
+                                  "objectBoundingBox")))
+    (flet ((region (name default reference)
+             (let ((v (clairn.dom:get-attribute mask name)))
+               (coerce (or (and v (if bounding
+                                      (svg-bounding-fraction v reference)
+                                      (svg-viewport-length v reference)))
+                           (* default reference))
+                       'double-float))))
+      (let ((x (region "x" -1/10 w)) (y (region "y" -1/10 h))
+            (rw (region "width" 12/10 w)) (rh (region "height" 12/10 h))
+            (resources '()) (seen '()))
+        ;; the elements referred to, and those they refer to
+        (let ((queue (svg-referenced-ids mask)))
+          (loop while (and queue (< (length seen) 64))
+                do (let* ((id (pop queue))
+                          (target (and (not (member id seen :test #'string=))
+                                       (clairn.dom:get-element-by-id document id))))
+                     (push id seen)
+                     (when (and target (not (eq target mask))
+                                (eq (clairn.dom:element-namespace target) :svg))
+                       (push (clairn.dom:outer-html target) resources)
+                       (setf queue (append queue (svg-referenced-ids target)))))))
+        (values
+         (with-output-to-string (out)
+           (format out "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"~,3F\" height=\"~,3F\" viewBox=\"~,3F ~,3F ~,3F ~,3F\" preserveAspectRatio=\"none\"><defs>"
+                   rw rh x y rw rh)
+           (dolist (r (reverse resources)) (write-string r out))
+           (write-string "</defs><g" out)
+           ;; the presentation attributes of the <mask> (its content
+           ;; inherits them)
+           (dolist (a (clairn.dom:element-attributes mask))
+             (unless (member (clairn.dom:attr-name a)
+                             '("id" "x" "y" "width" "height" "maskUnits" "maskContentUnits"
+                               "transform" "class")
+                             :test #'string=)
+               (write-char #\Space out)
+               (write-string (clairn.dom:attr-name a) out)
+               (write-string "=\"" out)
+               (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
+               (write-char #\" out)))
+           (when content-bounding
+             (format out " transform=\"matrix(~,6F 0 0 ~,6F 0 0)\"" w h))
+           (write-string ">" out)
+           (write-string (clairn.dom:inner-html mask) out)
+           (write-string "</g></svg>" out))
+         x y rw rh)))))
+
+(defun svg-css-mask (element id w h style)
+  "The SVG <mask> whose id is ID as the mask of ELEMENT, whose border box
+is W x H px (STYLE: its style): clairn.paint:*svg-mask*."
+  (let* ((document (clairn.dom:node-document element))
+         (mask (and document (clairn.dom:get-element-by-id document id))))
+    (when (and mask (eq (clairn.dom:element-namespace mask) :svg)
+               (string= (clairn.dom:element-local-name mask) "mask"))
+      (multiple-value-bind (text x y rw rh) (svg-css-mask-markup mask w h)
+        (let ((type (let ((v (svg-property mask "mask-type")))
+                      (if (and v (string= (ascii-downcase v) "alpha")) :alpha :luminance))))
+          (if (or (<= rw 0) (<= rh 0))
+              (values :transparent type x y 1d0 1d0)
+              (let ((svg (or (gethash text *svg-mask-elements*)
+                             (progn
+                               (when (> (hash-table-count *svg-mask-elements*) 200)
+                                 (clrhash *svg-mask-elements*))
+                               (setf (gethash text *svg-mask-elements*)
+                                     (svg-file-element (string-to-utf8 text)))))))
+                (values (or (and svg (svg-element-image svg style rw rh)) :transparent)
+                        type x y rw rh))))))))

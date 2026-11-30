@@ -796,7 +796,10 @@ QUIRK: accept hex colors without # (quirks mode)."
 ;;; ---- urls and images
 
 (defun resolve-css-url (string)
-  (let ((url (and *base-url* (clairn.url:parse-url string *base-url*))))
+  "STRING as a CSS-URL, resolved against *BASE-URL*; a fragment alone
+\(url(#id): an element of the document) is kept as it is."
+  (let ((url (and *base-url* (not (string-prefix-p "#" string))
+                  (clairn.url:parse-url string *base-url*))))
     (make-css-url (if url (clairn.url:url-string url) string))))
 
 (defun parse-url-value (value)

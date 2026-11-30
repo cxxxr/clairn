@@ -83,3 +83,22 @@
          (markup (clairn.browser::svg-markup svg 100d0 100d0)))
     (is (not (search "position" markup)))
     (is (search "color:blue" markup))))
+
+(deftest svg-mask-markup-over-its-region
+  ;; the region of a <mask> (-10%/120% of the border box by default) is
+  ;; the viewBox; the gradients it uses go in <defs>; url(#id) is kept
+  (let* ((doc (clairn.html:parse-html
+               "<!DOCTYPE html><svg><linearGradient id=g><stop offset=0 stop-color=white /></linearGradient><mask id=m><rect width=10 height=10 fill='url(#g)' /></mask><mask id=u maskUnits=userSpaceOnUse x=5 y=6 width=20 height=30 maskContentUnits=objectBoundingBox><rect width=1 height=1 /></mask></svg>"))
+         (m (clairn.dom:get-element-by-id doc "m"))
+         (u (clairn.dom:get-element-by-id doc "u")))
+    (multiple-value-bind (text x y w h) (clairn.browser::svg-css-mask-markup m 100 50)
+      (is-equal '(-10d0 -5d0 120d0 60d0) (list x y w h))
+      (is (search "viewBox=\"-10.000 -5.000 120.000 60.000\"" text))
+      (is (search "<defs><linearGradient id=\"g\">" text)))
+    (multiple-value-bind (text x y w h) (clairn.browser::svg-css-mask-markup u 100 50)
+      (is-equal '(5d0 6d0 20d0 30d0) (list x y w h))
+      (is (search "matrix(100.000000 0 0 50.000000 0 0)" text))))
+  (let ((clairn.css::*base-url* (clairn.url:parse-url "https://example.com/a/b.html")))
+    (is-equal "#m" (clairn.css:css-url-string (clairn.css::resolve-css-url "#m")))
+    (is-equal "https://example.com/a/c.png"
+              (clairn.css:css-url-string (clairn.css::resolve-css-url "c.png")))))
