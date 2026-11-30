@@ -477,9 +477,17 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
          (width (cond ((eq width-value :auto)
                        ;; (a text field does not fill its container; aspect-ratio
                        ;; with a definite height gives the width)
-                       (if (getf (box-plist box) :field-size)
-                           (text-field-width box)
-                           (ratio-width box cb-height)))
+                       (cond ((getf (box-plist box) :field-size)
+                              (text-field-width box))
+                             ((ratio-width box cb-height))
+                             ;; as Chrome, a form control (a button, a
+                             ;; drop-down list) shrinks to fit also as a block
+                             ((and (null (box-pseudo box))
+                                   (html-element-named (box-node box)
+                                                       "button" "select" "input" "textarea"))
+                              (shrink-to-fit-width
+                               box (max 0d0 (- cb-width edges (box-margin-left box)
+                                               (box-margin-right box)))))))
                       ((keywordp width-value)
                        (intrinsic-keyword-width box width-value cb-width))
                       (t (width-content-size width-value cb-width edges style)))))

@@ -3744,6 +3744,25 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is (< (abs (- (+ (clairn.layout:box-x ab) (clairn.layout:box-width ab)) 270)) 0.01)))
       (is (< (abs (clairn.layout:box-x (box "l"))) 0.01)))))
 
+(deftest block-form-controls-shrink-to-fit
+  ;; as Chrome, a button or a drop-down list with display:block and an
+  ;; automatic width is as wide as its contents (auto margins center it);
+  ;; a flex item still stretches
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<button id=a style='display:block'>blk</button><button id=b style='display:inline-block'>blk</button>
+<button id=c style='display:block;margin:0 auto'>blk</button>
+<select id=s style='display:block'><option>abc</select>
+<div style='display:flex;flex-direction:column'><button id=f>blk</button></div>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (let ((width (clairn.layout:box-width (box "b"))))
+        (is (< 20 width 100))
+        (is (< (abs (- (clairn.layout:box-width (box "a")) width)) 0.01))
+        (is (< (abs (- (clairn.layout:box-x (box "c")) (/ (- 800 width) 2))) 0.01)))
+      (is (< (clairn.layout:box-width (box "s")) 100))
+      (is (< (abs (- (clairn.layout:box-width (box "f")) 800)) 0.01)))))
+
 #-clysm
 (deftest textarea-columns-and-select-lines
   ;; a textarea is as wide as cols average characters of its own font (and
