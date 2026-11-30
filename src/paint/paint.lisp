@@ -623,6 +623,8 @@ content (CSS: outlines are drawn last)."
           (cond
             ((natively-drawn-text-field-p box)
              (paint-native-text-field box style x y w h))
+            ((natively-drawn-button-p box)
+             (paint-native-button box style x y w h))
             ((not (root-or-body-background-propagated-p box))
              (paint-background style x y w h
                               (+ x (box-border-left box)) (+ y (box-border-top box))
@@ -632,6 +634,7 @@ content (CSS: outlines are drawn last)."
           ;; collapsed borders are painted after the cells
           (paint-listbox-option box x y)
           (cond ((natively-drawn-text-field-p box))
+                ((natively-drawn-button-p box))
                 ((or (getf (box-plist box) :collapsed-border)
                      (and (member (box-kind box) '(:table :inline-table))
                           (eq (sref style +border-collapse+) :collapse))))
@@ -685,6 +688,32 @@ rounded rectangle and a 1px line around it (fainter when disabled)."
           (background (used-color style +background-color+)))
       (emit :rrect x y w h background (list 2d0 2d0 2d0 2d0))
       (emit :ring x y w h (if disabled (make-color 118 118 118 0.3d0) (gray 118))
+            (list 2d0 2d0 2d0 2d0)
+            (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
+
+(defun natively-drawn-button-p (box)
+  "True for a push button that the browser draws (the page does not set
+its border or background): Chrome draws a rounded rectangle with a 1px
+line instead of the 2px outset border."
+  (let ((element (control-element box)))
+    (and element
+         (native-appearance-p (box-style box))
+         (eql (sref (box-style box) +-clairn-author-decorated+) 0)
+         (or (html-named element "button")
+             (and (html-named element "input")
+                  (member (control-input-type element) '("submit" "reset" "button")
+                          :test #'string=))))))
+
+(defun paint-native-button (box style x y w h)
+  "The look of NativeThemeBase::PaintButton: the fill in a rounded
+rectangle inside a 1px rounded line.  A disabled button is fainter (the
+colors are those that Chrome's pixels show over black and over white)."
+  (when (and (> w 2) (> h 2))
+    (let ((disabled (clairn.dom:has-attribute (control-element box) "disabled")))
+      (emit :rrect (+ x 1) (+ y 1) (- w 2) (- h 2)
+            (if disabled (make-color 216 216 216 0.44d0) (used-color style +background-color+))
+            (list 1d0 1d0 1d0 1d0))
+      (emit :ring x y w h (if disabled (make-color 152 152 152 0.46d0) (gray 118))
             (list 2d0 2d0 2d0 2d0)
             (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
 
@@ -911,7 +940,9 @@ of a color input, the bars of progress and meter."
              ((string= type "range")
               (paint-range element style x y w h disabled))
              ((member type '("date" "time" "datetime-local" "month" "week") :test #'string=)
-              (paint-date-icon box type x y (sref style +color+)))
+              ;; (Chrome hides the picker icon of a disabled input)
+              (unless disabled
+                (paint-date-icon box type x y (sref style +color+))))
              ((string= type "color")
               ;; a swatch in the button, 4px and 2px inside its padding
               (let ((sx (+ x (box-border-left box) (box-padding-left box) 2))

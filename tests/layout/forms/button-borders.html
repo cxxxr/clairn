@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>the borders of buttons, enabled and disabled</title>
+<style>body{font:16px sans-serif} div{margin:6px}</style>
+<!-- Chrome draws a button that the page does not decorate as a rounded rectangle with a
+     1px line (fainter when disabled), not the 2px outset border of its style -->
+<div><button>Button</button> <input type=submit> <input type=reset> <input type=button value=X></div>
+<div><button disabled>Button</button> <input type=submit disabled> <input type=reset disabled> <input type=button value=X disabled></div>
+<div><button style="border:3px solid red">styled</button> <button style="background:#cef">bg</button> <button disabled style="border-color:blue">blue</button></div>
+<div><input type=date value="2024-03-05"> <input type=date disabled value="2024-03-05"> <input type=time value="13:45:30" disabled></div>

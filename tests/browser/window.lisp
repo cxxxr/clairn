@@ -2156,6 +2156,47 @@ String(n)"))))
         (is (> (ldb (byte 8 8) (window-pixel browser (- x 6) (- y 4))) 128))))))
 
 #-clysm
+(deftest date-input-fields-have-padding
+  ;; each field of a date or time input is in a box with 1px of padding on
+  ;; each side (Chrome's ::-webkit-datetime-edit-*-field): the separator
+  ;; after the year starts 2px after the year's text; a disabled input
+  ;; has no picker icon
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><input type=date id=a value=2024-03-05><br><input type=date id=b disabled value=2024-03-05>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser)))
+         (a (clairn.dom:element-box (clairn.dom:get-element-by-id document "a")))
+         (children (clairn.layout:box-children a))
+         (year (first children)))
+    (is-equal '(:inline :text :inline :text :inline)
+              (mapcar #'clairn.layout:box-kind children))
+    (is-equal '(1d0 1d0) (list (clairn.layout:box-padding-left year)
+                               (clairn.layout:box-padding-right year)))
+    (is-equal "2024" (clairn.layout::box-text (first (clairn.layout:box-children year))))
+    ;; the calendar of the enabled input is drawn, that of the disabled one not
+    (let ((b (clairn.dom:element-box (clairn.dom:get-element-by-id document "b")))
+           (x (round (- (clairn.layout:box-width a) 2 6.6))))
+      (is (< (ldb (byte 8 8) (window-pixel browser x (+ 2 (round (/ (clairn.layout:box-height a) 2)) -5)))
+             128))
+      (is (> (ldb (byte 8 8) (window-pixel browser x (round (+ (clairn.layout:box-y b) 2
+                                                                  (/ (clairn.layout:box-height b) 2) -5))))
+             200)))))
+
+#-clysm
+(deftest buttons-drawn-with-a-thin-line
+  ;; a button that the page does not decorate is drawn as Chrome draws it:
+  ;; a 1px gray line (fainter when disabled) around the fill, not the 2px
+  ;; outset border; a decorated one keeps its CSS border
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><button style='width:60px;height:30px'></button><br><button disabled style='width:60px;height:30px'></button><br><button style='width:60px;height:30px;border-color:#00f'></button>")))
+    (flet ((pixel (x y) (logand #xFFFFFF (window-pixel browser x y))))
+      (is-equal #x767676 (pixel 0 15))
+      (is-equal #xEFEFEF (pixel 1 15))
+      ;; disabled: a faint line and fill (Chrome: 208 and 238 over white)
+      (is (<= 200 (ldb (byte 8 0) (pixel 0 45)) 215))
+      (is (<= 233 (ldb (byte 8 0) (pixel 1 45)) 243))
+      (is-equal #x0000FF (pixel 1 75)))))
+
+#-clysm
 (deftest an-indeterminate-progress-bar-moves
   ;; the piece of an indeterminate progress bar goes to and fro with the
   ;; time: where it is drawn follows *progress-phase*

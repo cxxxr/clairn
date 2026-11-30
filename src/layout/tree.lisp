@@ -191,6 +191,22 @@ digits, then the icon)."
                    (if (string= type "time") 0d0 (clairn.platform:text-width font "00")))))
     (+ (fceiling (- width 0.001d0)) (date-input-indicator-width type font-size))))
 
+(defun build-date-input-fields (box element style)
+  "Give the date or time input BOX (of ELEMENT) its fields, each in an
+anonymous inline box with 1px of padding on each side (as Chrome's
+::-webkit-datetime-edit-*-field), and the separators between them."
+  (let ((field-style (clairn.css::inherit-style style)))
+    (setf (sref field-style +padding-left+) 1d0
+          (sref field-style +padding-right+) 1d0)
+    (loop for (field separator) on (date-input-fields (date-input-type element)
+                                                      (control-value-string element))
+            by #'cddr
+          do (let ((inline (make-box :inline nil field-style)))
+               (add-child inline (make-text-box field style))
+               (add-child box inline))
+             (when separator
+               (add-child box (make-text-box separator style))))))
+
 (defun form-control-text (element)
   "The text shown in a form control, or NIL when it shows its children.
 Second value: true when it is the placeholder."
@@ -680,7 +696,9 @@ to PARENT."
                      (string= (control-input-type element) "file"))
                 (build-file-input box element style))
                (control-text
-                (cond ((plusp (length control-text))
+                (cond ((date-input-type element)
+                       (build-date-input-fields box element text-style))
+                      ((plusp (length control-text))
                        (add-child box (make-text-box control-text text-style)))
                       ((or (html-element-named element "textarea" "select")
                            (and (html-element-named element "input")
