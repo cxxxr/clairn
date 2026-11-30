@@ -123,3 +123,20 @@
   (js-all "<!doctype html><body></body>"
     "var out = []; var hex = (b) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); (async () => { const d = new TextEncoder().encode('abc'); out.push(hex(await crypto.subtle.digest('SHA-256', d))); out.push(hex(await crypto.subtle.digest({ name: 'sha-1' }, d.buffer))); out.push(hex(await crypto.subtle.digest('SHA-256', new Uint8Array(56))).slice(0, 16)); try { await crypto.subtle.digest('MD5', d); } catch (e) { out.push(e.name); } })(); 'x'" "x"
     "out.join()" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad,a9993e364706816aba3e25717850c26c9cd0d89d,d4817aa5497628e7,NotSupportedError"))
+
+(deftest streams-webidl-details
+  (js-all "<!doctype html><body><iframe></iframe></body>"
+    *streams-helpers* "x"
+    ;; the iterator's return() is named return; next() then return() without waiting
+    "const it = new ReadableStream()[Symbol.asyncIterator](); Object.getPrototypeOf(it).return.name" "return"
+    "out = []; let pulled = 0; const it2 = new ReadableStream({ pull(c) { c.enqueue(pulled++); } })[Symbol.asyncIterator](); Promise.all([it2.next(), it2.return('r')]).then(([a, b]) => out.push(a.value, b.value, b.done, pulled)); 'x'" "x"
+    "out.join()" "0,r,true,2"
+    ;; a signal of another realm, and something that is not a signal
+    "out = []; const ac = new frames[0].AbortController(); const p = new ReadableStream({ pull() { return new Promise(() => {}); } }).pipeTo(new WritableStream(), { signal: ac.signal }); ac.abort(); p.catch(e => out.push(e.name)); new ReadableStream().pipeTo(new WritableStream(), { signal: Object.create(AbortSignal.prototype) }).catch(e => out.push(e.name)); 'x'" "x"
+    "out.join()" "TypeError,AbortError"
+    ;; controller.error() right after readable.cancel(): the cancel settles first
+    "out = []; let tc; const ts = new TransformStream({ start(c) { tc = c; } }); ts.readable.cancel('c').then(() => out.push('ok'), e => out.push('rej:' + e)); tc.error('e'); ts.writable.getWriter().closed.catch(e => out.push('closed:' + e)); 'x'" "x"
+    "out.sort().join()" "closed:e,ok"
+    ;; WebIDL: members are enumerable, getters check their object
+    "[Object.keys(ReadableStream.prototype).join(), Object.keys(ReadableStream).join()].join('/')" "locked,cancel,getReader,pipeThrough,pipeTo,tee,values/from"
+    "try { ReadableStream.prototype.locked; 'no' } catch (e) { e.name }" "TypeError"))

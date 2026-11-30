@@ -500,6 +500,7 @@ const isObj = (x) => x !== null && (typeof x === \"object\" || typeof x === \"fu
 const PromiseCtor = Promise, promiseThen = Promise.prototype.then, promiseResolve = Promise.resolve, promiseReject = Promise.reject;
 const pthen = (p, f, r) => Reflect.apply(promiseThen, p, [f, r]);
 const resolved = (v) => Reflect.apply(promiseResolve, PromiseCtor, [v]);
+const newResolved = (v) => Reflect.construct(PromiseCtor, [(resolve) => resolve(v)]);
 const rejected = (e) => Reflect.apply(promiseReject, PromiseCtor, [e]);
 const abTransfer = ArrayBuffer.prototype.transfer;
 const abDetached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, \"detached\").get;
@@ -516,7 +517,7 @@ return d;
 };
 const promiseCall = (f, thisArg, ...args) => {
 if (f === undefined) return resolved(undefined);
-try { return resolved(Reflect.apply(f, thisArg, args)); } catch (e) { return rejected(e); }
+try { return newResolved(Reflect.apply(f, thisArg, args)); } catch (e) { return rejected(e); }
 };
 const getMethod = (o, name) => {
 const m = o[name];
@@ -584,8 +585,8 @@ const size = sizeOf(strategy);
 rsdcSetupFromSource(this, src, hwmOf(strategy, 1), size);
 }
 }
-get locked() { return this._reader !== undefined; }
-cancel(reason) {
+get locked() { if (!isRS(this)) throw new TypeError(\"Illegal invocation\"); return this._reader !== undefined; }
+cancel(reason = undefined) {
 if (!isRS(this)) return rejected(new TypeError(\"Illegal invocation\"));
 if (this._reader) return rejected(new TypeError(\"Cannot cancel a locked stream\"));
 return rsCancel(this, reason);
@@ -622,11 +623,16 @@ values(options = undefined) { return rsIterator(this, !!(options != null && opti
 static from(asyncIterable) { return rsFrom(asyncIterable); }
 }
 Object.defineProperty(ReadableStream.prototype, Symbol.asyncIterator, { value: ReadableStream.prototype.values, writable: true, configurable: true });
+const abortedGetter = Object.getOwnPropertyDescriptor(AbortSignal.prototype, \"aborted\").get;
+const isAbortSignal = (x) => {
+if (!isObj(x)) return false;
+try { Reflect.apply(abortedGetter, x, []); return true; } catch (e) { return false; }
+};
 const pipeOptions = (options) => {
 if (options == null) options = {};
 const preventAbort = !!options.preventAbort, preventCancel = !!options.preventCancel, preventClose = !!options.preventClose;
 const signal = options.signal;
-if (signal !== undefined && !(signal instanceof AbortSignal)) throw new TypeError(\"Failed to execute 'pipeTo' on 'ReadableStream': Failed to read the 'signal' property from 'StreamPipeOptions': Failed to convert value to 'AbortSignal'.\");
+if (signal !== undefined && !isAbortSignal(signal)) throw new TypeError(\"Failed to execute 'pipeTo' on 'ReadableStream': Failed to read the 'signal' property from 'StreamPipeOptions': Failed to convert value to 'AbortSignal'.\");
 return [preventClose, preventAbort, preventCancel, signal];
 };
 const rsCreate = (start, pull, cancel, hwm = 1, size = () => 1) => {
@@ -723,18 +729,20 @@ if (!isRS(stream)) throw new TypeError(\"Failed to construct 'ReadableStreamDefa
 readerInit(this, stream);
 this._readRequests = [];
 }
-get closed() { return this._closed.promise; }
-cancel(reason) {
+get closed() { return hasOwn(this, \"_readRequests\") ? this._closed.promise : rejected(new TypeError(\"Illegal invocation\")); }
+cancel(reason = undefined) {
+if (!hasOwn(this, \"_readRequests\")) return rejected(new TypeError(\"Illegal invocation\"));
 if (!this._stream) return rejected(new TypeError(\"This readable stream reader has been released and cannot be used to cancel its previous owner stream\"));
 return readerCancel(this, reason);
 }
 read() {
+if (!hasOwn(this, \"_readRequests\")) return rejected(new TypeError(\"Illegal invocation\"));
 if (!this._stream) return rejected(new TypeError(\"This readable stream reader has been released and cannot be used to read from its previous owner stream\"));
 const d = deferred();
 defaultReaderRead(this, readRequest(d));
 return d.promise;
 }
-releaseLock() { if (this._stream) defaultReaderRelease(this); }
+releaseLock() { if (!hasOwn(this, \"_readRequests\")) throw new TypeError(\"Illegal invocation\"); if (this._stream) defaultReaderRelease(this); }
 }
 class ReadableStreamBYOBReader {
 constructor(stream) {
@@ -743,8 +751,9 @@ if (!isRBC(stream._controller)) throw new TypeError(\"Cannot use a BYOB reader w
 readerInit(this, stream);
 this._readIntoRequests = [];
 }
-get closed() { return this._closed.promise; }
-cancel(reason) {
+get closed() { return isBYOBReader(this) ? this._closed.promise : rejected(new TypeError(\"Illegal invocation\")); }
+cancel(reason = undefined) {
+if (!isBYOBReader(this)) return rejected(new TypeError(\"Illegal invocation\"));
 if (!this._stream) return rejected(new TypeError(\"This readable stream reader has been released and cannot be used to cancel its previous owner stream\"));
 return readerCancel(this, reason);
 }
@@ -765,6 +774,7 @@ else rbcPullInto(s._controller, view, min, readRequest(d));
 return d.promise;
 }
 releaseLock() {
+if (!isBYOBReader(this)) throw new TypeError(\"Illegal invocation\");
 if (!this._stream) return;
 readerRelease(this);
 const reqs = this._readIntoRequests;
@@ -780,11 +790,11 @@ close() {
 if (!rsdcCanClose(this)) throw new TypeError(\"Failed to execute 'close' on 'ReadableStreamDefaultController': Cannot close a readable stream that has already been requested to be closed\");
 rsdcClose(this);
 }
-enqueue(chunk) {
+enqueue(chunk = undefined) {
 if (!rsdcCanClose(this)) throw new TypeError(\"Failed to execute 'enqueue' on 'ReadableStreamDefaultController': Cannot enqueue a chunk into a readable stream that is closed or has been requested to be closed\");
 rsdcEnqueue(this, chunk);
 }
-error(e) { rsdcError(this, e); }
+error(e = undefined) { rsdcError(this, e); }
 [CancelSteps](reason) { resetQueue(this); const r = this._cancelAlgorithm(reason); rsdcClearAlgorithms(this); return r; }
 [PullSteps](req) {
 const s = this._stream;
@@ -851,7 +861,7 @@ c._strategySize = size; c._hwm = hwm;
 c._pullAlgorithm = pull; c._cancelAlgorithm = cancel;
 s._controller = c;
 const r = start(c);
-pthen(resolved(r), () => { c._started = true; rsdcPullIfNeeded(c); }, (e) => rsdcError(c, e));
+pthen(newResolved(r), () => { c._started = true; rsdcPullIfNeeded(c); }, (e) => rsdcError(c, e));
 };
 const rsdcSetupFromSource = (s, src, hwm, size) => {
 const cancel = getMethod(src, \"cancel\"), pull = getMethod(src, \"pull\"), start = getMethod(src, \"start\");
@@ -859,8 +869,9 @@ rsdcSetup(s, (c) => (start ? Reflect.apply(start, src, [c]) : undefined), () => 
 };
 class ReadableStreamBYOBRequest {
 constructor() { illegal(); }
-get view() { return this._view; }
+get view() { if (!hasOwn(this, \"_view\")) throw new TypeError(\"Illegal invocation\"); return this._view; }
 respond(bytesWritten) {
+if (arguments.length < 1) throw new TypeError(\"Failed to execute 'respond' on 'ReadableStreamBYOBRequest': 1 argument required, but only 0 present.\");
 if (!this._controller) throw new TypeError(\"This BYOB request has been invalidated\");
 if (isDetached(this._view.buffer)) throw new TypeError(\"The BYOB request's buffer has been detached and so cannot be used as a response\");
 rbcRespond(this._controller, Number(bytesWritten));
@@ -874,7 +885,7 @@ rbcRespondWithNewView(this._controller, view);
 }
 class ReadableByteStreamController {
 constructor() { illegal(); }
-get byobRequest() { return rbcGetBYOBRequest(this); }
+get byobRequest() { if (!isRBC(this)) throw new TypeError(\"Illegal invocation\"); return rbcGetBYOBRequest(this); }
 get desiredSize() { return rbcDesiredSize(this); }
 close() {
 if (this._closeRequested) throw new TypeError(\"The stream has already been closed; do not close it again!\");
@@ -889,7 +900,7 @@ if (this._closeRequested) throw new TypeError(\"stream is closed or draining\");
 if (this._stream._state !== \"readable\") throw new TypeError(\"The stream (in \" + this._stream._state + \" state) is not in the readable state and cannot be enqueued to\");
 rbcEnqueue(this, chunk);
 }
-error(e) { rbcError(this, e); }
+error(e = undefined) { rbcError(this, e); }
 [CancelSteps](reason) {
 rbcClearPendingPullIntos(this);
 resetQueue(this);
@@ -930,7 +941,7 @@ c._autoAllocateChunkSize = auto;
 c._pendingPullIntos = [];
 s._controller = c;
 const r = start(c);
-pthen(resolved(r), () => { c._started = true; rbcPullIfNeeded(c); }, (e) => rbcError(c, e));
+pthen(newResolved(r), () => { c._started = true; rbcPullIfNeeded(c); }, (e) => rbcError(c, e));
 };
 const rbcSetupFromSource = (s, src, hwm) => {
 const autoValue = src.autoAllocateChunkSize;
@@ -1299,10 +1310,12 @@ const reader = this._reader;
 const d = deferred();
 defaultReaderRead(reader, {
 chunk: (value) => d.resolve({ value, done: false }),
-close: () => { this._finished = true; defaultReaderRelease(reader); d.resolve({ value: undefined, done: true }); },
-error: (e) => { this._finished = true; defaultReaderRelease(reader); d.reject(e); },
+close: () => { defaultReaderRelease(reader); d.resolve({ value: undefined, done: true }); },
+error: (e) => { defaultReaderRelease(reader); d.reject(e); },
 });
-return d.promise;
+return pthen(d.promise,
+(r) => { this._ongoing = undefined; if (r.done) this._finished = true; return r; },
+(e) => { this._ongoing = undefined; this._finished = true; throw e; });
 };
 this._ongoing = this._ongoing ? pthen(this._ongoing, step, step) : step();
 return this._ongoing;
@@ -1310,22 +1323,24 @@ return this._ongoing;
 writable: true, configurable: true, enumerable: true,
 },
 return: {
-value: function (value) {
+value: {
+return(value) {
 const step = () => {
-if (this._finished) return resolved({ value, done: true });
+if (this._finished) return resolved(undefined);
 this._finished = true;
 const reader = this._reader;
 if (!this._preventCancel) {
 const r = readerCancel(reader, value);
 defaultReaderRelease(reader);
-return pthen(r, () => ({ value, done: true }));
+return r;
 }
 defaultReaderRelease(reader);
-return resolved({ value, done: true });
+return resolved(undefined);
 };
 this._ongoing = this._ongoing ? pthen(this._ongoing, step, step) : step();
-return this._ongoing;
+return pthen(this._ongoing, () => ({ value, done: true }));
 },
+}.return,
 writable: true, configurable: true, enumerable: true,
 },
 [Symbol.toStringTag]: { value: \"ReadableStream AsyncIterator\", configurable: true },
@@ -1390,12 +1405,14 @@ initWS(this);
 wsdcSetup(this, (c) => (start ? Reflect.apply(start, snk, [c]) : undefined), (chunk) => promiseCall(write, snk, chunk, this._controller),
 () => promiseCall(close, snk), (r) => promiseCall(abort, snk, r), hwm, size);
 }
-get locked() { return this._writer !== undefined; }
-abort(reason) {
+get locked() { if (!isWS(this)) throw new TypeError(\"Illegal invocation\"); return this._writer !== undefined; }
+abort(reason = undefined) {
+if (!isWS(this)) return rejected(new TypeError(\"Illegal invocation\"));
 if (this._writer) return rejected(new TypeError(\"Failed to execute 'abort' on 'WritableStream': Cannot abort a locked stream\"));
 return wsAbort(this, reason);
 }
 close() {
+if (!isWS(this)) return rejected(new TypeError(\"Illegal invocation\"));
 if (this._writer) return rejected(new TypeError(\"Failed to execute 'close' on 'WritableStream': Cannot close a locked stream\"));
 if (wsCloseQueuedOrInFlight(this)) return rejected(new TypeError(\"Failed to execute 'close' on 'WritableStream': Cannot close a stream that has already been closed\"));
 return wsClose(this);
@@ -1507,24 +1524,27 @@ this._ready = rejectedDeferred(stream._storedError);
 this._closed = rejectedDeferred(stream._storedError);
 }
 }
-get closed() { return this._closed.promise; }
+get closed() { return hasOwn(this, \"_ready\") ? this._closed.promise : rejected(new TypeError(\"Illegal invocation\")); }
 get desiredSize() {
 if (!this._stream) throw new TypeError(\"Failed to read the 'desiredSize' property from 'WritableStreamDefaultWriter': This writable stream writer has been released and cannot be used to get the desired size\");
 return writerGetDesiredSize(this);
 }
-get ready() { return this._ready.promise; }
-abort(reason) {
+get ready() { return hasOwn(this, \"_ready\") ? this._ready.promise : rejected(new TypeError(\"Illegal invocation\")); }
+abort(reason = undefined) {
+if (!hasOwn(this, \"_ready\")) return rejected(new TypeError(\"Illegal invocation\"));
 if (!this._stream) return rejected(new TypeError(\"This writable stream writer has been released and cannot be used to abort\"));
 return wsAbort(this._stream, reason);
 }
 close() {
+if (!hasOwn(this, \"_ready\")) return rejected(new TypeError(\"Illegal invocation\"));
 const s = this._stream;
 if (!s) return rejected(new TypeError(\"This writable stream writer has been released and cannot be used to close\"));
 if (wsCloseQueuedOrInFlight(s)) return rejected(new TypeError(\"Cannot close an already-closing stream\"));
 return wsClose(s);
 }
-releaseLock() { if (this._stream) writerRelease(this); }
-write(chunk) {
+releaseLock() { if (!hasOwn(this, \"_ready\")) throw new TypeError(\"Illegal invocation\"); if (this._stream) writerRelease(this); }
+write(chunk = undefined) {
+if (!hasOwn(this, \"_ready\")) return rejected(new TypeError(\"Illegal invocation\"));
 if (!this._stream) return rejected(new TypeError(\"This writable stream writer has been released and cannot be used to write\"));
 return writerWrite(this, chunk);
 }
@@ -1568,7 +1588,7 @@ const closeSentinel = {};
 class WritableStreamDefaultController {
 constructor() { illegal(); }
 get signal() { return this._abortController.signal; }
-error(e) { if (this._stream._state === \"writable\") wsdcError(this, e); }
+error(e = undefined) { if (this._stream._state === \"writable\") wsdcError(this, e); }
 }
 const wsdcSetup = (s, start, write, close, abort, hwm, size) => {
 const c = Object.create(WritableStreamDefaultController.prototype);
@@ -1581,7 +1601,7 @@ c._strategySize = size; c._hwm = hwm;
 c._writeAlgorithm = write; c._closeAlgorithm = close; c._abortAlgorithm = abort;
 wsUpdateBackpressure(s, wsdcGetBackpressure(c));
 const r = start(c);
-pthen(resolved(r), () => { c._started = true; wsdcAdvanceQueueIfNeeded(c); }, (e) => { c._started = true; wsDealWithRejection(s, e); });
+pthen(newResolved(r), () => { c._started = true; wsdcAdvanceQueueIfNeeded(c); }, (e) => { c._started = true; wsDealWithRejection(s, e); });
 };
 const wsdcClearAlgorithms = (c) => { c._writeAlgorithm = nothing; c._closeAlgorithm = nothing; c._abortAlgorithm = nothing; c._strategySize = undefined; };
 const wsdcClose = (c) => { enqueueSized(c, closeSentinel, 0); wsdcAdvanceQueueIfNeeded(c); };
@@ -1717,8 +1737,8 @@ transform ? (chunk) => promiseCall(transform, t, chunk, c) : (chunk) => { try { 
 () => promiseCall(flush, t, c), (r) => promiseCall(cancel, t, r));
 if (start) startDone.resolve(Reflect.apply(start, t, [c])); else startDone.resolve(undefined);
 }
-get readable() { return this._readable; }
-get writable() { return this._writable; }
+get readable() { if (!hasOwn(this, \"_readable\")) throw new TypeError(\"Illegal invocation\"); return this._readable; }
+get writable() { if (!hasOwn(this, \"_readable\")) throw new TypeError(\"Illegal invocation\"); return this._writable; }
 }
 const tsInit = (s, startPromise, wHwm, wSize, rHwm, rSize) => {
 s._writable = wsCreate(() => startPromise, (chunk) => tsSinkWrite(s, chunk), () => tsSinkClose(s), (r) => tsSinkAbort(s, r), wHwm, wSize);
@@ -1738,8 +1758,8 @@ s._backpressure = bp;
 class TransformStreamDefaultController {
 constructor() { illegal(); }
 get desiredSize() { return rsdcDesiredSize(this._stream._readable._controller); }
-enqueue(chunk) { tsdcEnqueue(this, chunk); }
-error(e) { tsError(this._stream, e); }
+enqueue(chunk = undefined) { tsdcEnqueue(this, chunk); }
+error(e = undefined) { tsError(this._stream, e); }
 terminate() { tsdcTerminate(this); }
 }
 const tsdcSetup = (s, c, transform, flush, cancel) => {
@@ -1807,13 +1827,13 @@ o._hwm = Number(init.highWaterMark);
 };
 class CountQueuingStrategy {
 constructor(init) { strategyInit(this, init, \"CountQueuingStrategy\"); }
-get highWaterMark() { return this._hwm; }
-get size() { return countSize; }
+get highWaterMark() { if (!hasOwn(this, \"_hwm\")) throw new TypeError(\"Illegal invocation\"); return this._hwm; }
+get size() { if (!hasOwn(this, \"_hwm\")) throw new TypeError(\"Illegal invocation\"); return countSize; }
 }
 class ByteLengthQueuingStrategy {
 constructor(init) { strategyInit(this, init, \"ByteLengthQueuingStrategy\"); }
-get highWaterMark() { return this._hwm; }
-get size() { return byteLengthSize; }
+get highWaterMark() { if (!hasOwn(this, \"_hwm\")) throw new TypeError(\"Illegal invocation\"); return this._hwm; }
+get size() { if (!hasOwn(this, \"_hwm\")) throw new TypeError(\"Illegal invocation\"); return byteLengthSize; }
 }
 class TextEncoderStream {
 constructor() {
@@ -1900,8 +1920,13 @@ get writable() { return this._ts.writable; }
 for (const C of [CompressionStream, DecompressionStream, ReadableStream, ReadableStreamDefaultReader, ReadableStreamBYOBReader, ReadableStreamDefaultController,
 ReadableByteStreamController, ReadableStreamBYOBRequest, WritableStream, WritableStreamDefaultWriter,
 WritableStreamDefaultController, TransformStream, TransformStreamDefaultController,
-CountQueuingStrategy, ByteLengthQueuingStrategy, TextEncoderStream, TextDecoderStream])
+CountQueuingStrategy, ByteLengthQueuingStrategy, TextEncoderStream, TextDecoderStream]) {
+for (const o of [C, C.prototype])
+for (const k of Object.getOwnPropertyNames(o))
+if (k !== \"constructor\" && k !== \"prototype\" && k !== \"length\" && k !== \"name\")
+Object.defineProperty(o, k, { enumerable: true });
 def(C.name, C);
+}
 const bytesStream = (bytes) => rsCreateBytes((c) => { if (bytes.length) rbcEnqueue(c, bytes.slice()); rbcClose(c); }, nothing, nothing);
 const readAllBytes = (stream) => new Promise((resolve, reject) => {
 const reader = new ReadableStreamDefaultReader(stream);

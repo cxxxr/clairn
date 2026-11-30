@@ -58,7 +58,10 @@ is not called for the others: it changes what some tests see).")
              ((and *generated* (string= path (car *generated*)))
               (values 200 "OK" headers (string-to-utf8 (cdr *generated*)) url))
              (t
-              (let ((file (concat *root* path)))
+              ;; (wptserve's alias)
+              (let ((file (concat *root* (if (string= path "resources/WebIDLParser.js")
+                                             "resources/webidl2/lib/webidl2.js"
+                                             path))))
                 (if (and (probe-file file) (pathname-name (probe-file file)))
                     (values 200 "OK" headers (clairn.platform:read-file-octets file) url)
                     (values 404 "Not Found" headers (string-to-utf8 "not found") url)))))))
