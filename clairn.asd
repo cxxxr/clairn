@@ -12,11 +12,6 @@
 ;;; is src/encoding/decode.lisp).  The parts not moved yet are listed below as
 ;;; ever; register-system-packages names the system of their packages.
 
-(defsystem "clairn/util"
-  :description "Small utilities shared by every part"
-  :pathname "src/"
-  :components ((:file "util")))
-
 (register-system-packages "clairn/util" '(:clairn.util))
 (register-system-packages "clairn/core" '(:clairn.platform))
 
@@ -26,6 +21,8 @@
                (:feature :sbcl "cffi")
                (:feature :sbcl "sb-bsd-sockets")
                "clairn/util"
+               "clairn/url"
+               "clairn/json"
                "clairn/encoding"
                "clairn/bidi"
                "clairn/compress")
@@ -33,8 +30,6 @@
   :serial t
   :components ((:file "stages")
                (:file "test")
-               (:file "url")
-               (:file "json")
                (:module "platform"
                 :serial t
                 :components ((:file "package")

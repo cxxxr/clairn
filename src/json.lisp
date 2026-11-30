@@ -3,11 +3,12 @@
 ;;;; Objects are alists with string keys (in order), arrays are lists,
 ;;;; true and false are T and NIL, null is :NULL.
 
-(defpackage :clairn.json
+(defpackage :clairn/json
+  (:nicknames :clairn.json)
   (:use :cl :clairn.util)
   (:export #:parse-json #:json-get #:write-json #:json-string))
 
-(in-package :clairn.json)
+(in-package :clairn/json)
 
 (defun parse-json (string &key (start 0))
   "Parse the JSON text in STRING.  Signals an error when it is malformed."

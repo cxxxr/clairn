@@ -1,6 +1,7 @@
 ;;;; URL parsing and serialization after the WHATWG URL Standard.
 
-(defpackage :clairn.url
+(defpackage :clairn/url
+  (:nicknames :clairn.url)
   (:use :cl :clairn.util)
   (:export #:url #:url-p #:parse-url #:url-string #:copy-url
            #:url-scheme #:url-username #:url-password #:url-host #:url-port
@@ -11,7 +12,7 @@
            #:default-port #:url-equal #:url-filename
            #:form-urlencode))
 
-(in-package :clairn.url)
+(in-package :clairn/url)
 
 (defstruct (url (:constructor %make-url))
   (scheme "" :type string)
