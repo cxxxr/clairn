@@ -614,6 +614,46 @@ no fallback."
         (resolve (car pair))))
     vars))
 
+;;; Two styles are compared (EQUALP) on each restyle of each element.  Their
+;;; custom properties are VARS made again for each element that declares
+;;; some, and the elements below share them: EQUALP compared the tables of
+;;; all the ancestors again for each element (on a page with a thousand
+;;; variables, most of the time of the restyle).  A VARS does not change
+;;; once made (MAKE-ELEMENT-VARS), so the answer for a pair is kept.
+
+(defvar *same-vars* '()
+  "The pairs of VARS compared last: a list of (a b . same-p).")
+
+(defun same-vars-p (a b)
+  "(EQUALP A B) for two values of the custom properties (VARS or NIL)."
+  (when (eq a b) (return-from same-vars-p t))
+  (unless (and (vars-p a) (vars-p b)) (return-from same-vars-p (equalp a b)))
+  (dolist (entry *same-vars*)
+    (when (and (eq (car entry) a) (eq (cadr entry) b))
+      (return-from same-vars-p (cddr entry))))
+  (let ((same (loop for x = a then (vars-parent x)
+                    for y = b then (vars-parent y)
+                    do (cond ((eq x y) (return t))
+                             ((not (and (vars-p x) (vars-p y))) (return (equalp x y)))
+                             ((not (and (equalp (vars-table x) (vars-table y))
+                                        (equalp (vars-texts x) (vars-texts y))))
+                              (return nil))))))
+    (push (list* a b same) *same-vars*)
+    (when (> (length *same-vars*) 32)
+      (setf *same-vars* (subseq *same-vars* 0 16)))
+    same))
+
+(defun same-style-p (old new)
+  "(EQUALP OLD NEW) for two styles (or NIL)."
+  (if (and (simple-vector-p old) (simple-vector-p new))
+      (and (= (length old) (length new))
+           (dotimes (i (length old) t)
+             (let ((a (svref old i)) (b (svref new i)))
+               (unless (or (eq a b)
+                           (if (vars-p a) (same-vars-p a b) (equalp a b)))
+                 (return nil)))))
+      (equalp old new)))
+
 (defun style-custom-property (style name)
   "The value (component values) of the custom property NAME, or NIL."
   (lookup-var (style-ref style +custom-properties+) name))
@@ -1421,7 +1461,7 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
 (defun note-style-change (element old old-pseudo new)
   "Record on *STYLE-CHANGES* how the style of ELEMENT went from OLD to NEW."
   (let ((pseudo-anims (some #'anim-pseudo (getf (clairn.dom:node-plist element) :animations))))
-    (unless (equalp old new)
+    (unless (same-style-p old new)
       (push (list element old new nil) *style-changes*))
     (unless (equal old-pseudo (getf (clairn.dom:node-plist element) :pseudo-entries))
       (push (list element old new :pseudo-entries) *style-changes*))
@@ -1550,7 +1590,7 @@ True when a style (or the set of rules for a pseudo-element) changed."
                    (let ((old (clairn.dom:element-style node))
                           (old-pseudo (getf (clairn.dom:node-plist node) :pseudo-entries))
                           (style (compute-element-style engine node (parent-style-of node))))
-                     (unless (and (equalp old style)
+                     (unless (and (same-style-p old style)
                                   (equal old-pseudo
                                          (getf (clairn.dom:node-plist node) :pseudo-entries))
                                   ;; (an animation of a pseudo-element of it may move it)
