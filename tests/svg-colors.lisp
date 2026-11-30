@@ -31,3 +31,20 @@
              "<style>.navy { fill: navy } a:hover{stroke:purple}</style><g class=\"navy\"/>"))
   (is-equal "<style><![CDATA[ rect { fill: #00ff00 } ]]></style>"
             (svg-with-hex-colors "<style><![CDATA[ rect { fill: lime } ]]></style>")))
+
+(deftest svg-color-functions-as-hex
+  ;; hsl() and the rgb() forms nanosvg does not read become #rrggbb
+  (is-equal "<rect fill=\"#e61919\"/>" (svg-with-hex-colors "<rect fill=\"hsl(0,80%,50%)\"/>"))
+  (is-equal "<rect fill=\"#00ff00\"/>" (svg-with-hex-colors "<rect fill=\"HSL(120deg 100% 50%)\"/>"))
+  (is-equal "<rect fill=\"#0000ff\"/>" (svg-with-hex-colors "<rect fill=\"hsl(0.6666667turn, 100%, 50%)\"/>"))
+  (is-equal "<rect fill=\"#ff8000\"/>" (svg-with-hex-colors "<rect fill=\"rgb(255 128 0)\"/>"))
+  (is-equal "<rect stroke=\"#ff0000\"/>" (svg-with-hex-colors "<rect stroke=\"rgb(255.0,0,0)\"/>"))
+  ;; with alpha: the opacity property as well
+  (is-equal "<rect fill=\"#ff0000\" fill-opacity=\"0.500\"/>"
+            (svg-with-hex-colors "<rect fill=\"rgba(255,0,0,0.5)\"/>"))
+  (is-equal "<rect style=\"fill:#0000ff;fill-opacity:0.250\"/>"
+            (svg-with-hex-colors "<rect style=\"fill:hsl(240 100% 50% / 25%)\"/>"))
+  (is-equal "<rect fill=\"none\"/>" (svg-with-hex-colors "<rect fill=\"rgba(0,0,0,0)\"/>"))
+  ;; what is not a color stays
+  (is-equal "<rect fill=\"hsl(var(--h),50%,50%)\"/>"
+            (svg-with-hex-colors "<rect fill=\"hsl(var(--h),50%,50%)\"/>")))
