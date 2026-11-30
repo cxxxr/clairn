@@ -926,6 +926,27 @@ inside its padding box."
                  canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b))
               (clairn.platform:canvas-pop-clip canvas))))))))
 
+(defun draw-editable-caret (browser canvas)
+  "The caret of the editing host (contenteditable) that has the focus,
+where the selection is collapsed in it: a line 1px wide in the color of
+the text there (or its caret-color)."
+  (let ((window (browser-window browser))
+        (page (browser-page browser)))
+    (when (and window page (page-boxes page) (null (browser-error browser)))
+      (multiple-value-bind (node offset upstream) (clairn.script:editable-caret window)
+        (let* ((sx (browser-scroll-x browser)) (sy (browser-scroll-y browser))
+               (rect (and node (clairn.layout:editable-caret-rect node offset :upstream upstream
+                                                                              :scroll-x sx
+                                                                              :scroll-y sy)))
+               (element (and node (if (clairn.dom:element-p node)
+                                      node
+                                      (clairn.dom:node-parent node)))))
+          (when (and rect (clairn.dom:element-p element))
+            (destructuring-bind (x y w h) rect
+              (multiple-value-bind (r g b) (caret-color element)
+                (clairn.platform:canvas-fill-rect
+                 canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b)))))))))
+
 (defun caret-color (element)
   "The color of the caret in ELEMENT: its caret-color, or (auto) the color
 of its text.  Red, green and blue."
@@ -954,6 +975,7 @@ of its text.  Red, green and blue."
                                              :origin-y (coerce +toolbar-height+ 'double-float))))
     (draw-selection browser canvas)
     (draw-control-selection browser canvas)
+    (draw-editable-caret browser canvas)
     (clairn.platform:canvas-pop-clip canvas)
     (draw-select-list browser canvas)
     (draw-scrollbar browser canvas)
@@ -1187,7 +1209,10 @@ True when a selection is being made (dragging changes it)."
       ((and node (user-select-none-p node)) nil)
       (t
        (multiple-value-bind (text offset) (page-text-position browser x y)
-         (cond (text
+         (cond ((and (not shift)
+                     (clairn.script:user-select-in-editing-host window node text))
+                t)
+               (text
                 (clairn.script:user-select-at window text offset :extend shift
                                                                   :word (eql count 2))
                 t)

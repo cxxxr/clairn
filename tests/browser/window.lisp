@@ -1583,6 +1583,83 @@ shown as they end."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest home-and-end-in-a-textarea-go-to-the-ends-of-the-rows-as-drawn
+  ;; as Chrome: Home and End go to the start and the end of the row as it
+  ;; is drawn (a line that wraps has several); at the end of a row that
+  ;; wraps the caret stays on that row
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><textarea id=ta cols=10 style='font:16px monospace'>aaaa bbbb cccc dd</textarea>"
+                '("click-on #ta" "key Ctrl+Home" "key End" "eval ta.selectionStart"
+                  "key Home" "eval ta.selectionStart"
+                  "key Down" "key Home" "eval ta.selectionStart"
+                  "key End" "eval ta.selectionStart"
+                  "key Up" "eval ta.selectionStart"
+                  "key End" "key Shift+Home" "eval ta.selectionStart + ',' + ta.selectionEnd"
+                  "key Ctrl+Home" "key End" "type X" "eval ta.value"))))
+    (is-equal '("10" "0" "10" "17" "7" "0,10" "aaaa bbbb Xcccc dd")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest the-keys-in-contenteditable-go-by-the-lines-as-drawn
+  ;; as Chrome: Up and Down go to the line above or below as drawn (the
+  ;; x where they began is kept; from the last line to the end), Home and
+  ;; End to the ends of the line as drawn, Ctrl+Left and Ctrl+Right by
+  ;; words (the end of a block is a stop of its own), Ctrl+End to the end
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><div id=e contenteditable style='width:100px;font:16px monospace'>aaaa bbbb cccc dd<div><br></div><div>ee <b>ff</b> gg.hh, ii</div></div><script>function P(){var s=getSelection();var n=s.focusNode;return (n.nodeType==3?n.data.slice(0,2):n.nodeName)+':'+s.focusOffset}</script>"
+                '("click-on #e" "key Ctrl+Home"
+                  "key Down" "eval P()" "key Down" "eval P()" "key Down" "eval P()"
+                  "key Down" "eval P()" "key Down" "eval P()"
+                  "key Up" "eval P()" "key Up" "eval P()" "key Up" "eval P()"
+                  "key Ctrl+Home" "key Right" "key Right" "key Down" "eval P()"
+                  "key Down" "eval P()" "key Down" "eval P()"
+                  "key Ctrl+Home" "key Ctrl+Right" "eval P()" "key Ctrl+Right" "eval P()"
+                  "key Ctrl+Right" "eval P()" "key Ctrl+Right" "eval P()"
+                  "key Ctrl+Right" "eval P()" "key Ctrl+Right" "eval P()"
+                  "key Ctrl+Right" "eval P()" "key Ctrl+Right" "eval P()"
+                  "key Ctrl+Right" "eval P()"
+                  "key Ctrl+Left" "eval P()" "key Ctrl+Left" "eval P()"
+                  "key Ctrl+Left" "eval P()" "key Ctrl+Left" "eval P()"
+                  "key Ctrl+Home" "key End" "eval P()" "key Home" "eval P()"
+                  "key Down" "key End" "eval P()"
+                  "key Ctrl+End" "eval P()" "key Shift+Ctrl+Left"
+                  "eval getSelection().toString()"))))
+    (is-equal '("aa:10" "DIV:0" "ee:0" " g:8" " g:10" "ee:0" "DIV:0" "aa:10"
+                "aa:12" "DIV:0" "ee:2"
+                "aa:4" "aa:9" "aa:14" "aa:17" "DIV:0" "ee:0" "ee:2" "ff:2" " g:3"
+                " g:1" "ee:3" "ee:0" "DIV:0"
+                "aa:10" "aa:0" "aa:17" " g:10" "ii")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest contenteditable-draws-its-caret
+  ;; the caret of a focused contenteditable is a line 1px wide in its
+  ;; caret-color; at the end of a line that wraps it is drawn there; in an
+  ;; empty one (clicked) at the start of its content
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=e contenteditable style='width:100px;font:16px monospace;outline:none;color:blue;caret-color:red'>aaaa bbbb cccc</div><div id=f contenteditable style='margin-top:10px;font:16px monospace;outline:none;caret-color:red;height:30px'></div>")))
+    (browser-js browser "e.focus(); getSelection().collapse(e.firstChild, 0)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 0 8))
+    (clairn.browser:browser-event browser '(:key :end))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "10" (browser-js browser "String(getSelection().focusOffset)"))
+    (is-equal #xFF0000 (window-pixel browser 72 8))
+    (is (/= #xFF0000 (window-pixel browser 0 27)))
+    (clairn.browser:browser-event browser '(:key :right))
+    (clairn.browser:browser-event browser '(:key :left))
+    (clairn.browser::browser-run-loop browser)
+    (is (/= #xFF0000 (window-pixel browser 72 8)))
+    (is-equal #xFF0000 (window-pixel browser 0 27))
+    (browser-js browser "f.focus(); getSelection().collapse(f, 0)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 0 66)))
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><div id=e contenteditable>x</div><div id=f contenteditable style='height:30px'></div>"
+                '("click-on #f" "eval getSelection().anchorNode.id + document.activeElement.id"))))
+    (is-equal '("ff") (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest a-text-field-draws-its-caret
   ;; the caret of a focused text field is a line 1px wide in the color of
   ;; the text (or caret-color), also in an empty field; it is not a "|"

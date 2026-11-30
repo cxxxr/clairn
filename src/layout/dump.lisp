@@ -811,13 +811,7 @@ wraps there).  NIL when the control shows no text."
                (end (line-end index))
                (rows (control-line-rows element raw start end))
                ;; the row of the caret
-               (k (let ((best nil) (best-dy 0d0))
-                    (loop for row in rows
-                          for i from 0
-                          do (let ((dy (abs (- (first row) (second caret)))))
-                               (when (or (null best) (< dy best-dy))
-                                 (setf best i best-dy dy))))
-                    best)))
+               (k (nearest-row rows (second caret))))
           (ecase direction
             (:up
              (cond ((and k (plusp k)) (at-row rows (1- k) x))
@@ -835,6 +829,36 @@ wraps there).  NIL when the control shows no text."
                         (if below
                             (at-row below 0 x)
                             (values after x nil))))))))))))
+
+(defun control-row-edge-index (element raw index direction)
+  "Home or End (DIRECTION :home, :end) from the caret before the character
+INDEX of RAW, the text that the form control ELEMENT shows: as Chrome, to
+the start or the end of the row (the line as drawn) of the caret.  Second
+value: true when the caret belongs to the end of that row (the line wraps
+there).  NIL when the control shows no text."
+  (let* ((n (length raw))
+         (index (max 0 (min index n)))
+         (caret (control-caret-rect element raw index)))
+    (when caret
+      (let* ((newline (position #\Newline raw :end index :from-end t))
+             (start (if newline (1+ newline) 0))
+             (end (or (position #\Newline raw :start index) n))
+             (rows (control-line-rows element raw start end))
+             (k (nearest-row rows (second caret))))
+        (cond ((null k) (values (if (eq direction :home) start end) nil))
+              ((eq direction :home) (values (second (nth k rows)) nil))
+              (t (values (third (nth k rows)) (< k (1- (length rows))))))))))
+
+(defun nearest-row (rows y)
+  "The position in ROWS (lists whose first is their top) of the one whose
+top is nearest to Y, or NIL."
+  (let ((best nil) (best-dy 0d0))
+    (loop for row in rows
+          for i from 0
+          do (let ((dy (abs (- (first row) y))))
+               (when (or (null best) (< dy best-dy))
+                 (setf best i best-dy dy))))
+    best))
 
 (defun scroll-text-area (box raw index)
   "The textarea BOX has the focus and its caret moved to before the
@@ -872,6 +896,229 @@ kept on its element (:scroll)."
                         (remf (clairn.dom:node-plist element) :scroll)
                         (setf (getf (clairn.dom:node-plist element) :scroll)
                               (cons nx ny)))))))))))))
+
+;;; ---- the caret in an editing host (contenteditable)
+;;;
+;;; A place of the caret is a text node and an index in its data, or an
+;;; element without content (a <br>, an image) and 0 (before it) or 1
+;;; (after it).
+
+(defun caret-pieces (node scroll-x scroll-y)
+  "The fragments that show NODE (a text node, or an element without
+content), top first: lists (BOX FRAG MAP X Y), MAP the TEXT-OFFSET-MAP of
+a text box (NIL for an element), X Y where the fragment is (page
+coordinates)."
+  (let ((pieces '()))
+    (flet ((add (box map)
+             (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+               (dolist (frag (box-fragments box))
+                 (when (eq (frag-kind frag) :text)
+                   (push (list box frag map (+ ox (frag-x frag)) (+ oy (frag-y frag)))
+                         pieces))))))
+      (if (text-p node)
+          (dolist (box (text-node-boxes node))
+            (add box (text-offset-map box)))
+          (let ((box (element-box node)))
+            (when (and box (eq (box-kind box) :br) (box-container box))
+              (add box nil)))))
+    (stable-sort (nreverse pieces)
+                 (lambda (a b) (or (< (fifth a) (fifth b))
+                                   (and (= (fifth a) (fifth b)) (< (fourth a) (fourth b))))))))
+
+(defun piece-processed-index (piece offset)
+  "The index in the text of the box of PIECE (one of CARET-PIECES) of the
+character OFFSET of its text node."
+  (let ((map (third piece)))
+    (or (position-if (lambda (r) (>= r offset)) map) (1- (length map)))))
+
+(defun piece-x-at (piece at)
+  "The x of the caret before the character AT of the text of the box of
+PIECE (as far as the fragment goes)."
+  (destructuring-bind (box frag map x y) piece
+    (declare (ignore map y))
+    (let ((font (frag-font frag)))
+      (cond ((>= at (frag-end frag)) (+ x (frag-width frag)))
+            ((and font (box-text box) (> at (frag-start frag)))
+             (+ x (clairn.platform:text-width font (box-text box) (frag-start frag) at)))
+            (t x)))))
+
+(defun editable-caret-rect (node offset &key upstream (scroll-x 0d0) (scroll-y 0d0))
+  "The rectangle (x y w h, page coordinates) of the caret at OFFSET in
+NODE (a text node, or an element without content), a line 1px wide as
+high as the text.  UPSTREAM: where a row wraps, the caret is drawn at the
+end of the row, else at the start of the next.  NIL when NODE is not
+drawn."
+  (let ((pieces (caret-pieces node scroll-x scroll-y)))
+    (cond
+      ((and (text-p node) pieces)
+       (let* ((ats (mapcar (lambda (p) (piece-processed-index p offset)) pieces))
+              (chosen
+                (if upstream
+                    ;; the last fragment that starts before it
+                    (let ((last nil))
+                      (loop for p in pieces for at in ats
+                            do (when (< (frag-start (second p)) at) (setf last p)))
+                      last)
+                    ;; the fragment that has it, else the last before it
+                    (or (loop for p in pieces for at in ats
+                              do (when (<= (frag-start (second p)) at (1- (frag-end (second p))))
+                                   (return p)))
+                        (let ((last nil))
+                          (loop for p in pieces for at in ats
+                                do (when (<= (frag-start (second p)) at) (setf last p)))
+                          last))))
+              (chosen (or chosen (first pieces))))
+         (list (piece-x-at chosen (nth (position chosen pieces) ats)) (fifth chosen)
+               1d0 (frag-height (second chosen)))))
+      (pieces
+       (let ((piece (if (eql offset 0) (first pieces) (car (last pieces)))))
+         (list (if (eql offset 0) (fourth piece) (+ (fourth piece) (frag-width (second piece))))
+               (fifth piece) 1d0 (frag-height (second piece)))))
+      ((and (element-p node) (element-box node)
+            (member (box-kind (element-box node)) '(:replaced :inline-replaced)))
+       ;; an image or a control: at its left or right edge
+       (multiple-value-bind (x y w h) (element-rect node :scroll-x scroll-x :scroll-y scroll-y)
+         (list (if (eql offset 0) x (+ x w)) y 1d0 h)))
+      ((and (element-p node) (element-box node))
+       ;; an element without text (an empty editing host): at the start of
+       ;; its content, as high as its font
+       (let* ((box (element-box node))
+              (font (style-font (box-style box))))
+         (multiple-value-bind (x y) (element-rect node :scroll-x scroll-x :scroll-y scroll-y)
+           (list (+ x (box-content-x box)) (+ y (box-content-y box)) 1d0
+                 (+ (clairn.platform:font-ascent font) (clairn.platform:font-descent font)))))))))
+
+(defun editable-rows (element)
+  "The rows (the lines as drawn) of the text in the editing host ELEMENT,
+top first: lists (TOP BOTTOM PIECES), PIECES (as CARET-PIECES gives them)
+left first, of its text and its <br> elements."
+  (let ((pieces '()) (rows '()))
+    (when (element-box element)
+      (do-boxes (box (element-box element))
+        (when (or (selectable-text-box-p box)
+                  (and (eq (box-kind box) :br) (box-fragments box) (box-container box)))
+          (let ((map (and (eq (box-kind box) :text) (text-offset-map box))))
+            (multiple-value-bind (ox oy) (text-box-origin box 0d0 0d0)
+              (dolist (frag (box-fragments box))
+                (when (eq (frag-kind frag) :text)
+                  (push (list box frag map (+ ox (frag-x frag)) (+ oy (frag-y frag)))
+                        pieces)))))))
+      (dolist (piece (sort pieces #'< :key #'fifth))
+        (let* ((top (fifth piece))
+               (bottom (+ top (frag-height (second piece))))
+               (middle (/ (+ top bottom) 2))
+               ;; (a piece is on a row when their middles are in each other)
+               (row (find-if (lambda (r)
+                               (or (<= (first r) middle (second r))
+                                   (<= top (/ (+ (first r) (second r)) 2) bottom)))
+                             rows)))
+          (if row
+              (setf (first row) (min (first row) top)
+                    (second row) (max (second row) bottom)
+                    (third row) (cons piece (third row)))
+              (push (list top bottom (list piece)) rows))))
+      (dolist (row rows)
+        (setf (third row) (sort (third row) #'< :key #'fourth))))
+    (sort rows #'< :key #'first)))
+
+(defun editable-caret-row (rows caret)
+  "The position in ROWS of the row of the caret rectangle CARET."
+  (let ((middle (+ (second caret) (/ (fourth caret) 2)))
+        (best nil) (best-d 0d0))
+    (loop for row in rows
+          for i from 0
+          do (let ((d (cond ((< middle (first row)) (- (first row) middle))
+                            ((> middle (second row)) (- middle (second row)))
+                            (t 0d0))))
+               (when (or (null best) (< d best-d))
+                 (setf best i best-d d))))
+    best))
+
+(defun piece-place (piece edge)
+  "The place of the caret at the start or the end (EDGE :start, :end) of
+PIECE: its node, the offset there and the index in its box's text."
+  (destructuring-bind (box frag map x y) piece
+    (declare (ignore x y))
+    (if map
+        (let ((at (if (eq edge :start) (frag-start frag) (frag-end frag))))
+          (values (box-node box) (aref map at)))
+        (values (box-node box) 0))))
+
+(defun row-end-place (rows k node offset)
+  "NODE, OFFSET at the end of the last piece of the row K of ROWS:
+where the next row goes on with the same text (the line wraps there), the
+place at its start (after the white space where the line breaks).  Third
+value: true when the caret belongs to the end of the row."
+  (if (< k (1- (length rows)))
+      (let ((next (first (third (nth (1+ k) rows)))))
+        (if (and (third next) (eq (box-node (first next)) node))
+            (multiple-value-bind (n o) (piece-place next :start)
+              (values n (max o offset) t))
+            (values node offset t)))
+      (values node offset nil)))
+
+(defun row-place-at (rows k x)
+  "The place of the caret on the row K of ROWS nearest to X: its node,
+the offset and true when it belongs to the end of the row."
+  (let ((pieces (third (nth k rows)))
+         (best nil) (best-dx 0d0))
+    (dolist (piece pieces)
+      (let* ((fx (fourth piece)) (fw (frag-width (second piece)))
+             (dx (cond ((< x fx) (- fx x)) ((> x (+ fx fw)) (- x (+ fx fw))) (t 0d0))))
+        (when (or (null best) (< dx best-dx))
+          (setf best piece best-dx dx))))
+    (destructuring-bind (box frag map fx y) best
+      (declare (ignore y))
+      (if map
+          (let ((at (frag-offset-at box frag x fx)))
+            (if (and (= at (frag-end frag)) (eq best (car (last pieces))))
+                (row-end-place rows k (box-node box) (aref map at))
+                (values (box-node box) (aref map at) nil)))
+          (values (box-node box) 0 nil)))))
+
+(defun editable-vertical-place (element node offset upstream direction &optional goal-x)
+  "Up or Down (DIRECTION :up, :down) in the editing host ELEMENT from the
+caret at OFFSET in NODE (UPSTREAM: drawn at the end of its row): as
+Chrome, to the row above or below nearest to the x GOAL-X (else the
+caret's).  Values: the node, the offset, the x it went by and true when
+the caret belongs to the end of the row; from the first row (the last)
+the node is :start (:end).  NIL when the host shows no text."
+  (let ((caret (editable-caret-rect node offset :upstream upstream))
+        (rows (editable-rows element)))
+    (when (and caret rows)
+      (let ((x (or goal-x (first caret)))
+            (k (editable-caret-row rows caret)))
+        (if (eq direction :up)
+            (if (plusp k)
+                (multiple-value-bind (n o u) (row-place-at rows (1- k) x)
+                  (values n o x u))
+                (values :start 0 x nil))
+            (if (< k (1- (length rows)))
+                (multiple-value-bind (n o u) (row-place-at rows (1+ k) x)
+                  (values n o x u))
+                (values :end 0 x nil)))))))
+
+(defun editable-row-edge-place (element node offset upstream direction)
+  "Home or End (DIRECTION :home, :end) in the editing host ELEMENT from
+the caret at OFFSET in NODE: as Chrome, to the start or the end of its row
+(the line as drawn).  Values: the node, the offset and true when the
+caret belongs to the end of the row (the line wraps there).  NIL when the
+host shows no text."
+  (let ((caret (editable-caret-rect node offset :upstream upstream))
+        (rows (editable-rows element)))
+    (when (and caret rows)
+      (let* ((k (editable-caret-row rows caret))
+             (pieces (third (nth k rows))))
+        (if (eq direction :home)
+            (piece-place (first pieces) :start)
+            ;; (a <br> at the end of the row: the end of the text before it)
+            (let ((piece (car (last pieces))))
+              (when (and (null (third piece)) (rest pieces))
+                (setf piece (car (last pieces 2))))
+              (if (third piece)
+                  (multiple-value-bind (n o) (piece-place piece :end)
+                    (row-end-place rows k n o))
+                  (piece-place piece :start))))))))
 
 ;;; ---- rectangles of text and of inline boxes (Range and Element.getClientRects)
 

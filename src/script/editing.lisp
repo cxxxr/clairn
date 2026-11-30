@@ -36,6 +36,8 @@ END-NODE, END-OFFSET now; BACKWARD: its focus is at the start."
           (cond ((and (eq node end-node) (= offset end-offset)) "none")
                 (backward "backward")
                 (t "forward")))
+    (setf (wdata :caret-upstream) nil
+          (wdata :caret-goal-x) nil)
     (invalidate-caret)))
 
 (defun invalidate-caret ()
@@ -56,18 +58,22 @@ the end of it."
             (dom-range-end-node r) (dom-range-end-offset r)
             (string= (selection-state-direction (selection-state-of-window)) "backward"))))
 
-(defun place-caret (host where)
-  "The caret goes to the start or the end (WHERE: :start, :end) of the text of HOST."
+(defun host-edge-point (host where)
+  "The point at the start or the end (WHERE: :start, :end) of the text of HOST."
   (let ((leaf (if (eq where :start)
                   (leaf-after host host 0)
                   (leaf-before host host (child-count host)))))
     (cond ((and leaf (text-p leaf))
-           (set-edit-selection leaf (if (eq where :start) 0 (length (cd-units leaf)))))
+           (values leaf (if (eq where :start) 0 (length (cd-units leaf)))))
           (leaf
-           (set-edit-selection (node-parent leaf) (if (eq where :start)
-                                                      (node-index leaf)
-                                                      (1+ (node-index leaf)))))
-          (t (set-edit-selection host (if (eq where :start) 0 (child-count host)))))))
+           (values (node-parent leaf) (if (eq where :start)
+                                          (node-index leaf)
+                                          (1+ (node-index leaf)))))
+          (t (values host (if (eq where :start) 0 (child-count host)))))))
+
+(defun place-caret (host where)
+  "The caret goes to the start or the end (WHERE: :start, :end) of the text of HOST."
+  (multiple-value-call #'set-edit-selection (host-edge-point host where)))
 
 (defun focus-editing-host (host by-pointer)
   "HOST takes the focus: as Chrome, the caret goes to its start, or for a
@@ -587,21 +593,203 @@ the second holding the new line open)."
                  (if (eq key :home) (point-before leaf) (point-after leaf))))))
        (values n o)))))
 
-(defun move-edit-caret (host key &key shift)
+(defun move-edit-caret (host key &key shift ctrl)
+  "An arrow key, Home or End in the editing host HOST: the caret moves
+(Ctrl: by word, or to the start or end of all the text), or with Shift
+the selection grows or shrinks at its moving end."
   (multiple-value-bind (sn so en eo backward) (edit-selection host)
     (let ((collapsed (and (eq sn en) (= so eo))))
       (multiple-value-bind (an ao mn mo)
           (if backward (values en eo sn so) (values sn so en eo))
-        (cond (shift
-               (multiple-value-bind (n o) (caret-point-moved host mn mo key)
-                 (if (> (point-compare an ao n o) 0)
-                     (set-edit-selection n o an ao t)
-                     (set-edit-selection an ao n o))))
-              ((and (not collapsed) (eq key :left)) (set-edit-selection sn so))
-              ((and (not collapsed) (eq key :right)) (set-edit-selection en eo))
+        (cond ((and (not shift) (not collapsed) (not ctrl) (eq key :left))
+               (set-edit-selection sn so))
+              ((and (not shift) (not collapsed) (not ctrl) (eq key :right))
+               (set-edit-selection en eo))
               (t
-               (multiple-value-bind (n o) (caret-point-moved host mn mo key)
-                 (set-edit-selection n o))))))))
+               ;; (Ctrl+Left and Ctrl+Right go from the start, the end of a selection)
+               (when (and ctrl (not shift) (not collapsed) (member key '(:left :right)))
+                 (if (eq key :left)
+                     (setf mn sn mo so)
+                     (setf mn en mo eo)))
+               (multiple-value-bind (n o upstream goal-x) (edit-point-moved host mn mo key ctrl)
+                 (cond ((not shift) (set-edit-selection n o))
+                       ((> (point-compare an ao n o) 0) (set-edit-selection n o an ao t))
+                       (t (set-edit-selection an ao n o)))
+                 (when upstream
+                   (setf (wdata :caret-upstream) (cons n o)))
+                 (when goal-x
+                   (setf (wdata :caret-goal-x) (list goal-x n o))))))))))
+
+(defun caret-upstream-p (node offset &optional (window *window*))
+  "True when the caret at the point NODE, OFFSET belongs to the end of the
+line before it (where a line wraps): it is drawn there, not at the start
+of the next line."
+  (let ((upstream (wdata :caret-upstream window)))
+    (and upstream (eq (car upstream) node) (eql (cdr upstream) offset))))
+
+(defun edit-point-moved (host node offset key ctrl)
+  "Where KEY (:left :right :home :end :up :down; CTRL: by word, or to the
+ends of the text) moves the point NODE, OFFSET in HOST.  Values: the
+point, true when the caret belongs to the end of the line before it, and
+the x that Up and Down go by (the next of them keeps it)."
+  (ecase key
+    ((:left :right)
+     (if ctrl
+         (edit-word-moved host node offset key)
+         (caret-point-moved host node offset key)))
+    ((:home :end)
+     (if ctrl
+         (host-edge-point host (if (eq key :home) :start :end))
+         (edit-row-moved host node offset key)))
+    ((:up :down) (edit-row-moved host node offset key))))
+
+(defun caret-anchor (host node offset)
+  "The place where the caret at the point NODE, OFFSET of HOST is drawn:
+a text node and an offset in its data, or a leaf element and 0 (before
+it) or 1 (after it).  NIL when HOST has no leaf."
+  (if (text-p node)
+      (values node offset)
+      (flet ((after-end (leaf)
+               (if (text-p leaf) (values leaf (length (cd-units leaf))) (values leaf 1))))
+        (multiple-value-bind (after crossed) (leaf-after host node offset)
+          (if (and after (not crossed))
+              (values after 0)
+              (multiple-value-bind (before crossed-before) (leaf-before host node offset)
+                (cond ((and before (not crossed-before)) (after-end before))
+                      (after (values after 0))
+                      (before (after-end before))
+                      (t nil))))))))
+
+(defun anchor-point (node offset)
+  "The point of the place NODE, OFFSET (as CARET-ANCHOR gives it)."
+  (cond ((text-p node) (values node offset))
+        ((eql offset 0) (point-before node))
+        (t (point-after node))))
+
+(defun edit-row-moved (host node offset key)
+  "Up, Down, Home or End (KEY) from the point NODE, OFFSET in HOST, as
+Chrome by the lines as drawn: the values of EDIT-POINT-MOVED.  Without a
+layout, Home and End go to the ends of the line of the text and Up and
+Down do not move."
+  (let* ((window-host (window-host *window*))
+         (goal (wdata :caret-goal-x))
+         (goal-x (and goal (eq (second goal) node) (eql (third goal) offset) (first goal)))
+         (upstream (caret-upstream-p node offset))
+         (vertical (member key '(:up :down))))
+    (funcall (host-flush-layout window-host))
+    (multiple-value-bind (anchor anchor-offset) (caret-anchor host node offset)
+      (multiple-value-bind (n o x u)
+          (cond ((null anchor) nil)
+                (vertical
+                 (funcall (host-editable-vertical-caret window-host)
+                          host anchor anchor-offset upstream key goal-x))
+                (t
+                 ;; (Home and End: the node, the offset and the affinity)
+                 (multiple-value-bind (n o u)
+                     (funcall (host-editable-row-edge window-host)
+                              host anchor anchor-offset upstream key)
+                   (values n o nil u))))
+        (cond ((member n '(:start :end))
+               (multiple-value-bind (n o) (host-edge-point host n)
+                 (values n o nil x)))
+              (n (multiple-value-bind (n o) (anchor-point n o)
+                   (values n o u x)))
+              (vertical (values node offset nil nil))
+              (t (caret-point-moved host node offset key)))))))
+
+;;; ---- moving by words: the text of the editing host
+
+(defparameter *line-separator* (code-char 0)
+  "What stands for the end of a line in HOST-TEXT: Ctrl+Left and
+Ctrl+Right stop at it as at a punctuation character (as Chrome).")
+
+(defun host-text (host)
+  "The text of the leaves of HOST in order, *LINE-SEPARATOR* between
+lines (an image or a control is U+FFFC).  Second value: a list (LEAF
+START END) for each leaf, where it is in the text."
+  (let ((leaves '()) (position 0) (node host) (offset 0) (first t))
+    (values
+     (with-output-to-string (out)
+       (loop
+         (multiple-value-bind (leaf crossed) (leaf-after host node offset)
+           (unless leaf (return))
+           (when (and crossed (not first))
+             (write-char *line-separator* out)
+             (incf position))
+           (setf first nil)
+           (let ((start position))
+             (cond ((text-p leaf)
+                    (write-string (cd-units leaf) out)
+                    (incf position (length (cd-units leaf))))
+                   ((html-named-p leaf "br")
+                    ;; (a <br> at the end of a block makes no line)
+                    (multiple-value-bind (after crossed-after)
+                        (leaf-after host (node-parent leaf) (1+ (node-index leaf)))
+                      (when (and after (not crossed-after))
+                        (write-char *line-separator* out)
+                        (incf position))))
+                   (t (write-char (code-char #xFFFC) out)
+                      (incf position)))
+             (push (list leaf start position) leaves))
+           (if (text-p leaf)
+               (setf node leaf offset (length (cd-units leaf)))
+               (multiple-value-setq (node offset) (point-after leaf))))))
+     (nreverse leaves))))
+
+(defun host-text-index (host leaves node offset)
+  "The index in the text of HOST (HOST-TEXT gave LEAVES) of the point NODE, OFFSET."
+  (flet ((start-of (leaf) (second (assoc leaf leaves)))
+         (end-of (leaf) (third (assoc leaf leaves))))
+    (if (and (text-p node) (assoc node leaves))
+        (+ (start-of node) (min offset (length (cd-units node))))
+        (multiple-value-bind (after crossed) (leaf-after host node offset)
+          (if (and after (not crossed))
+              (start-of after)
+              (multiple-value-bind (before crossed-before) (leaf-before host node offset)
+                (cond ((and before (not crossed-before)) (end-of before))
+                      (after (start-of after))
+                      (before (end-of before))
+                      (t 0))))))))
+
+(defun host-text-point (leaves index)
+  "The point at INDEX in the text of an editing host (HOST-TEXT gave
+LEAVES); where two texts meet, at the end of the first (as Chrome).  NIL
+when there is none."
+  (dolist (entry leaves nil)
+    (destructuring-bind (leaf start end) entry
+      (cond ((text-p leaf)
+             (when (<= start index end)
+               (return (values leaf (- index start)))))
+            ((= index start) (return (point-before leaf)))
+            ((and (= index end) (not (html-named-p leaf "br")))
+             (return (point-after leaf)))))))
+
+(defun edit-word-moved (host node offset key)
+  "Ctrl+Left or Ctrl+Right (KEY :left, :right) from the point NODE,
+OFFSET in HOST: as Chrome, to the start of the word before, the end of
+the word after; the end of a line is a stop of its own."
+  (multiple-value-bind (text leaves) (host-text host)
+    (let* ((index (host-text-index host leaves node offset))
+           (to (if (eq key :left) (word-start-before text index) (word-end-after text index))))
+      (multiple-value-bind (n o) (host-text-point leaves to)
+        (if n (values n o) (values node offset))))))
+
+(defun editable-caret (window)
+  "Where the caret of the editing host that has the focus in WINDOW is
+drawn (the selection is collapsed in it): a text node and an offset in
+its data, or an element and 0 (before it) or 1 (after it; the host
+itself when it has no leaf), and true when the caret is drawn at the end
+of the line before it.  NIL when there is no such caret."
+  (let* ((host (focused-element window))
+         (object (gethash :selection (window-data window)))
+         (r (and object (selection-state-range (unwrap object)))))
+    (when (and host (editing-host-p host) r (range-collapsed-p r)
+               (contains-p host (dom-range-start-node r)))
+      (let ((node (dom-range-start-node r)) (offset (dom-range-start-offset r)))
+        (multiple-value-bind (anchor anchor-offset) (caret-anchor host node offset)
+          (if anchor
+              (values anchor anchor-offset (caret-upstream-p node offset window))
+              (values host 0 nil)))))))
 
 ;;; ---- the user's input
 
@@ -625,10 +813,9 @@ the edit, and input."
      (if shift
          (edit-host-input host "insertLineBreak" nil (lambda () (insert-line-break host)))
          (edit-host-input host "insertParagraph" nil (lambda () (insert-paragraph host)))))
-    ((:left :right :home :end)
-     (move-edit-caret host key :shift shift)
+    ((:left :right :home :end :up :down)
+     (move-edit-caret host key :shift shift :ctrl ctrl)
      t)
-    ((:up :down) t)
     (:a (when ctrl
           (set-edit-selection host 0 host (child-count host))
           t))
@@ -677,3 +864,15 @@ the edit, and input."
                     (set-edit-selection focus 0 focus (child-count focus))
                     t))))
           (t nil))))
+
+(defun user-select-in-editing-host (window node text)
+  "The user pressed at NODE, and the text nearest to there is TEXT (or
+NIL).  When NODE is in an editing host and TEXT is not, the caret goes to
+the start of the host (as Chrome: a click in an empty contenteditable
+puts the caret in it).  True when it did."
+  (let ((host (and node (find-editing-host (if (element-p node) node (node-parent node))))))
+    (when (and host (not (and text (contains-p host text))))
+      (with-window (window)
+        (setf (wdata :select-word window) nil)
+        (place-caret host :start))
+      t)))

@@ -35,6 +35,7 @@
    #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement
    #:text-position-at #:text-selection-rects #:control-text-index
    #:control-selection-rects #:control-caret-rect #:control-vertical-index #:text-node-rects #:element-rects
+   #:control-row-edge-index #:editable-caret-rect #:editable-vertical-place #:editable-row-edge-place
    #:control-input-type #:control-checked-p #:control-value-string #:listbox-rows
    #:option-chosen-p))
 

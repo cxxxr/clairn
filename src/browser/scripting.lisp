@@ -745,6 +745,15 @@ scrolls smoothly is put back and goes there in the next frames
      :vertical-caret (lambda (element index direction goal-x)
                        (clairn.layout:control-vertical-index
                         element (clairn.script:control-value element) index direction goal-x))
+     :row-edge-caret (lambda (element index direction)
+                       (clairn.layout:control-row-edge-index
+                        element (clairn.script:control-value element) index direction))
+     :editable-vertical-caret (lambda (host node offset upstream direction goal-x)
+                                (clairn.layout:editable-vertical-place
+                                 host node offset upstream direction goal-x))
+     :editable-row-edge (lambda (host node offset upstream direction)
+                          (clairn.layout:editable-row-edge-place
+                           host node offset upstream direction))
      :caret-position (lambda (x y)
                        (and (page-boxes page)
                             (clairn.layout:text-position-at

@@ -66,7 +66,7 @@
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
    #:user-select-all #:selection-node-span #:selection-string #:take-selection-dirty
-   #:has-selection-p #:user-clipboard-key #:user-control-select-at #:user-control-select-to
+   #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:notify-scroll #:note-element-scroll #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
@@ -134,6 +134,31 @@ nothing, so that a window works without a browser."
   (vertical-caret (lambda (element index direction goal-x)
                     (declare (ignore element index direction goal-x))
                     nil))
+  ;; (element index direction) -> Home or End (DIRECTION :home, :end) in
+  ;; the text control ELEMENT from its caret at INDEX: the start or the end
+  ;; of its line as drawn, and true when the caret belongs to the end of
+  ;; that line (it wraps there).  NIL when the host does not know them
+  (row-edge-caret (lambda (element index direction)
+                    (declare (ignore element index direction))
+                    nil))
+  ;; (host node offset upstream direction goal-x) -> Up or Down in the
+  ;; editing host HOST from the caret at OFFSET in NODE (a text node, or an
+  ;; element without content and 0 before it, 1 after it; UPSTREAM: it is
+  ;; drawn at the end of its line), by the lines as drawn: the node and
+  ;; the offset (:start or :end from the first or the last line), the x it
+  ;; went by and true when the caret belongs to the end of that line.  NIL
+  ;; when the host does not know them
+  (editable-vertical-caret (lambda (host node offset upstream direction goal-x)
+                             (declare (ignore host node offset upstream direction goal-x))
+                             nil))
+  ;; (host node offset upstream direction) -> Home or End (DIRECTION
+  ;; :home, :end) in the editing host HOST: the start or the end of the
+  ;; line as drawn of the caret, the node, the offset and true when the
+  ;; caret belongs to the end of that line.  NIL when the host does not
+  ;; know them
+  (editable-row-edge (lambda (host node offset upstream direction)
+                       (declare (ignore host node offset upstream direction))
+                       nil))
   ;; (url-string &key replace method body content-type download) : go to
   ;; another page; DOWNLOAD (the download attribute of a link): save the
   ;; file instead

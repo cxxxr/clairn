@@ -1404,6 +1404,22 @@ belongs to the end of the row it went to (the line wraps there)."
                                       (and (eq (first goal) :column) (second goal)))
             (values to (list :column column) nil))))))
 
+(defun row-edge-caret (element units position direction)
+  "Home or End (DIRECTION :home, :end) from POSITION: as Chrome, the start
+or the end of the row (the line as drawn) of the caret.  Second value:
+true when the caret belongs to the end of that row (the line wraps
+there)."
+  (let ((host (window-host *window*)))
+    (funcall (host-flush-layout host))
+    (multiple-value-bind (to upstream) (funcall (host-row-edge-caret host) element position direction)
+      (if to
+          (values (max 0 (min to (length units))) upstream)
+          ;; (no layout: the line of the text)
+          (values (if (eq direction :home)
+                      (line-start units position)
+                      (line-end units position))
+                  nil)))))
+
 (defun logical-vertical-caret (units position direction goal-column)
   "Up or Down (DIRECTION :up, :down) from POSITION by the lines of the
 text: the column GOAL-COLUMN (else the caret's) on the line before or
@@ -1439,8 +1455,12 @@ the selection grows or shrinks at its moving end."
                  (:right (cond (ctrl (word-end-after units (if (or shift collapsed) moving end)))
                                ((or shift collapsed) (caret-step units moving :forward))
                                (t (max start end))))
-                 (:home (if ctrl 0 (line-start units moving)))
-                 (:end (if ctrl (length units) (line-end units moving)))
+                 ((:home :end)
+                  (cond ((and ctrl (eq key :home)) 0)
+                        (ctrl (length units))
+                        (t (multiple-value-bind (to u) (row-edge-caret element units moving key)
+                             (setf upstream u)
+                             to))))
                  ((:up :down)
                   (multiple-value-bind (to c u) (vertical-caret element units moving key)
                     (setf column c upstream u)
