@@ -908,12 +908,22 @@ angle too)."
          (first-args nil)
          (interpolation nil)
          (legacy t)
+         (legacy-radial nil)          ; (args . prelude) of -webkit-radial-gradient()
          (stops '()))
     ;; the first part is a direction/shape unless it starts with a color
     (let ((first (first parts)))
       (unless (and first (parse-color (first first)))
         (setf first-args (split-on-ws first))
         (pop parts)))
+    ;; -webkit-radial-gradient(): [<position>,] [<shape> || <size>, | <h> <v>,]
+    (when (and prefixed (eq kind :radial))
+      (let ((second (and first-args (first parts) (not (parse-color (first (first parts))))
+                         (split-on-ws (first parts)))))
+        (when second (pop parts))
+        (multiple-value-bind (args text) (parse-legacy-radial-args first-args second)
+          (unless args (return-from parse-gradient nil))
+          (setf legacy-radial (cons args text)
+                first-args nil))))
     (multiple-value-bind (method rest) (parse-color-interpolation first-args)
       ;; (as Chrome, -webkit-linear-gradient() takes a color space, which
       ;; getComputedStyle leaves out; -webkit-radial-gradient() does not)
@@ -950,6 +960,7 @@ angle too)."
                                          (and first-args
                                               (gradient-prelude-string kind first-args))))
                                    (cond
+                                     (legacy-radial (cdr legacy-radial))
                                      (prefixed
                                       (or direction (if (eq kind :linear) "top" "center")))
                                      (interpolation
@@ -958,7 +969,9 @@ angle too)."
                                               (eq (cdr interpolation) :shorter)
                                               (cdr interpolation)))
                                      (t direction)))
-                        :args (parse-gradient-args kind first-args)
+                        :args (if legacy-radial
+                                  (car legacy-radial)
+                                  (parse-gradient-args kind first-args prefixed))
                         :interpolation (or interpolation (and (not legacy) '(:oklab . :shorter)))
                         :stops (nreverse stops)))))
 
@@ -997,6 +1010,71 @@ when VALUES are not a shape (the legacy -webkit- syntax)."
                    (or size lengths :farthest-corner)
                    position)))))
 
+(defun parse-legacy-position (values)
+  "The one- or two-valued <position> VALUES of -webkit-radial-gradient():
+\(values (x . y) text), TEXT as getComputedStyle gives it (keywords as
+percentages), or NIL."
+  (flet ((classify (v)
+           (case (value-keyword v)
+             ((:left :right) :x) ((:top :bottom) :y) (:center :center)
+             ((nil) (and (parse-length-percentage v) :length))
+             (t nil)))
+         (component (v)
+           (case (value-keyword v)
+             ((:left :top) (make-pct 0)) ((:right :bottom) (make-pct 100))
+             (:center (make-pct 50))
+             (t (parse-length-percentage v)))))
+    (let ((a (and values (classify (first values))))
+          (b (and (second values) (classify (second values)))))
+      (multiple-value-bind (x y)
+          (cond ((or (null a) (cddr values) (and (rest values) (null b))) nil)
+                ((null (rest values))
+                 (if (eq a :y)
+                     (values (make-pct 50) (component (first values)))
+                     (values (component (first values)) (make-pct 50))))
+                ((and (member a '(:x :center :length)) (member b '(:y :center :length)))
+                 (values (component (first values)) (component (second values))))
+                ((and (member a '(:y :center)) (member b '(:x :center)))
+                 (values (component (second values)) (component (first values))))
+                (t nil))
+        (and x y
+             (values (cons x y) (format nil "~A ~A" (serialize-value x) (serialize-value y))))))))
+
+(defun parse-legacy-radial-args (first second)
+  "The (shape size position) of -webkit-radial-gradient() whose first parts
+are FIRST and SECOND (component values without whitespace, or NIL), and
+its prelude as getComputedStyle gives it: (values args text), or NIL."
+  (let ((position nil) (position-text nil) (shape-values first))
+    (when first
+      (multiple-value-bind (p text) (parse-legacy-position first)
+        (cond (p (setf position p position-text text shape-values second))
+              (second (return-from parse-legacy-radial-args nil)))))
+    (let ((shape nil) (size nil) (lengths '()) (items shape-values))
+      (flet ((take (keywords)
+               (let ((k (value-keyword (first items))))
+                 (when (member k keywords) (pop items) k))))
+        (setf shape (take '(:circle :ellipse))
+              size (take '(:closest-side :closest-corner :farthest-side :farthest-corner
+                           :contain :cover)))
+        (unless shape (setf shape (take '(:circle :ellipse))))
+        (when (and (null shape) (null size) items)
+          (let ((h (parse-length-percentage (first items) nil))
+                (v (and (second items) (parse-length-percentage (second items) nil))))
+            (unless (and h v) (return-from parse-legacy-radial-args nil))
+            (setf lengths (list h v) items (cddr items))))
+        (when items (return-from parse-legacy-radial-args nil)))
+      (values (list (or shape :ellipse)
+                    (or lengths
+                        (case size
+                          (:contain :closest-side) (:cover :farthest-corner) ((nil) :farthest-corner)
+                          (t size)))
+                    (or position (cons (make-pct 50) (make-pct 50))))
+              (format nil "~A~:[~;, ~:*~A~]" (or position-text "center")
+                      (cond (lengths (format nil "~A ~A" (serialize-value (first lengths))
+                                             (serialize-value (second lengths))))
+                            ((or shape size)
+                             (format nil "~(~A ~A~)" (or shape :ellipse) (or size :cover)))))))))
+
 (defun parse-conic-gradient-args (values)
   "The start and the center of a conic gradient: (angle position), ANGLE
 in degrees clockwise from the top, POSITION a cons (x . y) of
@@ -1012,8 +1090,10 @@ length-percentages.  `from <angle>' and `at <position>', both optional."
       (setf position (or (p-position (rest values)) position)))
     (list angle position)))
 
-(defun parse-gradient-args (kind values)
-  "For a linear gradient: the angle in degrees (0 = to top).  For a radial
+(defun parse-gradient-args (kind values &optional prefixed)
+  "For a linear gradient: the angle in degrees (0 = to top; the angle of
+-webkit-linear-gradient() (PREFIXED) goes counterclockwise from the
+right).  For a radial
 one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS); a conic one:
 \(angle position) (PARSE-CONIC-GRADIENT-ARGS).  Else NIL."
   (case kind
@@ -1025,7 +1105,10 @@ one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS); a conic one:
      (cond ((null values) 180d0)
            ((token-dimension-p (first values))
             (let ((d (dimension-value (first values))))
-              (if (member (dim-unit d) *angle-units*) (dim-px d) 180d0)))
+              (cond ((not (member (dim-unit d) *angle-units*)) 180d0)
+                    (prefixed (mod (- 90d0 (dim-px d)) 360d0))
+                    (t (dim-px d)))))
+           ((and prefixed (token-number-p (first values))) 90d0)
            ((ident-is (first values) "to")
             (let ((sides (mapcar #'value-keyword (rest values))))
               (cond ((equal sides '(:top)) 0d0)

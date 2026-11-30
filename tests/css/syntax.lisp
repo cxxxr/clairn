@@ -528,6 +528,42 @@
     (is (null (text "-webkit-linear-gradient(to right, red, blue)")))
     (is (null (text "-webkit-conic-gradient(red, blue)")))))
 
+(deftest legacy-webkit-gradients
+  ;; as Chrome (#215): the angle of -webkit-linear-gradient() goes
+  ;; counterclockwise from the right; -webkit-radial-gradient() takes a
+  ;; position and a shape and size separated by commas
+  (flet ((gradient (css)
+           (clairn.css:parse-image
+            (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
+    (flet ((text (css)
+             (let ((g (gradient css)))
+               (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+      (is-equal 90d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(0deg, red, blue)")))
+      (is-equal 45d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(45deg, red, blue)")))
+      (is-equal 180d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(-90deg, red, blue)")))
+      (is-equal "-webkit-radial-gradient(50% 50%, circle cover, rgb(255, 0, 0), rgb(0, 0, 255))"
+                (text "-webkit-radial-gradient(center, circle cover, red, blue)"))
+      (is-equal "-webkit-radial-gradient(center, circle cover, rgb(255, 0, 0), rgb(0, 0, 255))"
+                (text "-webkit-radial-gradient(circle, red, blue)"))
+      (is-equal "-webkit-radial-gradient(10px 20px, rgb(255, 0, 0), rgb(0, 0, 255))"
+                (text "-webkit-radial-gradient(10px 20px, red, blue)"))
+      (is-equal "-webkit-radial-gradient(0% 50%, 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))"
+                (text "-webkit-radial-gradient(left, 20px 30px, red, blue)"))
+      (is-equal "-webkit-radial-gradient(10px 50%, ellipse contain, rgb(255, 0, 0), rgb(0, 0, 255))"
+                (text "-webkit-radial-gradient(10px, contain, red, blue)"))
+      (let ((args (clairn.css:gradient-args
+                   (gradient "-webkit-radial-gradient(10px 20px, circle contain, red, blue)"))))
+        (is-equal '(:circle :closest-side) (subseq args 0 2))
+        (is-equal 10d0 (car (third args)))
+        (is-equal 20d0 (cdr (third args))))
+      (is-equal '(:ellipse :farthest-corner)
+                (subseq (clairn.css:gradient-args
+                         (gradient "-webkit-radial-gradient(10px 20px, red, blue)"))
+                        0 2))
+      (is (null (text "-webkit-radial-gradient(circle at 10px 10px, red, blue)")))
+      (is (null (text "-webkit-radial-gradient(right 10px top, circle, red, blue)")))
+      (is (null (text "-webkit-radial-gradient(top left, 10px, red, blue)"))))))
+
 (deftest computed-value-shapes
   (let ((d (styled "<!doctype html><div id=a>a</div><div id=b>b</div><input id=c type=checkbox>"
                    :css "#a { --x: #000; --y:  1.50  .5em ; box-shadow: inset 1px 2px 3px 4px red, 0 0 1px blue;
