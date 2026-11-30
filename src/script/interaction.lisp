@@ -437,6 +437,10 @@ user last focused something with the pointer (and pressed no key since)."
               (logandc2 (element-state old)
                         (logior clairn.css:+state-focus+ clairn.css:+state-focus-visible+)))
         (when (in-main-document-p old) (invalidate :state old))
+        ;; as Chrome: a text field that loses the focus shows the start of
+        ;; its value again
+        (when (and (text-control-p old) (string= (element-local-name old) "input"))
+          (remf (node-plist old) :scroll))
         (setf (window-focus window) nil)
         (when (connected-p old)
           (commit-change old)

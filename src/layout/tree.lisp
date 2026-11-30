@@ -8,6 +8,10 @@
   "A function of an element (img, input type=image ...) that returns its
 decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
 
+(defvar *focused-field* nil
+  "The box of the one-line text field that has the focus: once laid out,
+it scrolls to show the caret (SCROLL-TEXT-FIELD).")
+
 (defvar *anonymous-styles* nil "Cache: parent style -> style of its anonymous boxes.")
 
 (defun anonymous-style (parent-style)
@@ -38,18 +42,10 @@ decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
 
 (defun script-control-value (element default)
   "The value of a text control: what scripts or the user set (clairn.script
-keeps it in the plist of the element), else DEFAULT.  A caret follows it
-while the control has the focus."
-  (let* ((plist (clairn.dom:node-plist element))
-         (value (if (getf plist :dirty-value) (getf plist :value) default)))
-    (if (and value (plusp (length value))
-             (logtest (clairn.dom:element-state element) clairn.css:+state-focus+))
-        ;; the caret: where clairn.script keeps the end of the selection
-        (let ((caret (getf plist :selection-end)))
-          (if (and (integerp caret) (<= 0 caret) (< caret (length value)))
-              (concat (subseq value 0 caret) "|" (subseq value caret))
-              (concat value "|")))
-        value)))
+keeps it in the plist of the element), else DEFAULT.  (The caret is drawn
+by the browser over the text: CONTROL-CARET-RECT.)"
+  (let ((plist (clairn.dom:node-plist element)))
+    (if (getf plist :dirty-value) (getf plist :value) default)))
 
 (defun control-input-type (element)
   "The type of the input ELEMENT, in lower case (\"text\" when missing)."
@@ -664,7 +660,9 @@ to PARENT."
                (let ((size (let ((s (get-attribute element "size")))
                              (and s (parse-integer s :junk-allowed t)))))
                  (setf (getf (box-plist box) :field-size)
-                       (if (and size (plusp size)) size 20))))
+                       (if (and size (plusp size)) size 20))
+                 (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
+                   (setf *focused-field* box))))
              (cond
                ((and control-text (html-element-named element "input")
                      (string= (control-input-type element) "file"))

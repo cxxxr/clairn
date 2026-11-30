@@ -881,16 +881,59 @@ color of the highlight with the text showing through)."
                (clairn.dom:element-box control))
       (let* ((plist (clairn.dom:node-plist control))
              (start (getf plist :selection-start)) (end (getf plist :selection-end)))
-        (when (and (integerp start) (integerp end) (< start end))
-          (dolist (rect (clairn.layout:control-selection-rects
-                         control (control-shown-text control) start end
-                         :scroll-x (browser-scroll-x browser)
-                         :scroll-y (browser-scroll-y browser)))
-            (destructuring-bind (x y w h) rect
-              (clairn.platform:canvas-fill-rect
-               canvas (- x (browser-scroll-x browser))
-               (+ (- y (browser-scroll-y browser)) +toolbar-height+)
-               w h 51 144 255 0.4d0))))))))
+        (if (and (integerp start) (integerp end) (< start end))
+            (dolist (rect (clairn.layout:control-selection-rects
+                           control (clairn.script:control-value control) start end
+                           :scroll-x (browser-scroll-x browser)
+                           :scroll-y (browser-scroll-y browser)))
+              (destructuring-bind (x y w h) rect
+                (clairn.platform:canvas-fill-rect
+                 canvas (- x (browser-scroll-x browser))
+                 (+ (- y (browser-scroll-y browser)) +toolbar-height+)
+                 w h 51 144 255 0.4d0)))
+            (draw-control-caret browser canvas control))))))
+
+(defun draw-control-caret (browser canvas control)
+  "The caret of the focused text control CONTROL (nothing is selected in
+it): a line 1px wide where its selection ends, in the color of its text,
+inside its padding box."
+  (let* ((value (clairn.script:control-value control))
+         (end (getf (clairn.dom:node-plist control) :selection-end))
+         (rect (clairn.layout:control-caret-rect
+                control value (if (and (integerp end) (<= 0 end (length value)))
+                                  end
+                                  (length value))
+                :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)))
+         (box (clairn.dom:element-box control)))
+    (when rect
+      (destructuring-bind (x y w h) rect
+        (multiple-value-bind (bx by bw bh)
+            (clairn.layout:element-rect control :scroll-x (browser-scroll-x browser)
+                                                :scroll-y (browser-scroll-y browser))
+          ;; (inside the padding box: a caret scrolled out is not drawn; at
+          ;; its right edge, as Chrome, it is drawn inside)
+          (let* ((left (+ bx (clairn.layout:box-border-left box)))
+                 (right (- (+ bx bw) (clairn.layout:box-border-right box)))
+                 (x (if (<= (- right w) x right) (- right w) x))
+                 (sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
+            (when (<= left x (- right w))
+              (clairn.platform:canvas-push-clip
+               canvas (- left sx) (+ (- by sy) +toolbar-height+) (- right left) bh)
+              (multiple-value-bind (r g b) (caret-color control)
+                (clairn.platform:canvas-fill-rect
+                 canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b))
+              (clairn.platform:canvas-pop-clip canvas))))))))
+
+(defun caret-color (element)
+  "The color of the caret in ELEMENT: its caret-color, or (auto) the color
+of its text.  Red, green and blue."
+  (let* ((style (clairn.dom:element-style element))
+         (color (and style (svref style clairn.css:+caret-color+))))
+    (unless (clairn.css:color-p color)
+      (setf color (and style (svref style clairn.css:+color+))))
+    (if (clairn.css:color-p color)
+        (values (clairn.css:color-r color) (clairn.css:color-g color) (clairn.css:color-b color))
+        (values 0 0 0))))
 
 (defun browser-draw (browser canvas)
   "Draw the window's contents on CANVAS."
@@ -1151,26 +1194,11 @@ True when a selection is being made (dragging changes it)."
 (defun control-index (browser control x y)
   "The character of the value of the text control CONTROL nearest to the
 window position X, Y, or NIL."
-  (multiple-value-bind (shown caret) (control-shown-text control)
-    (let ((index (clairn.layout:control-text-index control shown
-                                                  (+ x (browser-scroll-x browser))
-                                                  (+ (- y +toolbar-height+)
-                                                     (browser-scroll-y browser))
-                                                  :scroll-x (browser-scroll-x browser)
-                                                  :scroll-y (browser-scroll-y browser))))
-      (and index (if (and caret (> index caret)) (1- index) index)))))
-
-(defun control-shown-text (control)
-  "The text that the text control CONTROL shows, and where the caret is in
-it: while it has the focus, a caret (\"|\") where its selection ends
-(clairn.layout::script-control-value)."
-  (let* ((value (clairn.script:control-value control))
-         (caret (let ((end (getf (clairn.dom:node-plist control) :selection-end)))
-                  (and (plusp (length value))
-                       (logtest (clairn.dom:element-state control) clairn.css:+state-focus+)
-                       (if (and (integerp end) (<= 0 end (length value))) end (length value))))))
-    (values (if caret (concat (subseq value 0 caret) "|" (subseq value caret)) value)
-            caret)))
+  (clairn.layout:control-text-index control (clairn.script:control-value control)
+                                    (+ x (browser-scroll-x browser))
+                                    (+ (- y +toolbar-height+) (browser-scroll-y browser))
+                                    :scroll-x (browser-scroll-x browser)
+                                    :scroll-y (browser-scroll-y browser)))
 
 (defun take-selection-redraw (browser)
   "True when the selection of the page changed since it was last drawn."

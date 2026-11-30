@@ -506,6 +506,13 @@ index in the text of the node (or in RAW); one more entry for the end."
   "The page coordinates that the fragments of the text BOX are relative to."
   (let ((container (box-container box)))
     (multiple-value-bind (cx cy) (box-absolute-position container)
+      ;; the text of a scroll container (a text field too) moves with its
+      ;; scroll position
+      (multiple-value-bind (sx sy) (if (box-clips-p container)
+                                       (box-scroll-offset container)
+                                       (values 0d0 0d0))
+        (decf cx sx)
+        (decf cy sy))
       (if (inside-fixed-p container)
           (values (+ cx scroll-x) (+ cy scroll-y))
           (values cx cy)))))
@@ -630,6 +637,98 @@ the user presses there.  NIL when the control shows no text."
       (when best
         (min (length raw)
              (aref (text-offset-map best-box raw) (frag-offset-at best-box best x best-fx)))))))
+
+;;; ---- the caret of a text control
+
+(defun control-caret-place (element raw index)
+  "Where the caret is drawn before the character INDEX of RAW, the text
+that the form control ELEMENT shows: its text box, the x of the caret and
+the fragment, relative to the box's container (NIL when it shows no text)."
+  (when (element-box element)
+    (do-boxes (box (element-box element))
+      (when (and (eq (box-kind box) :text) (box-fragments box))
+        (let* ((map (text-offset-map box raw))
+               (at (or (position-if (lambda (r) (>= r index)) map) (1- (length map))))
+               ;; (before a line break: at the end of the line)
+               (frag (or (and (< index (length raw)) (char= (char raw index) #\Newline)
+                              (find-if (lambda (f) (and (eq (frag-kind f) :text)
+                                                        (< (frag-start f) at)
+                                                        (= at (frag-end f))))
+                                       (box-fragments box)))
+                         (find-if (lambda (f) (and (eq (frag-kind f) :text)
+                                                   (<= (frag-start f) at)
+                                                   (< at (frag-end f))))
+                                  (box-fragments box))
+                         (find-if (lambda (f) (and (eq (frag-kind f) :text)
+                                                   (<= (frag-start f) at (frag-end f))))
+                                  (box-fragments box)))))
+          (when frag
+            (let ((font (frag-font frag)))
+              (return-from control-caret-place
+                (values box
+                        (+ (frag-x frag)
+                           (if (and font (> at (frag-start frag)))
+                               (clairn.platform:text-width font (box-text box)
+                                                           (frag-start frag) at)
+                               0d0))
+                        frag)))))))))
+
+(defun control-caret-rect (element raw index &key (scroll-x 0d0) (scroll-y 0d0))
+  "The rectangle (x y w h, page coordinates) of the caret before the
+character INDEX of RAW, the text that the form control ELEMENT shows: a
+line 1px wide, as high as the text.  On an empty line (of a textarea):
+at the start of the line, below the text before it (or above the text
+after it).  NIL when the control shows no text."
+  (flet ((newline-p (c) (char= c #\Newline)))
+    (let ((place index) (lines 0))
+      (when (and (plusp (length raw))
+                 (or (zerop index) (newline-p (char raw (1- index))))
+                 (or (= index (length raw)) (newline-p (char raw index))))
+        ;; an empty line: it has no text to put the caret in
+        (let ((before (position-if-not #'newline-p raw :end index :from-end t))
+              (after (position-if-not #'newline-p raw :start index)))
+          (cond (before
+                 (setf place (1+ before)
+                       lines (count #\Newline raw :start (1+ before) :end index)))
+                (after
+                 (setf place after
+                       lines (- (count #\Newline raw :start index :end after)))))))
+      (multiple-value-bind (box x frag) (control-caret-place element raw place)
+        (when box
+          (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+            (let ((pitch (let ((line (find-if (lambda (l)
+                                                (<= (line-y l) (frag-y frag)
+                                                    (+ (line-y l) (line-height l) -1d0)))
+                                              (box-lines (box-container box)))))
+                           (if line (line-height line) (frag-height frag)))))
+              (list (+ ox (if (zerop lines) x (box-content-x (box-container box))))
+                    (+ oy (frag-y frag) (* lines pitch))
+                    1d0 (frag-height frag)))))))))
+
+(defun scroll-text-field (box raw index)
+  "The one-line text field BOX has the focus, the caret before the
+character INDEX of RAW (its value): as Chrome, its text scrolls as little
+as shows the caret, and no further than the end of the text.  Its scroll position is kept on its element (:scroll)."
+  (multiple-value-bind (text-box x) (control-caret-place (box-node box) raw index)
+    (when text-box
+      (let* ((left (box-content-x box))
+             (view (box-content-width box))
+             (caret (- x left))
+             (end (- (loop for f in (box-fragments text-box)
+                           when (eq (frag-kind f) :text)
+                             maximize (+ (frag-x f) (frag-width f)))
+                     left))
+             ;; (as far as the end of the text: the caret after it is
+             ;; drawn in the padding)
+             (most (max 0d0 (- end view)))
+             (scroll (box-scroll-offset box)))
+        (cond ((< caret scroll) (setf scroll caret))
+              ((> (+ caret 1d0) (+ scroll view)) (setf scroll (- (+ caret 1d0) view))))
+        (setf scroll (max 0d0 (min most scroll)))
+        (let ((element (box-node box)))
+          (if (zerop scroll)
+              (remf (clairn.dom:node-plist element) :scroll)
+              (setf (getf (clairn.dom:node-plist element) :scroll) (cons scroll 0d0))))))))
 
 ;;; ---- rectangles of text and of inline boxes (Range and Element.getClientRects)
 

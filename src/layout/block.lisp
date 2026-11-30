@@ -1530,6 +1530,7 @@ the page."
          (*anonymous-styles* (make-hash-table :test 'eq))
          (*quote-depth* 0)
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
+         (*focused-field* nil)
          (viewport (build-box-tree document))
          (root (first (box-children viewport))))
     (setf (box-width viewport) *viewport-width*
@@ -1550,6 +1551,14 @@ the page."
                  (setf *positioned* '())
                  (dolist (box batch)
                    (layout-positioned box))))
+      (when *focused-field*
+        (let* ((element (box-node *focused-field*))
+               (value (or (control-value-string element) ""))
+               (end (getf (clairn.dom:node-plist element) :selection-end)))
+          (scroll-text-field *focused-field* value
+                             (if (and (integerp end) (<= 0 end (length value)))
+                                 end
+                                 (length value)))))
       (apply-relative-positions viewport)
       (apply-transform-translations viewport)
       (apply-sticky-positions viewport 0d0)

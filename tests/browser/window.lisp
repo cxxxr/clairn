@@ -1430,6 +1430,60 @@ shown as they end."
     (is (/= #xFFFFFF (window-pixel browser 30 4)))))
 
 #-clysm
+(deftest a-text-field-scrolls-to-its-caret
+  ;; as Chrome: a value wider than the field scrolls it as little as shows
+  ;; the caret (no further than the end of the text), Home goes
+  ;; back to the start, a press finds the character under the scrolled
+  ;; text, and the field shows the start again when it loses the focus
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><input id=t style='margin:0;width:100px;font:16px sans-serif;padding:0;border:1px solid'>"
+                '("click-on #t" "type the quick brown fox jumps over"
+                  "eval (t.scrollLeft > 0) + ',' + (t.scrollLeft === t.scrollWidth - t.clientWidth)"
+                  "key Home" "eval t.scrollLeft" "key End" "key Left" "key Left"
+                  "eval t.scrollLeft === t.scrollWidth - t.clientWidth"
+                  "click 100 10" "eval t.selectionStart >= t.value.length - 2"
+                  "eval t.blur(), t.scrollLeft"))))
+    (is-equal '("true,true" "0" "true" "true" "0")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest a-text-field-draws-its-caret
+  ;; the caret of a focused text field is a line 1px wide in the color of
+  ;; the text (or caret-color), also in an empty field; it is not a "|"
+  ;; in the text
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><input id=t style='margin:0;border:0;padding:0 4px;font:16px sans-serif;width:100px;outline:none;color:blue'>"))
+         (field (clairn.dom:get-element-by-id
+                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t")))
+    (browser-js browser "t.focus()")
+    (is-equal #x0000FF (window-pixel browser 4 9))
+    (is-equal #xFFFFFF (window-pixel browser 6 9))
+    (browser-js browser "t.value = 'ab'; t.style.caretColor = 'red'; t.setSelectionRange(0, 0)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 4 9))
+    (is-equal "ab" (clairn.layout::box-text
+                    (first (clairn.layout::box-children (clairn.dom:element-box field)))))
+    ;; (at the right edge of a field without padding: inside it)
+    (browser-js browser "t.style.padding = '0'; t.value = 'x'.repeat(40); t.setSelectionRange(40, 40)")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 99 9)))
+  ;; in a textarea: before a line break at the end of the line, on an
+  ;; empty line (and after the last line break) at the start of the line
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><textarea id=t style='margin:0;border:0;padding:0;font:16px/30px sans-serif'></textarea>"))
+         (field (clairn.dom:get-element-by-id
+                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t"))
+         (value (format nil "a~%~%b~%")))
+    (browser-js browser "t.value = 'a\\n\\nb\\n'")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal '((0 0) (t 0) (0 1) (0 2) (t 2) (0 3))
+              (loop for i from 0 to 5
+                    collect (destructuring-bind (x y w h)
+                                (clairn.layout:control-caret-rect field value i)
+                              (declare (ignore w h))
+                              (list (if (zerop x) 0 t) (floor y 30)))))))
+
+#-clysm
 (deftest pressing-and-dragging-in-contenteditable
   ;; as Chrome: a press puts the caret where it is (it went to the end), a
   ;; drag selects in the editing host, and the clipboard keys cut, copy
