@@ -471,12 +471,12 @@ the selection in its line (a collapsible space at the start is kept)."
                      (setf pending 0 last-space t)))
                  (newlines (n)
                    (when any (setf pending (max pending n))))
-                 (block-start ()
+                 (block-start (p)
                    (setf start-space nil)
                    (when (eq last-space :pending) (setf last-space t))
                    (if selection
                        (when (and any (not (last-newline-p))) (put #\Newline))
-                       (newlines 1))
+                       (newlines (if p 2 1)))
                    (setf last-space t))
                  (block-end (p)
                    (setf start-space nil)
@@ -552,6 +552,21 @@ the selection in its line (a collapsible space at the start is kept)."
                             ((member display '(:inline :inline-block :inline-flex :inline-grid
                                                :contents :ruby :ruby-text :inline-table))
                              (walk child))
+                            ((and (not selection)
+                                  (member display '(:table-row-group :table-header-group
+                                                    :table-footer-group :table-column-group
+                                                    :table-column)))
+                             ;; (not block-level: no line breaks of their own)
+                             (walk child))
+                            ((and (not selection) (eq display :table-row))
+                             (walk child)
+                             (when (later-table-row-p child)
+                               ;; (a line feed of its own after a row that
+                               ;; is not the last: not merged with those
+                               ;; of the blocks around it)
+                               (flush)
+                               (put #\Newline)
+                               (setf any t last-space t)))
                             ((member display '(:table-cell))
                              (walk child)
                              (when (next-element-sibling child)
@@ -563,7 +578,7 @@ the selection in its line (a collapsible space at the start is kept)."
                              (multiple-value-bind (all start-in end-in has-start)
                                  (if span (funcall span child) (values t t t))
                                (declare (ignore all))
-                               (when start-in (block-start))
+                               (when start-in (block-start (string= name "p")))
                                (walk child)
                                (when end-in
                                  (if (and selection has-start (not any))
@@ -578,6 +593,29 @@ the selection in its line (a collapsible space at the start is kept)."
             (setf mark (fill-pointer out))))
         (when trim (setf (fill-pointer out) (min mark (fill-pointer out))))
         (coerce out 'simple-string))))
+
+(defun later-table-row-p (row)
+  "True when a table row comes after ROW in its table."
+  (let ((table (do ((p (node-parent row) (node-parent p)))
+                   ((not (element-p p)) nil)
+                 (let ((style (element-style p)))
+                   (when (and style (member (svref style clairn.css:+display+)
+                                            '(:table :inline-table)))
+                     (return p))))))
+    (when table
+      (do ((n (next-skipping-children row table) (next-skipping-children n table)))
+          ((null n) nil)
+        (when (and (element-p n) (element-style n))
+          (case (svref (element-style n) clairn.css:+display+)
+            (:table-row (return t))
+            ((:table-row-group :table-header-group :table-footer-group)
+             (let ((c (node-first-child n)))
+               (loop while c
+                     do (when (and (element-p c) (element-style c)
+                                   (eq (svref (element-style c) clairn.css:+display+)
+                                       :table-row))
+                          (return-from later-table-row-p t))
+                        (setf c (node-next-sibling c)))))))))))
 
 (defun set-inner-text (element text)
   (remove-all-children element)

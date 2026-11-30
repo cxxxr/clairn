@@ -1523,6 +1523,16 @@ shown as they end."
               (browser-js browser "JSON.stringify([a.innerText, c.innerText])"))))
 
 #-clysm
+(deftest inner-text-line-breaks-of-p-and-table-rows
+  ;; as Chrome (and the spec): a p asks for two line breaks before it too;
+  ;; a row that is not the last of its table gives a line feed of its own,
+  ;; not merged with that of a block at its end; row groups give none
+  (let ((browser (open-test-browser
+                  "<div id=a><div>x</div><table><tr><td><p>x</p></td><td>y</td><td><div>z</div></td></tr><tr><td>1</td><td></td><td>3</td></tr></table><div>after</div></div><div id=b><div>a</div><p>b</p>c</div><div id=c><table><tbody><tr><td>r1</td></tr></tbody><tbody><tr><td>r2</td></tr></tbody></table></div>")))
+    (is-equal "[\"x\\n\\nx\\n\\n\\ty\\t\\nz\\n\\n1\\t\\t3\\nafter\",\"a\\n\\nb\\n\\nc\",\"r1\\nr2\"]"
+              (browser-js browser "JSON.stringify([a.innerText, b.innerText, c.innerText])"))))
+
+#-clysm
 (deftest select-all-line-breaks-as-chrome
   ;; the text of a selection has the line breaks of Chrome, not those of
   ;; innerText: a block gives one before it (a p too) and a p two after
