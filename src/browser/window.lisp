@@ -36,6 +36,7 @@
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
   (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta)
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
+  (user-scrolls '())         ; the smooth scrolls of the user going on (USER-SCROLL)
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
   ;; -- tabs: a browser is one tab
   (tabs nil)                 ; the TAB-SET it is in, or NIL: the only tab
@@ -1034,6 +1035,7 @@ anchoring), the window follows.  True when it did."
   "Without a window: let the scripts of the page run until they are idle;
 those of the other tabs too (a tab that a script opened loads)."
   (apply-pending-hover browser)
+  (finish-user-scrolls browser)
   (loop repeat 3
         do (dolist (tab (cons browser (remove browser (tab-list browser))))
              (when (member tab (tab-list browser))
@@ -1745,17 +1747,15 @@ True when one did."
               (when (clairn.layout:box-scrollable-p c)
                 (let ((dy (key-dy (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
                                      (clairn.layout:box-border-bottom c)))))
-                  (when (and dy (clairn.layout:scroll-box-by c 0d0 dy))
-                    (paint-page (browser-page browser))
-                    (clairn.script:note-element-scroll (clairn.layout:box-node c) window)
+                  (when (and dy (user-scroll-by browser
+                                                (list* :box (clairn.layout:box-node c) frame)
+                                                0d0 dy :key))
                     (return-from key-scroll-container t))))))
           (when (eq window top) (return nil))
           ;; the viewport of the frame
           (let ((dy (key-dy (page-height frame))))
             (when (and dy (page-boxes frame)
-                       (/= 0 (nth-value 1 (scroll-scroller-by browser (list* :viewport nil frame)
-                                                              0d0 dy))))
-              (paint-page (browser-page browser))
+                       (user-scroll-by browser (list* :viewport nil frame) 0d0 dy :key))
               (return t)))
           ;; (Chrome: the space bar does not go on out of a frame)
           (when (eq key :space) (return t))
@@ -2227,12 +2227,176 @@ when one did."
          (chain (or (and node (autoscroll-chain browser node :wheel t))
                     (list (list* :viewport nil nil)))))
     (dolist (scroller chain nil)
-      (multiple-value-bind (sx sy) (scroll-scroller-by browser scroller dx dy)
-        (unless (and (zerop sx) (zerop sy))
-          (unless (and (eq (first scroller) :viewport) (null (cddr scroller)))
-            ;; (the page scrolled draws itself: SET-SCROLL)
-            (paint-page (browser-page browser)))
-          (return t))))))
+      (when (user-scroll-by browser (if (eq (first scroller) :box)
+                                        (list* :box (clairn.layout:box-node (second scroller))
+                                               (cddr scroller))
+                                        scroller)
+                            dx dy :wheel)
+        (return t)))))
+
+;;; ---- smooth scrolling of the user
+;;;
+;;; As Chrome, what the keys and the wheel scroll goes there in the frames
+;;; after: ease-in-out, in 150 ms for a key, and for the wheel in 6 to 12
+;;; frames (fewer the farther: 12 up to 120 px, 6 from 480 px).  Another
+;;; key or turn of the wheel meanwhile goes on from where it was going.  A
+;;; fragment on a page without scripts whose scroll-behavior is smooth
+;;; scrolls as the scripts' smooth scrolls (CLAIRN.SCRIPT:SMOOTH-SCROLL-TO).
+;;; Each frame fires a scroll event, the last a scrollend.  It stops when
+;;; something else scrolls the same thing.
+
+(defstruct (user-scroll (:conc-name uscroll-))
+  scroller          ; (:viewport nil . frame) or (:box element . frame), FRAME NIL for the page
+  page              ; the page of the browser it began in
+  from-x from-y to-x to-y start duration easing
+  x y               ; where the last step put it
+  (moved nil))
+
+(defun scroller-box (scroller)
+  "The scroll container that the (:box element . frame) SCROLLER is now, or NIL."
+  (let ((box (clairn.dom:element-box (second scroller))))
+    (and box (clairn.layout:box-scrollable-p box) box)))
+
+(defun scroller-position (browser scroller)
+  "Where SCROLLER (see USER-SCROLL) is scrolled: x and y; NIL when it is gone."
+  (let ((frame (cddr scroller)))
+    (cond ((and (eq (first scroller) :viewport) frame)
+           (values (page-scroll-x frame) (page-scroll-y frame)))
+          ((eq (first scroller) :viewport)
+           (values (browser-scroll-x browser) (browser-scroll-y browser)))
+          (t (let ((box (scroller-box scroller)))
+               (and box (clairn.layout:box-scroll-offset box)))))))
+
+(defun scroller-limits (browser scroller)
+  "How far SCROLLER can be scrolled: the largest x and y."
+  (let ((frame (cddr scroller)))
+    (cond ((and (eq (first scroller) :viewport) frame)
+           (let ((boxes (page-boxes frame)))
+             (if boxes
+                 (values (max 0d0 (- (clairn.layout:box-scroll-width boxes) (page-width frame)))
+                         (max 0d0 (- (clairn.layout:box-scroll-height boxes) (page-height frame))))
+                 (values 0d0 0d0))))
+          ((eq (first scroller) :viewport) (values (max-scroll-x browser) (max-scroll browser)))
+          (t (clairn.layout:box-scroll-limits (scroller-box scroller))))))
+
+(defun scroller-script-target (browser scroller)
+  "The window of the page that SCROLLER is in (or NIL), and what its
+scripts see scrolled: :viewport or the element."
+  (let ((page (or (cddr scroller) (browser-page browser))))
+    (values (and page (page-window page))
+            (if (eq (first scroller) :viewport) :viewport (second scroller)))))
+
+(defun user-scroll-of (browser scroller)
+  (find scroller (browser-user-scrolls browser) :key #'uscroll-scroller :test #'equal))
+
+(defun user-scroll-by (browser scroller dx dy kind)
+  "Scroll SCROLLER (see USER-SCROLL) smoothly by DX, DY from where it is
+going, as far as it goes; KIND :key or :wheel.  True when it moves."
+  (when (and (eq (first scroller) :viewport) (null (cddr scroller)))
+    ;; (the user does not scroll across a page whose overflow is hidden across)
+    (setf dx (- (user-scroll-x browser dx) (browser-scroll-x browser))))
+  (multiple-value-bind (x y) (scroller-position browser scroller)
+    (when x
+      (let ((going (user-scroll-of browser scroller)))
+        (user-scroll-to browser scroller
+                        (+ (if going (uscroll-to-x going) x) dx)
+                        (+ (if going (uscroll-to-y going) y) dy)
+                        kind)))))
+
+(defun user-scroll-to (browser scroller x y kind)
+  "Scroll SCROLLER smoothly to X, Y (as far as it goes): KIND :key, :wheel
+or :fragment says how.  True when it moves."
+  (multiple-value-bind (cx cy) (scroller-position browser scroller)
+    (when cx
+      (multiple-value-bind (max-x max-y) (scroller-limits browser scroller)
+        (let* ((tx (max 0d0 (min max-x (coerce (round x) 'double-float))))
+               (ty (max 0d0 (min max-y (coerce (round y) 'double-float))))
+               (going (user-scroll-of browser scroller))
+               (distance (max (abs (- tx cx)) (abs (- ty cy)))))
+          (cond
+            ((and going (= tx (uscroll-to-x going)) (= ty (uscroll-to-y going))) t)
+            ((zerop distance)
+             (when going (end-user-scroll browser going nil))
+             nil)
+            (t
+             (when going
+               (setf (browser-user-scrolls browser) (remove going (browser-user-scrolls browser))))
+             (push (make-user-scroll
+                    :scroller scroller :page (browser-page browser)
+                    :from-x cx :from-y cy :to-x tx :to-y ty
+                    :start (clairn.platform:current-time-ms)
+                    :duration (ecase kind
+                                (:key 150d0)
+                                (:wheel (/ (* 1000d0 (max 6d0 (min 12d0 (- 14d0 (/ distance 60d0)))))
+                                           60d0))
+                                (:fragment (min 1480d0 (/ (* 1000d0 (sqrt distance)) 60d0))))
+                    :easing (if (eq kind :fragment) '(:cubic-bezier 0.4d0 0d0 0d0 1d0) :ease-in-out)
+                    :x cx :y cy :moved (and going (uscroll-moved going)))
+                   (browser-user-scrolls browser))
+             (multiple-value-bind (window target) (scroller-script-target browser scroller)
+               (when window (clairn.script:hold-scrollend window target)))
+             (clairn.platform:schedule-tick 16)
+             t)))))))
+
+(defun end-user-scroll (browser s fire)
+  "S is over (FIRE: see CLAIRN.SCRIPT:RELEASE-SCROLLEND)."
+  (setf (browser-user-scrolls browser) (remove s (browser-user-scrolls browser)))
+  (multiple-value-bind (window target) (scroller-script-target browser (uscroll-scroller s))
+    (when window (clairn.script:release-scrollend window target fire))))
+
+(defun put-scroller (browser scroller x y)
+  "Scroll SCROLLER to X, Y (and draw the page again)."
+  (multiple-value-bind (cx cy) (scroller-position browser scroller)
+    (let ((real (if (eq (first scroller) :box)
+                    (list* :box (scroller-box scroller) (cddr scroller))
+                    scroller)))
+      (multiple-value-bind (sx sy) (scroll-scroller-by browser real (- x cx) (- y cy))
+        (unless (or (and (zerop sx) (zerop sy))
+                    (and (eq (first scroller) :viewport) (null (cddr scroller))))
+          ;; (the page scrolled draws itself: SET-SCROLL)
+          (paint-page (browser-page browser)))))))
+
+(defun step-user-scrolls (browser)
+  "A frame of the smooth scrolls of the user.  True when something moved."
+  (let ((now (clairn.platform:current-time-ms))
+        (moved nil))
+    (dolist (s (reverse (browser-user-scrolls browser)) moved)
+      (let ((scroller (uscroll-scroller s)))
+        (multiple-value-bind (cx cy) (scroller-position browser scroller)
+          (if (or (null cx) (not (eq (uscroll-page s) (browser-page browser)))
+                  (/= cx (uscroll-x s)) (/= cy (uscroll-y s)))
+              ;; it is gone, or something else scrolled it
+              (end-user-scroll browser s nil)
+              (let* ((p (min 1d0 (/ (- now (uscroll-start s)) (uscroll-duration s))))
+                     (e (clairn.css:apply-easing (uscroll-easing s) p))
+                     (done (>= p 1d0)))
+                (flet ((at (from to)
+                         (if done to (coerce (round (+ from (* e (- to from)))) 'double-float))))
+                  (put-scroller browser scroller (at (uscroll-from-x s) (uscroll-to-x s))
+                                (at (uscroll-from-y s) (uscroll-to-y s)))
+                  (multiple-value-bind (nx ny) (scroller-position browser scroller)
+                    (let ((changed (not (and (eql nx cx) (eql ny cy)))))
+                      (when changed (setf (uscroll-moved s) t moved t))
+                      (setf (uscroll-x s) nx (uscroll-y s) ny)
+                      (when (or done (null nx))
+                        (end-user-scroll browser s (and (uscroll-moved s) (not changed))))))))))))))
+
+(defun finish-user-scrolls (browser &key (max-ms 2000))
+  "Without a window: the smooth scrolls of the user go on to their end, a
+step each 16 ms, while the scripts of the page run."
+  (let ((end (+ (clairn.platform:current-time-ms) max-ms)))
+    (loop while (and (browser-user-scrolls browser)
+                     (< (clairn.platform:current-time-ms) end))
+          do (let ((next (+ (clairn.platform:current-time-ms) 16))
+                   (page (browser-page browser)))
+               (when (and page (page-loop page))
+                 (clairn.loop:run-for (page-loop page) 16))
+               (let ((left (- next (clairn.platform:current-time-ms))))
+                 (when (plusp left) (sleep (/ left 1000))))
+               (step-user-scrolls browser)
+               (browser-settle browser)))
+    (dolist (s (browser-user-scrolls browser))
+      (end-user-scroll browser s nil))))
 
 (defun autoscroll-need (v low high)
   "How far to scroll so that the pixel at V is within LOW .. HIGH."
@@ -2437,6 +2601,12 @@ strip).  Two values: true when EVENT was for them, and the result."
       (:tick
        (when (selection-autoscroll browser)
          (clairn.platform:schedule-tick 16))
+       (when (browser-user-scrolls browser)
+         (step-user-scrolls browser)
+         (when (browser-user-scrolls browser)
+           (clairn.platform:schedule-tick 16))
+         ;; (the window is drawn again: BROWSER-SETTLE)
+         (setf (browser-scrolled browser) t))
        (when (and *pending-hover*
                   (>= (- (clairn.platform:current-time-ms) (first *pending-hover*)) 30))
          (apply-pending-hover browser))
@@ -2537,22 +2707,19 @@ strip).  Two values: true when EVENT was for them, and the result."
             (take-selection-redraw browser))
            ((key-scroll-container browser name shift (browser-zoom browser)) t)
            (t
-            (case name
-              (:down (set-scroll browser (+ (browser-scroll-y browser) line)))
-              (:up (set-scroll browser (- (browser-scroll-y browser) line)))
-              (:right (set-scroll browser (browser-scroll-y browser)
-                                  (user-scroll-x browser line)))
-              (:left (set-scroll browser (browser-scroll-y browser)
-                                 (user-scroll-x browser (- line))))
-              ((:page-down) (set-scroll browser (+ (browser-scroll-y browser) page-step)))
-              (:space (set-scroll browser (if shift
-                                              (- (browser-scroll-y browser) page-step)
-                                              (+ (browser-scroll-y browser) page-step))))
-              (:page-up (set-scroll browser (- (browser-scroll-y browser) page-step)))
-              (:home (set-scroll browser 0d0))
-              (:end (set-scroll browser (max-scroll browser)))
-              (:backspace (if shift (browser-forward browser) (browser-back browser)) t)
-              (t nil))))))
+            (flet ((by (dx dy) (user-scroll-by browser (list* :viewport nil nil) dx dy :key)))
+              (case name
+                (:down (by 0d0 line))
+                (:up (by 0d0 (- line)))
+                (:right (by line 0d0))
+                (:left (by (- line) 0d0))
+                ((:page-down) (by 0d0 page-step))
+                (:space (by 0d0 (if shift (- page-step) page-step)))
+                (:page-up (by 0d0 (- page-step)))
+                (:home (by 0d0 -1d9))
+                (:end (by 0d0 1d9))
+                (:backspace (if shift (browser-forward browser) (browser-back browser)) t)
+                (t nil)))))))
       (t nil))))
 
 ;;; ---- running
@@ -2698,6 +2865,7 @@ without input is a flicker."
             do (let ((page (browser-page browser)))
                  (when (and page (page-loop page))
                    (clairn.loop:run-ready (page-loop page)))
+                 (step-user-scrolls browser)
                  (browser-settle browser)
                  (snap)
                  (sleep 0.016))))))

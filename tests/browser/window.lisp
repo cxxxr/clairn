@@ -205,6 +205,7 @@ shown as they end."
               (list (window-pixel browser 250 70) (window-pixel browser 120 210)
                     (window-pixel browser 20 20)))
     (clairn.browser:browser-event browser '(:key :right))
+    (clairn.browser::finish-user-scrolls browser)
     (is-equal 340 (round (clairn.browser::browser-scroll-x browser)))
     (browser-js browser "scrollTo(310, 50)")
     (clairn.browser::browser-run-loop browser)
@@ -1140,22 +1141,23 @@ shown as they end."
            (scroll () (round (clairn.browser:browser-scroll-y browser))))
       (is-equal "0" (js "tp.style.height = '100px', String(scrollY)"))
       (clairn.browser:browser-event browser '(:wheel 0 900))
-      (is-equal 1000 (scroll))
-      (is-equal "1100" (js "tp.style.height = '200px', String(scrollY)"))
+      (clairn.browser::finish-user-scrolls browser)
+      (is-equal 900 (scroll))
+      (is-equal "1000" (js "tp.style.height = '200px', String(scrollY)"))
       (clairn.browser::browser-run-loop browser)
-      (is-equal 1100 (scroll))
+      (is-equal 1000 (scroll))
       ;; a timer: the window follows
       (js "setTimeout(() => { tp.style.height = '50px' }, 10)")
       (clairn.browser::browser-run-loop browser)
-      (is-equal 950 (scroll))
-      (is-equal "950 0" (js "scrollY + ' ' + q9.getBoundingClientRect().top"))
+      (is-equal 850 (scroll))
+      (is-equal "850 100" (js "scrollY + ' ' + q9.getBoundingClientRect().top"))
       ;; content removed above
-      (is-equal "850" (js "q1.remove(), String(scrollY)"))
+      (is-equal "750" (js "q1.remove(), String(scrollY)"))
       ;; the margin of an element around the anchor changes: no adjustment
-      (is-equal "850" (js "wrap.style.marginTop = '50px', String(scrollY)"))
-      (is-equal "850" (js "document.body.style.overflowAnchor = 'none', tp.style.height = '150px', String(scrollY)"))
+      (is-equal "750" (js "wrap.style.marginTop = '50px', String(scrollY)"))
+      (is-equal "750" (js "document.body.style.overflowAnchor = 'none', tp.style.height = '150px', String(scrollY)"))
       (clairn.browser::browser-run-loop browser)
-      (is-equal 850 (scroll)))))
+      (is-equal 750 (scroll)))))
 
 #-clysm
 (deftest scroll-anchoring-on-resize
@@ -1169,6 +1171,7 @@ shown as they end."
                                                        (apply (function clairn.util:concat)
                                                         (make-list 30 :initial-element " lorem ipsum")))))))))
     (clairn.browser:browser-event browser '(:wheel 0 3000))
+    (clairn.browser::finish-user-scrolls browser)
     (let ((anchor (browser-js browser "(() => { for (const p of document.querySelectorAll('p')) if (p.getBoundingClientRect().bottom > 0) return p.id + ' ' + Math.round(p.getBoundingClientRect().top) })()")))
       (clairn.browser:browser-event browser '(:resize 500 600))
       (clairn.browser::browser-run-loop browser)
@@ -2853,7 +2856,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
   ;; a frame, then (at its end) the frame's document, then the page
   (let* ((probe "eval log.join()+' '+f.contentDocument.getElementById('s').scrollTop+' '+f.contentWindow.scrollY+' '+scrollY")
          (lines (script-output
-                 (test-data-url "<!doctype html><body style='margin:0;height:3000px'><iframe id=f style='border:0;margin:0;width:400px;height:200px;display:block' srcdoc=\"<!doctype html><body style='margin:0;height:600px'><div id=s style='overflow:auto;width:200px;height:100px;margin-left:200px'><div style='height:250px'></div></div>\"></iframe><script>log = []; onload = () => { f.contentWindow.onscroll = () => log.push('fv' + f.contentWindow.scrollY); f.contentDocument.getElementById('s').onscroll = (e) => log.push('fs' + e.target.scrollTop); onscroll = () => log.push('top' + scrollY) }</script>")
+                 (test-data-url "<!doctype html><body style='margin:0;height:3000px'><iframe id=f style='border:0;margin:0;width:400px;height:200px;display:block' srcdoc=\"<!doctype html><body style='margin:0;height:600px'><div id=s style='overflow:auto;width:200px;height:100px;margin-left:200px'><div style='height:250px'></div></div>\"></iframe><script>log = []; onload = () => { f.contentWindow.onscrollend = () => log.push('fv' + f.contentWindow.scrollY); f.contentDocument.getElementById('s').onscrollend = (e) => log.push('fs' + e.target.scrollTop); onscrollend = () => log.push('top' + scrollY) }</script>")
                  (list "wait 100" "mouse-move 300 86" "scroll 100" "wait 50" probe
                        "scroll 100" "wait 50" probe "scroll 300" "wait 50" probe
                        "mouse-move 50 86" "scroll 300" "wait 50" probe
@@ -3754,3 +3757,38 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                       (and (eq (svref item 0) :text)
                            (find (char (svref item 5) (svref item 6)) '(#\• #\◦ #\▪))))
                     items))))))
+
+#-clysm
+(deftest keys-and-the-wheel-scroll-smoothly
+  ;; as Chrome (#120): a key or the wheel does not jump, the page (or the
+  ;; scroll container) goes there in the frames after, ease-in-out in 150
+  ;; ms for a key; each frame fires scroll, the last scrollend.  A second
+  ;; key meanwhile goes on from where the first was going
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;height:5000px'><div id=s style='overflow:auto;width:300px;height:200px'><div style='height:2000px'></div></div><script>var log = ''; onscroll = () => log += 's'; onscrollend = () => log += 'E'; s.onscroll = () => log += 'c'; s.onscrollend = () => log += 'C'</script>")))
+    (clairn.browser:browser-event browser '(:key :down))
+    (is-equal 0 (round (clairn.browser:browser-scroll-y browser)))
+    (sleep 0.08)
+    (clairn.browser::step-user-scrolls browser)
+    (let ((y (clairn.browser:browser-scroll-y browser)))
+      (is (< 0 y 40)))
+    (clairn.browser:browser-event browser '(:key :down))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal 80 (round (clairn.browser:browser-scroll-y browser)))
+    (let ((log (browser-js browser "log")))
+      (is (> (length log) 3))
+      (is-equal "E" (subseq log (1- (length log))))
+      (is-equal 1 (count #\E log))
+      (is-equal 0 (count #\c log)))
+    (browser-js browser "log = ''")
+    ;; the wheel over the scroll container
+    (clairn.browser:browser-event browser (list :mouse-move 100 (+ clairn.browser::+toolbar-height+ 50)))
+    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (is-equal "0" (browser-js browser "String(s.scrollTop)"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "100 80" (browser-js browser "s.scrollTop + ' ' + scrollY"))
+    (let ((log (browser-js browser "log")))
+      (is (> (length log) 3))
+      (is-equal "C" (subseq log (1- (length log))))
+      (is-equal 1 (count #\C log)))))
+

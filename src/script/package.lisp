@@ -76,7 +76,7 @@
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
-   #:notify-scroll #:note-element-scroll #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
+   #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames #:dispatch-animation-events #:window-time-origin
    #:open-select #:close-select #:select-option-labels #:choose-select-option

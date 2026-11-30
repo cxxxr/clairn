@@ -152,10 +152,33 @@ those of its frames in tree order, each in the order they were scrolled."
           (let ((bubbles (document-p e)))
             (fire-event e "scroll" :bubbles bubbles)
             ;; (a smooth scroll that goes on ends later)
-            (unless (smooth-scroll-of (if bubbles :viewport e))
+            (unless (or (smooth-scroll-of (if bubbles :viewport e))
+                        (member (if bubbles :viewport e) (wdata :held-scrollends window)))
               (fire-event e "scrollend" :bubbles bubbles))))
         (when (some #'document-p targets)
           (js-entry (call-helper "layoutChanged")))))))
+
+;;; The browser scrolls smoothly for the user too (the keys, the wheel):
+;;; its scroll events come each frame, and the scrollend only after the last.
+
+(defun hold-scrollend (window target)
+  "The browser scrolls TARGET (:viewport, or a scroll container) of WINDOW
+in steps: no scrollend until RELEASE-SCROLLEND."
+  (pushnew target (wdata :held-scrollends window)))
+
+(defun release-scrollend (window target fire)
+  "The steps of HOLD-SCROLLEND ended.  FIRE: it scrolled, but not in the
+last step (whose scroll event brings the scrollend), so a scrollend goes to
+it now, unless a scroll event for it is still to come."
+  (setf (wdata :held-scrollends window) (remove target (wdata :held-scrollends window)))
+  (let ((*window* window))
+    (when (and fire
+               (not (member (if (eq target :viewport) (window-document window) target)
+                            (wdata :scrolled-elements window))))
+      (queue-task (lambda ()
+                    (if (eq target :viewport)
+                        (fire-event (window-document *window*) "scrollend" :bubbles t)
+                        (fire-event target "scrollend")))))))
 
 ;;; ---- smooth scrolling
 
