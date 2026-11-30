@@ -675,12 +675,15 @@ live, else the end (:SKIP for an animation that repeats forever)."
   "Make A idle; a CSS animation or transition is dropped."
   (let ((was (animation-play-state a)))
     (unless (eq was :idle)
+      ;; (an animation that has ended, as its animationend told, is not
+      ;; cancelled: no animationcancel)
       (when (and events (not (eq (anim-last-phase a) :idle)))
         (case (anim-kind a)
           (:css-animation
-           (queue-anim-event a "animationcancel"
-                             (/ (or (nth-value 1 (anim-timing a (animation-current-time a))) 0d0)
-                                1000d0)))
+           (unless (eq (anim-last-phase a) :after)
+             (queue-anim-event a "animationcancel"
+                               (/ (or (nth-value 1 (anim-timing a (animation-current-time a))) 0d0)
+                                  1000d0))))
           (:css-transition
            (queue-anim-event a "transitioncancel"
                              (/ (or (nth-value 1 (anim-timing a (animation-current-time a))) 0d0)
@@ -738,7 +741,10 @@ easing value) sorted by offset."
       ((and (>= p 1d0) (= (first (lastcar frames)) 1d0) (> p 1d0)
             (= (first (nth (- n 2) frames)) 1d0))
        (third (lastcar frames)))
-      ((= p 1d0)
+      ;; (at the end, more than one keyframe at 1: the last; else the last
+      ;; interval at its end, as a transform from none ends as the identity
+      ;; functions, as in Chrome)
+      ((and (= p 1d0) (> (count 1d0 frames :key #'first) 1))
        (third (find 1d0 frames :key #'first :from-end t)))
       (t
        (let* ((i (cond ((< p 0d0) 0)

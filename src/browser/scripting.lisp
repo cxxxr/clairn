@@ -173,6 +173,11 @@
     (:scroll (setf (page-paint-dirty page) t))   ; a scroll container scrolled
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
     (t (setf (page-style-dirty page) t)))
+  ;; (while animations run, the next frame takes the change: a script that
+  ;; removes an animation cancels it then, not when it would have ended)
+  (when (and (page-loop page) (page-engine page)
+             (clairn.css:engine-animations (page-engine page)))
+    (schedule-animation-tick page 16))
   (request-redraw page))
 
 (defun note-time (page name start)
@@ -218,6 +223,9 @@
 (defun tick-animations (page)
   "Advance the animations of PAGE to now: restyle what they change, fire their events."
   (setf (getf (page-data page) :animation-due) nil)
+  ;; (first the styles that scripts changed meanwhile, as a frame does: an
+  ;; animation that a script removed is cancelled before it would go on)
+  (page-flush page)
   (let ((engine (page-engine page)))
     (when engine
       (multiple-value-bind (events changed next) (clairn.css:update-animations engine)

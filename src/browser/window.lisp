@@ -1445,6 +1445,7 @@ of strings:
   print-scroll | print-link X Y | print-error
   record-frames on|off: after each command, print the pictures the window
   would show while the scripts run (see RECORD-FRAMES)
+  live-animations on|off: show the animations moving, as a window does
 and, for pages with scripts:
   click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
   eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
@@ -1605,6 +1606,14 @@ Returns the browser."
            (format t "link ~A~%" (link-at browser (first numbers) (second numbers))))
           ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
           ((string= name "record-frames") (setf frames (string= rest "on")))
+          ((string= name "live-animations")
+           ;; on: the animations are shown moving, as in a window (else as they end)
+           (setf (browser-live-animations browser) (string= rest "on"))
+           (let ((page (browser-page browser)))
+             (when (and page (page-engine page))
+               (setf (clairn.css:engine-animations-live (page-engine page))
+                     (browser-live-animations browser))
+               (setf (page-style-dirty page) t))))
           (t (format t "unknown command ~A~%" command)))
         (when (and frames
                    (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "hscroll"

@@ -1254,7 +1254,9 @@
   ;; with fill: forwards keeps its last keyframe, and getAnimations lists both
   (let ((browser (open-test-browser
                   "<style>@keyframes fadeIn{to{opacity:1;transform:none}} .hero{opacity:0;transform:translateY(30px);animation:fadeIn .4s ease forwards}</style><div class=hero id=h>Hello</div><div id=w>x</div><script>var a=w.animate([{color:'black'},{color:'red'}],{duration:100,fill:'forwards'}); a.onfinish=()=>{document.title='finished '+getComputedStyle(w).color}</script>")))
-    (is-equal "1 none" (browser-js browser "getComputedStyle(h).opacity + ' ' + getComputedStyle(h).transform"))
+    ;; (to none from a translation: the identity translation, as in Chrome)
+    (is-equal "1 matrix(1, 0, 0, 1, 0, 0)"
+              (browser-js browser "getComputedStyle(h).opacity + ' ' + getComputedStyle(h).transform"))
     (is-equal "finished rgb(255, 0, 0)" (browser-js browser "document.title"))
     (is-equal "2" (browser-js browser "String(document.getAnimations().length)"))))
 
@@ -1267,6 +1269,16 @@
     (clairn.browser::browser-run-loop browser)
     (is-equal "300px|run width,end width 0.1"
               (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))
+#-clysm
+(deftest css-animation-cancel-events-follow-chrome
+  ;; an animation that a script removes while it runs is cancelled then
+  ;; (it ran until its end, then had animationcancel with 0); one removed
+  ;; after its animationend has no animationcancel
+  (let ((browser (open-test-browser
+                  "<style>@keyframes k{from{opacity:0}to{opacity:1}}#e{animation:k 1s}#f{animation:k .1s}</style><div id=e>e</div><div id=f>f</div><script>var log=[];document.addEventListener('animationend',e=>log.push('end '+e.target.id));document.addEventListener('animationcancel',e=>log.push('cancel '+e.target.id+' '+(e.elapsedTime>0.2&&e.elapsedTime<0.6)));e.addEventListener('animationstart',()=>setTimeout(()=>{e.style.animation='none'},300));f.addEventListener('animationend',()=>{f.style.animation='none'})</script>")))
+    (clairn.browser::browser-wait browser 1300)
+    (is-equal "end f,cancel e true" (browser-js browser "log.join()"))))
+
 #-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
