@@ -1159,8 +1159,60 @@ are reversed and mirrored here."
               (emit :rect x (ffloor ly) (frag-width frag) thickness
                     (if (color-p decoration-color) decoration-color color)))))))))
 
+(defun symbol-marker-metrics (font)
+  "The bullet of a disc, circle or square marker in FONT, as Chrome:
+(values SIZE TOP OFFSET), where SIZE is its width and height, TOP its top
+below the top of the ascent and OFFSET the room of an outside marker
+(all whole pixels)."
+  (let* ((ascent (round (clairn.platform:font-ascent font)))
+         (offset (floor (* ascent 2) 3)))
+    (values (floor (+ offset 1) 2) (floor (* 3 (- ascent offset)) 2) offset)))
+
+(defun paint-symbol (box x baseline)
+  "Draw the disc, circle or square of the marker BOX with its left at X."
+  (let* ((style (box-style box))
+         (font (box-font box))
+         (color (sref style +color+))
+         (type (sref (box-style (box-parent box)) +list-style-type+)))
+    (multiple-value-bind (size top) (symbol-marker-metrics font)
+      (let ((y (+ (- (fround baseline) (round (clairn.platform:font-ascent font))) top))
+            (x (fround x))
+            (d (coerce size 'double-float)))
+        (when (plusp size)
+          (case type
+            (:square (emit :rect x y d d color))
+            (:circle
+             ;; a stroke 1px wide on the edge of the square
+             (let ((r (+ (/ d 2) 0.5d0)) (inner (max 0d0 (- (/ d 2) 0.5d0))))
+               (emit :ring (- x 0.5d0) (- y 0.5d0) (+ d 1) (+ d 1) color (list r r r r)
+                     (list (+ x 0.5d0) (+ y 0.5d0) (* 2 inner) (* 2 inner)
+                           (list inner inner inner inner)))))
+            (t (let ((r (/ d 2))) (emit :rrect x y d d color (list r r r r))))))))))
+
+(defun paint-inside-symbol-marker (frag ox oy)
+  "An inside disc, circle or square marker: its bullet is at the start of
+its fragment (the margin of -1px before the box of the bullet, whose
+bullet is 1px in it)."
+  (let ((box (frag-box frag)))
+    (when (visible-p (box-style box))
+      (let ((x (+ ox (frag-x frag))))
+        (when (eq (sref (box-style box) +direction+) :rtl)
+          (setf x (- (+ x (frag-width frag)) (symbol-marker-metrics (frag-font frag)))))
+        (paint-symbol box x (+ oy (frag-baseline frag)))))))
+
 (defun paint-marker (box x y)
   (let ((style (box-style box)))
+    (when (and (box-font box) (getf (box-plist box) :symbol) (visible-p style))
+      ;; Chrome: the box of the bullet (2px wider than it, the bullet 1px
+      ;; in it) begins OFFSET + 8px before the content box
+      (multiple-value-bind (size top offset) (symbol-marker-metrics (box-font box))
+        (declare (ignore top))
+        (paint-symbol box
+                      (if (eq (sref style +direction+) :rtl)
+                          (- (+ x offset 7) size)
+                          (- (+ x (box-width box)) offset 7))
+                      (+ y (or (box-baseline box) 0d0))))
+      (return-from paint-marker))
     (when (and (box-font box) (box-text box) (visible-p style))
       (let ((text (if (eq (sref style +direction+) :rtl)
                       ;; ("1. " is drawn " .1")
@@ -1661,8 +1713,9 @@ inline box LAYER paints, or with LAYER NIL those that BOX paints."
         (paint-inline-fragment (cdr entry) x y)))
     (dolist (frag (line-fragments line))
       (case (and (eq (fragment-layer frag) layer) (frag-kind frag))
-        (:text (if (eq (box-kind (frag-box frag)) :marker)
-                   (paint-text-fragment frag x y)
+        (:text (if (and (eq (box-kind (frag-box frag)) :marker)
+                        (getf (box-plist (frag-box frag)) :symbol))
+                   (paint-inside-symbol-marker frag x y)
                    (paint-text-fragment frag x y)))
         (:atomic
          (let ((atomic (frag-box frag)))

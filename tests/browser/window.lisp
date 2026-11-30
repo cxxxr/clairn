@@ -3657,3 +3657,32 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (clairn.layout:box-width (box "b")) (clairn.layout:box-width (box "a"))))
       (is (< (abs (- (clairn.layout:box-y (box "s")) (clairn.layout:box-y (box "e")))) 0.01))
       (is-equal (clairn.layout:box-width (box "s")) (fround (clairn.layout:box-width (box "s")))))))
+
+#-clysm
+(deftest list-symbol-markers-are-shapes
+  ;; disc, circle and square markers are drawn as shapes (as Chrome), not
+  ;; as characters, outside and inside
+  (dolist (position '("outside" "inside"))
+    (let* ((browser (open-test-browser
+                     (format nil "<body style='margin:0;font:16px sans-serif;color:rgb(255,0,0)'><ul style='list-style-position:~A'><li>a<li style='list-style-type:circle'>b<li style='list-style-type:square'>c</ul>" position)))
+           (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser)))
+           (items (clairn.paint:paint-document boxes)))
+      (flet ((shape (kind)
+               (find-if (lambda (item)
+                          (and (eq (svref item 0) kind)
+                               (typep (svref item 5) 'clairn.css::color)
+                               (= (clairn.css:color-r (svref item 5)) 255)))
+                        items)))
+        (let ((disc (shape :rrect)) (circle (shape :ring)) (square (shape :rect)))
+          (is (and disc circle square))
+          (when (and disc square)
+            ;; the same size, the bullet of a 16px font
+            (is (= (svref disc 3) (svref disc 4) (svref square 3)))
+            (is (<= 4 (svref disc 3) 6))
+            ;; left of the text (40px in) and in its line
+            (is (< (svref disc 1) (if (string= position "outside") 40 50)))
+            (is (< 0 (svref disc 2) 18))))
+        (is (notany (lambda (item)
+                      (and (eq (svref item 0) :text)
+                           (find (char (svref item 5) (svref item 6)) '(#\• #\◦ #\▪))))
+                    items))))))
