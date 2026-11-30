@@ -1,0 +1,111 @@
+# コアエンジンとアプリケーション
+
+Clairn は「ブラウザのコアエンジン」と「アプリケーション」(タブやツールバーのある画面)をディレクトリごと分ける。
+コアは Web の仕様の動き(取得、パース、DOM、CSS、レイアウト、描画、JavaScript と Web API、入力の扱い)だけを持ち、
+アプリはコアの公開の入口だけを使って、人が操作するブラウザを組み立てる。この文書はその分け方と、移す段階を書く。
+
+## ディレクトリとシステム
+
+| | ディレクトリ | システム | パッケージ |
+|---|---|---|---|
+| コア | `src/`(今のまま) | `clairn`(と部品の `clairn/core`、`clairn/html` など) | `clairn.browser`、`clairn/encoding` など(`docs/packages.md`) |
+| アプリ | `app/`(最上位) | `clairn/app` | `clairn-app/<ファイル>`(`app/tabs.lisp` は `clairn-app/tabs`) |
+| コアのテスト | `tests/`(`tests/app/` を除く) | `clairn/tests` ほか | `clairn.test` |
+| アプリのテスト | `tests/app/` | `clairn/app-tests` | |
+
+- **コアのディレクトリ(`src/`、`tests/` のコアの部分)からアプリを一切参照しない。** アプリのパッケージ(`clairn-app/`)の名前、
+  `app/` のパス、アプリのシステムの名前をコアのファイルに書かない。依存は「アプリ → コア」の一方向だけ。
+- コアの部品の名前(`clairn.browser`、`src/browser/` など)は変えない。ほかの担当が部品を移している(`docs/packages.md`)ので、
+  ぶつかりを小さくする。`src/browser/` は「1 つの閲覧の文脈」を受け持つコアの部品として残る。
+- `app/` は `src/` の package-inferred-system(`clairn`、`:pathname "src/"`)の外にあるので、`clairn.asd` の
+  `clairn/app` に `:components` で並べる(`:pathname "app/"`)。パッケージの名前は `docs/packages.md` と同じ考えで
+  パスから付け、`app/` を根に `clairn-app/` を頭に付ける(`src/` の推論の名前 `clairn/...` とぶつからない)。
+  1 つのファイルが 1 つのパッケージ、`:use` は `:cl` と `:clairn.util` だけ。
+- 実行ファイル(`clairn:main`)はアプリまで含めて作る。`scripts/clairn-sbcl`、`scripts/clysm-build`、`scripts/native-build` は
+  `clairn/app` を読む(段階 (b) で切り替える)。
+
+## コアの公開の入口
+
+コアの単位は **閲覧の文脈**(構造体 `browser`、`src/browser/`)。アプリの 1 つのタブが 1 つの `browser` を持つ。
+名前は今の `browser` のまま(関数が多く、ほかの担当が触っているため。改名は分離が終わってから決める)。
+
+`browser` が持つもの(コア):
+
+- ページ(`browser-page`)、セッション履歴(`history`、`index`)、back/forward cache(`cached`)
+- 移動: `browser-navigate`、`browser-back`、`browser-forward`、`browser-reload`、`browser-go`
+- スクロール(`scroll-x`、`scroll-y`、利用者のなめらかなスクロール)、倍率(`browser-zoom`、`browser-set-zoom`)
+- 選択、キャレット、ドラッグ、押されているボタン(`press`)、リンクの上のポインタ(`hover`: アプリはこれを表示する)
+- 読み込みの失敗(`error`。ページの場所に出す文言はコアが描く)
+- 入力のイベント: `browser-page-event`(下の座標の決まり)。ホイール、マウス、キー、文字、時刻(`:tick`)、大きさ
+- 描画: `browser-draw-page`(canvas の **ページの領域**にページ、選択、キャレット、スクロールバー、`<select>` の一覧を描く)
+- 画面のない実行: `browser-run-loop`、`browser-wait`、`browser-settle`
+
+座標の決まり: アプリは canvas 全体の大きさ(`width`、`height`)と、ページの領域の上端 `view-top` を `browser` に与える。
+ページの領域は canvas の (0, `view-top`) から (`width`, `height`) まで。イベントの座標は canvas の座標のまま渡し、
+コアが `view-top` を引く(今の `+toolbar-height+` の役)。
+
+### アプリへ知らせるコールバック(`embedder`)
+
+コアは「タブ」を知らない。ページのスクリプトやリンクがコアの外のことを求めたときは、`browser-embedder` の
+構造体 `embedder` のクロージャを呼ぶ。アプリはタブを作るときにこれを与える。与えないと(画面のないコマンド、テスト)
+新しい文脈は作られず、`window.open` は `null` を返す。
+
+| クロージャ | 呼ばれるとき | 戻り値 |
+|---|---|---|
+| `open-fn (browser url &rest keys)` | `window.open`、`target=_blank` や名前の付いた見つからない target のリンク、Ctrl/中ボタンのクリック。keys: `:name`、`:opener`、`:background`、`:referrer` とフォームの `:method` など | 新しい `browser`、または NIL(開かない) |
+| `find-fn (browser name)` | 名前の付いた target(`window.open(url, name)`、`<a target=name>`) | その名前の `browser`、または NIL |
+| `focus-fn (browser)` | `window.focus()`、名前で見つけた文脈へ移るとき | — |
+| `close-fn (browser)` | `window.close()`(`browser-settle` の中で) | — |
+| `download-fn (browser path)` | ページやそのフレームがファイルを保存した | — |
+| `url-changed-fn (browser)` | 表示している URL が変わった(移動、履歴、`pushState`) | — |
+
+コアの新しい要求(Web の仕様の動き)でアプリの UI が要るときは、このコールバックを足す。コアからアプリの関数を直接呼ばない。
+
+### アプリが持つもの
+
+タブの集まり(`tab-set`)、タブの帯、ツールバー(戻る・進む・再読み込みのボタン、URL の欄、倍率の表示)、
+URL の欄の入力(`url-text`、`url-focus`)、ステータスの表示、ブラウザのショートカット(Ctrl+T/W/Tab/L/Q、Ctrl+±/0、Alt+←/→、
+F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイトごとの倍率の保存 `*host-zooms*`)、ウィンドウのイベントループ
+(`run-browser`: `clairn.platform:run-window` にイベントを渡し、ツールバーとページを描く)、`open` コマンドの台本の実行
+(`run-browser-script`。タブの操作 `print-tabs`、`switch-tab` を含む)。
+
+アプリはイベントを受け、ツールバーの領域(`y < view-top`)のものとショートカットを自分で処理し、残りを表示中のタブの
+`browser` へ `browser-page-event` で渡す。描くときはツールバーを描き、`browser-draw-page` でページの領域を描かせる。
+
+## 画面のないコマンド
+
+`fetch`、`dump-dom`、`dump-dom-js`、`style`、`rects`、`boxes`、`screenshot`、`eval`、`time` はコアの入口だけで動くので、
+コアのツールとして `src/main.lisp` に残す。`src/main.lisp` はコマンドの表(`define-command`)と `main` を持つ。
+`open`(ウィンドウ、または台本でアプリを操作する)はアプリの `app/commands.lisp` が同じ表に足す。
+
+## 依存の向きを機械で守る
+
+`scripts/lint` に次の検査を足す(段階 (d))。
+
+- `src/`、`tests/`(`tests/app/` を除く)の `.lisp` に `clairn-app/`、`clairn/app` が現れない。
+- `clairn.asd` のコアのシステム(`clairn/app` と `clairn/app-tests` 以外)の `:depends-on` に `clairn/app` がない。
+
+## 移す段階
+
+各段階でテスト(`scripts/test-sbcl` 全体、`scripts/test-clysm`、`scripts/lint`、`scripts/check-layout-tests`、
+`scripts/clysm-build`、`scripts/check-m7`)を通して push する。関数の中身はできるだけ変えず、関数ごとファイルを移す。
+
+- **(a) 境界の型と入口**: `src/browser/embedder.lisp` に `embedder` を作り、`browser` に `embedder` と `view-top` を足す。
+  コアの中でタブの関数を直接呼んでいたところ(`tab-context` の `window.open`、リンクの target、`window.close`、ダウンロード、
+  URL の欄の更新)と `+toolbar-height+` を、それぞれ `embedder` と `view-top` を通す形にする。今のタブの実装が
+  既定の `embedder` を与えるので、動きは変わらない。
+- **(b) アプリを移す**: `tab-set`、タブの帯、ツールバー、URL の欄、ショートカット、倍率の保存、ダウンロードの一覧、
+  `run-browser`、`run-browser-script` を `app/` へ移す。`browser` から `url-text`、`url-focus`、`status`、`downloads`、
+  `tabs`、`opener-tab` を外し、アプリの `tab` の構造体へ移す。`browser-event` を「アプリの処理 + `browser-page-event`」に、
+  `browser-draw` を「ツールバー + `browser-draw-page`」に分ける。`open` コマンドと実行ファイルのスクリプトを `clairn/app` に切り替える。
+- **(c) テストを分ける**: `tests/browser/window.lisp` のうち、タブ、ツールバー、URL の欄、ショートカット、`open` の台本の
+  テストを `tests/app/` へ移す(期待値は変えない)。
+- **(d) 守る**: `scripts/lint` に上の検査を入れ、`CLAUDE.md` の「システムの構成」に分け方を書く。
+
+## 進み具合
+
+- [x] 設計(この文書)
+- [ ] (a) 境界の型と入口
+- [ ] (b) アプリを `app/` へ移す
+- [ ] (c) テストを分ける
+- [ ] (d) lint と CLAUDE.md
