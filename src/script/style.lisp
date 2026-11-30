@@ -248,6 +248,32 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
 (defun number-string (x)
   (clairn.css:format-px (coerce x 'double-float)))
 
+(defun matrix-number-string (x)
+  "X with 6 significant digits, as Chrome writes the numbers of matrix()
+(as printf's %g does: 0.866025, 6.12323e-17, 1e+06)."
+  (let ((a (abs (coerce x 'double-float))))
+    (if (< a 1d-300)
+        "0"
+        (let* ((e (floor (log a 10d0)))
+               (m (round (/ a (expt 10d0 (- e 5))))))
+          (when (>= m 1000000) (setf m (round m 10)) (incf e))
+          (when (< m 100000) (setf m (* m 10)) (decf e))
+          (let* ((ds (string-right-trim "0" (princ-to-string m)))
+                 (sign (if (minusp x) "-" ""))
+                 (body
+                   (cond
+                     ((or (< e -4) (>= e 6))
+                      (format nil "~A~@[.~A~]e~A~2,'0D" (subseq ds 0 1)
+                              (and (> (length ds) 1) (subseq ds 1))
+                              (if (minusp e) "-" "+") (abs e)))
+                     ((minusp e)
+                      (concat "0." (make-string (- -1 e) :initial-element #\0) ds))
+                     ((< (1+ e) (length ds))
+                      (concat (subseq ds 0 (1+ e)) "." (subseq ds (1+ e))))
+                     (t (concat ds (make-string (- (1+ e) (length ds))
+                                                :initial-element #\0))))))
+            (concat sign body))))))
+
 (defun parse-px (string)
   (let ((n (handler-case
                (clairn.util:parse-decimal string :end (or (search "px" string)
@@ -359,11 +385,25 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
          (let ((matrix (and (element-box element)
                             (funcall (host-element-metric host) element
                                      (list :transform-matrix pseudo)))))
-           (cond ((and (consp matrix) (first matrix) (= (length matrix) 6))
-                  (format nil "matrix(~{~A~^, ~})" (mapcar #'number-string matrix)))
+           (cond ((and (consp matrix) (= (length matrix) 6))
+                  (format nil "matrix(~{~A~^, ~})" (mapcar #'matrix-number-string matrix)))
+                 ((and (consp matrix) (= (length matrix) 16))
+                  (format nil "matrix3d(~{~A~^, ~})" (mapcar #'matrix-number-string matrix)))
                  ((element-box element) "none")
                  (t value))))
         ((and pseudo (string= name "content") (string= value "normal")) "none")
+        ((and (string= name "scale") (find #\% value))
+         ;; (the percentages as numbers)
+         (join-strings (mapcar (lambda (part)
+                                 (if (string-suffix-p "%" part)
+                                     (number-string
+                                      (/ (handler-case (clairn.util:parse-decimal
+                                                        part :end (1- (length part)))
+                                           (error () 100))
+                                         100))
+                                     part))
+                               (split-string value #\Space))
+                       " "))
         (t value)))))
 
 (defun compress-sides (values)

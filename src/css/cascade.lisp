@@ -1387,7 +1387,8 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
       (push (list element old new :pseudo-animated) *style-changes*))))
 
 (defparameter *paint-only-indices*
-  (list +opacity+ +transform+ +translate+ +transform-origin+ +-clairn-generation+)
+  (list +opacity+ +transform+ +translate+ +rotate+ +scale+ +transform-origin+
+        +-clairn-generation+)
   "The properties whose changes need only painting again (with the
 condition of PAINT-ONLY-CHANGE-P).  None of them is inherited.")
 
@@ -1401,6 +1402,8 @@ containing block of the fixed boxes inside it only when it is not none)."
        (= (length old) (length new))
        (eq (consp (svref old +transform+)) (consp (svref new +transform+)))
        (eq (consp (svref old +translate+)) (consp (svref new +translate+)))
+       (eq (consp (svref old +rotate+)) (consp (svref new +rotate+)))
+       (eq (consp (svref old +scale+)) (consp (svref new +scale+)))
        (dotimes (i (length old) t)
          (unless (or (member i *paint-only-indices*)
                      (equalp (svref old i) (svref new i)))

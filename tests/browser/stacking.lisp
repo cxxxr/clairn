@@ -280,6 +280,22 @@
       (is-equal "521 194 218 153" (rect "m")))))
 
 #-clysm
+(deftest rotate-and-scale-properties-transform
+  ;; the translate, rotate and scale properties, then transform, move
+  ;; what is drawn, hit and getBoundingClientRect (as in Chrome); they
+  ;; were only given back by getComputedStyle
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0} div{position:absolute;width:100px;height:50px;background:#00f}</style><div id=a style='left:20px;top:20px;rotate:30deg'></div><div id=b style='left:200px;top:20px;scale:1.5 0.5'></div><div id=c style='left:350px;top:20px;translate:20px 10px;rotate:45deg;scale:50%;transform:translateX(30px)'></div><div id=d style='left:20px;top:150px;rotate:y 60deg'></div>")))
+    (is-equal "14,-2,112,93 175,33,150,25 404,39,53,53 45,150,50,50"
+              (browser-js browser "[a, b, c, d].map(e => { var r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(',') }).join(' ')"))
+    (is-equal #x0000FF (page-pixel browser 180 45))
+    (is-equal "b" (element-at browser 180 45))
+    (is-equal #xFFFFFF (page-pixel browser 200 25))
+    (is-equal #x0000FF (page-pixel browser 430 65))
+    (is-equal #xFFFFFF (page-pixel browser 30 175))
+    (is-equal "d" (element-at browser 50 175))))
+
+#-clysm
 (deftest backface-visibility-hides-turned-boxes
   ;; a box turned around (rotateY(180deg)) shows its back, mirrored;
   ;; with backface-visibility: hidden it is neither drawn nor hit

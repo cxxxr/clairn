@@ -561,8 +561,53 @@ list (x y)."
       :none
       (and (<= 1 (length values) 3)
            (let ((x (parse-length-percentage (first values)))
-                 (y (if (second values) (parse-length-percentage (second values)) 0d0)))
-             (and x y (list x y))))))
+                 (y (if (second values) (parse-length-percentage (second values)) 0d0))
+                 (z (and (third values) (parse-length (third values)))))
+             (and x y (or z (null (third values)))
+                  (if z (list x y z) (list x y)))))))
+
+(defun individual-transform-functions (rotate scale)
+  "The transform functions (as P-TRANSFORM gives them) of the rotate and
+scale properties ROTATE and SCALE (kept as they were written, :raw): the
+rotation first.  NIL for none or what cannot be read."
+  (flet ((values-of (v) (and (consp v) (eq (car v) :raw) (cdr v)))
+         (angle (v)
+           (and (token-dimension-p v) (member (keyword-of (cddr v)) *angle-units*)
+                (cons :deg (dim-px (make-dim (cadr v) (keyword-of (cddr v)))))))
+         (num (v)
+           (cond ((token-number-p v) (coerce (cdr v) 'double-float))
+                 ((token-percentage-p v) (* 0.01d0 (cdr v))))))
+    (append
+     ;; rotate: <angle> | [x | y | z | <number>{3}] && <angle>
+     (let* ((values (values-of rotate))
+            (angle (find-if #'angle values))
+            (rest (remove angle values :count 1)))
+       (when angle
+         (let ((axis (cond ((null rest) '(0 0 1))
+                           ((and (null (cdr rest)) (value-keyword (first rest)))
+                            (case (value-keyword (first rest))
+                              (:x '(1 0 0)) (:y '(0 1 0)) (:z '(0 0 1))))
+                           ((and (= (length rest) 3) (every #'token-number-p rest))
+                            (mapcar #'num rest)))))
+           (when axis
+             (list (list* :rotate3d (append axis (list (angle angle)))))))))
+     ;; scale: [<number> | <percentage>]{1,3}
+     (let ((values (values-of scale)))
+       (when (and values (<= (length values) 3) (every #'num values))
+         (let* ((sx (num (first values)))
+                (sy (if (second values) (num (second values)) sx))
+                (sz (if (third values) (num (third values)) 1d0)))
+           (list (list :scale3d sx sy sz))))))))
+
+(export 'individual-transform-functions)
+
+(defun transformed-style-p (style)
+  "True when STYLE has a transform: the transform, translate, rotate or
+scale property is not none."
+  (or (consp (style-ref style +transform+)) (consp (style-ref style +translate+))
+      (consp (style-ref style +rotate+)) (consp (style-ref style +scale+))))
+
+(export 'transformed-style-p)
 
 (defun p-track-size (v)
   (cond ((eq (value-keyword v) :auto) :auto)

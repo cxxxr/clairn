@@ -250,7 +250,7 @@ height; or NIL.  An auto edge is the edge of the border box."
          (or (not (eq (sref style +position+) :static))
              ;; a transformed box is painted like a positioned one (it
              ;; makes a stacking context)
-             (and (consp (sref style +transform+))
+             (and (transformed-style-p style)
                   (not (eq (box-kind box) :inline)))))))
 
 ;;; ---- scroll containers

@@ -943,8 +943,7 @@ content), or will-change for one of them."
   (let ((style (box-style box)))
     (and style (box-node box) (box-parent box)
          (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
-         (or (consp (sref style +transform+))
-             (consp (sref style +translate+))
+         (or (transformed-style-p style)
              (realp (sref style +perspective+))
              (let ((filter (sref style +filter+)))
                (and (consp filter) (box-parent (box-parent box))
@@ -1142,9 +1141,20 @@ positioned BOX."
     (dotimes (j 4 sum)
       (incf sum (* (if (evenp j) 1d0 -1d0) (svref m j) (m4-minor m 0 j))))))
 
-(defun transform-functions-matrix (box transform translate)
-  "The 4x4 matrix of the translate property TRANSLATE and the transform
-list TRANSFORM of BOX (its lengths and percentages resolved)."
+(defun exact-sin (r)
+  "The sine of R radians: exactly 0, 1 or -1 at the multiples of a quarter
+turn (as Chrome: rotate(90deg) is matrix(0, 1, -1, 0, 0, 0))."
+  (let* ((quarter (/ pi 2))
+         (n (round r quarter)))
+    (if (< (abs (- r (* n quarter))) 1d-12)
+        (case (mod n 4) (0 0d0) (1 1d0) (2 0d0) (t -1d0))
+        (sin r))))
+
+(defun transform-functions-matrix (box transform translate &optional individual)
+  "The 4x4 matrix of the translate property TRANSLATE, the transform
+functions INDIVIDUAL (of the rotate and scale properties) and the
+transform list TRANSFORM of BOX (its lengths and percentages resolved),
+in that order (CSS Transforms 2)."
   (let ((m (m4-identity)))
     (labels ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
              (y (v) (or (resolve-lp v (box-height box) nil) 0d0))
@@ -1167,7 +1177,7 @@ list TRANSFORM of BOX (its lengths and percentages resolved)."
                (let ((len (sqrt (+ (* ux ux) (* uy uy) (* uz uz)))))
                  (when (> len 1d-12)
                    (let* ((ux (/ ux len)) (uy (/ uy len)) (uz (/ uz len))
-                          (s (sin r)) (co (cos r)) (k (- 1 co)))
+                          (s (exact-sin r)) (co (exact-sin (+ r (/ pi 2)))) (k (- 1 co)))
                      (mul (m4 (+ co (* k ux ux)) (- (* k ux uy) (* s uz)) (+ (* k ux uz) (* s uy)) 0
                               (+ (* k ux uy) (* s uz)) (+ co (* k uy uy)) (- (* k uy uz) (* s ux)) 0
                               (- (* k ux uz) (* s uy)) (+ (* k uy uz) (* s ux)) (+ co (* k uz uz)) 0
@@ -1175,8 +1185,8 @@ list TRANSFORM of BOX (its lengths and percentages resolved)."
       (when (consp translate)
         (move (x (first translate)) (y (second translate))
               (if (third translate) (z (third translate)) 0d0)))
-      (when (consp transform)
-        (dolist (fn transform)
+      (when (or (consp transform) individual)
+        (dolist (fn (append individual (and (consp transform) transform)))
           (let ((args (rest fn)))
             (case (first fn)
               ((:translate :translate3d)
@@ -1250,14 +1260,17 @@ has no transform."
   (let* ((style (box-style box))
          (transform (and style (sref style +transform+)))
          (translate (and style (sref style +translate+))))
-    (when (or (consp transform) (consp translate))
+    (when (and style (transformed-style-p style))
       (let* ((origin (sref style +transform-origin+))
              (ox (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
                      (/ (box-width box) 2)))
              (oy (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
                      (/ (box-height box) 2)))
              (m (m4-mul (m4 1 0 0 ox  0 1 0 oy  0 0 1 0  0 0 0 1)
-                        (m4-mul (transform-functions-matrix box transform translate)
+                        (m4-mul (transform-functions-matrix
+                                 box transform translate
+                                 (individual-transform-functions (sref style +rotate+)
+                                                                 (sref style +scale+)))
                                 (m4 1 0 0 (- ox)  0 1 0 (- oy)  0 0 1 0  0 0 0 1)))))
         (multiple-value-bind (distance px py) (box-perspective box)
           (when distance
@@ -1266,6 +1279,21 @@ has no transform."
                                     (m4-mul (m4 1 0 0 (- px)  0 1 0 (- py)  0 0 1 0  0 0 0 1)
                                             m))))))
         (values m ox oy)))))
+
+(defun box-transform-property-values (box)
+  "The computed value of the transform property of BOX as getComputedStyle
+gives it: the 6 numbers of matrix() when the transform stays in the
+plane, else the 16 of matrix3d() (column by column); NIL for none."
+  (let* ((style (box-style box))
+         (transform (and style (sref style +transform+))))
+    (when (consp transform)
+      (let ((m (transform-functions-matrix box transform nil)))
+        (flet ((e (i) (svref m i)))
+          (if (and (every (lambda (i) (< (abs (e i)) 1d-9)) '(2 6 8 9 11 12 13 14))
+                   (< (abs (- (e 10) 1)) 1d-9) (< (abs (- (e 15) 1)) 1d-9))
+              (list (e 0) (e 4) (e 1) (e 5) (e 3) (e 7))
+              (loop for c below 4
+                    nconc (loop for r below 4 collect (e (+ (* r 4) c))))))))))
 
 (defun box-backface-hidden-p (box)
   "True when BOX has backface-visibility: hidden and its transform turns
@@ -1341,7 +1369,7 @@ of what is left (scaling, rotation, skew), and the point ox, oy of its
 border box that stays in place (transform-origin).  Else NIL."
   (let ((style (box-style box)))
     (when (and style
-               (or (consp (sref style +transform+)) (consp (sref style +translate+)))
+               (transformed-style-p style)
                (not (member (box-kind box) '(:text :marker :inline :viewport))))
       (multiple-value-bind (a b c d) (box-transform-matrix box)
         (when (and a (not (and (< (abs (- a 1d0)) 1d-9) (< (abs b) 1d-9)
@@ -1364,7 +1392,7 @@ border box that stays in place (transform-origin).  Else NIL."
   (let ((style (box-style box)))
     (and style (box-node box)
          (not (member (box-kind box) '(:text :marker :inline :viewport)))
-         (or (consp (sref style +transform+)) (consp (sref style +translate+))))))
+         (transformed-style-p style))))
 
 (defun shift-by-transform (box)
   "Move BOX by the translation of its transform (as APPLY-TRANSFORM-TRANSLATIONS)."
@@ -1441,6 +1469,8 @@ out again (some may have been changed meanwhile)."
               (when (and (or was (transform-shifted-p box))
                          (not (and (equalp (sref old +transform+) (sref new +transform+))
                                    (equalp (sref old +translate+) (sref new +translate+))
+                                   (equalp (sref old +rotate+) (sref new +rotate+))
+                                   (equalp (sref old +scale+) (sref new +scale+))
                                    (equalp (sref old +transform-origin+)
                                            (sref new +transform-origin+)))))
                 (unshift-by-transform box)

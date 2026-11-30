@@ -507,7 +507,7 @@ breaks (see the textarea wrapping transformation in clairn.script)."
              (ecase (first kind)
                (:used-box (used-box-values box))
                (:transform-matrix
-                (multiple-value-list (clairn.layout:box-transform-matrix box))))))))
+                (clairn.layout:box-transform-property-values box)))))))
   (when (eq kind :layout-rect)
     (let ((*svg-css-engine* (page-engine page)))
       (return-from element-metric

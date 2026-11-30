@@ -618,3 +618,17 @@
     (is-equal "rgb(0, 0, 255)" (cv d "p" "color"))
     (is-equal "20px" (cv d "p" "font-size"))
     (is-equal "rgb(0, 0, 255)" (cv d "s2" "color"))))
+
+(deftest individual-transform-properties
+  ;; rotate and scale (kept as written) as transform functions, the
+  ;; rotation first; translate takes a z
+  (let ((d (styled "<!doctype html><div id=a style='rotate:30deg;scale:50% 2'></div><div id=b style='rotate:y 0.25turn'></div><div id=c style='rotate:1 1 0 45deg;scale:2 1 3;translate:1px 2px 3px'></div><div id=d style='rotate:bogus 1deg'></div>")))
+    (flet ((fns (id)
+             (let ((style (clairn.dom:element-style (clairn.dom:get-element-by-id d id))))
+               (individual-transform-functions (clairn.css::style-ref style +rotate+)
+                                               (clairn.css::style-ref style +scale+)))))
+      (is-equal '((:rotate3d 0 0 1 (:deg . 30d0)) (:scale3d 0.5d0 2d0 1d0)) (fns "a"))
+      (is-equal '((:rotate3d 0 1 0 (:deg . 90d0))) (fns "b"))
+      (is-equal '((:rotate3d 1d0 1d0 0d0 (:deg . 45d0)) (:scale3d 2d0 1d0 3d0)) (fns "c"))
+      (is-equal nil (fns "d"))
+      (is-equal "1px 2px 3px" (cv d "c" "translate")))))

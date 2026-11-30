@@ -171,6 +171,16 @@ shown as they end."
               (browser-js browser "[a.offsetLeft, a.getBoundingClientRect().left, p.offsetLeft, p.offsetTop, p.offsetWidth, b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight, b.offsetParent.id].join(' ')"))))
 
 #-clysm
+(deftest computed-transform-is-matrix3d-in-three-dimensions
+  ;; getComputedStyle's transform: the transform property alone (not
+  ;; translate, rotate, scale nor transform-origin), matrix3d() when it
+  ;; leaves the plane, with 6 significant digits (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>div{width:100px;height:50px}</style><div id=a style='transform:rotate(30deg) translate(10px, 5%)'></div><div id=b style='transform:rotateY(60deg)'></div><div id=c style='transform:perspective(500px) translateZ(100px)'></div><div id=d style='transform:rotateX(0deg) translateZ(0)'></div><div id=e style='translate:10px;rotate:20deg;transform-origin:0 0;transform:scale(2)'></div><div id=f style='transform:rotate(90deg) scale(1234567)'></div><div id=g style='rotate:45deg'></div>")))
+    (is-equal "matrix(0.866025, 0.5, -0.5, 0.866025, 7.41025, 7.16506)|matrix3d(0.5, 0, -0.866025, 0, 0, 1, 0, 0, 0.866025, 0, 0.5, 0, 0, 0, 0, 1)|matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.002, 0, 0, 100, 0.8)|matrix(1, 0, 0, 1, 0, 0)|matrix(2, 0, 0, 2, 0, 0)|matrix(0, 1.23457e+06, -1.23457e+06, 0, 0, 0)|none"
+              (browser-js browser "[...'abcdefg'].map(i => getComputedStyle(document.getElementById(i)).transform).join('|')"))))
+
+#-clysm
 (deftest page-scrolls-across
   ;; a page wider than the window scrolls across: the wheel, the right
   ;; key and scrollTo; scrollX, the rectangles, what is hit and what is
