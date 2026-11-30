@@ -166,7 +166,26 @@ r.onupgradeneeded = () => {
   s.add({ a: 1 }, 3).onsuccess = () => log.push('a3');
   r.transaction.oncomplete = () => log.push('complete');
 };
-r.onsuccess = () => { done(log); r.result.close(); };"))))
+r.onsuccess = () => { done(log); r.result.close(); };"))
+    ;; a cursor moves when the event of its request comes
+    (is-equal "a a b"
+              (idb-script w "open('t-cursor', 1, (db) => { const s = db.createObjectStore('s'); s.put(1, 'a'); s.put(2, 'b'); }).then((db) => {
+  const r = db.transaction('s').objectStore('s').openCursor(); let first = true;
+  r.onsuccess = () => {
+    const c = r.result;
+    if (first) { first = false; c.continue(); const k = c.key; Promise.resolve().then(() => { r.log = [k, c.key]; }); }
+    else { done([...r.log, c.key].join(' ')); db.close(); }
+  };
+});"))
+    ;; a put that fails does not use a number of the key generator
+    (is-equal "1,2"
+              (idb-script w "open('t-gen', 1, (db) => { const s = db.createObjectStore('s', { autoIncrement: true, keyPath: 'id' }); s.createIndex('u', 'u', { unique: true }); }).then((db) => {
+  const tx = db.transaction('s', 'readwrite'), s = tx.objectStore('s'), keys = [];
+  s.add({ u: 1 }).onsuccess = (e) => keys.push(e.target.result);
+  s.add({ u: 1 }).onerror = (e) => e.preventDefault();
+  s.add({ u: 2 }).onsuccess = (e) => keys.push(e.target.result);
+  tx.oncomplete = () => { done(keys); db.close(); };
+});"))))
 
 (deftest idb-values
   (let ((w (make-test-window "<p>")))

@@ -408,7 +408,7 @@ const schedule = (shared) => {
 for (let i = 0; i < shared.txs.length; i++) {
 const t = shared.txs[i];
 if (t.started) continue;
-let ok = true;
+let ok = !(t.conn && t.conn.opening);
 for (let j = 0; j < i && ok; j++) {
 const e = shared.txs[j];
 if (overlap(e.scope, t.scope) && (e.mode !== \"readonly\" || t.mode !== \"readonly\")) ok = false;
@@ -607,6 +607,7 @@ $host.idbDeleteStore(t.id, c.origin, c.name, name);
 c.meta.delete(name);
 meta.deleted = true;
 for (const i of meta.indexes.values()) i.deleted = true;
+meta.indexes = new Map();
 }
 }
 $host.setHandlers(IDBDatabase.prototype, [\"abort\", \"close\", \"error\", \"versionchange\"]);
@@ -620,7 +621,7 @@ const t = { kind: \"tx\", conn: c, mode, scope, durability, state: \"active\", i
 error: null, stores: new Map(), created: [], openRequest: openRequest || null };
 makeTarget(IDBTransaction, t);
 $host.idbSetParent(t.obj, c.obj);
-t.rec = { mode, scope, started: false, realm: REALM, start: () => { t.id = $host.idbBegin(); pump(t); } };
+t.rec = { mode, scope, started: false, realm: REALM, conn: openRequest ? null : c, start: () => { t.id = $host.idbBegin(); pump(t); } };
 c.txs.push(t);
 return t;
 };
@@ -638,6 +639,7 @@ if (j >= 0) t.conn.txs.splice(j, 1);
 schedule(shared);
 forgetIfIdle(shared);
 };
+class Delivery { constructor(deliver) { this.deliver = deliver; } }
 const execute = (t) => {
 if (!t.rec.started || !live(t)) return;
 for (const r of t.requests) {
@@ -659,8 +661,9 @@ t.inFlight = r;
 const rs = r.request;
 queueEvent(rs.obj, \"success\", {}, () => {
 if (!live(t) || t.inFlight !== r) return false;
+r.delivered = true;
 rs.done = true;
-rs.result = r.error ? undefined : r.result;
+rs.result = r.error ? undefined : r.result instanceof Delivery ? r.result.deliver() : r.result;
 rs.error = r.error || null;
 if (t.state === \"inactive\") t.state = \"active\";
 return r.error ? \"error\" : undefined;
@@ -687,6 +690,7 @@ t.state = \"committing\";
 queueEvent(t.obj, \"complete\", {}, () => {
 if (t.state !== \"committing\") return false;
 t.state = \"finished\";
+t.upgradeOver = true;
 $host.idbEnd(t.id, false);
 if (t.openRequest) delete t.conn.shared.upgradeFrom;
 finishTx(t);
@@ -723,7 +727,7 @@ for (const [i, name] of e.indexes) { i.name = name; i.deleted = false; e.meta.in
 c.meta.set(e.name, e.meta);
 }
 }
-const pending = (t.inFlight ? [t.inFlight] : []).concat(t.requests).filter((r) => r.request);
+const pending = (t.inFlight ? [t.inFlight] : []).concat(t.requests).filter((r) => r.request && !r.delivered);
 t.inFlight = null;
 t.requests = [];
 for (const r of pending) {
@@ -732,7 +736,7 @@ queueEvent(rs.obj, \"error\", { bubbles: true, cancelable: true },
 () => { rs.done = true; rs.result = undefined; rs.error = err(\"AbortError\", \"The transaction was aborted, so the request cannot be fulfilled.\"); });
 }
 finishTx(t);
-queueEvent(t.obj, \"abort\", { bubbles: true }, null, () => {
+queueEvent(t.obj, \"abort\", { bubbles: true }, () => { t.upgradeOver = true; }, () => {
 if (t.openRequest) upgradeDone(t, false);
 else checkClosed(c);
 });
@@ -772,6 +776,7 @@ const t = newTransaction(conn, \"versionchange\", [], \"default\", rs);
 t.scope = t.rec.scope = [\"\\u0000all\"];
 t.snapshot = [];
 conn.upgradeTx = t;
+conn.opening = true;
 t.rec.started = true;
 t.id = $host.idbBegin();
 $host.idbCreateDb(t.id, conn.origin, conn.name);
@@ -800,12 +805,14 @@ rs.tx = null;
 t.upgradeOver = true;
 delete c.shared.upgradeFrom;
 if (committed && !c.closePending) {
-queueEvent(rs.obj, \"success\", {}, () => { rs.done = true; rs.result = c.obj; }, () => dequeue(c.shared));
+queueEvent(rs.obj, \"success\", {}, () => { rs.done = true; rs.result = c.obj; c.opening = false; },
+() => { schedule(c.shared); dequeue(c.shared); });
 } else {
 closeConnection(c);
 const error = err(\"AbortError\", committed ? \"The connection was closed.\" : \"Version change transaction was aborted in upgradeneeded event handler.\");
 queueEvent(rs.obj, \"error\", { bubbles: true, cancelable: true },
-() => { rs.done = true; rs.result = undefined; rs.error = error; }, () => dequeue(c.shared));
+() => { rs.done = true; rs.result = undefined; rs.error = error; c.opening = false; },
+() => { schedule(c.shared); dequeue(c.shared); });
 }
 };
 const storeObject = (t, meta) => {
@@ -859,8 +866,9 @@ return out;
 };
 const storeRecord = (s, value, key, noOverwrite) => {
 const t = s.tx, m = s.meta, [o, n] = db(t);
+let current;
 if (m.autoIncrement) {
-const current = $host.idbCurrent(o, n, m.name);
+current = $host.idbCurrent(o, n, m.name);
 if (key === null) {
 if (current > MAX_KEY) throw err(\"ConstraintError\", \"Key generator overflow.\");
 key = \"1\" + encodeNumber(current);
@@ -868,10 +876,11 @@ $host.idbSetCurrent(t.id, o, n, m.name, current + 1);
 if (m.keyPath !== null) inject(value, m.keyPath, current);
 } else if (key[0] === \"1\") {
 const k = Math.floor(Math.min(decodeNumber(key, 1), MAX_KEY));
-if (k >= current) $host.idbSetCurrent(t.id, o, n, m.name, k + 1);
+if (k >= current) $host.idbSetCurrent(t.id, o, n, m.name, k >= MAX_KEY ? MAX_KEY + 2 : k + 1);
 }
 }
 const e = $host.idbPut(t.id, o, n, m.name, key, serialize(value), noOverwrite, indexKeys(m, value));
+if (e && m.autoIncrement) $host.idbSetCurrent(t.id, o, n, m.name, current);
 if (e) throw err(e, noOverwrite && e === \"ConstraintError\" && $host.idbCount(o, n, m.name, null, key, false, key, false)
 ? \"Key already exists in the object store.\" : \"Unable to add key to index: at least one key does not satisfy the uniqueness requirements.\");
 return decodeKey(key);
@@ -1232,12 +1241,15 @@ return get(minUpper(maxLower(all, last[0], false), last[0] + \"~\", false), fals
 };
 const iterate = (c, key, primaryKey, count) => {
 let found = null;
+const at = [c.position, c.objectPosition];
 for (let k = 0; k < count; k++) {
 found = nextEntry(c, k === 0 ? key : null, k === 0 ? primaryKey : null);
 if (!found) break;
 c.position = found[0];
 c.objectPosition = found[1];
 }
+[c.position, c.objectPosition] = at;
+return new Delivery(() => {
 if (!found) {
 c.position = c.objectPosition = null;
 c.key = c.primaryKey = c.value = undefined;
@@ -1245,12 +1257,15 @@ c.gotValue = false;
 c.done = true;
 return null;
 }
+c.position = found[0];
+c.objectPosition = found[1];
 c.key = decodeKey(found[0]);
 c.primaryKey = c.index ? decodeKey(found[1]) : c.key;
 if (c.index === null && Array.isArray(c.key)) c.primaryKey = decodeKey(found[1]);
 c.value = c.keyOnly ? undefined : deserialize(found[2]);
 c.gotValue = true;
 return c.obj;
+});
 };
 const checkCursor = (c, method) => {
 if (c.store.tx.state !== \"active\") throw err(\"TransactionInactiveError\", \"Failed to execute '\" + method + \"' on 'IDBCursor': The transaction is not active.\");
