@@ -204,17 +204,22 @@ host, when TARGET is inside a shadow tree that AGAINST is not in)."
   ("button" :num 0) ("buttons" :num 0) ("relatedTarget" :any :null)
   ("movementX" :num 0) ("movementY" :num 0))
 
-(defun event-page-offset ()
-  (multiple-value-bind (x y) (funcall (host-scroll-position (window-host *window*)))
-    (values x y)))
+(defun event-page-offset (&optional e)
+  "The scroll position of the window that is the view of the mouse event E
+(of a frame: its own), else of the current one."
+  (let* ((view (and e (event-field e "view" nil)))
+         (window (or (and view (find view (frame-tree-windows *window*) :key #'window-js))
+                     *window*)))
+    (multiple-value-bind (x y) (funcall (host-scroll-position (window-host window)))
+      (values x y))))
 
 (definterface "MouseEvent" ()
   (:get "x" :any (e) (event-field e "clientX" 0))
   (:get "y" :any (e) (event-field e "clientY" 0))
   (:get "pageX" :num (e)
-    (+ (num (event-field e "clientX" 0)) (nth-value 0 (event-page-offset))))
+    (+ (num (event-field e "clientX" 0)) (nth-value 0 (event-page-offset e))))
   (:get "pageY" :num (e)
-    (+ (num (event-field e "clientY" 0)) (nth-value 1 (event-page-offset))))
+    (+ (num (event-field e "clientY" 0)) (nth-value 1 (event-page-offset e))))
   (:get "offsetX" :num (e) (mouse-offset e 0))
   (:get "offsetY" :num (e) (mouse-offset e 1))
   (:get "layerX" :any (e) (event-field e "clientX" 0))
@@ -244,8 +249,8 @@ host, when TARGET is inside a shadow tree that AGAINST is not in)."
   (let ((target (event-target event))
         (client (num (event-field event (if (= axis 0) "clientX" "clientY") 0))))
     (if (element-p target)
-        (multiple-value-bind (x y) (funcall (host-element-rect (window-host *window*)) target)
-          (multiple-value-bind (sx sy) (event-page-offset)
+        (multiple-value-bind (x y) (funcall (host-element-rect (node-host target)) target)
+          (multiple-value-bind (sx sy) (event-page-offset event)
             (if (= axis 0) (- (+ client sx) x) (- (+ client sy) y))))
         client)))
 

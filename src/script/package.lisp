@@ -110,7 +110,8 @@ nothing, so that a window works without a browser."
   ;; (element kind) -> a number.  KIND: :client-width :client-height
   ;; :client-top :client-left :scroll-width :scroll-height :offset-parent;
   ;; :fixed -> true when the element is inside a fixed box (it stays in
-  ;; the viewport)
+  ;; the viewport); :content-offset -> (x y), the content box of an iframe
+  ;; from its border box (where its viewport is)
   (element-metric (lambda (element kind) (declare (ignore element)) (if (eq kind :fixed) nil 0)))
   (viewport-size (lambda () (values 1280 720)))
   (scroll-position (lambda () (values 0 0)))

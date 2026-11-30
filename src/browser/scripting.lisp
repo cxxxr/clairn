@@ -508,6 +508,14 @@ breaks (see the textarea wrapping transformation in clairn.script)."
                (:used-box (used-box-values box))
                (:transform-matrix
                 (clairn.layout:box-transform-property-values box)))))))
+  (when (eq kind :content-offset)
+    ;; (the content box from the border box: where the viewport of a frame is)
+    (let ((box (clairn.dom:element-box element)))
+      (return-from element-metric
+        (if box
+            (list (+ (clairn.layout:box-border-left box) (clairn.layout:box-padding-left box))
+                  (+ (clairn.layout:box-border-top box) (clairn.layout:box-padding-top box)))
+            (list 0 0)))))
   (when (eq kind :layout-rect)
     (let ((*svg-css-engine* (page-engine page)))
       (return-from element-metric

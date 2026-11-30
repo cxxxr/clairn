@@ -3541,6 +3541,25 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest mouse-events-in-a-frame-have-the-frame-s-coordinates
+  ;; as Chrome (its log): clientX and clientY of the mouse events of a
+  ;; frame's document are in the frame's viewport (from the content box
+  ;; of the iframe, less its scroll), also outside it while the button
+  ;; pressed in it is held (negative); view is the frame's window and
+  ;; pageY adds its scroll; a range field there takes the value under the
+  ;; pointer
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p style='margin:0;height:86px'>hello</p><iframe id=f style='border:3px solid;padding:5px;display:block;width:300px;height:80px' srcdoc='<body style=&#39;margin:0;font:16px/20px sans-serif&#39;><p id=fp style=&#39;margin:0&#39;>frame words here</p><input type=range id=r style=&#39;margin:0;width:200px;display:block&#39;><p style=&#39;height:300px&#39;></p><script>var log=parent.log;for (const k of [&#39;mousedown&#39;,&#39;mouseup&#39;,&#39;mousemove&#39;]) document.addEventListener(k, ev => log.push(&#39;F.&#39;+k+&#39;@&#39;+(ev.target.id||ev.target.nodeName)+&#39;(&#39;+ev.clientX+&#39;,&#39;+ev.clientY+&#39;)&#39;+ev.pageY+(ev.view===window?&#39;&#39;:&#39;!view&#39;)), true)</script>'></iframe><script>var log=[];document.addEventListener('mousemove', ev => log.push('T.mousemove@'+(ev.target.id||ev.target.nodeName)+'('+ev.clientX+','+ev.clientY+')'), true)</script>")
+                '("mouse-move 20 140" "mouse-down 20 140" "mouse-move 40 80" "mouse-up 42 82"
+                  "mouse-move 45 82"
+                  "eval f.contentWindow.scrollTo(0,30); ''" "mouse-move 50 145"
+                  "eval f.contentWindow.scrollTo(0,0); ''"
+                  "mouse-move 158 158" "mouse-down 158 158" "mouse-up 158 158"
+                  "eval log.join(' ') + ' ' + f.contentDocument.getElementById('r').value"))))
+    (is-equal '("F.mousemove@fp(12,10)10 F.mousedown@fp(12,10)10 F.mousemove@HTML(32,-50)-50 F.mouseup@HTML(34,-48)-48 T.mousemove@P(45,46) F.mousemove@BODY(42,15)45 F.mousemove@r(150,28)28 F.mousedown@r(150,28)28 F.mouseup@r(150,28)28 77")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest a-selection-dragged-below-the-text-goes-to-the-end-of-its-last-line
   ;; as Chrome (#189): below the content of the document, or below the
   ;; last line of a block (in its padding), the selection goes to the end

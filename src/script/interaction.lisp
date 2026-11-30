@@ -165,10 +165,11 @@ front (Chrome: a new window); NIL for none."
 (setf *activation-hooks*
       (list #'activation-target-p #'pre-activate #'activate #'cancel-activation))
 
-(defun mouse-fields (x y &key (button 0) (buttons 0) (detail 0) related ctrl shift alt meta)
-  (list "clientX" (jnum x) "clientY" (jnum y) "screenX" (jnum x) "screenY" (jnum y)
+(defun mouse-fields (x y &key (button 0) (buttons 0) (detail 0) related ctrl shift alt meta
+                            (view *window*) (screen-x x) (screen-y y))
+  (list "clientX" (jnum x) "clientY" (jnum y) "screenX" (jnum screen-x) "screenY" (jnum screen-y)
         "button" button "buttons" buttons "detail" detail
-        "view" (window-js *window*) "relatedTarget" (if related (wrap related) :null)
+        "view" (window-js view) "relatedTarget" (if related (wrap related) :null)
         "ctrlKey" (jbool ctrl) "shiftKey" (jbool shift) "altKey" (jbool alt)
         "metaKey" (jbool meta)))
 
@@ -789,6 +790,50 @@ the host of the shadow root it is in, or its parent element."
   (loop for n = element then (flat-tree-parent-element n)
         while (element-p n) collect n))
 
+(defun node-frame-window (node)
+  "The window (of the frame tree of the current one) whose document NODE is
+in, or the current one."
+  (let ((document (node-owner node)))
+    (or (find document (frame-tree-windows *window*) :key #'window-document)
+        *window*)))
+
+(defun window-viewport-origin (window)
+  "Where the viewport of WINDOW is in that of its top-level window: x y
+(those of the content box of the iframe of each frame up to the page)."
+  (let ((x 0) (y 0))
+    (loop for w = window then parent
+          for parent = (wdata :parent-window w)
+          for element = (wdata :frame-element w)
+          repeat 16
+          while (and parent element (connected-p element))
+          do (let ((host (window-host parent)))
+               (funcall (host-flush-layout host))
+               (multiple-value-bind (ex ey) (funcall (host-element-rect host) element)
+                 (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
+                   (let ((offset (funcall (host-element-metric host) element :content-offset)))
+                     (incf x (+ (- ex sx) (if (consp offset) (first offset) 0)))
+                     (incf y (+ (- ey sy) (if (consp offset) (second offset) 0))))))))
+    (values x y)))
+
+(defun mouse-event-fields (node x y &rest keys)
+  "MOUSE-FIELDS of an event at NODE where the pointer is at X, Y of the
+viewport of the top-level window: as Chrome, clientX and clientY are in
+the viewport of the frame whose document NODE is in, and view is its
+window."
+  (let ((window (node-frame-window node)))
+    (multiple-value-bind (ox oy) (if (wdata :parent-window window)
+                                     (window-viewport-origin window)
+                                     (values 0 0))
+      (apply #'mouse-fields (- x ox) (- y oy) :view window :screen-x x :screen-y y keys))))
+
+(defun node-client-x (node x)
+  "X of the viewport of the top-level window in that of the frame whose
+document NODE is in."
+  (let ((window (node-frame-window node)))
+    (if (wdata :parent-window window)
+        (- x (nth-value 0 (window-viewport-origin window)))
+        x)))
+
 (defun dispatch-mouse-event (window type node x y &key (button 0) (buttons 0) (detail 0)
                                                     related (bubbles t) (cancelable t)
                                                     ctrl shift alt meta)
@@ -804,7 +849,7 @@ the host of the shadow root it is in, or its parent element."
              (make-js-event (if pointer "PointerEvent" "MouseEvent") type
                             :bubbles bubbles :cancelable cancelable :composed t
                             :fields (append
-                                     (mouse-fields x y :button button :buttons buttons
+                                     (mouse-event-fields target x y :button button :buttons buttons
                                                        :detail detail :related related
                                                        :ctrl ctrl :shift shift :alt alt
                                                        :meta meta)
@@ -898,7 +943,7 @@ browser may then start a selection)."
                (focus-on-press window target))
              (when (and proceed (= button 0))
                ;; a range field takes the value under the pointer
-               (range-click target x))
+               (range-click target (node-client-x target x)))
              (when (= button 0)
                (if proceed (range-press window target) (setf (wdata :range-drag window) nil)))
              (when (= button 2)
@@ -2137,7 +2182,7 @@ range field: its value follows (input; change comes with the release)."
   (let* ((drag (wdata :range-drag window))
          (element (first drag)))
     (when (and element (connected-p element))
-      (let ((value (range-value-at element x)))
+      (let ((value (range-value-at element (node-client-x element x))))
         (unless (string= value (control-value element))
           (set-control-value element value)
           (invalidate :control element)
@@ -2271,7 +2316,8 @@ is in its selection (a press there may drag it)."
   (let ((cancelable (not (member type '("dragleave" "dragend") :test #'string=))))
     (dispatch-event target
                     (make-js-event "DragEvent" type :bubbles t :cancelable cancelable :composed t
-                                   :fields (append (mouse-fields x y) (list "dataTransfer" data))))))
+                                   :fields (append (mouse-event-fields target x y)
+                                                   (list "dataTransfer" data))))))
 
 (defun drag-state (data mode effect-allowed drop-effect)
   (call-helper "setDragState" data (js-string mode) (js-string effect-allowed)
