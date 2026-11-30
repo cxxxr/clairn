@@ -2870,7 +2870,9 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (declare (ignore body))
     (let* ((key (clairn.url:url-string url :fragment nil))
            (route (assoc key routes :test #'string=)))
-      (push (list* key method headers) (car log))
+      ;; (frames and scripts fetch in other threads at the same time)
+      (clairn.platform:with-global-lock
+        (push (list* key method headers) (car log)))
       (if route
           (clairn.net:make-response
            :status 200 :reason "OK" :url url
@@ -2881,7 +2883,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
 
 (defun requests-for (log url)
   "The requests for URL in LOG, the latest first."
-  (remove url (car log) :key #'first :test-not #'string=))
+  (remove url (clairn.platform:with-global-lock (car log)) :key #'first :test-not #'string=))
 
 (defun request-header (request name)
   (cdr (assoc name (cddr request) :test #'string=)))
