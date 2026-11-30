@@ -1085,7 +1085,10 @@ of the nearest ancestor that is not display: contents."
         (position (svref style +position+)))
     (unless (eq display :none)
       (when (member position '(:absolute :fixed))
-        (setf (svref style +float+) :none))
+        (setf (svref style +float+) :none)
+        (when (member display '(:inline :inline-block :inline-table :inline-flex
+                                :inline-grid :ruby))
+          (setf (svref style +-clairn-inline-positioned+) 1)))
       (when (eq position :-webkit-sticky) (setf (svref style +position+) :sticky))
       (when (or root
                 (member position '(:absolute :fixed))

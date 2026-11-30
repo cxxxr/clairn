@@ -3616,3 +3616,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "0,30" (browser-js browser "scrollTo(0, 0), c.scrollIntoView(), [s.scrollTop, scrollY].join()"))
     (is-equal "0,30" (browser-js browser "a2.scrollIntoView(), [s.scrollTop, scrollY].join()"))
     (is-equal "35,20" (browser-js browser "scrollTo(0, 0), b.scrollIntoView(), [s.scrollTop, scrollY].join()"))))
+
+(deftest text-indent-in-shrink-to-fit-widths
+  ;; the text-indent (inherited) widens the first line of an absolutely
+  ;; positioned box, a float and an inline-block; an absolutely positioned
+  ;; box that was inline starts after the indent of its parent's line
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<div style='text-indent:20px;position:relative'><span id=a style='position:absolute'>I</span>x</div>
+<div style='position:relative'><span id=b style='position:absolute'>I</span>x</div>
+<div style='text-indent:-10px;height:30px'><span id=c style='float:left'>neg</span></div>
+<div style='height:30px'><span id=d style='float:left'>neg</span></div>
+<div style='text-indent:30px;position:relative;height:20px'><span id=e style='position:absolute'>e</span></div>
+<div style='text-indent:30px;position:relative;height:20px'><div id=f style='position:absolute'>f</div></div>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (is (< (abs (- (clairn.layout:box-width (box "a")) (clairn.layout:box-width (box "b")) 20)) 0.01))
+      (is (< (abs (- (clairn.layout:box-width (box "d")) (clairn.layout:box-width (box "c")) 10)) 0.01))
+      (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
+      (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))

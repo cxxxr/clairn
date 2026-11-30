@@ -730,12 +730,18 @@ Returns the height of the content."
         ((eq (box-kind child) :marker))
         ((getf (box-plist child) :rendered-legend))   ; on the border of a fieldset
         ((member (sref (box-style child) +position+) '(:absolute :fixed))
-         (note-positioned child (+ content-x 0d0)
-                          (+ content-y y (margin-value pending)))
-         ;; right to left: the box would be against the right edge
-         (when (eq (sref (box-style box) +direction+) :rtl)
-           (setf (getf (box-plist child) :static-alignment)
-                 (list :end :start content-width nil))))
+         ;; a box that was inline-level is on the first line of an
+         ;; anonymous block, after the text-indent
+         (let ((indent (if (eql (sref (box-style child) +-clairn-inline-positioned+) 1)
+                           (px (sref (box-style box) +text-indent+) content-width)
+                           0d0))
+               (rtl (eq (sref (box-style box) +direction+) :rtl)))
+           (note-positioned child (+ content-x (if rtl 0d0 indent))
+                            (+ content-y y (margin-value pending)))
+           ;; right to left: the box would be against the right edge
+           (when rtl
+             (setf (getf (box-plist child) :static-alignment)
+                   (list :end :start (- content-width indent) nil)))))
         ((not (eq (sref (box-style child) +float+) :none))
          (layout-float child content-width definite-height)
          (place-float child fctx (+ cy y (if at-top 0d0 (margin-value pending)))

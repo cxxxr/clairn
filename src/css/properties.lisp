@@ -1268,7 +1268,11 @@ position, alternates).")
   ("-clairn-author-decorated" nil 0 (constantly nil))
   ;; internal: the generation of the style engine (its sheets and viewport)
   ;; that the style was computed with (transitions do not start when it changed)
-  ("-clairn-generation" nil 0 (constantly nil)))
+  ("-clairn-generation" nil 0 (constantly nil))
+  ;; internal: 1 when the box was inline-level before position: absolute or
+  ;; fixed made it a block (its static position is on a line: after the
+  ;; text-indent)
+  ("-clairn-inline-positioned" nil 0 (constantly nil)))
 
 ;;; ---- aliases: logical properties (horizontal-tb, ltr) and prefixes
 

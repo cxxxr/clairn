@@ -1391,9 +1391,13 @@ Returns the lines; their coordinates are relative to the content box."
              (multiple-value-bind (left right) (available-edges)
                (push (cons (seg-box segment) (pl-width current)) (pl-positioned current))
                (note-positioned (seg-box segment)
+                                ;; (after the text-indent of the first line,
+                                ;; also when no line is made)
                                 (if rtl
-                                    (- (+ content-x right) (pl-width current))
-                                    (+ content-x left (pl-width current)))
+                                    (- (+ content-x right) (pl-width current)
+                                       (if first-line text-indent 0d0))
+                                    (+ content-x left (pl-width current)
+                                       (if first-line text-indent 0d0)))
                                 (+ content-y y))
                (setf (getf (box-plist (seg-box segment)) :static-right) rtl)))
             (:block
@@ -2086,11 +2090,20 @@ under edge.  Returns the content height."
 (defun inline-intrinsic-widths (box)
   "Min-content and max-content widths of the inline content of BOX."
   (let ((segments (collect-segments box 0d0))
-        (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0) (run-trailing 0d0))
+        (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0) (run-trailing 0d0)
+        ;; the text-indent of the first line widens its first run and the
+        ;; line (a percentage counts as zero, as Chrome)
+        (run-indent (px (sref (box-style box) +text-indent+) 0d0))
+        (line-indent (px (sref (box-style box) +text-indent+) 0d0)))
     ;; RUN: the unbreakable run in progress (no-wrap segments stick together);
     ;; a collapsible space at its end hangs and does not count
-    (flet ((end-run () (setf min (max min (- run run-trailing)) run 0d0 run-trailing 0d0))
-           (end-line () (setf max (max max (- line trailing)) line 0d0 trailing 0d0)))
+    (flet ((end-run ()
+             ;; (an empty run before the first word keeps the indent)
+             (unless (and (zerop run) (zerop run-trailing))
+               (setf min (max min (+ (- run run-trailing) run-indent))
+                     run 0d0 run-trailing 0d0 run-indent 0d0)))
+           (end-line () (setf max (max max (+ (- line trailing) line-indent))
+                              line 0d0 trailing 0d0 line-indent 0d0)))
       (dolist (segment segments)
         (ecase (seg-kind segment)
           (:break (end-run) (end-line))
