@@ -1549,14 +1549,26 @@ is taller than it."
        (when (and (eq phase :backgrounds) (getf (box-plist child) :collapsed-borders))
          (paint-collapsed-borders child cx cy))))))
 
+(defun inline-depth (box)
+  "The number of inline boxes around the inline box BOX."
+  (let ((depth 0))
+    (do ((b (box-parent box) (box-parent b)))
+        ((or (null b) (not (eq (box-kind b) :inline))) depth)
+      (incf depth))))
+
 (defun paint-lines (box x y &optional layer)
   "Paint the lines of BOX (border box at X, Y): the fragments that the
 inline box LAYER paints, or with LAYER NIL those that BOX paints."
   (dolist (line (box-lines box))
-    ;; backgrounds and borders of inline boxes first, then text and atomics
-    (dolist (frag (line-fragments line))
-      (when (and (eq (frag-kind frag) :inline) (eq (fragment-layer frag) layer))
-        (paint-inline-fragment frag x y)))
+    ;; backgrounds and borders of inline boxes first, then text and atomics.
+    ;; The line lists an inner box before the box around it: paint the
+    ;; outer boxes first, so that an inner background shows over theirs.
+    (let ((inlines '()))
+      (dolist (frag (line-fragments line))
+        (when (and (eq (frag-kind frag) :inline) (eq (fragment-layer frag) layer))
+          (push (cons (inline-depth (frag-box frag)) frag) inlines)))
+      (dolist (entry (stable-sort (nreverse inlines) #'< :key #'car))
+        (paint-inline-fragment (cdr entry) x y)))
     (dolist (frag (line-fragments line))
       (case (and (eq (fragment-layer frag) layer) (frag-kind frag))
         (:text (if (eq (box-kind (frag-box frag)) :marker)

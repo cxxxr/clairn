@@ -694,3 +694,13 @@ div { width: 100px; height: 100px }
     (clairn.browser::apply-pending-hover browser)
     (is-equal "true,false,true,true"
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))
+
+#-clysm
+(deftest nested-inline-backgrounds
+  ;; the background of an inline box shows over that of the inline box
+  ;; around it (the line lists the inner box first)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:20px sans-serif'><span style='background:#ff0000'>aaaa <b style='background:#0000ff'>MMMMMMMM</b> cccc</span>")))
+    (let ((x (parse-integer (browser-js browser "(function(){var r=document.querySelector('b').getBoundingClientRect();return Math.round(r.left+r.width/2)})()")))
+          (y (parse-integer (browser-js browser "(function(){var r=document.querySelector('b').getBoundingClientRect();return Math.round(r.top+2)})()"))))
+      (is-equal #x0000FF (page-pixel browser x y)))))
