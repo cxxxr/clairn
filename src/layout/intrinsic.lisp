@@ -225,7 +225,18 @@ ratio, and a natural size of 0 in the contained axes."
        ;; no natural size or ratio: the default object size (its width and
        ;; height attributes are presentational hints for the properties)
        (values 300d0 150d0 nil))
-      ((html-element-named node "video" "canvas")
+      ((html-element-named node "video")
+       ;; the size of the video once its metadata are loaded (a poster frame
+       ;; that shows is the box's image, above); before, 300x150 without a
+       ;; ratio (as Chrome)
+       (let ((size (getf (clairn.dom:node-plist node) :video-size)))
+         (if (and size (plusp (car size)) (plusp (cdr size)))
+             (let ((w (coerce (car size) 'double-float)) (h (coerce (cdr size) 'double-float)))
+               (values w h (/ w h)))
+             (values (or (attribute-pixels node "width") 300d0)
+                     (or (attribute-pixels node "height") 150d0)
+                     nil))))
+      ((html-element-named node "canvas")
        (let ((w (or (attribute-pixels node "width") 300d0))
              (h (or (attribute-pixels node "height") 150d0)))
          (values w h (if (plusp h) (/ w h) nil))))

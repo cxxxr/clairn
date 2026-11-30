@@ -4,7 +4,6 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
 (defparameter +red-poster+
   "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2290%22%3E%3Crect width=%22160%22 height=%2290%22 fill=%22red%22/%3E%3C/svg%3E")
 
@@ -47,3 +46,28 @@
               (browser-js browser "var r = a.getBoundingClientRect(); r.width + 'x' + r.height"))
     (is-equal #xF1F3F4 (page-pixel browser 150 (+ 200 4 10)))
     (is-equal "0" (browser-js browser "String(b.getBoundingClientRect().height)"))))
+
+(defun media-data-url (name type)
+  "tests/data/media/NAME as a data: URL."
+  (format nil "data:~A;base64,~A" type
+          (clairn.canvas:base64-encode
+           (clairn.platform:read-file-octets (concatenate 'string "tests/data/media/" name)))))
+
+(deftest video-takes-the-size-of-its-video
+  ;; before the metadata: 300x150 without a ratio; then the video's size
+  ;; (100x100), and a poster frame that shows keeps its own (as Chrome)
+  (let* ((webm (media-data-url "rgb100.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video><video id=b src='~A' style='height: 40px'></video>
+<video id=c src='~A' width=50></video><video id=d src='~A' poster='~A'></video>
+<video id=e style='height: 40px'></video>"
+                           webm webm webm webm +red-poster+))))
+    (is-equal "100x100 40x40 50x50 300x40"
+              (browser-js browser "[a, b, c, e].map((v) => { const r = v.getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')"))
+    ;; (the SVG poster is decoded on SBCL)
+    #-clysm
+    (is-equal "160x90" (browser-js browser "var rd = d.getBoundingClientRect(); rd.width + 'x' + rd.height"))
+    ;; load() forgets the video until its metadata come again
+    (is-equal "300x150"
+              (browser-js browser "a.removeAttribute('src'); a.load(); var ra = a.getBoundingClientRect(); ra.width + 'x' + ra.height"))))
