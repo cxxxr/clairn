@@ -820,3 +820,24 @@
     (is-equal "3px" (cv d "s" "margin-left")))
   ;; an undeclared prefix makes the selector invalid
   (is-equal :invalid (selector-list-from-string "q|a")))
+
+;;; ---- writing modes (#125)
+
+(deftest logical-properties-follow-the-writing-mode
+  (let ((d (styled "<div id=a></div><div id=b></div><div id=c></div><div id=d></div>"
+                   :css "div { margin-block-start: 5px; inline-size: 100px; padding-inline-end: 3px;
+                               border-block-end: 2px solid; max-block-size: 50px }
+                         #a { writing-mode: vertical-rl } #b { writing-mode: vertical-lr }
+                         #c { writing-mode: vertical-rl; direction: rtl } #d { writing-mode: tb-rl }")))
+    (is-equal '("5px" "100px" "3px" "2px" "50px" "0px")
+              (mapcar (lambda (p) (cv d "a" p))
+                      '("margin-right" "height" "padding-bottom" "border-left-width" "max-width"
+                        "margin-top")))
+    (is-equal '("5px" "3px" "2px") (mapcar (lambda (p) (cv d "b" p))
+                                           '("margin-left" "padding-bottom" "border-right-width")))
+    (is-equal "3px" (cv d "c" "padding-top"))
+    (is-equal "vertical-rl" (cv d "d" "writing-mode"))
+    (is-equal "5px" (cv d "d" "margin-right"))
+    ;; the logical names read the side of the writing mode
+    (is-equal "100px" (cv d "a" "inline-size"))
+    (is-equal "5px" (cv d "a" "margin-block-start"))))

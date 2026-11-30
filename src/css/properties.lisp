@@ -1197,9 +1197,22 @@ position, alternates).")
   ("unicode-bidi" nil :normal (p-kw :normal :embed :isolate :bidi-override :isolate-override
                                     :plaintext :-webkit-isolate :-webkit-plaintext
                                     :-moz-isolate :-webkit-isolate-override))
-  ("writing-mode" t :horizontal-tb (p-kw :horizontal-tb :vertical-rl :vertical-lr
-                                         :sideways-rl :sideways-lr :lr :lr-tb :rl :tb
-                                         :tb-rl))
+  ("writing-mode" t :horizontal-tb
+   (let ((kw (p-kw :horizontal-tb :vertical-rl :vertical-lr :sideways-rl :sideways-lr
+                   :lr :lr-tb :rl :tb :tb-rl)))
+     ;; (the SVG 1.1 values stand for the CSS ones)
+     (lambda (values)
+       (let ((k (funcall kw values)))
+         (case k
+           ((:lr :lr-tb :rl) :horizontal-tb)
+           ((:tb :tb-rl) :vertical-rl)
+           (t k))))))
+  ("text-orientation" t :mixed
+   (let ((kw (p-kw :mixed :upright :sideways :sideways-right)))
+     (lambda (values)
+       (let ((k (funcall kw values)))
+         (if (eq k :sideways-right) :sideways k)))))
+  ("text-combine-upright" t :none (p-kw :none :all))
   ("tab-size" t '(:multiplier . 8) #'p-tab-size)
   ("hyphens" t :manual (p-kw :none :manual :auto))
   ("font-feature-settings" t :normal #'p-raw)
@@ -2348,6 +2361,43 @@ and inline-end, as four values."
           (:sideways-lr (values "left" "right" "bottom" "top"))
           (t (values "top" "bottom" "left" "right")))
       (if rtl (values bs be ie is) (values bs be is ie)))))
+
+(defvar *logical-targets* (make-hash-table :test 'eq)
+  "PROP -> a vector of the props it stands for, by LOGICAL-TARGET-INDEX.")
+
+(defun logical-target-index (writing-mode rtl)
+  (+ (if rtl 1 0)
+     (* 2 (case writing-mode
+            ((:vertical-rl :tb :tb-rl) 1)
+            (:vertical-lr 2)
+            (:sideways-rl 3)
+            (:sideways-lr 4)
+            (t 0)))))
+
+(defun logical-target (prop writing-mode rtl)
+  "The property that a logical property, which was expanded to PROP (its
+side or axis in horizontal-tb and ltr), stands for in an element of
+WRITING-MODE and direction (RTL: rtl)."
+  (let ((i (logical-target-index writing-mode rtl)))
+    (if (zerop i)
+        prop
+        (let ((targets (or (gethash prop *logical-targets*)
+                           (setf (gethash prop *logical-targets*)
+                                 (let ((v (make-array 10 :initial-element nil))
+                                       (name (logical-longhand-name prop)))
+                                   (loop for (wm r) in '((:horizontal-tb nil) (:horizontal-tb t)
+                                                         (:vertical-rl nil) (:vertical-rl t)
+                                                         (:vertical-lr nil) (:vertical-lr t)
+                                                         (:sideways-rl nil) (:sideways-rl t)
+                                                         (:sideways-lr nil) (:sideways-lr t))
+                                         for k from 0
+                                         do (setf (svref v k)
+                                                  (or (and name
+                                                           (logical-physical-prop
+                                                            name wm (if r :rtl :ltr)))
+                                                      (if r (physical-mirror prop) prop))))
+                                   v)))))
+          (svref targets i)))))
 
 (defun replace-first (string part new)
   (let ((at (search part string)))

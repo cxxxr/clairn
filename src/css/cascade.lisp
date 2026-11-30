@@ -769,6 +769,14 @@ Chrome keeps it, or NIL when it is not known or it has no value."
 
 (defun initial-style () (copy-seq *initial-style*))
 
+(defparameter *medium-width-pairs*
+  (list (cons +border-top-width+ +border-top-style+)
+        (cons +border-right-width+ +border-right-style+)
+        (cons +border-bottom-width+ +border-bottom-style+)
+        (cons +border-left-width+ +border-left-style+)
+        (cons +outline-width+ +outline-style+))
+  "The widths of the borders and the outline, with their styles.")
+
 (defvar *inherited-indices*
   (loop for i from 2 below +prop-count+
         when (prop-inherited (svref *props* i)) collect i))
@@ -903,6 +911,16 @@ the size before the minimum was applied."
       ((:ltr :initial) nil)
       (t (and parent (eq (svref parent +direction+) :rtl))))))
 
+(defun cascaded-writing-mode (cascaded cascaded-ua parent)
+  "The element's writing-mode, from its cascaded value."
+  (let ((v (svref cascaded +writing-mode+)))
+    (when (member v '(:revert :revert-layer))
+      (setf v (svref cascaded-ua +writing-mode+)))
+    (cond ((member v '(:initial :unset :revert :revert-layer nil))
+           (if (or (eq v :initial) (null parent)) :horizontal-tb (svref parent +writing-mode+)))
+          ((keywordp v) v)
+          (t (if parent (svref parent +writing-mode+) :horizontal-tb)))))
+
 (defun style-attribute-declarations (element)
   "The declarations of ELEMENT's style attribute (cached on the element)."
   (let ((text (clairn.dom:get-attribute element "style")))
@@ -962,7 +980,7 @@ below the important ones (the values of a keyframe of an animation)."
                                                  (*url-referrer* referrer))
                                              (expand-declaration decl))
                                            (decl-parsed decl))))
-                         (if (inline-logical-name-p (decl-name decl))
+                         (if (logical-property-name-p (decl-name decl))
                              (dolist (pair expanded)
                                (push (list (car pair) (cdr pair) ua (incf counter)) logical))
                              (dolist (pair expanded)
@@ -1005,10 +1023,11 @@ below the important ones (the values of a keyframe of an animation)."
       ;; the logical properties go to the side of the direction, unless a
       ;; later declaration set it
       (when logical
-        (let ((rtl (cascaded-rtl-p cascaded cascaded-ua parent)))
+        (let ((rtl (cascaded-rtl-p cascaded cascaded-ua parent))
+              (writing-mode (cascaded-writing-mode cascaded cascaded-ua parent)))
           (dolist (entry (reverse logical))
             (destructuring-bind (prop value ua n) entry
-              (let* ((target (if rtl (physical-mirror prop) prop))
+              (let* ((target (logical-target prop writing-mode rtl))
                      (i (prop-index target)))
                 (when (or (null (svref cascaded i)) (> n (svref order i)))
                   (unless (svref cascaded i) (push i touched))
@@ -1139,6 +1158,11 @@ below the important ones (the values of a keyframe of an animation)."
       (when (svref cascaded +appearance+)
         (setf (svref style +-clairn-author-decorated+)
               (if (author-decorated-p cascaded cascaded-ua) 1 0)))
+      ;; a border or outline given a style but no width is medium (the
+      ;; initial style keeps 0, the width of a style of none)
+      (loop for (w . s) in *medium-width-pairs*
+            when (and (svref cascaded s) (null (svref cascaded w)))
+              do (setf (svref style w) 3d0))
       ;; reset the scratch vectors
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
@@ -2079,8 +2103,9 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
   "The computed value of the property NAME (a string) in STYLE, or NIL
 when the property is not known."
   (let ((prop (find-prop (or (gethash name *aliases*) name))))
-    (when (and prop (inline-logical-name-p name) (eq (svref style +direction+) :rtl))
-      (setf prop (physical-mirror prop)))
+    (when (and prop (logical-property-name-p name))
+      (setf prop (logical-target prop (svref style +writing-mode+)
+                                 (eq (svref style +direction+) :rtl))))
     (cond (prop (computed-value-string style prop parent-style))
           ((string-prefix-p "--" name)
            (let ((value (style-custom-property style name)))
