@@ -63,15 +63,13 @@ has no box."
                 (transformed nil))
             (do ((b box (box-parent b)))
                 ((null b))
-              (multiple-value-bind (a bb c d ox oy) (box-paint-transform b)
-                (when a
-                  (setf transformed t)
-                  (multiple-value-bind (bx by) (box-absolute-position b)
-                    (let ((ox (+ bx ox)) (oy (+ by oy)))
-                      (dolist (corner corners)
-                        (let ((px (- (car corner) ox)) (py (- (cdr corner) oy)))
-                          (setf (car corner) (+ ox (* a px) (* c py))
-                                (cdr corner) (+ oy (* bb px) (* d py))))))))))
+              (when (box-paint-transform b)
+                (setf transformed t)
+                (multiple-value-bind (bx by) (box-absolute-position b)
+                  (dolist (corner corners)
+                    (multiple-value-bind (cx cy)
+                        (box-transformed-point b bx by (car corner) (cdr corner))
+                      (setf (car corner) cx (cdr corner) cy))))))
             (when transformed
               (let ((xs (mapcar #'car corners)) (ys (mapcar #'cdr corners)))
                 (setf x (reduce #'min xs) y (reduce #'min ys)
@@ -399,6 +397,7 @@ and the box itself (see STACKING-LAYERS)."
                ;; everything of BOX (border box at BX, BY), in the order of
                ;; painting; FIXED: it stays in the viewport
                (when fixed (incf bx scroll-x) (incf by scroll-y))
+               (when (box-backface-hidden-p box) (return-from hit-box nil))
                (multiple-value-bind (ux uy) (untransformed-point box bx by x y)
                  (if ux
                      ;; a transformed box: the point in its coordinates

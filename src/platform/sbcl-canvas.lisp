@@ -547,8 +547,10 @@ left out (a border ring, or the box that casts a shadow)."
 ;;; untransformed on two canvases, one white and one black.  Where the
 ;;; group covers a pixel with alpha A in a color C, the white canvas has
 ;;; C A + 255 (1 - A) and the black one C A: their difference gives what
-;;; shows through.  Each pixel of CANVAS then takes the point of the group
-;;; under its center, through the inverse matrix, sampled bilinearly.
+;;; shows through.  The group is drawn twice as large (text at twice its
+;;; size), and each pixel of CANVAS takes the mean of four points of the
+;;; group under it, through the inverse matrix, each sampled bilinearly:
+;;; sampling the group at its own size blurs it (text most).
 
 (defun transform-bounds (a b c d e f x0 y0 x1 y1)
   "The bounding box of the rectangle X0 Y0 X1 Y1 through the matrix."
@@ -561,8 +563,9 @@ left out (a border ring, or the box that casts a shadow)."
 (defun canvas-draw-transformed (canvas a b c d e f x y w h function)
   "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y
 goes to a x + c y + e, b x + d y + f).  What it draws lies in the
-rectangle X Y W H.  FUNCTION is called with a canvas and an offset dx dy
-that it adds to its coordinates."
+rectangle X Y W H.  FUNCTION is called with a canvas, an offset dx dy
+that it adds to its coordinates, and a zoom by which it then multiplies
+them."
   (let* ((a (coerce a 'double-float)) (b (coerce b 'double-float))
          (c (coerce c 'double-float)) (d (coerce d 'double-float))
          (e (coerce e 'double-float)) (f (coerce f 'double-float))
@@ -585,24 +588,35 @@ that it adds to its coordinates."
                      (ly1 (min (ceiling (+ y h)) (+ 1 (ceiling uy1))))
                      (lw (- lx1 lx0)) (lh (- ly1 ly0)))
                 (when (and (plusp lw) (plusp lh) (<= (* lw lh) (* 4096 4096)))
-                  (let ((white (make-canvas lw lh))
-                        (black (canvas-clear (make-canvas lw lh) 0 0 0)))
-                    (funcall function white (- lx0) (- ly0))
-                    (funcall function black (- lx0) (- ly0))
+                  (let* ((zoom (if (<= (* lw lh) (* 2048 2048)) 2 1))
+                         (zw (* zoom lw)) (zh (* zoom lh))
+                         (white (make-canvas zw zh))
+                         (black (canvas-clear (make-canvas zw zh) 0 0 0)))
+                    (funcall function white (- lx0) (- ly0) (coerce zoom 'double-float))
+                    (funcall function black (- lx0) (- ly0) (coerce zoom 'double-float))
                     (composite-transformed canvas (canvas-pixels white) (canvas-pixels black)
-                                           lw lh px0 py0 px1 py1
-                                           ia ib ic id (- itx lx0) (- ity ly0))))))))))
+                                           zw zh px0 py0 px1 py1
+                                           (* zoom ia) (* zoom ib) (* zoom ic) (* zoom id)
+                                           (* zoom (- itx lx0)) (* zoom (- ity ly0))
+                                           zoom)))))))))
     canvas))
 
-(defun composite-transformed (canvas white black lw lh px0 py0 px1 py1 ia ib ic id itx ity)
+(defun composite-transformed (canvas white black lw lh px0 py0 px1 py1 ia ib ic id itx ity
+                              samples)
   "Draw the group on WHITE and BLACK (LW x LH) over the pixels PX0..PX1,
-PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
+PY0..PY1 of CANVAS; the inverse matrix gives the point of the group.
+Each pixel is the mean of SAMPLES x SAMPLES points."
   (declare (type (simple-array (unsigned-byte 32) (*)) white black)
-           (fixnum lw lh px0 py0 px1 py1) (double-float ia ib ic id itx ity)
+           (fixnum lw lh px0 py0 px1 py1 samples) (double-float ia ib ic id itx ity)
            (optimize (speed 3) (safety 0)))
   (let ((pixels (canvas-pixels canvas))
-        (width (canvas-width canvas)))
-    (declare (type (simple-array (unsigned-byte 32) (*)) pixels) (fixnum width))
+        (width (canvas-width canvas))
+        (step (/ 1d0 samples))
+        (weight (/ 1d0 (* samples samples)))
+        (sums (make-array 6 :element-type 'double-float)))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels) (fixnum width)
+             (double-float step weight)
+             (type (simple-array double-float (6)) sums))
     (flet ((texel (array col row outside)
              (declare (type (simple-array (unsigned-byte 32) (*)) array) (fixnum col row)
                       (type (unsigned-byte 32) outside))
@@ -612,44 +626,63 @@ PY0..PY1 of CANVAS; the inverse matrix gives the point of the group."
       (declare (inline texel))
       (loop for py of-type fixnum from py0 below py1
             do (loop for px of-type fixnum from px0 below px1
-                     do (let* ((cx (+ px 0.5d0)) (cy (+ py 0.5d0))
-                               ;; the point of the group, from the texel centers
-                               (u (- (+ (* ia cx) (* ic cy) itx) 0.5d0))
-                               (v (- (+ (* ib cx) (* id cy) ity) 0.5d0)))
-                          (when (and (> u -1d0) (> v -1d0) (< u (coerce lw 'double-float))
-                                     (< v (coerce lh 'double-float)))
-                            (let* ((col (floor u)) (row (floor v))
-                                   (fu (- u col)) (fv (- v row))
-                                   (w00 (* (- 1 fu) (- 1 fv))) (w10 (* fu (- 1 fv)))
-                                   (w01 (* (- 1 fu) fv)) (w11 (* fu fv))
-                                   (wa (texel white col row #xFFFFFF))
-                                   (wb (texel white (1+ col) row #xFFFFFF))
-                                   (wc (texel white col (1+ row) #xFFFFFF))
-                                   (wd (texel white (1+ col) (1+ row) #xFFFFFF))
-                                   (ka (texel black col row 0))
-                                   (kb (texel black (1+ col) row 0))
-                                   (kc (texel black col (1+ row) 0))
-                                   (kd (texel black (1+ col) (1+ row) 0))
-                                   (index (+ (* py width) px))
+                     do (let ((hit nil))
+                          ;; sums: white r g b, black r g b
+                          (fill sums 0d0)
+                          (dotimes (sy samples)
+                            (dotimes (sx samples)
+                              (let* ((cx (+ px (* step (+ sx 0.5d0))))
+                                     (cy (+ py (* step (+ sy 0.5d0))))
+                                     ;; the point of the group, from the texel centers
+                                     (u (- (+ (* ia cx) (* ic cy) itx) 0.5d0))
+                                     (v (- (+ (* ib cx) (* id cy) ity) 0.5d0)))
+                                (declare (double-float cx cy u v))
+                                (if (and (> u -1d0) (> v -1d0) (< u (coerce lw 'double-float))
+                                         (< v (coerce lh 'double-float)))
+                                    (let* ((col (floor u)) (row (floor v))
+                                           (fu (- u col)) (fv (- v row))
+                                           (w00 (* weight (- 1 fu) (- 1 fv)))
+                                           (w10 (* weight fu (- 1 fv)))
+                                           (w01 (* weight (- 1 fu) fv))
+                                           (w11 (* weight fu fv))
+                                           (wa (texel white col row #xFFFFFF))
+                                           (wb (texel white (1+ col) row #xFFFFFF))
+                                           (wc (texel white col (1+ row) #xFFFFFF))
+                                           (wd (texel white (1+ col) (1+ row) #xFFFFFF))
+                                           (ka (texel black col row 0))
+                                           (kb (texel black (1+ col) row 0))
+                                           (kc (texel black col (1+ row) 0))
+                                           (kd (texel black (1+ col) (1+ row) 0)))
+                                      (declare (fixnum col row) (double-float fu fv w00 w10 w01 w11)
+                                               (type (unsigned-byte 32) wa wb wc wd ka kb kc kd))
+                                      (setf hit t)
+                                      (loop for shift of-type fixnum in '(16 8 0)
+                                            for i of-type fixnum from 0
+                                            do (flet ((channel (p)
+                                                        (declare (type (unsigned-byte 32) p))
+                                                        (coerce (ldb (byte 8 shift) p) 'double-float)))
+                                                 (incf (aref sums i)
+                                                       (+ (* w00 (channel wa)) (* w10 (channel wb))
+                                                          (* w01 (channel wc)) (* w11 (channel wd))))
+                                                 (incf (aref sums (+ i 3))
+                                                       (+ (* w00 (channel ka)) (* w10 (channel kb))
+                                                          (* w01 (channel kc)) (* w11 (channel kd)))))))
+                                    ;; outside the group: nothing (white over black)
+                                    (dotimes (i 3) (incf (aref sums i) (* weight 255d0)))))))
+                          (when hit
+                            (let* ((index (+ (* py width) px))
                                    (dst (aref pixels index))
                                    (result 0))
-                              (declare (fixnum col row index) (double-float fu fv)
-                                       (type (unsigned-byte 32) wa wb wc wd ka kb kc kd dst result))
+                              (declare (fixnum index) (type (unsigned-byte 32) dst result))
                               (loop for shift of-type fixnum in '(16 8 0)
-                                    do (flet ((channel (p)
-                                                (declare (type (unsigned-byte 32) p))
-                                                (coerce (ldb (byte 8 shift) p) 'double-float)))
-                                         (let* ((wv (+ (* w00 (channel wa)) (* w10 (channel wb))
-                                                       (* w01 (channel wc)) (* w11 (channel wd))))
-                                                (kv (+ (* w00 (channel ka)) (* w10 (channel kb))
-                                                       (* w01 (channel kc)) (* w11 (channel kd))))
-                                                (out (+ kv (* (channel dst)
-                                                              (/ (max 0d0 (- wv kv)) 255d0)))))
-                                           (declare (double-float wv kv out))
-                                           (setf result
-                                                 (logior result
-                                                         (ash (max 0 (min 255 (round out)))
-                                                              shift))))))
+                                    for i of-type fixnum from 0
+                                    do (let* ((wv (aref sums i)) (kv (aref sums (+ i 3)))
+                                              (out (+ kv (* (coerce (ldb (byte 8 shift) dst) 'double-float)
+                                                            (/ (max 0d0 (- wv kv)) 255d0)))))
+                                         (declare (double-float wv kv out))
+                                         (setf result
+                                               (logior result
+                                                       (ash (max 0 (min 255 (round out))) shift)))))
                               (setf (aref pixels index) result))))))))
   canvas)
 

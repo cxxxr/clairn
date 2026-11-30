@@ -120,9 +120,11 @@
     (canvas-fill-rect canvas 0 0 +canvas-width+ +canvas-height+ 0 255 0)
     ;; x' = -(y - 15) + 20, y' = (x - 20) + 15
     (canvas-draw-transformed canvas 0 1 -1 0 35 -5 20 13 10 4
-                             (lambda (target dx dy)
+                             (lambda (target dx dy &optional (zoom 1))
+                               ;; (drawn ZOOM times as large)
                                (incf calls)
-                               (canvas-fill-rect target (+ 20 dx) (+ 13 dy) 10 4 255 0 0)))
+                               (canvas-fill-rect target (* zoom (+ 20 dx)) (* zoom (+ 13 dy))
+                                                 (* zoom 10) (* zoom 4) 255 0 0)))
     (is (plusp calls))
     (dotimes (py +canvas-height+)
       (dotimes (px +canvas-width+)
@@ -141,8 +143,9 @@
       (canvas-fill-rect c 0 0 10 10 0 0 255))
     (canvas-fill-rect plain 0 0 10 10 255 0 0 0.5)
     (canvas-draw-transformed mirrored -1 0 0 1 10 0 0 0 10 10
-                             (lambda (target dx dy)
-                               (canvas-fill-rect target dx dy 10 10 255 0 0 0.5)))
+                             (lambda (target dx dy &optional (zoom 1))
+                               (canvas-fill-rect target (* zoom dx) (* zoom dy)
+                                                 (* zoom 10) (* zoom 10) 255 0 0 0.5)))
     (is-equal (pixel plain 5 5) (pixel mirrored 5 5))
     (is-equal (pixel plain 0 0) (pixel mirrored 0 0))))
 

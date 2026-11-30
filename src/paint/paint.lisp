@@ -1034,11 +1034,13 @@ the border box of its container.)"
          (opacity (and style (sref style +opacity+)))
          (translucent nil) (masked nil) (scaled nil) (scrollbar nil) (clip-rect nil)
          (*outlines* '()) (own-outline '()))
-    (when (and (realp opacity) (<= opacity 0)) (return-from paint-atomic nil))
+    (when (or (and (realp opacity) (<= opacity 0)) (box-backface-hidden-p box))
+      (return-from paint-atomic nil))
     (when fixed (emit :fixed))
     (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
       (when a
-        (cond ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d))
+        (cond ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d)
+                    (< (abs (- a d)) 1d-9))
                ;; a scale: the items are drawn scaled (text at its size)
                (setf scaled :unscale)
                (emit :scale (+ x ox) (+ y oy) a d))
@@ -1364,15 +1366,18 @@ SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
     (values a 0d0 0d0 d e f)))
 
 (defun render-items (items start end canvas dx dy scroll-dx scroll-dy fixed-dx fixed-dy
-                     fixed-depth)
+                     fixed-depth &optional (zoom 1d0))
   "Draw ITEMS from START below END on CANVAS: an item's page coordinates
 plus DX, DY are canvas coordinates.  Those are SCROLL-DX, SCROLL-DY for
 the items that scroll with the page and FIXED-DX, FIXED-DY for those of
-fixed boxes (FIXED-DEPTH: how many :fixed are open at START)."
+fixed boxes (FIXED-DEPTH: how many :fixed are open at START).  ZOOM: the
+canvas coordinates are then multiplied by it (a group drawn larger, to
+be transformed)."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
         (origins '())            ; the dx, dy outside the :origin items open
-        (scales '())             ; (ox oy sx sy) of the :scale items open, innermost first
+        ;; (ox oy sx sy) of the :scale items open, innermost first
+        (scales (if (= zoom 1) '() (list (list 0d0 0d0 zoom zoom))))
         (index start))
     (declare (double-float dx dy))
     (loop while (< index end)
@@ -1419,10 +1424,10 @@ fixed boxes (FIXED-DEPTH: how many :fixed are open at START)."
                            (+ (* sa e) se) (+ (* sd f) sf)
                            (+ dx (svref item 1)) (+ dy (svref item 2))
                            (svref item 3) (svref item 4)
-                           (lambda (target tx ty)
+                           (lambda (target tx ty &optional (zoom 1d0))
                              (render-items items first last target
                                            (+ dx tx) (+ dy ty) (+ scroll-dx tx) (+ scroll-dy ty)
-                                           (+ fixed-dx tx) (+ fixed-dy ty) depth))))))
+                                           (+ fixed-dx tx) (+ fixed-dy ty) depth zoom))))))
                     (setf index (1+ last))))
                  (t
                   (when scales (setf item (scaled-item item scales dx dy)))

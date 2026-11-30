@@ -26,7 +26,7 @@
    #:frag #:frag-kind #:frag-box #:frag-x #:frag-y #:frag-width #:frag-height
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
    #:frag-font #:frag-level
-   #:layout-document #:*frame-hit-test* #:apply-sticky-positions #:box-paint-transform #:box-transform-matrix #:build-box-tree #:box-absolute-position #:box-absolute-rect
+   #:layout-document #:*frame-hit-test* #:apply-sticky-positions #:box-paint-transform #:box-backface-hidden-p #:box-transform-matrix #:build-box-tree #:box-absolute-position #:box-absolute-rect
    #:element-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*

@@ -881,9 +881,7 @@ content), or will-change for one of them."
          (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
          (or (consp (sref style +transform+))
              (consp (sref style +translate+))
-             (let ((perspective (sref style +perspective+)))
-               (and (consp perspective)
-                    (not (equal (raw-keywords perspective) '("none")))))
+             (realp (sref style +perspective+))
              (let ((filter (sref style +filter+)))
                (and (consp filter) (box-parent (box-parent box))
                     (not (equal (raw-keywords filter) '("none")))))
@@ -1035,62 +1033,226 @@ positioned BOX."
                 (shift-inline-box box dx dy)
                 (progn (incf (box-x box) dx) (incf (box-y box) dy)))))))))
 
+(defun m4-identity ()
+  (let ((m (make-array 16 :initial-element 0d0)))
+    (dotimes (i 4 m) (setf (svref m (* i 5)) 1d0))))
+
+(defun m4-mul (m n)
+  "The 4x4 matrix M N (row-major vectors of 16; points are columns)."
+  (let ((r (make-array 16 :initial-element 0d0)))
+    (dotimes (i 4 r)
+      (dotimes (j 4)
+        (let ((sum 0d0))
+          (dotimes (k 4) (incf sum (* (svref m (+ (* i 4) k)) (svref n (+ (* k 4) j)))))
+          (setf (svref r (+ (* i 4) j)) sum))))))
+
+(defun m4 (&rest rows)
+  "The matrix of the 16 numbers ROWS, row by row."
+  (map 'vector (lambda (v) (coerce v 'double-float)) rows))
+
+(defun m4-apply (m x y z)
+  "The point x y z through M, before the division: x y z w."
+  (flet ((row (i) (+ (* (svref m (* i 4)) x) (* (svref m (+ (* i 4) 1)) y)
+                     (* (svref m (+ (* i 4) 2)) z) (svref m (+ (* i 4) 3)))))
+    (values (row 0) (row 1) (row 2) (row 3))))
+
+(defun m4-minor (m skip-row skip-col)
+  "The determinant of M without the row SKIP-ROW and the column SKIP-COL."
+  (let ((rows (remove skip-row '(0 1 2 3))) (cols (remove skip-col '(0 1 2 3))))
+    (flet ((e (i j) (svref m (+ (* (nth i rows) 4) (nth j cols)))))
+      (+ (* (e 0 0) (- (* (e 1 1) (e 2 2)) (* (e 1 2) (e 2 1))))
+         (- (* (e 0 1) (- (* (e 1 0) (e 2 2)) (* (e 1 2) (e 2 0)))))
+         (* (e 0 2) (- (* (e 1 0) (e 2 1)) (* (e 1 1) (e 2 0))))))))
+
+(defun m4-determinant (m)
+  (let ((sum 0d0))
+    (dotimes (j 4 sum)
+      (incf sum (* (if (evenp j) 1d0 -1d0) (svref m j) (m4-minor m 0 j))))))
+
+(defun transform-functions-matrix (box transform translate)
+  "The 4x4 matrix of the translate property TRANSLATE and the transform
+list TRANSFORM of BOX (its lengths and percentages resolved)."
+  (let ((m (m4-identity)))
+    (labels ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
+             (y (v) (or (resolve-lp v (box-height box) nil) 0d0))
+             (z (v) (or (resolve-lp v 0d0 nil) 0d0))
+             (num (v default)
+               (cond ((realp v) (coerce v 'double-float))
+                     ((pct-p v) (* 0.01d0 (pct-value v)))
+                     (t default)))
+             (angle (v)                 ; radians
+               (cond ((and (consp v) (eq (car v) :deg) (realp (cdr v)))
+                      (* (coerce (cdr v) 'double-float) (/ pi 180d0)))
+                     ((realp v) (* (coerce v 'double-float) (/ pi 180d0)))
+                     (t 0d0)))
+             (mul (n) (setf m (m4-mul m n)))
+             (move (tx ty tz) (mul (m4 1 0 0 tx  0 1 0 ty  0 0 1 tz  0 0 0 1)))
+             (stretch (sx sy sz) (mul (m4 sx 0 0 0  0 sy 0 0  0 0 sz 0  0 0 0 1)))
+             (affine (a b c d e f) (mul (m4 a c 0 e  b d 0 f  0 0 1 0  0 0 0 1)))
+             (turn (ux uy uz r)
+               ;; about the axis ux uy uz (CSS Transforms 2, rotate3d())
+               (let ((len (sqrt (+ (* ux ux) (* uy uy) (* uz uz)))))
+                 (when (> len 1d-12)
+                   (let* ((ux (/ ux len)) (uy (/ uy len)) (uz (/ uz len))
+                          (s (sin r)) (co (cos r)) (k (- 1 co)))
+                     (mul (m4 (+ co (* k ux ux)) (- (* k ux uy) (* s uz)) (+ (* k ux uz) (* s uy)) 0
+                              (+ (* k ux uy) (* s uz)) (+ co (* k uy uy)) (- (* k uy uz) (* s ux)) 0
+                              (- (* k ux uz) (* s uy)) (+ (* k uy uz) (* s ux)) (+ co (* k uz uz)) 0
+                              0 0 0 1)))))))
+      (when (consp translate)
+        (move (x (first translate)) (y (second translate))
+              (if (third translate) (z (third translate)) 0d0)))
+      (when (consp transform)
+        (dolist (fn transform)
+          (let ((args (rest fn)))
+            (case (first fn)
+              ((:translate :translate3d)
+               (move (if (first args) (x (first args)) 0d0)
+                     (if (second args) (y (second args)) 0d0)
+                     (if (third args) (z (third args)) 0d0)))
+              (:translatex (move (if (first args) (x (first args)) 0d0) 0d0 0d0))
+              (:translatey (move 0d0 (if (first args) (y (first args)) 0d0) 0d0))
+              (:translatez (move 0d0 0d0 (if (first args) (z (first args)) 0d0)))
+              (:scale
+               (let ((sx (num (first args) 1d0)))
+                 (stretch sx (if (second args) (num (second args) 1d0) sx) 1d0)))
+              (:scale3d
+               (stretch (num (first args) 1d0) (num (second args) 1d0) (num (third args) 1d0)))
+              (:scalex (stretch (num (first args) 1d0) 1d0 1d0))
+              (:scaley (stretch 1d0 (num (first args) 1d0) 1d0))
+              (:scalez (stretch 1d0 1d0 (num (first args) 1d0)))
+              ((:rotate :rotatez) (turn 0d0 0d0 1d0 (angle (first args))))
+              (:rotatex (turn 1d0 0d0 0d0 (angle (first args))))
+              (:rotatey (turn 0d0 1d0 0d0 (angle (first args))))
+              (:rotate3d
+               (when (and (= (length args) 4) (every #'realp (subseq args 0 3)))
+                 (turn (num (first args) 0d0) (num (second args) 0d0)
+                       (num (third args) 0d0) (angle (fourth args)))))
+              (:skewx (affine 1d0 0d0 (tan (angle (first args))) 1d0 0d0 0d0))
+              (:skewy (affine 1d0 (tan (angle (first args))) 0d0 1d0 0d0 0d0))
+              (:skew (affine 1d0 (if (second args) (tan (angle (second args))) 0d0)
+                             (tan (angle (first args))) 1d0 0d0 0d0))
+              (:matrix
+               (when (and (= (length args) 6) (every #'realp args))
+                 (apply #'affine (mapcar (lambda (v) (coerce v 'double-float)) args))))
+              (:matrix3d
+               ;; column by column
+               (when (and (= (length args) 16) (every #'realp args))
+                 (let ((n (make-array 16)))
+                   (dotimes (i 16)
+                     (setf (svref n (+ (* (mod i 4) 4) (floor i 4)))
+                           (coerce (nth i args) 'double-float)))
+                   (mul n))))
+              (:perspective
+               ;; perspective(none) and perspective(d): d below 1 counts as 1
+               (let ((d (first args)))
+                 (when (and d (realp d))
+                   (mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 (max 1d0 d)) 1)))))
+              (t nil)))))
+      m)))
+
+(defun box-perspective (box)
+  "The perspective that the containing block of BOX gives it: the distance
+and the point px, py of BOX's coordinates it is seen from, or NIL."
+  (let* ((container (box-container box))
+         (style (and container (box-style container)))
+         (distance (and style (box-node container) (sref style +perspective+))))
+    (when (realp distance)
+      (let* ((origin (sref style +perspective-origin+))
+             (px (or (and (consp origin) (resolve-lp (car origin) (box-width container) nil))
+                     (/ (box-width container) 2)))
+             (py (or (and (consp origin) (resolve-lp (cdr origin) (box-height container) nil))
+                     (/ (box-height container) 2)))
+             ;; where BOX is before its transform moves it
+             (shift (getf (box-plist box) :transform-shift)))
+        (values (max 1d0 (coerce distance 'double-float))
+                (- px (- (box-x box) (if shift (car shift) 0d0)))
+                (- py (- (box-y box) (if shift (cdr shift) 0d0))))))))
+
+(defun box-transform-3d (box)
+  "The 4x4 matrix that maps BOX's coordinates (border box) to where it is
+drawn in them: its transform about transform-origin, seen through the
+perspective of its containing block; and the origin ox, oy.  NIL when it
+has no transform."
+  (let* ((style (box-style box))
+         (transform (and style (sref style +transform+)))
+         (translate (and style (sref style +translate+))))
+    (when (or (consp transform) (consp translate))
+      (let* ((origin (sref style +transform-origin+))
+             (ox (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
+                     (/ (box-width box) 2)))
+             (oy (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
+                     (/ (box-height box) 2)))
+             (m (m4-mul (m4 1 0 0 ox  0 1 0 oy  0 0 1 0  0 0 0 1)
+                        (m4-mul (transform-functions-matrix box transform translate)
+                                (m4 1 0 0 (- ox)  0 1 0 (- oy)  0 0 1 0  0 0 0 1)))))
+        (multiple-value-bind (distance px py) (box-perspective box)
+          (when distance
+            (setf m (m4-mul (m4 1 0 0 px  0 1 0 py  0 0 1 0  0 0 0 1)
+                            (m4-mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 distance) 1)
+                                    (m4-mul (m4 1 0 0 (- px)  0 1 0 (- py)  0 0 1 0  0 0 0 1)
+                                            m))))))
+        (values m ox oy)))))
+
+(defun box-backface-hidden-p (box)
+  "True when BOX has backface-visibility: hidden and its transform turns
+its back to the viewer: it is not drawn (nor hit)."
+  (let ((m (and (box-style box) (eq (sref (box-style box) +backface-visibility+) :hidden)
+                (not (member (box-kind box) '(:text :marker :inline :viewport)))
+                (box-transform-3d box))))
+    (and m
+         (let ((det (m4-determinant m)))
+           (and (> (abs det) 1d-12)
+                ;; the z of the inverse's z axis
+                (minusp (/ (m4-minor m 2 2) det)))))))
+
+(defun box-transformed-point (box bx by x y)
+  "Where the transform of BOX (border box at BX, BY: moved by its
+translation) takes the point X, Y, in three dimensions: not flattened as
+BOX-TRANSFORM-MATRIX is."
+  (let ((m (box-transform-3d box))
+        (shift (getf (box-plist box) :transform-shift)))
+    (if (null m)
+        (values x y)
+        ;; (M acts on BOX's coordinates from where it was before the move)
+        (multiple-value-bind (px py pz q) (m4-apply m (- x bx) (- y by) 0d0)
+          (declare (ignore pz))
+          (when (< q 1d-6) (setf q 1d0))
+          (values (+ (- bx (if shift (car shift) 0d0)) (/ px q))
+                  (+ (- by (if shift (cdr shift) 0d0)) (/ py q)))))))
+
 (defun box-transform-matrix (box)
   "The matrix a b c d e f of the translate and transform properties of BOX
-(as in the CSS matrix() function), or NIL when it has none.  Functions of
-three dimensions count as far as they act in the plane."
-  (let* ((style (box-style box))
-         (transform (sref style +transform+))
-         (translate (sref style +translate+)))
-    (when (or (consp transform) (consp translate))
-      (let ((a 1d0) (b 0d0) (c 0d0) (d 1d0) (e 0d0) (f 0d0))
-        (labels ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
-                 (y (v) (or (resolve-lp v (box-height box) nil) 0d0))
-                 (num (v default)
-                   (cond ((realp v) (coerce v 'double-float))
-                         ((pct-p v) (* 0.01d0 (pct-value v)))
-                         (t default)))
-                 (angle (v)             ; radians
-                   (cond ((and (consp v) (eq (car v) :deg) (realp (cdr v)))
-                          (* (coerce (cdr v) 'double-float) (/ pi 180d0)))
-                         ((realp v) (* (coerce v 'double-float) (/ pi 180d0)))
-                         (t 0d0)))
-                 (mul (a2 b2 c2 d2 e2 f2)
-                   (psetf a (+ (* a a2) (* c b2))
-                          b (+ (* b a2) (* d b2))
-                          c (+ (* a c2) (* c d2))
-                          d (+ (* b c2) (* d d2))
-                          e (+ (* a e2) (* c f2) e)
-                          f (+ (* b e2) (* d f2) f))))
-          (when (consp translate)
-            (mul 1d0 0d0 0d0 1d0 (x (first translate)) (y (second translate))))
-          (when (consp transform)
-            (dolist (fn transform)
-              (let ((args (rest fn)))
-                (case (first fn)
-                  ((:translate :translate3d)
-                   (mul 1d0 0d0 0d0 1d0
-                        (if (first args) (x (first args)) 0d0)
-                        (if (second args) (y (second args)) 0d0)))
-                  (:translatex (mul 1d0 0d0 0d0 1d0 (if (first args) (x (first args)) 0d0) 0d0))
-                  (:translatey (mul 1d0 0d0 0d0 1d0 0d0 (if (first args) (y (first args)) 0d0)))
-                  ((:scale :scale3d)
-                   (let ((sx (num (first args) 1d0)))
-                     (mul sx 0d0 0d0 (if (second args) (num (second args) 1d0) sx) 0d0 0d0)))
-                  (:scalex (mul (num (first args) 1d0) 0d0 0d0 1d0 0d0 0d0))
-                  (:scaley (mul 1d0 0d0 0d0 (num (first args) 1d0) 0d0 0d0))
-                  ((:rotate :rotatez)
-                   (let ((r (angle (first args))))
-                     (mul (cos r) (sin r) (- (sin r)) (cos r) 0d0 0d0)))
-                  (:skewx (mul 1d0 0d0 (tan (angle (first args))) 1d0 0d0 0d0))
-                  (:skewy (mul 1d0 (tan (angle (first args))) 0d0 1d0 0d0 0d0))
-                  (:skew (mul 1d0 (if (second args) (tan (angle (second args))) 0d0)
-                              (tan (angle (first args))) 1d0 0d0 0d0))
-                  (:matrix
-                   (when (and (= (length args) 6) (every #'realp args))
-                     (apply #'mul (mapcar (lambda (v) (coerce v 'double-float)) args))))
-                  (t nil))))))
-        (values a b c d e f)))))
+(as in the CSS matrix() function), or NIL when it has none.  It acts
+about transform-origin.  A transform in three dimensions, and the
+perspective of the containing block, are flattened to the plane: the
+matrix of the plane closest to where they take the corners of BOX."
+  (multiple-value-bind (m ox oy) (box-transform-3d box)
+    (when m
+      (let ((w (if (> (box-width box) 1d-9) (box-width box) 1d0))
+             (h (if (> (box-height box) 1d-9) (box-height box) 1d0))
+             (points '()))
+        (dolist (corner (list (cons 0d0 0d0) (cons w 0d0) (cons 0d0 h) (cons w h)))
+          (multiple-value-bind (x y z q) (m4-apply m (car corner) (cdr corner) 0d0)
+            (declare (ignore z))
+            ;; (a corner behind the viewer: seen without the perspective)
+            (when (< q 1d-6) (setf q 1d0))
+            (push (cons (/ x q) (/ y q)) points)))
+        (destructuring-bind (p11 p01 p10 p00) points
+          ;; least squares over the four corners (exact for a matrix of the plane)
+          (let* ((a (/ (- (+ (car p10) (car p11)) (car p00) (car p01)) (* 2 w)))
+                 (b (/ (- (+ (cdr p10) (cdr p11)) (cdr p00) (cdr p01)) (* 2 w)))
+                 (c (/ (- (+ (car p01) (car p11)) (car p00) (car p10)) (* 2 h)))
+                 (d (/ (- (+ (cdr p01) (cdr p11)) (cdr p00) (cdr p10)) (* 2 h)))
+                 ;; the center goes to the mean of the corners
+                 (mx (/ (+ (car p00) (car p01) (car p10) (car p11)) 4))
+                 (my (/ (+ (cdr p00) (cdr p01) (cdr p10) (cdr p11)) 4))
+                 (kx (- mx (* a (/ w 2)) (* c (/ h 2))))
+                 (ky (- my (* b (/ w 2)) (* d (/ h 2)))))
+            ;; p -> k + L p, as o + L (p - o) + (e, f)
+            (values a b c d
+                    (- (+ kx (* a ox) (* c oy)) ox)
+                    (- (+ ky (* b ox) (* d oy)) oy))))))))
 
 (defun transform-translation (box)
   "How far the transform and translate properties move BOX: dx and dy.
@@ -1127,6 +1289,7 @@ border box that stays in place (transform-origin).  Else NIL."
                  (or (consp (sref style +transform+)) (consp (sref style +translate+))))
         (multiple-value-bind (dx dy) (transform-translation box)
           (unless (and (zerop dx) (zerop dy))
+            (setf (getf (box-plist box) :transform-shift) (cons dx dy))
             (incf (box-x box) dx)
             (incf (box-y box) dy)))))))
 

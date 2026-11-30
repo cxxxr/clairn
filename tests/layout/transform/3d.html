@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><style>
+body { margin: 0; font: 16px sans-serif; }
+.scene { position: absolute; width: 200px; height: 120px; }
+.card { width: 200px; height: 120px; background: #48c; color: #fff; }
+#a { left: 20px; top: 20px; }
+#a .card { transform: rotateY(60deg); }
+#b { left: 260px; top: 20px; perspective: 400px; }
+#b .card { transform: rotateY(40deg); }
+#c { left: 500px; top: 20px; perspective: 300px; perspective-origin: 0 0; }
+#c .card { transform: rotateX(30deg); }
+#d { left: 20px; top: 200px; }
+#d .card { transform: perspective(500px) translateZ(100px); }
+#e { left: 260px; top: 200px; }
+#e .card { transform: rotate3d(1, 1, 0, 45deg); }
+#f { left: 500px; top: 200px; }
+#f .card { transform: matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 30,10,0,1) rotateZ(10deg); }
+#g { left: 20px; top: 380px; }
+#g .card { transform: rotateY(180deg); backface-visibility: hidden; }
+#h { left: 260px; top: 380px; }
+#h .card { transform: rotateY(180deg); }
+</style></head><body>
+<div class=scene id=a><div class=card>rotateY 60</div></div>
+<div class=scene id=b><div class=card>perspective</div></div>
+<div class=scene id=c><div class=card>origin 0 0</div></div>
+<div class=scene id=d><div class=card>translateZ</div></div>
+<div class=scene id=e><div class=card>rotate3d</div></div>
+<div class=scene id=f><div class=card>matrix3d</div></div>
+<div class=scene id=g><div class=card>hidden back</div></div>
+<div class=scene id=h><div class=card>visible back</div></div>
+</body></html>

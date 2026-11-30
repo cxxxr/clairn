@@ -230,3 +230,85 @@
       (is (<= #x70 red #x90)))
     (is-equal "gone" (element-at browser 80 110))
     (is-equal #xFFFFFF (page-pixel browser 80 110))))
+
+#-clysm
+(deftest transforms-in-three-dimensions
+  ;; rotateX/rotateY, rotate3d, matrix3d, translateZ with perspective(),
+  ;; and the perspective of the containing block: what is drawn (flattened
+  ;; to the plane) and getBoundingClientRect (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><style>
+.s { position: absolute; width: 200px; height: 120px }
+.c { width: 200px; height: 120px; background: #00f }
+</style>
+<div class=s style='left:20px;top:20px'><div class=c id=y style='transform:rotateY(60deg)'></div></div>
+<div class=s style='left:260px;top:20px;perspective:400px'><div class=c id=p style='transform:rotateY(40deg)'></div></div>
+<div class=s style='left:500px;top:20px;perspective:300px;perspective-origin:0 0'><div class=c id=o style='transform:rotateX(30deg)'></div></div>
+<div class=s style='left:20px;top:200px'><div class=c id=z style='transform:perspective(500px) translateZ(100px)'></div></div>
+<div class=s style='left:260px;top:200px'><div class=c id=r3 style='transform:rotate3d(1, 1, 0, 45deg)'></div></div>
+<div class=s style='left:500px;top:200px'><div class=c id=m style='transform:matrix3d(1,0,0,0, 0,1,0,0, 0,0,1,0, 30,10,0,1) rotateZ(10deg)'></div></div>")))
+    (flet ((rect (id)
+             (browser-js browser
+                         (format nil "var r = ~A.getBoundingClientRect(); [r.x, r.y, r.width, r.height].map(Math.round).join(' ')" id))))
+      ;; rotateY(60deg) without a perspective: half as wide, about the center
+      (is-equal "70 20 100 120" (rect "y"))
+      (is-equal #x0000FF (page-pixel browser 75 80))
+      (is-equal #xFFFFFF (page-pixel browser 60 80))
+      (is-equal "y" (element-at browser 75 80))
+      (is-equal "" (element-at browser 60 80))
+      ;; the corners seen through the perspective (Chrome: 268.7 8.5 157.3 143)
+      (is-equal "269 9 157 143" (rect "p"))
+      (is-equal "500 27 222 117" (rect "o"))
+      ;; translateZ(100px) in perspective(500px): 5/4 as large
+      (is-equal "-5 185 250 150" (rect "z"))
+      (is-equal #x0000FF (page-pixel browser 0 190))
+      (is-equal "266 194 188 132" (rect "r3"))
+      (is-equal "521 194 218 153" (rect "m")))))
+
+#-clysm
+(deftest backface-visibility-hides-turned-boxes
+  ;; a box turned around (rotateY(180deg)) shows its back, mirrored;
+  ;; with backface-visibility: hidden it is neither drawn nor hit
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div id=under style='position:absolute;left:0;top:0;width:400px;height:100px;background:#0f0'></div>
+<div id=hidden style='position:absolute;left:0;top:0;width:200px;height:100px;background:#f00;transform:rotateY(180deg);backface-visibility:hidden'></div>
+<div id=shown style='position:absolute;left:200px;top:0;width:200px;height:100px;background:#00f;transform:rotateY(180deg)'></div>
+<div id=front style='position:absolute;left:0;top:150px;width:200px;height:50px;background:#00f;transform:scaleX(-1);backface-visibility:hidden'></div>")))
+    (is-equal #x00FF00 (page-pixel browser 100 50))
+    (is-equal "under" (element-at browser 100 50))
+    (is-equal #x0000FF (page-pixel browser 300 50))
+    (is-equal "shown" (element-at browser 300 50))
+    ;; a mirror is not a back
+    (is-equal #x0000FF (page-pixel browser 100 175))))
+
+#-clysm
+(deftest rotated-text-stays-sharp
+  ;; the SBCL canvas draws a rotated group at twice its size and averages
+  ;; four points per pixel: sampled at its own size, rotated text came out
+  ;; blurred (half as many dark pixels as Chrome's)
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<div style='position:absolute;left:20px;top:20px;width:360px'>The quick brown fox jumps over the lazy dog</div>
+<div style='position:absolute;left:20px;top:100px;width:360px;transform:rotate(8deg)'>The quick brown fox jumps over the lazy dog</div>"))
+         (canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
+                                              (clairn.browser:browser-height browser)))
+         (pixels (progn (clairn.browser::browser-draw browser canvas)
+                        (clairn.platform:canvas-pixels canvas)))
+         (width (clairn.platform:canvas-width canvas)))
+    (flet ((dark (y0 y1)
+             ;; pixels with a green below 64 in the rows Y0..Y1 of the page
+             (let ((n 0))
+               (loop for y from y0 below y1
+                     do (loop for x from 0 below 420
+                              do (when (< (ldb (byte 8 8)
+                                               (aref pixels (+ (* (+ y clairn.browser::+toolbar-height+)
+                                                                  width)
+                                                               x)))
+                                          64)
+                                   (incf n))))
+               n)))
+      (let ((straight (dark 0 80)) (rotated (dark 80 220)))
+        (is (plusp straight))
+        ;; (Chrome: about as many; blurred: about half)
+        (is (> rotated (* 0.8 straight)))))))
