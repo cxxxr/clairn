@@ -3792,3 +3792,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal "C" (subseq log (1- (length log))))
       (is-equal 1 (count #\C log)))))
 
+#-clysm
+(deftest a-fragment-without-scripts-scrolls-smoothly
+  ;; as Chrome (#119): on a page without scripts whose scroll-behavior is
+  ;; smooth, a link to a fragment of it goes there in the frames after
+  ;; (it jumped); a page whose scroll-behavior is auto jumps
+  (dolist (behavior '("smooth" "auto"))
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting nil))
+          (url (test-data-url (format nil "<!doctype html><html style='scroll-behavior:~A'><body style='margin:0'><div style='height:3000px'></div><p id=far style='margin:0'>far</p><div style='height:3000px'></div>" behavior))))
+      (clairn.browser:browser-navigate browser url)
+      (clairn.browser:browser-navigate browser (clairn.util:concat url "#far"))
+      (if (string= behavior "smooth")
+          (progn
+            (is-equal 0 (round (clairn.browser:browser-scroll-y browser)))
+            (sleep 0.2)
+            (clairn.browser::step-user-scrolls browser)
+            (is (< 0 (clairn.browser:browser-scroll-y browser) 3000))
+            (clairn.browser::browser-run-loop browser))
+          (is-equal nil (clairn.browser::browser-user-scrolls browser)))
+      (is-equal 3000 (round (clairn.browser:browser-scroll-y browser))))))

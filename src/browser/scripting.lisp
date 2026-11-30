@@ -676,7 +676,7 @@ scrollIntoView() aligns (CSSOM View): :start, :end, :center, :nearest."
              (t (- end view-size)))))))
 
 (defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to
-                                          (behavior :instant) rect)
+                                          (behavior :instant) rect smooth-to)
   "Scroll the scroll containers around ELEMENT and the page so that it is
 in view: aligned as BLOCK (down) and INLINE (across) ask (see
 SCROLL-ALIGNMENT-POSITION; :if-needed only as far as needed).  As Chrome
@@ -692,13 +692,15 @@ frame, the page around it is scrolled after it so that what is shown of
 ELEMENT in the frame is in view there too.  RECT (x y w h, x and y from
 the top left of ELEMENT's border box): the area to show instead of
 ELEMENT's border box (that of an element in the frame that ELEMENT is),
-without its scroll-margin."
+without its scroll-margin.  SMOOTH-TO (target x y, TARGET :viewport or a
+scroll container): how a smooth one goes there, instead of the scripts'
+smooth scroll (a page that no window runs scripts in)."
   (page-flush page)
   (let* ((box (clairn.dom:element-box element))
          (scrolled nil)
          (window (page-window page))
          (smooth '())                    ; (container . its scroll before)
-         (behavior (if window behavior :instant))
+         (behavior (if (or window smooth-to) behavior :instant))
          (block (or block :if-needed))
          (inline (or inline :if-needed))
          ;; where the page is to be scrolled
@@ -768,7 +770,9 @@ without its scroll-margin."
                     (setf final-x sx final-y sy)
                     (cond ((clairn.script:smooth-behavior-p
                             behavior (clairn.dom:document-element (page-document page)) nil)
-                           (clairn.script:smooth-scroll-to window :viewport sx sy))
+                            (if smooth-to
+                               (funcall smooth-to :viewport sx sy)
+                               (clairn.script:smooth-scroll-to window :viewport sx sy)))
                           (f (funcall f sx sy))
                           (t (setf (page-scroll-x page) sx (page-scroll-y page) sy))))))))
           ;; what is shown of it in the viewport (of a frame), once scrolled
@@ -781,7 +785,9 @@ without its scroll-margin."
           (loop for (node . before) in smooth
                 for after = (getf (clairn.dom:node-plist node) :scroll)
                 do (setf (getf (clairn.dom:node-plist node) :scroll) before)
-                   (clairn.script:smooth-scroll-to window node (car after) (cdr after))))))
+                   (if smooth-to
+                       (funcall smooth-to node (car after) (cdr after))
+                       (clairn.script:smooth-scroll-to window node (car after) (cdr after)))))))
     ;; the page around a frame, to show it there
     (let ((parent (getf (page-data page) :parent-page))
           (frame (getf (page-data page) :frame-element)))

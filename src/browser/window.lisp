@@ -345,8 +345,11 @@ shown loaded, applied now that the page has its history entry."
               (lambda (e) (and (string= (clairn.dom:element-local-name e) "a")
                                (equal (clairn.dom:get-attribute e "name") name))))))))
 
-(defun scroll-to-fragment (browser fragment)
-  "Scroll to the element whose id (or the anchor whose name) is FRAGMENT."
+(defun scroll-to-fragment (browser fragment &key smooth)
+  "Scroll to the element whose id (or the anchor whose name) is FRAGMENT.
+SMOOTH: as Chrome, a page without scripts whose scroll-behavior is smooth
+(the root element for the page, else the scroll container) goes there in
+the frames after (the scripts of a page do it themselves)."
   (let ((target (fragment-target browser fragment))
         (page (browser-page browser)))
     ;; :target matches it (before the scroll: its scroll-margin may come
@@ -357,7 +360,16 @@ shown loaded, applied now that the page has its history entry."
            ;; as scrollIntoView(): the scroll containers around it too, and
            ;; across when it is not in view (not a fixed element)
            (reveal-element page target :block :start :inline :nearest
-                                       :scroll-to (lambda (x y) (set-scroll browser y x)))
+                                       :scroll-to (lambda (x y) (set-scroll browser y x))
+                                       :behavior (if smooth :auto :instant)
+                                       :smooth-to (and smooth (null (page-window page))
+                                                       (lambda (target x y)
+                                                         (user-scroll-to
+                                                          browser
+                                                          (if (eq target :viewport)
+                                                              (list* :viewport nil nil)
+                                                              (list* :box target nil))
+                                                          x y :fragment))))
            (when (and (page-paint-dirty page) (null (page-window page)))
              (paint-page page)))
           ((zerop (length fragment)) (set-scroll browser 0d0)))))
@@ -562,6 +574,7 @@ of the page that navigates)."
                       (error "~S is not a URL" url-string)))
              (current (browser-page browser))
              (fragment (clairn.url:url-fragment url))   ; the fragment to scroll to
+             (same-document nil)       ; true: the page stays, only the fragment changes
              (script-y nil)            ; where the scripts scrolled while the page loaded
              (script-x 0d0))
         (cond
@@ -569,7 +582,8 @@ of the page that navigates)."
                 (loop for (key) on request by #'cddr always (eq key :referrer))
                 (clairn.url:url-equal url (page-url current) :fragment nil))
            ;; the same document: only scroll
-           (setf (page-url current) url))
+           (setf (page-url current) url
+                 same-document t))
           (t
            (let* ((old-zoom (browser-zoom browser))
                   (page (handler-case
@@ -617,13 +631,14 @@ of the page that navigates)."
                  (when pending
                    (setf (browser-pending browser) (list* :navigate pending)))))
              (prepare-page browser page))))
-        (setf (browser-scroll-y browser) 0d0
-              (browser-scroll-x browser) 0d0
-              (browser-error browser) nil
+        (unless same-document
+          (setf (browser-scroll-y browser) 0d0
+                (browser-scroll-x browser) 0d0))
+        (setf (browser-error browser) nil
               (browser-hover browser) nil
               (browser-url-text browser) (browser-url browser))
         (cond (scroll-y (set-scroll browser scroll-y))
-              (fragment (scroll-to-fragment browser fragment)
+              (fragment (scroll-to-fragment browser fragment :smooth same-document)
                         (focus-fragment-target browser fragment))
               (script-y (set-scroll browser script-y script-x)))
         t)
