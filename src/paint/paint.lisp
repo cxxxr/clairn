@@ -1140,9 +1140,82 @@ are reversed and mirrored here."
                 (emit :text right y w (frag-height frag)
                       reversed 0 (length reversed) font color baseline))))))))
 
+;;; ---- vertical text
+
+(defparameter *sideways-chars* "「」『』（）〈〉《》【】〔〕［］｛｝ー～…‥－―"
+  "The characters drawn sideways in a vertical line though they are wide
+(their vertical forms are turned ones).")
+
+(defparameter *raised-chars* "、。，．"
+  "The characters whose vertical forms are in the upper right of their em.")
+
+(defun upright-char-p (char orientation)
+  "True when CHAR is drawn upright in a vertical line of text-orientation
+ORIENTATION."
+  (case orientation
+    (:upright t)
+    (:sideways nil)
+    (t (let ((code (char-code char)))
+         (and (or (clairn.layout::cjk-char-p code)
+                  (<= #x1100 code #x11FF)       ; hangul jamo
+                  (<= #x2460 code #x24FF)       ; enclosed alphanumerics
+                  (<= #x2600 code #x27BF)       ; symbols, dingbats
+                  (<= #x2E80 code #x2EFF))
+              (not (find char *sideways-chars*)))))))
+
+(defun paint-vertical-text (box frag x y font color baseline-x)
+  "Draw the text of FRAG in a vertical line: the column X, Y, its width
+and height those of FRAG, with the baseline at BASELINE-X (the ascent to
+its right).  Wide characters stand upright, centered in the column; the
+others are turned clockwise."
+  (let* ((text (or (frag-text frag) (box-text box)))
+         (start (if (frag-text frag) 0 (frag-start frag)))
+         (end (if (frag-text frag) (length text) (frag-end frag)))
+         (style (box-style box))
+         (orientation (sref style +text-orientation+))
+         (letter-spacing (let ((v (sref style +letter-spacing+)))
+                           (if (realp v) (float v 0d0) 0d0)))
+         (w (frag-width frag))
+         (size (clairn.platform:font-size font))
+         (top y)
+         (i start))
+    (loop while (< i end)
+          do (let* ((upright (upright-char-p (char text i) orientation))
+                    (j (if upright
+                           (1+ i)
+                           (or (position-if (lambda (c) (upright-char-p c orientation))
+                                            text :start i :end end)
+                               end)))
+                    (length (+ (clairn.platform:text-width font text i j)
+                               (* letter-spacing (- j i)))))
+               (if upright
+                   (let ((left (+ x (/ (- w length) 2)))
+                          (raised (find (char text i) *raised-chars*))
+                          ;; the em box centered in the advance
+                          (base (+ top (/ length 2) (* 0.38d0 size))))
+                     (when raised
+                       (setf left (+ left (* 0.6d0 size)) base (- base (* 0.6d0 size))))
+                     (emit :text left (- base (* 0.88d0 size)) length size
+                           text i j font color base))
+                   (progn
+                     ;; drawn on a line from (X, TOP) to the right, turned
+                     ;; around that point: what is above it goes to the right
+                     (emit :transform x (- top w) length w 0d0 1d0 -1d0 0d0 x top)
+                     (emit :text x (- top w) length w text i j font color
+                           (- top (- baseline-x x)))
+                     (emit :untransform)))
+               (incf top length)
+               (setf i j)))))
+
 (defun paint-text-fragment (frag ox oy)
   (let* ((box (frag-box frag))
          (style (box-style box)))
+    (when (and (visible-p style)
+               (or (frag-text frag) (> (frag-end frag) (frag-start frag)))
+               (clairn.css::vertical-writing-mode-p (sref style +writing-mode+)))
+      (paint-vertical-text box frag (+ ox (frag-x frag)) (+ oy (frag-y frag)) (frag-font frag)
+                           (sref style +color+) (+ ox (frag-baseline frag)))
+      (return-from paint-text-fragment))
     (when (and (visible-p style)
                (or (frag-text frag) (> (frag-end frag) (frag-start frag))))
       (let ((font (frag-font frag))

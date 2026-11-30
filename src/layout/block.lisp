@@ -343,10 +343,20 @@ CONTAINER-BFC-X, CONTAINER-BFC-Y."
 (defun margin-value (margin)
   (+ (margin-positive margin) (margin-negative margin)))
 
+(defvar *in-vertical-layout* nil
+  "True while a subtree in a vertical writing mode is laid out on its
+logical coordinates (vertical.lisp).")
+
+(defvar *vertical-root* nil
+  "The root of the subtree laid out on logical coordinates (vertical.lisp).")
+
 (defun establishes-bfc-p (box)
   "True when BOX starts a new block formatting context."
   (let ((style (box-style box)))
     (or (not (eq (box-kind box) :block))
+        ;; (an orthogonal flow)
+        (eq box *vertical-root*)
+        (and (not *in-vertical-layout*) (vertical-style-p style))
         (null (box-parent box))
         (eq (box-kind (box-parent box)) :viewport)
         (not (eq (sref style +float+) :none))
@@ -706,6 +716,10 @@ below the legend; the border is drawn through its middle, around it)."
                 (box-border-top box) (max border height)))))))
 
 (defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
+  (when (orthogonal-root-p box)
+    ;; a vertical writing mode in a horizontal container (vertical.lisp)
+    (return-from layout-block
+      (layout-vertical-block box cb-width cb-height fctx bfc-x bfc-y)))
   (let ((style (box-style box))
          (new-bfc (establishes-bfc-p box))
          (shift 0d0))
@@ -922,6 +936,9 @@ AVAILABLE (the space for its content box)."
   "Lay out BOX as an independent formatting context (a float, an
 inline-block, an absolutely positioned box, a table cell): its width
 shrinks to fit when auto.  Sets its size and margins; not its position."
+  (when (orthogonal-root-p box)
+    (return-from layout-independent
+      (layout-vertical-independent box cb-width cb-height available-width)))
   (let ((available (or available-width cb-width)))
     (ecase (box-kind box)
       ((:block :inline-block :table-cell :table-caption :table-row-group :table-row

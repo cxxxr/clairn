@@ -849,6 +849,8 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
               (- (+ (box-border-bottom box) (box-padding-bottom box) 4d0))
               0d0)))
       ((and (member (box-kind box) '(:inline-block))
+            ;; (an orthogonal flow has no baseline here: its bottom)
+            (or *in-vertical-layout* (not (vertical-style-p (box-style box))))
             ;; (as Chrome: a textarea sits on its bottom margin edge)
             (not (and (null (box-pseudo box)) (html-element-named (box-node box) "textarea")))
             ;; (overflow: clip makes no scroll container: as visible)

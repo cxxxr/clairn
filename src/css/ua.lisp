@@ -22,14 +22,14 @@ input[type=hidden i] { display: none !important }
 slot { display: contents }
 body { margin: 8px }
 address { font-style: italic }
-blockquote, figure { margin: 1em 40px }
+blockquote, figure { margin-block: 1em; margin-inline: 40px }
 center { text-align: -webkit-center }
 hr { color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto;
      overflow: hidden; box-sizing: content-box }
-p, dl, listing, plaintext, pre, xmp, menu, dir, ol, ul { margin-top: 1em; margin-bottom: 1em }
+p, dl, listing, plaintext, pre, xmp, menu, dir, ol, ul { margin-block: 1em }
 dl dl, dl ol, dl ul, ol dl, ol ol, ol ul, ul dl, ul ol, ul ul, dir dl, dir ol, dir ul, dir menu,
 dir dir, dl dir, dl menu, ol dir, ol menu, ul dir, ul menu, menu dl, menu ol, menu ul, menu dir,
-menu menu { margin-top: 0; margin-bottom: 0 }
+menu menu { margin-block: 0 }
 listing, plaintext, pre, xmp { font-family: monospace; white-space: pre }
 dd { margin-inline-start: 40px }
 dir, menu, ol, ul { padding-inline-start: 40px }
@@ -64,12 +64,12 @@ nobr { white-space: nowrap }
 wbr { display: inline }
 bdi, output { unicode-bidi: isolate }
 bdo { unicode-bidi: bidi-override }
-h1 { margin-top: 0.67em; margin-bottom: 0.67em; font-size: 2em; font-weight: bold }
-h2 { margin-top: 0.83em; margin-bottom: 0.83em; font-size: 1.5em; font-weight: bold }
-h3 { margin-top: 1em; margin-bottom: 1em; font-size: 1.17em; font-weight: bold }
-h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-size: 1em; font-weight: bold }
-h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; font-weight: bold }
-h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; font-weight: bold }
+h1 { margin-block: 0.67em; font-size: 2em; font-weight: bold }
+h2 { margin-block: 0.83em; font-size: 1.5em; font-weight: bold }
+h3 { margin-block: 1em; font-size: 1.17em; font-weight: bold }
+h4 { margin-block: 1.33em; font-size: 1em; font-weight: bold }
+h5 { margin-block: 1.67em; font-size: 0.83em; font-weight: bold }
+h6 { margin-block: 2.33em; font-size: 0.67em; font-weight: bold }
 table { display: table; box-sizing: border-box; border-spacing: 2px; border-collapse: separate;
         text-indent: initial; border-color: gray }
 caption { display: table-caption; text-align: center }
