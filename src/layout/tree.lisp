@@ -736,7 +736,8 @@ to PARENT."
                     ;; (under size containment: as if it had no options)
                     (when (size-contained-p box) (setf widest 0d0))
                     ;; (as Chrome: the width of the text rounded up)
-                    (let ((width (+ (fceiling (- widest 1d-4)) 16d0)))
+                    ;; (Chrome's 48.00009 of three 16px ideographs is 49)
+                    (let ((width (+ (fceiling (- widest 1d-7)) 16d0)))
                       (setf (box-min-content box) width
                             (box-max-content box) width)))))
                (t

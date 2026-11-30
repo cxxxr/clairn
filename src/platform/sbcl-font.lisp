@@ -824,8 +824,10 @@ SHAPED.  FEATURES: OpenType features, a list of (tag . value)."
         (let ((buffer (hb-buffer))
               (font (sized-hb-font sized))
               (n (length codes))
-              ;; font units to px
-              (scale (/ (sized-face-size sized) (face-units-per-em face))))
+              ;; font units to px, as FreeType scales them (Chrome's
+              ;; advances): the scale is 16.16 fixed point, the result too
+              (x-scale (round (* (round (* (sized-face-size sized) 64)) 65536)
+                              (face-units-per-em face))))
           (cffi:foreign-funcall "hb_buffer_reset" :pointer buffer :void)
           (cffi:with-foreign-object (text :uint32 (max 1 n))
             (loop for code in codes
@@ -855,11 +857,13 @@ SHAPED.  FEATURES: OpenType features, a list of (tag . value)."
               (loop for i from 0 below glyphs
                     collect (let ((index (cffi:mem-ref infos :uint32 (* i 20))))
                               (if (face-scalable face)
-                                  (make-shaped
-                                   sized index
-                                   (* scale (cffi:mem-ref positions :int32 (* i 20)))
-                                   (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 8)))
-                                   (* scale (cffi:mem-ref positions :int32 (+ (* i 20) 12))))
+                                  (flet ((px (units)
+                                           (/ (round (* units x-scale) 64) 65536d0)))
+                                    (make-shaped
+                                     sized index
+                                     (px (cffi:mem-ref positions :int32 (* i 20)))
+                                     (px (cffi:mem-ref positions :int32 (+ (* i 20) 8)))
+                                     (px (cffi:mem-ref positions :int32 (+ (* i 20) 12)))))
                                   ;; a color bitmap face: HarfBuzz joins the
                                   ;; sequences (ZWJ, flags, skin tones) into
                                   ;; one glyph, whose advance is the strike's

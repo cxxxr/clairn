@@ -3728,6 +3728,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
       (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))
 
+#-clysm
 (deftest rtl-text-indent-on-the-right
   ;; in a right-to-left block the text-indent is on the start side, the
   ;; right, also with text-align:left; an absolutely positioned box on
@@ -3744,6 +3745,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is (< (abs (- (+ (clairn.layout:box-x ab) (clairn.layout:box-width ab)) 270)) 0.01)))
       (is (< (abs (clairn.layout:box-x (box "l"))) 0.01)))))
 
+#-clysm
 (deftest block-form-controls-shrink-to-fit
   ;; as Chrome, a button or a drop-down list with display:block and an
   ;; automatic width is as wide as its contents (auto margins center it);
@@ -3763,6 +3765,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (clairn.layout:box-width (box "s")) 100))
       (is (< (abs (- (clairn.layout:box-width (box "f")) 800)) 0.01)))))
 
+#-clysm
 (deftest legend-align-and-justify-self
   ;; as Chrome, the align attribute of a legend moves the box itself
   ;; (through justify-self), outside a fieldset as on its border; a
@@ -3801,6 +3804,20 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "true" (browser-js browser "b.scrollLeft = 10000, b.scrollWidth > 177 && b.scrollLeft === b.scrollWidth - b.clientWidth"))
     (is-equal "4 2" (browser-js browser "[d.offsetWidth - d.clientWidth, d.clientLeft].join(' ')"))
     (is-equal "153 1" (browser-js browser "[e.clientWidth, e.clientLeft].join(' ')"))))
+
+#-clysm
+(deftest glyph-advances-scaled-as-freetype
+  ;; as Chrome (FreeType's 16.16 scale): an ideograph of a font of 1000
+  ;; units per em is a little wider than 16px at 16px, so a drop-down
+  ;; list of three of them is 71px wide (49px of text), not 70
+  (let* ((browser (open-test-browser
+                   "<meta charset=utf-8><body style='margin:0'><select id=s style='font:16px sans-serif'><option>日本語</select>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser)))
+         (box (clairn.dom:element-box (clairn.dom:get-element-by-id document "s")))
+         (width (clairn.platform:text-width (clairn.layout::style-font (clairn.layout:box-style box))
+                                            "日本語")))
+    (is (< 48d0 width 48.001d0))
+    (is-equal 71d0 (clairn.layout:box-width box))))
 
 #-clysm
 (deftest textarea-columns-and-select-lines
