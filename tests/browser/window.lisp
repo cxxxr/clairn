@@ -2020,6 +2020,21 @@ String(n)"))))
                        :paint-only-restyles 0))))))
 
 #-clysm
+(deftest settled-infinite-animations-do-not-restyle-each-frame
+  ;; without a window an animation that repeats forever is not shown: its
+  ;; element is not restyled each frame (it was, every 16 ms, and the
+  ;; commands waited until their time ran out); one that ends shows its end
+  (let* ((browser (open-test-browser
+                   "<style>@keyframes k{from{opacity:.2}to{opacity:.6}}#e{animation:k 2s infinite}#f{animation:k 10s forwards}</style><div id=e>e</div><div id=f>f</div>"))
+         (page (clairn.browser:browser-page browser)))
+    (setf (getf (clairn.browser::page-data page) :timings) nil)
+    (let ((start (clairn.platform:current-time-ms)))
+      (clairn.browser::browser-run-loop browser)
+      (is (< (- (clairn.platform:current-time-ms) start) 1000)))
+    (is-equal nil (clairn.browser::page-timings page))
+    (is-equal "1 0.6" (browser-js browser "getComputedStyle(e).opacity + ' ' + getComputedStyle(f).opacity"))))
+
+#-clysm
 (deftest style-changes-restyle-only-the-element-despite-has
   ;; with :has() in the sheets, a change of the style attribute (or of an
   ;; animation) computes again only the styles under the element (the

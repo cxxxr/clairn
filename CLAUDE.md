@@ -71,6 +71,7 @@ node scripts/chrome-ref.mjs eval URL 'JS の式'                        # Chrome
 ```
 
 - スクリプトのあるページは読み込みのたびに内容が変わる(広告、記事)。`--relative` は直前の要素からの相対位置でも比べる。
+- 画面のないコマンド(`screenshot`、`rects`、`eval`、`open`)はアニメーションを、終わるものは終わりの状態で、無限に繰り返すものは当てずに描く(結果が時刻によらない。`open` の `live-animations on` で動かす)。`chrome-ref.mjs` の styles、rects、screenshot、eval も Chrome のアニメーションを同じくそろえる(`--live-animations` で外す)。
 - CL のシンボルと同じ名前のローカル関数を作らない(`phase` など。SBCL のパッケージロックに当たる)。
 
 ## 操作したときの不具合を探す

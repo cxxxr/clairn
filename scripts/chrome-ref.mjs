@@ -22,6 +22,11 @@
 //         print-text SELECTOR | print-count SELECTOR
 //       WIDTH HEIGHT is the page area (Clairn's window less its toolbar).
 //
+// styles, rects, screenshot and eval show the animations as Clairn's commands
+// without a window do (clairn.css:anim-sample-time): one that ends at its end,
+// one that repeats forever not at all (cancelled), so that the result does not
+// depend on when it is taken.  --live-animations leaves them running.
+//
 // Chrome is started headless and driven through the DevTools protocol.
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,6 +45,14 @@ if (command === 'eval') expression = rest.shift();
 const width = parseInt(rest[0] || '1280', 10);
 const height = parseInt(rest[1] || '720', 10);
 const nojs = flags.has('--nojs');
+const liveAnimations = flags.has('--live-animations');
+
+// (paused ones stay where they are, as in Clairn; a backward one ends at its start)
+const settleAnimations = `(() => { for (const a of document.getAnimations()) {
+    if (a.playState !== 'running' && a.playState !== 'finished') continue;
+    const end = a.effect ? a.effect.getComputedTiming().endTime : 0;
+    if (end === Infinity) { a.cancel(); continue; }
+    a.pause(); a.currentTime = a.playbackRate < 0 ? 0 : end; } })();`;
 
 const PROPERTIES = ["display", "position", "float", "clear", "visibility", "box-sizing", "overflow-x", "overflow-y",
   "color", "background-color", "font-family", "font-size", "font-weight", "font-style",
@@ -394,6 +407,14 @@ try {
       if (input) { await sleep(300); await settle(1000, 10000); }
     }
   } else if (command === 'screenshot') {
+    if (!liveAnimations) {
+      if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: false }, sessionId);
+      await send('Runtime.evaluate', { expression: settleAnimations }, sessionId);
+      if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
+      // (the next frame paints them so; with the scripts off, no
+      // requestAnimationFrame comes back)
+      await sleep(100);
+    }
     const params = { format: 'png' };
     if (flags.has('--full')) {
       const { cssContentSize } = await send('Page.getLayoutMetrics', {}, sessionId);
@@ -405,7 +426,8 @@ try {
   } else {
     if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: false }, sessionId);
     const { result, exceptionDetails } = await send('Runtime.evaluate',
-      { expression: scripts[command] || expression, returnByValue: true }, sessionId);
+      { expression: (liveAnimations ? '' : settleAnimations) + (scripts[command] || expression),
+        returnByValue: true }, sessionId);
     if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
     process.stdout.write(String(typeof result.value === 'string' ? result.value : JSON.stringify(result.value)) + '\n');
   }

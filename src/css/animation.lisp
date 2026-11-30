@@ -866,6 +866,10 @@ easing value) sorted by offset."
 
 (defun apply-anim (a style engine element parent-style entries base now)
   (let ((time (anim-sample-time a now)))
+    ;; (the key that update-animations compares: one that is not shown has
+    ;; not changed, or the page would be restyled every frame)
+    (when (eq time :skip)
+      (setf (anim-last-sample a) :skip))
     (unless (eq time :skip)
       (multiple-value-bind (phase active-time iteration progress) (anim-timing a time)
         (declare (ignore phase active-time))
