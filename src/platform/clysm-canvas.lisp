@@ -165,16 +165,18 @@
     // the tiles of the mask image that are over the layer's rectangle
     const [tx, ty, tw, th, rx, ry] = e.geom;
     if (!(tw > 1e-6 && th > 1e-6)) return;
-    const x0 = rx ? tx - tw * Math.ceil((tx - e.x) / tw) : tx;
-    const y0 = ry ? ty - th * Math.ceil((ty - e.y) / th) : ty;
-    const x1 = rx ? e.x + e.w : tx + tw, y1 = ry ? e.y + e.h : ty + th;
+    // RX, RY: the distance from a tile to the next (0: not repeated)
+    const px = rx > 1e-6 ? rx : 0, py = ry > 1e-6 ? ry : 0;
+    const x0 = px ? tx - px * Math.ceil((tx - e.x) / px) : tx;
+    const y0 = py ? ty - py * Math.ceil((ty - e.y) / py) : ty;
+    const x1 = px ? e.x + e.w : tx + tw, y1 = py ? e.y + e.h : ty + th;
     // tiles side by side meet at a pixel's edge (no seam between them)
     const m = mc.getTransform(), straight = m.b === 0 && m.c === 0 && m.a > 0 && m.d > 0;
     const snapX = (v) => straight ? (Math.round(v * m.a + m.e) - m.e) / m.a : v;
     const snapY = (v) => straight ? (Math.round(v * m.d + m.f) - m.f) / m.d : v;
     let count = 0;
-    for (let ay = y0; ay < y1 && count < 4000; ay += th)
-      for (let ax = x0; ax < x1 && count < 4000; ax += tw, count++) {
+    for (let ay = y0; ay < y1 && count < 4000; ay += py || th)
+      for (let ax = x0; ax < x1 && count < 4000; ax += px || tw, count++) {
         const cx0 = snapX(ax), cy0 = snapY(ay);
         mc.save(); mc.beginPath(); mc.rect(cx0, cy0, snapX(ax + tw) - cx0, snapY(ay + th) - cy0); mc.clip();
         if (e.kind === 'image') {
@@ -698,12 +700,12 @@ INNER: (x y w h radii) of a rounded rectangle that is left out."
   canvas)
 
 (defun tiles-js-arguments (tiles)
-  "TILES (kind tx ty tw th repeat-x repeat-y . data) as the helpers of
+  "TILES (kind tx ty tw th period-x period-y . data) as the helpers of
 GFX take them: (values kind geometry stops image).  GEOMETRY: tx ty tw th
-repeat-x repeat-y, then angle (:linear), cx cy rx ry (:radial) or cx cy
+period-x period-y (0: not repeated), then angle (:linear), cx cy rx ry (:radial) or cx cy
 angle (:conic), then 1 when the stops repeat."
-  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) tiles
-    (let ((numbers (list tx ty tw th (if repeat-x 1 0) (if repeat-y 1 0))))
+  (destructuring-bind (kind tx ty tw th period-x period-y &rest data) tiles
+    (let ((numbers (list tx ty tw th (or period-x 0) (or period-y 0))))
       (if (eq kind :image)
           (values "image" (map 'vector (lambda (v) (coerce v 'double-float)) numbers)
                   (vector) (image-data (first data)))
@@ -717,8 +719,9 @@ angle (:conic), then 1 when the stops repeat."
                     nil))))))
 
 (defun canvas-fill-gradient-tiles (canvas x y w h tiles)
-  "Fill the rectangle with the gradient TILES: (kind tx ty tw th repeat-x
-repeat-y . data), the first tile TX TY TW TH and DATA (angle stops
+  "Fill the rectangle with the gradient TILES: (kind tx ty tw th period-x
+period-y . data), the first tile TX TY TW TH (repeated every PERIOD-X,
+PERIOD-Y; NIL: not repeated) and DATA (angle stops
 repeating) for KIND :linear, (cx cy rx ry stops repeating) for :radial
 \(the center from the tile's corner), (cx cy angle stops repeating) for
 :conic.  STOPS: a list of (position r g b a)."
@@ -729,8 +732,8 @@ repeating) for KIND :linear, (cx cy rx ry stops repeating) for :radial
 
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
-rectangle and drawn with OPACITY.  MASK: (kind tx ty tw th repeat-x
-repeat-y . data), an image whose alpha masks it too: a gradient's tiles
+rectangle and drawn with OPACITY.  MASK: (kind tx ty tw th period-x
+period-y . data), an image whose alpha masks it too: a gradient's tiles
 \(CANVAS-FILL-GRADIENT-TILES), or (image) for KIND :image."
   (if mask
       (multiple-value-bind (kind geometry stops image) (tiles-js-arguments mask)

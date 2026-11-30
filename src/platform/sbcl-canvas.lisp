@@ -711,13 +711,13 @@ STOPS (position r g b a) at TT.  REPEATING: the stops repeat."
 
 (defun tiles-color-function (tiles)
   "A function of a point x, y that gives the color (values r g b a) of
-TILES there, or NIL outside them.  TILES: (kind tx ty tw th repeat-x
-repeat-y . data), the first tile TX TY TW TH (repeated along the axes
-REPEAT-X, REPEAT-Y) of an image: KIND :linear, DATA (angle stops
+TILES there, or NIL outside them.  TILES: (kind tx ty tw th period-x
+period-y . data), the first tile TX TY TW TH (repeated every PERIOD-X,
+PERIOD-Y along the axes; NIL: not repeated) of an image: KIND :linear, DATA (angle stops
 repeating) (STOPS: (position r g b a)); :radial, DATA (cx cy rx ry stops
 repeating), the center from the tile's corner; :conic, DATA (cx cy angle
 stops repeating); :image, DATA (image), its alpha in black."
-  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) tiles
+  (destructuring-bind (kind tx ty tw th period-x period-y &rest data) tiles
     (let ((tx (coerce tx 'double-float)) (ty (coerce ty 'double-float))
           (tw (coerce tw 'double-float)) (th (coerce th 'double-float)))
       (if (or (< tw 1d-6) (< th 1d-6) (and (not (eq kind :image)) (null (car (last data 2)))))
@@ -772,13 +772,12 @@ stops repeating); :image, DATA (image), its alpha in black."
                                        (/ (ldb (byte 8 24) (aref source (+ (* sy iw) sx)))
                                           255d0))
                                      0d0))))))))
-            (flet ((local (p origin size repeat)
-                     (let ((u (- p origin)))
-                       (cond (repeat (mod u size))
-                             ((or (< u 0d0) (>= u size)) nil)
-                             (t u)))))
+            (flet ((local (p origin size period)
+                     ;; (a gap between the tiles with background-repeat space)
+                     (let ((u (if period (mod (- p origin) period) (- p origin))))
+                       (if (or (< u 0d0) (>= u size)) nil u))))
               (lambda (x y)
-                (let ((u (local x tx tw repeat-x)) (v (local y ty th repeat-y)))
+                (let ((u (local x tx tw period-x)) (v (local y ty th period-y)))
                   (and u v (funcall color-at u v))))))))))
 
 (defun mask-alpha-function (mask)

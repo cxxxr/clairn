@@ -484,6 +484,32 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFFFFFF (page-pixel browser 50 350))))
 
 #-clysm
+(deftest background-repeat-space-and-round
+  ;; space and round were painted as repeat
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:100px;height:20px;background:linear-gradient(#f00,#f00) 0 0 / 30px 20px space'></div>
+<div style='width:100px;height:20px;background:linear-gradient(to right, #f00 50%, #00f 50%) 0 0 / 30px 20px round'></div>
+<div style='width:100px;height:20px;background:#0f0;mask:linear-gradient(#000,#000) 0 0 / 30px 20px space'></div>
+<div style='width:100px;height:20px;background:linear-gradient(#f00,#f00) 50% 0 / 60px 20px space'></div>")))
+    ;; three tiles with 5px between them
+    (is-equal #xFF0000 (page-pixel browser 2 10))
+    (is-equal #xFFFFFF (page-pixel browser 32 10))
+    (is-equal #xFF0000 (page-pixel browser 36 10))
+    (is-equal #xFFFFFF (page-pixel browser 67 10))
+    (is-equal #xFF0000 (page-pixel browser 98 10))
+    ;; three tiles 33.3px wide
+    (is-equal #x0000FF (page-pixel browser 31 30))
+    (is-equal #xFF0000 (page-pixel browser 35 30))
+    (is-equal #x0000FF (page-pixel browser 98 30))
+    (is-equal #x00FF00 (page-pixel browser 36 50))
+    (is-equal #xFFFFFF (page-pixel browser 32 50))
+    ;; one tile that fits: placed by background-position
+    (is-equal #xFFFFFF (page-pixel browser 15 70))
+    (is-equal #xFF0000 (page-pixel browser 25 70))
+    (is-equal #xFFFFFF (page-pixel browser 85 70))))
+
+#-clysm
 (deftest gradient-backgrounds-are-tiled-by-background-size
   ;; a gradient filled the whole box whatever its background-size
   (let ((browser (open-test-browser

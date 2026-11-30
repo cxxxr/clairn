@@ -181,17 +181,57 @@ mix with premultiplied alpha, and a canvas mixes them without."
              (setf previous stop))
     (nreverse result)))
 
+(defun tile-placement (repeat size tw th ax ay aw ah position)
+  "Where the tiles of a background or mask layer go, a TW x TH image (its
+size after background-size or mask-size SIZE) in the positioning area AX
+AY AW AH with REPEAT (x . y) and POSITION (x . y): (values tw th x y
+period-x period-y), the size of a tile (round changes it), the corner of
+a tile and the distance from one tile to the next along each axis (NIL:
+the tile is not repeated along it)."
+  (let ((round-x (eq (car repeat) :round)) (round-y (eq (cdr repeat) :round))
+        (ow tw) (oh th))
+    (flet ((rounded (length area)
+             ;; as many whole tiles as come nearest
+             (if (and (> length 1d-9) (plusp area))
+                 (/ area (max 1 (floor (+ (/ area length) 0.5d0))))
+                 length)))
+      (when round-x (setf tw (rounded tw aw)))
+      (when round-y (setf th (rounded th ah)))
+      ;; round along one axis keeps the ratio when the other size is auto
+      (when (and round-x (not round-y) (consp size) (eq (cdr size) :auto) (> ow 1d-9))
+        (setf th (* th (/ tw ow))))
+      (when (and round-y (not round-x) (consp size) (eq (car size) :auto) (> oh 1d-9))
+        (setf tw (* tw (/ th oh)))))
+    (flet ((axis (mode tile start area lp)
+             (let ((placed (+ start (resolve-lp lp (- area tile) 0d0)))
+                   (count (if (> tile 1d-9) (floor (+ (/ area tile) 1d-6)) 0)))
+               (case mode
+                 (:no-repeat (values placed nil))
+                 ;; as many as fit, the first and the last at the edges
+                 (:space (if (>= count 2)
+                             (values start (+ tile (/ (max 0d0 (- area (* count tile)))
+                                                      (1- count))))
+                             (values placed nil)))
+                 (t (values placed (and (> tile 1d-9) tile)))))))
+      (multiple-value-bind (x period-x) (axis (car repeat) tw ax aw (car position))
+        (multiple-value-bind (y period-y) (axis (cdr repeat) th ay ah (cdr position))
+          (values tw th x y period-x period-y))))))
+
 (defun gradient-tile-spec (gradient color size position repeat w h
                            &optional (ax 0d0) (ay 0d0) (aw w) (ah h))
   "How GRADIENT (COLOR: currentColor) is painted in a W x H area, or NIL:
-\(kind repeat-x repeat-y x y w h . data), x y w h the first tile as
-fractions of W and H.  SIZE, POSITION, REPEAT: the layer's background-size
-\(or mask-size) and so on; AX AY AW AH: the positioning area in the area.
-DATA is (angle stops repeating) for KIND :linear, (cx cy rx ry stops
-repeating) for :radial and (cx cy angle stops repeating) for :conic, the
-geometry in fractions of the tile; STOPS (position r g b a)."
+\(kind period-x period-y x y w h . data), x y w h the first tile as
+fractions of W and H and PERIOD-X, PERIOD-Y the distances from a tile to
+the next (fractions of W and H; NIL: not repeated).  SIZE, POSITION,
+REPEAT: the layer's background-size (or mask-size) and so on; AX AY AW
+AH: the positioning area in the area.  DATA is (angle stops repeating)
+for KIND :linear, (cx cy rx ry stops repeating) for :radial and (cx cy
+angle stops repeating) for :conic, the geometry in fractions of the
+tile; STOPS (position r g b a)."
   (when (or (<= w 0) (<= h 0)) (return-from gradient-tile-spec nil))
-  (multiple-value-bind (tw th) (gradient-tile-size size aw ah)
+  (multiple-value-bind (tw th tx ty period-x period-y)
+      (multiple-value-bind (tw th) (gradient-tile-size size aw ah)
+        (tile-placement repeat size tw th ax ay aw ah position))
     (let* ((args (gradient-args gradient))
            (repeating (gradient-repeating gradient))
            (data
@@ -216,16 +256,14 @@ geometry in fractions of the tile; STOPS (position r g b a)."
                         (resolved-gradient-stops gradient color 360d0)))))))
       (setf (car (last data)) (transparent-stops-premultiplied (car (last data))))
       (list* (gradient-kind gradient)
-             (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
-             (/ (+ ax (resolve-lp (car position) (- aw tw) 0d0)) w)
-             (/ (+ ay (resolve-lp (cdr position) (- ah th) 0d0)) h)
-             (/ tw w) (/ th h)
+             (and period-x (/ period-x w)) (and period-y (/ period-y h))
+             (/ tx w) (/ ty h) (/ tw w) (/ th h)
              (append data (list (and repeating t)))))))
 
 (defun layer-mask (style w h)
   "The mask of STYLE for a :layer item over the W x H border box (the
 first mask layer; mask-origin and mask-clip border-box), or NIL:
-\(kind repeat-x repeat-y x y w h . data) where x y w h is the first tile
+\(kind period-x period-y x y w h . data) where x y w h is the first tile
 as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
 \(image).  A url() whose image is not decoded gives NIL."
   (let ((image (first (sref style +mask-image+)))
@@ -245,22 +283,23 @@ as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
                 (coerce (clairn.platform:image-width decoded) 'double-float)
                 (coerce (clairn.platform:image-height decoded) 'double-float)
                 size w h)
-             (list :image
-                   (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
-                   (/ (resolve-lp (car position) (- w tw) 0d0) w)
-                   (/ (resolve-lp (cdr position) (- h th) 0d0) h)
-                   (/ tw w) (/ th h)
-                   decoded)))))
+             (multiple-value-bind (tw th tx ty period-x period-y)
+                 (tile-placement repeat size tw th 0d0 0d0 w h position)
+               (list :image (and period-x (/ period-x w)) (and period-y (/ period-y h))
+                     (/ tx w) (/ ty h) (/ tw w) (/ th h)
+                     decoded))))))
       (t nil))))
 
 (defun canvas-mask (mask x y w h)
   "The MASK of a :layer item (LAYER-MASK), or the tiles of a :gradient item
 \(GRADIENT-TILE-SPEC), over the rectangle X Y W H, as CANVAS-PUSH-LAYER
 and CANVAS-FILL-GRADIENT-TILES take it: (kind tx ty tw th repeat-x
-repeat-y . data) with the tile and the geometry in canvas coordinates."
-  (destructuring-bind (kind repeat-x repeat-y fx fy fw fh &rest data) mask
+repeat-y . data) with the tile, the distances from a tile to the next
+\(NIL: not repeated) and the geometry in canvas coordinates."
+  (destructuring-bind (kind period-x period-y fx fy fw fh &rest data) mask
     (let ((tw (* fw w)) (th (* fh h)))
-      (list* kind (+ x (* fx w)) (+ y (* fy h)) tw th repeat-x repeat-y
+      (list* kind (+ x (* fx w)) (+ y (* fy h)) tw th
+             (and period-x (* period-x w)) (and period-y (* period-y h))
              (case kind
                (:radial
                 (destructuring-bind (cx cy rx ry &rest more) data
@@ -327,25 +366,23 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
     (when (and (plusp iw) (plusp ih))
       (multiple-value-bind (dw dh) (background-image-size iw ih size bw bh)
         (when (and (>= dw 0.5d0) (>= dh 0.5d0))
-          (let* ((px (+ bx (resolve-lp (car position) (- bw dw) 0d0)))
-                 (py (+ by (resolve-lp (cdr position) (- bh dh) 0d0)))
-                 (repeat-x (not (eq (car repeat) :no-repeat)))
-                 (repeat-y (not (eq (cdr repeat) :no-repeat)))
-                 (x0 (if repeat-x (- px (* dw (fceiling (/ (- px x) dw)))) px))
-                 (y0 (if repeat-y (- py (* dh (fceiling (/ (- py y) dh)))) py))
-                 (x1 (if repeat-x (+ x w) (+ px dw)))
-                 (y1 (if repeat-y (+ y h) (+ py dh)))
-                 (count 0))
+          (multiple-value-bind (dw dh px py period-x period-y)
+              (tile-placement repeat size dw dh bx by bw bh position)
+          (let ((x0 (if period-x (- px (* period-x (fceiling (/ (- px x) period-x)))) px))
+                (y0 (if period-y (- py (* period-y (fceiling (/ (- py y) period-y)))) py))
+                (x1 (if period-x (+ x w) (+ px dw)))
+                (y1 (if period-y (+ y h) (+ py dh)))
+                (count 0))
             (emit :clip x y w h)
-            (loop for ty = y0 then (+ ty dh)
+            (loop for ty = y0 then (+ ty (or period-y dh))
                   while (< ty y1)
-                  do (loop for tx = x0 then (+ tx dw)
+                  do (loop for tx = x0 then (+ tx (or period-x dw))
                            while (< tx x1)
                            do (emit :image tx ty dw dh image)
                               (incf count)
                               (when (> count 4000) (return)))
                      (when (> count 4000) (return)))
-            (emit :unclip)))))))
+            (emit :unclip))))))))
 
 (defun paint-border (box style x y w h &optional radii)
   (let ((top (box-border-top box)) (right (box-border-right box))
