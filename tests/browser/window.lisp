@@ -2001,6 +2001,63 @@ for (var i = 0; i < t.length; i++) {
 }
 String(n)"))))
 
+(defparameter +line-starts-js+
+  "Array.from(document.querySelectorAll('.t'), function (d) {
+  var walker = document.createTreeWalker(d, 4), t, lines = [], top = null, cur = '';
+  while ((t = walker.nextNode())) {
+    for (var i = 0; i < t.length; i++) {
+      var r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1);
+      var b = r.getBoundingClientRect();
+      if (b.width === 0 && b.height === 0) continue;
+      if (top !== null && Math.abs(b.top - top) > 1) { lines.push(cur); cur = ''; }
+      top = b.top; cur += t.data[i];
+    }
+  }
+  lines.push(cur);
+  return lines.join('|');
+}).join(' / ')"
+  "The text of each line of the elements of class t, lines joined by |.")
+
+#-clysm
+(deftest overflow-wrap-cuts-a-word-only-without-another-break
+  ;; overflow-wrap cuts a word only when its line has no other place to
+  ;; break: the word that does not fit after "see " and after "aaaa-"
+  ;; starts the next line, and is cut there
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:20px/30px monospace'><div class=t style='width:120px;overflow-wrap:anywhere'>see bbbbbbbbbbbbbbb</div><div class=t style='width:120px;overflow-wrap:break-word'>aaaa-bbbbbbbbbbbbbbb</div>")))
+    (is-equal "see|bbbbbbbbbbbb|bbb / aaaa-|bbbbbbbbbbbb|bbb"
+              (browser-js browser +line-starts-js+))))
+
+#-clysm   ; (text is measured by the canvas of the Electron shell)
+(deftest break-all-counts-the-kerning-between-letters
+  ;; word-break: break-all makes every letter a word of its own; the
+  ;; kerning between them ("AV") still counts, so a line as wide as the
+  ;; first ten characters set together holds all ten
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:20px/30px sans-serif'><span id=s style='white-space:nowrap'>AVAVAVAVAV</span><div id=d class=t style='word-break:break-all'>AVAVAVAVAVAVAVAV</div>")))
+    (is-equal "AVAVAVAVAV|AVAVAV"
+              (browser-js browser (concatenate 'string "d.style.width = (s.getBoundingClientRect().width + 0.005) + 'px';"
+                                               +line-starts-js+)))))
+
+#-clysm
+(deftest a-run-of-flags-breaks-between-pairs
+  ;; regional indicators pair into flags: a line may break after every
+  ;; second one (and after a lone one at the end), not inside a flag
+  (when (clairn.platform::emoji-char
+         (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F1EF)
+    (let ((browser (open-test-browser
+                    (concatenate
+                     'string
+                     "<body style='margin:0;font:16px sans-serif'><span id=s>&#x1F1EF;&#x1F1F5;</span>"
+                     "<div id=d class=t>&#x1F1EF;&#x1F1F5;&#x1F1FA;&#x1F1F8;&#x1F1EB;&#x1F1F7;"
+                     "&#x1F1E9;&#x1F1EA;&#x1F1EC;&#x1F1E7;&#x1F1EE;&#x1F1F9;&#x1F1E8;</div>"))))
+      (is-equal (format nil "~{~A~}|~{~A~}|~{~A~}"
+                        (mapcar #'code-char '(#x1F1EF #x1F1F5 #x1F1FA #x1F1F8 #x1F1EB #x1F1F7))
+                        (mapcar #'code-char '(#x1F1E9 #x1F1EA #x1F1EC #x1F1E7 #x1F1EE #x1F1F9))
+                        (mapcar #'code-char '(#x1F1E8)))
+                (browser-js browser (concatenate 'string "d.style.width = (s.getBoundingClientRect().width * 3.5) + 'px';"
+                                                 +line-starts-js+))))))
+
 #-clysm
 (deftest date-and-time-inputs-show-fields-and-an-icon
   ;; as Chrome in Japanese: the fields with separators (placeholders when

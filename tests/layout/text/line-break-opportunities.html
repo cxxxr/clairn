@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>line-break-opportunities</title>
+<style>
+/* overflow-wrap cuts a word only when the line has no other place to
+   break (#80, #81); break-all counts the kerning between the letters it
+   splits (#82); a run of flags breaks between pairs (#73) */
+body { margin: 8px; font: 16px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; }
+span { background: #def; }
+.ow { overflow-wrap: anywhere; }
+.bw { overflow-wrap: break-word; }
+.ba { word-break: break-all; }
+.w97 { width: 97px; }
+.w201 { width: 201px; }
+.flags { width: 70px; }
+</style></head><body>
+<div class="ow w97">see https://www.youtube.com/watch?v=VAVAVAVATyTyTo now</div>
+<div class="bw w97">see https://www.youtube.com/watch?v=VAVAVAVATyTyTo now</div>
+<div class="ow w201">https://developer.mozilla.org/en-US/docs/Web/CSS/overflow-wrap</div>
+<div class="ba w201">WAVAWAVAToTaTeTyWAVAWAVAToTaTeTyWAVA</div>
+<div class="ba w201">AVAVAVAVAVAVAVAVAVAVAVAVAVAVAVAV To Ty</div>
+<div class="flags"><span>&#x1F1EF;&#x1F1F5;&#x1F1FA;&#x1F1F8;&#x1F1EB;&#x1F1F7;&#x1F1E9;&#x1F1EA;&#x1F1EC;&#x1F1E7;&#x1F1EE;&#x1F1F9;&#x1F1E8;&#x1F1E6;</span></div>
+<div class="flags">ab&#x1F1EF;&#x1F1F5;&#x1F1FA;&#x1F1F8;&#x1F1EB;</div>
+</body></html>

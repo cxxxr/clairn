@@ -35,7 +35,10 @@
   (breakable t)              ; a line may end before this segment
   (wrap t)                   ; NIL in white-space: nowrap / pre
   (preserve nil)             ; a space that is kept at the ends of lines
-  (splittable nil))          ; may be split anywhere when it does not fit
+  (splittable nil))          ; may be split anywhere when it does not fit:
+                             ; T or :OVERFLOW (overflow-wrap) only when
+                             ; the line has no other place to break, :FILL
+                             ; (line-break: anywhere) filling the line
 
 ;;; ---- characters
 
@@ -96,15 +99,18 @@ next to other punctuation (text-spacing-trim: normal), else NIL."
 (defun pair-kerning (font previous next)
   "How much FONT moves the character NEXT towards PREVIOUS when they are
 set together (negative: closer).  Only asked for characters between which
-a line may break, which are measured apart otherwise."
-  (if (and (>= (char-code previous) #x2E80) (>= (char-code next) #x2E80))
+a line may break, which are measured apart otherwise: kana, and Latin
+letters split by word-break: break-all (\"AV\", \"To\").  Not emoji:
+the color font would join two regional indicators of different flags
+into one glyph."
+  (if (or (>= (char-code previous) #x1F000) (>= (char-code next) #x1F000))
+      0d0
       (let ((pair (make-string 2)))
         (setf (char pair 0) previous (char pair 1) next)
         (let ((kern (- (clairn.platform:text-width font pair)
                        (clairn.platform:char-width font previous)
                        (clairn.platform:char-width font next))))
-          (if (< (abs kern) 0.01d0) 0d0 kern)))
-      0d0))
+          (if (< (abs kern) 0.01d0) 0d0 kern)))))
 
 (defvar *fallback-extents* (make-hash-table :test 'eq)
   "font -> table: block of 256 character codes -> (ascent . descent) of
@@ -152,6 +158,15 @@ other scripts draw some of it and reach further than FONT; else NIL.
   "True when the last character is a hyphen that follows a letter or a
 digit (\"2016-\", \"well-\"): a line may break after it.")
 
+(defvar *regional-odd* nil
+  "True when the last character ends a run of an odd number of regional
+indicators: it and the next one are one flag.")
+
+(declaim (inline regional-indicator-p))
+(defun regional-indicator-p (code)
+  (declare (fixnum code))
+  (<= #x1F1E6 code #x1F1FF))
+
 (defun break-between-p (previous next word-break &optional strict)
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
@@ -160,10 +175,11 @@ digit (\"2016-\", \"well-\"): a line may break after it.")
           ((or (= p #xA0) (= n #xA0) (= n #x200B) (= p #x2060) (= n #x2060)) nil)
           ;; not inside an emoji sequence: after a ZWJ, before what
           ;; continues one (ZWJ, variation selectors, the keycap mark, skin
-          ;; tones, tags), between regional indicators (flags)
+          ;; tones, tags), inside a flag (a pair of regional indicators:
+          ;; a run of them breaks after every second one)
           ((or (= p #x200D) (= n #x200D) (<= #xFE00 n #xFE0F) (= n #x20E3)
                (<= #x1F3FB n #x1F3FF) (<= #xE0020 n #xE007F)
-               (and (<= #x1F1E6 p #x1F1FF) (<= #x1F1E6 n #x1F1FF)))
+               (and *regional-odd* (regional-indicator-p p) (regional-indicator-p n)))
            nil)
           ((find next *no-break-before*) nil)
           ((and strict (find next *no-break-before-strict*)) nil)
@@ -274,10 +290,12 @@ white space as its white-space property says."
          (soft-hyphens (not (eq (sref style +hyphens+) :none)))
          ;; T: may be split anywhere; :OVERFLOW: only when it does not
          ;; fit otherwise, which the min-content width does not count
-         ;; (overflow-wrap: break-word)
-         (anywhere (cond ((or (eq (sref style +overflow-wrap+) :anywhere)
-                              (member word-break '(:break-word :break-all))
-                              (eq (sref style +line-break+) :anywhere))
+         ;; (overflow-wrap: break-word); :FILL: line-break: anywhere, a
+         ;; break opportunity between any two characters, so the line is
+         ;; filled before the word is cut
+         (anywhere (cond ((eq (sref style +line-break+) :anywhere) :fill)
+                         ((or (eq (sref style +overflow-wrap+) :anywhere)
+                              (member word-break '(:break-word :break-all)))
                           t)
                          ((eq (sref style +overflow-wrap+) :break-word) :overflow)
                          (t nil)))
@@ -416,7 +434,9 @@ white space as its white-space property says."
                       (end-part next trim))
                      (t (vector-push-extend c out))))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
-                                         (ascii-alphanumeric-p *last-char*)))
+                                         (ascii-alphanumeric-p *last-char*))
+                   *regional-odd* (and (regional-indicator-p code)
+                                       (not (and *last-char* *regional-odd*))))
              (setf *last-char* c *after-space* nil)))))
       (end-part))
     (setf (box-text box) (coerce out 'simple-string))))
@@ -501,7 +521,7 @@ white space as its white-space property says."
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
-        (*hyphen-in-word* nil)
+        (*hyphen-in-word* nil) (*regional-odd* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
         (*previous-text-depth* nil) (*previous-text-wrap* t) (*previous-content-box* nil))
     (dolist (child (box-children box))
@@ -1153,9 +1173,13 @@ Returns the lines; their coordinates are relative to the content box."
                           (t (add segment)))))
                  ((not (line-empty-p))
                   ;; does not fit: end the line and try again
-                  (cond ((and (seg-splittable segment)
+                  (cond ((and (eq (seg-splittable segment) :fill)
                               (> (seg-width segment) available))
-                         ;; a word longer than a whole line: fill this line first
+                         ;; a word longer than a whole line that may break
+                         ;; anywhere (line-break: anywhere): fill this line
+                         ;; first; overflow-wrap cuts a word only when the
+                         ;; line has no other place to break, so such a word
+                         ;; starts the next line
                          (multiple-value-bind (head tail)
                              (split-segment segment (- available (pl-width current)))
                            (cond (head (add head) (push tail queue) (finish-line nil))
@@ -1900,7 +1924,7 @@ under edge.  Returns the content height."
              (cond ((seg-wrap segment)
                     (end-run)
                     (setf run min-width)
-                    (when (eq (seg-splittable segment) t)
+                    (when (member (seg-splittable segment) '(t :fill))
                       ;; may break anywhere: the widest character counts
                       (setf run (min run (widest-char-width segment)))))
                    (t (incf run min-width)))
