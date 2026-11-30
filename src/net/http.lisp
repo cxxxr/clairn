@@ -11,7 +11,7 @@
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-header #:response-headers-all
            #:http-error #:serialize-request #:parse-response #:http-request
-           #:*user-agent* #:*accept-language*))
+           #:*user-agent* #:*accept-language* #:*host-resolver-rules* #:map-host))
 (in-package :clairn/net/http)
 
 (define-condition http-error (error)
@@ -205,6 +205,43 @@
                    b (logand (+ (* b 31) (char-code c) (ash a -7)) #xFFFFFFF)))
     (format nil "~A~7,'0X~7,'0X" (cache-directory) a b)))
 
+;;; ---- host resolver rules, for tests
+;;;
+;;; The environment variable CLAIRN_HOST_RESOLVER_RULES (like Chrome's
+;;; --host-resolver-rules) connects to another host than the URL names:
+;;; "MAP *.web-platform.test 127.0.0.1, MAP web-platform.test 127.0.0.1"
+;;; sends the requests for every web-platform-tests origin (www1.web-platform.test
+;;; and so on) to a wptserve on this machine, without /etc/hosts.  A pattern
+;;; is a host name, with at most one * that matches any characters.  Only the
+;;; connection changes: the request (Host:, cookies, origins) keeps the URL's host.
+
+(defvar *host-resolver-rules* :unknown
+  "A list of (pattern . address), or :UNKNOWN until the environment is read.")
+
+(defun parse-host-resolver-rules (string)
+  (loop for rule in (split-string string #\,)
+        for words = (split-ascii-whitespace rule)
+        when (and (= (length words) 3) (ascii-equal (first words) "MAP"))
+          collect (cons (ascii-downcase (second words)) (third words))))
+
+(defun host-pattern-match-p (pattern host)
+  (let ((star (position #\* pattern)))
+    (if star
+        (let ((prefix (subseq pattern 0 star)) (suffix (subseq pattern (1+ star))))
+          (and (>= (length host) (+ (length prefix) (length suffix)))
+               (string-prefix-p prefix host)
+               (string-suffix-p suffix host)))
+        (string= pattern host))))
+
+(defun map-host (host)
+  "The host to connect to for a URL whose host is HOST."
+  (when (eq *host-resolver-rules* :unknown)
+    (setf *host-resolver-rules*
+          (parse-host-resolver-rules (or (clairn.platform:getenv "CLAIRN_HOST_RESOLVER_RULES") ""))))
+  (let ((rule (find-if (lambda (rule) (host-pattern-match-p (car rule) (ascii-downcase host)))
+                       *host-resolver-rules*)))
+    (if rule (cdr rule) host)))
+
 ;;; ---- one request
 
 (defun http-request (url &key (method "GET") headers body)
@@ -230,7 +267,7 @@
                                               (http-error "not in the cache: ~A"
                                                           (url-string url)))
                                          (clairn.platform:exchange
-                                          host (url-effective-port url)
+                                          (map-host host) (url-effective-port url)
                                           (string= scheme "https") request)))
                              (response (parse-response octets
                                                        :head-only (string= method "HEAD"))))

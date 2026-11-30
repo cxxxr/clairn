@@ -45,7 +45,7 @@
                (:file "loop")))
 
 (defsystem "clairn/core-tests"
-  :depends-on ("clairn/core" "clairn/net")
+  :depends-on ("clairn/core" "clairn/net" "clairn/wpt")
   :pathname "tests/"
   :serial t
   :components ((:file "url")
@@ -55,7 +55,8 @@
                (:file "bidi")
                (:file "svg-colors")
                (:file "stages")
-               (:file "octets")))
+               (:file "octets")
+               (:file "wpt")))
 
 ;;; ---- HTML parser (package-inferred: src/html.lisp)
 

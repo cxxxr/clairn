@@ -1,0 +1,70 @@
+;;;; The wptserve substitution of scripts/wpt-run (src/wpt.lisp) and the
+;;;; host resolver rules of the HTTP client.
+
+(defpackage :clairn.tests.wpt
+  (:use :cl :clairn.test :clairn.util)
+  (:import-from :clairn/wpt
+                #:substitute-template #:template-error #:wpt-host-p #:wpt-port-p
+                #:sub-path-p #:parse-headers-file)
+  (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host))
+
+(in-package :clairn.tests.wpt)
+
+(defparameter *page* "http://web-platform.test:8000/html/a/b.sub.html?x=1&y=a+b&x=2")
+
+(defun sub (text &rest keys)
+  (apply #'substitute-template text *page* keys))
+
+(deftest wpt-sub-config
+  (is-equal "web-platform.test" (sub "{{host}}"))
+  (is-equal "8000 8001 8443" (sub "{{ports[http][0]}} {{ports[http][1]}} {{ports[https][0]}}"))
+  (is-equal "www1.web-platform.test" (sub "{{domains[www1]}}"))
+  (is-equal "www.www2.web-platform.test" (sub "{{domains[www.www2]}}"))
+  (is-equal "xn--lve-6lad.web-platform.test" (sub "{{domains[élève]}}"))
+  (is-equal "xn--n8j6ds53lwwkrqhv28a.web-platform.test" (sub "{{domains[天気の良い日]}}"))
+  (is-equal "www.not-web-platform.test" (sub "{{hosts[alt][www]}}"))
+  (is-equal "web-platform.test" (sub "{{hosts[][]}}"))
+  (is-equal "nonexistent.web-platform.test" (sub "{{domains[nonexistent]}}")))
+
+(deftest wpt-sub-request
+  (is-equal "http://web-platform.test:8000" (sub "{{location[server]}}"))
+  (is-equal "web-platform.test:8000|8000|/html/a/b.sub.html"
+            (sub "{{location[host]}}|{{location[port]}}|{{location[path]}}"))
+  (is-equal "?x=1&amp;y=a+b&amp;x=2" (sub "{{location[query]}}"))
+  (is-equal "?x=1&y=a+b&x=2" (sub "{{location[query]}}" :escape :none))
+  (is-equal "1|a b|" (sub "{{GET[x]}}|{{GET[y]}}|{{GET[z]}}"))
+  (is-equal "text/x|none" (sub "{{headers[accept]}}|{{header_or_default(X-Test, none)}}"
+                               :headers '(("Accept" . "text/x")))))
+
+(deftest wpt-sub-variables-and-text
+  (let ((out (sub "{{$id:uuid()}}={{$id}}")))
+    (is (= 73 (length out)))
+    (is-equal (subseq out 0 36) (subseq out 37)))
+  (is-equal "a { b } {{ c" (sub "a { b } {{ c"))
+  (is-equal "&lt;web-platform.test&gt;" (sub "&lt;{{host}}&gt;"))
+  (is (handler-case (progn (sub "{{nothing}}") nil) (template-error () t)))
+  (is-equal "/root/html/a/x.js|/root/common/y.js"
+            (sub "{{fs_path(x.js)}}|{{fs_path(/common/y.js)}}" :root "/root/")))
+
+(deftest wpt-origins
+  (is (wpt-host-p "web-platform.test"))
+  (is (wpt-host-p "www1.web-platform.test"))
+  (is (wpt-host-p "www2.www.not-web-platform.test"))
+  (is (not (wpt-host-p "example.com")))
+  (is (wpt-port-p 8000))
+  (is (wpt-port-p 8444))
+  (is (not (wpt-port-p 80)))
+  (is (sub-path-p "common/get-host-info.sub.js"))
+  (is (not (sub-path-p "common/utils.js")))
+  (is-equal '(("Content-Type" . "text/plain") ("X-A" . "b: c"))
+            (parse-headers-file (format nil "Content-Type: text/plain~C~%X-A: b: c~%~%"
+                                        #\Return))))
+
+(deftest host-resolver-rules
+  (let ((*host-resolver-rules*
+          (clairn/net/http::parse-host-resolver-rules
+           "MAP *.web-platform.test 127.0.0.1, MAP web-platform.test 127.0.0.2")))
+    (is-equal "127.0.0.1" (map-host "www1.web-platform.test"))
+    (is-equal "127.0.0.1" (map-host "WWW.web-platform.test"))
+    (is-equal "127.0.0.2" (map-host "web-platform.test"))
+    (is-equal "example.com" (map-host "example.com"))))

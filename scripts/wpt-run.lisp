@@ -3,15 +3,21 @@
 
 (handler-bind ((warning #'muffle-warning))
   (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
-    (ql:quickload "clairn/script" :silent t)))
+    (ql:quickload '("clairn/script" "clairn/wpt") :silent t)))
 
-(defpackage :clairn.wpt (:use :cl :clairn.util))
-(in-package :clairn.wpt)
+(defpackage :clairn.wpt-run
+  (:use :cl :clairn.util)
+  (:import-from :clairn/wpt
+                #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
+                #:substitute-template #:parse-headers-file))
+(in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
                  (if (string-suffix-p "/" r) r (concat r "/"))))
 (defvar *verbose* nil)
-(defvar *origin* "http://wpt.test/")
+(defun origin (https)
+  "The origin of the tests (wptserve's first http or https port)."
+  (format nil "~A://~A:~D/" (if https "https" "http") *browser-host* (if https 8443 8000)))
 
 (defvar *long* nil
   "True while a test with <meta name=timeout content=long> runs: then
@@ -41,34 +47,77 @@ is not called for the others: it changes what some tests see).")
 
 (defvar *generated* nil "path -> text, for the wrappers of .window.js and .any.js tests")
 
-(defun serve (url &key method headers body cache &allow-other-keys)
-  (declare (ignore method headers body cache))
-  (cond
-    ((string-prefix-p "data:" url) (clairn.script::default-fetch url))
-    ((string-prefix-p *origin* url)
-     (let* ((path (subseq url (length *origin*)))
-            (path (subseq path 0 (or (position-if (lambda (c) (find c "?#")) path) (length path))))
-            (headers (list (cons "content-type" (content-type path)))))
-       (cond ((string= path "resources/testharnessreport.js")
-              (values 200 "OK" headers
-                      (string-to-utf8 (if *long*
-                                          (concat "setup({output: false});" *report-script*)
-                                          *report-script*))
-                      url))
-             ((and *generated* (string= path (car *generated*)))
-              (values 200 "OK" headers (string-to-utf8 (cdr *generated*)) url))
-             (t
-              ;; (wptserve's alias)
-              (let ((file (concat *root* (if (string= path "resources/WebIDLParser.js")
-                                             "resources/webidl2/lib/webidl2.js"
-                                             path))))
-                (if (and (probe-file file) (pathname-name (probe-file file)))
-                    (values 200 "OK" headers (clairn.platform:read-file-octets file) url)
-                    (values 404 "Not Found" headers (string-to-utf8 "not found") url)))))))
-    (t nil)))
-
 (defun read-text (file)
   (clairn.encoding:decode (clairn.platform:read-file-octets file) "UTF-8"))
+
+(defun headers-file (file url request-headers)
+  "The headers of FILE from its .headers (or .sub.headers) file and those of
+__dir__ beside it, as wptserve reads them."
+  (flet ((load-headers (base)
+           (let ((sub (concat base ".sub.headers")) (plain (concat base ".headers")))
+             (cond ((probe-file sub)
+                    (parse-headers-file
+                     (substitute-template (read-text sub) url :headers request-headers
+                                                              :root *root* :escape :none)))
+                   ((probe-file plain) (parse-headers-file (read-text plain)))))))
+    (append (load-headers (concat (directory-namestring file) "__dir__"))
+            (load-headers file))))
+
+(defun serve (url &key method headers body cache &allow-other-keys)
+  "The host's fetch: every host name and port of the test origins
+(www1.web-platform.test:8000, web-platform.test:8443 ...) reaches the files
+of the checkout, as with wptserve.  .sub. files have their templates
+substituted."
+  (declare (ignore method body cache))
+  (let ((parsed (and (not (string-prefix-p "data:" url)) (clairn.url:parse-url url))))
+    (cond
+      ((string-prefix-p "data:" url) (clairn.script::default-fetch url))
+      ((and parsed
+            (member (clairn.url:url-scheme parsed) '("http" "https") :test #'string=)
+            (wpt-host-p (clairn.url:url-host parsed))
+            (wpt-port-p (clairn.url:url-effective-port parsed)))
+       (let* ((path (subseq (clairn.url:url-path-string parsed) 1))
+              (query (clairn.url:url-query parsed))
+              (type (list (cons "content-type" (content-type path)))))
+         (flet ((text (string &optional (headers type))
+                  (values 200 "OK" headers (string-to-utf8 string) url)))
+           (cond ((string= path "resources/testharnessreport.js")
+                  (text (if *long*
+                            (concat "setup({output: false});" *report-script*)
+                            *report-script*)))
+                 ((and *generated* (string= path (car *generated*)))
+                  (text (cdr *generated*)))
+                 (t
+                  ;; (wptserve's alias)
+                  (let* ((file (concat *root* (if (string= path "resources/WebIDLParser.js")
+                                                  "resources/webidl2/lib/webidl2.js"
+                                                  path)))
+                         (found (probe-file file)))
+                    (if (and found (pathname-name found))
+                        (let* ((extra (headers-file file parsed headers))
+                               (response-headers
+                                 (append (if (assoc "content-type" extra :test #'ascii-equal)
+                                             '()
+                                             type)
+                                         (mapcar (lambda (h) (cons (ascii-downcase (car h)) (cdr h)))
+                                                 extra))))
+                          (if (or (sub-path-p path) (search "pipe=sub" (or query "")))
+                              (handler-case
+                                  (text (substitute-template
+                                         (read-text file) parsed
+                                         :headers headers :root *root*
+                                         :escape (if (some (lambda (e) (string-suffix-p e path))
+                                                           '(".html" ".htm" ".xht" ".xhtml"
+                                                             ".xml" ".svg"))
+                                                     :html :none))
+                                        response-headers)
+                                (error (e)
+                                  (values 500 "Internal Server Error" type
+                                          (string-to-utf8 (princ-to-string e)) url)))
+                              (values 200 "OK" response-headers
+                                      (clairn.platform:read-file-octets file) url)))
+                        (values 404 "Not Found" type (string-to-utf8 "not found") url))))))))
+      (t nil))))
 
 (defun js-wrapper (path)
   "The HTML that runs the .window.js / .any.js test at PATH."
@@ -87,9 +136,16 @@ and (status name message) for each subtest; or (:error message)."
   (let* ((query (position #\? path))   ; FILE?QUERY runs FILE with that query
          (file (subseq path 0 query))
          (js (string-suffix-p ".js" file))
-         (html (if js (js-wrapper file) (read-text (concat *root* file))))
-         (url (concat *origin* (if js (concat file ".html") file)
+         ;; x.window.js runs in x.window.html, as with wptserve
+         (page (if js (concat (subseq file 0 (- (length file) 3)) ".html") file))
+         (*generated* (and js (cons page (js-wrapper file))))
+         (url (concat (origin (search ".https." file)) page
                       (if query (subseq path query) "")))
+         (html (multiple-value-bind (status reason headers body) (serve url)
+                 (declare (ignore reason headers))
+                 (unless (eql status 200)
+                   (error "~A: ~A ~A" page status (clairn.encoding:decode body "UTF-8")))
+                 (clairn.encoding:decode body "UTF-8")))
          (document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host :fetch #'serve))
          (clairn.script:*console-to-stderr* nil)

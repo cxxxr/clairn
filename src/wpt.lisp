@@ -1,0 +1,270 @@
+;;;; What web-platform-tests expects of its server (wptserve), for
+;;;; scripts/wpt-run: the host names and ports of the test origins and the
+;;;; template substitution of .sub. files ({{host}}, {{ports[http][0]}},
+;;;; {{domains[www1]}}, {{location[host]}}, {{GET[name]}}, {{$id:uuid()}}, ...).
+;;;; The names and ports are wptserve's defaults (tools/serve/serve.py); every
+;;;; one of the host names reaches the same server.
+
+(defpackage :clairn/wpt
+  (:use :cl :clairn.util)
+  (:import-from :clairn/url
+                #:parse-url #:url-scheme #:url-host #:url-effective-port
+                #:url-path-string #:url-query #:percent-decode-to-string)
+  (:export #:*browser-host* #:*alternate-host* #:+ports+
+           #:wpt-domains #:wpt-host-p #:wpt-port-p
+           #:sub-path-p #:substitute-template #:template-error
+           #:parse-headers-file))
+
+(in-package :clairn/wpt)
+
+(defvar *browser-host* "web-platform.test")
+
+(defvar *alternate-host* "not-web-platform.test"
+  "The host of {{hosts[alt][]}}: an origin of another site.")
+
+(defparameter +ports+
+  ;; wptserve picks the "auto" ports when it starts; these are fixed here
+  '(("http" 8000 8001) ("https" 8443 8444) ("http-local" 8002) ("http-public" 8003)
+    ("https-local" 8445) ("https-public" 8446) ("h2" 9000) ("ws" 8004) ("wss" 8447)
+    ("webtransport-h3" 11000) ("websocket-h3" 11001) ("dns" 8053)))
+
+(defparameter +subdomain-labels+
+  ;; (label . its IDNA form)
+  '(("www" . "www") ("www1" . "www1") ("www2" . "www2")
+    ("天気の良い日" . "xn--n8j6ds53lwwkrqhv28a") ("élève" . "xn--lve-6lad")))
+
+(defun subdomains (labels)
+  "LABELS and every pair of them (A.B), as (name . IDNA name)."
+  (append labels
+          (loop for (a . ia) in labels
+                append (loop for (b . ib) in labels
+                             collect (cons (concat a "." b) (concat ia "." ib))))))
+
+(defun wpt-domains (&optional (host *browser-host*))
+  "The domains of HOST as wptserve's all_domains[...]: an alist from the
+subdomain (\"\" for HOST itself) to the host name."
+  (cons (cons "" host)
+        (loop for (name . idna) in (append (subdomains +subdomain-labels+)
+                                           (subdomains '(("nonexistent" . "nonexistent"))))
+              collect (cons name (concat idna "." host)))))
+
+(defun wpt-host-p (host)
+  "True if HOST (a serialized host) is one of the test origins' host names."
+  (and (stringp host)
+       (or (member host (wpt-domains *browser-host*) :key #'cdr :test #'string=)
+           (member host (wpt-domains *alternate-host*) :key #'cdr :test #'string=))
+       t))
+
+(defun wpt-port-p (port)
+  (and (find port +ports+ :key #'rest :test #'member) t))
+
+(defun sub-path-p (path)
+  "True if wptserve substitutes templates in the file at PATH (a .sub. file)."
+  (and (search ".sub." path) t))
+
+;;; ---- the template language (wptserve's pipes.template)
+
+(define-condition template-error (error)
+  ((message :initarg :message :reader template-error-message))
+  (:report (lambda (c s) (format s "template: ~A" (template-error-message c)))))
+
+(defun template-fail (format &rest args)
+  (error 'template-error :message (apply #'format nil format args)))
+
+(defun word-char-p (c)
+  (or (ascii-alphanumeric-p c) (char= c #\_)))
+
+(defun tokenize (string)
+  "The tokens of the inside of {{...}}: (:var name), (:ident name),
+(:index key) and (:arguments list).  Like re.Scanner, it stops at the first
+character no token matches."
+  (let ((pos 0) (n (length string)) (tokens '()))
+    (flet ((word-end (start)
+             (or (position-if-not #'word-char-p string :start start) n)))
+      (loop
+        (when (>= pos n) (return))
+        (let ((c (char string pos)))
+          (cond
+            ((and (char= c #\$) (< (1+ pos) n) (word-char-p (char string (1+ pos)))
+                  (let ((end (word-end (1+ pos))))
+                    (and (< end n) (char= (char string end) #\:))))
+             (let ((end (word-end (1+ pos))))
+               (push (list :var (subseq string pos end)) tokens)
+               (setf pos (1+ end))))
+            ((or (word-char-p c)
+                 (and (char= c #\$) (< (1+ pos) n) (word-char-p (char string (1+ pos)))))
+             (let ((end (word-end (1+ pos))))
+               (push (list :ident (subseq string pos end)) tokens)
+               (setf pos end)))
+            ((and (char= c #\[) (position #\] string :start pos))
+             (let* ((end (position #\] string :start pos))
+                    (key (subseq string (1+ pos) end)))
+               (push (list :index (if (and (plusp (length key)) (every #'ascii-digit-p key))
+                                         (parse-integer key)
+                                         key))
+                     tokens)
+               (setf pos (1+ end))))
+            ((and (char= c #\() (position #\) string :start pos))
+             (let* ((end (position #\) string :start pos))
+                    (inside (subseq string (1+ pos) end)))
+               (push (list :arguments
+                           (if (zerop (length inside))
+                               '()
+                               (mapcar (lambda (s) (string-left-trim '(#\Space #\Tab #\Newline #\Return) s))
+                                       (split-string inside #\,))))
+                     tokens)
+               (setf pos (1+ end))))
+            (t (return))))))
+    (nreverse tokens)))
+
+(defun html-escape (string)
+  "Python's html.escape(quote=True)."
+  (with-output-to-string (out)
+    (loop for c across string
+          do (case c
+               (#\& (write-string "&amp;" out))
+               (#\< (write-string "&lt;" out))
+               (#\> (write-string "&gt;" out))
+               (#\" (write-string "&quot;" out))
+               (#\' (write-string "&#x27;" out))
+               (t (write-char c out))))))
+
+(defun query-parameters (query)
+  "The name/value pairs of the query string QUERY (form-urlencoded)."
+  (when (and query (plusp (length query)))
+    (loop for part in (split-string query #\&)
+          when (plusp (length part))
+            collect (let ((eq (position #\= part)))
+                      (flet ((decode (s) (percent-decode-to-string (substitute #\Space #\+ s))))
+                        (cons (decode (subseq part 0 eq))
+                              (if eq (decode (subseq part (1+ eq))) "")))))))
+
+(defun random-uuid ()
+  (let ((hex "0123456789abcdef"))
+    (with-output-to-string (out)
+      (dotimes (i 32)
+        (when (member i '(8 12 16 20)) (write-char #\- out))
+        (write-char (char hex (cond ((= i 12) 4)
+                                    ((= i 16) (+ 8 (random 4)))
+                                    (t (random 16))))
+                    out)))))
+
+(defun header-value (headers name)
+  (cdr (assoc name headers :test #'ascii-equal)))
+
+(defun dict (alist) (cons :dict alist))
+
+(defun template-value (field url headers root)
+  "The value of the template variable FIELD for a request for URL."
+  (let ((port (url-effective-port url)))
+    (cond
+      ((string= field "uuid") (lambda () (random-uuid)))
+      ((string= field "header_or_default")
+       (lambda (name default) (or (header-value headers name) default)))
+      ((string= field "fs_path")
+       (lambda (path)
+         (when (search ".." path) (template-fail "path outside the root: ~A" path))
+         (let ((dir (let ((p (url-path-string url)))
+                      (subseq p 0 (1+ (or (position #\/ p :from-end t) 0))))))
+           (concat (or root "") (subseq (if (string-prefix-p "/" path) path (concat dir path)) 1)))))
+      ((string= field "headers") (cons :headers headers))
+      ((string= field "GET") (cons :get (query-parameters (url-query url))))
+      ((string= field "hosts")
+       (dict (list (cons "" (dict (wpt-domains *browser-host*)))
+                   (cons "alt" (dict (wpt-domains *alternate-host*))))))
+      ((string= field "domains") (dict (wpt-domains *browser-host*)))
+      ((or (string= field "host") (string= field "browser_host")) *browser-host*)
+      ((string= field "alternate_hosts") (dict (list (cons "alt" *alternate-host*))))
+      ((string= field "ports")
+       (dict (loop for (scheme . ports) in +ports+ collect (cons scheme (cons :list ports)))))
+      ((string= field "location")
+       (let ((scheme (url-scheme url)) (host (url-host url))
+             (path (url-path-string url)))
+         (dict (list (cons "server" (format nil "~A://~A:~D" scheme host port))
+                     (cons "scheme" scheme)
+                     (cons "host" (format nil "~A:~D" host port))
+                     (cons "hostname" host)
+                     (cons "port" port)
+                     (cons "path" path)
+                     (cons "pathname" path)
+                     (cons "query" (concat "?" (or (url-query url) "")))))))
+      ((string= field "url_base") "/")
+      (t (template-fail "undefined variable ~A" field)))))
+
+(defun index-value (value key)
+  (flet ((missing () (template-fail "no ~S" key)))
+    (cond ((and (consp value) (eq (car value) :dict))
+           (let ((entry (assoc (princ-to-string key) (cdr value) :test #'string=)))
+             (if entry (cdr entry) (missing))))
+          ((and (consp value) (eq (car value) :list))
+           (if (and (integerp key) (< -1 key (length (cdr value))))
+               (nth key (cdr value))
+               (missing)))
+          ((and (consp value) (eq (car value) :headers))
+           (or (header-value (cdr value) (princ-to-string key)) ""))
+          ((and (consp value) (eq (car value) :get))
+           ;; the first value; "" when there is none
+           (or (cdr (assoc (princ-to-string key) (cdr value) :test #'string=)) ""))
+          (t (missing)))))
+
+(defun replace-one (inside variables url headers root)
+  "The text of {{INSIDE}}."
+  (let ((tokens (tokenize inside))
+        (variable nil))
+    (when (eq (first (first tokens)) :var)
+      (setf variable (second (pop tokens))))
+    (unless (eq (first (first tokens)) :ident)
+      (template-fail "expected a name in {{~A}}" inside))
+    (let* ((field (second (pop tokens)))
+           (value (let ((v (assoc field variables :test #'string=)))
+                    (if v (cdr v) (template-value field url headers root)))))
+      (dolist (token tokens)
+        (setf value (ecase (first token)
+                      (:index (index-value value (second token)))
+                      (:arguments
+                       (if (functionp value)
+                           (apply value (second token))
+                           (template-fail "~A is not a function" field)))
+                      ((:ident :var) (template-fail "unexpected ~A in {{~A}}"
+                                                    (second token) inside)))))
+      (unless (or (stringp value) (integerp value))
+        (template-fail "{{~A}} is not a string" inside))
+      (values (if (integerp value) (princ-to-string value) value)
+              variable))))
+
+(defun substitute-template (text url &key headers root (escape :html))
+  "TEXT with each {{...}} replaced as wptserve's sub pipe does for a request
+for URL (a string or a URL) with the request HEADERS (an alist).  ESCAPE is
+:html (for markup) or :none.  ROOT is the directory of the tests (for
+fs_path).  Signals TEMPLATE-ERROR when a variable is unknown."
+  (let ((url (if (stringp url) (parse-url url) url))
+        (variables '())
+        (start 0))
+    (with-output-to-string (out)
+      (loop
+        (let* ((open (search "{{" text :start2 start))
+               (close (and open (position #\} text :start (+ open 2)))))
+          (cond ((and open close (< (1+ close) (length text))
+                      (char= (char text (1+ close)) #\}))
+                 (write-string text out :start start :end open)
+                 (multiple-value-bind (value variable)
+                     (replace-one (subseq text (+ open 2) close) variables url headers root)
+                   (when variable     ; "$id", used later as {{$id}}
+                     (push (cons variable value) variables))
+                   (write-string (if (eq escape :html) (html-escape value) value) out))
+                 (setf start (+ close 2)))
+                ((and open close)
+                 ;; {{...} not followed by }: not a substitution
+                 (write-string text out :start start :end (1+ close))
+                 (setf start (1+ close)))
+                (t
+                 (write-string text out :start start)
+                 (return))))))))
+
+(defun parse-headers-file (text)
+  "The (name . value) pairs of a wptserve .headers file."
+  (loop for line in (split-string (remove #\Return text) #\Newline)
+        for colon = (position #\: line)
+        when (and colon (plusp (length (strip-ascii-whitespace line))))
+          collect (cons (strip-ascii-whitespace (subseq line 0 colon))
+                        (strip-ascii-whitespace (subseq line (1+ colon))))))
