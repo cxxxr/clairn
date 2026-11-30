@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>line-break-anywhere</title>
+<style>
+/* line-break: anywhere: a word longer than the line that comes after
+   something on the line fills the line, but when not even one character
+   of it fits there, it starts the next line. */
+body { margin: 8px; font: 16px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; line-break: anywhere; }
+span { background: #def; }
+.w52 { width: 52px; }
+.w60 { width: 60px; }
+.mc { width: min-content; font-size: 12px; }
+</style></head><body>
+<div class="w52">あああ<span>abcdefghijkl</span></div>
+<div class="w52">あああabcdefghijkl</div>
+<div class="w60">あああ<span>abcdefghijkl</span></div>
+<div class="w52">ああ<span>abcdefghijkl</span></div>
+<div class="mc">約2,896円</div>
+<div class="mc">価格は約2,896円です</div>
+</body></html>

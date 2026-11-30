@@ -1000,9 +1000,11 @@ soft wrap: not the first line, nor one after a forced break)."
                                               (dolist (p parts w) (incf w (part-width p)))))
                   trimmed)))))))
 
-(defun split-segment (segment available)
+(defun split-segment (segment available &optional (at-least-one t))
   "Split the word SEGMENT so that its first piece fits in AVAILABLE px.
-Returns the two pieces, or NIL when not even one character fits."
+Returns the two pieces, or NIL when not even one character fits.  With
+AT-LEAST-ONE (the line is empty), the first character is taken even when
+it does not fit."
   (let ((used 0d0) (head '()) (rest (seg-parts segment)))
     (loop
       (let ((part (first rest)))
@@ -1040,7 +1042,8 @@ Returns the two pieces, or NIL when not even one character fits."
                (loop while (and (> cut start) (not (fits w)))
                      do (decf cut)
                         (setf w (width-to cut))))
-             (when (and (= cut (part-start part)) (null (remove :open head :key #'part-kind)))
+             (when (and at-least-one (= cut (part-start part))
+                        (null (remove :open head :key #'part-kind)))
                ;; nothing fits: take one character anyway
                (setf cut (1+ (part-start part))
                      w (+ (clairn.platform:char-width font (char text (part-start part)))
@@ -1072,7 +1075,9 @@ Returns the two pieces, or NIL when not even one character fits."
            (incf used (part-width part))
            (push part head)
            (pop rest)))))
-    (if (or (null head) (null rest))
+    (if (or (null rest)
+            ;; (the start of an element is not a piece of the word)
+            (null (remove :open head :key #'part-kind)))
         nil
         (flet ((piece (parts)
                  (let ((w 0d0))
@@ -1272,7 +1277,7 @@ Returns the lines; their coordinates are relative to the content box."
                          ;; line has no other place to break, so such a word
                          ;; starts the next line
                          (multiple-value-bind (head tail)
-                             (split-segment segment (- available (pl-width current)))
+                             (split-segment segment (- available (pl-width current)) nil)
                            (cond (head (add head) (push tail queue) (finish-line nil))
                                  (t (push segment queue) (finish-line nil)))))
                         (t (push segment queue) (finish-line nil))))

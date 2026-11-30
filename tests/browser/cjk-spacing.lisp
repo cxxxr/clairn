@@ -124,3 +124,13 @@
       (is-equal "14.4" (char-width 1))
       (is-equal "16" (char-width 2)))
     (is-equal '(0 38.4) (span-box browser "b"))))
+
+#-clysm
+(deftest line-break-anywhere-starts-next-line-when-nothing-fits
+  ;; line-break: anywhere: a long word after あああ in 52px fills the line,
+  ;; but when not even its first character fits it starts the next line
+  ;; (#183)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div style='width:52px;line-break:anywhere'>あああ<span id=a>abcdefghijkl</span></div>")))
+    (is-equal "0 true" (browser-js browser "(() => { const r = document.getElementById('a').getClientRects()[0]; return Math.round(r.left) + ' ' + (r.top >= 15); })()"))))
