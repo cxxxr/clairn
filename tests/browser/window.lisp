@@ -3368,6 +3368,33 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest dropping-text-into-an-editing-host-rebalances-the-spaces
+  ;; as Chrome (its innerHTML): where smart replace puts no space, the
+  ;; first space after the dropped text is a no-break space, the spaces
+  ;; before it are one, and spaces that collapse at the end of the line or
+  ;; between spaces go; a drop at the end of an inline element goes after it
+  (let ((lines (script-output
+                (test-data-url "<body style='margin:0;font:16px/20px monospace'><p id=p style='margin:0 0 40px'>hello world here</p><div contenteditable>ab cd ef</div><div contenteditable>ab c  world d</div><div contenteditable>ab   cd</div><div contenteditable>ab </div><div contenteditable><b>ab</b> cd</div>")
+                '("eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 41 106" "mouse-up 41 106"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 41 126" "mouse-up 41 126"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 17 146" "mouse-up 17 146"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 17 166" "mouse-up 17 166"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 17 186" "mouse-up 17 186"
+                   "eval JSON.stringify([...document.querySelectorAll('div')].map(d=>d.innerHTML))"))))
+    (is-equal '("[\"ab cd hello&nbsp;ef\",\"ab c hello world d\",\"ab hello&nbsp;  cd\",\"ab hello\",\"<b>ab</b> hello&nbsp;cd\"]")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest dragging-text-into-and-out-of-a-frame
   ;; as Chrome (its log): the selected text is dragged from the page into
   ;; a textarea of a frame, and from the frame to a textarea of the page;

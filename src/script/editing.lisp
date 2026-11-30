@@ -231,8 +231,9 @@ something was selected."
             (append-child block (make-element (node-document host) "br"))))
         t))))
 
-(defun insert-text-at-caret (host text)
-  "Insert TEXT at the caret of HOST (over the selection)."
+(defun insert-text-at-caret (host text &key raw)
+  "Insert TEXT at the caret of HOST (over the selection).  RAW: the spaces
+around it are left as they are (a drop sets them itself)."
   (delete-edit-selection host)
   (multiple-value-bind (node offset) (edit-selection host)
     (let ((units (js-string text)))
@@ -259,16 +260,16 @@ something was selected."
       (let* ((data (cd-units node))
              (nbsp (code-char #xA0))
              (space-p (lambda (c) (or (char= c #\Space) (char= c nbsp)))))
-        (when (and (string= units " ")
+        (when (and (not raw) (string= units " ")
                    (or (zerop offset) (funcall space-p (char data (1- offset)))
                        (>= offset (length data))
                        (funcall space-p (char data offset))))
           (setf units (string nbsp)))
-        (when (and (plusp offset) (char= (char data (1- offset)) nbsp)
+        (when (and (not raw) (plusp offset) (char= (char data (1- offset)) nbsp)
                    (not (string= units (string nbsp)))
                    (or (= offset 1) (not (funcall space-p (char data (- offset 2))))))
           (cd-replace node (1- offset) 1 " "))
-        (when (and (< (1+ offset) (length data)) (char= (char data offset) nbsp)
+        (when (and (not raw) (< (1+ offset) (length data)) (char= (char data offset) nbsp)
                    (not (funcall space-p (char data (1+ offset))))
                    (not (string= units (string nbsp))))
           (cd-replace node offset 1 " ")))

@@ -2451,65 +2451,148 @@ from."
         ;; (after it: any punctuation)
         (and (not previous) (find char "!\"#%&'()*,-./:;?@[\\]_{}")))))
 
-(defun char-beside-text (text offset previous)
+(defun char-beside-text (host text offset previous)
   "The character before (PREVIOUS) or after the character OFFSET of the
-text node TEXT, also in the text node beside it in the same element; NIL
-at the edge of the element."
+text node TEXT, also in the text beside it in the same line of HOST;
+NIL at the edge of the line."
   (let ((data (text-data text)))
-    (if previous
-        (if (plusp offset)
-            (char data (1- (min offset (length data))))
-            (let ((before (node-previous-sibling text)))
-              (and before (text-p before) (plusp (length (text-data before)))
-                   (char (text-data before) (1- (length (text-data before)))))))
-        (if (< offset (length data))
-            (char data offset)
-            (let ((after (node-next-sibling text)))
-              (and after (text-p after) (plusp (length (text-data after)))
-                   (char (text-data after) 0)))))))
+    (if (if previous (plusp offset) (< offset (length data)))
+        (char data (if previous (1- (min offset (length data))) offset))
+        (multiple-value-bind (leaf crossed)
+            (if previous
+                (leaf-before host text 0)
+                (leaf-after host text (length (cd-units text))))
+          (and leaf (not crossed) (text-p leaf) (plusp (length (text-data leaf)))
+               (let ((d (text-data leaf)))
+                 (char d (if previous (1- (length d)) 0))))))))
 
-(defun smart-drop-string (text offset string)
+(defun smart-drop-string (host text offset string)
   "STRING dropped at the character OFFSET of the text node TEXT, with a
 space before and after it where Chrome puts one (smart replace: a
-dragged text is not run into the words beside it)."
-  (let ((before (char-beside-text text offset t))
-        (after (char-beside-text text offset nil)))
-    (concat (if (and before (not (smart-replace-exempt-p before t))) " " "")
-            string
-            (if (and after (not (smart-replace-exempt-p after nil))) " " ""))))
+dragged text is not run into the words beside it); second and third
+values: true when it has the one before, the one after."
+  (let ((before (char-beside-text host text offset t))
+        (after (char-beside-text host text offset nil)))
+    (let ((lead (and before (not (smart-replace-exempt-p before t))))
+          (trail (and after (not (smart-replace-exempt-p after nil)))))
+      (values (concat (if lead " " "") string (if trail " " ""))
+              lead trail))))
 
 (defun drop-into-host (host text offset string source range)
   "The dropped STRING goes into the editing HOST at the character OFFSET of
 the text node TEXT, and is selected there.  SOURCE: the host it is moved
 from (the dragged RANGE)."
-  (let* ((units (char-offset-units text offset))
-         (point (make-live-range text units)))
-    ;; (not into what is dragged itself)
-    (unless (and (not (listp range))
-                 (<= (point-compare (dom-range-start-node range) (dom-range-start-offset range)
-                                    text units)
-                     0)
-                 (<= (point-compare text units (dom-range-end-node range)
-                                    (dom-range-end-offset range))
-                     0))
-      (when source (delete-dragged source range))
-      (let ((s (unwrap (selection-object)))
-            (node (dom-range-start-node point))
-            (at (dom-range-start-offset point)))
-        (focus-element-1 host)
-        (selection-set s node at node at)
-        (let ((string (if (text-p node)
-                          (smart-drop-string node (units-offset-chars node at) string)
-                          string))
-              (transfer (call-helper "makeClipboardData" (js-string string))))
-          ;; (as Chrome: the input events have the text in dataTransfer)
-          (drag-state transfer "ro" "uninitialized" "none")
-          (edit-host-input host "insertFromDrop" nil
-                           (lambda () (insert-text-at-caret host string))
-                           transfer))
-        (multiple-value-bind (end-node end-offset) (edit-selection host)
-          (when (and (connected-p node) end-node)
-            (selection-set s node at end-node end-offset "forward")))))))
+  (multiple-value-bind (text units) (drop-point host text (char-offset-units text offset))
+    (let ((point (make-live-range text units)))
+      ;; (not into what is dragged itself)
+      (unless (and (not (listp range))
+                   (<= (point-compare (dom-range-start-node range) (dom-range-start-offset range)
+                                      text units)
+                       0)
+                   (<= (point-compare text units (dom-range-end-node range)
+                                      (dom-range-end-offset range))
+                       0))
+        (when source (delete-dragged source range))
+        (let ((s (unwrap (selection-object)))
+              (node (dom-range-start-node point))
+              (at (dom-range-start-offset point)))
+          (focus-element-1 host)
+          (selection-set s node at node at)
+          (multiple-value-bind (smart lead trail)
+              (if (text-p node)
+                  (smart-drop-string host node (units-offset-chars node at) string)
+                  (values string t t))
+            (let ((transfer (call-helper "makeClipboardData" (js-string string)))
+                  (start nil))
+              ;; (as Chrome: the input events have the text in dataTransfer)
+              (drag-state transfer "ro" "uninitialized" "none")
+              (edit-host-input host "insertFromDrop" nil
+                               (lambda ()
+                                 (setf start (drop-text-at-caret host smart lead trail)))
+                               transfer)
+              (multiple-value-bind (end-node end-offset) (edit-selection host)
+                (when (and start (connected-p (first start)) end-node)
+                  (selection-set s (first start) (second start) end-node end-offset
+                                 "forward"))))))))))
+
+(defun collapsible-space-p (char)
+  (member char '(#\Space #\Tab #\Newline #\Return)))
+
+(defun drop-white-p (char)
+  (or (collapsible-space-p char) (char= char (code-char #xA0))))
+
+(defun collapses-spaces-p (text)
+  "True when the spaces of the text node TEXT collapse (its white-space)."
+  (let* ((parent (node-parent text))
+         (style (and (element-p parent) (element-style parent))))
+    (not (and style (member (svref style clairn.css:+white-space+)
+                            '(:pre :pre-wrap :pre-line :break-spaces))))))
+
+(defun line-edge-p (host text before)
+  "True when nothing is shown before (BEFORE) or after the text node TEXT
+in its line of HOST."
+  (multiple-value-bind (leaf crossed)
+      (if before
+          (leaf-before host text 0)
+          (leaf-after host text (length (cd-units text))))
+    (or (null leaf) crossed (html-named-p leaf "br"))))
+
+(defun drop-point (host text units)
+  "Where a drop at the UTF-16 offset UNITS of the text node TEXT of HOST
+goes (a text node and an offset in it): as Chrome, at the end of the
+text before it in the line rather than at the start of this one, out of
+the end of an inline element into the text after it, and after the
+spaces there that collapse away."
+  (when (zerop units)
+    (multiple-value-bind (leaf crossed) (leaf-before host text 0)
+      (when (and leaf (not crossed) (text-p leaf) (plusp (length (cd-units leaf))))
+        (setf text leaf units (length (cd-units leaf))))))
+  (when (= units (length (cd-units text)))
+    (let ((node text))
+      (loop while (and (null (node-next-sibling node))
+                       (element-p (node-parent node)) (not (eq (node-parent node) host))
+                       (not (block-element-p (node-parent node))))
+            do (setf node (node-parent node)))
+      (let ((next (node-next-sibling node)))
+        (when (and (not (eq node text)) (text-p next))
+          (setf text next units 0)))))
+  (let ((data (cd-units text)))
+    (when (collapses-spaces-p text)
+      (loop while (and (< units (length data)) (collapsible-space-p (char data units))
+                       (if (plusp units)
+                           (drop-white-p (char data (1- units)))
+                           (line-edge-p host text t)))
+            do (incf units)))
+    (values text units)))
+
+(defun drop-text-at-caret (host string lead trail)
+  "Insert the dropped STRING at the caret of HOST; LEAD, TRAIL: it starts
+or ends with a space put for smart replace.  As Chrome, where it has not
+one, the spaces beside it in the text node are rebalanced: those before
+it are one space (none at the start of the line), the first of those
+after it is a no-break space (none at the end of the line).  Returns
+the start of the inserted text (a node and an offset)."
+  (multiple-value-bind (node offset) (edit-selection host)
+    (when (and (text-p node) (collapses-spaces-p node))
+      (let* ((data (cd-units node))
+             (length (length data))
+             (end (or (position-if-not #'drop-white-p data :start offset) length)))
+        (when (and (not trail) (< offset end))
+          (cond ((and (= end length) (line-edge-p host node nil))
+                 (cd-replace node offset (- end offset) ""))
+                ((collapsible-space-p (char data offset))
+                 (cd-replace node offset 1 (string (code-char #xA0)))))))
+      (let* ((data (cd-units node))
+             (start (let ((p (position-if-not #'drop-white-p data :end offset :from-end t)))
+                      (if p (1+ p) 0))))
+        (when (and (not lead) (< start offset))
+          (if (and (zerop start) (line-edge-p host node t))
+              (progn (cd-replace node 0 offset "") (setf offset 0))
+              (progn (cd-replace node start (- offset start) " ") (setf offset (1+ start))))))
+      (set-edit-selection node offset))
+    (multiple-value-bind (node offset) (edit-selection host)
+      (insert-text-at-caret host string :raw t)
+      (list node offset))))
 
 ;;; ---- the caret and the selection of a text control, with the mouse
 
