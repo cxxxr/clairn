@@ -5,6 +5,8 @@
   (:export
    ;; parsing
    #:parse-html #:parse-html-fragment
+   ;; XML
+   #:parse-xml #:insert-xml-error-report #:xml-error-messages #:xml-declared-encoding
    ;; the parser object, for callers that drive it themselves (scripts)
    #:parser #:make-parser #:make-fragment-parser #:run-parser #:insert-input
    #:parser-document #:parser-scripting #:parser-script-hook

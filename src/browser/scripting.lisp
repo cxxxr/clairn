@@ -888,10 +888,13 @@ file to save is saved (the downloads of the browser), and the frame stays."
 
 ;;; ---- loading
 
-(defun load-page-with-scripts (response width height)
-  "A PAGE for the fetched RESPONSE, its scripts run up to DOMContentLoaded."
+(defun load-page-with-scripts (response width height &key xml)
+  "A PAGE for the fetched RESPONSE, its scripts run up to DOMContentLoaded.
+XML: the response is an XML document shown as itself (LOAD-PAGE)."
   (let ((final (clairn.net:response-url response)))
-    (multiple-value-bind (text encoding) (response-document-text response)
+    (multiple-value-bind (text encoding) (if xml
+                                             (xml-response-text response)
+                                             (response-document-text response))
       (let* ((document (clairn.dom:make-document :url final :encoding encoding))
              (loop (clairn.loop:make-event-loop))
              (page (make-page :url final :document document :response response
@@ -916,6 +919,7 @@ file to save is saved (the downloads of the browser), and the frame stays."
         (handler-case
             (clairn.script:load-document-with-scripts
              window text :encoding encoding :form-state *restore-form-state*
+             :xml (and xml (response-mime-type response))
              :prefetch (lambda (urls)
                          (clairn.platform:pmap
                           (lambda (url)

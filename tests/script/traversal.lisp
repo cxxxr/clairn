@@ -57,4 +57,6 @@
     "var done = []; AbortSignal.timeout(5).addEventListener('abort', e => done.push(e.target.reason.name)); 'x'" "x"
     "done.join()" "TimeoutError"
     "try { new AbortSignal() } catch (e) { e.constructor.name }" "TypeError"
-    "new DOMParser().parseFromString('<p id=x>hi</p>', 'text/html').getElementById('x').textContent + new XMLSerializer().serializeToString(b)" "hi<b id=\"b\">bold</b>"))
+    "new DOMParser().parseFromString('<p id=x>hi</p>', 'text/html').getElementById('x').textContent + new XMLSerializer().serializeToString(b)" "hi<b id=\"b\">bold</b>"
+    "var xd = new DOMParser().parseFromString('<r xmlns=\"urn:x\"><Item a=\"1\"/></r>', 'application/xml'); xd.documentElement.namespaceURI + ',' + xd.documentElement.firstChild.localName + ',' + xd.contentType" "urn:x,Item,application/xml"
+    "var bad = new DOMParser().parseFromString('<r><a></r>', 'text/xml').documentElement.firstChild; bad.localName + ',' + bad.namespaceURI" "parsererror,http://www.w3.org/1999/xhtml"))

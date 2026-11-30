@@ -289,8 +289,13 @@ ELEMENT."
               (add "stroke" (parse-longhand "stroke"
                                             (split-on-ws (component-values-from-string stroke)))))
             (when (string= (clairn.dom:element-local-name element) "svg")
-              (when width (add "width" (svg-length-hint "width" width)))
-              (when height (add "height" (svg-length-hint "height" height))))))
+              ;; (the document element of an SVG document fills the
+              ;; viewport: its width and height default to 100%)
+              (let ((root (clairn.dom:document-p (clairn.dom:node-parent element))))
+                (when (or width root)
+                  (add "width" (svg-length-hint "width" (or width "100%"))))
+                (when (or height root)
+                  (add "height" (svg-length-hint "height" (or height "100%"))))))))
         hints)))
   (let ((name (clairn.dom:element-local-name element))
         (hints '()))

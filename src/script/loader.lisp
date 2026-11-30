@@ -194,24 +194,32 @@
   (setf (window-ready-state window) state)
   (fire-event (window-document window) "readystatechange"))
 
-(defun load-document-with-scripts (window html &key encoding prefetch form-state)
+(defun load-document-with-scripts (window html &key encoding prefetch form-state xml)
   "Parse HTML into the document of WINDOW, running its scripts; then
 DOMContentLoaded.  The load event is queued on the loop.  PREFETCH: a
 function called with the list of the URLs of the external scripts of
 HTML before parsing starts.  FORM-STATE: what SAVE-FORM-STATE gave when
-the page was left, given back to the form controls in a task."
+the page was left, given back to the form controls in a task.  XML: the
+MIME type of the text when it is an XML document (the XML parser reads
+it; the report of its first error goes in the document)."
   (with-window (window)
-    (let* ((document (window-document window))
-           (parser (clairn.html:make-parser html :document document :scripting t
-                                                 :encoding encoding
-                                                 :script-hook (script-hook window))))
+    (let ((document (window-document window)))
       (setf (module-loader (window-realm window)) #'load-module)
+      (when encoding (setf (document-encoding document) encoding))
       (when prefetch
         (let ((urls (scan-script-urls html document)))
           (when urls (funcall prefetch urls))))
-      (setf (window-parser window) parser)
-      (unwind-protect (clairn.html:run-parser parser)
-        (setf (window-parser window) nil))
+      (if xml
+          (let ((errors (nth-value 1 (clairn.html:parse-xml html :document document
+                                                                 :content-type xml
+                                                                 :script-hook (script-hook window)))))
+            (when errors (clairn.html:insert-xml-error-report document errors)))
+          (let ((parser (clairn.html:make-parser html :document document :scripting t
+                                                      :encoding encoding
+                                                      :script-hook (script-hook window))))
+            (setf (window-parser window) parser)
+            (unwind-protect (clairn.html:run-parser parser)
+              (setf (window-parser window) nil))))
       ;; The parsing ends: interactive, then the deferred and module scripts
       ;; run before DOMContentLoaded.
       (set-ready-state window "interactive")

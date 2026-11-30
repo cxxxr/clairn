@@ -75,14 +75,16 @@
                (:file "entities")
                (:file "parser")
                (:file "tokenizer")
-               (:file "tree")))
+               (:file "tree")
+               (:file "xml")))
 
 (defsystem "clairn/html-tests"
   :depends-on ("clairn/html")
   :pathname "tests/html/"
   :serial t
   :components ((:file "tokenizer")
-               (:file "tree-construction")))
+               (:file "tree-construction")
+               (:file "xml")))
 
 ;;; ---- regular expressions of ECMAScript
 
@@ -352,4 +354,5 @@
                (:file "svg-image")
                (:file "fonts")
                (:file "media")
-               (:file "bidi")))
+               (:file "bidi")
+               (:file "xml-documents")))

@@ -261,12 +261,12 @@ fetched (several at a time)."
 
 (defparameter *image-types*
   '("image/png" "image/jpeg" "image/pjpeg" "image/jpg" "image/gif" "image/webp" "image/bmp"
-    "image/x-icon" "image/vnd.microsoft.icon" "image/svg+xml" "image/avif" "image/apng")
+    "image/x-icon" "image/vnd.microsoft.icon" "image/avif" "image/apng")
   "The types of the images that are shown as an image document.")
 
 (defparameter *text-types*
   '("application/json" "application/javascript" "application/x-javascript"
-    "application/ecmascript" "application/xml" "application/ld+json" "application/manifest+json"
+    "application/ecmascript" "application/ld+json" "application/manifest+json"
     "application/x-sh" "application/x-httpd-php")
   "The types other than text/* that are shown as plain text.")
 
@@ -358,15 +358,21 @@ it gives, or \"\"; NIL otherwise."
               (strip-ascii-whitespace (subseq value from to)))
             "")))))
 
+(defun xml-mime-type-p (type)
+  "True when TYPE is an XML MIME type (MIME Sniffing): the document is XML."
+  (or (string= type "text/xml") (string= type "application/xml")
+      (string-suffix-p "+xml" type)))
+
 (defun response-kind (response)
-  ":html, :image, :text or :download: how the browser shows RESPONSE."
+  ":html, :xml, :image, :text or :download: how the browser shows RESPONSE."
   (let ((type (response-mime-type response)))
     (cond ((attachment-file-name response) :download)
-          ((member type '("text/html" "application/xhtml+xml") :test #'string=) :html)
+          ((string= type "text/html") :html)
+          ((xml-mime-type-p type) :xml)
           ((member type *image-types* :test #'string=) :image)
           ((or (string-prefix-p "text/" type)
                (member type *text-types* :test #'string=)
-               (string-suffix-p "+json" type) (string-suffix-p "+xml" type))
+               (string-suffix-p "+json" type))
            :text)
           ;; an error page of the server comes in whatever type
           ((>= (clairn.net:response-status response) 400) :text)
@@ -407,12 +413,30 @@ the top left, on no background."
             (escaped-html text)
             "</pre></body></html>")))
 
+(defun xml-frame-document-html (document errors)
+  "The HTML text that a frame shows for the XML DOCUMENT (a frame reads
+HTML: the document as HTML, which is near enough).  As Chrome, a frame
+shows an XML document as itself, not as its tree."
+  (when errors (clairn.html:insert-xml-error-report document errors))
+  (let* ((root (clairn.dom:document-element document))
+         (text (if root (clairn.dom:outer-html root) "")))
+    (concat "<!DOCTYPE html>"
+            (if (and root (not (eq (clairn.dom:element-namespace root) :html)))
+                ;; (an SVG or other document element fills the frame)
+                (concat "<html><body style=\"margin: 0px;\">" text "</body></html>")
+                text))))
+
 (defun response-document-text (response &key frame)
   "The HTML text of the document that shows RESPONSE, and its encoding.
 FRAME: the document is that of an iframe.  Signals DOWNLOAD-RESPONSE when
-it is a file to save."
+it is a file to save.  (An XML document shown as itself, not as its tree,
+does not come here, but for a frame: see LOAD-PAGE.)"
   (ecase (response-kind response)
     (:html (clairn.net:decode-document response))
+    (:xml (multiple-value-bind (document errors encoding) (xml-response-document response)
+            (if (and (not frame) (xml-tree-view-p document errors))
+                (values (xml-tree-view-html document) encoding)
+                (values (xml-frame-document-html document errors) encoding))))
     (:image (values (image-document-html response frame) "UTF-8"))
     (:text (multiple-value-bind (text encoding)
                (clairn.net:decode-document response :default "UTF-8")
@@ -420,6 +444,159 @@ it is a file to save."
              (values (text-document-html response) encoding)))
     (:download (error 'download-response :response response
                                          :filename (attachment-file-name response)))))
+
+;;; ---- XML documents
+;;;
+;;; An XML response (XHTML, SVG, any other XML) is parsed by the XML parser.
+;;; As in Chrome, a document with no element of XHTML, SVG or MathML, no
+;;; style sheet and no error is shown as its tree (XML-TREE-VIEW-HTML);
+;;; any other is shown as itself, with the report of its first error.
+
+(defun xml-response-text (response)
+  "The text of the XML RESPONSE, and its encoding: by its byte order mark,
+else the charset of its Content-Type, else its XML declaration, else UTF-8."
+  (let* ((body (or (clairn.net:response-body response) (make-octets 0)))
+         (encoding (multiple-value-bind (encoding source)
+                       (clairn.net:response-encoding response :default nil)
+                     (if (member source '(:bom :http))
+                         encoding
+                         (or (clairn.encoding:get-encoding
+                              (clairn.html:xml-declared-encoding body))
+                             "UTF-8")))))
+    (values (clairn.encoding:decode body encoding
+                                    :start (or (nth-value 1 (clairn.encoding:sniff-bom body)) 0))
+            encoding)))
+
+(defun xml-response-document (response &key document script-hook)
+  "Parse the XML RESPONSE (into DOCUMENT, a new one by default): the
+document, its errors (CLAIRN.HTML:PARSE-XML) and its encoding."
+  (multiple-value-bind (text encoding) (xml-response-text response)
+    (let ((url (response-url-object response)))
+      (multiple-value-bind (document errors)
+          (clairn.html:parse-xml text :url url :document document :script-hook script-hook
+                                      :content-type (response-mime-type response))
+        (setf (clairn.dom:document-url document) url
+              (clairn.dom:document-encoding document) encoding)
+        (values document errors encoding)))))
+
+(defun xml-tree-view-p (document errors)
+  "True when the XML DOCUMENT is shown as its tree (Chrome's XML viewer):
+no error, no element of XHTML, SVG or MathML, no <?xml-stylesheet?>."
+  (and (null errors)
+       (clairn.dom:document-element document)
+       (not (clairn.dom:find-element
+             document (lambda (e) (member (clairn.dom:element-namespace e) '(:html :svg :mathml)))))
+       (not (loop for n = (clairn.dom:node-first-child document) then (clairn.dom:node-next-sibling n)
+                  while n
+                  thereis (and (clairn.dom:processing-instruction-p n)
+                               (string= (clairn.dom:processing-instruction-target n)
+                                        "xml-stylesheet"))))))
+
+(defparameter *xml-tree-view-style*
+  "body{margin:0}
+.header{border-bottom:2px solid black;padding-bottom:5px;margin:10px}
+.pretty-print{margin-top:1em;margin-left:20px;font-family:monospace;font-size:13px}
+.opened{margin-left:1em}
+.comment{white-space:pre}
+.html-tag{color:rgb(136,18,128)}
+.html-attribute-name{color:rgb(153,69,0)}
+.html-attribute-value{color:rgb(26,26,166)}
+.html-comment{color:rgb(35,110,37)}
+details>summary{display:block;list-style:none}
+.folder-button{user-select:none;cursor:pointer;display:inline-block;margin-left:-10px;width:10px;height:10px;background-repeat:no-repeat;background-position:left top;vertical-align:bottom;background-image:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' fill='%23909090' width='10' height='10'><path d='M0 0 L8 0 L4 7 Z'/></svg>\")}
+details:not([open])>summary>.folder-button{background-image:url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' fill='%23909090' width='10' height='10'><path d='M0 0 L0 8 L7 4 Z'/></svg>\")}
+details[open]>summary>.folded{display:none}"
+  "The style of the tree view (as Chrome's XML viewer).")
+
+(defun xml-qualified-name (element)
+  (let ((prefix (clairn.dom:element-prefix element)))
+    (if prefix
+        (concat prefix ":" (clairn.dom:element-local-name element))
+        (clairn.dom:element-local-name element))))
+
+(defun write-xml-view-tag (element out &key end empty)
+  "The start (or END) tag of ELEMENT in the tree view; EMPTY: <name/>."
+  (flet ((text (string) (clairn.dom:escape-html-text string out)))
+    (write-string "<span class=\"html-tag\">&lt;" out)
+    (when end (write-char #\/ out))
+    (text (xml-qualified-name element))
+    (unless end
+      (dolist (a (clairn.dom:element-attributes element))
+        (write-string " <span class=\"html-attribute-name\">" out)
+        (text (clairn.dom:attr-name a))
+        (write-string "</span>=\"<span class=\"html-attribute-value\">" out)
+        (text (clairn.dom:attr-value a))
+        (write-string "</span>\"" out)))
+    (when empty (write-char #\/ out))
+    (write-string "&gt;</span>" out)))
+
+(defun xml-view-folder-p (node)
+  "True when the element NODE is shown with its children on lines of their
+own (it has children, and not a single text)."
+  (and (clairn.dom:element-p node)
+       (let ((first (clairn.dom:node-first-child node)))
+         (and first
+              (not (and (clairn.dom:text-p first) (not (clairn.dom:cdata-section-p first))
+                        (null (clairn.dom:node-next-sibling first))))))))
+
+(defun write-xml-view-leaf (node out)
+  "The line of NODE (not a folder) in the tree view."
+  (flet ((text (string) (clairn.dom:escape-html-text string out))
+         (line (class) (format out "<div class=\"line~@[ ~A~]\">" class)))
+    (typecase node
+      (clairn.dom:element
+       (line nil)
+       (let ((child (clairn.dom:node-first-child node)))
+         (if child
+             (progn (write-xml-view-tag node out)
+                    (text (clairn.dom:text-data child))
+                    (write-xml-view-tag node out :end t))
+             (write-xml-view-tag node out :empty t)))
+       (write-string "</div>" out))
+      (clairn.dom:comment
+       (line "html-comment comment")
+       (text (concat "<!-- " (clairn.dom:comment-data node) " -->"))
+       (write-string "</div>" out))
+      (clairn.dom:processing-instruction
+       (line "html-tag")
+       (text (format nil "<?~A ~A?>" (clairn.dom:processing-instruction-target node)
+                     (clairn.dom:processing-instruction-data node)))
+       (write-string "</div>" out))
+      (clairn.dom:text
+       (let ((data (if (clairn.dom:cdata-section-p node)
+                       (concat "<![CDATA[ " (clairn.dom:text-data node) " ]]>")
+                       (strip-ascii-whitespace (clairn.dom:text-data node)))))
+         (when (plusp (length data))
+           (line nil) (text data) (write-string "</div>" out)))))))
+
+(defun xml-tree-view-html (document)
+  "As Chrome's XML viewer: the HTML text of the document that shows the
+tree of the XML DOCUMENT, each element with children in a <details>."
+  (with-output-to-string (out)
+    (format out "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>~A</style></head><body><div class=\"header\"><span>This XML file does not appear to have any style information associated with it. The document tree is shown below.</span><br></div><div class=\"pretty-print\">"
+            *xml-tree-view-style*)
+    ;; the nodes in tree order (a loop: no recursion)
+    (let ((stack '()) (node (clairn.dom:node-first-child document)))
+      (loop
+        (cond (node
+               (cond ((xml-view-folder-p node)
+                      (write-string "<details open><summary class=\"line\"><span class=\"folder-button\"></span>" out)
+                      (write-xml-view-tag node out)
+                      (write-string "<span class=\"folded\">...</span><span class=\"folded\">" out)
+                      (write-xml-view-tag node out :end t)
+                      (write-string "</span></summary><div class=\"opened\">" out)
+                      (push node stack)
+                      (setf node (clairn.dom:node-first-child node)))
+                     (t
+                      (unless (clairn.dom:doctype-p node) (write-xml-view-leaf node out))
+                      (setf node (clairn.dom:node-next-sibling node)))))
+              ((null stack) (return))
+              (t (let ((parent (pop stack)))
+                   (write-string "</div><div class=\"line\">" out)
+                   (write-xml-view-tag parent out :end t)
+                   (write-string "</div></details>" out)
+                   (setf node (clairn.dom:node-next-sibling parent)))))))
+    (write-string "</div></body></html>" out)))
 
 ;;; ---- downloads
 
@@ -528,6 +705,13 @@ NIL for a URL that the user gave."
              :response response
              :filename (or (and (stringp download) (plusp (length download)) download)
                            (attachment-file-name response))))
+    (when (eq (response-kind response) :xml)
+      (multiple-value-bind (document errors encoding) (xml-response-document response)
+        (unless (xml-tree-view-p document errors)
+          (return-from load-page
+            (if scripting
+                (load-page-with-scripts response width height :xml t)
+                (load-xml-page response document errors encoding width height))))))
     (when scripting
       (return-from load-page (load-page-with-scripts response width height)))
     (multiple-value-bind (text encoding) (response-document-text response)
@@ -541,6 +725,15 @@ NIL for a URL that the user gave."
         (when *document-referrer*
           (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         (finish-page page)))))
+
+(defun load-xml-page (response document errors encoding width height)
+  "The PAGE that shows the XML DOCUMENT itself (its scripts do not run)."
+  (when errors (clairn.html:insert-xml-error-report document errors))
+  (let ((page (make-page :url (clairn.net:response-url response) :document document
+                         :response response :encoding encoding :width width :height height)))
+    (when *document-referrer*
+      (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
+    (finish-page page)))
 
 ;;; ---- layout
 
