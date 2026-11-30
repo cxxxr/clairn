@@ -38,6 +38,7 @@
           animation-set-start-time animation-current-time animation-play-state
           animation-computed-timing animation-relevant-p animation-effect-end
           element-animations document-animations animation-by-id anim-scripted
+          anim-markup anim-timing-overrides anim-time-offset animation-set-timeline
           animation-keyframes-for-script animation-current-values
           keyframes-rule-p keyframe-rule-p keyframe-rules keyframes-rule-name
           keyframe-rule-percentages keyframe-rule-key-text set-keyframe-rule-key
@@ -660,10 +661,16 @@ nearer one)."
   (start-time nil) (hold-time nil) (rate 1d0) (paused nil)
   (pending nil)              ; :play or :pause until the next frame (play() and pause())
   (composite :replace)       ; :replace :add :accumulate
-  ;; NIL: the document timeline; :none (no timeline); (:scroll SCROLLER AXIS),
+  ;; NIL: the document timeline (or another DocumentTimeline: TIME-OFFSET);
+  ;; :none (animation-timeline: none); :null (no timeline: new Animation(e,
+  ;; null), whose time stands at its hold time); (:scroll SCROLLER AXIS),
   ;; a scroll progress timeline (animation-timeline: scroll()), whose time
   ;; goes from 0 to 100 (%) as its scroll container is scrolled
   (timeline nil)
+  ;; the originTime of its DocumentTimeline (ms after that of the document's):
+  ;; START-TIME is in the time of the document's timeline, and the scripts
+  ;; see it less this
+  (time-offset 0d0)
   (replace-state :active)    ; :active :removed :persisted
   ;; bookkeeping
   (cache nil)                ; (base-style . keyframe values)
@@ -671,7 +678,23 @@ nearer one)."
   (registered nil)
   ;; true once the scripts have its Animation object (getAnimations()): its
   ;; id stays known after it ends or is cancelled, as the object does
-  (scripted nil))
+  (scripted nil)
+  ;; CSS animations and transitions: NIL once the style no longer has them
+  ;; (animation-name or transition-property changed) while the scripts
+  ;; hold them: they are then as animations of the scripts (ANIM-CLASS)
+  (markup t)
+  ;; the timing keys the scripts set (updateTiming()) that the style no
+  ;; longer sets
+  (timing-overrides '()))
+
+(defun anim-class (a)
+  "The kind of A for its order, replacement and events: that of a CSS
+animation or transition no longer tied to the style is :script."
+  (if (anim-markup a) (anim-kind a) :script))
+
+(defun markup-anim-p (a kind)
+  "True when A is a CSS animation or transition (KIND) of the style."
+  (and (eq (anim-kind a) kind) (anim-markup a)))
 
 (defun timeline-time (engine)
   "The current time of ENGINE's document timeline (ms)."
@@ -714,7 +737,8 @@ by the browser, says how far a scroll container is scrolled."
 (defun animation-current-time (a &optional (now (timeline-time (anim-engine a))))
   "The current time of A (ms), or NIL when it is idle.  (With a scroll
 progress timeline, its progress in %.)"
-  (cond ((anim-timeline a)
+  (cond ((eq (anim-timeline a) :null) (anim-hold-time a))
+        ((anim-timeline a)
          (and (or (anim-start-time a) (anim-hold-time a)) (anim-timeline-time a)))
         ((anim-hold-time a))
         ((anim-start-time a)
@@ -871,7 +895,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
       ;; (an animation that has ended, as its animationend told, is not
       ;; cancelled: no animationcancel)
       (when (and events (not (eq (anim-last-phase a) :idle)))
-        (case (anim-kind a)
+        (case (anim-class a)
           (:css-animation
            (unless (eq (anim-last-phase a) :after)
              (queue-anim-event a "animationcancel"
@@ -1031,7 +1055,7 @@ value."
 (defun composite-order (anims)
   "ANIMS in the order their effects apply: CSS animations (by their place in
 animation-name), animations of scripts, then transitions (they win)."
-  (flet ((rank (a) (ecase (anim-kind a) (:css-animation 0) (:script 1) (:css-transition 2))))
+  (flet ((rank (a) (ecase (anim-class a) (:css-animation 0) (:script 1) (:css-transition 2))))
     (sort (copy-list anims)
           (lambda (x y)
             (let ((rx (rank x)) (ry (rank y)))
@@ -1086,7 +1110,7 @@ others), or NIL when it transitions none."
     table))
 
 (defun transition-of (element index &optional pseudo)
-  (find-if (lambda (a) (and (eq (anim-kind a) :css-transition) (eql (anim-property a) index)))
+  (find-if (lambda (a) (and (markup-anim-p a :css-transition) (eql (anim-property a) index)))
            (element-anims element pseudo)))
 
 (defun anim-shown-value (a now)
@@ -1125,13 +1149,14 @@ others), or NIL when it transitions none."
 pseudo-element PSEUDO), whose style changes from OLD to BASE (computed
 values without animations)."
   (let ((table (transition-parameters base))
-        (running (remove :css-transition (element-anims element pseudo) :key #'anim-kind
-                                                                         :test-not #'eq))
+        (running (remove-if-not (lambda (a) (markup-anim-p a :css-transition))
+                                (element-anims element pseudo)))
         (same-generation (eql (svref old +-clairn-generation+) (engine-generation engine))))
     ;; transitions of properties that are no longer transitioned
     (dolist (a running)
       (unless (and table (svref table (anim-property a)))
-        (cancel-anim a)))
+        (cancel-anim a)
+        (setf (anim-markup a) nil)))
     (when table
       (loop for i from 2 below +prop-count+
             for params = (svref table i)
@@ -1144,7 +1169,7 @@ values without animations)."
                      ((and tr (equalp (anim-to tr) b)))
                      (t
                       (let ((from (if tr (anim-shown-value tr now) a)))
-                        (when tr (cancel-anim tr))
+                        (when tr (cancel-anim tr) (setf (anim-markup tr) nil))
                         (when (and same-generation
                                    (plusp (+ (first params) (second params)))
                                    (not (equalp from b))
@@ -1165,13 +1190,19 @@ values without animations)."
 
 (defun set-css-animation-timing (a style position now)
   (flet ((pick (index default) (or (nth-cyclic (svref style index) position) default)))
-    (let ((count (pick +animation-iteration-count+ 1)))
-      (setf (anim-duration a) (* 1000d0 (max 0d0 (dfloat (pick +animation-duration+ 0d0))))
-            (anim-delay a) (* 1000d0 (dfloat (pick +animation-delay+ 0d0)))
-            (anim-iterations a) (if (eq count :infinite) +forever+ (dfloat count))
-            (anim-direction a) (pick +animation-direction+ :normal)
-            (anim-fill a) (pick +animation-fill-mode+ :none)
-            (anim-keyframe-easing a) (pick +animation-timing-function+ :ease)
+    (let ((count (pick +animation-iteration-count+ 1))
+          (overrides (anim-timing-overrides a)))
+      (unless (member :duration overrides)
+        (setf (anim-duration a) (* 1000d0 (max 0d0 (dfloat (pick +animation-duration+ 0d0))))))
+      (unless (member :delay overrides)
+        (setf (anim-delay a) (* 1000d0 (dfloat (pick +animation-delay+ 0d0)))))
+      (unless (member :iterations overrides)
+        (setf (anim-iterations a) (if (eq count :infinite) +forever+ (dfloat count))))
+      (unless (member :direction overrides)
+        (setf (anim-direction a) (pick +animation-direction+ :normal)))
+      (unless (member :fill overrides)
+        (setf (anim-fill a) (pick +animation-fill-mode+ :none)))
+      (setf (anim-keyframe-easing a) (pick +animation-timing-function+ :ease)
             (anim-position a) position))
     (let ((timeline (pick +animation-timeline+ :auto)))
       (setf (anim-timeline a) (and (or (eq timeline :none)
@@ -1200,8 +1231,8 @@ there: its element is display: none, or a ::before or ::after has no content."
 
 (defun update-css-animations (engine element base now &optional pseudo)
   (let ((names (svref base +animation-name+))
-        (existing (remove :css-animation (element-anims element pseudo) :key #'anim-kind
-                                                                         :test-not #'eq))
+        (existing (remove-if-not (lambda (a) (markup-anim-p a :css-animation))
+                                 (element-anims element pseudo)))
         (claimed '()))
     (unless (or (eq (svref base +display+) :none) (hidden-by-ancestor-p element)
                 (and pseudo (pseudo-element-absent-p element pseudo base)))
@@ -1235,7 +1266,9 @@ there: its element is display: none, or a ::before or ::after has no content."
                         (register-anim a)))
                      (push a claimed))))))
     (dolist (a existing)
-      (unless (member a claimed) (cancel-anim a)))))
+      (unless (member a claimed)
+        (cancel-anim a)
+        (setf (anim-markup a) nil)))))
 
 ;;; ---- the style of an element
 
@@ -1285,11 +1318,14 @@ transitions, and return its style with the animated values."
 (defun animate-own-style (engine element parent-style entries base)
   (let* ((plist-base (getf (clairn.dom:node-plist element) :base-style))
          (previous (clairn.dom:element-style element))
-         (old (and previous (or plist-base previous)))
+         ;; (an element that had no style or was display: none has no
+         ;; before-change style, but its starting style (@starting-style)
+         ;; when it has one)
+         (old (if (and previous (not (eq (svref previous +display+) :none)))
+                  (or plist-base previous)
+                  *before-change-style*))
          (now (timeline-time engine)))
-    ;; (an element that was display: none has no before-change style: no
-    ;; transitions start)
-    (when (and old (not (eq old base)) (not (eq (svref previous +display+) :none)))
+    (when (and old (not (eq old base)))
       (update-transitions engine element old base now))
     (update-css-animations engine element base now)
     (let ((anims (element-anims element)))
@@ -1334,7 +1370,7 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
           ((and (zerop rate) (null current)) (setf seek 0d0)))
     (setf (anim-paused a) nil)
     (let ((time (or seek current 0d0)))
-      (if (zerop rate)
+      (if (or (zerop rate) (eq (anim-timeline a) :null))
           (setf (anim-hold-time a) time (anim-start-time a) nil)
           (setf (anim-start-time a) (- now (/ time rate)) (anim-hold-time a) nil)))
     (when (eq (anim-last-phase a) :idle) (setf (anim-finish-notified a) nil))
@@ -1360,7 +1396,9 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
       (return-from animation-finish :invalid-state))
     (let ((limit (if (plusp rate) end 0d0)))
       (setf (anim-paused a) nil)
-      (setf (anim-start-time a) (- now (/ limit rate)) (anim-hold-time a) nil)
+      (if (eq (anim-timeline a) :null)
+          (setf (anim-hold-time a) limit (anim-start-time a) nil)
+          (setf (anim-start-time a) (- now (/ limit rate)) (anim-hold-time a) nil))
       (register-anim a)
       (resolve-pending a)
       nil)))
@@ -1376,8 +1414,9 @@ current time until then) and resolves its ready promise."
   nil)
 
 (defun resolve-pending (a &optional (now (anim-now a)))
-  "End the pending play or pause of A (its ready promise resolves)."
-  (when (anim-pending a)
+  "End the pending play or pause of A (its ready promise resolves).  (One
+without a timeline stays pending.)"
+  (when (and (anim-pending a) (not (eq (anim-timeline a) :null)))
     (when (and (eq (anim-pending a) :play) (anim-hold-time a) (not (anim-paused a))
                (not (zerop (anim-rate a))))
       (setf (anim-start-time a) (- now (/ (anim-hold-time a) (anim-rate a)))
@@ -1419,7 +1458,8 @@ current time until then) and resolves its ready promise."
   "Seek A to TIME (ms).  An idle animation becomes paused there."
   (let ((time (dfloat time))
         (idle (and (null (anim-start-time a)) (null (anim-hold-time a)))))
-    (if (or (anim-paused a) idle (zerop (anim-rate a)) (eq (anim-pending a) :play))
+    (if (or (anim-paused a) idle (zerop (anim-rate a)) (eq (anim-pending a) :play)
+            (eq (anim-timeline a) :null))
         (setf (anim-hold-time a) time (anim-start-time a) nil)
         (setf (anim-start-time a) (- now (/ time (anim-rate a))) (anim-hold-time a) nil))
     (when idle (setf (anim-paused a) t))
@@ -1435,6 +1475,33 @@ current time until then) and resolves its ready promise."
            (register-anim a)))
   (resolve-pending a)
   nil)
+
+(defun animation-set-timeline (a origin &optional (now (anim-now a)))
+  "Give A the DocumentTimeline whose originTime is ORIGIN (ms), or no
+timeline (ORIGIN NIL).  Its start time stays (in the time of its timeline:
+without a timeline its current time is unresolved then); one that holds its
+current time without a timeline gets a start time again with one."
+  (let ((old (anim-timeline a)))
+    (cond ((null origin)
+           (unless (eq old :null)
+             (setf (anim-timeline a) :null)
+             (when (anim-start-time a)
+               (setf (anim-hold-time a) nil))))
+          (t
+           (let ((origin (dfloat origin)))
+             (cond ((eq old :null)
+                    (setf (anim-timeline a) nil)
+                    (when (and (anim-hold-time a) (not (anim-paused a)) (not (anim-pending a))
+                               (not (zerop (anim-rate a))))
+                      (setf (anim-start-time a) (- now (/ (anim-hold-time a) (anim-rate a)))
+                            (anim-hold-time a) nil)))
+                   ((anim-start-time a)
+                    (incf (anim-start-time a) (- origin (anim-time-offset a)))))
+             (setf (anim-time-offset a) origin))))
+    (unless (or (eq (animation-play-state a now) :idle)
+                (eq (anim-replace-state a) :removed))
+      (register-anim a))
+    nil))
 
 (defun animation-computed-timing (a &optional (now (anim-now a)))
   "A plist: :local-time :progress :current-iteration :active-duration :end-time."
@@ -1454,7 +1521,7 @@ current time until then) and resolves its ready promise."
          (multiple-value-bind (phase active-time) (anim-timing a (animation-current-time a now))
            (or active-time
                (eq phase :active)
-               (and (eq phase :before) (>= (anim-rate a) 0d0))
+               (and (eq phase :before) (plusp (anim-rate a)))
                (and (eq phase :after) (minusp (anim-rate a))))))))
 
 ;;; ---- animations made by scripts
@@ -1515,6 +1582,18 @@ the keyframe at that offset, or in one added (composite replace)."
          (values (cdr cache))
          (default-easing (easing-string (or (anim-keyframe-easing a) :linear)))
          (names '()))
+    (labels ((text (prop value)
+               (if (and value base (anim-target a))
+                   (let ((s (copy-seq base)))
+                     (setf (svref s (prop-index prop)) value)
+                     (computed-value-string s prop))
+                   "")))
+      ;; a transition: from its start value to its end value
+      (when (eq (anim-kind a) :css-transition)
+        (let ((prop (svref *props* (anim-property a))))
+          (return-from animation-keyframes-for-script
+            (list (list 0 "linear" "auto" (list (cons (prop-name prop) (text prop (anim-from a)))))
+                  (list 1 "linear" "auto" (list (cons (prop-name prop) (text prop (anim-to a))))))))))
     (labels ((text (prop value)
                (if (and value base (anim-target a))
                    (let ((s (copy-seq base)))
@@ -1593,7 +1672,7 @@ the keyframe at that offset, or in one added (composite replace)."
 
 (defun anim-order< (x y)
   "The order of getAnimations(): transitions, CSS animations, then the others."
-  (flet ((rank (a) (ecase (anim-kind a) (:css-transition 0) (:css-animation 1) (:script 2))))
+  (flet ((rank (a) (ecase (anim-class a) (:css-transition 0) (:css-animation 1) (:script 2))))
     (let ((rx (rank x)) (ry (rank y)))
       (cond ((/= rx ry) (< rx ry))
             ((and (= rx 1) (eq (anim-target x) (anim-target y)) (eq (anim-pseudo x) (anim-pseudo y)))
@@ -1629,7 +1708,7 @@ the keyframe at that offset, or in one added (composite replace)."
   "ANIMS sorted as getAnimations does (CSS animations in tree order of
 their targets under ROOT)."
   (let ((order (make-hash-table :test 'eq)) (n 0))
-    (when (some (lambda (a) (eq (anim-kind a) :css-animation)) anims)
+    (when (some (lambda (a) (eq (anim-class a) :css-animation)) anims)
       (setf (gethash root order) 0)
       (clairn.dom:do-descendants (d root)
         (setf (gethash d order) (incf n))))
@@ -1639,7 +1718,7 @@ their targets under ROOT)."
                 (case (anim-pseudo a) (:marker 1) (:before 2) (:after 3) (t 0)))))
       (stable-sort (copy-list anims)
                    (lambda (x y)
-                     (if (and (eq (anim-kind x) :css-animation) (eq (anim-kind y) :css-animation)
+                     (if (and (eq (anim-class x) :css-animation) (eq (anim-class y) :css-animation)
                               (not (and (eq (anim-target x) (anim-target y))
                                         (eq (anim-pseudo x) (anim-pseudo y)))))
                          (< (key x) (key y))
@@ -1668,7 +1747,7 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
          (end (/ (max (min (- (animation-effect-end a) delay) ad) 0d0) 1000d0))
          (events '()))
     (flet ((ev (type elapsed) (push (list type elapsed) events)))
-      (ecase (anim-kind a)
+      (ecase (anim-class a)
         (:css-animation
          (case last
            ((:idle :before)
@@ -1717,6 +1796,8 @@ it is only for the next iteration of an animation that repeats forever and
 is not drawn moving (not LIVE): nothing waits for it (its
 animationiteration fires when the page runs on anyway)."
   (let ((state (animation-play-state a now)))
+    (when (eq (anim-timeline a) :null)
+      (return-from anim-next-delay nil))
     (when (anim-pending a)
       (return-from anim-next-delay 1d0))
     ;; (a scroll progress timeline moves when its scroll container is
@@ -1808,7 +1889,7 @@ is to wait for that: ANIM-NEXT-DELAY)."
       (dolist (a (copy-list (engine-animations engine)))
         (let ((target (anim-target a)))
           (cond
-            ((and (not (eq (anim-kind a) :script))
+            ((and (not (eq (anim-class a) :script))
                   (or (null target) (not (element-shown-p target document)))
                   ;; (one that has just ended, as a transition of display
                   ;; to none does, ends)
@@ -1835,12 +1916,12 @@ is to wait for that: ANIM-NEXT-DELAY)."
                    (when target (pushnew target changed))))
                (cond
                  ;; a transition that has ended is gone
-                 ((and (eq (anim-kind a) :css-transition) (eq phase :after))
+                 ((and (eq (anim-class a) :css-transition) (eq phase :after))
                   (unregister-anim a)
                   (forget-anim a)
                   (when target (pushnew target changed)))
                  ;; an animation of a script that has finished without a fill
-                 ((and (eq (anim-kind a) :script) (anim-finish-notified a)
+                 ((and (eq (anim-class a) :script) (anim-finish-notified a)
                        (not (animation-relevant-p a now)))
                   (unregister-anim a))
                  (t
@@ -1858,8 +1939,8 @@ is to wait for that: ANIM-NEXT-DELAY)."
             (and weak-next (or (null next) (< weak-next next)) weak-next))))
 
 (defun anim-properties (a)
-  "The indices of the properties that the keyframes of A set."
-  (let ((indices '()))
+  "The indices of the properties that the keyframes of A (or the transition A) set."
+  (let ((indices (and (anim-property a) (list (anim-property a)))))
     (dolist (kf (anim-frames a) indices)
       (dolist (pair (keyframe-decls kf))
         (pushnew (prop-index (car pair)) indices)))))
@@ -1867,7 +1948,7 @@ is to wait for that: ANIM-NEXT-DELAY)."
 (defun replaceable-p (a now)
   "True when A is an animation of a script that has finished and fills
 (others after it can replace it)."
-  (and (eq (anim-kind a) :script)
+  (and (eq (anim-class a) :script)
        (not (eq (anim-replace-state a) :removed))
        (anim-target a)
        (eq (animation-play-state a now) :finished)

@@ -3435,7 +3435,14 @@ const duration = t.duration === \"auto\" ? 0 : t.duration;
 return Object.assign({}, t, { duration, fill: t.fill === \"auto\" ? \"none\" : t.fill, activeDuration: duration * t.iterations, endTime: Math.max(0, t.delay + duration * t.iterations + t.endDelay) }, c);
 }
 updateTiming(changes) {
-if (this._cssId) return;
+if (this._cssId) {
+const c = {};
+timingOf(Object.assign({}, $host.animTiming(this._cssId), changes || {}));
+for (const k of timingKeys) if (changes && changes[k] !== undefined) c[k] = k === \"duration\" && changes[k] === \"auto\" ? 0 : typeof changes[k] === \"number\" ? toMs(changes[k]) : changes[k];
+$host.animSetTiming(this._cssId, c);
+if (this._animation) this._animation._sync();
+return;
+}
 const t = timingOf(Object.assign({}, this._timing, changes || {}));
 this._timing = t;
 if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t, this._composite, this._pseudo));
@@ -3471,14 +3478,16 @@ _sync() { if (this._animation && !this._cssId) $host.animSetEffect(this._animati
 def(\"AnimationEffect\", AnimationEffect);
 def(\"KeyframeEffect\", KeyframeEffect);
 class Animation extends EventTarget {
-constructor(effect = null, timeline) {
+constructor(effect = null, tl) {
 super();
 this._effect = effect;
+this._timeline = timeline;
 if (adopting !== null) { this._id = adopting; adopting = null; this._init(); return; }
 this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults, effect && effect._composite, effect && effect._pseudo));
 if (effect) effect._animation = this;
 animObjects.set(this._id, this);
 this._init();
+if (tl !== undefined && tl !== timeline) this.timeline = tl;
 }
 _init() { this._finished = null; this._finishedState = null; this._wasFinished = false; this._ready = null; this._name = \"\"; }
 get id() { return this._name; }
@@ -3489,8 +3498,14 @@ if (this._effect && this._effect._animation === this) this._effect._animation = 
 this._effect = e;
 if (e) { e._animation = this; e._sync(); } else $host.animSetEffect(this._id, null, [], lispTiming(timingDefaults));
 }
-get timeline() { return timeline; }
-set timeline(v) {}
+get timeline() { return this._timeline; }
+set timeline(v) {
+if (v === undefined) v = null;
+if (v === this._timeline) return;
+this._timeline = v;
+$host.animSetTimeline(this._id, v === null ? null : v._origin || 0);
+this._sync();
+}
 get playState() { return $host.animGet(this._id, \"playState\"); }
 get pending() { return $host.animGet(this._id, \"pending\"); }
 get replaceState() { return $host.animGet(this._id, \"replaceState\"); }
@@ -3599,7 +3614,14 @@ if (options && typeof options === \"object\" && options.id !== undefined) a.id =
 a.play();
 return a;
 };
-G.Element.prototype.getAnimations = function (options) { return listAnimations(this, !!(options && options.subtree)); };
+G.Element.prototype.getAnimations = function (options) {
+const subtree = !!(options && options.subtree);
+if (options && options.pseudoElement !== undefined && options.pseudoElement !== null) {
+const p = pseudoOf(options.pseudoElement);
+return $host.animList(this, true).filter(([, , , target, pseudo]) => target === this && pseudo === p).map(animationObject).filter((a) => a);
+}
+return listAnimations(this, subtree);
+};
 G.Document.prototype.getAnimations = function () { return listAnimations(null, true); };
 class Notification extends EventTarget {
 constructor(title) { super(); this.title = title; }

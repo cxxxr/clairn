@@ -143,7 +143,16 @@
                (:tag (push entry (gethash (cdr key) (index-tags index)))))))))
 
 (defvar *rule-conditions* '()
-  "The container queries of the @container rules around the rules being indexed.")
+  "The container queries of the @container rules around the rules being
+indexed, and :STARTING-STYLE in @starting-style.")
+
+(defvar *starting-style* nil
+  "True while the rules in @starting-style apply (for the starting style of
+an element that gets its first style, or is shown again).")
+
+(defvar *before-change-style* nil
+  "The starting style of the element whose style is being computed, when it
+has one: its transitions start from it (ANIMATE-OWN-STYLE).")
 
 (defun index-rules (index rules origin layer layer-name)
   (dolist (rule rules)
@@ -188,7 +197,10 @@
               (when query
                 (let ((*rule-conditions* (append *rule-conditions* (list query))))
                   (index-rules index (at-rule-rules rule) origin layer layer-name)))))
-           ((member name '("scope" "starting-style" "document") :test #'string=)
+           ((string= name "starting-style")
+            (let ((*rule-conditions* (append *rule-conditions* (list :starting-style))))
+              (index-rules index (at-rule-rules rule) origin layer layer-name)))
+           ((member name '("scope" "document") :test #'string=)
             (when (member name '("scope") :test #'string=)
               (index-rules index (at-rule-rules rule) origin layer layer-name)))
            ((string= name "font-face") (push rule (index-font-faces index)))
@@ -1150,20 +1162,24 @@ type (any element is a container for style())."
                                       (member name names :test #'string=)))))))))
 
 (defun container-conditions-hold-p (engine conditions element include-self)
-  "True when each container query of CONDITIONS holds for ELEMENT."
+  "True when each container query of CONDITIONS holds for ELEMENT (and
+:STARTING-STYLE, while *STARTING-STYLE*)."
   (every (lambda (query)
-           (let ((container (query-container element query include-self)))
-             (and container
-                  (let ((style (clairn.dom:element-style container))
-                        (parent (flat-tree-parent container)))
-                    (when (or (container-query-axes query) (container-query-scroll-state-p query))
-                      (setf (gethash container (engine-queried engine)) t))
-                    (container-condition-matches-p
-                     query (gethash container (engine-containers engine))
-                     (svref style +container-type+) (svref style +font-size+)
-                     :style style
-                     :parent-style (and parent (clairn.dom:element-style parent))
-                     :scroll-state (gethash container (engine-scroll-states engine)))))))
+           (let ((container (and (not (eq query :starting-style))
+                                 (query-container element query include-self))))
+             (if (eq query :starting-style)
+                 *starting-style*
+                 (and container
+                      (let ((style (clairn.dom:element-style container))
+                            (parent (flat-tree-parent container)))
+                        (when (or (container-query-axes query) (container-query-scroll-state-p query))
+                          (setf (gethash container (engine-queried engine)) t))
+                        (container-condition-matches-p
+                         query (gethash container (engine-containers engine))
+                         (svref style +container-type+) (svref style +font-size+)
+                         :style style
+                         :parent-style (and parent (clairn.dom:element-style parent))
+                         :scroll-state (gethash container (engine-scroll-states engine))))))))
          conditions))
 
 (defun cq-container-size (engine element axis include-self)
@@ -1269,13 +1285,19 @@ True when a style changed."
                           (and (element-shadow-root element)
                                (host-scoped-entries engine element element))
                           (and slotted (host-scoped-entries engine parent element))))
-         (own '()) (pseudo-entries '()))
+         (own '()) (pseudo-entries '()) (starting '()))
     (dolist (entry entries)
-      (if (csel-pseudo-element (entry-csel entry))
-          (push entry pseudo-entries)
-          (when (or (null (entry-conditions entry))
-                    (container-conditions-hold-p engine (entry-conditions entry) element nil))
-            (push entry own))))
+      (let ((conditions (entry-conditions entry)))
+        (cond ((csel-pseudo-element (entry-csel entry))
+               (push entry pseudo-entries))
+              ((null conditions) (push entry own))
+              ;; (the rules in @starting-style: for the starting style)
+              ((member :starting-style conditions)
+               (when (let ((*starting-style* t))
+                       (container-conditions-hold-p engine conditions element nil))
+                 (push entry starting)))
+              ((container-conditions-hold-p engine conditions element nil)
+               (push entry own)))))
     (when (and *shadow-host* (not (eq element *shadow-host*)))
       (dolist (entry (part-entries engine element))
         ;; (the rule of the element itself keeps the pseudo-element :part)
@@ -1286,7 +1308,18 @@ True when a style changed."
            (style (cascade-and-compute engine element parent-style sorted nil)))
       (setf (svref style +-clairn-generation+) (engine-generation engine))
       (when (animated-element-p element style)
-        (setf style (animate-element-style engine element parent-style sorted style)))
+        (let* ((previous (clairn.dom:element-style element))
+               ;; the starting style: of an element that has had no style
+               ;; (or display: none), with the rules in @starting-style
+               (*before-change-style*
+                 (and starting (or (null previous) (eq (svref previous +display+) :none))
+                      (let ((s (cascade-and-compute engine element parent-style
+                                                    (sort (append starting (copy-list sorted))
+                                                          #'entry<)
+                                                    nil)))
+                        (setf (svref s +-clairn-generation+) (engine-generation engine))
+                        s))))
+          (setf style (animate-element-style engine element parent-style sorted style))))
       (setf (clairn.dom:element-style element) style)
       (note-container engine element style)
       ;; (a pseudo-element's query container may be the element itself)
