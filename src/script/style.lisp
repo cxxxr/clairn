@@ -41,7 +41,7 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     "backface-visibility" "object-fit" "object-position" "zoom"
     "overscroll-behavior" "caret-color" "accent-color" "color-scheme"
     "border-image" "border-image-source" "border-image-slice" "border-image-width"
-    "border-image-outset" "border-image-repeat"))
+    "border-image-outset" "border-image-repeat" "background-position-x" "background-position-y"))
 
 (defparameter *unsupported-computed-values*
   '(("border-image" . "none") ("border-image-source" . "none") ("border-image-slice" . "100%")
@@ -590,6 +590,11 @@ as Chrome, without the initial values, and NIL when all are initial."
             (part outset "0")
             (if repeat (cons repeat nil) (cons "stretch" t))))))
 
+(defun initial-texts-p (texts initials)
+  "True when each of TEXTS is its initial value in INITIALS (or initial)."
+  (every (lambda (text initial) (or (string= text initial) (string= text "initial")))
+         texts initials))
+
 (defun border-image-model ()
   (make-shorthand-model
    "border-image" *border-image-longhands*
@@ -620,8 +625,8 @@ as Chrome, without the initial values, and NIL when all are initial."
                         collect (reverse (mapcar #'car (subseq parts i (+ i 3)))))))
        ;; (the four sides the same, and border-image initial)
        (and (every (lambda (s) (equal s (first sides))) (rest sides))
-            (equal (border-image-texts (mapcar #'car (nthcdr 12 parts)))
-                   *border-image-initials*)
+            (initial-texts-p (border-image-texts (mapcar #'car (nthcdr 12 parts)))
+                             *border-image-initials*)
             (border-line-text (first sides)))))
    nil
    ;; (a value is split as border-width, border-style, border-color, border-image)
@@ -635,6 +640,13 @@ as Chrome, without the initial values, and NIL when all are initial."
    "outline" '("outline-width" "outline-style" "outline-color")
    (lambda (value) (line-parts value (cons "auto" *line-styles*)))
    (lambda (parts) (join-given (reverse parts)))))
+
+(defun column-rule-model ()
+  (make-shorthand-model
+   "column-rule" '("column-rule-width" "column-rule-style" "column-rule-color")
+   (lambda (value) (explicit-parts (mapcar #'car (line-parts value *line-styles*))))
+   ;; (as Chrome: medium when all are initial)
+   (lambda (parts) (or (border-line-text (mapcar #'car parts)) "medium"))))
 
 (defun list-style-model ()
   (make-shorthand-model
@@ -788,6 +800,19 @@ as Chrome, without the initial values, and NIL when all are initial."
                                (unless omit-ce (list ce)))
                        " / "))))))
 
+(defparameter *font-longhands*
+  '("font-style" "font-variant-ligatures" "font-variant-caps" "font-variant-numeric"
+    "font-variant-east-asian" "font-variant-alternates" "font-variant-position"
+    "font-variant-emoji" "font-weight" "font-stretch" "font-size" "line-height" "font-family"
+    "font-optical-sizing" "font-size-adjust" "font-kerning" "font-feature-settings"
+    "font-variation-settings" "font-language-override")
+  "The longhands of font in Chrome's order.")
+
+(defparameter *font-other-initials*
+  '("auto" "none" "auto" "normal" "normal" "normal")
+  "The initial values of the longhands of font after font-family (that the
+value of font cannot give).")
+
 (defparameter *font-stretches*
   '("ultra-condensed" "extra-condensed" "condensed" "semi-condensed" "semi-expanded"
     "expanded" "extra-expanded" "ultra-expanded"))
@@ -824,37 +849,37 @@ as Chrome, without the initial values, and NIL when all are initial."
                (setf weight w))
               ((and (not stretch) (word-member w *font-stretches*)) (setf stretch w))
               (t (return-from split-font nil)))))
+    ;; (as Chrome, all the longhands of font, with their initial values
+    ;; when they are not given: not implicit)
     (and words (or (null line-height) (plusp (length line-height)))
-         (list (if style (cons style nil) (cons "normal" t))
-               (if variant (cons variant nil) (cons "normal" t))
-               (if weight (cons weight nil) (cons "normal" t))
-               (if stretch (cons stretch nil) (cons "normal" t))
-               (cons size nil)
-               (if line-height (cons (zero-px line-height) nil) (cons "normal" t))
-               (cons (join-words words) nil)))))
+         (explicit-parts
+          (append (list (or style "normal"))
+                  (list "normal" (or variant "normal") "normal" "normal" "normal" "normal" "normal")
+                  (list (or weight "normal") (or stretch "normal") size
+                        (if line-height (zero-px line-height) "normal")
+                        (join-words words))
+                  *font-other-initials*)))))
 
 (defun font-model ()
   (make-shorthand-model
-   "font" '("font-style" "font-variant-caps" "font-weight" "font-stretch" "font-size"
-            "line-height" "font-family")
+   "font" *font-longhands*
    #'split-font
    (lambda (parts)
-     (destructuring-bind (style variant weight stretch size line-height family)
+     (destructuring-bind (style ligatures variant numeric east-asian alternates position emoji
+                          weight stretch size line-height family &rest others)
          (mapcar #'car parts)
-       ;; (as Chrome: without the normal values)
-       (and (word-member variant '("normal" "small-caps"))
+       ;; (as Chrome: only when the longhands that it cannot give are
+       ;; initial, and without the normal values)
+       (and (every (lambda (v) (string= v "normal"))
+                   (list ligatures numeric east-asian alternates position emoji))
+            (equal others *font-other-initials*)
+            (word-member variant '("normal" "small-caps"))
             (or (string= stretch "normal") (word-member stretch *font-stretches*))
             (join-words (append (mapcar (lambda (v) (and (string/= v "normal") v))
                                         (list style variant weight stretch))
                                 (list size)
                                 (and (string/= line-height "normal") (list "/" line-height))
-                                (list family))))))
-   ;; (as Chrome, a value with var() gives all the longhands of font)
-   '("font-style" "font-variant-ligatures" "font-variant-caps" "font-variant-numeric"
-     "font-variant-east-asian" "font-variant-alternates" "font-variant-position"
-     "font-variant-emoji" "font-weight" "font-stretch" "font-size" "line-height" "font-family"
-     "font-optical-sizing" "font-size-adjust" "font-kerning" "font-feature-settings"
-     "font-variation-settings" "font-language-override")))
+                                (list family))))))))
 
 (defparameter *background-position-words* '("left" "right" "top" "bottom" "center"))
 
@@ -904,26 +929,63 @@ as Chrome, without the initial values, and NIL when all are initial."
             (part (or (second boxes) (first boxes)) "border-box")
             (part color "transparent")))))
 
+(defun position-x-y (text)
+  "The (x y) of the position TEXT of a background layer, or NIL."
+  (let ((words (split-words (background-position-text (split-words text)))))
+    (flet ((y-first-p (a b)
+             (or (word-member a '("top" "bottom")) (word-member b '("left" "right")))))
+      (case (length words)
+        (2 (destructuring-bind (a b) words
+             (if (y-first-p a b) (list b a) (list a b))))
+        (4 (destructuring-bind (a b c d) words
+             (if (y-first-p a c)
+                 (list (concat c " " d) (concat a " " b))
+                 (list (concat a " " b) (concat c " " d)))))))))
+
+(defun background-position-model ()
+  (make-shorthand-model
+   "background-position" '("background-position-x" "background-position-y")
+   (lambda (value)
+     (let ((layers (mapcar #'position-x-y (split-list-value value))))
+       (and layers (every #'identity layers)
+            (explicit-parts (list (join-strings (mapcar #'first layers) ", ")
+                                  (join-strings (mapcar #'second layers) ", "))))))
+   (lambda (parts)
+     (let ((xs (split-list-value (car (first parts))))
+           (ys (split-list-value (car (second parts)))))
+       (cond ((every #'cdr parts) "initial")  ; (as Chrome, when both are implicit)
+             ((= (length xs) (length ys))
+              (join-strings (mapcar (lambda (x y) (concat x " " y)) xs ys) ", ")))))))
+
 (defun background-model ()
   (make-shorthand-model
    "background"
-   '("background-image" "background-position" "background-size" "background-repeat"
-     "background-attachment" "background-origin" "background-clip" "background-color")
-   (lambda (value) (and (not (rest (split-list-value value))) (split-background value)))
+   '("background-image" "background-position-x" "background-position-y" "background-size"
+     "background-repeat" "background-attachment" "background-origin" "background-clip"
+     "background-color")
+   (lambda (value)
+     (let ((parts (and (not (rest (split-list-value value))) (split-background value))))
+       (and parts
+            (destructuring-bind (image position &rest more) parts
+              (let ((x-y (if (cdr position) '("0%" "0%") (position-x-y (car position)))))
+                (and x-y
+                     (list* image
+                            (cons (first x-y) (cdr position))
+                            (cons (second x-y) (cdr position))
+                            more)))))))
    (lambda (parts)
-     (destructuring-bind (image position size repeat attachment origin clip color) parts
+     (destructuring-bind (image x y size repeat attachment origin clip color) parts
        (and (notany (lambda (p) (rest (split-list-value (car p)))) parts)
-            (let ((words (list (if (and (cdr image) (cdr position) (given size))
+            (let ((words (list (if (and (cdr image) (cdr x) (cdr y) (given size))
                                    ""   ; (as Chrome: an empty image before the size)
                                    (given image))
-                               (and (or (given position) (given size)) (car position))
+                               ;; (as Chrome: both with the size, else those given)
+                               (if (given size) (car x) (given x))
+                               (if (given size) (car y) (given y))
                                (and (given size) (concat "/ " (car size)))
                                (given repeat) (given attachment) (given origin) (given clip)
                                (given color))))
-              (if (every #'null words) "none" (join-words words))))))
-   '("background-image" "background-position-x" "background-position-y" "background-size"
-     "background-repeat" "background-attachment" "background-origin" "background-clip"
-     "background-color")))
+              (if (every #'null words) "none" (join-words words))))))))
 
 (defun list-model (name parts classify item-text)
   "The model of a shorthand of comma-separated items (transition, animation):
@@ -979,8 +1041,8 @@ there (ITEM-TEXT)."
                      "border-bottom-right-radius" "border-bottom-left-radius")
         (sides-model "gap" "row-gap" "column-gap")
         (sides-model "overflow" "overflow-x" "overflow-y")
-        (background-model) (outline-model) (list-style-model) (text-decoration-model)
-        (flex-model) (columns-model)
+        (background-model) (background-position-model) (outline-model) (list-style-model)
+        (text-decoration-model) (flex-model) (columns-model) (column-rule-model)
         (place-model "place-items" "align-items" "justify-items")
         (place-model "place-content" "align-content" "justify-content")
         (place-model "place-self" "align-self" "justify-self")
@@ -1010,7 +1072,7 @@ of more longhands first.")
                  *shorthand-models-by-size*))
 
 (defparameter *more-longhands*
-  '(("background-position" "background-position-x" "background-position-y"))
+  '()
   "Longhands that a declaration sets besides those of CLAIRN.CSS and of
 *SHORTHAND-MODELS* (those Chrome gives a value with var()).")
 
@@ -1030,13 +1092,29 @@ of more longhands first.")
       (mapcar (lambda (l) (declare (ignore l)) (cons value nil)) (shorthand-model-longhands model))
       (funcall (shorthand-model-split model) value)))
 
+(defparameter *initial-mixing-shorthands*
+  '(("outline" . t) ("background" . t) ("border" . nil) ("border-top" . nil)
+    ("border-right" . nil) ("border-bottom" . nil) ("border-left" . nil))
+  "The shorthands that Chrome writes when some of their longhands are
+initial and others have values: as if those were not given (T), or with
+initial in the value (NIL).")
+
 (defun model-text (model parts)
   "The value of the shorthand MODEL with PARTS, or NIL when it cannot be written."
-  (let ((wide (find-if (lambda (p) (word-member (car p) *css-wide-keywords*)) parts)))
-    (if wide
-        (and (every (lambda (p) (string= (car p) (car wide))) parts)
-             (car wide))
-        (funcall (shorthand-model-join model) parts))))
+  (let ((wide (find-if (lambda (p) (word-member (car p) *css-wide-keywords*)) parts))
+        (mixing (assoc (shorthand-model-name model) *initial-mixing-shorthands*
+                       :test #'string=)))
+    (flet ((initial-p (p) (string= (car p) "initial")))
+      (cond ((null wide) (funcall (shorthand-model-join model) parts))
+            ((every (lambda (p) (string= (car p) (car wide))) parts) (car wide))
+            ((and mixing
+                  (every (lambda (p)
+                           (or (initial-p p) (not (word-member (car p) *css-wide-keywords*))))
+                         parts))
+             (funcall (shorthand-model-join model)
+                      (if (cdr mixing)
+                          (mapcar (lambda (p) (if (initial-p p) (cons "initial" t) p)) parts)
+                          parts)))))))
 
 (defun var-value-p (value)
   (or (search "var(" value) (search "env(" value) (search "attr(" value)))
@@ -1846,6 +1924,15 @@ longhand, for the longhands of NAME)."
                        (clairn.css:serialize-component-values v)))))))
       ((assoc name *unsupported-computed-values* :test #'string=)
        (cdr (assoc name *unsupported-computed-values* :test #'string=)))
+      ((word-member name '("background-position-x" "background-position-y"))
+       ;; (the halves of background-position)
+       (join-strings (mapcar (lambda (layer)
+                               (let ((x-y (position-x-y layer)))
+                                 (cond ((null x-y) "")
+                                       ((string= name "background-position-x") (first x-y))
+                                       (t (second x-y)))))
+                             (split-list-value (computed-value sd "background-position")))
+                     ", "))
       ((not (clairn.css:property-known-p name)) "")
       ((clairn.css:shorthand-longhands name)
        (computed-shorthand sd style name (clairn.css:shorthand-longhands name)))

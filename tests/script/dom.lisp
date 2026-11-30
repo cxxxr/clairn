@@ -375,6 +375,41 @@ q { animation: x 1s; transition: opacity 1s ease 0s, all; outline: 1px solid; fl
     "getComputedStyle(d).borderImageSlice"
     "100%"))
 
+(deftest css-text-writes-initial-font-and-background-position-as-chrome
+  ;; as Chrome: a shorthand of initial with a longhand given (some leave
+  ;; out the initial longhands, border writes initial; margin is split),
+  ;; font with a longhand that it cannot give as all its longhands,
+  ;; background-position-x and -y in background, column-rule: none as medium
+  (js-all "<!doctype html><div id=d></div>"
+    "var d = document.getElementById('d'); ''"
+    ""
+    "d.style.cssText = 'outline: initial; outline-width: 1px'; d.style.cssText"
+    "outline: 1px;"
+    "d.style.cssText = 'background: initial; background-color: red'; d.style.cssText"
+    "background: red;"
+    "d.style.cssText = 'border-top: initial; border-top-width: 1px'; d.style.cssText"
+    "border-top: 1px initial initial;"
+    "d.style.cssText = 'border: initial; border-width: 1px'; d.style.cssText"
+    "border: 1px initial initial;"
+    "d.style.cssText = 'margin: initial; margin-top: 1px'; d.style.cssText"
+    "margin-right: initial; margin-bottom: initial; margin-left: initial; margin-top: 1px;"
+    "d.style.cssText = 'font: 12px serif; font-kerning: none'; d.style.cssText"
+    "font-style: normal; font-variant-ligatures: normal; font-variant-caps: normal; font-variant-numeric: normal; font-variant-east-asian: normal; font-variant-alternates: normal; font-variant-position: normal; font-variant-emoji: normal; font-weight: normal; font-stretch: normal; font-size: 12px; line-height: normal; font-family: serif; font-optical-sizing: auto; font-size-adjust: none; font-feature-settings: normal; font-variation-settings: normal; font-language-override: normal; font-kerning: none;"
+    "d.style.cssText = 'font: 12px serif; font-kerning: auto'; d.style.cssText"
+    "font: 12px serif;"
+    "d.style.cssText = 'font: inherit; font-size: 3px'; d.style.cssText"
+    "font-style: inherit; font-variant-ligatures: inherit; font-variant-caps: inherit; font-variant-numeric: inherit; font-variant-east-asian: inherit; font-variant-alternates: inherit; font-variant-position: inherit; font-variant-emoji: inherit; font-weight: inherit; font-stretch: inherit; line-height: inherit; font-family: inherit; font-optical-sizing: inherit; font-size-adjust: inherit; font-kerning: inherit; font-feature-settings: inherit; font-variation-settings: inherit; font-language-override: inherit; font-size: 3px;"
+    "d.style.cssText = 'background: url(a.png) red; background-position-x: 3px'; d.style.cssText"
+    "background: url(\"a.png\") 3px red;"
+    "[d.style.backgroundPositionX, getComputedStyle(d).backgroundPositionX].join('|')"
+    "3px|3px"
+    "d.style.cssText = 'background-position: right 10px top 5px, left'; [d.style.cssText, d.style.backgroundPositionY].join('|')"
+    "background-position: right 10px top 5px, left center;|top 5px, center"
+    "d.style.cssText = 'column-rule: none'; d.style.cssText"
+    "column-rule: medium;"
+    "d.style.cssText = 'column-rule: 1px solid red'; d.style.cssText"
+    "column-rule: 1px solid red;"))
+
 (deftest computed-style-newer-properties
   ;; values compared with Chrome (without a host the origins are not resolved to px)
   (when (fonts-available-p)
