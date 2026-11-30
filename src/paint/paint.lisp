@@ -1393,6 +1393,8 @@ the bottom of the frame (play, the time, the timeline, the menu)."
   (let ((style (box-style box)))
     (or (member (box-kind box) '(:inline-block :inline-table :inline-flex :inline-grid
                                  :inline-replaced :replaced :ruby :flex :grid))
+        ;; flex and grid items paint like inline blocks
+        (flex-or-grid-item-p box)
         (and style
              (or (not (eq (sref style +overflow-x+) :visible))
                  (not (eq (sref style +overflow-y+) :visible))

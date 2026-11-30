@@ -1995,6 +1995,16 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e).
     (is-equal "subgrid [a] [b c] []|subgrid [] [] []|auto"
               (browser-js browser "var c = s => getComputedStyle(document.querySelector(s)); [c('.s').gridTemplateRows, c('.l').gridTemplateColumns, c('.s').gridAutoRows].join('|')"))))
 
+(deftest nested-subgrids-size-the-tracks-of-the-root-grid
+  ;; the items of a subgrid in a subgrid size the tracks of the outer grid
+  ;; (with the edges of both subgrids), a subgrid with a gap of its own
+  ;; counts half the difference at each gutter, and the automatic
+  ;; placement keeps the items in the tracks of a subgrid, as in Chrome
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0} .g{display:grid;grid-template-columns:auto auto auto;column-gap:10px;justify-content:start} .s{display:grid;grid-template-columns:subgrid;grid-column:1/-1;padding-left:3px} .n{display:grid;grid-template-columns:subgrid;grid-column:2/4;padding-right:5px} .w{display:grid;grid-template-columns:subgrid;grid-column:1/-1;column-gap:30px} .p{display:grid;grid-template-columns:50px 50px 50px} .q{display:grid;grid-template-columns:subgrid;grid-column:1/-1} i{height:5px}</style><div class=g><div class=s><i id=a style='width:20px'></i><div class=n><i id=b style='width:40px'></i><i id=c style='width:60px'></i></div></div><div class=w><i id=d style='width:30px'></i><i id=e style='width:30px'></i><i id=f style='width:30px'></i></div></div><div class=p><div class=q><i id=h style='grid-column:-5'></i><i id=j></i><i id=k style='grid-column:span 2'></i><i id=l style='grid-column:span 5'></i></div></div>")))
+    (is-equal "3,0,20 50,0,40 110,0,60 0,5,30 60,5,30 120,5,30 0,10,50 50,10,50 100,10,50 0,15,150"
+              (browser-js browser "[...'abcdefhjkl'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return [r.x, r.y, r.width].join(',') }).join(' ')"))))
+
 #-clysm
 (deftest css-animation-keyframes-fill-their-ends
   ;; getKeyframes() of a CSS animation: a property that the keyframes at 0
