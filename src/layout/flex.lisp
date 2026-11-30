@@ -554,7 +554,8 @@ column container; FI-CROSS is the width of its border box."
   (let* ((gaps (* gap (max 0 (1- (length items)))))
          (sum-hypo (let ((s gaps)) (dolist (fi items s) (incf s (fi-outer-hypo fi row)))))
          (growing (< sum-hypo inner-main))
-         (unfrozen 0))
+         (unfrozen 0)
+         (flexed '()))
     (dolist (fi items)
       (let ((factor (if growing (fi-grow fi) (fi-shrink fi))))
         (cond ((or (zerop factor)
@@ -607,8 +608,16 @@ column container; FI-CROSS is the width of its border box."
                            (when (or (< (abs total) 1d-7)
                                      (and (plusp total) (> violation 1d-9))
                                      (and (minusp total) (< violation -1d-9)))
+                             (when (and (zerop violation)
+                                        (> (abs (- clamped (fi-base fi))) (/ 1d0 64)))
+                               (push fi flexed))
                              (setf (fi-target fi) clamped (fi-frozen fi) t)
                              (decf unfrozen))))))))))
+    ;; the sizes that flexing gave are in 1/64px (not those of the
+    ;; content, or of a min or max, or ones that a rounding error of the
+    ;; content shrank, which would then wrap)
+    (dolist (fi flexed)
+      (setf (fi-target fi) (layout-unit (fi-target fi))))
     items))
 
 (defun flex-cross-size-auto-p (fi row definite-height)

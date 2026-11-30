@@ -4,12 +4,19 @@
 
 ;;; ---- edges
 
+(declaim (inline layout-unit))
+(defun layout-unit (x)
+  "X px cut to a multiple of 1/64px toward zero, as Chrome keeps the sizes
+of boxes (LayoutUnit)."
+  (/ (ftruncate (* x 64d0)) 64d0))
+
 (declaim (inline px))
 (defun px (value basis)
-  "Used px of a computed length-percentage; 0 for auto and the like."
-  (if (floatp value)
-      value
-      (resolve-lp value basis 0d0)))
+  "Used px of a computed length-percentage, in 1/64px; 0 for auto and the
+like."
+  (layout-unit (if (floatp value)
+                   value
+                   (resolve-lp value basis 0d0))))
 
 (defun resolve-edges (box cb-width)
   "Set the padding, border and margins of BOX from its style (auto
@@ -74,7 +81,9 @@ is not a definite length.  GUTTER: the scrollbar gutters in that axis,
 which a content-box size includes (they are in EXTRA)."
   (let ((v (if (floatp value) value (resolve-lp value basis nil))))
     (and v
-         (max 0d0 (if (border-box-p style) (- v extra) (- v gutter))))))
+         (max 0d0 (if (border-box-p style)
+                      (- (layout-unit v) extra)
+                      (- (layout-unit v) gutter))))))
 
 (defun gutter-width (style)
   "The scrollbar gutters that scrollbar-gutter keeps on the left and right

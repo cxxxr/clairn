@@ -243,7 +243,9 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
         (clairn.css:element-computed-style engine element))))
 
 (defun px-string (x)
-  (concat (clairn.css:format-px (coerce x 'double-float)) "px"))
+  "The used length X px as getComputedStyle writes it: 6 significant digits,
+as Chrome does (1234.56px, 26.6641px)."
+  (concat (matrix-number-string x) "px"))
 
 (defun number-string (x)
   (clairn.css:format-px (coerce x 'double-float)))
@@ -255,7 +257,11 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     (if (< a 1d-300)
         "0"
         (let* ((e (floor (log a 10d0)))
-               (m (round (/ a (expt 10d0 (- e 5))))))
+               ;; (multiplied by an exact power of ten, so that 5.046875
+               ;; is a tie that rounds to even as in printf)
+               (m (round (if (<= e 5)
+                             (* a (expt 10d0 (- 5 e)))
+                             (/ a (expt 10d0 (- e 5)))))))
           (when (>= m 1000000) (setf m (round m 10)) (incf e))
           (when (< m 100000) (setf m (* m 10)) (decf e))
           (let* ((ds (string-right-trim "0" (princ-to-string m)))
@@ -313,7 +319,11 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
                   (funcall (host-element-metric host) element (list :used-box pseudo)))))
       (cond
         ((assoc name *used-size-properties* :test #'string=)
-         (let ((box (used-box)))
+         (let ((box (and (not (and (string-suffix-p "px" value)
+                                   (not (member name '("width" "height") :test #'string=))))
+                         (used-box))))
+           ;; (a margin or padding that is a length is its computed value,
+           ;; not the used one in 1/64px)
            (if (consp box)
                (px-string (max (if (string-prefix-p "margin" name) -1d9 0)
                                (getf box (cdr (assoc name *used-size-properties*

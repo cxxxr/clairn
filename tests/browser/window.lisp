@@ -1865,6 +1865,17 @@ shown as they end."
               (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).animationComposition"))))
 
 #-clysm
+(deftest used-values-are-in-layout-units
+  ;; the used sizes are in 1/64px (flexed items, fr tracks, lengths and
+  ;; percentages), and getComputedStyle writes them with 6 significant
+  ;; digits; a margin or padding that is a length keeps its value.  As
+  ;; in Chrome
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0} .f{display:flex;width:160px} .f>div{flex:1;height:30px} #g{display:grid;grid-template-columns:1fr 2fr} #p{padding-left:10.3px;width:20.37px;height:10.1px} #pc{width:33.333%} #w{width:1234.5678px}</style><div class=f><div id=g><i>1</i><i>2</i></div><div id=b></div><div></div></div><div id=p></div><div style='width:100.1px'><div id=pc>x</div></div><div id=w></div>")))
+    (is-equal "17.7656px 35.5625px|26.6641px 15px|53.328125|20.3594px|10.3px|10.0938px|15.3281px 5.04688px|30.65625|33.3594px|1234.56px"
+              (browser-js browser "var e = id => document.getElementById(id), c = id => getComputedStyle(e(id)); [c('g').gridTemplateColumns, c('g').transformOrigin, e('b').getBoundingClientRect().left, c('p').width, c('p').paddingLeft, c('p').height, c('p').transformOrigin, e('p').getBoundingClientRect().width, c('pc').width, c('w').width].join('|')"))))
+
+#-clysm
 (deftest css-animation-keyframes-fill-their-ends
   ;; getKeyframes() of a CSS animation: a property that the keyframes at 0
   ;; or 1 do not give takes the value of the element, in the keyframe at

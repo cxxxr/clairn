@@ -591,9 +591,15 @@ tracks take the free space."
                                                                      :max-content)
                                                             gap)))))
                          fr)))))
-            (loop for tr across tracks
-                  do (when (and (gt-flexible-p tr) (> (* fr (gt-factor tr)) (gt-base tr)))
-                       (setf (gt-base tr) (* fr (gt-factor tr)))))))
+            ;; in 1/64px: each track takes what rounding the running total
+            ;; of the flexible tracks adds, so they fill the space
+            (let ((ideal 0d0) (done 0d0))
+              (loop for tr across tracks
+                    do (when (and (gt-flexible-p tr) (> (* fr (gt-factor tr)) (gt-base tr)))
+                         (incf ideal (* fr (gt-factor tr)))
+                         (let ((total (layout-unit ideal)))
+                           (setf (gt-base tr) (- total done)
+                                 done total)))))))
         ;; stretch the auto tracks
         (when (and stretch (eq constraint :definite))
           (let ((free (- available (tracks-total tracks gap)))
