@@ -1463,7 +1463,25 @@ shown as they end."
                   "eval document.activeElement.blur(); 1" "key Ctrl+A"
                   "eval JSON.stringify(getSelection().toString())"))))
     (is (member "copy:p hello" lines :test #'string=))
-    (is (member "\"hello world\"" lines :test #'string=))))
+    ;; (Chrome: the p gives two line breaks before the input)
+    (is (member "\"hello world\\n\\n\"" lines :test #'string=))))
+
+#-clysm
+(deftest select-all-line-breaks-as-chrome
+  ;; the text of a selection has the line breaks of Chrome, not those of
+  ;; innerText: a block gives one before it (a p too) and a p two after
+  ;; it; a line break is not doubled after a <br>; the end of the page
+  ;; leaves out a last <br> or preserved line break, and a selection that
+  ;; ends at the start of a text keeps the line breaks before it
+  (let ((lines (script-output
+                "data:text/html,<h1>T</h1><div>x</div><p id=a>a</p><div>b<br></div><blockquote>q</blockquote>c<br><pre>p%0A%0A</pre><p id=b>z</p><p id=c>w</p>"
+                '("key Ctrl+A" "eval JSON.stringify(getSelection().toString())"
+                  "eval getSelection().setBaseAndExtent(a.firstChild, 0, c.firstChild, 0); JSON.stringify(getSelection().toString())"
+                  "eval getSelection().setBaseAndExtent(b.firstChild, 0, document.body, document.body.childNodes.length); JSON.stringify(getSelection().toString())"))))
+    (is-equal '("\"T\\nx\\na\\n\\nb\\nq\\nc\\np\\n\\nz\\n\\nw\""
+                "\"a\\n\\nb\\nq\\nc\\np\\n\\nz\\n\\n\""
+                "\"z\\n\\nw\"")
+              (remove "" lines :test #'string=))))
 
 #-clysm
 (deftest pressing-and-dragging-in-a-text-field

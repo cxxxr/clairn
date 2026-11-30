@@ -829,8 +829,22 @@ covers: start and end in characters, or NIL."
 
 (defun range-node-span (r node)
   "The part of the data of the text NODE that the range R covers: start
-and end in characters, or NIL."
-  (progn
+and end in characters, or NIL.  For an element: true when R has all of
+it, then whether its start is before the end of R and whether its end
+is in R."
+  (if (not (character-data-p node))
+      (if (and r (node-parent node)
+               (eq (node-root node) (node-root (dom-range-start-node r))))
+          (let ((parent (node-parent node)) (i (node-index node))
+                 (sn (dom-range-start-node r)) (so (dom-range-start-offset r))
+                 (en (dom-range-end-node r)) (eo (dom-range-end-offset r))
+                 (length (point-length node)))
+            (values (and (<= (point-compare sn so parent i) 0)
+                         (>= (point-compare en eo parent (1+ i)) 0))
+                    (< (point-compare node 0 en eo) 0)
+                    (and (< (point-compare sn so node length) 0)
+                         (<= (point-compare node length en eo) 0))))
+          nil)
     (when (and r (not (range-collapsed-p r))
                (eq (node-root node) (node-root (dom-range-start-node r))))
       (let* ((length (point-length node))
@@ -864,8 +878,48 @@ rendered (white space collapsed, line breaks between blocks), as innerText."
           (loop while (and common (not (element-p common)))
                 do (setf common (node-parent common)))
           (if (and common (element-p common) (connected-p common) (element-style common))
-              (rendered-text common (lambda (node) (range-node-span r node)))
+              (rendered-text common (lambda (node) (range-node-span r node))
+                             (not (content-after-p (dom-range-end-node r)
+                                                   (dom-range-end-offset r))))
               (range-text r))))))
+
+(defun content-after-p (node offset)
+  "True when something is rendered after the boundary point (NODE, OFFSET):
+text that is not only white space, a line break or a replaced element."
+  (let ((root (node-root node)))
+    (labels ((shown-p (element)
+               (let ((style (element-style element)))
+                 (and style (not (eq (svref style clairn.css:+display+) :none))
+                      (not (member (element-local-name element)
+                                   '("script" "style" "noscript" "template" "head")
+                                   :test #'string=)))))
+             (text-from-p (text start)
+               (let ((parent (node-parent text)))
+                 (and (element-p parent) (shown-p parent)
+                      (eq (svref (element-style parent) clairn.css:+visibility+) :visible)
+                      (find-if-not #'ascii-whitespace-p (text-data text) :start start)))))
+      (let ((n (cond ((text-p node)
+                      (when (text-from-p node (min (units-offset-chars node offset)
+                                                   (length (text-data node))))
+                        (return-from content-after-p t))
+                      (next-skipping-children node root))
+                     ((< offset (child-count node))
+                      (let ((c (node-first-child node)))
+                        (dotimes (i offset) (setf c (node-next-sibling c)))
+                        c))
+                     (t (next-skipping-children node root)))))
+        (loop while n
+              do (cond ((text-p n)
+                        (when (text-from-p n 0) (return t))
+                        (setf n (next-in-tree n root)))
+                       ((and (element-p n) (not (shown-p n)))
+                        (setf n (next-skipping-children n root)))
+                       ((and (element-p n)
+                             (or (string= (element-local-name n) "br")
+                                 (member (element-local-name n) *replaced-elements*
+                                         :test #'string=)))
+                        (return t))
+                       (t (setf n (next-in-tree n root)))))))))
 
 (defun take-selection-dirty (window)
   "True once after the selection of WINDOW changed (it is to be drawn again)."

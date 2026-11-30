@@ -434,26 +434,66 @@ value; NIL when layout should use the attributes."
 
 ;;; ---- innerText
 
-(defun rendered-text (element &optional span)
+(defparameter *replaced-elements*
+  '("img" "input" "textarea" "select" "button" "video" "audio" "canvas" "iframe" "embed"
+    "object" "svg" "meter" "progress")
+  "Elements a selection takes as one thing (Chrome stops a selection after them).")
+
+(defun rendered-text (element &optional span trim)
   "An approximation of innerText from the computed styles.  SPAN: a
 function of a text node that gives the part of its data to take (start
-and end in characters) or NIL (the text of a selection)."
+and end in characters) or NIL, and of an element, whether it is taken
+whole, whether its start is taken and whether its end is taken; then the line breaks are those of the
+text of a selection in Chrome (its TextIterator): a block gives one line
+break before and after it and a p two after it, and a line break is not
+doubled after one that is there.  TRIM: the end of the selection is after
+the last content of the page, which Chrome moves back to the last place
+the caret can be (what comes after it is left out)."
   (flush-layout)
   (if (null (element-style element))
       (text-content element)
-      (let ((out (make-string-output-stream)) (pending 0) (any nil) (last-space t))
-        (labels ((newlines (n) (when any (setf pending (max pending n))))
+      (let ((out (make-array 64 :element-type 'character :adjustable t :fill-pointer 0))
+            (pending 0) (any nil) (last-space t) (mark 0)
+            (selection (and span t)))
+        (labels ((put (c) (vector-push-extend c out))
+                 (last-newline-p ()
+                   (and (plusp (fill-pointer out))
+                        (char= (char out (1- (fill-pointer out))) #\Newline)))
+                 (flush ()
+                   (when (plusp pending)
+                     (dotimes (i pending) (put #\Newline))
+                     (setf pending 0 last-space t)))
+                 (newlines (n)
+                   (when any (setf pending (max pending n))))
+                 (block-start ()
+                   (when (eq last-space :pending) (setf last-space t))
+                   (if selection
+                       (when (and any (not (last-newline-p))) (put #\Newline))
+                       (newlines 1))
+                   (setf last-space t))
+                 (block-end (p)
+                   (when (eq last-space :pending) (setf last-space t))
+                   (if selection
+                       (when any
+                         (unless (last-newline-p) (put #\Newline))
+                         (when p (put #\Newline)))
+                       (newlines (if p 2 1)))
+                   (setf last-space t))
                  (emit (string collapse)
                    (loop for c across string
                          do (cond ((and collapse (ascii-whitespace-p c))
                                    (unless last-space
                                      (setf last-space :pending)))
                                   (t
-                                   (when (plusp pending)
-                                     (dotimes (i pending) (write-char #\Newline out))
-                                     (setf pending 0 last-space t))
-                                   (when (eq last-space :pending) (write-char #\Space out))
-                                   (write-char c out)
+                                   (flush)
+                                   (when (eq last-space :pending) (put #\Space))
+                                   (when (char= c #\Newline)
+                                     ;; (a preserved line break: the caret
+                                     ;; can be before it)
+                                     (setf mark (fill-pointer out)))
+                                   (put c)
+                                   (unless (char= c #\Newline)
+                                     (setf mark (fill-pointer out)))
                                    (setf any t last-space nil)))))
                  (walk (node)
                    (do-children (child node)
@@ -478,29 +518,34 @@ and end in characters) or NIL (the text of a selection)."
                             ((member name '("script" "style" "noscript" "template" "head")
                                      :test #'string=))
                             ((string= name "br")
-                             (when (plusp pending)
-                               (dotimes (i pending) (write-char #\Newline out))
-                               (setf pending 0))
-                             (write-char #\Newline out)
-                             (setf last-space t any t))
+                             (when (or (not span) (funcall span child))
+                               (setf mark (fill-pointer out))
+                               (flush)
+                               (put #\Newline)
+                               (setf last-space t any t)))
+                            ((and selection
+                                  (member name *replaced-elements* :test #'string=))
+                             (when (funcall span child)
+                               (flush)
+                               (when (eq last-space :pending) (put #\Space))
+                               (setf mark (fill-pointer out) any t last-space nil)))
                             ((member display '(:inline :inline-block :inline-flex :inline-grid
                                                :contents :ruby :ruby-text :inline-table))
                              (walk child))
                             ((member display '(:table-cell))
                              (walk child)
                              (when (next-element-sibling child)
-                               (write-char #\Tab out) (setf last-space t)))
+                               (put #\Tab) (setf last-space t)))
                             (t
-                             (let ((n (if (string= name "p") 2 1)))
-                               (when (eq last-space :pending) (setf last-space t))
-                               (newlines n)
-                               (setf last-space t)
+                             (multiple-value-bind (all start-in end-in)
+                                 (if span (funcall span child) (values t t t))
+                               (declare (ignore all))
+                               (when start-in (block-start))
                                (walk child)
-                               (when (eq last-space :pending) (setf last-space t))
-                               (newlines n)
-                               (setf last-space t))))))))))
+                               (when end-in (block-end (string= name "p"))))))))))))
           (walk element))
-        (get-output-stream-string out))))
+        (when trim (setf (fill-pointer out) (min mark (fill-pointer out))))
+        (coerce out 'simple-string))))
 
 (defun set-inner-text (element text)
   (remove-all-children element)
