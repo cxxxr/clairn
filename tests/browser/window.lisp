@@ -2711,6 +2711,20 @@ draws (those of :image and :mask items, and of masks of :layer items)."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest fixed-boxes-of-a-frame-stay-in-its-viewport
+  ;; as Chrome (#181): a fixed box of a frame's document is placed in the
+  ;; frame's viewport, however far the frame and the page are scrolled;
+  ;; it is drawn and hit there
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;height:2000px'><iframe id=f style='margin:100px;width:300px;height:150px' srcdoc=\"<body style='height:1000px'><div id=r style='position:fixed;top:0;left:0;width:50px;height:20px;background:#f00'></div><div id=b style='position:fixed;bottom:5px;right:5px;width:30px;height:30px;background:#00f'></div><script>onload = () => { scrollTo(0, 100); parent.scrollTo(0, 50); parent.hit = [document.elementFromPoint(10, 10).id, document.elementFromPoint(270, 120).id].join() }</script>\"></iframe>")))
+    ;; the frame's viewport is at 102, 52 of the page's
+    (is-equal '(#xFF0000 #x0000FF #xFFFFFF)
+              (list (page-pixel browser 110 60) (page-pixel browser 380 180)
+                    (page-pixel browser 110 40)))
+    (is-equal "r,b" (browser-js browser "hit"))
+    (is-equal "0 115" (browser-js browser "var d = f.contentDocument; [d.getElementById('r').getBoundingClientRect().top, d.getElementById('b').getBoundingClientRect().top].join(' ')"))))
+
+#-clysm
 (deftest dragging-the-selected-text
   ;; as Chrome: a press on the selected text and a move drag it
   ;; (dragstart at the text, dragenter, dragleave, dragover, drop and
