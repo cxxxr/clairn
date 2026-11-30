@@ -554,14 +554,27 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
                      (when (> count 4000) (return)))
             (emit :unclip))))))))
 
+;;; Chrome draws an inset, outset, groove or ridge border whose color is
+;;; currentcolor (iframe { border: 2px inset }, hr) from #EEEEEE, whatever
+;;; the color of the text.
+(defparameter +three-d-current-color+ (make-color 238 238 238))
+
+(defun border-colors (style)
+  "The colors of the borders of STYLE (top right bottom left)."
+  (loop for color in (list +border-top-color+ +border-right-color+
+                           +border-bottom-color+ +border-left-color+)
+        for side-style in (list +border-top-style+ +border-right-style+
+                                +border-bottom-style+ +border-left-style+)
+        collect (if (and (eq (sref style color) :currentcolor)
+                         (member (sref style side-style) '(:inset :outset :groove :ridge)))
+                    +three-d-current-color+
+                    (used-color style color))))
+
 (defun paint-border (box style x y w h &optional radii)
   (let ((top (box-border-top box)) (right (box-border-right box))
         (bottom (box-border-bottom box)) (left (box-border-left box)))
     (when (or (plusp top) (plusp right) (plusp bottom) (plusp left))
-      (let ((colors (list (used-color style +border-top-color+)
-                          (used-color style +border-right-color+)
-                          (used-color style +border-bottom-color+)
-                          (used-color style +border-left-color+)))
+      (let ((colors (border-colors style))
             (styles (list (sref style +border-top-style+) (sref style +border-right-style+)
                           (sref style +border-bottom-style+) (sref style +border-left-style+))))
         (if (and radii
@@ -1026,10 +1039,7 @@ of the legend) down H px: the top border stops around the legend."
   (let ((border (first (getf (box-plist box) :legend))))
     (let ((legend (find-if (lambda (c) (getf (box-plist c) :rendered-legend))
                             (box-children box)))
-           (colors (list (used-color style +border-top-color+)
-                         (used-color style +border-right-color+)
-                         (used-color style +border-bottom-color+)
-                         (used-color style +border-left-color+)))
+           (colors (border-colors style))
            (styles (list (sref style +border-top-style+) (sref style +border-right-style+)
                          (sref style +border-bottom-style+) (sref style +border-left-style+))))
       (emit :border x top w h
@@ -1735,10 +1745,7 @@ inline box LAYER paints, or with LAYER NIL those that BOX paints."
               (right (if (frag-last-p frag) (box-border-right box) 0d0)))
           (when (or (plusp top) (plusp bottom) (plusp left) (plusp right))
             (emit :border x y w h (list top right bottom left)
-                  (list (used-color style +border-top-color+)
-                        (used-color style +border-right-color+)
-                        (used-color style +border-bottom-color+)
-                        (used-color style +border-left-color+))
+                  (border-colors style)
                   (list (sref style +border-top-style+) (sref style +border-right-style+)
                         (sref style +border-bottom-style+) (sref style +border-left-style+)))))))))
 
@@ -2071,61 +2078,177 @@ be transformed)."
                                          (svref item 7)))))))))))
     canvas))
 
-(defun shade (color factor)
-  "COLOR made darker (FACTOR < 1) or lighter."
-  (flet ((f (v) (max 0 (min 255 (round (* v factor))))))
-    (make-color (f (color-r color)) (f (color-g color)) (f (color-b color)) (color-a color))))
+(defun three-d-shade (color lighter)
+  "COLOR a third of the full brightness lighter (LIGHTER) or darker, as
+Chrome's Color::Light and Color::Dark: black becomes #545454 either way."
+  (let* ((r (color-r color)) (g (color-g color)) (b (color-b color))
+         (v (/ (max r g b) 255d0)))
+    (if (zerop v)
+        (make-color 84 84 84 (color-a color))
+        (let ((m (if lighter
+                     (/ (min 1d0 (+ v 0.33d0)) v)
+                     (max 0d0 (/ (- v 0.33d0) v)))))
+          (flet ((f (c) (min 255 (floor (* (/ c 255d0) m 255.99998d0)))))
+            (make-color (f r) (f g) (f b) (color-a color)))))))
+
+(defun three-d-colors (color)
+  "The dark and the light color (two values) of an inset, outset, groove
+or ridge border of COLOR, as Chrome draws them: a color near black is
+first made lighter (the dark side) and a color near white is the light
+side itself."
+  (let ((r (color-r color)) (g (color-g color)) (b (color-b color)))
+    (cond ((<= (+ (* r r) (* g g) (* b b)) (* 3 32 32))
+           (let ((base (three-d-shade color t)))
+             (values base (three-d-shade base t))))
+          ((< (+ (* (- 255 r) (- 255 r)) (* (- 255 g) (- 255 g)) (* (- 255 b) (- 255 b)))
+              (* 3 20 20))
+           (values (three-d-shade color nil) color))
+          (t (values (three-d-shade color nil) (three-d-shade color t))))))
+
+(defun border-bands (style color width top-or-left)
+  "The bands of a border side of STYLE, COLOR and WIDTH, from the outer
+edge in: a list of (from to color), depths in px; NIL for a side not
+drawn, :PATTERN for one drawn in dots, dashes or two lines."
+  (cond ((or (not (plusp width)) (member style '(:none :hidden))
+             (not (color-p color)) (not (plusp (color-a color))))
+         nil)
+        ((member style '(:dotted :dashed :double)) :pattern)
+        ((eq style :solid) (list (list 0d0 width color)))
+        (t
+         (multiple-value-bind (dark light) (three-d-colors color)
+           (let ((outer-dark (if (member style '(:inset :groove)) top-or-left (not top-or-left))))
+             (if (member style '(:inset :outset))
+                 (list (list 0d0 width (if outer-dark dark light)))
+                 (if (< width 2)
+                     ;; a groove or a ridge too thin for two halves is solid
+                     (list (list 0d0 width color))
+                     ;; the half at the top and the left is the larger one
+                     (let ((half (if top-or-left
+                                     (fceiling (/ width 2))
+                                     (ffloor (/ width 2)))))
+                       (list (list 0d0 half (if outer-dark dark light))
+                             (list half width (if outer-dark light dark)))))))))))
+
+(defun half-color (color)
+  (make-color (color-r color) (color-g color) (color-b color) (/ (color-a color) 2)))
+
+(defun render-mitered-border (canvas x y w h widths bands)
+  "The border sides of BANDS (top right bottom left, each from
+border-bands) meeting at the corners on the diagonals, a px row or
+column at a time: a pixel whose center is on a diagonal goes to the top
+or the bottom, half and half with the side when the two are as wide."
+  (destructuring-bind (top right bottom left) widths
+    (flet ((fill-band (c rx ry rw rh)
+             (when (and (plusp rw) (plusp rh))
+               (clairn.platform:canvas-fill-rect canvas rx ry rw rh (color-r c) (color-g c)
+                                                 (color-b c) (color-a c))))
+           (share (other own mid)
+             ;; how far the top or the bottom (width OWN) stops short of
+             ;; the corner with a side of width OTHER, MID px in
+             (if (plusp own) (max 0d0 (fceiling (- (/ (* other mid) own) 0.5d0))) 0d0))
+           (side-share (other own mid)
+             ;; how far the left or the right side (width OWN) stops short
+             ;; of the corner with the top or the bottom (width OTHER)
+             (if (plusp own)
+                 (min other (max 0d0 (+ (ffloor (- (/ (* other mid) own) 0.5d0)) 1d0)))
+                 other)))
+      (loop for side in '(:top :right :bottom :left)
+            for side-bands in bands
+            for width in widths
+            do (dolist (band side-bands)
+                 (destructuring-bind (from to color) band
+                   (loop for d = from then (+ d 1d0)
+                         while (< d to)
+                         do (let* ((e (min to (+ d 1d0)))
+                                   (mid (/ (+ d e) 2)))
+                              (ecase side
+                                (:top
+                                 (let ((xs (+ x (share left width mid)))
+                                       (xe (- (+ x w) (share right width mid))))
+                                   (fill-band color xs (+ y d) (- xe xs) (- e d))))
+                                (:bottom
+                                 (let ((xs (+ x (share left width mid)))
+                                       (xe (- (+ x w) (share right width mid))))
+                                   (fill-band color xs (- (+ y h) e) (- xe xs) (- e d))))
+                                ((:left :right)
+                                 (let* ((cx (if (eq side :left) (+ x d) (- (+ x w) e)))
+                                        (top-share (side-share top width mid))
+                                        (bottom-share (side-share bottom width mid))
+                                        (ys (+ y top-share))
+                                        (ye (- (+ y h) bottom-share)))
+                                   (fill-band color cx ys (- e d) (- ye ys))
+                                   ;; the pixels on the diagonals, half and half with
+                                   ;; the top and the bottom
+                                   (when (and (= top width) (plusp top-share))
+                                     (fill-band (half-color color) cx (- ys 1d0) (- e d) 1d0))
+                                   (when (and (= bottom width) (plusp bottom-share))
+                                     (fill-band (half-color color) cx ye (- e d) 1d0)))))))))))))
 
 (defun render-border (canvas x y w h widths colors styles)
+  (let ((bands (loop for style in styles for color in colors for width in widths
+                     for top-or-left in '(t nil nil t)
+                     collect (border-bands style color width top-or-left))))
+    (if (or (member :pattern bands)
+            ;; one color all around: the plain rectangles do
+            (let ((one (find-if #'identity bands)))
+              (every (lambda (b)
+                       (or (null b)
+                           (and (null (rest b))
+                                (color-equal (third (first b)) (third (first one))))))
+                     bands)))
+        (render-plain-border canvas x y w h widths colors styles bands)
+        (render-mitered-border canvas x y w h widths bands))))
+
+(defun render-plain-border (canvas x y w h widths colors styles bands)
+  "The border sides as rectangles: the top and the bottom take the
+corners.  A side of BANDS (from border-bands) is in its outer color."
   (destructuring-bind (top right bottom left) widths
     (destructuring-bind (ct cr cb cl) colors
       (destructuring-bind (st sr sb sl) styles
-        (flet ((side (style color rx ry rw rh dark)
-                 (when (and (plusp rw) (plusp rh) (not (member style '(:none :hidden)))
-                            (color-p color) (plusp (color-a color)))
-                   (let ((c (case style
-                              ((:inset :groove) (if dark (shade color 0.6) color))
-                              ((:outset :ridge) (if dark color (shade color 0.6)))
-                              (t color))))
-                     (case style
-                       ((:dotted :dashed)
-                        ;; dashes along the longer direction
-                        (let* ((horizontal (>= rw rh))
-                               (thickness (if horizontal rh rw))
-                               (dash (if (eq style :dotted) thickness (* 3 thickness)))
-                               (period (* 2 dash)))
-                          (when (plusp period)
-                            (loop for offset = 0d0 then (+ offset period)
-                                  while (< offset (if horizontal rw rh))
-                                  do (if horizontal
-                                         (clairn.platform:canvas-fill-rect
-                                          canvas (+ rx offset) ry (min dash (- rw offset)) rh
-                                          (color-r c) (color-g c) (color-b c) (color-a c))
-                                         (clairn.platform:canvas-fill-rect
-                                          canvas rx (+ ry offset) rw (min dash (- rh offset))
-                                          (color-r c) (color-g c) (color-b c) (color-a c)))))))
-                       (:double
-                        (let ((horizontal (>= rw rh)))
-                          (if horizontal
-                              (let ((third (max 1d0 (/ rh 3))))
-                                (clairn.platform:canvas-fill-rect
-                                 canvas rx ry rw third (color-r c) (color-g c) (color-b c)
-                                 (color-a c))
-                                (clairn.platform:canvas-fill-rect
-                                 canvas rx (- (+ ry rh) third) rw third
-                                 (color-r c) (color-g c) (color-b c) (color-a c)))
-                              (let ((third (max 1d0 (/ rw 3))))
-                                (clairn.platform:canvas-fill-rect
-                                 canvas rx ry third rh (color-r c) (color-g c) (color-b c)
-                                 (color-a c))
-                                (clairn.platform:canvas-fill-rect
-                                 canvas (- (+ rx rw) third) ry third rh
-                                 (color-r c) (color-g c) (color-b c) (color-a c))))))
-                       (t
-                        (clairn.platform:canvas-fill-rect
-                         canvas rx ry rw rh (color-r c) (color-g c) (color-b c)
-                         (color-a c))))))))
-          (side st ct x y w top t)
-          (side sb cb x (- (+ y h) bottom) w bottom nil)
-          (side sl cl x (+ y top) left (max 0d0 (- h top bottom)) t)
-          (side sr cr (- (+ x w) right) (+ y top) right (max 0d0 (- h top bottom)) nil))))))
+        (destructuring-bind (bt br bb bl) bands
+          (flet ((side (style color rx ry rw rh side-bands)
+                   (when (and (plusp rw) (plusp rh) (not (member style '(:none :hidden)))
+                              (color-p color) (plusp (color-a color)))
+                     (let ((c (if (consp side-bands) (third (first side-bands)) color)))
+                       (case style
+                         ((:dotted :dashed)
+                          ;; dashes along the longer direction
+                          (let* ((horizontal (>= rw rh))
+                                 (thickness (if horizontal rh rw))
+                                 (dash (if (eq style :dotted) thickness (* 3 thickness)))
+                                 (period (* 2 dash)))
+                            (when (plusp period)
+                              (loop for offset = 0d0 then (+ offset period)
+                                    while (< offset (if horizontal rw rh))
+                                    do (if horizontal
+                                           (clairn.platform:canvas-fill-rect
+                                            canvas (+ rx offset) ry (min dash (- rw offset)) rh
+                                            (color-r c) (color-g c) (color-b c) (color-a c))
+                                           (clairn.platform:canvas-fill-rect
+                                            canvas rx (+ ry offset) rw (min dash (- rh offset))
+                                            (color-r c) (color-g c) (color-b c) (color-a c)))))))
+                         (:double
+                          (let ((horizontal (>= rw rh)))
+                            (if horizontal
+                                (let ((third (max 1d0 (/ rh 3))))
+                                  (clairn.platform:canvas-fill-rect
+                                   canvas rx ry rw third (color-r c) (color-g c) (color-b c)
+                                   (color-a c))
+                                  (clairn.platform:canvas-fill-rect
+                                   canvas rx (- (+ ry rh) third) rw third
+                                   (color-r c) (color-g c) (color-b c) (color-a c)))
+                                (let ((third (max 1d0 (/ rw 3))))
+                                  (clairn.platform:canvas-fill-rect
+                                   canvas rx ry third rh (color-r c) (color-g c) (color-b c)
+                                   (color-a c))
+                                  (clairn.platform:canvas-fill-rect
+                                   canvas (- (+ rx rw) third) ry third rh
+                                   (color-r c) (color-g c) (color-b c) (color-a c))))))
+                         (t
+                          (clairn.platform:canvas-fill-rect
+                           canvas rx ry rw rh (color-r c) (color-g c) (color-b c)
+                           (color-a c))))))))
+            (side st ct x y w top bt)
+            (side sb cb x (- (+ y h) bottom) w bottom bb)
+            (side sl cl x (+ y top) left (max 0d0 (- h top bottom)) bl)
+            (side sr cr (- (+ x w) right) (+ y top) right (max 0d0 (- h top bottom)) br)))))))

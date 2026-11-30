@@ -360,4 +360,5 @@
                (:file "media")
                (:file "bidi")
                (:file "cjk-spacing")
-               (:file "xml-documents")))
+               (:file "xml-documents")
+               (:file "borders")))
