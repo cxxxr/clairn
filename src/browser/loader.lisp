@@ -375,9 +375,11 @@ it gives, or \"\"; NIL otherwise."
 (defun escaped-html (string)
   (with-output-to-string (out) (clairn.dom:escape-html-text string out)))
 
-(defun image-document-html (response)
+(defun image-document-html (response &optional frame)
   "As Chrome: the document that shows the image of RESPONSE alone, in the
-middle of the viewport on a dark background, its title the file name and size."
+middle of the viewport on a dark background, its title the file name and size.
+FRAME: the document is that of an iframe; as Chrome, the image is then at
+the top left, on no background."
   (let* ((url (response-url-object response))
          (key (clairn.url:url-string url :fragment nil))
          (src (clairn.url:url-string url)))
@@ -392,7 +394,9 @@ middle of the viewport on a dark background, its title the file name and size."
                       name)))
       (concat "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"><title>"
               (escaped-html title)
-              "</title></head><body style=\"margin: 0px; height: 100%; background-color: rgb(14, 14, 14);\"><img style=\"display: block;-webkit-user-select: none;margin: auto;background-color: hsl(0, 0%, 90%);transition: background-color 300ms;position: absolute;top: 0;right: 0;bottom: 0;left: 0;max-width: 100%;max-height: 100%;\" src=\""
+              (if frame
+                  "</title></head><body style=\"margin: 0px; height: 100%;\"><img style=\"display: block;-webkit-user-select: none;\" src=\""
+                  "</title></head><body style=\"margin: 0px; height: 100%; background-color: rgb(14, 14, 14);\"><img style=\"display: block;-webkit-user-select: none;margin: auto;background-color: hsl(0, 0%, 90%);transition: background-color 300ms;position: absolute;top: 0;right: 0;bottom: 0;left: 0;max-width: 100%;max-height: 100%;\" src=\"")
               (with-output-to-string (out) (clairn.dom:escape-html-text src out t))
               "\"></body></html>"))))
 
@@ -403,12 +407,13 @@ middle of the viewport on a dark background, its title the file name and size."
             (escaped-html text)
             "</pre></body></html>")))
 
-(defun response-document-text (response)
+(defun response-document-text (response &key frame)
   "The HTML text of the document that shows RESPONSE, and its encoding.
-Signals DOWNLOAD-RESPONSE when it is a file to save."
+FRAME: the document is that of an iframe.  Signals DOWNLOAD-RESPONSE when
+it is a file to save."
   (ecase (response-kind response)
     (:html (clairn.net:decode-document response))
-    (:image (values (image-document-html response) "UTF-8"))
+    (:image (values (image-document-html response frame) "UTF-8"))
     (:text (multiple-value-bind (text encoding)
                (clairn.net:decode-document response :default "UTF-8")
              (declare (ignore text))

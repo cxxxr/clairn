@@ -3,7 +3,7 @@
 
 (defpackage :clairn.net
   (:use :cl :clairn.util :clairn.url)
-  (:export #:response #:response-status #:response-reason #:response-headers
+  (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-header #:response-headers-all
            #:http-error #:serialize-request #:parse-response
            #:http-request #:fetch #:fetch-text #:decode-document

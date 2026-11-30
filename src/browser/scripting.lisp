@@ -788,6 +788,8 @@ scrolls smoothly is put back and goes there in the next frames
      :style-engine (lambda () (page-engine page))
      :animation-frame (lambda () (tick-animations-for-frame page))
      :frame-host (lambda (element document) (make-frame-page-host page element document))
+     :frame-response (lambda (status headers body final)
+                       (frame-response-document page status headers body final))
      :window-created (lambda (window)
                        (unless (page-window page)
                          (setf (page-window page) window)
@@ -857,6 +859,32 @@ content box; NIL when the frame has no document of its own."
                                     :history-length (lambda () (page-history-length parent))))
       (setf (getf (clairn.dom:node-plist element) :frame-page) page)
       (make-page-host page))))
+
+(defun root-page (page)
+  "The top-level page that PAGE (perhaps the page of a frame) is in."
+  (loop for parent = (getf (page-data page) :parent-page)
+        while parent do (setf page parent))
+  page)
+
+(defun frame-response-document (page status headers body final)
+  "The FRAME-RESPONSE of the host of PAGE: as the top-level page shows a
+response (an image, text, HTML), but as Chrome shows them in a frame; a
+file to save is saved (the downloads of the browser), and the frame stays."
+  (let ((response (clairn.net:make-response :status status :headers headers
+                                            :body (or body (make-octets 0)) :url final)))
+    (handler-case (values :document (response-document-text response :frame t))
+      (download-response (c)
+        (handler-case
+            (let ((path (save-download (download-response-response c)
+                                       (download-response-filename c)))
+                  (hook (page-hook (root-page page) :download)))
+              (when hook (funcall hook path)))
+          (error (e)
+            (format *error-output* "~&; download failed: ~A~%" e)))
+        :download)
+      (error (e)
+        (format *error-output* "~&; error while reading the document of a frame: ~A~%" e)
+        nil))))
 
 ;;; ---- loading
 

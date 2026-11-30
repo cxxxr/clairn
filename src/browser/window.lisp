@@ -134,6 +134,8 @@ position changed."
               :history-go (lambda (delta)
                             (setf (browser-pending browser) (list :go delta))
                             (clairn.platform:schedule-tick 0))
+              ;; a frame of the page saved a file
+              :download (lambda (path) (push path (browser-downloads browser)))
               :redraw (lambda () (clairn.platform:schedule-tick 0)))))
 
 (defun install-history-hooks (browser page)

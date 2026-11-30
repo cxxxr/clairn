@@ -57,7 +57,7 @@
    #:host-navigate #:host-history-push #:host-history-go #:host-history-length
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
-   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
+   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    #:host-image-for-url #:element-canvas-image
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
@@ -159,6 +159,14 @@ nothing, so that a window works without a browser."
   ;; document DOCUMENT is being loaded, or NIL (the window then has a host
   ;; without layout)
   (frame-host (lambda (element document) (declare (ignore element document)) nil))
+  ;; (status headers body final-url-string) -> how an iframe shows the
+  ;; response to its navigation: :DOCUMENT and the HTML text of the
+  ;; document to show; :DOWNLOAD when the response is a file, which the
+  ;; host saved (the frame keeps its document, and fires no load); NIL when
+  ;; the frame shows nothing (an empty document)
+  (frame-response (lambda (status headers body final)
+                    (declare (ignore status final))
+                    (default-frame-response headers body)))
   ;; (window): the window that uses this host was made
   (window-created (lambda (window) (declare (ignore window))))
   ;; () -> the clairn.css style engine of the page, with styles up to date

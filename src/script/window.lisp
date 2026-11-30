@@ -710,10 +710,13 @@ replaces the window that the frame had."
       (setf (wdata :frames parent) (remove old (wdata :frames parent))))
     ;; the frame navigates itself; it has no history or title of its own
     (setf (host-navigate host)
-          (lambda (url &rest keys)
-            (declare (ignore keys))
+          (lambda (url &rest keys &key download &allow-other-keys)
             (unless (window-closed parent)
-              (with-window (parent) (load-frame-url element url))))
+              (if download
+                  ;; (a link with the download attribute: as Chrome, the
+                  ;; browser saves the file and the frame stays)
+                  (apply (host-navigate (window-host parent)) url keys)
+                  (with-window (parent) (load-frame-url element url)))))
           (host-history-push host) (lambda (url replace state)
                                      (declare (ignore url replace state)))
           (host-history-go host) (lambda (delta) (declare (ignore delta)))
@@ -810,17 +813,32 @@ onload and src is not told of the about:blank document)."
               (with-window (parent)
                 (cond
                   ((and status body (in-main-document-p element))
-                   (let ((type (clairn.net:content-type-mime
-                                (cdr (assoc "content-type" headers :test #'string=)))))
-                     (if (or (null type) (search "html" type) (search "xml" type)
-                             (string= type "text/plain"))
-                         (load-frame-document
-                          element (decode-script body headers nil)
-                          (or (handler-case (clairn.url:parse-url (or final url-string)) (error () nil)) url))
-                         (progn (frame-window element)
-                                (fire-frame-load element)))))
+                   (multiple-value-bind (kind html)
+                       (funcall (host-frame-response (window-host parent))
+                                status headers body (or final url-string))
+                     (case kind
+                       (:document
+                        (load-frame-document
+                         element html
+                         (or (handler-case (clairn.url:parse-url (or final url-string))
+                               (error () nil))
+                             url)))
+                       ;; as Chrome: a download leaves the frame as it was,
+                       ;; without a load event
+                       (:download (frame-window element))
+                       (t (frame-window element)
+                          (fire-frame-load element)))))
                   (t (frame-window element)
                      (fire-frame-load element))))))))))))
+
+(defun default-frame-response (headers body)
+  "The FRAME-RESPONSE of a host without a browser: an HTML (or XML or plain
+text) response is parsed as HTML; anything else shows nothing."
+  (let ((type (clairn.net:content-type-mime
+               (cdr (assoc "content-type" headers :test #'string=)))))
+    (when (or (null type) (search "html" type) (search "xml" type)
+              (string= type "text/plain"))
+      (values :document (decode-script body headers nil)))))
 
 (defun frame-source-changed (element &optional initial)
   "The src or srcdoc of the iframe ELEMENT changed, or it was inserted (INITIAL)."

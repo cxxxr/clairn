@@ -1237,6 +1237,45 @@ shown as they end."
       #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))
 
 #-clysm
+(deftest frames-show-and-download-responses-as-chrome
+  ;; as Chrome: a frame shows text in a <pre> (its tags were parsed as
+  ;; HTML) and an image in the image document of a frame (at the top left,
+  ;; on no background); a file is saved, and the frame stays about:blank
+  ;; without a load event (it was an empty document that fired load); a
+  ;; link with the download attribute in a frame saves the file and the
+  ;; frame keeps its document (the frame navigated to it)
+  (let* ((dir (format nil "~A/clairn-downloads-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
+         (clairn.browser::*downloads-directory* dir)
+         (browser (open-test-browser
+                   (format nil "<script>var log = []</script><iframe id=t src='data:text/plain,a <b>b</b>' onload=\"log.push('t')\"></iframe><iframe id=i src='~A' onload=\"log.push('i')\"></iframe><iframe id=z src='data:application/zip;base64,UEsDBA==' onload=\"log.push('z')\"></iframe><iframe id=f srcdoc=\"<a id=d href='data:text/plain,abc' download=d.txt>d</a>\" onload=\"log.push('f')\"></iframe>"
+                           *png-20x20*))))
+    (unwind-protect
+         (flet ((frame (id expression)
+                  (browser-js browser (format nil "(function (d) { return ~A })(document.getElementById('~A').contentDocument)"
+                                              expression id))))
+           (clairn.browser::browser-run-loop browser)
+           (is-equal "f,i,t" (browser-js browser "log.slice().sort().join()"))
+           (is-equal "<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">a &lt;b&gt;b&lt;/b&gt;</pre> 0"
+                     (frame "t" "d.body.innerHTML + ' ' + d.getElementsByTagName('b').length"))
+           (is-equal "display: block;-webkit-user-select: none; 20 0 0"
+                     (frame "i" "d.images[0].getAttribute('style') + ' ' + d.images[0].naturalWidth + ' ' + d.images[0].getBoundingClientRect().left + ' ' + d.images[0].getBoundingClientRect().top"))
+           (is-equal "about:blank" (frame "z" "d.URL"))
+           (is-equal (list (clairn.util:concat dir "download"))
+                     (clairn.browser::browser-downloads browser))
+           (frame "f" "d.getElementById('d').click()")
+           (clairn.browser::browser-run-loop browser)
+           (is-equal "about:srcdoc 1 f,i,t 1"
+                     (frame "f" "d.URL + ' ' + d.links.length + ' ' + log.slice().sort().join() + ' ' + history.length"))
+           (is-equal (clairn.util:concat dir "d.txt")
+                     (first (clairn.browser::browser-downloads browser)))
+           (is-equal '(97 98 99)
+                     (coerce (clairn.platform:read-file-octets (clairn.util:concat dir "d.txt")) 'list)))
+      (dolist (path (clairn.browser::browser-downloads browser))
+        (handler-case (delete-file path) (error () nil)))
+      #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))
+
+#-clysm
 (deftest frames-are-drawn-also-in-shadow-trees
   ;; the window draws the document of a frame when it has loaded (the page
   ;; was not painted again for it), and that of a frame in a shadow tree
