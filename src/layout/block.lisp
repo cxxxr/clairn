@@ -1296,15 +1296,99 @@ border box that stays in place (transform-origin).  Else NIL."
 (defun apply-transform-translations (root)
   "Shift the boxes under ROOT that a transform translates."
   (do-boxes (box root)
-    (let ((style (box-style box)))
-      (when (and style (box-node box)
-                 (not (member (box-kind box) '(:text :marker :inline :viewport)))
-                 (or (consp (sref style +transform+)) (consp (sref style +translate+))))
-        (multiple-value-bind (dx dy) (transform-translation box)
-          (unless (and (zerop dx) (zerop dy))
-            (setf (getf (box-plist box) :transform-shift) (cons dx dy))
-            (incf (box-x box) dx)
-            (incf (box-y box) dy)))))))
+    (when (transform-shifted-p box)
+      (shift-by-transform box))))
+
+(defun transform-shifted-p (box)
+  "True when the layout moves BOX by the translation of its transform."
+  (let ((style (box-style box)))
+    (and style (box-node box)
+         (not (member (box-kind box) '(:text :marker :inline :viewport)))
+         (or (consp (sref style +transform+)) (consp (sref style +translate+))))))
+
+(defun shift-by-transform (box)
+  "Move BOX by the translation of its transform (as APPLY-TRANSFORM-TRANSLATIONS)."
+  (multiple-value-bind (dx dy) (transform-translation box)
+    (unless (and (zerop dx) (zerop dy))
+      (setf (getf (box-plist box) :transform-shift) (cons dx dy))
+      (incf (box-x box) dx)
+      (incf (box-y box) dy))))
+
+(defun unshift-by-transform (box)
+  "Put BOX back where it was before its transform moved it."
+  (let ((shift (getf (box-plist box) :transform-shift)))
+    (when shift
+      (decf (box-x box) (car shift))
+      (decf (box-y box) (cdr shift))
+      (remf (box-plist box) :transform-shift))))
+
+(defun restyle-boxes (viewport engine styles pseudo-elements)
+  "Give the boxes of VIEWPORT (laid out) the new styles of their elements
+without laying them out again, when only what painting does changed (see
+clairn.css:paint-only-change-p): the opacity, the transform.  STYLES: an
+EQ hash table element -> (old . new); PSEUDO-ELEMENTS: one element -> T of
+the elements whose pseudo-elements (::before, ::after, ::marker) are
+animated, whose styles are computed again.  The boxes that share the old
+style of an element (its text) take the new one; those that a transform
+moves are moved again.  NIL when that is not enough: the boxes must be laid
+out again (some may have been changed meanwhile)."
+  (let ((map (make-hash-table :test 'eq))
+        (found '())
+        (moved nil))
+    ;; the old styles of the boxes, and their new ones
+    (do-boxes (box viewport)
+      (let ((node (box-node box))
+            (style (box-style box))
+            (pseudo (box-pseudo box)))
+        (when (and node style (element-p node))
+          (cond
+            ((null pseudo)
+             (let ((cell (gethash node styles)))
+               (when (and cell (or (eq style (car cell)) (equalp style (car cell))))
+                 (setf (gethash style map) (cdr cell)))))
+            ((and (gethash node pseudo-elements) (member pseudo '(:before :after :marker)))
+             (push (cons node pseudo) found)
+             (unless (gethash style map)
+               (let ((new (pseudo-style engine node pseudo)))
+                 (cond ((null new)
+                        (unless (eq pseudo :marker) (return-from restyle-boxes nil)))
+                       ((equalp new style))
+                       ((paint-only-change-p style new) (setf (gethash style map) new))
+                       (t (return-from restyle-boxes nil))))))))))
+    ;; an animated pseudo-element without a box must still have none
+    (maphash (lambda (element value)
+               (declare (ignore value))
+               (dolist (pseudo (animated-pseudo-elements element))
+                 (unless (member (cons element pseudo) found :test #'equal)
+                   (let ((style (element-style element)))
+                     (when (or (null style)
+                               (case pseudo
+                                 ((:before :after)
+                                  (let ((s (pseudo-style engine element pseudo)))
+                                    (and s (consp (sref s +content+))
+                                         (not (eq (sref s +display+) :none)))))
+                                 (:marker (eq (sref style +display+) :list-item))
+                                 (t t)))
+                       (return-from restyle-boxes nil))))))
+             pseudo-elements)
+    (when (plusp (hash-table-count map))
+      (do-boxes (box viewport)
+        (let ((new (gethash (box-style box) map)))
+          (when new
+            (let ((old (box-style box))
+                  (was (transform-shifted-p box)))
+              (setf (box-style box) new)
+              (when (and (or was (transform-shifted-p box))
+                         (not (and (equalp (sref old +transform+) (sref new +transform+))
+                                   (equalp (sref old +translate+) (sref new +translate+))
+                                   (equalp (sref old +transform-origin+)
+                                           (sref new +transform-origin+)))))
+                (unshift-by-transform box)
+                (when (transform-shifted-p box) (shift-by-transform box))
+                (setf moved t))))))
+      (when (and moved (eq (box-kind viewport) :viewport))
+        (note-viewport-extent viewport)))
+    t))
 
 (defun sticky-boxes (root)
   "The boxes under ROOT with position: sticky, in tree order (outermost
@@ -1471,15 +1555,21 @@ the page."
       (apply-sticky-positions viewport 0d0)
       (setf (box-scroll-width viewport) *viewport-width*
             (box-scroll-height viewport) *viewport-height*)
+      ;; overflow of the root element (or else of body) is the viewport's:
+      ;; those boxes do not clip, and what overflows them scrolls with the page
+      (mark-viewport-overflow root)
+      (note-viewport-extent viewport))
+    viewport))
+
+(defun note-viewport-extent (viewport)
+  "Set how far the page of VIEWPORT (laid out) can be scrolled."
+  (let ((root (first (box-children viewport))))
+    (when root
       (let ((bottom (+ (box-y root) (box-height root)
                        (margin-value (collapsed-bottom-margin root))))
             (right (+ (box-x root) (box-width root))))
-        ;; overflow of the root element (or else of body) is the viewport's:
-        ;; those boxes do not clip, and what overflows them scrolls with the page
-        (mark-viewport-overflow root)
         (multiple-value-bind (extent-right extent-bottom) (content-extent viewport)
           (setf bottom (max bottom extent-bottom)
                 right (max right extent-right)))
-        (setf (box-scroll-height viewport) (max *viewport-height* bottom)
-              (box-scroll-width viewport) (max *viewport-width* right))))
-    viewport))
+        (setf (box-scroll-height viewport) (max (box-height viewport) bottom)
+              (box-scroll-width viewport) (max (box-width viewport) right))))))

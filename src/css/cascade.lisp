@@ -1216,6 +1216,59 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
           (push (cons pseudo style) (getf (clairn.dom:node-plist element) :pseudo-styles))
           style))))
 
+;;; ---- what changed: painting again may be enough
+;;;
+;;; While *STYLE-CHANGES* is a list, STYLE-DOCUMENT and STYLE-SUBTREE push
+;;; on it each element whose style (or what its pseudo-elements may be)
+;;; changed: (element old new reason), REASON NIL for its own style,
+;;; :PSEUDO-ENTRIES when the rules of its pseudo-elements changed,
+;;; :PSEUDO-ANIMATED when it has animations of pseudo-elements (their styles
+;;; may have moved), :SHADOW for a shadow host (its tree is not compared).
+;;; The browser then decides whether the boxes need laying out again
+;;; (PAINT-ONLY-CHANGE-P).
+
+(defvar *style-changes* :none
+  "A list to record the changes of styles on (see above), or :NONE.")
+(export '*style-changes*)
+
+(defun note-style-change (element old old-pseudo new)
+  "Record on *STYLE-CHANGES* how the style of ELEMENT went from OLD to NEW."
+  (let ((pseudo-anims (some #'anim-pseudo (getf (clairn.dom:node-plist element) :animations))))
+    (unless (equalp old new)
+      (push (list element old new nil) *style-changes*))
+    (unless (equal old-pseudo (getf (clairn.dom:node-plist element) :pseudo-entries))
+      (push (list element old new :pseudo-entries) *style-changes*))
+    (when pseudo-anims
+      (push (list element old new :pseudo-animated) *style-changes*))))
+
+(defparameter *paint-only-indices*
+  (list +opacity+ +transform+ +translate+ +transform-origin+ +-clairn-generation+)
+  "The properties whose changes need only painting again (with the
+condition of PAINT-ONLY-CHANGE-P).  None of them is inherited.")
+
+(defun paint-only-change-p (old new)
+  "True when the styles OLD and NEW differ only in opacity, transform,
+translate and transform-origin, and transform and translate stay none or
+stay something else: the boxes keep their sizes and places (a transform
+moves a box by a translation that can be done again, and makes the
+containing block of the fixed boxes inside it only when it is not none)."
+  (and old new
+       (= (length old) (length new))
+       (eq (consp (svref old +transform+)) (consp (svref new +transform+)))
+       (eq (consp (svref old +translate+)) (consp (svref new +translate+)))
+       (dotimes (i (length old) t)
+         (unless (or (member i *paint-only-indices*)
+                     (equalp (svref old i) (svref new i)))
+           (return nil)))))
+(export 'paint-only-change-p)
+
+(defun animated-pseudo-elements (element)
+  "The pseudo-elements of ELEMENT that have animations."
+  (let ((found '()))
+    (dolist (a (getf (clairn.dom:node-plist element) :animations) found)
+      (when (anim-pseudo a) (pushnew (anim-pseudo a) found)))))
+(export 'animated-pseudo-elements)
+
 (defun style-document (engine)
   "Compute the style of every element of the engine's document.  The
 descendants of display:none elements get no style."
@@ -1229,12 +1282,18 @@ descendants of display:none elements get no style."
                      (let* ((parent (clairn.dom:node-parent node))
                             (parent-style (and (clairn.dom:element-p parent)
                                                (clairn.dom:element-style parent)))
+                            (old (clairn.dom:element-style node))
+                            (old-pseudo (getf (clairn.dom:node-plist node) :pseudo-entries))
                             (style (compute-element-style engine node parent-style)))
+                       (unless (eq *style-changes* :none)
+                         (note-style-change node old old-pseudo style))
                        (cond ((eq (svref style +display+) :none)
                               (setf skip t)
                               (clear-descendant-styles node))
                              ((and (clairn.dom:node-plist node)
                                    (getf (clairn.dom:node-plist node) :shadow-root))
+                              (unless (eq *style-changes* :none)
+                                (push (list node old style :shadow) *style-changes*))
                               (style-shadow-tree engine
                                                  (getf (clairn.dom:node-plist node) :shadow-root)
                                                  style)))))
@@ -1303,12 +1362,16 @@ True when a style (or the set of rules for a pseudo-element) changed."
                                   ;; (an animation of a pseudo-element of it may move it)
                                   (notany #'anim-pseudo
                                           (getf (clairn.dom:node-plist node) :animations)))
-                       (setf changed t))
+                       (setf changed t)
+                       (unless (eq *style-changes* :none)
+                         (note-style-change node old old-pseudo style)))
                      (cond ((eq (svref style +display+) :none)
                             (setf skip t)
                             (clear-descendant-styles node))
                            ((and (clairn.dom:node-plist node)
                                  (getf (clairn.dom:node-plist node) :shadow-root))
+                            (unless (eq *style-changes* :none)
+                              (push (list node old style :shadow) *style-changes*))
                             (style-shadow-tree engine
                                                (getf (clairn.dom:node-plist node) :shadow-root)
                                                style)

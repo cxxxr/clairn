@@ -106,6 +106,7 @@ position changed."
   (setf (clairn.css:engine-animations-live (page-engine page)) (browser-live-animations browser))
   (cond ((page-window page)
          (setf (page-style-dirty page) t)
+         (remf (page-data page) :style-dirty-by-roots)   ; (laid out again)
          (page-flush page))
         (t
          (note-scroll-anchor page)

@@ -54,10 +54,14 @@
   "Remember that the styles under NODE may have changed; or make the whole document dirty."
   (let* ((document (page-document page))
          (features (and *incremental-restyle* (page-engine page) (sheet-features page)))
-         (root (and features (not (getf features :has))
+         ;; (a change of a style alone, of an animation or of the style
+         ;; attribute, changes what no selector matches: only the styles
+         ;; under the element, whatever :has() and the siblings do)
+         (style-only (eq kind :style))
+         (root (and features (or style-only (not (getf features :has)))
                     (clairn.dom:element-p node)
                     (not (and (eq kind :state) (getf features :focus-within)))
-                    (if (and (not (eq kind :tree)) (getf features :siblings))
+                    (if (and (not (member kind '(:tree :style))) (getf features :siblings))
                         ;; the siblings after it may depend on it
                         (let ((parent (clairn.dom:node-parent node)))
                           (cond ((clairn.dom:element-p parent) parent)
@@ -67,6 +71,9 @@
     (cond ((or (null root) (page-style-dirty page)
                (eq root (clairn.dom:document-element document))
                (> (length (getf (page-data page) :restyle-roots)) 40))
+           ;; (only styles are to be computed again: see PAGE-FLUSH)
+           (unless (page-style-dirty page)
+             (setf (getf (page-data page) :style-dirty-by-roots) t))
            (setf (page-style-dirty page) t))
           (t (pushnew root (getf (page-data page) :restyle-roots))))))
 
@@ -169,10 +176,17 @@
     ((:text :control) (setf (page-layout-dirty page) t))
     (:tree (note-restyle-root page kind node)
      (setf (page-layout-dirty page) t))
-    ((:attribute :state :style) (note-restyle-root page kind node))
+    ((:attribute :state :style)
+     (note-restyle-root page
+                        (if (and (eq kind :attribute) (equal detail "style")
+                                 (not (gethash "style" (selector-attributes page))))
+                            :style
+                            kind)
+                        node))
     (:scroll (setf (page-paint-dirty page) t))   ; a scroll container scrolled
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
-    (t (setf (page-style-dirty page) t)))
+    (t (setf (page-style-dirty page) t)
+     (remf (page-data page) :style-dirty-by-roots)))
   ;; (while animations run, the next frame takes the change: a script that
   ;; removes an animation cancels it then, not when it would have ended)
   (when (and (page-loop page) (page-engine page)
@@ -253,6 +267,45 @@ them is then put off: one tick a frame.)"
   (let ((due (getf (page-data page) :animation-due)))
     (and due (>= (clairn.platform:current-time-ms) due))))
 
+(defvar *paint-only-restyle* t
+  "When true, a change of styles that needs only painting again (opacity,
+transform) does not lay the page out again: RESTYLE-BOXES-FOR-PAINT.")
+
+(defun paint-only-restyle-possible-p (page)
+  "True when the boxes of PAGE are laid out for the styles and the viewport
+that it has, so that changes of styles may be given to them as they are."
+  (and *paint-only-restyle* (not *verify-incremental-restyle*)
+       (page-boxes page) (not (page-layout-dirty page))
+       (equal (getf (page-data page) :laid-out-size)
+              (cons (page-width page) (page-height page)))))
+
+(defun restyle-boxes-for-paint (page changes)
+  "The styles of PAGE changed as CHANGES says (clairn.css:*style-changes*):
+when only what painting does changed, give the boxes the new styles and
+return true; else NIL (the page is to be laid out again)."
+  (let ((styles (make-hash-table :test 'eq))
+        (pseudo-elements (make-hash-table :test 'eq)))
+    (dolist (change (reverse changes))
+      (destructuring-bind (element old new reason) change
+        (case reason
+          ((nil)
+           (unless (clairn.css:paint-only-change-p old new)
+             (return-from restyle-boxes-for-paint nil))
+           (let ((cell (gethash element styles)))
+             (if cell
+                 (setf (cdr cell) new)
+                 (setf (gethash element styles) (cons old new)))))
+          (:pseudo-animated (setf (gethash element pseudo-elements) t))
+          (t (return-from restyle-boxes-for-paint nil)))))
+    (when (clairn.layout:restyle-boxes (page-boxes page) (page-engine page)
+                                       styles pseudo-elements)
+      (setf (page-paint-dirty page) t)
+      (incf (getf (page-data page) :paint-only-restyles 0))
+      ;; (a transform moves what the observers of intersections see)
+      (when (page-window page)
+        (clairn.script:notify-layout-done (page-window page)))
+      t)))
+
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
   (ensure-animation-hook page)
@@ -267,7 +320,8 @@ them is then put off: one tick a frame.)"
     (setf (page-flushing page) t)
     (note-scroll-anchor page)
     (unwind-protect
-         (let ((document (page-document page)))
+         (let ((document (page-document page))
+               (sheets-dirty (page-sheets-dirty page)))
            (when (page-sheets-dirty page)
              (setf (page-sheets-dirty page) nil)
              (let ((start (clairn.platform:current-time-ms)))
@@ -283,15 +337,29 @@ them is then put off: one tick a frame.)"
              (setf (page-style-dirty page) t))
            (cond
              ((page-style-dirty page)
-              (setf (page-style-dirty page) nil
-                    (getf (page-data page) :restyle-roots) nil)
-              (let ((start (clairn.platform:current-time-ms)))
-                (restyle-page page)
-                (note-time page :style start))
-              (setf (page-layout-dirty page) t))
+              ;; (when only the styles of elements were to be computed
+              ;; again, those changes may need only painting)
+              (let ((paint-only (and (getf (page-data page) :style-dirty-by-roots)
+                                     (not sheets-dirty)
+                                     (paint-only-restyle-possible-p page))))
+                (setf (page-style-dirty page) nil
+                      (getf (page-data page) :restyle-roots) nil)
+                (remf (page-data page) :style-dirty-by-roots)
+                (let ((start (clairn.platform:current-time-ms))
+                      (clairn.css:*style-changes* (if paint-only '() :none)))
+                  (restyle-page page)
+                  (unless (and paint-only
+                               (restyle-boxes-for-paint page clairn.css:*style-changes*))
+                    (setf (page-layout-dirty page) t))
+                  (note-time page :style start))))
              ((getf (page-data page) :restyle-roots)
-              (let ((start (clairn.platform:current-time-ms)))
-                (when (restyle-roots page)
+              (let ((start (clairn.platform:current-time-ms))
+                    (clairn.css:*style-changes*
+                      (if (paint-only-restyle-possible-p page) '() :none)))
+                (when (and (restyle-roots page)
+                           (not (and (listp clairn.css:*style-changes*)
+                                     (restyle-boxes-for-paint
+                                      page clairn.css:*style-changes*))))
                   (setf (page-layout-dirty page) t))
                 (note-time page :style-part start))))
            (when (page-layout-dirty page)

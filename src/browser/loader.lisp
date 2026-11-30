@@ -576,7 +576,8 @@ out again (a few times at most)."
     ;; the layout puts boxes with position: sticky where they are at the
     ;; top of the page: put them where they stick at the current scrolling
     ;; (a page laid out again while scrolled must not move them back)
-    (setf (getf (page-data page) :boxes) viewport)
+    (setf (getf (page-data page) :boxes) viewport
+          (getf (page-data page) :laid-out-size) (cons (page-width page) (page-height page)))
     (adjust-scroll-anchor page)
     ;; (and the scroll containers to where they are scrolled)
     (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page))

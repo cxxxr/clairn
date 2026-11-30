@@ -1819,3 +1819,66 @@ String(n)"))))
               (browser-js browser "function r(id) { return document.getElementById(id).getBoundingClientRect() }
 [r('b').top - r('r1').top, r('t').top - r('s').top, r('a').bottom - r('r2').bottom,
  r('o').bottom - r('r3').bottom].join(' ')"))))
+
+(defun page-layout-count (browser)
+  "How many times the page of BROWSER has been laid out."
+  (let ((cell (getf (clairn.browser::page-timings (clairn.browser:browser-page browser)) :layout)))
+    (if cell (car cell) 0)))
+
+#-clysm
+(deftest opacity-and-transform-changes-are-only-painted
+  ;; a script that changes the opacity or the transform of an element
+  ;; (as a fade-in does each frame) does not make the page laid out again:
+  ;; the boxes take the new styles, the transform moves the box and what
+  ;; is in it; the page then looks and measures as when laid out anew
+  (let* ((html "<style>body{margin:0}#a{width:100px;height:50px;background:rgb(255,0,0);transform:translateX(10px)}#b{position:fixed;left:0;top:0;width:10px;height:10px;background:blue}</style><div id=a><span id=s>x</span><div id=b></div></div><div id=c>c</div>")
+         (browser (open-test-browser html)))
+    (is-equal "10" (browser-js browser "String(a.getBoundingClientRect().left)"))
+    (let ((before (page-layout-count browser)))
+      (is-equal "40 40 40 0.5"
+                (browser-js browser "a.style.transform = 'translateX(40px)'; a.style.opacity = '0.5'; [a.getBoundingClientRect().left, s.getBoundingClientRect().left, b.getBoundingClientRect().left, getComputedStyle(a).opacity].join(' ')"))
+      (is-equal before (page-layout-count browser))
+      (clairn.browser::browser-settle browser)
+      (let ((pixel (window-pixel browser 70 25)))
+        (is-equal before (page-layout-count browser))
+        ;; as the page with those styles from the start
+        (let ((fresh (open-test-browser
+                      (clairn.util:concat html "<style>#a{transform:translateX(40px);opacity:.5}</style>"))))
+          (is-equal (window-pixel fresh 70 25) pixel)
+          (is-equal (window-pixel fresh 45 5) (window-pixel browser 45 5))))
+      ;; from none to a transform: the fixed box is placed in it (laid out)
+      (browser-js browser "a.style.transform = 'none'; c.style.transform = 'translateY(5px)'; a.offsetWidth")
+      (is (> (page-layout-count browser) before)))))
+
+#-clysm
+(deftest animations-of-opacity-are-only-painted
+  ;; a running fade-in (of an element and of a ::before) paints its frames
+  ;; without laying the page out each frame
+  (let ((browser (open-live-test-browser
+                  "<style>@keyframes k{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}#e{animation:k .5s linear}#f::before{content:'b';animation:k .5s linear}</style><div id=e>e</div><div id=f>f</div>")))
+    (let ((before (page-layout-count browser)))
+      (dotimes (i 5)
+        (clairn.browser::browser-wait browser 60)
+        (window-pixel browser 0 0))
+      (is (< (- (page-layout-count browser) before) 2))
+      (is (plusp (getf (clairn.browser::page-data (clairn.browser:browser-page browser))
+                       :paint-only-restyles 0))))))
+
+#-clysm
+(deftest style-changes-restyle-only-the-element-despite-has
+  ;; with :has() in the sheets, a change of the style attribute (or of an
+  ;; animation) computes again only the styles under the element (the
+  ;; whole document was), as no selector depends on it; unless a selector
+  ;; looks at the style attribute
+  (let ((browser (open-test-browser
+                  "<style>body:has(#x) p{color:green} #a[style*=opacity]~p{color:rgb(255,0,0)}</style><div id=a>a</div><p id=p>p</p><div id=x></div>")))
+    (is-equal "rgb(255, 0, 0) 0.5"
+              (browser-js browser "a.style.opacity = '0.5'; getComputedStyle(p).color + ' ' + getComputedStyle(a).opacity")))
+  (let* ((browser (open-test-browser
+                   "<style>body:has(#x) p{color:green}</style><div id=a>a</div><p id=p>p</p><div id=x></div>"))
+         (page (clairn.browser:browser-page browser)))
+    (setf (getf (clairn.browser::page-data page) :timings) nil)
+    (is-equal "rgb(0, 128, 0) 0.5"
+              (browser-js browser "a.style.opacity = '0.5'; getComputedStyle(p).color + ' ' + getComputedStyle(a).opacity"))
+    (is-equal nil (getf (clairn.browser::page-timings page) :style))
+    (is (getf (clairn.browser::page-timings page) :style-part))))
