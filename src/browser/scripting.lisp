@@ -238,6 +238,16 @@
           (clairn.script:dispatch-animation-events (page-window page) events))
         (when next (schedule-animation-tick page next))))))
 
+(defun tick-animations-for-frame (page)
+  "A requestAnimationFrame callback is about to run: when the animations of
+PAGE are to be advanced within this frame, advance them now, so that the
+callback sees their styles at the time of the frame (getComputedStyle), as
+the rendering update does before the callbacks.  (The tick waiting for
+them is then put off: one tick a frame.)"
+  (let ((due (getf (page-data page) :animation-due)))
+    (when (and due (<= due (+ (clairn.platform:current-time-ms) 16)))
+      (tick-animations page))))
+
 (defun animation-tick-due-p (page)
   "For a page without a loop: true when its animations are to be advanced."
   (let ((due (getf (page-data page) :animation-due)))
@@ -668,6 +678,7 @@ when ELEMENT is inside a fixed box."
                       (let ((f (hook :title-changed)))
                         (when f (funcall f))))
      :style-engine (lambda () (page-engine page))
+     :animation-frame (lambda () (tick-animations-for-frame page))
      :frame-host (lambda (element document) (make-frame-page-host page element document))
      :window-created (lambda (window)
                        (unless (page-window page) (setf (page-window page) window))))))

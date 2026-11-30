@@ -409,6 +409,7 @@ NIL for one that is not given.  (behavior: \"smooth\" scrolls at once.)"
   (:method "requestAnimationFrame" :num (w (callback :fn))
     (unless callback (js-type-error "requestAnimationFrame: the callback is not a function"))
     (set-window-timer (lambda ()
+                        (funcall (host-animation-frame (window-host w)))
                         (call-reporting callback :undefined
                                         (js-number (- (now-ms) (window-start-time w)))))
                       16 nil w))

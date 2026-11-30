@@ -57,7 +57,7 @@
    #:host-navigate #:host-history-push #:host-history-go #:host-history-length
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
-   #:host-title-changed #:host-inner-text #:host-style-engine #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
+   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    #:host-image-for-url #:element-canvas-image
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
@@ -161,6 +161,10 @@ nothing, so that a window works without a browser."
   ;; () -> the clairn.css style engine of the page, with styles up to date
   ;; after FLUSH-LAYOUT; NIL: the window keeps a style engine of its own
   (style-engine (lambda () nil))
+  ;; (): a frame is about to run its requestAnimationFrame callbacks: bring
+  ;; the animations up to now first (their styles, their events), as the
+  ;; rendering update does before the callbacks
+  (animation-frame (lambda ()))
   ;; Chrome's tokens, for the feature detection of scripts and of servers,
   ;; and who we really are (Wikimedia refuses a browser-like User-Agent
   ;; without a contact from a client that does not look like the browser)

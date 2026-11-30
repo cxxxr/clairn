@@ -1280,6 +1280,21 @@
     (is-equal "end f,cancel e true" (browser-js browser "log.join()"))))
 
 #-clysm
+(deftest animation-frame-callbacks-see-the-animations-at-their-time
+  ;; getComputedStyle in a requestAnimationFrame callback gives the value
+  ;; of an animation at the time of the frame (it gave the value of the
+  ;; frame before: a fade-in on Zenn lagged and ended 50 ms late), as
+  ;; Chrome updates the animations before the callbacks
+  (let ((lines (remove-if (lambda (line) (zerop (length line)))
+                          (script-output
+                           "data:text/html,<style>@keyframes k{from{opacity:0}to{opacity:1}}.on{animation:k 2s linear}</style><div id=e>e</div>"
+                           '("live-animations on"
+                             "eval var worst = 0, n = 0; e.className = 'on'; e.offsetWidth; var a = e.getAnimations()[0]; function f() { var d = Math.abs(parseFloat(getComputedStyle(e).opacity) - a.currentTime / 2000); if (d > worst) worst = d; if (++n < 12) requestAnimationFrame(f) } requestAnimationFrame(f); 'ok'"
+                             "wait 600"
+                             "eval n + ' ' + (worst < 0.006)")))))
+    (is-equal '("ok" "12 true") lines)))
+
+#-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around
