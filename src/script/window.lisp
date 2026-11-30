@@ -58,6 +58,15 @@
 (defun current-url (&optional (window *window*))
   (or (window-url window) (document-url (window-document window))))
 
+(defun window-origin (&optional (window *window*))
+  "The serialized origin of WINDOW: that of its URL, or for a frame from
+srcdoc or about:blank, that of the window that made it."
+  (let ((url (current-url window)))
+    (cond ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
+           (clairn.url:url-origin url))
+          ((getf (node-plist (window-document window)) :creator-origin))
+          (t "null"))))
+
 (defun current-url-string ()
   (let ((url (current-url)))
     (cond ((null url) "about:blank")
@@ -250,8 +259,7 @@ used (the origins used since the browser started stay as they are)."
     (clairn.net:profile-changed "local-storage")))
 
 (defun window-storage (kind)
-  (let* ((url (current-url))
-         (origin (if (and url (not (stringp url))) (clairn.url:url-origin url) "null"))
+  (let* ((origin (window-origin))
          (key (cons origin kind)))
     ;; (an opaque origin's storage is not kept)
     (when (and (eq kind :local) (string/= origin "null"))
@@ -386,8 +394,7 @@ NIL for one that is not given."
   (:get "closed" :bool (w) nil)
   (:get "isSecureContext" :bool (w) t)
   (:get "crossOriginIsolated" :bool (w) nil)
-  (:get "origin" :str (w)
-    (let ((u (current-url))) (url-component (and (not (stringp u)) u) :origin)))
+  (:get "origin" :str (w) (window-origin))
   (:get "frameElement" :node (w) (wdata :frame-element w))
   (:get "name" :str (w) (or (wdata :name w) ""))
   (:set "name" (w (v :str)) (setf (wdata :name w) v))
@@ -447,8 +454,7 @@ NIL for one that is not given."
   (:method "postMessage" :void (w message &optional options)
     (let* ((data (call-function (property (window-js w) "structuredClone") :undefined message))
            (source (or *calling-window* w))
-           (origin (let ((u (current-url source)))
-                     (url-component (and (not (stringp u)) u) :origin))))
+           (origin (window-origin source)))
       (queue-task (lambda ()
                     (fire-event w "message" :iface "MessageEvent"
                                 :fields (list "data" data "origin" (js-string origin)
@@ -763,8 +769,12 @@ replaces the window that the frame had."
   "Parse HTML as the new document of the iframe ELEMENT and run its scripts."
   (let* ((parent *window*)
          (document (make-document :url url))
-         (window (make-frame-window element document)))
-    (declare (ignorable parent))
+         (window (progn
+                   ;; relative URLs of about:srcdoc go by the base URL of the parent
+                   (setf (getf (node-plist document) :fallback-base)
+                         (document-base (window-document parent))
+                         (getf (node-plist document) :creator-origin) (window-origin parent))
+                   (make-frame-window element document))))
     (handler-case (load-document-with-scripts window html)
       (js-condition (c) (report-js-condition c)))
     window))
@@ -788,7 +798,9 @@ onload and src is not told of the about:blank document)."
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))
        (let ((document (build-html-document nil)))
-         (setf (document-url document) (clairn.url:parse-url "about:blank"))
+         (setf (document-url document) (clairn.url:parse-url "about:blank")
+               (getf (node-plist document) :fallback-base) (document-base (window-document parent))
+               (getf (node-plist document) :creator-origin) (window-origin parent))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
        (if initial
            (fire-frame-load element)

@@ -83,3 +83,17 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
     "log.join()" "Uncaught SyntaxError|2|,inside Error: x,outside Uncaught Error: x null"
     "log = []; var w3 = mk(\"Promise.reject(new Error('rej2'))\"); w3.onerror = e => log.push('w3 error'); var w4 = mk(\"Promise.reject(new Error('rej')); self.onunhandledrejection = e => postMessage('worker saw ' + e.reason.message)\"); w4.onerror = e => log.push('w4 error'); w4.onmessage = e => log.push(e.data); 'x'" "x"
     "log.join()" "worker saw rej"))
+
+(deftest worker-in-a-srcdoc-frame
+  ;; as Chrome: a frame from srcdoc (or about:blank) resolves relative URLs
+  ;; by the base URL of its parent and has the origin of its parent, so it
+  ;; can start a worker from a relative URL; a worker of another origin is
+  ;; a SecurityError; the origin of a blob: URL is that inside it
+  (js-all "<iframe srcdoc=\"<script>var w; try { w = new Worker('w.js'); parent.made = 'ok' } catch (e) { parent.made = e.name }</script><img src=a.png>\"></iframe><iframe></iframe>"
+    "made" "ok"
+    "frames[0].document.baseURI + ' ' + frames[0].document.images[0].src + ' ' + frames[1].document.baseURI" "https://example.com/dir/page.html?q=1#frag https://example.com/dir/a.png https://example.com/dir/page.html?q=1#frag"
+    "frames[0].origin + ' ' + frames[1].origin + ' ' + frames[0].location.origin" "https://example.com https://example.com null"
+    "frames[0].URL.createObjectURL(new Blob([])).slice(0, 25)" "blob:https://example.com/"
+    "new URL('blob:https://example.com/x').origin + ' ' + new URL('blob:data:x').origin" "https://example.com null"
+    "try { new Worker('https://other.example/w.js'); 'no' } catch (e) { e.name + ': ' + e.message }" "SecurityError: Failed to construct 'Worker': Script at 'https://other.example/w.js' cannot be accessed from origin 'https://example.com'."
+    "new Worker('data:text/javascript,1') instanceof Worker" "true"))

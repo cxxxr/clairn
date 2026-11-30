@@ -26,12 +26,15 @@
              (clairn.url:parse-url (strip-ascii-whitespace (get-attribute base "href"))
                                    (document-url document)))
         (let ((url (document-url document)))
-          ;; a document that a script made (about:blank) resolves like its creator
-          (if (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
-                   *window* (not (eq document (window-document *window*)))
-                   (window-document *window*))
-              (document-url (window-document *window*))
-              url)))))
+          (cond ((not (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")))
+                 url)
+                ;; the document of an iframe from srcdoc or about:blank: that of its parent
+                ((getf (node-plist document) :fallback-base))
+                ;; a document that a script made (about:blank) resolves like its creator
+                ((and *window* (not (eq document (window-document *window*)))
+                      (window-document *window*))
+                 (document-url (window-document *window*)))
+                (t url))))))
 
 (defun resolve-url (string &optional (document (window-document *window*)))
   "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL."

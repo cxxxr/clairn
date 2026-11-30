@@ -721,10 +721,16 @@
             (if (url-query url) (concat "?" (url-query url)) ""))))
 
 (defun url-origin (url)
-  "The serialized origin of URL (scheme://host[:port]), or \"null\"."
-  (if (and (url-special-p url) (string/= (url-scheme url) "file"))
-      (format nil "~A://~A~@[:~D~]" (url-scheme url) (url-host url) (url-port url))
-      "null"))
+  "The serialized origin of URL (scheme://host[:port]), or \"null\".
+That of a blob: URL is the origin of the http(s) URL in its path."
+  (cond ((and (url-special-p url) (string/= (url-scheme url) "file"))
+         (format nil "~A://~A~@[:~D~]" (url-scheme url) (url-host url) (url-port url)))
+        ((string= (url-scheme url) "blob")
+         (let ((inner (handler-case (parse-url (url-path-string url)) (error () nil))))
+           (if (and inner (member (url-scheme inner) '("http" "https") :test #'string=))
+               (url-origin inner)
+               "null")))
+        (t "null")))
 
 (defun url-equal (a b &key (fragment t))
   (string= (url-string a :fragment fragment) (url-string b :fragment fragment)))

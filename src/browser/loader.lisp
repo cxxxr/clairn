@@ -99,6 +99,8 @@ for clairn.net:fetch (part of the key when of another site)."
     (or (and base
              (clairn.url:parse-url (clairn.dom:get-attribute base "href")
                                    (clairn.dom:document-url document)))
+        ;; an iframe from srcdoc or about:blank: the base URL of its parent
+        (getf (clairn.dom:node-plist document) :fallback-base)
         (clairn.dom:document-url document))))
 
 (defun resolve-url (document string)

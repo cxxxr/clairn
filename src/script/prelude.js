@@ -174,7 +174,7 @@
     }
     static canParse(url, base) { return !!$host.parseURL(String(url), base === undefined ? undefined : String(base)); }
     static parse(url, base) { try { return new URL(url, base); } catch (e) { return null; } }
-    static createObjectURL(blob) { const u = "blob:" + G.location.origin + "/" + G.crypto.randomUUID(); blobURLs.set(u, blob); return u; }
+    static createObjectURL(blob) { const u = "blob:" + G.origin + "/" + G.crypto.randomUUID(); blobURLs.set(u, blob); return u; }
     static revokeObjectURL(u) { blobURLs.delete(u); }
     _set(part, value) {
       const href = $host.setURLPart(this._parts[0], part, String(value));
@@ -2141,6 +2141,8 @@
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
       const resolved = $host.resolveURL(String(url));
       if (resolved === null) throw new DOMException("Failed to construct 'Worker': The URL '" + String(url) + "' is invalid.", "SyntaxError");
+      if (!resolved.startsWith("data:") && new URL(resolved).origin !== G.origin)
+        throw new DOMException("Failed to construct 'Worker': Script at '" + resolved + "' cannot be accessed from origin '" + G.origin + "'.", "SecurityError");
       const opts = options === undefined || options === null ? {} : options;
       const type = opts.type === undefined ? "classic" : String(opts.type);
       if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
