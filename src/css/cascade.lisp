@@ -340,27 +340,58 @@ is assigned to, or NIL."
                       (string= (or (clairn.dom:get-attribute d "name") "") name))
              (return (clairn.dom:element-style d)))))))
 
+(defun exported-part-names (host names)
+  "The part names that the names NAMES of the shadow tree of HOST have in
+the tree of HOST, by its exportparts attribute (\"inner: outer, name\")."
+  (let ((attribute (clairn.dom:get-attribute host "exportparts")) (result '()))
+    (when attribute
+      (let ((start 0) (n (length attribute)))
+        (loop
+          (let* ((comma (or (position #\, attribute :start start) n))
+                 (item (subseq attribute start comma))
+                 (colon (position #\: item))
+                 (inner (split-ascii-whitespace (if colon (subseq item 0 colon) item)))
+                 (outer (if colon (split-ascii-whitespace (subseq item (1+ colon))) inner)))
+            ;; an item is one name, or two separated by a colon
+            (when (and (= (length inner) 1) (= (length outer) 1)
+                       (member (first inner) names :test #'string=))
+              (pushnew (first outer) result :test #'string=))
+            (when (>= comma n) (return))
+            (setf start (1+ comma))))))
+    result))
+
 (defun part-entries (engine element)
-  "The ::part() entries of the host of ELEMENT's shadow tree that match
-ELEMENT, as entries of origin 4: the rules of the outer tree win over those
-of the shadow tree (and lose to them when important)."
+  "The ::part() entries that match ELEMENT, an element of a shadow tree: of
+the host of its tree, and of the hosts further out that its part names are
+exported to (exportparts).  They are entries of origin 4 and more, more for
+a host further out: the rules of an outer tree win over those of an inner
+one (and lose to them when important)."
   (let ((host *shadow-host*)
-        (attribute (clairn.dom:get-attribute element "part")))
-    (and host attribute
-         (let ((parts (split-ascii-whitespace attribute)) (result '()))
-           (dolist (entry (getf (clairn.dom:node-plist host) :pseudo-entries))
-             (let ((csel (entry-csel entry)))
-               (when (and (eq (csel-pseudo-element csel) :part)
-                          (every (lambda (name) (member name parts :test #'string=))
-                                 (csel-part-names csel))
-                          (or (null (entry-conditions entry))
-                              (container-conditions-hold-p
-                               engine (entry-conditions entry) host t)))
-                 (let ((copy (copy-entry entry)))
-                   (setf (entry-origin copy) 4
-                         (entry-conditions copy) '())
-                   (push copy result)))))
-           result))))
+        (attribute (clairn.dom:get-attribute element "part"))
+        (result '()))
+    (when attribute
+      (let ((parts (split-ascii-whitespace attribute)) (origin 4))
+        (loop while (and host parts)
+              do (dolist (entry (getf (clairn.dom:node-plist host) :pseudo-entries))
+                   (let ((csel (entry-csel entry)))
+                     (when (and (eq (csel-pseudo-element csel) :part)
+                                (every (lambda (name) (member name parts :test #'string=))
+                                       (csel-part-names csel))
+                                (every (lambda (test) (funcall test element))
+                                       (csel-part-tests csel))
+                                (or (null (entry-conditions entry))
+                                    (container-conditions-hold-p
+                                     engine (entry-conditions entry) host t)))
+                       (let ((copy (copy-entry entry)))
+                         (setf (entry-origin copy) origin
+                               (entry-conditions copy) '())
+                         (push copy result)))))
+                 (setf parts (exported-part-names host parts)
+                       origin (1+ origin)
+                       host (let ((root (clairn.dom:node-root host)))
+                              (and (clairn.dom:document-fragment-p root)
+                                   (clairn.dom:document-fragment-host root)))))))
+    result))
 
 (defun font-face-rules (engine) (index-font-faces (ensure-index engine)))
 (defun keyframes-rules (engine) (index-keyframes (ensure-index engine)))

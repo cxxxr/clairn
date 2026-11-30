@@ -202,6 +202,15 @@
     "['h', 'h2'].forEach(id => { document.getElementById(id).attachShadow({mode: 'open'}).innerHTML = '<style>b { color: rgb(0, 0, 255); font-weight: 100; word-spacing: 9px !important }</style><b part=\"btn lbl\">b</b><b part=lbl>c</b>'; }); ['h', 'h2'].map(id => [...document.getElementById(id).shadowRoot.querySelectorAll('b')].map(b => { var s = getComputedStyle(b); return [s.color, s.fontWeight, s.letterSpacing, s.wordSpacing].join(); }).join(';')).join(' | ')"
     "rgb(0, 128, 0),700,2px,9px;rgb(0, 0, 255),100,normal,9px | rgb(0, 0, 255),100,2px,9px;rgb(0, 0, 255),100,normal,9px"))
 
+(deftest shadow-part-pseudo-classes-and-exportparts
+  ;; pseudo-classes after ::part() test the element of the shadow tree (the
+  ;; structural ones and attribute selectors make the rule invalid);
+  ;; exportparts gives the parts of a nested shadow tree names in the outer
+  ;; tree, where the outer rules win over the inner ones (#193)
+  (js-all "<!doctype html><style>#h::part(btn):disabled { color: rgb(0, 128, 0) } #h::part(lbl):first-child { color: red } #h::part(lbl)[x] { color: red } #h::part(lbl):not(:disabled) { letter-spacing: 2px } #o::part(outer-a) { color: rgb(1, 2, 3) } #o::part(b) { word-spacing: 4px } #o::part(c) { color: red } #o::part(in) { text-decoration-line: underline }</style><body><div id=h></div><div id=o></div></body>"
+    "var r = document.getElementById('h').attachShadow({mode: 'open'}); r.innerHTML = '<button part=btn disabled>a</button><button part=btn>b</button><span part=lbl x>c</span>'; var o = document.getElementById('o').attachShadow({mode: 'open'}); o.innerHTML = '<style>#i::part(in) { text-decoration-line: line-through; color: rgb(9, 9, 9) }</style><div id=i exportparts=\"a : outer-a, b, c:, in\"></div>'; o.getElementById('i').attachShadow({mode: 'open'}).innerHTML = '<style>span { color: rgb(200, 0, 0) }</style><span part=a>a</span><span part=b>b</span><span part=c>c</span><span part=in>in</span>'; var g = e => { var s = getComputedStyle(e); return [s.color, s.letterSpacing, s.wordSpacing, s.textDecorationLine].join(); }; [...r.children].map(g).join(';') + ' | ' + [...o.getElementById('i').shadowRoot.querySelectorAll('span')].map(g).join(';')"
+    "rgb(0, 128, 0),normal,0px,none;rgb(0, 0, 0),normal,0px,none;rgb(0, 0, 0),2px,0px,none | rgb(1, 2, 3),normal,0px,none;rgb(200, 0, 0),normal,4px,none;rgb(200, 0, 0),normal,0px,none;rgb(9, 9, 9),normal,0px,underline"))
+
 (deftest send-beacon
   ;; the beacon goes through the fetch of the host, as a POST
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))

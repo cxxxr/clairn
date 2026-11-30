@@ -7,7 +7,7 @@
 (in-package :clairn.css)
 
 (export '(element-directionality parse-selector-list selector-list-from-string complex csel-p
-          csel-compounds csel-specificity csel-pseudo-element csel-part-names
+          csel-compounds csel-specificity csel-pseudo-element csel-part-names csel-part-tests
           compound compound-tag compound-id compound-classes compound-tests
           compound-combinator
           matches-csel-p matches-selector-list-p rule-selectors
@@ -75,7 +75,8 @@ has none."
   (compounds '())            ; subject first
   (specificity 0 :type fixnum)
   (pseudo-element nil)       ; keyword such as :before, or NIL
-  (part-names '()))          ; ::part(): the part names (strings)
+  (part-names '())           ; ::part(): the part names (strings)
+  (part-tests '()))          ; ::part(): the tests of the pseudo-classes after it
 
 (declaim (inline make-specificity))
 (defun make-specificity (a b c)
@@ -286,7 +287,14 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 
 (defstruct (selector-parse (:conc-name sp-))
   (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil)
-  (part-names '()))
+  (part-names '()) (part-tests '())
+  (after-part nil))          ; a pseudo-element after ::part() (never matches for us)
+
+(defparameter *structural-pseudo-classes*
+  '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
+    "first-of-type" "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type"
+    "empty" "root" "has" "host" "host-context" "scope")
+  "The pseudo-classes that may not follow ::part() (they depend on the tree).")
 
 (defun parse-pseudo-class (name args argsp state)
   "The test for the pseudo-class NAME; adds to the specificity in STATE.
@@ -510,6 +518,7 @@ Returns the compound and the remaining values; NIL when malformed."
             ((eql v #\.) (fail))
             ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
              (pop values)
+             (when (sp-pseudo-element state) (fail))
              (let ((test (parse-attribute-selector (cddr v))))
                (unless test (fail))
                (add-test test))
@@ -571,9 +580,24 @@ Returns the compound and the remaining values; NIL when malformed."
                                 (string-prefix-p "-moz-" name)
                                 (string-prefix-p "-ms-" name))
                       (fail))
-                    (when (sp-pseudo-element state) (fail))
-                    (setf (sp-pseudo-element state) (intern (string-upcase name) :keyword))
+                    (cond ((and (eq (sp-pseudo-element state) :part)
+                                (not (sp-after-part state)))
+                           ;; ::part(...)::before: not supported, never matches
+                           (setf (sp-after-part state) t)
+                           (push (constantly nil) (sp-part-tests state)))
+                          ((sp-pseudo-element state) (fail))
+                          (t (setf (sp-pseudo-element state)
+                                   (intern (string-upcase name) :keyword))))
                     (incf (sp-c state)))
+                   ((and (eq (sp-pseudo-element state) :part) (not (sp-after-part state)))
+                    ;; ::part(...):hover: the pseudo-class applies to the
+                    ;; element of the shadow tree; the structural ones are
+                    ;; invalid there
+                    (when (member name *structural-pseudo-classes* :test #'string=)
+                      (fail))
+                    (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
+                      (unless test (fail))
+                      (push test (sp-part-tests state))))
                    (t
                     (when (and (sp-pseudo-element state)
                                (not (member name '("hover" "active" "focus" "focus-visible"
@@ -637,7 +661,8 @@ then tells how it relates to the anchor)."
                                    :specificity (make-specificity (sp-a state) (sp-b state)
                                                                   (sp-c state))
                                    :pseudo-element (sp-pseudo-element state)
-                                   :part-names (sp-part-names state))))
+                                   :part-names (sp-part-names state)
+                                   :part-tests (reverse (sp-part-tests state)))))
         (values complex right-combinator (sp-uses-nest state))))))
 
 (defun parse-selector-list (values &key forgiving parent nested)

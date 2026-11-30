@@ -604,3 +604,15 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
 <div id=c style='height:30px;width:50px;padding:3px'>x</div>")))
     (is-equal "50px,30px 200px,26px 6px,30px 50px,30px"
               (browser-js browser "[e, g, h, c].map(e => getComputedStyle(e).width + ',' + getComputedStyle(e).height).join(' ')"))))
+
+#-clysm
+(deftest part-hover
+  ;; ::part(name):hover applies when the pointer is over the part (#193)
+  (let ((browser (open-test-browser
+                  "<style>#h::part(b):hover { color: rgb(0, 128, 0) }</style>
+<body style='margin:0'><div id=h></div>
+<script>h.attachShadow({mode: 'open'}).innerHTML = '<div part=b style=\"height:50px\">b</div><div part=b style=\"height:50px\">c</div>';</script>")))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 clairn.browser::+toolbar-height+)))
+    (clairn.browser::apply-pending-hover browser)
+    (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
+              (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
