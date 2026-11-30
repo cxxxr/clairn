@@ -25,7 +25,10 @@
 ;;;;                                               transformed by the matrix a b c d
 ;;;;                                               about ox, oy; x y w h: what is
 ;;;;                                               drawn lies there before it
-;;;;   #(:origin x y) ... #(:unorigin)             the coordinates start at x, y
+;;;;   #(:origin x y sx sy) ... #(:unorigin)       the display list of a frame: its
+;;;;                                               viewport is at x, y and it is
+;;;;                                               scrolled by sx, sy (not its
+;;;;                                               fixed boxes)
 ;;;;
 ;;;; RENDER draws a display list on a canvas of the platform.
 
@@ -987,11 +990,12 @@ are reversed and mirrored here."
         ((and (null image) *frame-items* (> cw 0) (> ch 0)
               (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
               (string= (clairn.dom:element-local-name (box-node box)) "iframe")
-              (let ((items (funcall *frame-items* (box-node box))))
+              (multiple-value-bind (items sx sy) (funcall *frame-items* (box-node box))
                 (when items
-                  ;; the document of the frame, in the content box
+                  ;; the document of the frame, in the content box, scrolled
+                  ;; as far as it is
                   (emit :clip cx cy cw ch)
-                  (emit :origin cx cy)
+                  (emit :origin cx cy (or sx 0d0) (or sy 0d0))
                   (loop for item across items do (vector-push-extend item *items*))
                   (emit :unorigin)
                   (emit :unclip)
@@ -1663,7 +1667,7 @@ canvas coordinates are then multiplied by it (a group drawn larger, to
 be transformed)."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
-        (origins '())            ; the dx, dy outside the :origin items open
+        (origins '())            ; what was outside the :origin items open
         ;; (ox oy sx sy) of the :scale items open, innermost first
         (scales (if (= zoom 1) '() (list (list 0d0 0d0 zoom zoom))))
         (index start))
@@ -1684,10 +1688,17 @@ be transformed)."
                  (:untransform)
                  ;; the display list of a frame: its coordinates start at
                  ;; the content box of the iframe
-                 (:origin (push (cons dx dy) origins)
-                  (incf dx (svref item 1)) (incf dy (svref item 2)))
+                 (:origin
+                  (push (list dx dy scroll-dx scroll-dy fixed-dx fixed-dy fixed-depth) origins)
+                  ;; (its fixed boxes stay in its viewport, the rest scrolls)
+                  (setf fixed-dx (+ dx (svref item 1)) fixed-dy (+ dy (svref item 2))
+                        scroll-dx (- fixed-dx (svref item 3)) scroll-dy (- fixed-dy (svref item 4))
+                        dx scroll-dx dy scroll-dy fixed-depth 0))
                  (:unorigin (let ((saved (pop origins)))
-                              (when saved (setf dx (car saved) dy (cdr saved)))))
+                              (when saved
+                                (destructuring-bind (x y sx sy fx fy depth) saved
+                                  (setf dx x dy y scroll-dx sx scroll-dy sy
+                                        fixed-dx fx fixed-dy fy fixed-depth depth)))))
                  (:scale
                   ;; (the point that stays in place is itself inside the
                   ;; scales around it)

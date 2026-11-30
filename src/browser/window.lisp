@@ -1715,9 +1715,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                (setf (getf (browser-press browser) :drag) (list* x y drag)))
              (when select
                (setf (getf (browser-press browser) :select) select
-                     (getf (browser-press browser) :frame) frame
-                     (getf (browser-press browser) :scroller)
-                     (and (null frame) (scroll-container-of node))))))
+                     (getf (browser-press browser) :frame) frame))))
          (or was-focused (take-selection-redraw browser))))
       (t
        ;; without scripts: a link is followed when the button is released on it
@@ -1919,68 +1917,186 @@ last, or of the page."
                    (view-of-frame browser (browser-select-frame browser)))))
     (if view (frame-view-window view) (browser-window browser))))
 
-;;; While a selection is dragged with the pointer beyond the edge of the
-;;; scroll container it started in, or of the page, they scroll toward the
-;;; pointer.  As Chrome (LayoutBox::Autoscroll): each frame by as far as the
-;;; pointer is beyond the edge, and the selection goes on to what is then
-;;; at the pointer.
+;;; While a selection is dragged with the pointer near or beyond the edge
+;;; of a scroll container, of a frame or of the page, they scroll toward
+;;; the pointer, as Chrome (AutoscrollController, LayoutBox::Autoscroll).
+;;; What scrolls is found at the first move, from the node under the
+;;; pointer: the innermost box or viewport that can scroll, and from a
+;;; frame that cannot, the page around it.  Each frame, the pointer is
+;;; moved 20 px further out when it is within 20 px of an edge of that box
+;;; (the "belt"), and the point there is scrolled into view, in that box
+;;; and in each one around it.  The selection then goes on to what is at
+;;; the pointer.
 
-(defun scroll-container-of (node)
-  "The innermost scroll container the user can scroll around NODE, or NIL."
-  (let ((box (do ((n node (clairn.dom:node-parent n)))
-                 ((null n) nil)
-               (when (and (clairn.dom:element-p n) (clairn.dom:element-box n))
-                 (return (clairn.dom:element-box n))))))
-    (do ((c box (clairn.layout:box-container c)))
-        ((null c) nil)
-      (when (clairn.layout:box-scrollable-p c)
-        (return c)))))
+(defconstant +autoscroll-belt+ 20)
 
-(defun edge-distance (v low high)
-  "How far V is beyond LOW .. HIGH (negative below LOW), or 0."
+(defun box-overflows-p (box)
+  "True when the scroll container BOX has content beyond its padding box."
+  (multiple-value-bind (cw ch) (clairn.layout:box-scroll-extent box)
+    (or (> ch (+ (- (clairn.layout:box-height box) (clairn.layout:box-border-top box)
+                    (clairn.layout:box-border-bottom box))
+                 0.5d0))
+        (> cw (+ (- (clairn.layout:box-width box) (clairn.layout:box-border-left box)
+                    (clairn.layout:box-border-right box))
+                 0.5d0)))))
+
+(defun viewport-overflows-p (page)
+  "True when the document of PAGE is larger than its viewport."
+  (let ((boxes (page-boxes page)))
+    (and boxes
+         (or (> (clairn.layout:box-scroll-height boxes) (+ (page-height page) 0.5d0))
+             (> (clairn.layout:box-scroll-width boxes) (+ (page-width page) 0.5d0))))))
+
+(defun drag-pointer-node (browser press x y)
+  "The node at X, Y for a drag after PRESS: one pressed in a frame has the
+moves (as Chrome), anywhere in the window: what is there in its document
+(else in the page)."
+  (let* ((frame (getf press :frame))
+         (view (and frame (view-of-frame browser frame))))
+    (if (null view)
+        (pointer-node browser x y)
+        (or (clairn.layout:hit-test (page-boxes frame)
+                                    (+ (- x (frame-view-x view)) (frame-view-sx view))
+                                    (+ (- y (frame-view-y view)) (frame-view-sy view))
+                                    :scroll-x (frame-view-sx view)
+                                    :scroll-y (frame-view-sy view))
+            (pointer-node browser x y)))))
+
+(defun autoscroll-chain (browser node)
+  "What a selection dragged from NODE (under the pointer at the first move)
+scrolls: the scroll containers and the viewports from the innermost one
+that can scroll out to the page, each (:box box . frame) or (:viewport nil
+. frame), FRAME the page of a frame or NIL (the page).  NIL when NODE is
+in a box fixed to the viewport (as Chrome)."
+  (let ((chain '()) (started nil) (n node))
+    (loop
+      (when (null n) (return))
+      (let* ((frame (pressed-frame browser n))
+             (page (or frame (browser-page browser)))
+             (box (do ((m n (clairn.dom:node-parent m)))
+                      ((null m) nil)
+                    (when (and (clairn.dom:element-p m) (clairn.dom:element-box m))
+                      (return (clairn.dom:element-box m))))))
+        (when (or (null page) (null (page-boxes page))) (return))
+        (do ((c box (clairn.layout:box-container c)))
+            ((null c))
+          (when (and (not started) (clairn.layout:viewport-fixed-p c))
+            (return-from autoscroll-chain nil))
+          (when (and (clairn.layout:box-scrollable-p c)
+                     (or started (box-overflows-p c)))
+            (setf started t)
+            (push (list* :box c frame) chain)))
+        (when (or started (viewport-overflows-p page))
+          (setf started t)
+          (push (list* :viewport nil frame) chain))
+        ;; on out of a frame, from its iframe
+        (setf n (and frame
+                     (car (lastcar (frame-path (browser-page browser)
+                                               (page-document frame) 0)))))))
+    (nreverse chain)))
+
+(defun scroller-rect (browser scroller)
+  "The part of the window that SCROLLER of an autoscroll chain shows:
+x0 y0 x1 y1, or NIL when it is not shown."
+  (destructuring-bind (kind box . frame) scroller
+    (let ((view (view-of-frame browser frame)))
+      (cond
+        ((null view) nil)
+        ((and (eq kind :viewport) frame)
+         (values (frame-view-x view) (frame-view-y view)
+                 (+ (frame-view-x view) (page-width frame))
+                 (+ (frame-view-y view) (page-height frame))))
+        ((eq kind :viewport)
+         (values 0d0 (coerce +toolbar-height+ 'double-float)
+                 (coerce (view-width browser) 'double-float)
+                 (coerce (+ +toolbar-height+ (view-height browser)) 'double-float)))
+        ((eq (clairn.dom:element-box (clairn.layout:box-node box)) box)
+         ;; the padding box, in the window
+         (multiple-value-bind (bx by bw bh) (clairn.layout:box-absolute-rect box)
+           (let ((x0 (+ (frame-view-x view) (- bx (frame-view-sx view))
+                        (clairn.layout:box-border-left box)))
+                 (y0 (+ (frame-view-y view) (- by (frame-view-sy view))
+                        (clairn.layout:box-border-top box))))
+             (values x0 y0
+                     (+ x0 (- bw (clairn.layout:box-border-left box)
+                              (clairn.layout:box-border-right box)))
+                     (+ y0 (- bh (clairn.layout:box-border-top box)
+                              (clairn.layout:box-border-bottom box)))))))
+        (t nil)))))
+
+(defun scroll-scroller-by (browser scroller dx dy)
+  "Scroll SCROLLER of an autoscroll chain by DX, DY as far as it goes: how
+far it scrolled, across and down."
+  (destructuring-bind (kind box . frame) scroller
+    (cond
+      ((and (eq kind :viewport) (null frame))
+       (let ((x (browser-scroll-x browser)) (y (browser-scroll-y browser)))
+         (set-scroll browser (+ y dy) (user-scroll-x browser dx))
+         (values (- (browser-scroll-x browser) x) (- (browser-scroll-y browser) y))))
+      ((eq kind :viewport)
+       (let* ((boxes (page-boxes frame))
+              (x (page-scroll-x frame)) (y (page-scroll-y frame))
+              (nx (max 0d0 (min (+ x dx) (- (clairn.layout:box-scroll-width boxes)
+                                            (page-width frame)))))
+              (ny (max 0d0 (min (+ y dy) (- (clairn.layout:box-scroll-height boxes)
+                                            (page-height frame))))))
+         (unless (and (= nx x) (= ny y))
+           (setf (page-scroll-x frame) nx (page-scroll-y frame) ny)
+           (when (page-window frame)
+             (clairn.script:notify-scroll (page-window frame))))
+         (values (- nx x) (- ny y))))
+      (t
+       (multiple-value-bind (x y) (clairn.layout:box-scroll-offset box)
+         (when (clairn.layout:scroll-box-by box dx dy)
+           (let ((page (or frame (browser-page browser))))
+             (when (page-window page)
+               (clairn.script:note-element-scroll (clairn.layout:box-node box)
+                                                  (page-window page)))))
+         (multiple-value-bind (nx ny) (clairn.layout:box-scroll-offset box)
+           (values (- nx x) (- ny y))))))))
+
+(defun autoscroll-need (v low high)
+  "How far to scroll so that the pixel at V is within LOW .. HIGH."
   (cond ((< v low) (- v low))
-        ((> v high) (- v high))
-        (t 0)))
+        ((> (+ v 1) high) (- (+ v 1) high))
+        (t 0d0)))
 
 (defun selection-autoscroll (browser)
   "One step of the scrolling while a selection is dragged with the pointer
-beyond an edge.  True when something scrolled (the selection then
+near or beyond an edge.  True when something scrolled (the selection then
 extends, and the window has to be drawn again)."
   (let ((press (browser-press browser))
         (page (browser-page browser)))
     (when (and press *pointer* page (page-boxes page)
                (eq (getf press :kind) :page) (getf press :select)
-               (null (getf press :frame)) (eq (getf press :page) page))
-      (let ((px (car *pointer*)) (py (cdr *pointer*))
-            (box (getf press :scroller))
+               (getf press :autoscroll) (eq (getf press :page) page))
+      (let ((px (coerce (car *pointer*) 'double-float))
+            (py (coerce (cdr *pointer*) 'double-float))
             (moved nil))
-        (when (and box (clairn.dom:element-box (clairn.layout:box-node box))
-                   (eq (clairn.dom:element-box (clairn.layout:box-node box)) box))
-          ;; the padding box of the container, in the window
-          (multiple-value-bind (bx by bw bh) (clairn.layout:box-absolute-rect box)
-            (let* ((x0 (+ (- bx (browser-scroll-x browser)) (clairn.layout:box-border-left box)))
-                   (y0 (+ (- by (browser-scroll-y browser)) +toolbar-height+
-                          (clairn.layout:box-border-top box)))
-                   (x1 (+ x0 (- bw (clairn.layout:box-border-left box)
-                                (clairn.layout:box-border-right box)) -1))
-                   (y1 (+ y0 (- bh (clairn.layout:box-border-top box)
-                                (clairn.layout:box-border-bottom box)) -1)))
-              (when (clairn.layout:scroll-box-by box (edge-distance px x0 x1)
-                                                 (edge-distance py y0 y1))
-                (setf moved t)
-                (paint-page page)
-                (when (page-window page)
-                  (clairn.script:note-element-scroll (clairn.layout:box-node box)
-                                                     (page-window page)))))))
-        (when (set-scroll browser
-                          (+ (browser-scroll-y browser)
-                             (edge-distance py +toolbar-height+
-                                            (+ +toolbar-height+ (view-height browser) -1)))
-                          (user-scroll-x browser (edge-distance px 0 (1- (view-width browser)))))
-          (setf moved t))
+        ;; the point, moved out by the belt of the first one
+        (multiple-value-bind (x0 y0 x1 y1)
+            (scroller-rect browser (first (getf press :autoscroll)))
+          (unless x0 (return-from selection-autoscroll nil))
+          (cond ((< px (+ x0 +autoscroll-belt+)) (decf px +autoscroll-belt+))
+                ((> px (- x1 +autoscroll-belt+)) (incf px +autoscroll-belt+)))
+          (cond ((< py (+ y0 +autoscroll-belt+)) (decf py +autoscroll-belt+))
+                ((> py (- y1 +autoscroll-belt+)) (incf py +autoscroll-belt+))))
+        ;; the pixel there into view, in each one from the inside out
+        (dolist (scroller (getf press :autoscroll))
+          (multiple-value-bind (x0 y0 x1 y1) (scroller-rect browser scroller)
+            (unless x0 (return))
+            (let ((dx (autoscroll-need px x0 x1)) (dy (autoscroll-need py y0 y1)))
+              (unless (and (zerop dx) (zerop dy))
+                (multiple-value-bind (sx sy) (scroll-scroller-by browser scroller dx dy)
+                  (unless (and (zerop sx) (zerop sy)) (setf moved t))
+                  (setf px (- px sx) py (- py sy))))
+              ;; (where it is now, within what this one shows)
+              (setf px (max x0 (min (- x1 1) px))
+                    py (max y0 (min (- y1 1) py))))))
         (when moved
+          (paint-page page)
           ;; (as Chrome: to what is now at the pointer)
-          (browser-drag browser px py)
+          (browser-drag browser (car *pointer*) (cdr *pointer*))
           t)))))
 
 (defun browser-drag (browser x y)
@@ -2013,7 +2129,13 @@ itself drags.  True when the window has to be drawn again."
                 (clairn.script:user-drag-over (getf press :window) (pointer-node browser x y)
                                               x (- y +toolbar-height+))))
             nil))
-         (t (drag-selection browser press x y))))
+         (t
+          (unless (or (getf press :autoscroll-found) (null (getf press :select)))
+            ;; (as Chrome: what scrolls is found at the first move)
+            (setf (getf (browser-press browser) :autoscroll-found) t
+                  (getf (browser-press browser) :autoscroll)
+                  (autoscroll-chain browser (drag-pointer-node browser press x y))))
+          (drag-selection browser press x y))))
       (t nil))))
 
 (defun drag-selection (browser press x y)

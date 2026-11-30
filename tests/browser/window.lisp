@@ -2532,10 +2532,10 @@ String(n)"))))
 
 #-clysm
 (deftest a-dragged-selection-scrolls-at-the-edge
-  ;; the pointer beyond the edge of the page, or of the scroll container
-  ;; the selection started in: it scrolls each 16 ms by as far as the
-  ;; pointer is beyond (as Chrome), and the selection goes on to what is
-  ;; at the pointer
+  ;; the pointer near or beyond the edge of the scroll container under the
+  ;; pointer at the first move, or of the page: it scrolls each 16 ms by
+  ;; as far as the pointer is beyond the edge and 21 px more (as Chrome),
+  ;; and the selection goes on to what is at the pointer
   (let ((lines (script-output
                 (test-data-url
                  (format nil "<body style='margin:0;font:16px/20px sans-serif'><div id=box style='overflow:auto;height:100px;width:300px'>~{<p style='margin:0'>inner ~D</p>~}</div>~{<p style='margin:0'>line ~D</p>~}</body>"
@@ -2548,9 +2548,40 @@ String(n)"))))
                   "wait 50"
                   "eval [scrollY, getSelection().focusNode.data].join()"
                   "mouse-up 20 650"))))
-    ;; the container: 200 is 64 px below it; the page: 650 is 51 px below
-    ;; the window, 3 steps
-    (is-equal '("0,195,line 3" "153,line 33")
+    ;; the container: 200 is 64 px below it, 85 a step; the page: 650 is
+    ;; 50 px below the window, 71 a step; 3 steps
+    (is-equal '("0,255,line 3" "213,line 36")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest a-dragged-selection-scrolls-a-frame
+  ;; a frame is drawn and hit as far as it is scrolled; a selection
+  ;; dragged in it scrolls it (the moves go to it, also outside it), and
+  ;; within 20 px of its edge too (as Chrome); one from the page scrolls
+  ;; the page
+  (let ((lines (script-output
+                (test-data-url
+                 (format nil "<body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>top</p><iframe id=f style='border:0;display:block;width:300px;height:100px' srcdoc=\"<body style='margin:0;font:16px/20px sans-serif'>~{<p style=margin:0>inner ~D</p>~}\"></iframe>~{<p style='margin:0'>line ~D</p>~}<script>var fw, log = []; onload = () => { fw = f.contentWindow; fw.onscroll = () => log.push('f' + fw.scrollY) }; onscroll = () => log.push('w' + scrollY)</script></body>"
+                         (loop for i below 30 collect i) (loop for i below 100 collect i)))
+                '("wait 50"
+                  "eval fw.scrollTo(0, 100); log.length = 0; ''"
+                  "mouse-down 20 66" "mouse-up 20 66"
+                  "eval fw.getSelection().anchorNode.data"
+                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "mouse-down 20 66" "mouse-move 20 186" "wait 50"
+                  "eval [log.join(' '), scrollY, fw.getSelection().focusNode.data].join()"
+                  "mouse-up 20 186" "click 600 500"
+                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "mouse-down 20 66" "mouse-move 20 150" "wait 50"
+                  "eval log.join(' ')"
+                  "mouse-up 20 150" "click 600 500"
+                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "mouse-down 20 300" "mouse-move 20 640" "wait 50"
+                  "eval [log.join(' '), fw.scrollY].join()"
+                  "mouse-up 20 640"))))
+    ;; 186 is 30 px below the frame: 51 a step; 150 is 6 px inside: 15; 640
+    ;; is 40 px below the window: 61 (the page, under the pointer)
+    (is-equal '("inner 5" "f51 f102 f153,0,inner 14" "f15 f30 f45" "w61 w122 w183,0")
               (remove "" lines :test #'string=))))
 
 #-clysm

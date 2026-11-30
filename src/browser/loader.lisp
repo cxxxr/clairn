@@ -1381,19 +1381,26 @@ file; NIL for none (svg-paint.lisp).")
       (lambda (element x y)
         (let ((page (handler-case (frame-page-laid-out element) (error () nil))))
           (and page (page-boxes page)
-               (clairn.layout:hit-test (page-boxes page) x y)))))
+               ;; (X, Y in its viewport: the document may be scrolled)
+               (clairn.layout:hit-test (page-boxes page) (+ x (page-scroll-x page))
+                                       (+ y (page-scroll-y page))
+                                       :scroll-x (page-scroll-x page)
+                                       :scroll-y (page-scroll-y page))))))
 
 (defvar *frame-depth* 0)
 
 (defun frame-display-list (element)
-  "The display list of the document in the iframe ELEMENT, or NIL."
+  "The display list of the document in the iframe ELEMENT, or NIL; how far
+it is scrolled, across and down, as two more values."
   (when (< *frame-depth* 3)
     (let ((*frame-depth* (1+ *frame-depth*)))
       (handler-case
        (let ((page (frame-page-laid-out element)))
          (and page (page-boxes page)
               (let ((items (paint-page page)))
-                (and (plusp (length items)) items)))) (error () nil)))))
+                (and (plusp (length items))
+                     (values items (page-scroll-x page) (page-scroll-y page))))))
+        (error () nil)))))
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
