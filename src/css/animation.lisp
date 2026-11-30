@@ -1052,13 +1052,32 @@ easing value) sorted by offset."
               (sample-property i frames progress under (anim-keyframe-easing a)))))
     (apply-keyframe-vars a style progress engine)))
 
-(defun interpolate-registered (syntax a b p)
-  "Between the values A and B of a registered custom property of the type SYNTAX."
-  (ecase syntax
-    ((:length :number :percentage :angle) (lerp a b p))
+(defun interpolate-registered-item (type a b p)
+  "Between the values A and B of the TYPE of a syntax, or :FAIL."
+  (case type
+    ((:length :number :percentage :angle :time :resolution) (lerp a b p))
     (:integer (floor (+ (lerp a b p) 0.5d0)))
     (:length-percentage (cons (lerp (car a) (car b) p) (lerp (cdr a) (cdr b) p)))
-    (:color (interpolate-color a b p))))
+    (:color (interpolate-color a b p))
+    ((:transform-function :transform-list) (interpolate-transform a b p))
+    (t :fail)))
+
+(defun interpolate-registered (syntax a b p)
+  "Between the computed values A and B (REGISTERED-COMPUTE) of a registered
+custom property of SYNTAX, or :FAIL when they do not interpolate (other
+components of the syntax, lists of other lengths, or a type without it)."
+  (if (/= (car a) (car b))
+      :fail
+      (destructuring-bind (type multiplier . ident) (nth (car a) syntax)
+        (declare (ignore ident))
+        (if (and multiplier (not (eq type :transform-list)))
+            (if (/= (length (cdr a)) (length (cdr b)))
+                :fail
+                (let ((items (mapcar (lambda (x y) (interpolate-registered-item type x y p))
+                                     (cdr a) (cdr b))))
+                  (if (member :fail items) :fail (cons (car a) items))))
+            (let ((v (interpolate-registered-item type (cdr a) (cdr b) p)))
+              (if (eq v :fail) :fail (cons (car a) v)))))))
 
 (defun apply-keyframe-vars (a style progress &optional engine)
   "Sets the custom properties of the keyframes of A at PROGRESS on STYLE.
@@ -1095,22 +1114,25 @@ property takes the underlying value."
                  (local (if (zerop span) 1d0 (/ (- progress (car from)) span)))
                  (registered (and registry (gethash name registry)))
                  (syntax (and registered (registered-syntax registered)))
-                 (typed (and syntax (not (member syntax '(:universal :other)))
+                 ;; (a pair of values that does not interpolate changes at
+                 ;; the middle, given as computed values)
+                 (typed (and syntax (not (eq syntax :universal))
                              (flet ((typed (frame)
-                                      (registered-typed-value
+                                      (registered-compute
                                        syntax (if (cddr frame)
                                                   (second (cddr frame))
                                                   (lookup-var vars name)))))
                                (let ((x (typed from)) (y (typed to)))
                                  (and x y
-                                      (let ((text (registered-typed-text
-                                                   syntax
-                                                   (interpolate-registered
-                                                    syntax x y
-                                                    (apply-easing (or (second from)
-                                                                      (anim-keyframe-easing a)
-                                                                      :linear)
-                                                                  local)))))
+                                      (let* ((v (interpolate-registered
+                                                 syntax x y
+                                                 (apply-easing (or (second from)
+                                                                   (anim-keyframe-easing a)
+                                                                   :linear)
+                                                               local)))
+                                             (text (registered-value-text
+                                                    syntax
+                                                    (if (eq v :fail) (if (< local 0.5d0) x y) v))))
                                         (list* name (registered-text-values text) text)))))))
                  (entry (or typed (cddr (if (< local 0.5d0) from to)))))
             (when entry (push entry chosen))))
@@ -1133,11 +1155,20 @@ property takes the underlying value."
         (declare (ignore phase active-time))
         (setf (anim-last-sample a) (list iteration progress))
         (when progress
-          (if (eq (anim-kind a) :css-transition)
-              (setf (svref style (anim-property a))
-                    (values (interpolate-property (anim-property a) (anim-from a) (anim-to a)
-                                                  progress)))
-              (apply-keyframe-anim a style engine element parent-style entries base progress)))))))
+          (cond ((not (eq (anim-kind a) :css-transition))
+                 (apply-keyframe-anim a style engine element parent-style entries base progress))
+                ((stringp (anim-property a))
+                 ;; (a registered custom property)
+                 (let ((name (anim-property a))
+                       (text (custom-transition-text a progress)))
+                   (when text
+                     (setf (svref style +custom-properties+)
+                           (make-element-vars (list (list* name (registered-text-values text) text))
+                                              (svref style +custom-properties+))))))
+                (t
+                 (setf (svref style (anim-property a))
+                       (values (interpolate-property (anim-property a) (anim-from a) (anim-to a)
+                                                     progress))))))))))
 
 (defun composite-order (anims)
   "ANIMS in the order their effects apply: CSS animations (by their place in
@@ -1169,13 +1200,15 @@ animation-name), animations of scripts, then transitions (they win)."
 (defun transition-parameters (style)
   "For STYLE: a vector, by property index, of (duration delay easing
 allow-discrete) in ms for the properties it transitions (NIL for the
-others), or NIL when it transitions none."
+others), or NIL when it transitions none.  Second value: those of the
+custom properties, a list of (name . parameters), the name :ALL for all."
   (let ((names (svref style +transition-property+))
         (durations (svref style +transition-duration+))
         (delays (svref style +transition-delay+))
         (easings (svref style +transition-timing-function+))
         (behaviors (svref style +transition-behavior+))
-        (table nil))
+        (table nil)
+        (custom '()))
     (when (and (consp names)
                (or (some (lambda (d) (and (realp d) (plusp d))) durations)
                    (some (lambda (d) (and (realp d) (plusp d))) delays)))
@@ -1186,6 +1219,8 @@ others), or NIL when it transitions none."
                                    (* 1000d0 (dfloat (or (nth-cyclic delays i) 0d0)))
                                    (or (nth-cyclic easings i) :ease)
                                    (eq (nth-cyclic behaviors i) :allow-discrete))))
+                 (when (and (stringp name) (or (string= name "all") (string-prefix-p "--" name)))
+                   (push (cons (if (string= name "all") :all name) params) custom))
                  (when indices
                    (unless table (setf table (make-array +prop-count+ :initial-element nil)))
                    (if (eq indices :all)
@@ -1194,11 +1229,74 @@ others), or NIL when it transitions none."
                                          (not (and (fourth params) (= j +display+))))
                                do (setf (svref table j) params))
                        (dolist (j indices) (setf (svref table j) params)))))))
-    table))
+    (values table (nreverse custom))))
 
 (defun transition-of (element index &optional pseudo)
-  (find-if (lambda (a) (and (markup-anim-p a :css-transition) (eql (anim-property a) index)))
+  "The transition of the property INDEX (the name of a custom property) of ELEMENT."
+  (find-if (lambda (a) (and (markup-anim-p a :css-transition) (equal (anim-property a) index)))
            (element-anims element pseudo)))
+
+;;; The transitions of registered custom properties (@property): the
+;;; property of the transition is the name, its ends are computed values
+;;; (REGISTERED-COMPUTE), and the value is set on the custom properties of
+;;; the style (ANIMATE-WITH-VARS computes the style again with it).
+
+(defun custom-transition-value (a progress)
+  "The computed value of the transition A of a custom property at PROGRESS."
+  (let* ((registered (gethash (anim-property a) (registered-properties (anim-engine a))))
+         (syntax (and registered (registered-syntax registered)))
+         (v (if (and syntax (not (eq syntax :universal)))
+                (interpolate-registered syntax (anim-from a) (anim-to a) progress)
+                :fail)))
+    (values (if (eq v :fail) (if (< progress 0.5d0) (anim-from a) (anim-to a)) v)
+            syntax)))
+
+(defun custom-transition-text (a progress)
+  (multiple-value-bind (value syntax) (custom-transition-value a progress)
+    (and (consp syntax) (registered-value-text syntax value))))
+
+(defun update-custom-transitions (engine element old base now custom pseudo)
+  "Start, replace and cancel the transitions of the registered custom
+properties of ELEMENT whose style changes from OLD to BASE.  CUSTOM: the
+second value of TRANSITION-PARAMETERS."
+  (let ((registry (registered-properties engine))
+        (same-generation (eql (svref old +-clairn-generation+) (engine-generation engine)))
+        (*em* (let ((size (svref base +font-size+))) (if (realp size) size 16d0)))
+        (*rem* (engine-root-font-size engine))
+        (*vw* (engine-width engine))
+        (*vh* (engine-height engine)))
+    (flet ((params-of (name)
+             (cdr (or (assoc name custom :test #'equal) (assoc :all custom)))))
+      (maphash
+       (lambda (name registered)
+         (let ((params (params-of name))
+               (syntax (registered-syntax registered))
+               (tr (transition-of element name pseudo)))
+           (cond
+             ((or (null params) (eq syntax :universal))
+              (when tr (cancel-anim tr) (setf (anim-markup tr) nil)))
+             (t
+              (let ((a (registered-compute syntax (lookup-var (svref old +custom-properties+) name)))
+                    (b (registered-compute syntax (lookup-var (svref base +custom-properties+) name))))
+                (cond
+                  ((or (null a) (null b)))
+                  ((and (null tr) (equalp a b)))
+                  ((and tr (equalp (anim-to tr) b)))
+                  (t
+                   (let ((from (if tr
+                                   (let* ((time (anim-sample-time tr now))
+                                          (progress (and (not (eq time :skip))
+                                                         (nth-value 3 (anim-timing tr time)))))
+                                     (if progress (custom-transition-value tr progress) (anim-to tr)))
+                                   a)))
+                     (when tr (cancel-anim tr) (setf (anim-markup tr) nil))
+                     (when (and same-generation
+                                (plusp (+ (first params) (second params)))
+                                (not (equalp from b))
+                                (or (fourth params)
+                                    (not (eq (interpolate-registered syntax from b 0.5d0) :fail))))
+                       (start-transition engine element name from b params now tr pseudo))))))))))
+       registry))))
 
 (defun anim-shown-value (a now)
   "The value that the transition A shows now."
@@ -1224,7 +1322,8 @@ others), or NIL when it transitions none."
           (when (minusp delay) (setf delay (* delay shortening)))
           (setf duration (* duration shortening))))
       (let ((a (new-anim engine :css-transition element :pseudo pseudo
-                         :name (prop-name (svref *props* index)) :property index
+                         :name (if (stringp index) index (prop-name (svref *props* index)))
+                         :property index
                          :from from :to to :reversing-start reversing-start
                          :shortening shortening :duration duration :delay delay
                          :easing easing :fill :backwards :start-time now)))
@@ -1235,15 +1334,18 @@ others), or NIL when it transitions none."
   "Start, replace and cancel the transitions of ELEMENT (of its
 pseudo-element PSEUDO), whose style changes from OLD to BASE (computed
 values without animations)."
-  (let ((table (transition-parameters base))
-        (running (remove-if-not (lambda (a) (markup-anim-p a :css-transition))
-                                (element-anims element pseudo)))
-        (same-generation (eql (svref old +-clairn-generation+) (engine-generation engine))))
+  (multiple-value-bind (table custom) (transition-parameters base)
+   (let ((running (remove-if-not (lambda (a) (markup-anim-p a :css-transition))
+                                 (element-anims element pseudo)))
+         (same-generation (eql (svref old +-clairn-generation+) (engine-generation engine))))
     ;; transitions of properties that are no longer transitioned
     (dolist (a running)
-      (unless (and table (svref table (anim-property a)))
+      (unless (or (stringp (anim-property a)) (and table (svref table (anim-property a))))
         (cancel-anim a)
         (setf (anim-markup a) nil)))
+    ;; (of the registered custom properties)
+    (when (or custom (some (lambda (a) (stringp (anim-property a))) running))
+      (update-custom-transitions engine element old base now custom pseudo))
     (when table
       (loop for i from 2 below +prop-count+
             for params = (svref table i)
@@ -1263,7 +1365,7 @@ values without animations)."
                                    ;; (discrete values with allow-discrete)
                                    (or (fourth params)
                                        (nth-value 1 (interpolate-property i from b 0.5d0))))
-                          (start-transition engine element i from b params now tr pseudo))))))))))
+                          (start-transition engine element i from b params now tr pseudo)))))))))))
 
 ;;; ---- CSS animations
 

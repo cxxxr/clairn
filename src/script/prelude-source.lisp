@@ -3031,7 +3031,15 @@ def(\"CSS\", {
 supports(a, b) { return b === undefined ? $host.cssSupports(String(a)) : $host.cssSupports(String(a), String(b)); },
 escape(s) { return $host.cssEscape(String(s)); },
 px: (n) => ({ value: n, unit: \"px\", toString: () => n + \"px\" }),
-registerProperty: noop, highlights: new Map(),
+registerProperty(d) {
+const fail = (m) => { throw new TypeError(\"Failed to execute 'registerProperty' on 'CSS': \" + m); };
+if (d === null || (typeof d !== \"object\" && typeof d !== \"function\")) fail(\"parameter 1 is not of type 'PropertyDefinition'.\");
+if (d.name === undefined) fail(\"required member name is undefined.\");
+if (d.inherits === undefined) fail(\"required member inherits is undefined.\");
+$host.cssRegisterProperty(String(d.name), d.syntax === undefined ? \"*\" : String(d.syntax), !!d.inherits,
+d.initialValue === undefined ? undefined : String(d.initialValue));
+},
+highlights: new Map(),
 });
 const hex = (n, w) => n.toString(16).padStart(w, \"0\");
 const cryptoError = (name, message) => new DOMException(message || \"The operation failed for an operation-specific reason\", name);

@@ -725,6 +725,32 @@ NIL for one that is not given."
              (ascii-downcase property)
              (clairn.css:component-values-from-string (str value))))) (error () nil))))
 
+(defnative "cssRegisterProperty" ((name :str) (syntax :str) (inherits :bool) &optional initial)
+  ;; CSS.registerProperty(): kept in the plist of the document, where
+  ;; CLAIRN.CSS::REGISTERED-PROPERTIES finds it (above @property)
+  (let ((document (window-document *window*)))
+    (unless (string-prefix-p "--" name)
+      (dom-throw "SyntaxError" "The name provided is not a custom property name."))
+    (when (find name (getf (node-plist document) :registered-properties)
+                :key #'clairn.css:registered-name :test #'string=)
+      (dom-throw "InvalidModificationError" "The name provided has already been registered."))
+    (let ((registered (clairn.css:build-registered-property
+                       name syntax inherits
+                       (and (not (eq initial :undefined))
+                            (clairn.css:component-values-from-string (str initial))))))
+      (case registered
+        (:syntax (dom-throw "SyntaxError" "The syntax provided is not a valid custom property syntax."))
+        (:initial (dom-throw "SyntaxError"
+                             (if (eq initial :undefined)
+                                 "An initial value must be provided if the syntax is not '*'"
+                                 "The initial value provided does not parse for the given syntax.")))
+        (:dependent (dom-throw "SyntaxError" "The initial value provided is not computationally independent.")))
+      (setf (getf (node-plist document) :registered-properties)
+            (append (getf (node-plist document) :registered-properties) (list registered)))
+      (incf (window-version *window*))
+      (invalidate :sheets nil :rules)
+      :undefined)))
+
 (defnative "cssEscape" ((ident :str))
   (js-string (with-output-to-string (out) (clairn.css:css-escape-ident ident out))))
 

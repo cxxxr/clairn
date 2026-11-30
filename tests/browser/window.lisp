@@ -3203,6 +3203,66 @@ function report() { var d = q('d'); return ['--x','--c','--n','--u','--p','--a',
     (is-equal "30px,rgb(179, 0, 77),3,0,15%,27deg,2,15%|30px,rgb(179, 0, 77),0.3|0px,rgb(179, 0, 77)|0px,0px|10px,10px|0px,0px"
               (browser-js browser "report()"))))
 
+#-clysm
+(deftest registered-custom-properties-compute-and-validate
+  ;; as Chrome: a registered value is computed for its type (2em as px with
+  ;; the font size of the element, which the children inherit); one that
+  ;; does not match is invalid at computed-value time (the initial value,
+  ;; or the parent's of one that inherits); a syntax may have alternatives,
+  ;; lists and keywords; CSS.registerProperty() registers one
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>
+@property --l{syntax:'<length>';inherits:true;initial-value:0px}
+@property --np{syntax:'<length> | <percentage>';inherits:false;initial-value:0px}
+@property --ls{syntax:'<length>+';inherits:false;initial-value:0px}
+@property --lc{syntax:'<length>#';inherits:false;initial-value:1px}
+@property --k{syntax:'small | big';inherits:false;initial-value:small}
+@property --t{syntax:'<transform-list>';inherits:false;initial-value:scale(1)}
+@property --bad{syntax:'<length>';inherits:false}
+@keyframes m{from{--ls:0px 0px;--np:0px;--t:translateX(0px)}to{--ls:10px 20px;--np:50%;--t:translateX(100px)}}
+#a{font-size:10px;--l:2em;--np:50%;--ls:1px 2em;--lc:1px,2px;--k:big;--bad:2em}
+#b{font-size:20px} #c{--l:red;--np:red;--k:huge;--lc:initial}
+#d{animation:m 10s linear paused -3s}</style>
+<div id=a><div id=b></div><div id=c></div></div><div id=d></div>
+<script>function v(i, names) { var s = getComputedStyle(document.getElementById(i)); return names.map(n => s.getPropertyValue(n)).join(',') }
+function t(f) { try { f(); return 'ok' } catch (e) { return e.name } }</script>")))
+    (is-equal "20px,50%,1px 20px,1px, 2px,big,2em"
+              (browser-js browser "v('a', ['--l','--np','--ls','--lc','--k','--bad'])"))
+    (is-equal "20px,0px,0px,small" (browser-js browser "v('b', ['--l','--np','--ls','--k'])"))
+    (is-equal "20px,0px,small,1px" (browser-js browser "v('c', ['--l','--np','--k','--lc'])"))
+    (is-equal "0px,scale(1)" (browser-js browser "v('d', ['--l']) + ',' + v('a', ['--t'])"))
+    (is-equal "3px 6px,0px,translateX(30px)" (browser-js browser "v('d', ['--ls','--np','--t'])"))
+    (is-equal "ok,5px,7px,InvalidModificationError,SyntaxError,SyntaxError,SyntaxError,TypeError,SyntaxError"
+              (browser-js browser "[t(() => CSS.registerProperty({name:'--r', syntax:'<length>', inherits:false, initialValue:'5px'})),
+ v('a', ['--r']),
+ (document.getElementById('a').style.setProperty('--r', '7px'), v('a', ['--r'])),
+ t(() => CSS.registerProperty({name:'--r', inherits:false})),
+ t(() => CSS.registerProperty({name:'--s', syntax:'<foo>', inherits:false, initialValue:'1px'})),
+ t(() => CSS.registerProperty({name:'--s', syntax:'<length>', inherits:false, initialValue:'1em'})),
+ t(() => CSS.registerProperty({name:'--s', syntax:'<length>', inherits:false})),
+ t(() => CSS.registerProperty({name:'--s', syntax:'<length>', initialValue:'1px'})),
+ t(() => CSS.registerProperty({name:'s', inherits:false}))].join(',')"))))
+
+#-clysm
+(deftest registered-custom-properties-transition
+  ;; a registered custom property transitions by its type (named in
+  ;; transition-property, or with all), and var() of it takes the value
+  ;; (as Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>
+@property --x{syntax:'<length>';inherits:false;initial-value:0px}
+#b{--x:0px;width:var(--x);transition:--x 10s linear} #b.on{--x:100px}
+#c{--x:0px;transition:all 10s linear} #c.on{--x:50px}
+#d{--u:0px;transition:--u 10s linear} #d.on{--u:50px}</style>
+<div id=b></div><div id=c></div><div id=d></div><script>
+for (var e of [b, c, d]) getComputedStyle(e).width;
+for (var e of [b, c, d]) e.classList.add('on');
+var r = [];
+for (var a of document.getAnimations()) { a.pause(); a.currentTime = 3000 }
+r.push(document.getAnimations().map(a => a.transitionProperty).join(' '), getComputedStyle(b).getPropertyValue('--x'),
+       getComputedStyle(b).width, getComputedStyle(c).getPropertyValue('--x'), getComputedStyle(d).getPropertyValue('--u'))</script>")))
+    (is-equal "--x --x,30px,30px,15px,50px" (browser-js browser "r.join()"))))
+
 ;;; ---- requests: Referer, Origin and SameSite cookies (a fake network)
 
 (defun fake-site-transport (routes log)

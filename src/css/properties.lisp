@@ -514,6 +514,39 @@ or first/last baseline."
                                     (mapcar #'list (split-on-ws args)))))))
             (push (cons (keyword-of (fn-name v)) args) result))))))
 
+;; the names of the transform functions as Chrome prints them
+(defparameter *transform-function-names*
+  '((:translatex . "translateX") (:translatey . "translateY") (:translatez . "translateZ")
+    (:scalex . "scaleX") (:scaley . "scaleY") (:scalez . "scaleZ")
+    (:rotatex . "rotateX") (:rotatey . "rotateY") (:rotatez . "rotateZ")
+    (:skewx . "skewX") (:skewy . "skewY")))
+
+(defun transform-list-string (value)
+  "The computed transform VALUE (a list of (function arg ...)) as text:
+translateX(10px) rotate(10deg), as Chrome prints the computed value."
+  (join-strings
+   (mapcar (lambda (f)
+             (let* ((kind (car f))
+                    (name (or (cdr (assoc kind *transform-function-names*))
+                              (string-downcase (symbol-name kind))))
+                    ;; (a bare number is a length, but in the functions that
+                    ;; take numbers)
+                    (numbers (member kind '(:scale :scalex :scaley :scalez :scale3d
+                                            :matrix :matrix3d :rotate3d))))
+               (format nil "~A(~{~A~^, ~})" name
+                       (mapcar (lambda (arg)
+                                 (cond ((and (consp arg) (eq (car arg) :deg))
+                                        (concat (format-px (cdr arg)) "deg"))
+                                       ((realp arg)
+                                        (if numbers (format-px arg) (concat (format-px arg) "px")))
+                                       (t (serialize-value arg))))
+                               (if (and (eq kind :skew) (null (cddr f)))
+                                   ;; (skew(x) as skew(x, 0deg))
+                                   (list (second f) (cons :deg 0))
+                                   (cdr f))))))
+           value)
+   " "))
+
 (defun p-translate (values)
   "none, or one to three lengths (the first two may be percentages): a
 list (x y)."

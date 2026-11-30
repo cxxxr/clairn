@@ -73,6 +73,10 @@ the keyframe at that offset, or in one added (composite replace)."
                      (computed-value-string s prop))
                    "")))
       ;; a transition: from its start value to its end value
+      (when (and (eq (anim-kind a) :css-transition) (stringp (anim-property a)))
+        (return-from animation-keyframes-for-script
+          (list (list 0 "linear" "auto" (list (cons (anim-property a) (custom-transition-text a 0d0))))
+                (list 1 "linear" "auto" (list (cons (anim-property a) (custom-transition-text a 1d0)))))))
       (when (eq (anim-kind a) :css-transition)
         (let ((prop (svref *props* (anim-property a))))
           (return-from animation-keyframes-for-script
@@ -424,7 +428,7 @@ is to wait for that: ANIM-NEXT-DELAY)."
 
 (defun anim-properties (a)
   "The indices of the properties that the keyframes of A (or the transition A) set."
-  (let ((indices (and (anim-property a) (list (anim-property a))))
+  (let ((indices (and (integerp (anim-property a)) (list (anim-property a))))
         (style (and (anim-target a) (anim-target-style a))))
     (dolist (kf (anim-frames a) indices)
       (dolist (pair (keyframe-decls-for kf style))

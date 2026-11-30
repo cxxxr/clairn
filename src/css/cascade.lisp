@@ -495,15 +495,23 @@ one (and lose to them when important)."
 
 (defun registered-properties (engine)
   "The registered custom properties of ENGINE: a table of name ->
-REGISTERED-PROPERTY (the last valid @property of a name)."
+REGISTERED-PROPERTY (the last valid @property of a name, or the one of
+CSS.registerProperty(), in the plist of the document)."
   (let ((index (ensure-index engine)))
     (or (index-registered index)
         (setf (index-registered index)
               (let ((table (make-hash-table :test 'equal)))
-                (dolist (rule (reverse (index-property-rules index)) table)
+                (dolist (rule (reverse (index-property-rules index)))
                   (let ((registered (parse-property-rule rule)))
                     (when registered
-                      (setf (gethash (registered-name registered) table) registered)))))))))
+                      (setf (gethash (registered-name registered) table) registered))))
+                ;; (CSS.registerProperty(), above @property)
+                (let ((document (engine-document engine)))
+                  (when document
+                    (dolist (registered (getf (clairn.dom:node-plist document)
+                                              :registered-properties))
+                      (setf (gethash (registered-name registered) table) registered))))
+                table)))))
 
 ;;; ---- initial and inherited styles
 
@@ -789,12 +797,15 @@ below the important ones (the values of a keyframe of an animation)."
           (root (and (not pseudo)
                      (clairn.dom:document-p (clairn.dom:node-parent element))))
           (pending-cache '())
-          (dark nil))
+          (dark nil)
+          (registry nil)               ; the registered custom properties
+          (own-vars nil))              ; the VARS made for this element
       (declare (simple-vector style))
       ;; (the registered custom properties: the initial values at the root,
       ;; and of those that do not inherit, before the declarations)
       (let ((registered (and engine (registered-properties engine))))
         (when (and registered (plusp (hash-table-count registered)))
+          (setf registry registered)
           (let ((parent-vars (and parent (svref parent +custom-properties+))))
             (maphash (lambda (name r)
                        (when (and (or (null parent) (not (registered-inherits r)))
@@ -803,12 +814,14 @@ below the important ones (the values of a keyframe of an animation)."
                                                                   (registered-initial-text r)))))))
                      registered))))
       (when custom
-        (setf (svref style +custom-properties+)
-              (make-element-vars (nreverse custom) (svref style +custom-properties+))))
+        (setf own-vars (make-element-vars (nreverse custom) (svref style +custom-properties+)
+                                          registry)
+              (svref style +custom-properties+) own-vars))
       ;; (the custom properties with their animated values: var() of them
       ;; takes those, ANIMATE-WITH-VARS)
       (when *animated-custom-properties*
-        (setf (svref style +custom-properties+) *animated-custom-properties*))
+        (setf own-vars nil
+              (svref style +custom-properties+) *animated-custom-properties*))
       (let ((*em* (if parent (svref parent +font-size+) 16d0))
             (*rem* (engine-root-font-size engine))
             (*vw* (engine-width engine))
@@ -891,6 +904,10 @@ below the important ones (the values of a keyframe of an animation)."
           (when root
             (setf (engine-root-font-size engine) *em*
                   *rem* *em*))
+          ;; (the registered custom properties of the element, computed
+          ;; with its font size)
+          (when (and own-vars registry)
+            (compute-registered-vars own-vars registry))
           (when (svref cascaded +line-height+) (compute +line-height+))
           (let ((lh (svref style +line-height+)))
             (setf *line-height-px*
@@ -1255,39 +1272,6 @@ features by tag, each with its value unless it is 1."
                                 (format nil "\"~A\" ~A" (car f) (cdr f))))
                           (stable-sort (nreverse features) #'string< :key #'car))
                   ", ")))
-
-;; the names of the transform functions as Chrome prints them
-(defparameter *transform-function-names*
-  '((:translatex . "translateX") (:translatey . "translateY") (:translatez . "translateZ")
-    (:scalex . "scaleX") (:scaley . "scaleY") (:scalez . "scaleZ")
-    (:rotatex . "rotateX") (:rotatey . "rotateY") (:rotatez . "rotateZ")
-    (:skewx . "skewX") (:skewy . "skewY")))
-
-(defun transform-list-string (value)
-  "The computed transform VALUE (a list of (function arg ...)) as text:
-translateX(10px) rotate(10deg), as Chrome prints the computed value."
-  (join-strings
-   (mapcar (lambda (f)
-             (let* ((kind (car f))
-                    (name (or (cdr (assoc kind *transform-function-names*))
-                              (string-downcase (symbol-name kind))))
-                    ;; (a bare number is a length, but in the functions that
-                    ;; take numbers)
-                    (numbers (member kind '(:scale :scalex :scaley :scalez :scale3d
-                                            :matrix :matrix3d :rotate3d))))
-               (format nil "~A(~{~A~^, ~})" name
-                       (mapcar (lambda (arg)
-                                 (cond ((and (consp arg) (eq (car arg) :deg))
-                                        (concat (format-px (cdr arg)) "deg"))
-                                       ((realp arg)
-                                        (if numbers (format-px arg) (concat (format-px arg) "px")))
-                                       (t (serialize-value arg))))
-                               (if (and (eq kind :skew) (null (cddr f)))
-                                   ;; (skew(x) as skew(x, 0deg))
-                                   (list (second f) (cons :deg 0))
-                                   (cdr f))))))
-           value)
-   " "))
 
 ;;; (the values of the scroll and view timelines and their ranges, as Chrome)
 
