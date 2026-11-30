@@ -3483,3 +3483,15 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal 23 (rect "a" "left"))
       (is-equal 45 (rect "b" "left"))
       (is-equal (rect "c" "height") (rect "d" "height")))))
+
+#-clysm
+(deftest scroll-into-view-in-a-frame-scrolls-the-page-around-it
+  ;; as Chrome: scrollIntoView() of an element in a frame scrolls the frame,
+  ;; then the page around it so that the element is in view there too
+  (let ((browser (open-test-browser "<!doctype html><body style='margin:0;height:2000px'><div style='height:50px'>top</div><iframe id=f style='border:0;width:300px;height:200px;display:block' srcdoc=\"<body style='margin:0;height:1000px'><div style='height:30px'></div><div id=b style='height:30px'>bbb</div>\"></iframe>")))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "30,50"
+              (browser-js browser "f.contentDocument.documentElement.scrollTop = 20; f.contentDocument.getElementById('b').scrollIntoView(); [f.contentWindow.scrollY, scrollY].join()"))
+    ;; (block: 'nearest' when it is in view: neither moves)
+    (is-equal "30,50"
+              (browser-js browser "f.contentDocument.getElementById('b').scrollIntoView({block: 'nearest'}); [f.contentWindow.scrollY, scrollY].join()"))))
