@@ -398,12 +398,12 @@ the text nodes it has, in tree order."
     (viewport-rects (nreverse rects))))
 
 (defun range-bounding-rect (r)
-  "x y w h of the union of the rectangles of the range R that are not
-empty (all are: the first one; none: zeros)."
+  "x y w h of the union of the rectangles of the range R that have a width
+and a height (none has: the first one; no rectangles: zeros)."
   (let ((rects (range-client-rects r)) (x0 nil) (y0 nil) (x1 nil) (y1 nil))
     (dolist (q rects)
       (destructuring-bind (x y w h) q
-        (unless (and (zerop w) (zerop h))
+        (unless (or (zerop w) (zerop h))
           (setf x0 (if x0 (min x0 x) x) y0 (if y0 (min y0 y) y)
                 x1 (if x1 (max x1 (+ x w)) (+ x w)) y1 (if y1 (max y1 (+ y h)) (+ y h))))))
     (cond (x0 (values x0 y0 (- x1 x0) (- y1 y0)))
@@ -1016,13 +1016,31 @@ rendered (white space collapsed, line breaks between blocks), as innerText."
           (if (and common (element-p common) (connected-p common) (element-style common))
               (rendered-text common (lambda (node) (range-node-span r node))
                              (not (content-after-p (dom-range-end-node r)
-                                                   (dom-range-end-offset r))))
+                                                   (dom-range-end-offset r)))
+                             ;; a space at the end is rendered when content
+                             ;; follows it in its block (one where the line
+                             ;; wraps too)
+                             (content-after-p (dom-range-end-node r)
+                                              (dom-range-end-offset r) t))
               (range-text r))))))
 
-(defun content-after-p (node offset)
+(defun inline-display-p (element)
+  (let ((style (element-style element)))
+    (and style (member (svref style clairn.css:+display+)
+                       '(:inline :contents :ruby :ruby-text)))))
+
+(defun content-after-p (node offset &optional in-block)
   "True when something is rendered after the boundary point (NODE, OFFSET):
-text that is not only white space, a line break or a replaced element."
-  (let ((root (node-root node)))
+text that is not only white space, a line break or a replaced element.
+IN-BLOCK: only what comes before the end of the block that has the point
+or a line break (a collapsible space there is rendered: it is not at the
+end of its block)."
+  (let ((root (if in-block
+                  (let ((b (if (element-p node) node (node-parent node))))
+                    (loop while (and b (element-p b) (inline-display-p b))
+                          do (setf b (node-parent b)))
+                    (or b (node-root node)))
+                  (node-root node))))
     (labels ((shown-p (element)
                (let ((style (element-style element)))
                  (and style (not (eq (svref style clairn.css:+display+) :none))
@@ -1050,6 +1068,12 @@ text that is not only white space, a line break or a replaced element."
                         (setf n (next-in-tree n root)))
                        ((and (element-p n) (not (shown-p n)))
                         (setf n (next-skipping-children n root)))
+                       ((and in-block (element-p n)
+                             (or (string= (element-local-name n) "br")
+                                 (not (member (svref (element-style n) clairn.css:+display+)
+                                              '(:inline :inline-block :inline-flex :inline-grid
+                                                :inline-table :contents :ruby :ruby-text)))))
+                        (return nil))
                        ((and (element-p n)
                              (or (string= (element-local-name n) "br")
                                  (member (element-local-name n) *replaced-elements*

@@ -1468,7 +1468,8 @@ shown as they end."
                   "eval log.join() + ' ' + t.value"
                   "eval document.activeElement.blur(); 1" "key Ctrl+A"
                   "eval JSON.stringify(getSelection().toString())"))))
-    (is (member "copy:p hello" lines :test #'string=))
+    ;; (the space after "hello" is selected: the drag ends after it)
+    (is (member "copy:p hello " lines :test #'string=))
     ;; (Chrome: the p gives two line breaks before the input)
     (is (member "\"hello world\\n\\n\"" lines :test #'string=))))
 
@@ -1888,6 +1889,26 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
 [a.offsetNode === t, a.offset, z.startContainer === t, z.startOffset, z.collapsed].join(' ')"))))
 
 #-clysm
+(deftest range-rects-of-white-space-that-is-not-drawn
+  ;; as Chrome: a range of only a space where the line wraps has the
+  ;; places of the caret at its two ends (the end of the line, the start
+  ;; of the next), and its bounding rectangle is the first one (it was
+  ;; 0,0); collapsed white space has the place of the caret there.  The
+  ;; text of the selection keeps a space that is rendered (content
+  ;; follows it in its block), not one at the end of a block
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px monospace'><div id=w style='width:100px'>aaaa bbbb cccc dd</div><div id=a>a   b</div><div id=d>aa </div><div>x</div>")))
+    (is-equal "2 true true 0 true true|1 0 true"
+              (browser-js browser "function rg(e, a, b) { var r = document.createRange(); r.setStart(e.firstChild, a); r.setEnd(e.firstChild, b); return r; }
+var r = rg(w, 9, 10), q = r.getClientRects(), b = r.getBoundingClientRect(), l1 = rg(w, 0, 9).getBoundingClientRect(), l2 = rg(w, 10, 11).getBoundingClientRect();
+var c = rg(a, 2, 3).getClientRects();
+[q.length, Math.abs(q[0].left - l1.right) < 0.1, q[0].top === l1.top, q[0].width,
+ q[1].left === l2.left && q[1].top === l2.top, b.left === q[0].left && b.top === q[0].top && b.width === 0].join(' ') + '|' + [c.length, c[0].width, c[0].left > 0].join(' ')"))
+    (is-equal "[\"aaaa bbbb \",\" \",\"\",\"a \",\"aa\"]"
+              (browser-js browser "function sel(e, a, b) { var s = getSelection(); s.setBaseAndExtent(e.firstChild, a, e.firstChild, b); return s.toString(); }
+JSON.stringify([sel(w, 0, 10), sel(a, 1, 2), sel(a, 2, 3), sel(a, 0, 2), sel(d, 0, 3)])"))))
+
+#-clysm
 (deftest the-wait-command-fires-later-timers
   ;; `wait MS` lets that time pass for the scripts: a timer due more than
   ;; a second ahead fires (the loop left those, so wait 5000 never saw a
@@ -2008,7 +2029,8 @@ String(n)"))))
     for (var i = 0; i < t.length; i++) {
       var r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + 1);
       var b = r.getBoundingClientRect();
-      if (b.width === 0 && b.height === 0) continue;
+      // (a space where the line wraps has no width: the caret there)
+      if ((b.width === 0 && b.height === 0) || (b.width === 0 && t.data[i] === ' ')) continue;
       if (top !== null && Math.abs(b.top - top) > 1) { lines.push(cur); cur = ''; }
       top = b.top; cur += t.data[i];
     }

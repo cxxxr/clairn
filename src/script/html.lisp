@@ -439,7 +439,7 @@ value; NIL when layout should use the attributes."
     "object" "svg" "meter" "progress")
   "Elements a selection takes as one thing (Chrome stops a selection after them).")
 
-(defun rendered-text (element &optional span trim)
+(defun rendered-text (element &optional span trim end-space)
   "An approximation of innerText from the computed styles.  SPAN: a
 function of a text node that gives the part of its data to take (start
 and end in characters) or NIL, and of an element, whether it is taken
@@ -448,7 +448,10 @@ text of a selection in Chrome (its TextIterator): a block gives one line
 break before and after it and a p two after it, and a line break is not
 doubled after one that is there.  TRIM: the end of the selection is after
 the last content of the page, which Chrome moves back to the last place
-the caret can be (what comes after it is left out)."
+the caret can be (what comes after it is left out).  END-SPACE: a
+collapsible space at the end is kept (content follows it in its line or
+the line wraps there); a selection that starts after content keeps the
+space at its start too."
   (flush-layout)
   (if (null (element-style element))
       (text-content element)
@@ -506,9 +509,16 @@ the caret can be (what comes after it is left out)."
                             (multiple-value-bind (start end)
                                 (if span (funcall span child) (values 0 (length (text-data child))))
                               (when start
-                                (emit (subseq (text-data child) start end)
-                                      (not (member ws '(:pre :pre-wrap :pre-line
-                                                        :break-spaces)))))))))
+                                (let ((data (text-data child))
+                                      (collapse (not (member ws '(:pre :pre-wrap :pre-line
+                                                                  :break-spaces)))))
+                                  ;; (a space after content before the
+                                  ;; selection is rendered)
+                                  (when (and selection collapse (not any) (eq last-space t)
+                                             (< 0 start (1+ (length data)))
+                                             (not (ascii-whitespace-p (char data (1- start)))))
+                                    (setf last-space nil))
+                                  (emit (subseq data start end) collapse)))))))
                        ((element-p child)
                         (let* ((style (element-style child))
                                (display (and style (svref style clairn.css:+display+)))
@@ -551,7 +561,10 @@ the caret can be (what comes after it is left out)."
                                      ;; line break of leaving it)
                                      (progn (put #\Newline) (setf any t last-space t))
                                      (block-end (string= name "p")))))))))))))
-          (walk element))
+          (walk element)
+          (when (and end-space (eq last-space :pending))
+            (put #\Space)
+            (setf mark (fill-pointer out))))
         (when trim (setf (fill-pointer out) (min mark (fill-pointer out))))
         (coerce out 'simple-string))))
 

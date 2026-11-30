@@ -1142,26 +1142,41 @@ ancestor element that has one."
 (defun text-node-rects (node from to &key (scroll-x 0d0) (scroll-y 0d0))
   "The rectangles (x y w h, page coordinates) of the characters FROM to TO
 of the text NODE, one for each fragment (line) of its text that they
-are in.  FROM = TO: the place of the caret there, a rectangle of no width."
+are in.  FROM = TO: the place of the caret there, a rectangle of no width.
+Characters that are not drawn (collapsed white space, the space where a
+line wraps): the places of the caret at FROM and at TO, as Chrome gives."
+  (if (< from to)
+      (let ((rects '()))
+        (dolist (box (text-node-boxes node))
+          (setf rects (revappend (box-span-rects box (text-offset-map box) from to
+                                                 scroll-x scroll-y)
+                                 rects)))
+        (or (nreverse rects)
+            (let ((a (text-node-rects node from from :scroll-x scroll-x :scroll-y scroll-y))
+                  (b (text-node-rects node to to :scroll-x scroll-x :scroll-y scroll-y)))
+              (append a (remove-if (lambda (r) (member r a :test #'equal)) b)))))
+      (text-node-caret-rects node from scroll-x scroll-y)))
+
+(defun text-node-caret-rects (node from scroll-x scroll-y)
+  "The rectangles of no width (x y w h, page coordinates) where the caret
+is at the character FROM of the text NODE."
   (let ((rects '()))
     (dolist (box (text-node-boxes node))
-      (let ((map (text-offset-map box)))
-        (if (< from to)
-            (setf rects (revappend (box-span-rects box map from to scroll-x scroll-y) rects))
-            (let ((at (or (position-if (lambda (r) (>= r from)) map) (1- (length map)))))
-              (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
-                (dolist (frag (box-fragments box))
-                  (when (and (eq (frag-kind frag) :text)
-                             (<= (frag-start frag) at (frag-end frag)))
-                    (let ((font (frag-font frag)))
-                      (push (list (+ ox (frag-x frag)
-                                     (if (and font (> at (frag-start frag)))
-                                         (clairn.platform:text-width font (box-text box)
-                                                                     (frag-start frag) at)
-                                         0d0))
-                                  (+ oy (frag-y frag)) 0d0 (frag-height frag))
-                            rects))
-                    (return))))))))
+      (let* ((map (text-offset-map box))
+             (at (or (position-if (lambda (r) (>= r from)) map) (1- (length map)))))
+        (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+          (dolist (frag (box-fragments box))
+            (when (and (eq (frag-kind frag) :text)
+                       (<= (frag-start frag) at (frag-end frag)))
+              (let ((font (frag-font frag)))
+                (push (list (+ ox (frag-x frag)
+                               (if (and font (> at (frag-start frag)))
+                                   (clairn.platform:text-width font (box-text box)
+                                                               (frag-start frag) at)
+                                   0d0))
+                            (+ oy (frag-y frag)) 0d0 (frag-height frag))
+                      rects))
+              (return))))))
     (nreverse rects)))
 
 (defun element-rects (element &key (scroll-x 0d0) (scroll-y 0d0))
