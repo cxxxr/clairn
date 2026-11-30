@@ -91,6 +91,29 @@
     (is-equal "c" (js w "[...document.querySelectorAll(':checked')].filter(e => e.localName == 'input').map(e => e.id).join()"))
     (is-equal "u" (js w "document.getElementById('c').checked = false; document.getElementById('u').checked = true; [...document.querySelectorAll('input:checked')].map(e => e.id).join()"))))
 
+;; Issue #42: after the arrow keys moved in the open list, a click on the
+;; select closes the list (as Chrome): the highlighted option is chosen and
+;; the highlight goes, and the list does not open again.
+(deftest select-click-closes-highlighted-list
+  (let* ((w (make-test-window "<!doctype html><body><select id=s><option>A<option>B<option>C</select></body>"))
+         (select (clairn.dom:get-element-by-id (clairn.script:window-document w) "s")))
+    (js w "var log = []; var s = document.getElementById('s'); s.addEventListener('change', () => log.push(s.value))")
+    (clairn.script:user-click w select 5 5)
+    (is (eq select (clairn.script:open-select w)))
+    (clairn.script:user-key w :down)
+    (is-equal '(nil t nil) (mapcar #'second (clairn.script:select-option-labels select)))
+    (clairn.script:user-click w select 5 5)
+    (is (null (clairn.script:open-select w)))
+    (is-equal "B|B" (js w "s.value + '|' + log.join()"))
+    (is (null (getf (clairn.dom:node-plist select) :highlight)))
+    ;; opened again: the chosen option is the highlighted one
+    (clairn.script:user-click w select 5 5)
+    (is (eq select (clairn.script:open-select w)))
+    (is-equal '(nil t nil) (mapcar #'second (clairn.script:select-option-labels select)))
+    (clairn.script:user-key w :up)
+    (clairn.script:user-click w select 5 5)
+    (is-equal "A|B,A" (js w "s.value + '|' + log.join()"))))
+
 (deftest list-box-ctrl-and-shift-clicks
   ;; as Chrome: in a multiple list box a click chooses one option, Ctrl
   ;; adds or takes away the option clicked, and Shift chooses the options

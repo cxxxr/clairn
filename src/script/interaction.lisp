@@ -662,7 +662,9 @@ clicked to it are chosen."
                     ((not (element-p n)) nil)
                   (when (html-named-p n "select") (return n))))
         (open (wdata :open-select window)))
-    (when open (invalidate :control open))
+    ;; the open list closes: what the keys highlighted is chosen (a click on
+    ;; its select closes it too, and does not open it again)
+    (when open (close-select-1 window))
     (when (and select (list-box-p select))
       (setf (wdata :open-select window) nil)
       ;; a list box: the option clicked is chosen (the only one chosen)
@@ -854,13 +856,16 @@ list, and so do Escape and Tab.  True when the key was for the select."
   "The list closes without a click on an entry: what the keys highlighted
 is chosen (as Chrome)."
   (with-window (window)
-    (let ((select (wdata :open-select window)))
-      (when select
-        (setf (wdata :open-select window) nil)
-        (let ((option (getf (node-plist select) :highlight)))
-          (set-select-highlight select nil)
-          (when (and option (connected-p select) (eq (option-select option) select))
-            (choose-option select option)))))))
+    (close-select-1 window)))
+
+(defun close-select-1 (window)
+  (let ((select (wdata :open-select window)))
+    (when select
+      (setf (wdata :open-select window) nil)
+      (let ((option (getf (node-plist select) :highlight)))
+        (set-select-highlight select nil)
+        (when (and option (connected-p select) (eq (option-select option) select))
+          (choose-option select option))))))
 
 (defun select-option-labels (select)
   "What the open list of SELECT shows: a list of (label selected-p disabled-p);

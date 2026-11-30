@@ -848,6 +848,12 @@ closes.  True when the click was for the list."
                (clairn.script:choose-select-option
                 window select (min (1- (length labels)) (floor (- y ly) row)))
                t)
+              ;; a click on the select itself: the page gets it, and its
+              ;; click closes the list (TOGGLE-SELECT-LIST)
+              ((let ((node (pointer-node browser x y)))
+                 (loop for n = node then (clairn.dom:node-parent n)
+                       while n thereis (eq n select)))
+               nil)
               (t (clairn.script:close-select window) nil))))))
 
 (defun draw-selection (browser canvas)
