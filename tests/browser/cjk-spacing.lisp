@@ -1,0 +1,36 @@
+;;;; Tests of the spacing of Japanese text: text-spacing-trim,
+;;;; text-autospace and font-feature-settings.  SBCL only: the pages are
+;;;; laid out, which needs the fonts of the host canvas.
+
+(in-package :clairn.browser.tests)
+
+#-clysm
+(defun span-box (browser id)
+  "The left edge and the width of the element ID, rounded to 1/10 px."
+  (let ((value (browser-js browser (format nil "(() => { const r = document.getElementById('~A').getBoundingClientRect(); return Math.round(r.left * 10) / 10 + ' ' + Math.round(r.width * 10) / 10; })()" id))))
+    (let ((space (position #\Space value)))
+      (list (read-from-string value t nil :end space)
+            (read-from-string value t nil :start (1+ space))))))
+
+#-clysm
+(deftest text-spacing-trim-values
+  ;; 16px: a fullwidth character is 16px wide, a trimmed one 8px
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div style='width:172px'><span id=a>」「</span><span id=b style='text-spacing-trim:space-all'>」「</span></div>
+<div style='width:172px;text-spacing-trim:trim-start'><span id=c>「あ」</span>ああああああああ<span id=d>「い」</span>う<br><span id=e>「え」</span></div>
+<div style='width:172px;text-spacing-trim:space-first'><span id=f>「あ」</span>あああああああ<span id=g>「い」</span>う<br><span id=h>「え」</span></div>
+<div style='width:172px'>ああああああああああ<span id=i>「い」</span></div>")))
+    ;; normal: the closing bracket before the opening one is half-width
+    (is-equal '(0 24) (span-box browser "a"))
+    (is-equal '(32) (last (span-box browser "b")))
+    ;; trim-start: at the start of every line
+    (is-equal '(0 40) (span-box browser "c"))
+    (is-equal '(0 40) (span-box browser "d"))
+    (is-equal '(0 40) (span-box browser "e"))
+    ;; space-first: only on a line after a soft wrap
+    (is-equal '(0 48) (span-box browser "f"))
+    (is-equal '(0 40) (span-box browser "g"))
+    (is-equal '(0 48) (span-box browser "h"))
+    ;; normal: not at the start of a line
+    (is-equal '(0 48) (span-box browser "i"))))

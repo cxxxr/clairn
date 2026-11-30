@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>text-spacing-trim</title>
+<style>
+/* text-spacing-trim: space-all sets no punctuation half-width; trim-start
+   also sets an opening bracket at the start of every line half-width,
+   space-first only on a line after a soft wrap (not the first line, nor
+   one after a forced break).  Chrome trims no closing bracket at the end
+   of a line.  (Chrome reuses the shaping of a text that it saw with
+   another value: each div has text of its own.) */
+body { margin: 8px; font: 16px/20px sans-serif; }
+div { width: 172px; margin-bottom: 4px; background: #eee; }
+span { background: #def; }
+</style></head><body>
+<div style="text-spacing-trim:normal">かかかかかかかかかか<span>「き」</span>く<br><span>「け」</span>こ、<span>「さ」</span></div>
+<div style="text-spacing-trim:space-all"><span>「し」</span>すすすすすすすす<span>「せ」</span>そ<br><span>「た」</span>ち、<span>「つ」</span></div>
+<div style="text-spacing-trim:space-first"><span>「て」</span>ととととととととととと<span>「な」</span>に<br><span>「ぬ」</span>ね、<span>「の」</span></div>
+<div style="text-spacing-trim:trim-start"><span>「は」</span>ひひひひひひひひひひひ<span>「ふ」</span>へ<br><span>「ほ」</span>ま、<span>「み」</span></div>
+<div style="text-spacing-trim:trim-start;white-space:pre-line">むむむむむむむむむむ（「め」）もももももももももも「や」
+「ゆ」よ</div>
+<div style="text-spacing-trim:space-first;white-space:pre-line">らららららららららら（「り」）るるるるるるるるるる「れ」
+「ろ」わ</div>
+<div style="text-spacing-trim:trim-start;width:150px">ががががががががが」ぎ</div>
+</body></html>

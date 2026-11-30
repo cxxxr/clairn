@@ -269,6 +269,7 @@ white space as its white-space property says."
          (wrap (and (not (member white-space '(:nowrap :pre)))
                     (not (eq (sref style +text-wrap-mode+) :nowrap))))
          (word-break (sref style +word-break+))
+         (spacing-trim (sref style +text-spacing-trim+))
          ;; hyphens: none: a soft hyphen is no place to break
          (soft-hyphens (not (eq (sref style +hyphens+) :none)))
          ;; T: may be split anywhere; :OVERFLOW: only when it does not
@@ -396,7 +397,8 @@ white space as its white-space property says."
                    (t (emit-space t) (setf *last-char* nil *after-space* nil))))
             (t
              (let* ((next (and (< (1+ i) n) (char raw (1+ i))))
-                    (trim (and (>= code #x3000) (punctuation-trim font *last-char* c next))))
+                    (trim (and (>= code #x3000) (not (eq spacing-trim :space-all))
+                               (punctuation-trim font *last-char* c next))))
                ;; a break opportunity between the previous character and this one
                ;; (no kerning with a punctuation that is trimmed: a font with
                ;; the chws feature, as the canvas of clysm applies it, would
@@ -839,6 +841,59 @@ line (or NIL when it is empty)."
           (incf width (seg-width s))
           (return width)))))
 
+(defun trim-line-start (segment soft)
+  "SEGMENT, a word at the start of a line, with its fullwidth opening
+punctuation set half-width when text-spacing-trim says so: trim-start at
+the start of every line, space-first only when SOFT (the line follows a
+soft wrap: not the first line, nor one after a forced break)."
+  (let ((part (find :text (seg-parts segment) :key #'part-kind)))
+    (if (or (null part) (part-trim part) (part-text part)
+            (>= (part-start part) (part-end part))
+            (not (case (sref (box-style (part-box part)) +text-spacing-trim+)
+                   (:trim-start t)
+                   (:space-first soft)
+                   (t nil))))
+        segment
+        (let* ((box (part-box part))
+               (font (box-font box))
+               (text (box-text box))
+               (start (part-start part))
+               (end (part-end part))
+               (c (char text start))
+               (width (clairn.platform:char-width font c)))
+          (if (or (not (find c *trim-open*))
+                  (< width (* 0.9d0 (clairn.platform:font-size font))))
+              segment
+              (let* ((letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
+                     (half (make-part :text box start (1+ start)
+                                      (+ (* 0.5d0 width) letter-spacing)))
+                     (pieces (list half)))
+                (setf (part-trim half) :open
+                      (part-level half) (part-level part)
+                      (part-ascent half) (part-ascent part)
+                      (part-descent half) (part-descent part))
+                (when (< (1+ start) end)
+                  ;; the rest keeps what the part's width adds to its
+                  ;; shaped text (kerning with the next part)
+                  (let ((rest (make-part :text box (1+ start) end
+                                         (+ (clairn.platform:text-width font text (1+ start) end)
+                                            (* letter-spacing (- end start 1))
+                                            (- (part-width part)
+                                               (clairn.platform:text-width font text start end)
+                                               (* letter-spacing (- end start)))))))
+                    (setf (part-level rest) (part-level part)
+                          (part-ascent rest) (part-ascent part)
+                          (part-descent rest) (part-descent part))
+                    (setf pieces (list half rest))))
+                (let ((trimmed (copy-segment segment))
+                      (parts (loop for p in (seg-parts segment)
+                                   if (eq p part) append pieces
+                                   else collect p)))
+                  (setf (seg-parts trimmed) parts
+                        (seg-width trimmed) (let ((w 0d0))
+                                              (dolist (p parts w) (incf w (part-width p)))))
+                  trimmed)))))))
+
 (defun split-segment (segment available)
   "Split the word SEGMENT so that its first piece fits in AVAILABLE px.
 Returns the two pieces, or NIL when not even one character fits."
@@ -982,6 +1037,7 @@ Returns the lines; their coordinates are relative to the content box."
          (y 0d0)
          (current (make-pending-line))
          (first-line t)
+         (after-forced nil)       ; the previous line ended at a forced break
          (queue segments)
          (content-x (box-content-x box))
          (content-y (box-content-y box)))
@@ -1012,7 +1068,7 @@ Returns the lines; their coordinates are relative to the content box."
                     (fround (* 0.12d0 (clairn.platform:font-size strut-font))))
                    (push line lines)
                    (setf y (+ (line-y line) (line-height line)))))
-               (setf current (make-pending-line) first-line nil))
+               (setf current (make-pending-line) first-line nil after-forced forced))
              (add (segment)
                (push segment (pl-segments current))
                (incf (pl-width current) (seg-width segment)))
@@ -1064,6 +1120,8 @@ Returns the lines; their coordinates are relative to the content box."
                         (setf (part-width (first (seg-parts segment))) (seg-width segment))))
                     (add segment))))
             (:word
+             (when (line-empty-p)
+               (setf segment (trim-line-start segment (not (or first-line after-forced)))))
              (let ((available (available-width)))
                (cond
                  ((or nowrap
@@ -1143,7 +1201,7 @@ Returns the lines; their coordinates are relative to the content box."
             (:block
              ;; a block-level box inside inline content takes its own lines
              (unless (line-empty-p) (finish-line t))
-             (setf current (make-pending-line))
+             (setf current (make-pending-line) after-forced t)
              (let* ((child (seg-box segment))
                     (shift (layout-block-level child content-width definite-height fctx
                                                cx (+ cy y (box-margin-top-of child

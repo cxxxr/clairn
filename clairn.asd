@@ -355,4 +355,5 @@
                (:file "fonts")
                (:file "media")
                (:file "bidi")
+               (:file "cjk-spacing")
                (:file "xml-documents")))
