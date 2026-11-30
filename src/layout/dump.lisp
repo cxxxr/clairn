@@ -581,7 +581,9 @@ index in the text of the node (or in RAW); one more entry for the end."
   "The place in the text nearest to the page coordinates X, Y, where a
 selection made with the mouse starts or ends: a text node and an index in
 its data (in characters), or NIL.  The text is looked for in the element
-under the point, else in its ancestors."
+under the point, else in its ancestors.  A third value is true when the
+point is in the line of that text but to the right of its end (where a
+double click selects the line break in Chrome)."
   (let* ((x (coerce x 'double-float)) (y (coerce y 'double-float))
          (hit (or (hit-test viewport x y :scroll-x scroll-x :scroll-y scroll-y)
                   ;; below the content: the root element
@@ -599,7 +601,9 @@ under the point, else in its ancestors."
                      (dolist (frag (box-fragments box))
                        (when (eq (frag-kind frag) :text)
                          (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
-                           (let ((dy (cond ((< y fy) (- fy y)) ((>= y (+ fy fh)) (- y (+ fy fh)))
+                           ;; (on the bottom edge of a line: below it, in the next)
+                           (let ((dy (cond ((< y fy) (- fy y))
+                                           ((>= y (+ fy fh)) (+ (- y (+ fy fh)) 1d-3))
                                            (t 0d0)))
                                  (dx (cond ((< x fx) (- fx x)) ((> x (+ fx fw)) (- x (+ fx fw)))
                                            (t 0d0))))
@@ -610,7 +614,9 @@ under the point, else in its ancestors."
                (when best
                  (let ((index (frag-offset-at best-box best x best-fx)))
                    (return (values (box-node best-box)
-                                   (aref (text-offset-map best-box) index)))))
+                                   (aref (text-offset-map best-box) index)
+                                   (and (zerop best-dy)
+                                        (> x (+ best-fx (frag-width best))))))))
                (setf element (do ((n (node-parent element) (node-parent n)))
                                  ((or (null n) (and (element-p n) (element-box n))) n)))))))
 

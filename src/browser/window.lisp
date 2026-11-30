@@ -1828,10 +1828,11 @@ or, as auto computes, on an ancestor)."
 (defun page-text-position (view x y)
   "The text node and the character offset in it nearest to the window
 position X, Y (where a selection made with the mouse goes) in the
-document of VIEW, or NIL."
+document of VIEW, or NIL.  A third value: X is to the right of the end of
+that line (TEXT-POSITION-AT)."
   (let ((page (frame-view-page view)))
     (when (and page (page-boxes page))
-      (multiple-value-bind (node offset)
+      (multiple-value-bind (node offset past-end)
           (clairn.layout:text-position-at (page-boxes page)
                                           (+ (- x (frame-view-x view)) (frame-view-sx view))
                                           (+ (- (max y (second (frame-view-clip view)))
@@ -1841,7 +1842,7 @@ document of VIEW, or NIL."
                                           :scroll-y (frame-view-sy view))
         (when (and node (eq (clairn.dom:node-document node) (page-document page))
                    (not (user-select-none-p node)))
-          (values node offset))))))
+          (values node offset past-end))))))
 
 (defun selected-text-at (view node x y)
   "When the press at NODE (X, Y in the window) is on the selected text of
@@ -1881,14 +1882,15 @@ is being made (dragging changes it)."
              control))))
       ((and node (user-select-none-p node)) nil)
       (t
-       (multiple-value-bind (text offset) (page-text-position view x y)
+       (multiple-value-bind (text offset past-end) (page-text-position view x y)
          (cond ((and (not shift)
                      (clairn.script:user-select-in-editing-host window node text))
                 t)
                (text
                 (clairn.script:user-select-at window text offset :extend shift
                                                                   :word (eql count 2)
-                                                                  :paragraph paragraph)
+                                                                  :paragraph paragraph
+                                                                  :past-end past-end)
                 t)
                ((not shift) (clairn.script:user-select-none window) nil)))))))
 

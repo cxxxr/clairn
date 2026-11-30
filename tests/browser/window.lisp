@@ -2493,6 +2493,26 @@ String(n)"))))
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest double-click-right-of-a-line-selects-its-line-break
+  ;; as Chrome (#169): a double click to the right of the end of a line
+  ;; that a <br> or the end of a block ends selects that line break (from
+  ;; the end of the text to the next block), and at the end of the
+  ;; document or of a line that wraps, the word nearest
+  (let* ((html "<body style='margin:0;font:16px/20px monospace'><div id=a>one two<br>three</div><div id=b style='width:130px'>aaaa bbbb cccc dddd</div><p id=c style='margin:0'>end <b>bold</b></p><p id=d style='margin:0'>trail   </p><p id=e style='margin:0'>last</p><script>s=getSelection(); f=n=>n.nodeType==3?n.data:n.id||n.nodeName; p=()=>JSON.stringify(s.toString())+' '+f(s.anchorNode)+'/'+s.anchorOffset+' '+f(s.focusNode)+'/'+s.focusOffset</script>")
+         (lines (flet ((double (x y)
+                         (list (format nil "mouse-down ~D ~D count=1" x y)
+                               (format nil "mouse-up ~D ~D" x y)
+                               (format nil "mouse-down ~D ~D count=2" x y)
+                               (format nil "mouse-up ~D ~D" x y)
+                               "eval p()")))
+                  (script-output (test-data-url html)
+                                 (append (double 600 46) (double 600 66) (double 125 86)
+                                         (double 600 126) (double 600 146) (double 600 166))))))
+    (is-equal '("\"\\n\" a/1 a/2" "\"\\n\" three/5 b/0" "\"cccc\" aaaa bbbb cccc dddd/10 aaaa bbbb cccc dddd/14"
+                "\"\\n\" bold/4 d/0" "\"\\n\" trail   /8 e/0" "\"last\" last/0 last/4")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest selecting-in-an-iframe
   ;; a drag, a triple click and Ctrl+A in a frame select in its document
   (let ((lines (script-output

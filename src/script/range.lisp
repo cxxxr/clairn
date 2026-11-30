@@ -910,10 +910,38 @@ last.  NIL when nothing is shown."
         (multiple-value-bind (en eo) (item-end last)
           (values sn so en eo))))))
 
-(defun user-select-at (window node offset &key extend word paragraph)
+(defun line-break-bounds (node offset)
+  "When the character OFFSET of the text NODE is where its line ends with
+a line break (a <br>, or the end of a block that something follows): the
+line break, as a double click to the right of the line selects it in
+Chrome.  Start node and offset, end node and offset; else NIL."
+  (let* ((root (or (document-body (node-document node)) (document-element (node-document node))))
+         (items (and root (caret-items root)))
+         (i (and items (position node items :key #'cdr))))
+    (multiple-value-bind (start end) (text-visible-span node)
+      (declare (ignore start))
+      (when (and i end (>= offset end) (< (1+ i) (length items))
+                 (not (content-item-p (aref items (1+ i)))))
+        (let ((after (aref items (1+ i))))
+          (if (eq (car after) :br)
+              (let ((br (cdr after)))
+                (values (node-parent br) (node-index br) (node-parent br) (1+ (node-index br))))
+              (let ((next (loop for j from (1+ i) below (length items)
+                                unless (member (car (aref items j)) '(:exit :br))
+                                  return (aref items j))))
+                (when next
+                  (multiple-value-bind (en eo)
+                      (if (eq (car next) :enter)
+                          (values (cdr next) 0)
+                          (values (node-parent (cdr next)) (node-index (cdr next))))
+                    (values node (char-offset-units node (length (text-data node)))
+                            en eo))))))))))
+
+(defun user-select-at (window node offset &key extend word paragraph past-end)
   "The user pressed the main button at the character OFFSET of the text
 NODE: the selection collapses there (WORD: a double click, the word
-there is selected; PARAGRAPH: a triple click, the paragraph; EXTEND:
+there is selected, or the line break when PAST-END, to the right of the
+end of the line; PARAGRAPH: a triple click, the paragraph; EXTEND:
 Shift, the selection goes from its anchor to there)."
   (with-window (window)
     (let ((s (unwrap (selection-object)))
@@ -927,6 +955,10 @@ Shift, the selection goes from its anchor to there)."
            (selection-set s sn so en eo "forward")
            ;; dragging on goes by paragraphs, from this one
            (setf (wdata :select-word window) (list :paragraph sn so en eo))))
+        ((and word past-end (line-break-bounds node offset))
+         (multiple-value-bind (sn so en eo) (line-break-bounds node offset)
+           (selection-set s sn so en eo "forward")
+           (setf (wdata :select-word window) nil)))
         (word
          (multiple-value-bind (start end) (word-bounds (text-data node) offset)
            (let ((start (char-offset-units node start)) (end (char-offset-units node end)))
