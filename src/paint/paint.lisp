@@ -38,7 +38,7 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image*
+           #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image* #:*video-image*
            #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*))
 
@@ -51,6 +51,10 @@
 
 (defvar *canvas-image* nil
   "A function of a <canvas> element that returns the image of its bitmap, or NIL.")
+
+(defvar *video-image* nil
+  "A function of a <video> element that returns the image of the frame it
+shows, or NIL (its poster, or nothing, shows).")
 
 (defvar *frame-items* nil
   "A function of an iframe element: the display list of the document it
@@ -1334,6 +1338,11 @@ bullet is 1px in it)."
                (eq (clairn.dom:element-namespace (box-node box)) :html)
                (string= (clairn.dom:element-local-name (box-node box)) "canvas"))
       (setf image (funcall *canvas-image* (box-node box))))
+    (when (and *video-image* (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
+               (html-named (box-node box) "video"))
+      ;; the frame at the current position, in place of the poster
+      (let ((frame (funcall *video-image* (box-node box))))
+        (when frame (setf image frame))))
     (when (and (visible-p style) (null image) (> cw 0) (> ch 0)
                (html-named (control-element box) "video")
                (media-source-p (box-node box)))

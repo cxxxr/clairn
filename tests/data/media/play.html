@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<style>body { margin: 8px } video { margin: 4px; vertical-align: top }</style>
+<video id=a src="rgb100.webm" muted autoplay loop></video>
+<video id=b src="400x300-red-resize-200x150-green.webm" controls></video>
+<video id=c src="white.webm" width=160 style="border: 1px solid black"></video>
+<p id=o></p>
+<script>
+setTimeout(() => { document.getElementById("b").currentTime = 3; }, 300);
+</script>

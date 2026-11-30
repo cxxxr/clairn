@@ -75,6 +75,8 @@ element of unknown size ends at END."
                   ,@body)))))
 
 (defun codec-keyword (id)
+  ;; a string element may be padded with zero octets
+  (setf id (string-right-trim (list (code-char 0)) id))
   (cond ((string= id "V_VP8") :vp8) ((string= id "V_VP9") :vp9) ((string= id "V_AV1") :av1)
         ((string= id "V_MPEG4/ISO/AVC") :avc)
         ((string= id "A_OPUS") :opus) ((string= id "A_VORBIS") :vorbis)

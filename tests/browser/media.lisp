@@ -4,6 +4,9 @@
 
 (in-package :clairn.browser.tests)
 
+(defparameter +blue-poster+
+  "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22100%22%3E%3Crect width=%22100%22 height=%22100%22 fill=%22blue%22/%3E%3C/svg%3E")
+
 (defparameter +red-poster+
   "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2290%22%3E%3Crect width=%22160%22 height=%2290%22 fill=%22red%22/%3E%3C/svg%3E")
 
@@ -71,3 +74,29 @@
     ;; load() forgets the video until its metadata come again
     (is-equal "300x150"
               (browser-js browser "a.removeAttribute('src'); a.load(); var ra = a.getBoundingClientRect(); ra.width + 'x' + ra.height"))))
+
+#-clysm
+(defun pixel-near-p (pixel r g b)
+  (and (<= (abs (- (ldb (byte 8 16) pixel) r)) 8)
+       (<= (abs (- (ldb (byte 8 8) pixel) g)) 8)
+       (<= (abs (- (ldb (byte 8 0) pixel) b)) 8)))
+
+#-clysm
+(deftest video-paints-its-frame
+  ;; a video without a poster shows its first frame (red); with a poster,
+  ;; the poster until it plays or seeks
+  (let* ((webm (media-data-url "rgb100.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video><video id=b src='~A' poster='~A' width=100 height=100></video>"
+                           webm webm +blue-poster+))))
+    (is (pixel-near-p (page-pixel browser 50 50) 255 0 0))
+    (is-equal #x0000FF (page-pixel browser 50 150))
+    ;; the codec name of white.webm is padded with a zero octet
+    (browser-js browser (format nil "b.insertAdjacentHTML('afterend', \"<video src='~A'></video>\"); 'x'"
+                                (media-data-url "white.webm" "video/webm")))
+    (clairn.browser::browser-run-loop browser)
+    (is (pixel-near-p (page-pixel browser 150 300) 255 255 255))
+    (browser-js browser "b.currentTime = 0.1; 'x'")
+    (clairn.browser::browser-run-loop browser)
+    (is (pixel-near-p (page-pixel browser 50 150) 255 0 0))))

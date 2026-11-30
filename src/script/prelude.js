@@ -3992,6 +3992,7 @@
       t = Math.max(0, t);
       s.time = t;
       s.seeking = true;
+      s.showPoster = false;
       // (as Chrome: the data at the new position are not there until the
       // seek ends; canplay and canplaythrough follow seeked)
       if (s.ready > 1) s.ready = 1;

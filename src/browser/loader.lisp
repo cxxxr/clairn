@@ -1888,6 +1888,7 @@ it is scrolled, across and down, as two more values."
          (*svg-css-engine* (page-engine page))   ; (svg-paint.lisp)
          (clairn.paint:*frame-items* #'frame-display-list)
          (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
+         (clairn.paint:*video-image* #'clairn.script:element-video-image)
          (clairn.paint:*progress-phase* (and live (progress-phase)))
          (clairn.paint:*painted-indeterminate-progress* nil))
     (prog1 (setf (getf (page-data page) :display-list)

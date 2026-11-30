@@ -3782,6 +3782,7 @@ if (isFinite(s.duration)) t = Math.min(t, s.duration);
 t = Math.max(0, t);
 s.time = t;
 s.seeking = true;
+s.showPoster = false;
 if (s.ready > 1) s.ready = 1;
 const g = ++s.seekGen;
 show(e, s);

@@ -62,7 +62,7 @@
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
-   #:host-image-for-url #:host-image-url #:element-canvas-image
+   #:host-image-for-url #:host-image-url #:element-canvas-image #:element-video-image
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state

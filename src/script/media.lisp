@@ -49,6 +49,7 @@ element another resource to try."
              (video (and (clairn.media:media-video-codec media) t)))
          (setf (getf (node-plist element) :media) media
                (getf (node-plist element) :media-time) 0d0)
+         (remf (node-plist element) :video-frame)
          (when (and video width height)
            (setf (getf (node-plist element) :video-size) (cons width height))
            (media-changed element :image))
@@ -66,6 +67,7 @@ element another resource to try."
         (remf (node-plist element) :media)
         (remf (node-plist element) :video-size)
         (remf (node-plist element) :media-time)
+        (remf (node-plist element) :video-frame)
         (setf (getf (node-plist element) :show-poster) t)
         (when had-size (media-changed element :image))))
     :undefined))
@@ -82,3 +84,62 @@ element another resource to try."
                 (getf (node-plist element) :show-poster) poster)
           (media-changed element :paint))))
     :undefined))
+
+;;; ---- the frame to paint
+
+(defun decode-video-frames (media from to)
+  "Decode the frames FROM to TO (indexes of MEDIA-FRAMES) with MEDIA's
+decoder; the RGBA octets, width and height of the last, or NIL."
+  (let ((frames (clairn.media:media-frames media))
+        (data (clairn.media:media-data media))
+        (decoder (car (clairn.media:media-decoder media)))
+        rgba width height)
+    (loop for i from from to to
+          do (let ((frame (aref frames i)))
+               (multiple-value-setq (rgba width height)
+                 (clairn.media:vp8-decode-frame
+                  decoder data :start (clairn.media:frame-offset frame)
+                               :end (+ (clairn.media:frame-offset frame)
+                                       (clairn.media:frame-size frame))))
+               (setf (cdr (clairn.media:media-decoder media)) i)))
+    (and rgba (values rgba width height))))
+
+(defun video-frame-octets (media index)
+  "The RGBA octets, width and height of the frame INDEX of MEDIA, decoded
+from the key frame before it (or on from the frame decoded last)."
+  (let* ((frames (clairn.media:media-frames media))
+         (state (clairn.media:media-decoder media))
+         (start (loop for i downfrom index to 0
+                      when (clairn.media:frame-key (aref frames i)) return i)))
+    (when start
+      (if (and state (cdr state) (<= start (cdr state)) (< (cdr state) index))
+          ;; on from the frame decoded last (no key frame between)
+          (decode-video-frames media (1+ (cdr state)) index)
+          (progn
+            (setf (clairn.media:media-decoder media)
+                  (cons (clairn.media:make-vp8-decoder) nil))
+            (decode-video-frames media start index))))))
+
+(defun element-video-image (element)
+  "For the painter: the platform image of the frame the <video> ELEMENT
+shows (at its current position), or NIL (the poster frame shows, or the
+frames are not decoded)."
+  (let* ((plist (node-plist element))
+         (media (getf plist :media)))
+    (when (and media (eq (clairn.media:media-video-codec media) :vp8)
+               (or (not (getf plist :show-poster t))
+                   (null (get-attribute element "poster"))))
+      (let ((index (clairn.media:frame-index-at media (getf plist :media-time 0d0)))
+            (cached (getf plist :video-frame)))
+        (cond
+          ((null index) nil)
+          ((and cached (eql (car cached) index)) (cdr cached))
+          (t
+           (let ((image (handler-case
+                            (multiple-value-bind (rgba width height) (video-frame-octets media index)
+                              (and rgba (clairn.platform:make-image-from-rgba width height rgba)))
+                          (error ()
+                            (setf (clairn.media:media-decoder media) nil)
+                            nil))))
+             (setf (getf (node-plist element) :video-frame) (cons index image))
+             image)))))))

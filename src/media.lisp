@@ -7,11 +7,13 @@
   (:import-from :clairn/media/container
                 #:media #:media-p #:media-duration #:media-width #:media-height
                 #:media-video-codec #:media-audio-codec #:media-frames
-                #:frame-time #:frame-key #:frame-index-at)
+                #:media-data #:media-decoder
+                #:frame-time #:frame-key #:frame-offset #:frame-size #:frame-index-at)
   (:import-from :clairn/media/demux #:parse-media)
   (:import-from :clairn/media/vp8 #:make-vp8-decoder #:vp8-decode-frame)
   (:export #:media #:media-p #:media-duration #:media-width #:media-height
            #:media-video-codec #:media-audio-codec #:media-frames
-           #:frame-time #:frame-key #:frame-index-at
+           #:media-data #:media-decoder
+           #:frame-time #:frame-key #:frame-offset #:frame-size #:frame-index-at
            #:parse-media
            #:make-vp8-decoder #:vp8-decode-frame))
