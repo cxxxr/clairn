@@ -207,8 +207,9 @@ position changed."
               :history-go (lambda (delta)
                             (setf (browser-pending browser) (list :go delta))
                             (clairn.platform:schedule-tick 0))
-              ;; a frame of the page saved a file
-              :download (lambda (path) (note-download browser path))
+              ;; a frame of the page got a file to save
+              :download (lambda (response suggested)
+                          (request-download browser response suggested))
               :redraw (lambda () (clairn.platform:schedule-tick 0)))))
 
 (defun install-history-hooks (browser page)
@@ -633,10 +634,11 @@ of the page that navigates)."
       nil)))
 
 (defun browser-download (browser condition)
-  "The response that BROWSER-LOAD got is a file: save it; the page stays."
+  "The response that BROWSER-LOAD got is a file: the application saves it
+(REQUEST-DOWNLOAD); the page stays."
   (handler-case
-      (note-download browser (save-download (download-response-response condition)
-                                            (download-response-filename condition)))
+      (request-download browser (download-response-response condition)
+                        (download-response-filename condition))
     (error (e)
       (setf (browser-error browser) (format nil "download failed: ~A" e))))
   nil)
@@ -804,7 +806,8 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
              :close-fn (lambda ()
                          (setf (browser-pending browser) (list :close))
                          (clairn.platform:schedule-tick 0))
-             :focus-fn (lambda () (request-focus browser))))))
+             :focus-fn (lambda () (request-focus browser))
+             :link-click-fn (lambda (&rest keys) (apply #'request-link-click browser keys))))))
 
 (defun browser-name (browser)
   "The window.name of BROWSER (\"\" when its scripts never ran)."
@@ -827,7 +830,8 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
   (setf (browser-cached browser) '()))
 
 (defun browser-discard (browser)
-  "BROWSER is closed (its tab): window.closed is true, the scripts of its pages stop."
+  "BROWSER is closed (the application closed it): window.closed is true, the
+scripts of its pages stop."
   (when (browser-context browser)
     (setf (clairn.script:context-closed (browser-context browser)) t))
   (browser-forget-pages browser))
@@ -873,7 +877,7 @@ window of the page, or NIL."
 (defun click-window (browser node)
   "The window that gets a click on NODE: that of the frame whose document
 NODE is in (a link there goes where its target says: the frame, the page,
-another tab)."
+another browsing context)."
   (let ((top (browser-window browser))
          (page (browser-page browser))
          (document (clairn.dom:node-document node)))
@@ -1001,17 +1005,19 @@ anchoring), the window follows.  True when it did."
 (defun browser-run-loop (browser &key (max-ms 3000))
   "Without a window: let the scripts of the page run until they are idle;
 those of the browsing contexts that run with it too (EMBEDDER-CONTEXTS-FN:
-a tab that a script opened loads)."
+one that a script opened loads)."
   (apply-pending-hover browser)
   (finish-user-scrolls browser)
   (loop repeat 3
-        do (dolist (tab (cons browser (remove browser (related-contexts browser))))
-             (when (member tab (related-contexts browser))
-               (tab-run-loop tab max-ms)))
+        do (dolist (context (cons browser (remove browser (related-contexts browser))))
+             (when (member context (related-contexts browser))
+               (context-run-loop context max-ms)))
            (unless (some #'browser-pending (related-contexts browser)) (return)))
   browser)
 
-(defun tab-run-loop (browser max-ms)
+(defun context-run-loop (browser max-ms)
+  "Without a window: run the scripts of the page of BROWSER, one browsing
+context, until they are idle (up to MAX-MS ms each time)."
   (loop repeat 5
         do (let ((page (browser-page browser)))
              (when (and page (page-loop page))
@@ -1809,19 +1815,21 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
         (:link
          (let ((link (getf press :link)))
            (when (and link (member button '(1 2)) (equal link (link-at browser x y)))
-             (follow-link-without-scripts browser (getf press :element) link
-                                          (getf press :download)
-                                          (cond ((= button 2) (if shift :foreground :background))
-                                                (shift :foreground)
-                                                ((or ctrl meta) :background)))
+             ;; with the middle button or modifier keys the application
+             ;; says whether it opens in a new browsing context
+             (let ((new-context (request-link-click browser :middle (= button 2) :ctrl ctrl
+                                                            :shift shift :alt alt :meta meta)))
+               (when (or new-context (/= button 2))
+                 (follow-link-without-scripts browser (getf press :element) link
+                                              (getf press :download) new-context)))
              t)))
         (t nil)))))
 
-(defun follow-link-without-scripts (browser element link download new-tab)
+(defun follow-link-without-scripts (browser element link download new-context)
   "Follow the link ELEMENT (to LINK) of a page without scripts, in its
-target as with scripts (clairn.script:follow-hyperlink): this tab, a tab
-of that name or a new one.  NEW-TAB: the user asked for a new tab
-(:background, :foreground)."
+target as with scripts (clairn.script:follow-hyperlink): this browsing
+context, one of that name or a new one.  NEW-CONTEXT: the user asked for a
+new browsing context (:background, :foreground: REQUEST-LINK-CLICK)."
   (let* ((referrer (and (browser-page browser) (page-url (browser-page browser))))
          (target (if element (clairn.script:element-target element) ""))
          (lower (ascii-downcase (strip-ascii-whitespace target))))
@@ -1830,8 +1838,8 @@ of that name or a new one.  NEW-TAB: the user asked for a new tab
       (declare (ignore noopener))
       (let ((referrer (and (not noreferrer) referrer)))
         (cond
-          (new-tab
-           (request-open browser link :background (eq new-tab :background)
+          (new-context
+           (request-open browser link :background (eq new-context :background)
                                       :referrer referrer))
           (download (browser-navigate browser link :download download :referrer referrer))
           ((member lower '("" "_self" "_parent" "_top") :test #'string=)
@@ -2438,7 +2446,7 @@ shown: its timers and its loads go on)."
 
 (defun browser-cancel-press (browser)
   "Forget the press of a button that is held (the application took the
-pointer: its tab strip, another tab shown)."
+pointer: its own controls, another browsing context shown)."
   (setf (browser-press browser) nil))
 
 (defun browser-page-event (browser event)

@@ -760,20 +760,6 @@ tree of the XML DOCUMENT, each element with children in a <details>."
 
 ;;; ---- downloads
 
-(defvar *downloads-directory* nil
-  "When true, the directory where downloads are saved (for tests).")
-
-(defun downloads-directory ()
-  "Where downloads are saved: *DOWNLOADS-DIRECTORY*, $CLAIRN_DOWNLOADS, else
-~/Downloads (a string ending in /)."
-  (let ((dir (or *downloads-directory*
-                 (let ((d (clairn.platform:getenv "CLAIRN_DOWNLOADS")))
-                   (and d (plusp (length d)) d))
-                 (let ((home (clairn.platform:getenv "HOME")))
-                   (and home (plusp (length home)) (concat home "/Downloads")))
-                 "Downloads")))
-    (if (string-suffix-p "/" dir) dir (concat dir "/"))))
-
 (defun safe-file-name (name)
   "NAME without what cannot be in a file name (directories, a leading dot)."
   (let ((name (strip-ascii-whitespace
@@ -836,12 +822,13 @@ that of the type replaces it."
                  (concat (subseq name 0 dot) "." (first extensions)))
                 (t name))))))
 
-(defun save-download (response &optional suggested)
-  "Save the body of RESPONSE in the downloads directory (DOWNLOAD-FILE-NAME;
-SUGGESTED: the download attribute of the link); as Chrome, \"name (1).ext\"
-when the name is taken.  The path saved to."
+(defun save-download (response directory &optional suggested)
+  "Save the body of RESPONSE in DIRECTORY (a string ending in /; the
+application chooses it) as DOWNLOAD-FILE-NAME (SUGGESTED: the download
+attribute of the link); as Chrome, \"name (1).ext\" when the name is
+taken.  The path saved to."
   (let* ((name (download-file-name response suggested))
-         (dir (clairn.platform:ensure-directory (downloads-directory)))
+         (dir (clairn.platform:ensure-directory directory))
          (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
          (path (concat dir name)))
     (loop for i from 1
@@ -853,10 +840,6 @@ when the name is taken.  The path saved to."
     (clairn.platform:write-file-octets path (or (clairn.net:response-body response)
                                                 (make-octets 0)))
     path))
-
-(defun fetch-download (url &optional suggested)
-  "Fetch URL (a link with the download attribute SUGGESTED) and save it: the path."
-  (save-download (clairn.net:fetch url) suggested))
 
 ;;; ---- pages
 
@@ -889,7 +872,7 @@ when the name is taken.  The path saved to."
     (if scripting page (load-static-frames page))))
 
 (defvar *page-context* nil
-  "While BROWSER-LOAD makes the page of a tab: the tab's browsing context
+  "While BROWSER-LOAD makes the page of a BROWSER: its browsing context
 (clairn.script), which the window of the page (not those of its frames) gets.")
 
 (defvar *document-referrer* nil

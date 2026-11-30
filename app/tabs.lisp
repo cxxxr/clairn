@@ -2,7 +2,8 @@
 ;;;; (CLAIRN.BROWSER:BROWSER) and what the toolbar shows of it: the text of
 ;;;; the URL field, the downloads.  The tabs answer what the pages ask of
 ;;;; the application (CLAIRN.BROWSER:EMBEDDER): window.open, a link to
-;;;; another target, window.close, a file saved.
+;;;; another target, window.close, a file to save, a link clicked with
+;;;; Ctrl or the middle button.
 
 (defpackage :clairn-app/tabs
   (:use :cl :clairn.util)
@@ -12,6 +13,7 @@
                 #:browser-navigate-soon #:browser-url #:browser-script-context #:browser-discard
                 #:browser-name #:browser-closed-p #:browser-back #:browser-forward)
   (:import-from :clairn-app/zoom #:url-zoom #:zoom-key-command)
+  (:import-from :clairn-app/downloads #:save-to-downloads)
   (:export #:+toolbar-height+ #:tab #:tab-p #:tab-browser #:tab-set #:tab-url-text
            #:tab-url-focus #:tab-status #:tab-downloads #:tab-opener
            #:tab-set-tabs #:tab-set-current #:tab-set-quit #:make-window-tabs
@@ -41,6 +43,15 @@
   "The tabs TAB is in, in their order."
   (tab-set-tabs (tab-set tab)))
 
+(defun link-click-tab (browser &key middle ctrl shift alt meta)
+  "How a link clicked with the middle button or modifier keys opens, as
+Chrome: the middle button or Ctrl (or Meta) in a tab in the background,
+Shift (also with them) in a tab in front (Chrome: a new window)."
+  (declare (ignore browser alt))
+  (cond (middle (if shift :foreground :background))
+        (shift :foreground)
+        ((or ctrl meta) :background)))
+
 (defun tab-embedder (tab)
   "What the page of TAB asks of the application, answered by the tabs."
   (make-embedder
@@ -53,7 +64,12 @@
                 (and found (tab-browser found))))
    :focus-fn (lambda (browser) (declare (ignore browser)) (show-tab tab))
    :close-fn (lambda (browser) (declare (ignore browser)) (close-tab tab))
-   :download-fn (lambda (browser path) (declare (ignore browser)) (push path (tab-downloads tab)))
+   :download-fn (lambda (browser response suggested)
+                  (declare (ignore browser))
+                  (let ((path (save-to-downloads response suggested)))
+                    (push path (tab-downloads tab))
+                    path))
+   :link-click-fn #'link-click-tab
    :url-changed-fn (lambda (browser) (setf (tab-url-text tab) (browser-url browser)))
    :zoom-fn (lambda (browser url) (declare (ignore browser)) (url-zoom url))
    :key-fn (lambda (browser name ctrl alt shift)

@@ -12,7 +12,7 @@
                 #:http-error #:serialize-request #:parse-response #:http-request
                 #:*user-agent* #:*accept-language*)
   (:import-from :clairn/net/profile
-                #:*profile-directory* #:profile-directory #:default-profile-directory
+                #:*profile-directory* #:profile-directory #:directory-name
                 #:register-profile-part #:profile-changed #:save-profile
                 #:write-records #:read-records)
   (:import-from :clairn/net/fetch
@@ -35,6 +35,6 @@
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
            #:*http-transport*
-           #:*profile-directory* #:profile-directory #:default-profile-directory
+           #:*profile-directory* #:profile-directory #:directory-name
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))

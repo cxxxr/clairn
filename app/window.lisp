@@ -16,6 +16,7 @@
                 #:tab-set-current #:tab-set-quit #:make-window-tabs #:show-tab #:close-tab
                 #:switch-tab #:new-tab)
   (:import-from :clairn-app/toolbar #:tab-strip-hit #:draw-tab)
+  (:import-from :clairn-app/profile #:use-window-profile)
   (:export #:window-event #:run-browser))
 
 (in-package :clairn-app/window)
@@ -178,10 +179,7 @@ the window has to be drawn again, and :QUIT when it is to be closed."
 
 (defun run-browser (url &key (width 1280) (height 800) (scripting t))
   "Open a window showing URL and handle its events until it is closed."
-  ;; (the window keeps cookies and localStorage, in CLAIRN_PROFILE or else
-  ;; in the default profile)
-  (unless (clairn.net:profile-directory)
-    (setf clairn.net:*profile-directory* (clairn.net:default-profile-directory)))
+  (use-window-profile)
   (let ((set (make-window-tabs :width width :height height :scripting scripting
                                :live-animations t))
         (saved (clairn.platform:current-time-ms)))

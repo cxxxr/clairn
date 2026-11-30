@@ -2,7 +2,7 @@
 
 (defpackage :clairn
   (:use :cl :clairn.util)
-  (:export #:main #:run-command #:define-command #:*scripting*))
+  (:export #:main #:run-command #:define-command #:*scripting* #:*call-command*))
 
 (in-package :clairn)
 
@@ -10,6 +10,10 @@
 
 (defvar *scripting* t
   "True when the pages run their scripts; the option --nojs turns it off.")
+
+(defvar *call-command* #'funcall
+  "The function that runs a command, called with a function of no arguments:
+the application keeps its profile around it (docs/architecture.md).")
 
 (defun load-page* (url &key (width 1280) (height 720))
   "The page at URL for a command: with scripts (run until the page is idle) or without."
@@ -225,9 +229,7 @@ key NAME, type TEXT, focus-on SELECTOR) took to show (scripts/bench-pages)"
       (return-from run-command nil))
     (let ((*scripting* (and *scripting* (not (member "--nojs" args :test #'string=))))
           (args (remove "--nojs" args :test #'string=)))
-      ;; (cookies and localStorage are kept when CLAIRN_PROFILE names a directory)
-      (unwind-protect (apply (cdr command) args)
-        (clairn.net:save-profile)))
+      (funcall *call-command* (lambda () (apply (cdr command) args))))
     t))
 
 (defun main (&optional (args nil args-p))

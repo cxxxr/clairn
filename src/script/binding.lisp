@@ -60,8 +60,8 @@ or its parent); else the current window."
          (parent (gethash :parent-window (window-data window))))
     (cond ((and parent (eq global (window-js parent))) parent)
           ((find global (gethash :frames (window-data window)) :key #'window-js))
-          ;; the WindowProxy of a tab (context.lisp), or the window (a
-          ;; frame) that opened this tab
+          ;; the WindowProxy of a browsing context (context.lisp), or the
+          ;; window (a frame) that opened this one
           ((proxy-window global))
           ((let ((opener (gethash :opener (window-data window))))
              (and opener (eq global (window-js opener)) opener)))

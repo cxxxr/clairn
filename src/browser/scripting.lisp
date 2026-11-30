@@ -1200,7 +1200,7 @@ XML parser: the report of its first error goes in it."
 (defun frame-response-document (page status headers body final)
   "The FRAME-RESPONSE of the host of PAGE: as the top-level page shows a
 response (an image, text, HTML), but as Chrome shows them in a frame; a
-file to save is saved (the downloads of the browser), and the frame stays."
+file to save goes to the application (REQUEST-DOWNLOAD), and the frame stays."
   (let ((response (clairn.net:make-response :status status :headers headers
                                             :body (or body (make-octets 0)) :url final)))
     (handler-case (multiple-value-bind (html encoding content-type xml)
@@ -1209,10 +1209,9 @@ file to save is saved (the downloads of the browser), and the frame stays."
                     (values :document html content-type xml))
       (download-response (c)
         (handler-case
-            (let ((path (save-download (download-response-response c)
-                                       (download-response-filename c)))
-                  (hook (page-hook (root-page page) :download)))
-              (when hook (funcall hook path)))
+            (let ((hook (page-hook (root-page page) :download)))
+              (when hook
+                (funcall hook (download-response-response c) (download-response-filename c))))
           (error (e)
             (format *error-output* "~&; download failed: ~A~%" e)))
         :download)
@@ -1243,7 +1242,8 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
         ;; (a JSON document is in no-quirks mode, as Chrome's)
         (when content-type
           (setf (getf (clairn.dom:node-plist document) :parser-cannot-change-mode) t))
-        ;; the window of the tab, before its scripts run (its frames have none)
+        ;; the window of the browsing context, before its scripts run (its
+        ;; frames have none)
         (let ((context *page-context*))
           (when context
             (setf *page-context* nil)

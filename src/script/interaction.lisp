@@ -52,10 +52,10 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
      (unless (third state) (set-control-checked element nil))
      (when (second state) (set-control-checked (second state) t)))))
 
-(defun follow-link (element &optional user-new-tab)
-  "Follow the link ELEMENT in its target (context.lisp).  USER-NEW-TAB: the
-user asked for a new tab (:background, :foreground) with a modifier key or
-the middle button."
+(defun follow-link (element &optional user-new-context)
+  "Follow the link ELEMENT in its target (context.lisp).  USER-NEW-CONTEXT:
+the user asked for a new browsing context (:background, :foreground) with
+a modifier key or the middle button (LINK-CLICK-NEW-CONTEXT)."
   ;; (the link is followed from the window of its document: one in a frame,
   ;; also when a script of the parent clicks it; its URL is resolved there,
   ;; and the frame's document is the referrer)
@@ -63,21 +63,31 @@ the middle button."
         (download (get-attribute element "download"))
         (*window* (or (document-window (node-document element)) *window*)))
     (when href
-      (if (and download (not user-new-tab))
+      (if (and download (not user-new-context))
           ;; the browser saves the file; the page stays
           (navigate-to href :download download)
           (let ((url (resolve-url href (node-owner element))))
             (when url
-              (follow-hyperlink element url :user-new-tab user-new-tab)))))))
+              (follow-hyperlink element url :user-new-context user-new-context)))))))
 
-(defun link-new-tab-modifier (event)
-  "How the modifiers of the trusted click EVENT open a link, as Chrome:
-Ctrl (or Meta) a tab in the background, Shift (also with Ctrl) a tab in
-front (Chrome: a new window); NIL for none."
+(defun link-click-new-context (window &key middle ctrl shift alt meta)
+  "How a link of WINDOW that the user clicked with the middle button
+(MIDDLE) or modifier keys opens: NIL (as a click; a middle click: not at
+all), :background or :foreground (a new browsing context).  The
+application decides (the LINK-CLICK-FN of the browsing context)."
+  (let ((context (top-context window)))
+    (and context (or middle ctrl shift alt meta)
+         (funcall (context-link-click-fn context)
+                  :middle middle :ctrl ctrl :shift shift :alt alt :meta meta))))
+
+(defun link-click-modifiers (element event)
+  "The new browsing context that the trusted click EVENT on the link
+ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
   (flet ((key (name) (eq (event-field event name nil) t)))
     (and (event-trusted event)
-         (cond ((key "shiftKey") :foreground)
-               ((or (key "ctrlKey") (key "metaKey")) :background)))))
+         (link-click-new-context (or (document-window (node-document element)) *window*)
+                                 :ctrl (key "ctrlKey") :shift (key "shiftKey")
+                                 :alt (key "altKey") :meta (key "metaKey")))))
 
 (defun button-type (element)
   (if (html-named-p element "input")
@@ -119,9 +129,9 @@ front (Chrome: a new window); NIL for none."
 (defun activate (element event)
   (cond
     ((html-named-p element "a" "area")
-     ;; Ctrl, Shift or Meta with the click: the link opens in another tab;
-     ;; this window stays where it is
-     (follow-link element (link-new-tab-modifier event)))
+     ;; modifier keys with the click: the link may open in another browsing
+     ;; context (the application decides); this window stays where it is
+     (follow-link element (link-click-modifiers element event)))
     ((html-named-p element "input" "button")
      (let ((type (button-type element)))
        (cond ((member type '("checkbox" "radio") :test #'string=)
@@ -311,7 +321,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                               (form-entries form submitter))))
          (flet ((send (url &rest request)
                   ;; in the form's target (context.lisp): this window, a
-                  ;; frame, another tab or a new one
+                  ;; frame, another browsing context or a new one
                   (let ((target (element-target form submitter)))
                     (if (target-self-p window target)
                         (apply (host-navigate (window-host window)) url request)
@@ -805,8 +815,8 @@ ring now, and so do those that scripts focus."
   (let ((focus (window-focus window)))
     (and focus (connected-p focus) focus)))
 
-;;; Of the windows of a tab (the page and its frames) one has the focus:
-;;; the keys go to it (as Chrome's focused frame).  A click moves it to the
+;;; Of the windows of a top-level browsing context (the page and its
+;;; frames) one has the focus: the keys go to it (as Chrome's focused frame).  A click moves it to the
 ;;; window of what is clicked, Tab to the frame it goes into or out to.
 
 (defun window-parent-window (window)
@@ -830,7 +840,8 @@ a frame shown so (up to the page)."
         (return nil)))))
 
 (defun focused-window (window)
-  "The window that has the focus in the tab of WINDOW: the page, or a frame."
+  "The window that has the focus in the top-level browsing context of
+WINDOW: the page, or a frame."
   (let* ((top (top-window window))
          (focused (wdata :focused-window top)))
     (if (and focused (frame-window-shown-p focused)) focused top)))
@@ -1102,8 +1113,9 @@ where it was pressed and where it is released."
             (when (and at (shadow-connected-p at) (not (inert-p at)))
               (cond
                 ((/= button 0)
-                 ;; a middle click on a link opens it in a tab in the
-                 ;; background, as Chrome (unless the page cancels auxclick)
+                 ;; a middle click on a link may open it in another
+                 ;; browsing context (the application decides; unless the
+                 ;; page cancels auxclick)
                  (when (and (mouse "auxclick" at :buttons buttons :detail count)
                             (= button 1))
                    (let ((link (do ((n at (node-parent n)))
@@ -1111,8 +1123,13 @@ where it was pressed and where it is released."
                                  (when (and (element-p n) (html-named-p n "a" "area")
                                             (has-attribute n "href"))
                                    (return n)))))
-                     (when link
-                       (follow-link link (if shift :foreground :background))))))
+                     (let ((new-context
+                             (and link
+                                  (link-click-new-context window :middle t :ctrl ctrl
+                                                                 :shift shift :alt alt
+                                                                 :meta meta))))
+                       (when new-context
+                         (follow-link link new-context))))))
                 ;; a disabled control gets no click from the user
                 ((disabled-control-around-p at) nil)
                 (t

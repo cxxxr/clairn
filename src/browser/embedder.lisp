@@ -2,13 +2,14 @@
 ;;;;
 ;;;; A BROWSER is one browsing context: its page, history, scrolling, zoom,
 ;;;; selection and input.  It knows nothing of tabs or of a toolbar.  When a
-;;;; page asks for something outside the context (window.open, a link to
-;;;; another target, window.close, a file saved), the core calls the
-;;;; closures of the EMBEDDER the application gave the browser.
+;;;; page or the user asks for something outside the context (window.open,
+;;;; a link to another target, window.close, a file to save, a link clicked
+;;;; with a modifier key), the core calls the closures of the EMBEDDER the
+;;;; application gave the browser.
 
 (in-package :clairn.browser)
 
-(export '(embedder make-embedder embedder-p browser-embedder browser-view-top))
+(export '(embedder make-embedder embedder-p browser-embedder browser-view-top save-download))
 
 (defstruct embedder
   ;; (browser url &rest keys) -> the new browser, or NIL: window.open, a
@@ -21,8 +22,17 @@
   (focus-fn nil)
   ;; (browser): window.close()
   (close-fn nil)
-  ;; (browser path): the page saved a file at PATH
+  ;; (browser response suggested) -> the path saved to, or NIL: the page
+  ;; or one of its frames got a file to save (a download; SUGGESTED: the
+  ;; download attribute of the link, or NIL).  The application chooses
+  ;; where (SAVE-DOWNLOAD); without it the file is not saved
   (download-fn nil)
+  ;; (browser &key middle ctrl shift alt meta) -> NIL, :background or
+  ;; :foreground: the user clicked a link with the middle button (MIDDLE)
+  ;; or with modifier keys; NIL follows it as a click does (a middle click:
+  ;; nothing), else it opens in a new browsing context (OPEN-FN with
+  ;; :background true for :background)
+  (link-click-fn nil)
   ;; (browser): the URL that is shown changed (navigation, history)
   (url-changed-fn nil)
   ;; (browser url) -> the zoom to show the page at URL with, or NIL (the
@@ -60,10 +70,20 @@
          (fn (and embedder (embedder-close-fn embedder))))
     (when fn (funcall fn browser))))
 
-(defun note-download (browser path)
+(defun request-download (browser response suggested)
+  "The page of BROWSER got the file RESPONSE to save: the path the application saved it to, or NIL."
   (let* ((embedder (browser-embedder browser))
          (fn (and embedder (embedder-download-fn embedder))))
-    (when fn (funcall fn browser path))))
+    (and fn (funcall fn browser response suggested))))
+
+(defun request-link-click (browser &rest keys &key middle ctrl shift alt meta)
+  "How a link that the user clicked in BROWSER with the middle button or
+modifier keys opens: NIL (as a click), :background or :foreground (a new
+browsing context)."
+  (declare (ignore middle ctrl shift alt meta))
+  (let* ((embedder (browser-embedder browser))
+         (fn (and embedder (embedder-link-click-fn embedder))))
+    (and fn (apply fn browser keys))))
 
 (defun note-url-changed (browser)
   (let* ((embedder (browser-embedder browser))

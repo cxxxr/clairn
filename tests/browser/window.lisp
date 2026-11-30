@@ -1419,8 +1419,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
 (deftest other-buttons-and-modifier-keys
   ;; as Chrome on Linux: the right button gives contextmenu with the press
   ;; and auxclick with the release; the middle button auxclick, and a link
-  ;; is not followed (Chrome opens it in a new tab), nor with Ctrl; the
-  ;; modifier keys are on the events
+  ;; is not followed (the application may open it in a new browsing
+  ;; context: with Ctrl too, tests/app/window.lisp); the modifier keys are
+  ;; on the events
   (let ((lines (script-output
                 "data:text/html,<body style='margin:0'><a id=a href='%23x' style='display:block;height:50px'>link</a><div id=d style='height:50px'>div</div><script>log = []; for (const t of ['pointerdown', 'mousedown', 'contextmenu', 'pointerup', 'mouseup', 'click', 'auxclick']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + e.button + ':' + e.buttons + (e.ctrlKey ? 'C' : '') + (e.shiftKey ? 'S' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : ''))); d.oncontextmenu = e => e.preventDefault()</script>"
                 '("mouse-down 10 60 right" "mouse-up 10 60 right" "eval log.splice(0).join(' ')"
@@ -1428,12 +1429,11 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                   "eval log.splice(0).join(' ') + ' ' + location.hash"
                   "mouse-down 10 110 ctrl shift alt" "mouse-up 10 110 ctrl shift alt"
                   "eval log.splice(0).join(' ')"
-                  "mouse-down 10 60 ctrl" "mouse-up 10 60 ctrl" "eval location.hash || 'none'"
                   "click 10 60" "eval location.hash"))))
     (is-equal '("pointerdown:a:2:2 mousedown:a:2:2 contextmenu:a:2:2 pointerup:a:2:0 mouseup:a:2:0 auxclick:a:2:0"
                 "pointerdown:a:1:4 mousedown:a:1:4 pointerup:a:1:0 mouseup:a:1:0 auxclick:a:1:0 "
                 "pointerdown:d:0:1CSA mousedown:d:0:1CSA pointerup:d:0:0CSA mouseup:d:0:0CSA click:d:0:0CSA"
-                "none" "#x")
+                "#x")
               (remove "" lines :test #'string=))))
 
 #-clysm

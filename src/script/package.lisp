@@ -50,7 +50,7 @@
    #:window-host #:window-errors #:window-url #:*window* #:with-window
    #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr*
    #:window-data #:destroy-window #:freeze-window #:thaw-window
-   ;; the tabs (context.lisp)
+   ;; the top-level browsing contexts (context.lisp)
    #:browsing-context #:make-browsing-context #:browsing-context-p #:attach-context
    #:context-name #:context-opener #:context-closed #:context-by-script
    #:element-target #:link-open-flags

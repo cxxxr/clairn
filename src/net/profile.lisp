@@ -1,43 +1,34 @@
 ;;;; The profile: what the browser keeps between runs (cookies, localStorage).
 ;;;;
-;;;; The profile is a directory (*PROFILE-DIRECTORY*, by default the
-;;;; environment variable CLAIRN_PROFILE; the window uses DEFAULT-PROFILE-
-;;;; DIRECTORY when that is not set).  Without one nothing is kept.  Each
-;;;; part keeps a file of records there: a line per record, its fields
-;;;; separated by tabs (with \\, \t, \n and \r escaped), in UTF-8.  A part
-;;;; loads its file when it is first used and says that it changed with
-;;;; PROFILE-CHANGED; SAVE-PROFILE writes the parts that changed.
+;;;; This is how the profile is kept, not where or when: the profile is the
+;;;; directory *PROFILE-DIRECTORY* that the application (or the tool that
+;;;; runs) gives; without one nothing is kept.  Each part keeps a file of
+;;;; records there: a line per record, its fields separated by tabs (with
+;;;; \\, \t, \n and \r escaped), in UTF-8.  A part loads its file when it is
+;;;; first used and says that it changed with PROFILE-CHANGED; SAVE-PROFILE
+;;;; writes the parts that changed (the application calls it when it
+;;;; chooses).
 
 (defpackage :clairn/net/profile
   (:use :cl :clairn.util)
   (:import-from :clairn/encoding)
   (:import-from :clairn.platform)
-  (:export #:*profile-directory* #:profile-directory #:default-profile-directory
+  (:export #:*profile-directory* #:profile-directory #:directory-name
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))
 (in-package :clairn/net/profile)
 
-(defvar *profile-directory* :unknown
-  "The directory (a string ending in /) where the profile is kept, or NIL.")
+(defvar *profile-directory* nil
+  "The directory (a string ending in /) where the profile is kept, or NIL:
+nothing is kept.  The application sets it (docs/architecture.md).")
 
 (defun directory-name (string)
+  "STRING as the name of a directory (ending in /), or NIL when it is NIL or empty."
   (and string (plusp (length string))
        (if (char= (char string (1- (length string))) #\/) string (concat string "/"))))
 
 (defun profile-directory ()
-  (when (eq *profile-directory* :unknown)
-    (setf *profile-directory* (directory-name (clairn.platform:getenv "CLAIRN_PROFILE"))))
   *profile-directory*)
-
-(defun default-profile-directory ()
-  "Where the window keeps its profile when CLAIRN_PROFILE is not set:
-$XDG_DATA_HOME/clairn/ or ~/.local/share/clairn/ (NIL when the environment
-variable is set, also when it is empty: then nothing is kept)."
-  (unless (clairn.platform:getenv "CLAIRN_PROFILE")
-    (let ((data (directory-name (clairn.platform:getenv "XDG_DATA_HOME")))
-          (home (directory-name (clairn.platform:getenv "HOME"))))
-      (cond (data (concat data "clairn/"))
-            (home (concat home ".local/share/clairn/"))))))
 
 (defvar *profile-savers* '()
   "Alist name -> function of a directory that writes that part of the profile.")

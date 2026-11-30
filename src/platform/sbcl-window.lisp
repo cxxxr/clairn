@@ -27,14 +27,15 @@
         ((= sym #x4000004B) :page-up) ((= sym #x4000004E) :page-down)
         ((= sym #x4000004A) :home) ((= sym #x4000004D) :end)
         ((= sym #x4000003E) :f5)
-        ;; (for Ctrl+plus, Ctrl+minus and Ctrl+0: see ZOOM-KEY-P)
+        ;; (with Ctrl only: see CTRL-ONLY-KEY-P)
         ((or (= sym 61) (= sym 43) (= sym 45) (= sym 48))
          (intern (string (code-char sym)) :keyword))
         ((= sym #x40000057) :+) ((= sym #x40000056) :-) ((= sym #x40000062) :|0|)
         (t nil)))
 
-(defun zoom-key-p (name)
-  "True for the keys that are only keys with Ctrl (else they type text)."
+(defun ctrl-only-key-p (name)
+  "True for the printable keys that are reported as keys only with Ctrl
+(else they type text: a :text event).  What they do is the application's."
   (member name '(:= :+ :- :|0|)))
 
 (defvar *clipboard* "" "The clipboard when no window runs (SDL's needs its video).")
@@ -241,7 +242,7 @@ closes.  Returns when the window is closed."
                       (let* ((sym (cffi:mem-ref event :int32 20))
                              (mod (cffi:mem-ref event :uint16 24))
                              (name (sdl-key-name sym)))
-                        (when (and name (or (not (zoom-key-p name)) (logtest mod #x00C0)))
+                        (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
                           (dispatch (list :key name (logtest mod #x00C0) (logtest mod #x0300)
                                           (logtest mod #x0003))))))
                      (#x303                                ; SDL_TEXTINPUT

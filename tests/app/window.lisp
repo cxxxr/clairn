@@ -116,7 +116,7 @@
   ;; and the history stay (the page was left for the file shown as text)
   (let* ((dir (format nil "~A/clairn-downloads-~D/"
                       (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
-         (clairn.browser::*downloads-directory* dir)
+         (clairn-app/downloads:*downloads-directory* dir)
          (browser (open-test-browser
                    "<a id=d href='data:application/zip;base64,UEsDBA==' download='f.zip'>d</a><a id=z href='data:application/octet-stream,PK'>z</a><a id=t href='data:text/plain,abc' download>t</a>")))
     (unwind-protect
@@ -148,7 +148,7 @@
   ;; frame keeps its document (the frame navigated to it)
   (let* ((dir (format nil "~A/clairn-downloads-~D/"
                       (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
-         (clairn.browser::*downloads-directory* dir)
+         (clairn-app/downloads:*downloads-directory* dir)
          (browser (open-test-browser
                    (format nil "<script>var log = []</script><iframe id=t src='data:text/plain,a <b>b</b>' onload=\"log.push('t')\"></iframe><iframe id=i src='~A' onload=\"log.push('i')\"></iframe><iframe id=z src='data:application/zip;base64,UEsDBA==' onload=\"log.push('z')\"></iframe><iframe id=f srcdoc=\"<a id=d href='data:text/plain,abc' download=d.txt>d</a>\" onload=\"log.push('f')\"></iframe>"
                            *png-20x20*))))
@@ -414,6 +414,17 @@
     (is-equal "true" (browser-js browser "String(w.closed)"))))
 
 #-clysm
+(deftest a-link-clicked-with-ctrl-or-the-middle-button-is-not-followed
+  ;; as Chrome: the page stays (the link opens in a new tab); a click
+  ;; follows it (tests/browser/window.lisp: other-buttons-and-modifier-keys)
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><a id=a href='%23x' style='display:block;height:50px'>link</a><div id=d style='height:50px'>div</div>"
+                '("mouse-down 10 60 middle" "mouse-up 10 60 middle" "eval location.hash || 'none'"
+                  "mouse-down 10 60 ctrl" "mouse-up 10 60 ctrl" "eval location.hash || 'none'"
+                  "click 10 60" "eval location.hash"))))
+    (is-equal '("none" "none" "#x") (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest ctrl-or-middle-click-opens-a-link-in-a-background-tab
   ;; Ctrl+click and a middle click open the link in a tab behind (the
   ;; page stays); Shift+click opens it in front; a base target applies
@@ -461,7 +472,7 @@
   ;; the Referer (#128)
   (let* ((dir (format nil "~A/clairn-downloads-~D/"
                       (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
-         (clairn.browser::*downloads-directory* dir))
+         (clairn-app/downloads:*downloads-directory* dir))
     (with-fake-sites (log '(("https://a.test/top.html" "text/html"
                              "<script>var n = 0</script><iframe id=x src='https://b.test/f.html'></iframe><iframe id=y src='https://www.a.test/g.html'></iframe>")
                             ("https://b.test/f.html" "text/html"
@@ -498,7 +509,7 @@
   ;; Content-Disposition is kept as it is, also over the download attribute
   (let* ((dir (format nil "~A/clairn-downloads-~D/"
                       (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
-         (clairn.browser::*downloads-directory* dir))
+         (clairn-app/downloads:*downloads-directory* dir))
     (flet ((site (path type &optional disposition)
              (list* (clairn.util:concat "https://a.test" path) type "PK"
                     (and disposition (list (cons "content-disposition" disposition))))))

@@ -52,12 +52,16 @@ Clairn は「ブラウザのコアエンジン」と「アプリケーション�
 
 | クロージャ | 呼ばれるとき | 戻り値 |
 |---|---|---|
-| `open-fn (browser url &rest keys)` | `window.open`、`target=_blank` や名前の付いた見つからない target のリンク、Ctrl/中ボタンのクリック。keys: `:name`、`:opener`、`:background`、`:referrer` とフォームの `:method` など | 新しい `browser`、または NIL(開かない) |
+| `open-fn (browser url &rest keys)` | `window.open`、`target=_blank` や名前の付いた見つからない target のリンク、`link-click-fn` が新しい文脈を選んだクリック。keys: `:name`、`:opener`、`:background`、`:referrer` とフォームの `:method` など | 新しい `browser`、または NIL(開かない) |
 | `find-fn (browser name)` | 名前の付いた target(`window.open(url, name)`、`<a target=name>`) | その名前の `browser`、または NIL |
 | `focus-fn (browser)` | `window.focus()`、名前で見つけた文脈へ移るとき | — |
 | `close-fn (browser)` | `window.close()`(`browser-settle` の中で) | — |
-| `download-fn (browser path)` | ページやそのフレームがファイルを保存した | — |
+| `download-fn (browser response suggested)` | ページやそのフレームが保存するファイルを受け取った(`suggested` はリンクの `download` 属性)。アプリが保存先を決めて `save-download` で保存する。与えないと保存しない | 保存したパス、または NIL |
+| `link-click-fn (browser &key middle ctrl shift alt meta)` | 利用者が中ボタンや修飾キーでリンクをクリックした | NIL(ふつうのクリックとして辿る。中ボタンなら辿らない)、`:background`、`:foreground`(新しい文脈で開く) |
 | `url-changed-fn (browser)` | 表示している URL が変わった(移動、履歴、`pushState`) | — |
+| `zoom-fn (browser url)` | ページを表示する倍率を決めるとき | サイトの倍率、または NIL |
+| `key-fn (browser name ctrl alt shift)` | ページが取らなかったキー | アプリが取ったら真 |
+| `contexts-fn (browser)` | 画面なしで回すとき(`browser-run-loop`)に一緒に回す文脈 | `browser` のリスト |
 
 コアの新しい要求(Web の仕様の動き)でアプリの UI が要るときは、このコールバックを足す。コアからアプリの関数を直接呼ばない。
 
@@ -65,12 +69,25 @@ Clairn は「ブラウザのコアエンジン」と「アプリケーション�
 
 タブの集まり(`tab-set`)、タブの帯、ツールバー(戻る・進む・再読み込みのボタン、URL の欄、倍率の表示)、
 URL の欄の入力(`url-text`、`url-focus`)、ステータスの表示、ブラウザのショートカット(Ctrl+T/W/Tab/L/Q、Ctrl+±/0、Alt+←/→、
-F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイトごとの倍率の保存 `*host-zooms*`)、ウィンドウのイベントループ
+F5)、修飾キーや中ボタンのクリックをどう開くか(`link-click-fn`)、ダウンロードの保存先(`app/downloads.lisp`:
+`$CLAIRN_DOWNLOADS`、`~/Downloads`)と一覧、プロファイルの場所と保存する時(`app/profile.lisp`。下)、
+サイトごとの倍率の保存(`*host-zooms*`)、ウィンドウのイベントループ
 (`run-browser`: `clairn.platform:run-window` にイベントを渡し、ツールバーとページを描く)、`open` コマンドの台本の実行
 (`run-browser-script`。タブの操作 `print-tabs`、`switch-tab` を含む)。
 
 アプリはイベントを受け、ツールバーの領域(`y < view-top`)のものとショートカットを自分で処理し、残りを表示中のタブの
 `browser` へ `browser-page-event` で渡す。描くときはツールバーを描き、`browser-draw-page` でページの領域を描かせる。
+
+### プロファイル
+
+cookie と localStorage の保存の仕組みはコアの `clairn.net`(`src/net/profile.lisp`)にある。部品ごとに記録のファイルを持ち
+(`register-profile-part`、`read-records`、`write-records`)、`save-profile` が変わった部品を `*profile-directory*` に書く。
+コアは環境変数を読まず、`*profile-directory*` の既定は NIL(保存しない)。
+
+どこに、いつ保存するかはアプリの `app/profile.lisp` が決める。コマンドは `clairn:*call-command*`(`src/main.lisp` の
+`run-command` がコマンドをこれに包んで呼ぶ)を `call-with-profile` にして、`$CLAIRN_PROFILE` を使い、コマンドが終わったら保存する。
+ウィンドウ(`run-browser`)は `$CLAIRN_PROFILE` がなければ `$XDG_DATA_HOME/clairn/`(`~/.local/share/clairn/`)を使い、
+数秒ごとと閉じるときに保存する。
 
 ## 画面のないコマンド
 
@@ -123,15 +140,19 @@ F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイ
   (Backspace と Shift+Backspace、マウスの「戻る」「進む」ボタン)をアプリへ移し(`app/tabs.lisp` の `key-fn`、
   `app/window.lisp` の `tab-event`)、`src/browser/bench.lisp` が (b) で消えた `active-tab` を呼んでいたのを直した。
 
-### 残り(コアにあるが、アプリ寄りかもしれないもの)
+- [x] (e) 残り(分離の完了)。`src/browser/` に残っていたアプリ寄りのものを移した。
+  - ダウンロードの保存先: `downloads-directory` と `*downloads-directory*` を `app/downloads.lisp` へ。コアの `download-fn` は
+    保存するファイル(応答と `download` 属性)をアプリに渡し、`save-download` は保存先のディレクトリを引数に取る。
+    embedder のない文脈(画面のないコマンド)は保存しない(`window.open` が `null` を返すのと同じ)。
+  - プロファイル: 上の「プロファイル」。`default-profile-directory` と `$CLAIRN_PROFILE` を読むところを `app/profile.lisp` へ。
+  - Ctrl/中ボタンのクリック: どの修飾キーで裏・表の新しい文脈に開くかを embedder の `link-click-fn`(アプリの
+    `link-click-tab`)へ。コアはクリックのボタンと修飾キーを渡すだけ(スクリプトの側は `browsing-context` の `link-click-fn`)。
+    `other-buttons-and-modifier-keys` のうち Ctrl のクリックで辿らないことの確かめは `tests/app/window.lisp` へ移した。
+  - `zoom-key-p` は `ctrl-only-key-p` にした(Ctrl と一緒のときだけキーとして渡す、文字を打つキー)。プラットフォームのキーの
+    変換としてコアに残し、倍率への割り当てはアプリの `zoom-key-command` だけが持つ。
+  - `tab-run-loop` を `context-run-loop` に、`clairn.script` の `open-in-new-tab` と `:user-new-tab` を
+    `open-in-new-context` と `:user-new-context` にし、コアのコメントの「tab」を閲覧の文脈の言葉に直した
+    (残る `tab` は Tab キーと `tabindex` のもの)。
 
-`src/browser/` を洗い出した結果。どれも今は動きを変えずに残し、必要になったら決める。
-
-- ダウンロードの保存先(`src/browser/loader.lisp` の `downloads-directory`: `$CLAIRN_DOWNLOADS`、`~/Downloads`)。
-  ファイルを保存すること自体はコア(Web の仕様の動き)だが、どこに置くかはプロファイルの決めごと。embedder に保存先を聞く形にできる。
-- cookie と localStorage の保存(`src/main.lisp` の `clairn.net:save-profile`、`$CLAIRN_PROFILE`)。Web の状態なのでコアに置いているが、
-  プロファイルの場所を決めるのはアプリ。
-- Ctrl/中ボタンのクリックでリンクを裏のタブに開くこと(`follow-link-without-scripts` が `open-fn` に `:background` を渡す)。
-  「新しい文脈で開く」までがコアで、それをタブにするのはアプリ。キーの割り当てはコアにある。
-- `src/platform/sbcl-window.lisp` の `zoom-key-p`(Ctrl+plus などを SDL のキーから作る)。プラットフォームのキーの変換なので残す。
-- 名前だけのもの: `src/browser/window.lisp` の `tab-run-loop` と、いくつかのコメントの「tab」。閲覧の文脈の意味で、改名はほかの担当とぶつかるので後で。
+コアとアプリの分離はこれで完了した。コアのディレクトリにタブ、ツールバー、ショートカット、ダウンロードの保存先、
+プロファイルの場所の決めごとは残っていない。新しいアプリの機能は人の指示があるときだけ `app/` に足す。

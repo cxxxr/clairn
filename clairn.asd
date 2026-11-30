@@ -344,7 +344,9 @@
   :depends-on ("clairn")
   :pathname "app/"
   :serial t
-  :components ((:file "zoom")
+  :components ((:file "profile")
+               (:file "downloads")
+               (:file "zoom")
                (:file "tabs")
                (:file "toolbar")
                (:file "window")
