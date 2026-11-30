@@ -826,17 +826,21 @@ loaded, is replaced."
            :replace)
           (t history))))
 
-(defun load-frame-document (element html url &optional history)
+(defun load-frame-document (element html url &optional history content-type)
   "Parse HTML as the new document of the iframe ELEMENT and run its scripts.
 HISTORY: :push or :replace, the new document goes into the session history
-(FRAME-NAVIGATION-HISTORY)."
+(FRAME-NAVIGATION-HISTORY).  CONTENT-TYPE: that of the document, when it is
+not text/html (a JSON response)."
   (let* ((parent *window*)
          (history (frame-navigation-history element history))
          (old (getf (node-plist element) :content-window))
          (old-entry (and old (wdata :frame-entry old)))
          (old-key (getf (node-plist element) :frame-key))
-         (document (make-document :url url))
+         (document (make-document :url url :content-type (or content-type "text/html")))
          (window (progn
+                   ;; (a JSON document is in no-quirks mode, as Chrome's)
+                   (when content-type
+                     (setf (getf (node-plist document) :parser-cannot-change-mode) t))
                    ;; relative URLs of about:srcdoc go by the base URL of the parent
                    (setf (getf (node-plist document) :fallback-base)
                          (document-base (window-document parent))
@@ -904,7 +908,7 @@ or :replace, the document loaded goes into the session history."
               (with-window (parent)
                 (cond
                   ((and status body (in-main-document-p element))
-                   (multiple-value-bind (kind html)
+                   (multiple-value-bind (kind html content-type)
                        (funcall (host-frame-response (window-host parent))
                                 status headers body (or final url-string))
                      (case kind
@@ -914,7 +918,7 @@ or :replace, the document loaded goes into the session history."
                          (or (handler-case (clairn.url:parse-url (or final url-string))
                                (error () nil))
                              url)
-                         history))
+                         history content-type))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
                        (:download (frame-window element))

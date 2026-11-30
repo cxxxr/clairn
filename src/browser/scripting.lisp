@@ -935,7 +935,10 @@ response (an image, text, HTML), but as Chrome shows them in a frame; a
 file to save is saved (the downloads of the browser), and the frame stays."
   (let ((response (clairn.net:make-response :status status :headers headers
                                             :body (or body (make-octets 0)) :url final)))
-    (handler-case (values :document (response-document-text response :frame t))
+    (handler-case (multiple-value-bind (html encoding content-type)
+                      (response-document-text response :frame t)
+                    (declare (ignore encoding))
+                    (values :document html content-type))
       (download-response (c)
         (handler-case
             (let ((path (save-download (download-response-response c)
@@ -955,10 +958,11 @@ file to save is saved (the downloads of the browser), and the frame stays."
   "A PAGE for the fetched RESPONSE, its scripts run up to DOMContentLoaded.
 XML: the response is an XML document shown as itself (LOAD-PAGE)."
   (let ((final (clairn.net:response-url response)))
-    (multiple-value-bind (text encoding) (if xml
-                                             (xml-response-text response)
-                                             (response-document-text response))
-      (let* ((document (clairn.dom:make-document :url final :encoding encoding))
+    (multiple-value-bind (text encoding content-type) (if xml
+                                                          (xml-response-text response)
+                                                          (response-document-text response))
+      (let* ((document (clairn.dom:make-document :url final :encoding encoding
+                                                 :content-type (or content-type "text/html")))
              (loop (clairn.loop:make-event-loop))
              (page (make-page :url final :document document :response response
                               :encoding encoding :width width :height height
@@ -966,6 +970,9 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        ;; (a JSON document is in no-quirks mode, as Chrome's)
+        (when content-type
+          (setf (getf (clairn.dom:node-plist document) :parser-cannot-change-mode) t))
         ;; the window of the tab, before its scripts run (its frames have none)
         (let ((context *page-context*))
           (when context

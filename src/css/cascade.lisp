@@ -78,21 +78,26 @@
 (defvar *ua-sheet* nil)
 (defvar *quirks-sheet* nil)
 (defvar *noscript-sheet* nil)
+(defvar *json-document-sheet* nil)
 
-(defun ua-sheets (quirks scripting)
+(defun ua-sheets (quirks scripting &optional json)
+  "The user-agent sheets of a document.  JSON: it shows a JSON response."
   (unless *ua-sheet*
     (setf *ua-sheet* (parse-stylesheet *ua-stylesheet-source* :origin :user-agent)
           *quirks-sheet* (parse-stylesheet *quirks-stylesheet-source* :origin :user-agent)
-          *noscript-sheet* (parse-stylesheet *noscript-source* :origin :user-agent)))
+          *noscript-sheet* (parse-stylesheet *noscript-source* :origin :user-agent)
+          *json-document-sheet* (parse-stylesheet *json-document-source* :origin :user-agent)))
   (append (list *ua-sheet*)
           (and quirks (list *quirks-sheet*))
-          (and (not scripting) (list *noscript-sheet*))))
+          (and (not scripting) (list *noscript-sheet*))
+          (and json (list *json-document-sheet*))))
 
 (defun make-style-engine (document &key (author-sheets '()) (width 1280d0) (height 720d0)
                                      scripting)
   (%make-style-engine
    :document document
-   :ua-sheets (ua-sheets (eq (clairn.dom:document-mode document) :quirks) scripting)
+   :ua-sheets (ua-sheets (eq (clairn.dom:document-mode document) :quirks) scripting
+                         (json-mime-type-p (clairn.dom:document-content-type document)))
    :author-sheets author-sheets
    :width (coerce width 'double-float)
    :height (coerce height 'double-float)

@@ -1254,7 +1254,7 @@ shown as they end."
              (click "d"))
            (is-equal "3 1" (browser-js browser "document.links.length + ' ' + history.length"))
            (is-equal (mapcar (lambda (name) (clairn.util:concat dir name))
-                             '("f.zip" "download" "download (1)" "f (1).zip"))
+                             '("f.zip" "download" "download.txt" "f (1).zip"))
                      (reverse (clairn.browser::browser-downloads browser)))
            (is-equal '(80 75 3 4)
                      (coerce (clairn.platform:read-file-octets (clairn.util:concat dir "f.zip")) 'list)))
@@ -1267,8 +1267,8 @@ shown as they end."
   ;; as Chrome: a frame shows text in a <pre> (its tags were parsed as
   ;; HTML) and an image in the image document of a frame (at the top left,
   ;; on no background); a file is saved, and the frame stays about:blank
-  ;; without a load event (it was an empty document that fired load); a
-  ;; link with the download attribute in a frame saves the file and the
+  ;; without a load event (it was an empty document that fired load), named with the
+  ;; extension of its type; a link with the download attribute in a frame saves the file and the
   ;; frame keeps its document (the frame navigated to it)
   (let* ((dir (format nil "~A/clairn-downloads-~D/"
                       (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
@@ -1287,7 +1287,7 @@ shown as they end."
            (is-equal "display: block;-webkit-user-select: none; 20 0 0"
                      (frame "i" "d.images[0].getAttribute('style') + ' ' + d.images[0].naturalWidth + ' ' + d.images[0].getBoundingClientRect().left + ' ' + d.images[0].getBoundingClientRect().top"))
            (is-equal "about:blank" (frame "z" "d.URL"))
-           (is-equal (list (clairn.util:concat dir "download"))
+           (is-equal (list (clairn.util:concat dir "download.zip"))
                      (clairn.browser::browser-downloads browser))
            (frame "f" "d.getElementById('d').click()")
            (clairn.browser::browser-run-loop browser)
@@ -2894,3 +2894,66 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (clairn.browser::browser-run-loop browser)
       (is-equal "https://a.test/top.html https://a.test/b.html B"
                 (browser-js browser "[location.href, f.contentWindow.location.href, f.contentDocument.body.textContent].join(' ')")))))
+
+#-clysm
+(deftest downloads-are-named-as-chrome
+  ;; as Chrome (#128): a name from the URL, the download attribute or
+  ;; "download" gets the extension of the type when it has none; one from a
+  ;; URL with a query gets it in place of another; the file name of a
+  ;; Content-Disposition is kept as it is, also over the download attribute
+  (let* ((dir (format nil "~A/clairn-downloads-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
+         (clairn.browser::*downloads-directory* dir))
+    (flet ((site (path type &optional disposition)
+             (list* (clairn.util:concat "https://a.test" path) type "PK"
+                    (and disposition (list (cons "content-disposition" disposition))))))
+      (with-fake-sites (log (list (list "https://a.test/p.html" "text/html"
+                                        "<a id=a href='/zip' download>a</a><a id=b href='/zip' download=foo>b</a><a id=c href='/cd' download=foo>c</a><a id=d href='/zip' download=foo.dat>d</a>")
+                                  (site "/zip" "application/zip")
+                                  (site "/a.bin" "application/zip")
+                                  (site "/a.bin?q=1" "application/zip")
+                                  (site "/x.jpg?q=1" "image/jpeg" "attachment")
+                                  (site "/dir/" "application/zip")
+                                  (site "/octet" "application/octet-stream")
+                                  (site "/cd" "application/zip" "attachment; filename=\"bar\"")
+                                  (site "/att?q=1" "text/plain" "attachment")))
+        (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+          (unwind-protect
+               (progn
+                 (dolist (url '("/zip" "/a.bin" "/a.bin?q=1" "/x.jpg?q=1" "/dir/" "/octet" "/cd"
+                                "/att?q=1"))
+                   (clairn.browser:browser-navigate browser (clairn.util:concat "https://a.test" url))
+                   (clairn.browser::browser-run-loop browser))
+                 (clairn.browser:browser-navigate browser "https://a.test/p.html")
+                 (clairn.browser::browser-run-loop browser)
+                 (dolist (id '("a" "b" "c" "d"))
+                   (browser-js browser (format nil "document.getElementById('~A').click(); 1" id))
+                   (clairn.browser::browser-run-loop browser))
+                 (is-equal '("zip.zip" "a.bin" "a.zip" "x.jpg" "download.zip" "octet" "bar" "att.txt"
+                             "zip (1).zip" "foo.zip" "bar (1)" "foo.dat")
+                           (mapcar (lambda (path) (subseq path (length dir)))
+                                   (reverse (clairn.browser::browser-downloads browser)))))
+            (dolist (path (clairn.browser::browser-downloads browser))
+              (handler-case (delete-file path) (error () nil)))
+            #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil))))))))
+
+#-clysm
+(deftest json-responses-are-shown-as-chrome
+  ;; as Chrome's JSON viewer (#128): the text in a <pre> with no style, and
+  ;; the bar of the Pretty-print checkbox (in a closed shadow root) fixed at
+  ;; the top; the document is in no-quirks mode with the type of the
+  ;; response, at the top level and in a frame
+  (with-fake-sites (log '(("https://a.test/j" "application/json" "{\"a\":\"<b>\"}")
+                          ("https://a.test/f.html" "text/html" "<iframe id=f src='/l'></iframe>")
+                          ("https://a.test/l" "application/ld+json" "[1]")))
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+      (clairn.browser:browser-navigate browser "https://a.test/j")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>{\"a\":\"&lt;b&gt;\"}</pre><div class=\"json-formatter-container\"></div></body></html> CSS1Compat application/json"
+                (browser-js browser "document.documentElement.outerHTML + ' ' + document.compatMode + ' ' + document.contentType"))
+      (is-equal "0 13 pre-wrap break-word 0 0 800 20 fixed"
+                (browser-js browser "var p = document.querySelector('pre').getBoundingClientRect(), d = document.querySelector('div'), r = d.getBoundingClientRect(), s = getComputedStyle(document.querySelector('pre')); [p.left, p.top, s.whiteSpace.split(' ')[0], s.overflowWrap, r.left, r.top, r.width, r.height, getComputedStyle(d).position].join(' ')"))
+      (clairn.browser:browser-navigate browser "https://a.test/f.html")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "<pre>[1]</pre><div class=\"json-formatter-container\"></div> CSS1Compat application/ld+json"
+                (browser-js browser "var d = f.contentDocument; d.body.innerHTML + ' ' + d.compatMode + ' ' + d.contentType")))))

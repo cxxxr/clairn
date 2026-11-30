@@ -711,10 +711,16 @@ xlink:, xml: and xmlns attributes their namespace."
            :limited-quirks)
           (t :no-quirks))))
 
+(defun parser-cannot-change-mode-p (document)
+  "The \"parser cannot change the mode\" flag of DOCUMENT (a document that the
+browser makes in no-quirks mode, as Chrome's JSON viewer)."
+  (getf (node-plist document) :parser-cannot-change-mode))
+
 (defun mode-initial (p tok)
   (flet ((anything-else ()
-           (setf (document-mode (parser-document p)) :quirks
-                 (parser-mode p) :before-html)
+           (unless (parser-cannot-change-mode-p (parser-document p))
+             (setf (document-mode (parser-document p)) :quirks))
+           (setf (parser-mode p) :before-html)
            :reprocess))
     (case (token-type tok)
       (:characters (with-leading-whitespace (p tok :ignore) (anything-else)))
@@ -725,8 +731,9 @@ xlink:, xml: and xmlns attributes their namespace."
                        (make-doctype document (or (token-name tok) "")
                                      (or (token-public-id tok) "")
                                      (or (token-system-id tok) "")))
-         (setf (document-mode document) (doctype-document-mode tok)
-               (parser-mode p) :before-html)
+         (unless (parser-cannot-change-mode-p document)
+           (setf (document-mode document) (doctype-document-mode tok)))
+         (setf (parser-mode p) :before-html)
          nil))
       (t (anything-else)))))
 

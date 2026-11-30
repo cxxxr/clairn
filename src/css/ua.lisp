@@ -4,7 +4,7 @@
 (in-package :clairn.css)
 
 (export '(*ua-stylesheet-source* *quirks-stylesheet-source* *noscript-source*
-          presentational-hints))
+          *json-document-source* json-mime-type-p presentational-hints))
 
 (defparameter *ua-stylesheet-source* "
 html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form,
@@ -197,6 +197,23 @@ math { display: inline-block }
 
 (defparameter *noscript-source* "noscript { display: inline }"
   "Added when scripting is disabled.")
+
+(defparameter *json-document-source* "
+body { margin: 0 }
+pre { white-space: pre-wrap; overflow-wrap: break-word; padding-top: 20px }
+.json-formatter-container { position: fixed; top: 0; left: 0; right: 0; height: 19px;
+  background-color: #f0f0f0; border-bottom: 1px solid #bbb; font-size: 13px }
+"
+  "Added for a document that shows a JSON response (as Chrome's JSON viewer:
+its bar with the Pretty-print checkbox at the top, the text below).")
+
+(defun json-mime-type-p (type)
+  "True when the MIME type TYPE (lowercase, without parameters) is JSON, as
+Chrome's: application/json, text/json, or one with the +json suffix."
+  (and type
+       (or (string= type "application/json") (string= type "text/json")
+           (let ((n (length type)))
+             (and (> n 5) (string= type "+json" :start1 (- n 5)))))))
 
 (defparameter *quirks-stylesheet-source* "
 table { font-weight: initial; font-style: initial; font-variant: initial; font-size: initial;

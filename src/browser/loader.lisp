@@ -279,6 +279,7 @@ fetched (several at a time)."
 
 (define-condition download-response (error)
   ((response :initarg :response :reader download-response-response)
+   ;; the download attribute of the link followed, or NIL
    (filename :initarg :filename :initform nil :reader download-response-filename))
   (:report (lambda (c stream)
              (format stream "~A is a download"
@@ -390,12 +391,13 @@ it gives, or \"\"; NIL otherwise."
       (string-suffix-p "+xml" type)))
 
 (defun response-kind (response)
-  ":html, :xml, :image, :text or :download: how the browser shows RESPONSE."
+  ":html, :xml, :image, :json, :text or :download: how the browser shows RESPONSE."
   (let ((type (response-mime-type response)))
     (cond ((attachment-file-name response) :download)
           ((string= type "text/html") :html)
           ((xml-mime-type-p type) :xml)
           ((member type *image-types* :test #'string=) :image)
+          ((clairn.css:json-mime-type-p type) :json)
           ((or (string-prefix-p "text/" type)
                (member type *text-types* :test #'string=)
                (string-suffix-p "+json" type))
@@ -439,6 +441,17 @@ the top left, on no background."
             (escaped-html text)
             "</pre></body></html>")))
 
+(defun json-document-html (response)
+  "As Chrome's JSON viewer: the document that shows the text of the JSON
+RESPONSE in a <pre>, under a bar with the Pretty-print checkbox (in a closed
+shadow root, as Chrome's is a user-agent one; the user-agent sheet
+CLAIRN.CSS:*JSON-DOCUMENT-SOURCE* places them).  The document's content
+type is the response's, which gives it that sheet."
+  (let ((text (clairn.net:decode-document response :default "UTF-8")))
+    (concat "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>"
+            (escaped-html text)
+            "</pre><div class=\"json-formatter-container\"><template shadowrootmode=\"closed\"><form autocomplete=\"off\"><label>Pretty-print<input type=\"checkbox\" aria-label=\"Pretty-print\"></label></form></template></div></body></html>")))
+
 (defun xml-frame-document-html (document errors)
   "The HTML text that a frame shows for the XML DOCUMENT (a frame reads
 HTML: the document as HTML, which is near enough).  As Chrome, a frame
@@ -453,7 +466,8 @@ shows an XML document as itself, not as its tree."
                 text))))
 
 (defun response-document-text (response &key frame)
-  "The HTML text of the document that shows RESPONSE, and its encoding.
+  "The HTML text of the document that shows RESPONSE, its encoding, and
+its content type when it is not text/html (a JSON response).
 FRAME: the document is that of an iframe.  Signals DOWNLOAD-RESPONSE when
 it is a file to save.  (An XML document shown as itself, not as its tree,
 does not come here, but for a frame: see LOAD-PAGE.)"
@@ -464,12 +478,15 @@ does not come here, but for a frame: see LOAD-PAGE.)"
                 (values (xml-tree-view-html document) encoding)
                 (values (xml-frame-document-html document errors) encoding))))
     (:image (values (image-document-html response frame) "UTF-8"))
+    (:json (multiple-value-bind (text encoding)
+               (clairn.net:decode-document response :default "UTF-8")
+             (declare (ignore text))
+             (values (json-document-html response) encoding (response-mime-type response))))
     (:text (multiple-value-bind (text encoding)
                (clairn.net:decode-document response :default "UTF-8")
              (declare (ignore text))
              (values (text-document-html response) encoding)))
-    (:download (error 'download-response :response response
-                                         :filename (attachment-file-name response)))))
+    (:download (error 'download-response :response response))))
 
 ;;; ---- XML documents
 ;;;
@@ -648,14 +665,65 @@ tree of the XML DOCUMENT, each element with children in a <details>."
                     name))))
     (string-left-trim "." name)))
 
-(defun save-download (response &optional filename)
-  "Save the body of RESPONSE in the downloads directory under FILENAME (the
-download attribute or Content-Disposition), else the name in its URL; as
-Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
-  (let* ((name (safe-file-name (if (and filename (plusp (length filename)))
-                                   filename
-                                   (url-file-name (response-url-object response)))))
-         (name (if (plusp (length name)) name "download"))
+(defparameter *download-extensions*
+  '(("application/gzip" "gz" "tgz") ("application/json" "json")
+    ("application/javascript" "js" "mjs") ("application/msword" "doc" "dot")
+    ("application/pdf" "pdf") ("application/rtf" "rtf")
+    ("application/vnd.android.package-archive" "apk")
+    ("application/vnd.ms-excel" "xls") ("application/vnd.ms-powerpoint" "ppt")
+    ("application/vnd.openxmlformats-officedocument.presentationml.presentation" "pptx")
+    ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" "xlsx")
+    ("application/vnd.openxmlformats-officedocument.wordprocessingml.document" "docx")
+    ("application/wasm" "wasm") ("application/x-gzip" "gz" "tgz") ("application/x-tar" "tar")
+    ("application/zip" "zip")
+    ("audio/flac" "flac") ("audio/mpeg" "mp3") ("audio/ogg" "ogg" "oga" "opus")
+    ("audio/wav" "wav") ("audio/webm" "webm")
+    ("image/apng" "png" "apng") ("image/avif" "avif") ("image/bmp" "bmp") ("image/gif" "gif")
+    ("image/jpeg" "jpeg" "jpg" "jpe" "jfif" "pjpeg" "pjp") ("image/png" "png")
+    ("image/tiff" "tiff" "tif") ("image/vnd.microsoft.icon" "ico") ("image/webp" "webp")
+    ("image/x-icon" "ico")
+    ("text/calendar" "ics") ("text/css" "css") ("text/csv" "csv")
+    ("text/html" "html" "htm" "shtml" "shtm") ("text/javascript" "js" "mjs")
+    ("text/markdown" "md" "markdown") ("text/plain" "txt" "text") ("text/vtt" "vtt")
+    ("text/xml" "xml")
+    ("video/mp4" "mp4" "m4v") ("video/mpeg" "mpeg" "mpg") ("video/ogg" "ogv")
+    ("video/webm" "webm"))
+  "The extensions of the file of a download, by its MIME type, the one that
+Chrome adds first (as Chrome on Linux gives them; a type not here gets none).")
+
+(defun download-file-name (response suggested)
+  "The name of the file that the download RESPONSE is saved to, as Chrome:
+the file name of its Content-Disposition as it is; else SUGGESTED (the
+download attribute of the link), else the name in its URL (\"download\"
+when there is none), with the extension of its type when it has none.  The
+extension of a name from a URL with a query says little (download.php?id=3):
+that of the type replaces it."
+  (let* ((attachment (attachment-file-name response))
+         (url (response-url-object response))
+         (from-url (not (or (plusp (length attachment)) (plusp (length suggested)))))
+         (name (safe-file-name (cond ((plusp (length attachment)) attachment)
+                                     ((plusp (length suggested)) suggested)
+                                     (t (url-file-name url)))))
+         (name (if (plusp (length name)) name "download")))
+    (if (plusp (length attachment))
+        name
+        (let* ((type (clairn.net:content-type-mime
+                      (clairn.net:response-header response "content-type")))
+               (extensions (and type (cdr (assoc type *download-extensions* :test #'string=))))
+               (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
+               (extension (and dot (ascii-downcase (subseq name (1+ dot))))))
+          (cond ((null extensions) name)
+                ((null dot) (concat name "." (first extensions)))
+                ((and from-url (clairn.url:url-p url) (clairn.url:url-query url)
+                      (not (member extension extensions :test #'string=)))
+                 (concat (subseq name 0 dot) "." (first extensions)))
+                (t name))))))
+
+(defun save-download (response &optional suggested)
+  "Save the body of RESPONSE in the downloads directory (DOWNLOAD-FILE-NAME;
+SUGGESTED: the download attribute of the link); as Chrome, \"name (1).ext\"
+when the name is taken.  The path saved to."
+  (let* ((name (download-file-name response suggested))
          (dir (clairn.platform:ensure-directory (downloads-directory)))
          (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
          (path (concat dir name)))
@@ -669,9 +737,9 @@ Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
                                                 (make-octets 0)))
     path))
 
-(defun fetch-download (url &optional filename)
-  "Fetch URL (a link with the download attribute) and save it: the path."
-  (save-download (clairn.net:fetch url) filename))
+(defun fetch-download (url &optional suggested)
+  "Fetch URL (a link with the download attribute SUGGESTED) and save it: the path."
+  (save-download (clairn.net:fetch url) suggested))
 
 ;;; ---- pages
 
@@ -734,8 +802,9 @@ NIL for a URL that the user gave."
     (when download
       (error 'download-response
              :response response
-             :filename (or (and (stringp download) (plusp (length download)) download)
-                           (attachment-file-name response))))
+             ;; (the file name of a Content-Disposition comes first:
+             ;; DOWNLOAD-FILE-NAME)
+             :filename (and (stringp download) (plusp (length download)) download)))
     (when (eq (response-kind response) :xml)
       (multiple-value-bind (document errors encoding) (xml-response-document response)
         (unless (xml-tree-view-p document errors)
@@ -745,7 +814,7 @@ NIL for a URL that the user gave."
                 (load-xml-page response document errors encoding width height))))))
     (when scripting
       (return-from load-page (load-page-with-scripts response width height)))
-    (multiple-value-bind (text encoding) (response-document-text response)
+    (multiple-value-bind (text encoding content-type) (response-document-text response)
       (let* ((document (clairn.html:parse-html text :url final :scripting scripting
                                                     :encoding encoding))
              (page (make-page :url final :document document :response response
@@ -753,6 +822,10 @@ NIL for a URL that the user gave."
                               :scripting scripting)))
         (setf (clairn.dom:document-url document) final
               (clairn.dom:document-encoding document) encoding)
+        (when content-type
+          ;; (a JSON document: in no-quirks mode, as Chrome's)
+          (setf (clairn.dom:document-content-type document) content-type
+                (clairn.dom:document-mode document) :no-quirks))
         (when *document-referrer*
           (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         (finish-page page)))))
