@@ -45,13 +45,17 @@
     (let ((w (make-test-window "<!doctype html><body></body>" :url "https://other.example/")))
       (is-equal "0" (js w "localStorage.length")))))
 
+;;; The order of a timer and a frame (requestAnimationFrame) depends on the
+;;; time between them, in Chrome as here: a frame due while the script runs
+;;; comes first.  The timers are set before the frame is asked for, and the
+;;; later timer is far enough that a pause (a GC) does not reorder them.
 (deftest timers-and-microtasks
   (js-all "<!doctype html><body></body>"
-    "var log = []; setTimeout(() => log.push('t2'), 20); setTimeout(() => log.push('t1'), 0); Promise.resolve().then(() => log.push('micro')); queueMicrotask(() => log.push('micro2')); log.push('sync'); 'x'" "x"
+    "var log = []; setTimeout(() => log.push('t2'), 100); setTimeout(() => log.push('t1'), 0); Promise.resolve().then(() => log.push('micro')); queueMicrotask(() => log.push('micro2')); log.push('sync'); 'x'" "x"
     "log.join()" "sync,micro,micro2,t1,t2"
     "log = []; var id = setTimeout(() => log.push('no'), 0); clearTimeout(id); var n = 0; var iv = setInterval(() => { log.push('i' + n); if (++n == 3) clearInterval(iv) }, 1); 'x'" "x"
     "log.join()" "i0,i1,i2"
-    "log = []; requestAnimationFrame(t => log.push(typeof t)); setTimeout('log.push(\"str\")', 0); setTimeout((a, b) => log.push(a + b), 0, 1, 2); 'x'" "x"
+    "log = []; setTimeout('log.push(\"str\")', 0); setTimeout((a, b) => log.push(a + b), 0, 1, 2); requestAnimationFrame(t => log.push(typeof t)); 'x'" "x"
     "log.join()" "str,3,number"
     "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push('msg' + e.data.v); mc.port2.postMessage({v: 7}); window.addEventListener('message', e => log.push('win' + e.data)); postMessage('p', '*'); 'x'" "x"
     "log.join()" "msg7,winp"))
