@@ -6,7 +6,12 @@
 ;;; ---- microtasks
 
 (defun enqueue-microtask (thunk &optional (realm *realm*))
-  "Queue the Lisp function THUNK (no arguments) as a microtask."
+  "Queue the Lisp function THUNK (no arguments) as a microtask.  A realm
+with the hook :microtask-realm (another realm) queues it there: the realm
+of a removed frame, whose own queue no longer runs."
+  (loop repeat 8
+        for next = (getf (realm-hooks realm) :microtask-realm)
+        while next do (setf realm next))
   (let ((cell (list thunk)))
     (if (realm-microtasks-tail realm)
         (setf (cdr (realm-microtasks-tail realm)) cell)

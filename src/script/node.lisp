@@ -368,6 +368,19 @@ their windows in tree order.")
       (walk node))
     (nreverse list)))
 
+(defun hand-over-microtasks (frame window)
+  "The realm of the removed FRAME queues its microtasks in the realm of
+WINDOW from now on (with those it has), since FRAME's own checkpoint no
+longer runs: what the page does with the objects of the frame (its
+streams, its promises) still settles."
+  (let ((from (window-realm frame)) (to (window-realm window)))
+    (unless (eq from to)
+      (setf (realm-hook from :microtask-realm) to)
+      (let ((jobs (clairn.js::realm-microtasks-head from)))
+        (setf (clairn.js::realm-microtasks-head from) nil
+              (clairn.js::realm-microtasks-tail from) nil)
+        (dolist (job jobs) (clairn.js::enqueue-microtask job to))))))
+
 (defun node-disconnected (node)
   (let ((window *window*) (frames-removed nil))
     (flet ((visit (n)
@@ -383,6 +396,7 @@ their windows in tree order.")
                  ;; the window of a removed frame goes (and its workers)
                  (when (and frame (not (window-closed frame)))
                    (destroy-window frame)
+                   (hand-over-microtasks frame window)
                    (setf frames-removed t
                          (wdata :frames window) (remove frame (wdata :frames window)))))
                (when (getf (node-plist n) :popover-open)

@@ -140,3 +140,11 @@
     ;; WebIDL: members are enumerable, getters check their object
     "[Object.keys(ReadableStream.prototype).join(), Object.keys(ReadableStream).join()].join('/')" "locked,cancel,getReader,pipeThrough,pipeTo,tee,values/from"
     "try { ReadableStream.prototype.locked; 'no' } catch (e) { e.name }" "TypeError"))
+
+(deftest streams-of-removed-frame
+  ;; the promises of a removed frame's realm still settle (its microtasks
+  ;; go to the page)
+  (js-all "<!doctype html><body><iframe></iframe></body>"
+    *streams-helpers* "x"
+    "const f = document.querySelector('iframe'); const ts = new frames[0].TransformStream(); const rp = ts.readable.getReader().read(); const w = ts.writable.getWriter(); f.remove(); Promise.all([w.write('A'), rp]).then(([, r]) => out.push(r.value)); 'x'" "x"
+    "out.join()" "A"))
