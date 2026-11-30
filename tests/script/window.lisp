@@ -280,3 +280,22 @@
     "1s|opacity 0.3s ease-in 1s, color 1s|none|all"
     "getComputedStyle(document.getElementById('m')).mask.replace(/url\\(.*\\)/, 'url()') + '|' + getComputedStyle(document.getElementById('t4')).mask"
     "url() 50% 50% / contain no-repeat|none"))
+
+(deftest element-from-point-on-the-canvas
+  ;; CSSOM View: a point of the viewport where no box is hit gives the root
+  ;; element (as Chrome does below a short page); one outside the viewport
+  ;; gives null, and a non-finite coordinate is a TypeError
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/")))
+         (window nil)
+         (host (clairn.script:make-host
+                :viewport-size (lambda () (values 800 600))
+                :hit-test (lambda (x y)
+                            (declare (ignore x))
+                            (and (< y 50)
+                                 (clairn.dom:get-element-by-id
+                                  (clairn.script:window-document window) "d"))))))
+    (setf window (clairn.script:make-window document :host host))
+    (clairn.script:load-document-with-scripts window "<!doctype html><body><div id=d>a</div></body>")
+    (is-equal "DIV HTML HTML null null null null HTML"
+              (js window "[[10, 10], [10, 300], [0, 599], [-1, 10], [10, -1], [800, 10], [10, 600]].map(([x, y]) => { var e = document.elementFromPoint(x, y); return e ? e.tagName : 'null' }).concat(document.elementsFromPoint(10, 300).map(e => e.tagName).join()).join(' ')"))
+    (is-equal "TypeError" (js window "try { document.elementFromPoint(NaN, 0) } catch (e) { e.name }"))))
