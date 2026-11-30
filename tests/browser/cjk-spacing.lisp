@@ -76,3 +76,26 @@
     ;; off, and a value that is not valid
     (is-equal '(0 112) (span-box browser "d"))
     (is-equal '(0 112) (span-box browser "e"))))
+
+#-clysm
+(deftest text-autospace-placement
+  ;; 16px: 1/8 em is 2px.  As Chrome, the space between two elements goes
+  ;; at the end of the first when the last space was decided there (or
+  ;; there was none), else at the start of the second: after an element
+  ;; with no-autospace that held a letter
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif;text-autospace:normal'>
+<div>あ<span id=a>A</span>い</div>
+<div>い<span style='text-autospace:no-autospace'>B</span>う<span id=b>C</span></div>
+<div>い<span style='text-autospace:no-autospace'>B</span>う<span id=c>C</span>え</div>
+<div><span style='text-autospace:no-autospace'>い</span><span id=d>う</span>C</div>
+<div style='width:50px'>い<span style='text-autospace:no-autospace'>B</span>う<span id=e>C</span></div>")))
+    (let ((a (span-box browser "a")))
+      (is-equal 18 (first a)))
+    ;; the space before C is in its span
+    (let ((b (span-box browser "b")) (c (span-box browser "c")))
+      (is (< (abs (- (+ (first b) (second b)) (+ 16 10.5 16 2 10.2))) 0.3))
+      (is (< (abs (- (second c) (second b) 2)) 0.3)))
+    (is-equal '(16 18) (span-box browser "d"))
+    ;; and it stays at the start of a line
+    (is-equal 0 (first (span-box browser "e")))))

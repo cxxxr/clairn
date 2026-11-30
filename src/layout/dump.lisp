@@ -646,6 +646,18 @@ the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
                    (right (if (and font (< e (frag-end frag)))
                               (clairn.platform:text-width font text (frag-start frag) e)
                               (frag-width frag))))
+              ;; the space of text-autospace at the start of the box (a
+              ;; fragment of no characters) belongs to the character after it
+              (when (= s (frag-start frag))
+                (let ((lead (find-if (lambda (f)
+                                       (and (eq (frag-kind f) :text)
+                                            (= (frag-start f) (frag-end f) s)
+                                            (null (frag-text f))
+                                            (= (frag-y f) (frag-y frag))
+                                            (< (abs (- (+ (frag-x f) (frag-width f)) (frag-x frag)))
+                                               0.01d0)))
+                                     (box-fragments box))))
+                  (when lead (decf left (frag-width lead)))))
               (push (list (+ ox (frag-x frag) left) (+ oy (frag-y frag))
                           (- right left) (frag-height frag))
                     rects)))))

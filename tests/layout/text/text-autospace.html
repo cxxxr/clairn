@@ -3,7 +3,9 @@
 <style>
 /* text-autospace: normal puts 1/8 em between an ideograph (Han, kana) and
    a letter or digit (not a fullwidth one, nor punctuation), also across
-   elements when both have normal.  The space is dropped where a line
+   elements when both have normal.  Between two elements the space goes
+   at the end of the first, or (after a no-autospace element where Chrome
+   decided a space last) at the start of the second.  The space is dropped where a line
    breaks inside a text, and does not count for whether the line fits. */
 body { margin: 8px; font: 16px/20px sans-serif; text-autospace: normal; }
 div { width: 300px; margin-bottom: 4px; background: #eee; }
@@ -18,5 +20,8 @@ span, b { background: #def; }
 <div style="font-size:17px"><span>Qiitaは2025年にVer1.0を</span></div>
 <div style="text-autospace:no-autospace"><span>日本語English</span></div>
 <div>あ <b>A</b> い<b>A</b>う</div>
+<div>い<span style="text-autospace:no-autospace">B</span>う<span>C</span>え<span style="text-autospace:no-autospace">D</span>お<span>E</span></div>
+<div><span style="text-autospace:no-autospace">あ</span>A<span>い</span>B</div>
+<div style="width:50px">い<span style="text-autospace:no-autospace">B</span>う<span>C</span></div>
 <div style="width:120px"><span>漢字とlatinの混ざったtextを折り返す</span></div>
 </body></html>

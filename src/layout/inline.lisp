@@ -243,8 +243,18 @@ indicators: it and the next one are one flag.")
 (defvar *word-has-text* nil)
 (defvar *last-char* nil "The last text character collected, for break rules.")
 (defvar *last-autospace* nil
-  "The class (AUTOSPACE-CLASS) of the last text character collected when its
-text-autospace is normal, or NIL.")
+  "The class (AUTOSPACE-CLASS) of the last text character collected, or
+NIL.  (Whatever its text-autospace, as Chrome: only where a space would go
+does the property count.)")
+(defvar *autospace-box* nil
+  "The text box of the last text character collected.")
+(defvar *autospace-off* nil
+  "True when the text-autospace of that box is not normal.")
+(defvar *autospace-item* nil
+  "The text box where the space of text-autospace was last decided (where
+Chrome's applier of the spaces stands), or NIL before the first one.  The
+space between two boxes goes at the end of the first when that is this
+box, else at the start of the second.")
 (defvar *after-space* nil
   "True when the last thing collected was a collapsible space (or nothing).")
 (defvar *word-wrap* t)
@@ -315,6 +325,7 @@ white space as its white-space property says."
          (word-break (sref style +word-break+))
          (spacing-trim (sref style +text-spacing-trim+))
          (autospace (eq (sref style +text-autospace+) :normal))
+         (autospace-skip nil)
          ;; hyphens: none: a soft hyphen is no place to break
          (soft-hyphens (not (eq (sref style +hyphens+) :none)))
          ;; T: may be split anywhere; :OVERFLOW: only when it does not
@@ -454,13 +465,23 @@ white space as its white-space property says."
              (let* ((next (and (< (1+ i) n) (char raw (1+ i))))
                     (trim (and (>= code #x3000) (not (eq spacing-trim :space-all))
                                (punctuation-trim font *last-char* c next)))
-                    (class (and autospace (autospace-class code))))
-               ;; text-autospace: 1/8 em after the previous character, when
-               ;; one of the two is an ideograph and the other a letter
+                    (class (and (not autospace-skip) (autospace-class code)))
+                    (lead nil))
+               ;; text-autospace: 1/8 em between the previous character and
+               ;; this one, when one of the two is an ideograph and the
+               ;; other a letter, and both boxes have normal
                (when (and class *last-char* *last-autospace*
                           (not (eq class *last-autospace*)))
-                 (end-part)
-                 (add-autospace))
+                 (let ((previous *autospace-box*) (item *autospace-item*))
+                   (setf *autospace-item* (if (and (null item) *autospace-off*) previous box))
+                   (cond ((not autospace)
+                          ;; (Chrome then passes over the rest of the text)
+                          (setf autospace-skip t class nil))
+                         (*autospace-off*)
+                         ((or (eq previous box) (null item) (eq item previous))
+                          (end-part)
+                          (add-autospace))
+                         (t (setf lead t)))))
                ;; a break opportunity between the previous character and this one
                ;; (no kerning with a punctuation that is trimmed: a font with
                ;; the chws feature, as the canvas of clysm applies it, would
@@ -471,18 +492,28 @@ white space as its white-space property says."
                                            (eq (sref style +line-break+) :strict)))
                  (end-part (and (not trim) c))
                  (flush-word t))
+               (when lead
+                 ;; the space at the start of this box: a part of no characters
+                 (end-part)
+                 (let ((space (/ (clairn.platform:font-size font) 8))
+                       (at (length out)))
+                   (let ((part (make-part :text box at at space)))
+                     (setf (part-autospace part) space)
+                     (push part *word-parts*))))
                (cond (trim
                       ;; the character is a part of its own, in the same word
                       (end-part)
                       (vector-push-extend c out)
                       (end-part next trim))
-                     (t (vector-push-extend c out))))
+                     (t (vector-push-extend c out)))
+               (setf *last-autospace* class))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
                                          (ascii-alphanumeric-p *last-char*))
                    *regional-odd* (and (regional-indicator-p code)
                                        (not (and *last-char* *regional-odd*))))
              (setf *last-char* c *after-space* nil
-                   *last-autospace* (and autospace (autospace-class code)))))))
+                   *autospace-box* box
+                   *autospace-off* (not autospace))))))
       (end-part))
     (setf (box-text box) (coerce out 'simple-string))))
 
@@ -568,7 +599,8 @@ white space as its white-space property says."
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
-        (*last-autospace* nil) (*hyphen-in-word* nil) (*regional-odd* nil)
+        (*last-autospace* nil) (*autospace-box* nil) (*autospace-off* nil)
+        (*autospace-item* nil) (*hyphen-in-word* nil) (*regional-odd* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
         (*previous-text-depth* nil) (*previous-text-wrap* t) (*previous-content-box* nil))
     (dolist (child (box-children box))
