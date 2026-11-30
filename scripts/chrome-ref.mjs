@@ -84,7 +84,13 @@ const chrome = spawn(process.env.CHROME || 'google-chrome', [
   // headless Chrome ignores the locale's minimum font size (10 in Japanese),
   // which Clairn applies (clairn.layout:*minimum-font-size*)
   `--window-size=${width},${height}`, 'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'] });
+], {
+  stdio: ['ignore', 'ignore', 'pipe'],
+  // With the desktop session's D-Bus address, headless Chrome fails every
+  // http/https load with net::ERR_BLOCKED_BY_CLIENT (data: and file: still load).
+  env: Object.fromEntries(Object.entries(process.env)
+                          .filter(([k]) => k !== 'DBUS_SESSION_BUS_ADDRESS')),
+});
 
 const finish = (code) => {
   chrome.kill();
