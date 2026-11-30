@@ -391,6 +391,58 @@
   transform(ctx, a, b, c, d, e, f) {
     ctx.save(); ctx.transform(a, b, c, d, e, f);
   },
+  clearAll(ctx) {
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.restore();
+  },
+  drawProjected(ctx, group, x0, y0, lw, lh, zoom, h) {
+    // the canvas GROUP (the rectangle x0 y0 lw lh at ZOOM) through the 3x3
+    // matrix H: in N x N cells, two triangles each, through the affine
+    // matrix of its corners (a little wider, so that no seam shows)
+    const hm = Array.from(h, Number);
+    const at = (u, v) => {
+      const q = hm[6] * u + hm[7] * v + hm[8];
+      return q > 1e-6 ? [(hm[0] * u + hm[1] * v + hm[2]) / q, (hm[3] * u + hm[4] * v + hm[5]) / q] : null;
+    };
+    const n = 16, image = group.canvas;
+    const tri = (s0, s1, s2) => {
+      const d0 = at(s0[0], s0[1]), d1 = at(s1[0], s1[1]), d2 = at(s2[0], s2[1]);
+      if (!d0 || !d1 || !d2) return;
+      // source (texels) -> destination
+      const sx0 = (s0[0] - x0) * zoom, sy0 = (s0[1] - y0) * zoom;
+      const sx1 = (s1[0] - x0) * zoom, sy1 = (s1[1] - y0) * zoom;
+      const sx2 = (s2[0] - x0) * zoom, sy2 = (s2[1] - y0) * zoom;
+      const det = (sx1 - sx0) * (sy2 - sy0) - (sx2 - sx0) * (sy1 - sy0);
+      if (Math.abs(det) < 1e-12) return;
+      const ux = [d1[0] - d0[0], d2[0] - d0[0]], uy = [d1[1] - d0[1], d2[1] - d0[1]];
+      const a = (ux[0] * (sy2 - sy0) - ux[1] * (sy1 - sy0)) / det;
+      const c = (ux[1] * (sx1 - sx0) - ux[0] * (sx2 - sx0)) / det;
+      const b = (uy[0] * (sy2 - sy0) - uy[1] * (sy1 - sy0)) / det;
+      const d = (uy[1] * (sx1 - sx0) - uy[0] * (sx2 - sx0)) / det;
+      const e = d0[0] - a * sx0 - c * sy0, f = d0[1] - b * sx0 - d * sy0;
+      const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
+      const grow = (p) => {
+        const dx = p[0] - cx, dy = p[1] - cy, l = Math.hypot(dx, dy) || 1;
+        return [p[0] + 0.6 * dx / l, p[1] + 0.6 * dy / l];
+      };
+      const g0 = grow(d0), g1 = grow(d1), g2 = grow(d2);
+      ctx.save();
+      ctx.beginPath(); ctx.moveTo(g0[0], g0[1]); ctx.lineTo(g1[0], g1[1]); ctx.lineTo(g2[0], g2[1]);
+      ctx.closePath(); ctx.clip();
+      ctx.transform(a, b, c, d, e, f);
+      ctx.drawImage(image, 0, 0);
+      ctx.restore();
+    };
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const u0 = x0 + lw * i / n, u1 = x0 + lw * (i + 1) / n;
+        const v0 = y0 + lh * j / n, v1 = y0 + lh * (j + 1) / n;
+        tri([u0, v0], [u1, v0], [u0, v1]);
+        tri([u1, v0], [u1, v1], [u0, v1]);
+      }
+    }
+    ctx.clairnFont = ''; ctx.clairnFill = '';
+  },
   fillMask(ctx, image, x, y, w, h, r, g, b, a) {
     const t = ctx.getTransform(), scale = Math.hypot(t.a, t.b) || 1;
     const pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
@@ -948,12 +1000,26 @@ NIL: transparent."
 (defun canvas-pop-layer (canvas)
   (js:call (gfx) "popLayer" (canvas-context canvas)))
 
-(defun canvas-draw-transformed (canvas a b c d e f x y w h function)
+(defun canvas-draw-transformed (canvas a b c d e f x y w h function &optional homography)
   "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y
-goes to a x + c y + e, b x + d y + f).  What it draws lies in the
-rectangle X Y W H.  FUNCTION is called with a canvas and an offset dx dy
-that it adds to its coordinates."
-  (declare (ignore x y w h))
+goes to a x + c y + e, b x + d y + f), or, when HOMOGRAPHY is given,
+through that 3x3 matrix (a row-major vector of 9).  What it draws lies in
+the rectangle X Y W H.  FUNCTION is called with a canvas, an offset dx dy
+that it adds to its coordinates, and a zoom by which it then multiplies
+them."
+  (when homography
+    ;; drawn on a transparent canvas, then put down in small triangles,
+    ;; each through the matrix that is affine on it
+    (let* ((x0 (floor x)) (y0 (floor y))
+           (lw (- (ceiling (+ x w)) x0)) (lh (- (ceiling (+ y h)) y0)))
+      (when (and (plusp lw) (plusp lh) (<= (* lw lh) (* 4096 4096)))
+        (let* ((zoom (if (<= (* lw lh) (* 2048 2048)) 2 1))
+               (group (make-canvas (* zoom lw) (* zoom lh))))
+          (js:call (gfx) "clearAll" (canvas-context group))
+          (funcall function group (- x0) (- y0) (coerce zoom 'double-float))
+          (js:call (gfx) "drawProjected" (canvas-context canvas) (canvas-context group)
+                   x0 y0 lw lh zoom (coerce homography 'vector))))
+      (return-from canvas-draw-transformed canvas)))
   (js:call (gfx) "transform" (canvas-context canvas) a b c d e f)
   (funcall function canvas 0d0 0d0)
   (js:call (gfx) "unclip" (canvas-context canvas))

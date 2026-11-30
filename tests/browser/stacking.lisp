@@ -296,6 +296,22 @@
     (is-equal "d" (element-at browser 50 175))))
 
 #-clysm
+(deftest perspective-draws-a-trapezoid
+  ;; seen through a perspective a turned box is a trapezoid (as in
+  ;; Chrome), drawn and hit so: not the parallelogram of the flattened
+  ;; matrix.  Here the far edge (bottom) is 182px wide at y 27 and the
+  ;; near one 222px at y 144
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0}</style><div style='position:absolute;left:500px;top:20px;width:200px;height:120px;perspective:300px;perspective-origin:0 0'><div id=c style='width:200px;height:120px;background:#00f;transform:rotateX(30deg)'></div></div>")))
+    (is-equal "500,27,222,117"
+              (browser-js browser "var r = c.getBoundingClientRect(); [r.x, r.y, r.width, r.height].map(Math.round).join(',')"))
+    (is-equal #xFFFFFF (page-pixel browser 705 40))
+    (is-equal "HTML" (browser-js browser "document.elementFromPoint(705, 40).tagName"))
+    (is-equal #x0000FF (page-pixel browser 712 135))
+    (is-equal "c" (element-at browser 712 135))
+    (is-equal #x0000FF (page-pixel browser 678 32))))
+
+#-clysm
 (deftest backface-visibility-hides-turned-boxes
   ;; a box turned around (rotateY(180deg)) shows its back, mirrored;
   ;; with backface-visibility: hidden it is neither drawn nor hit

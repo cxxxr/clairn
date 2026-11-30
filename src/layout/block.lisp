@@ -1307,20 +1307,85 @@ its back to the viewer: it is not drawn (nor hit)."
                 ;; the z of the inverse's z axis
                 (minusp (/ (m4-minor m 2 2) det)))))))
 
+(defun h3-apply (h x y)
+  "The point X, Y through the 3x3 matrix H (a row-major vector of 9): x y,
+and the w it was divided by.  (A point behind the viewer, w <= 0, is
+taken without the division.)"
+  (let ((q (+ (* (svref h 6) x) (* (svref h 7) y) (svref h 8))))
+    (when (< q 1d-6) (setf q 1d0))
+    (values (/ (+ (* (svref h 0) x) (* (svref h 1) y) (svref h 2)) q)
+            (/ (+ (* (svref h 3) x) (* (svref h 4) y) (svref h 5)) q)
+            q)))
+
+(defun h3-mul (g h)
+  "The 3x3 matrix G H."
+  (let ((r (make-array 9 :initial-element 0d0)))
+    (dotimes (i 3 r)
+      (dotimes (j 3)
+        (let ((sum 0d0))
+          (dotimes (k 3) (incf sum (* (svref g (+ (* i 3) k)) (svref h (+ (* k 3) j)))))
+          (setf (svref r (+ (* i 3) j)) sum))))))
+
+(defun h3-inverse (h)
+  "The inverse of the 3x3 matrix H, or NIL when it has none."
+  (flet ((e (i) (svref h i)))
+    (let* ((c0 (- (* (e 4) (e 8)) (* (e 5) (e 7))))
+           (c1 (- (* (e 5) (e 6)) (* (e 3) (e 8))))
+           (c2 (- (* (e 3) (e 7)) (* (e 4) (e 6))))
+           (det (+ (* (e 0) c0) (* (e 1) c1) (* (e 2) c2))))
+      (unless (< (abs det) 1d-12)
+        (map 'vector (lambda (v) (/ v det))
+             (list c0 (- (* (e 2) (e 7)) (* (e 1) (e 8))) (- (* (e 1) (e 5)) (* (e 2) (e 4)))
+                   c1 (- (* (e 0) (e 8)) (* (e 2) (e 6))) (- (* (e 2) (e 3)) (* (e 0) (e 5)))
+                   c2 (- (* (e 1) (e 6)) (* (e 0) (e 7))) (- (* (e 0) (e 4)) (* (e 1) (e 3)))))))))
+
+(defun h3-translation (dx dy)
+  (vector 1d0 0d0 (coerce dx 'double-float) 0d0 1d0 (coerce dy 'double-float) 0d0 0d0 1d0))
+
+(defun box-homography (box)
+  "The 3x3 matrix (a row-major vector of 9) that takes a point of BOX
+(from the corner of its border box) to where its transform draws it in
+the plane (from where that corner was before the layout moved it by the
+translation), or NIL when it has no transform."
+  (let ((m (box-transform-3d box)))
+    (when m
+      ;; (the points of BOX have z 0; the z they get is not seen)
+      (map 'vector (lambda (i) (svref m i)) '(0 1 3 4 5 7 12 13 15)))))
+
+(defun box-paint-homography (box)
+  "When the transform of BOX is seen through a perspective, so that it
+does not keep the lines parallel: its 3x3 matrix in BOX's coordinates as
+it is laid out (the corner of its border box at 0, 0, moved by the
+translation).  BOX is painted and hit through it.  Else NIL."
+  (let ((style (box-style box)))
+    (when (and style (transformed-style-p style)
+               (not (member (box-kind box) '(:text :marker :inline :viewport))))
+      (let ((h (box-homography box)))
+        (when (and h (or (> (abs (svref h 6)) 1d-9) (> (abs (svref h 7)) 1d-9)))
+          (let ((shift (getf (box-plist box) :transform-shift)))
+            (if shift
+                (h3-mul (h3-translation (- (car shift)) (- (cdr shift))) h)
+                h)))))))
+
+(defun box-page-homography (box x y)
+  "BOX-PAINT-HOMOGRAPHY of BOX, for the coordinates in which its border box
+is at X, Y; or NIL."
+  (let ((h (box-paint-homography box)))
+    (when h
+      (h3-mul (h3-translation x y) (h3-mul h (h3-translation (- x) (- y)))))))
+
 (defun box-transformed-point (box bx by x y)
   "Where the transform of BOX (border box at BX, BY: moved by its
 translation) takes the point X, Y, in three dimensions: not flattened as
 BOX-TRANSFORM-MATRIX is."
-  (let ((m (box-transform-3d box))
+  (let ((h (box-homography box))
         (shift (getf (box-plist box) :transform-shift)))
-    (if (null m)
+    (if (null h)
         (values x y)
-        ;; (M acts on BOX's coordinates from where it was before the move)
-        (multiple-value-bind (px py pz q) (m4-apply m (- x bx) (- y by) 0d0)
-          (declare (ignore pz))
-          (when (< q 1d-6) (setf q 1d0))
-          (values (+ (- bx (if shift (car shift) 0d0)) (/ px q))
-                  (+ (- by (if shift (cdr shift) 0d0)) (/ py q)))))))
+        ;; (H acts on BOX's coordinates from where it was before the move)
+        (multiple-value-bind (px py) (h3-apply h (- x bx) (- y by))
+          (values (+ (- bx (if shift (car shift) 0d0)) px)
+                  (+ (- by (if shift (cdr shift) 0d0)) py))))))
 
 (defun box-transform-matrix (box)
   "The matrix a b c d e f of the translate and transform properties of BOX

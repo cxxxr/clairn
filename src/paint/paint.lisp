@@ -21,7 +21,10 @@
 ;;;;   #(:clip x y w h)  ...  #(:unclip)           what is between is clipped
 ;;;;   #(:fixed)  ...  #(:unfixed)                 does not move when the page scrolls
 ;;;;   #(:scale ox oy sx sy) ... #(:unscale)       scaled about the point ox, oy
-;;;;   #(:transform x y w h a b c d ox oy) ... #(:untransform)
+;;;;   #(:transform x y w h a b c d ox oy [h]) ... #(:untransform)
+;;;;     (H: when the transform is seen through a perspective, the 3x3
+;;;;     matrix, a row-major vector of 9, that takes the points of the page
+;;;;     to where they are drawn; it is drawn through H instead)
 ;;;;                                               transformed by the matrix a b c d
 ;;;;                                               about ox, oy; x y w h: what is
 ;;;;                                               drawn lies there before it
@@ -1384,11 +1387,16 @@ room; what a clipping box clips is left out.)"
                            (ma
                             ;; a transformed box: around its extent transformed
                             (multiple-value-bind (cx0 cy0 cx1 cy1) (ink-extent child)
-                              (dolist (corner (list (cons cx0 cy0) (cons cx1 cy0)
-                                                    (cons cx0 cy1) (cons cx1 cy1)))
-                                (let ((px (- (car corner) tx)) (py (- (cdr corner) ty)))
-                                  (note-point (+ cx tx (* ma px) (* mc py))
-                                              (+ cy ty (* mb px) (* md py)))))))
+                              (let ((h (box-paint-homography child)))
+                                (dolist (corner (list (cons cx0 cy0) (cons cx1 cy0)
+                                                      (cons cx0 cy1) (cons cx1 cy1)))
+                                  (if h
+                                      (multiple-value-bind (hx hy)
+                                          (h3-apply h (car corner) (cdr corner))
+                                        (note-point (+ cx hx) (+ cy hy)))
+                                      (let ((px (- (car corner) tx)) (py (- (cdr corner) ty)))
+                                        (note-point (+ cx tx (* ma px) (* mc py))
+                                                    (+ cy ty (* mb px) (* md py)))))))))
                            (t
                             (unless inline (note cx cy (box-width child) (box-height child)))
                             (unless (box-clips-p child)
@@ -1485,7 +1493,13 @@ the border box of its container.)"
     (when fixed (emit :fixed))
     (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
       (when a
-        (cond ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d)
+        (cond ((box-paint-homography box)
+               ;; seen through a perspective: drawn through its 3x3 matrix
+               (setf scaled :untransform)
+               (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+                 (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
+                       (+ x ox) (+ y oy) (box-page-homography box x y))))
+              ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d)
                     (< (abs (- a d)) 1d-9))
                ;; a scale: the items are drawn scaled (text at its size)
                (setf scaled :unscale)
@@ -1930,7 +1944,14 @@ be transformed)."
                            (lambda (target tx ty &optional (zoom 1d0))
                              (render-items items first last target
                                            (+ dx tx) (+ dy ty) (+ scroll-dx tx) (+ scroll-dy ty)
-                                           (+ fixed-dx tx) (+ fixed-dy ty) depth zoom))))))
+                                           (+ fixed-dx tx) (+ fixed-dy ty) depth zoom))
+                           (let ((h (and (> (length item) 11) (svref item 11))))
+                             ;; (the page's matrix, moved by dx dy and scaled)
+                             (when h
+                               (h3-mul (vector sa 0d0 se 0d0 sd sf 0d0 0d0 1d0)
+                                       (h3-mul (vector 1d0 0d0 dx 0d0 1d0 dy 0d0 0d0 1d0)
+                                               (h3-mul h (vector 1d0 0d0 (- dx) 0d0 1d0 (- dy)
+                                                                 0d0 0d0 1d0))))))))))
                     (setf index (1+ last))))
                  (t
                   (when scales (setf item (scaled-item item scales dx dy)))

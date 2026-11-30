@@ -22,6 +22,17 @@ when the page scrolls."
 (defun untransformed-point (box bx by x y)
   "The point X, Y in the coordinates of BOX (border box at BX, BY) before
 its transform, or NIL when its transform does not change it."
+  (let ((h (box-page-homography box bx by)))
+    (when h
+      (let ((inverse (h3-inverse h)))
+        (return-from untransformed-point
+          (if inverse
+              (multiple-value-bind (ux uy q) (h3-apply inverse x y)
+                ;; (a point the plane of BOX does not reach)
+                (if (<= q 1d-6)
+                    (values most-negative-double-float most-negative-double-float)
+                    (values ux uy)))
+              (values most-negative-double-float most-negative-double-float))))))
   (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
     (when a
       (let ((det (- (* a d) (* b c))))

@@ -560,12 +560,82 @@ left out (a border ring, or the box that casts a shadow)."
       (push (+ (* b (car p)) (* d (cdr p)) f) ys))
     (values (reduce #'min xs) (reduce #'min ys) (reduce #'max xs) (reduce #'max ys))))
 
-(defun canvas-draw-transformed (canvas a b c d e f x y w h function)
+(defun h3-point (h x y)
+  "X, Y through the 3x3 matrix H (a row-major vector of 9), and its w."
+  (let ((q (+ (* (svref h 6) x) (* (svref h 7) y) (svref h 8))))
+    (values (/ (+ (* (svref h 0) x) (* (svref h 1) y) (svref h 2)) q)
+            (/ (+ (* (svref h 3) x) (* (svref h 4) y) (svref h 5)) q)
+            q)))
+
+(defun h3-invert (h)
+  "The inverse of the 3x3 matrix H, or NIL."
+  (flet ((e (i) (coerce (svref h i) 'double-float)))
+    (let* ((c0 (- (* (e 4) (e 8)) (* (e 5) (e 7))))
+           (c1 (- (* (e 5) (e 6)) (* (e 3) (e 8))))
+           (c2 (- (* (e 3) (e 7)) (* (e 4) (e 6))))
+           (det (+ (* (e 0) c0) (* (e 1) c1) (* (e 2) c2))))
+      (unless (< (abs det) 1d-12)
+        (map 'vector (lambda (v) (/ v det))
+             (list c0 (- (* (e 2) (e 7)) (* (e 1) (e 8))) (- (* (e 1) (e 5)) (* (e 2) (e 4)))
+                   c1 (- (* (e 0) (e 8)) (* (e 2) (e 6))) (- (* (e 2) (e 3)) (* (e 0) (e 5)))
+                   c2 (- (* (e 1) (e 6)) (* (e 0) (e 7))) (- (* (e 0) (e 4)) (* (e 1) (e 3)))))))))
+
+(defun h3-bounds (h x0 y0 x1 y1)
+  "The bounding box of the rectangle X0 Y0 X1 Y1 through the 3x3 matrix H,
+or NIL when a corner goes behind the viewer."
+  (let ((xs '()) (ys '()))
+    (dolist (p (list (cons x0 y0) (cons x1 y0) (cons x0 y1) (cons x1 y1)))
+      (multiple-value-bind (px py q) (h3-point h (car p) (cdr p))
+        (when (<= q 1d-6) (return-from h3-bounds nil))
+        (push px xs) (push py ys)))
+    (values (reduce #'min xs) (reduce #'min ys) (reduce #'max xs) (reduce #'max ys))))
+
+(defun canvas-draw-projected (canvas h x y w hh function)
+  "CANVAS-DRAW-TRANSFORMED through the 3x3 matrix H."
+  (let ((inverse (h3-invert h)))
+    (unless inverse (return-from canvas-draw-projected canvas))
+    (multiple-value-bind (tx0 ty0 tx1 ty1) (h3-bounds h x y (+ x w) (+ y hh))
+      (let ((px0 (if tx0 (max (canvas-clip-x0 canvas) (floor tx0)) (canvas-clip-x0 canvas)))
+            (py0 (if tx0 (max (canvas-clip-y0 canvas) (floor ty0)) (canvas-clip-y0 canvas)))
+            (px1 (if tx0 (min (canvas-clip-x1 canvas) (ceiling tx1)) (canvas-clip-x1 canvas)))
+            (py1 (if tx0 (min (canvas-clip-y1 canvas) (ceiling ty1)) (canvas-clip-y1 canvas))))
+        (when (and (< px0 px1) (< py0 py1))
+          (multiple-value-bind (ux0 uy0 ux1 uy1) (h3-bounds inverse px0 py0 px1 py1)
+            (let* ((lx0 (if ux0 (max (floor x) (1- (floor ux0))) (floor x)))
+                   (ly0 (if ux0 (max (floor y) (1- (floor uy0))) (floor y)))
+                   (lx1 (if ux0 (min (ceiling (+ x w)) (+ 1 (ceiling ux1))) (ceiling (+ x w))))
+                   (ly1 (if ux0 (min (ceiling (+ y hh)) (+ 1 (ceiling uy1))) (ceiling (+ y hh))))
+                   (lw (- lx1 lx0)) (lh (- ly1 ly0)))
+              (when (and (plusp lw) (plusp lh) (<= (* lw lh) (* 4096 4096)))
+                (let* ((zoom (if (<= (* lw lh) (* 2048 2048)) 2 1))
+                       (zw (* zoom lw)) (zh (* zoom lh))
+                       (white (make-canvas zw zh))
+                       (black (canvas-clear (make-canvas zw zh) 0 0 0)))
+                  (funcall function white (- lx0) (- ly0) (coerce zoom 'double-float))
+                  (funcall function black (- lx0) (- ly0) (coerce zoom 'double-float))
+                  (flet ((e (i) (coerce (svref inverse i) 'double-float)))
+                    ;; texel u = zoom (gx / gw - lx0) = zoom (gx - lx0 gw) / gw
+                    (composite-transformed canvas (canvas-pixels white) (canvas-pixels black)
+                                           zw zh px0 py0 px1 py1
+                                           (* zoom (- (e 0) (* lx0 (e 6))))
+                                           (* zoom (- (e 3) (* ly0 (e 6))))
+                                           (* zoom (- (e 1) (* lx0 (e 7))))
+                                           (* zoom (- (e 4) (* ly0 (e 7))))
+                                           (* zoom (- (e 2) (* lx0 (e 8))))
+                                           (* zoom (- (e 5) (* ly0 (e 8))))
+                                           zoom (e 6) (e 7) (e 8))))))))))
+    canvas))
+
+(defun canvas-draw-transformed (canvas a b c d e f x y w h function &optional homography)
   "Draw what FUNCTION draws through the matrix A B C D E F (the point x, y
-goes to a x + c y + e, b x + d y + f).  What it draws lies in the
-rectangle X Y W H.  FUNCTION is called with a canvas, an offset dx dy
+goes to a x + c y + e, b x + d y + f), or, when HOMOGRAPHY is given,
+through that 3x3 matrix (a row-major vector of 9).  What it draws lies in
+the rectangle X Y W H.  FUNCTION is called with a canvas, an offset dx dy
 that it adds to its coordinates, and a zoom by which it then multiplies
 them."
+  (when homography
+    (return-from canvas-draw-transformed
+      (canvas-draw-projected canvas homography x y w h function)))
   (let* ((a (coerce a 'double-float)) (b (coerce b 'double-float))
          (c (coerce c 'double-float)) (d (coerce d 'double-float))
          (e (coerce e 'double-float)) (f (coerce f 'double-float))
@@ -602,12 +672,14 @@ them."
     canvas))
 
 (defun composite-transformed (canvas white black lw lh px0 py0 px1 py1 ia ib ic id itx ity
-                              samples)
+                              samples &optional (iw0 0d0) (iw1 0d0) (iw2 1d0))
   "Draw the group on WHITE and BLACK (LW x LH) over the pixels PX0..PX1,
-PY0..PY1 of CANVAS; the inverse matrix gives the point of the group.
-Each pixel is the mean of SAMPLES x SAMPLES points."
+PY0..PY1 of CANVAS; the inverse matrix gives the point of the group
+(divided by IW0 x + IW1 y + IW2: a projective one).  Each pixel is the
+mean of SAMPLES x SAMPLES points."
   (declare (type (simple-array (unsigned-byte 32) (*)) white black)
            (fixnum lw lh px0 py0 px1 py1 samples) (double-float ia ib ic id itx ity)
+           (double-float iw0 iw1 iw2)
            (optimize (speed 3) (safety 0)))
   (let ((pixels (canvas-pixels canvas))
         (width (canvas-width canvas))
@@ -633,10 +705,12 @@ Each pixel is the mean of SAMPLES x SAMPLES points."
                             (dotimes (sx samples)
                               (let* ((cx (+ px (* step (+ sx 0.5d0))))
                                      (cy (+ py (* step (+ sy 0.5d0))))
+                                     (q (+ (* iw0 cx) (* iw1 cy) iw2))
+                                     (q (if (> q 1d-9) q 1d-9))
                                      ;; the point of the group, from the texel centers
-                                     (u (- (+ (* ia cx) (* ic cy) itx) 0.5d0))
-                                     (v (- (+ (* ib cx) (* id cy) ity) 0.5d0)))
-                                (declare (double-float cx cy u v))
+                                     (u (- (/ (+ (* ia cx) (* ic cy) itx) q) 0.5d0))
+                                     (v (- (/ (+ (* ib cx) (* id cy) ity) q) 0.5d0)))
+                                (declare (double-float cx cy q u v))
                                 (if (and (> u -1d0) (> v -1d0) (< u (coerce lw 'double-float))
                                          (< v (coerce lh 'double-float)))
                                     (let* ((col (floor u)) (row (floor v))
