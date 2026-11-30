@@ -182,7 +182,12 @@
                    ("not (min-foo: 3px)" nil) ("not (width: bogus)" nil) ("not func(x)" nil)
                    ("(width > 0) or func(x)" t) ("(width > 0) and func(x)" nil)
                    ("not ((width > 0) and func(x))" nil) ("not ((width < 0) and (foo))" t)
-                   ("not (width < 0)" t) ("not (hover: none)" t))
+                   ("not (width < 0)" t) ("not (hover: none)" t)
+                   ;; a known keyword feature with a value it does not allow
+                   ("not (hover: bogus)" nil) ("(hover: bogus)" nil)
+                   ("not (pointer: 1)" nil) ("not (orientation: hover)" nil)
+                   ("not (min-hover: hover)" nil) ("not (prefers-color-scheme: DARK)" t)
+                   ("(orientation: LANDSCAPE)" t) ("not (display-mode: borderless)" nil))
             do (is-equal (list text expected) (list text (m text)))))))
 
 ;;; ---- container queries

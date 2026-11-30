@@ -79,6 +79,37 @@ keyword, or NIL when the feature is not known."
         ((string= name "-webkit-transform-2d") 1)
         (t nil)))
 
+(defparameter *media-feature-keywords*
+  '(("orientation" "portrait" "landscape")
+    ("hover" "none" "hover") ("any-hover" "none" "hover")
+    ("pointer" "none" "coarse" "fine") ("any-pointer" "none" "coarse" "fine")
+    ("prefers-color-scheme" "light" "dark")
+    ("prefers-reduced-motion" "no-preference" "reduce")
+    ("prefers-contrast" "no-preference" "more" "less" "custom")
+    ("prefers-reduced-transparency" "no-preference" "reduce")
+    ("prefers-reduced-data" "no-preference" "reduce")
+    ("forced-colors" "none" "active")
+    ("display-mode" "browser" "fullscreen" "standalone" "minimal-ui"
+     "window-controls-overlay" "picture-in-picture" "tabbed")
+    ("scripting" "none" "initial-only" "enabled")
+    ("update" "none" "slow" "fast")
+    ("overflow-block" "none" "scroll" "paged" "optional-paged")
+    ("overflow-inline" "none" "scroll")
+    ("color-gamut" "srgb" "p3" "rec2020")
+    ("dynamic-range" "standard" "high") ("video-dynamic-range" "standard" "high"))
+  "The values each keyword-valued media feature allows.  Any other value (or a
+min-/max- prefix) makes the feature unknown, as in Chrome.")
+
+(defun media-keyword-allowed-p (name rest)
+  "True when REST (the tokens after the colon) is one value that the keyword
+feature NAME allows.  Features not in the table accept any identifier."
+  (let ((entry (assoc name *media-feature-keywords* :test #'string=)))
+    (and (= (length rest) 1)
+         (ident-p (first rest))
+         (or (null entry)
+             (member (ascii-downcase (ident-name (first rest))) (rest entry)
+                     :test #'string=)))))
+
 (defun media-value-number (value)
   "The number a feature's VALUE token stands for (lengths in px, ratios,
 resolutions in dppx), or NIL."
@@ -142,7 +173,9 @@ unknown under not, and a query that is unknown does not match)."
                           (actual (media-feature-value base)))
                      (cond ((null actual) :unknown)
                            ((keywordp actual)
-                            (eq actual (value-keyword (first rest))))
+                            (if (and (not min) (not max) (media-keyword-allowed-p base rest))
+                                (eq actual (value-keyword (first rest)))
+                                :unknown))
                            (t
                             (let ((wanted (ratio-or-number rest)))
                               (cond ((null wanted) :unknown)
