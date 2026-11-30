@@ -152,6 +152,23 @@
     "var l = []; w.setTimeout(() => l.push('t'), 0); w.addEventListener('message', e => l.push(e.data)); w.postMessage('m', '*'); 'x'" "x"
     "l.join()" "m,t"))
 
+(deftest window-post-message-transfers-ports
+  ;; postMessage(message, targetOrigin, transfer) of a window gives the
+  ;; receiver the transferred MessagePorts, made in its realm (#141)
+  (js-all "<!doctype html><body><iframe srcdoc=\"<script>onmessage = e => { const p = e.ports[0]; p.onmessage = m => p.postMessage('echo ' + m.data + ' ' + (m.target instanceof MessagePort)); p.postMessage('ready ' + e.ports.length + ' ' + (e.data.p === p) + ' ' + Object.isFrozen(e.ports)) }</script>\"></iframe></body>"
+    "var log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); frames[0].postMessage({p: mc.port2}, '*', [mc.port2]); 'x'" "x"
+    "log.join()" "ready 1 true true"
+    "mc.port1.postMessage('hi'); 'x'" "x"
+    "log.join()" "ready 1 true true,echo hi true"
+    "try { postMessage('', 'http://foo bar', []) } catch (e) { e.name }" "SyntaxError"
+    "var c2 = new MessageChannel(); try { postMessage('', '*', [c2.port1, c2.port1]) } catch (e) { e.name }" "DataCloneError"
+    "try { postMessage('', {transfer: null}) } catch (e) { e.name }" "TypeError"
+    "log = []; onmessage = e => log.push(e.data + e.ports.length); postMessage('a', 'http://example.org'); postMessage('b', {targetOrigin: '/', transfer: [c2.port1]}); 'x'" "x"
+    "log.join()" "b1"
+    "try { structuredClone(0, {transfer: [c2.port1]}) } catch (e) { e.name }" "DataCloneError"
+    "var c4 = new MessageChannel(); var q = structuredClone({q: c4.port1}, {transfer: [c4.port1]}).q; log = []; q.onmessage = e => log.push('q ' + e.data); c4.port2.postMessage('z'); String(q !== c4.port1 && q instanceof MessagePort)" "true"
+    "log.join()" "q z"))
+
 (deftest shadow-trees
   (js-all "<!doctype html><body><div id=host><span slot=a>light</span></div></body>"
     "var log = []; customElements.define('x-in', class extends HTMLElement { connectedCallback() { log.push('in connected ' + this.isConnected) } }); var host = document.getElementById('host'); var root = host.attachShadow({mode: 'open'}); root.innerHTML = '<p>shadow <slot name=a></slot><x-in></x-in></p>'; log.join()" "in connected true"

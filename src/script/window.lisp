@@ -556,15 +556,34 @@ NIL for one that is not given."
   (:method "moveTo" :void (w) nil) (:method "moveBy" :void (w) nil)
   (:method "resizeTo" :void (w) nil) (:method "resizeBy" :void (w) nil)
   (:method "captureEvents" :void (w) nil) (:method "releaseEvents" :void (w) nil)
-  (:method "postMessage" :void (w message &optional options)
-    (let* ((data (call-function (property (window-js w) "structuredClone") :undefined message))
+  (:method "postMessage" :void (w message &rest args)
+    ;; (serialized in the realm of W, whose method this is; the message is
+    ;; dropped when W's origin is not the target origin when it arrives)
+    (let* ((prepared (js-array-to-vector
+                      (call-helper "windowPostMessage" message (js-list args))))
            (source (or *calling-window* w))
-           (origin (window-origin source)))
+           (origin (window-origin source))
+           (target (str (svref prepared 2)))
+           (target (cond ((string= target "*") nil)
+                         ((string= target "/") origin)
+                         (t target))))
       (queue-task (lambda ()
-                    (fire-event w "message" :iface "MessageEvent"
-                                :fields (list "data" data "origin" (js-string origin)
-                                              "source" (window-js-for source w)
-                                              "ports" (js-list '()))))
+                    (when (or (null target) (string= target (window-origin w)))
+                      (let* ((failed nil)
+                             (received (catching-js-exceptions
+                                           ((call-helper "receiveMessage" (svref prepared 0)
+                                                         (svref prepared 1)))
+                                         (lambda (e) (declare (ignore e)) (setf failed t)))))
+                        (if failed
+                            (fire-event w "messageerror" :iface "MessageEvent"
+                                        :fields (list "origin" (js-string origin)
+                                                      "source" (window-js-for source w)))
+                            (let ((received (js-array-to-vector received)))
+                              (fire-event w "message" :iface "MessageEvent"
+                                          :fields (list "data" (svref received 0)
+                                                        "origin" (js-string origin)
+                                                        "source" (window-js-for source w)
+                                                        "ports" (svref received 1))))))))
                   w))))
 
 (define-event-handlers "Window" *global-event-handlers*)

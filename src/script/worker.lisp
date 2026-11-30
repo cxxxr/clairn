@@ -183,17 +183,20 @@ copy of DATA (cloned in the page) made in the worker's realm."
      (lambda ()
        (unless (worker-terminated worker)
          (let* ((failed nil)
-                (copy (js-entry
-                        (catching-js-exceptions
-                            ((call-helper "receiveMessage" data (js-list ports)))
-                          (lambda (e) (declare (ignore e)) (setf failed t) :undefined)))))
+                (received (js-entry
+                            (catching-js-exceptions
+                                ((call-helper "receiveMessage" data (js-list ports)))
+                              (lambda (e) (declare (ignore e)) (setf failed t) :undefined)))))
            (if failed
                (fire-event window "messageerror" :iface "MessageEvent")
-               (fire-event window type :iface "MessageEvent"
-                                            :fields (list* "data" copy
-                                                           "ports" (js-list ports)
-                                                           (and (string= type "connect")
-                                                                (list "source" (first ports)))))))))
+               (let* ((received (js-array-to-vector received))
+                      (ports (svref received 1)))
+                 (fire-event window type :iface "MessageEvent"
+                                         :fields (list* "data" (svref received 0)
+                                                        "ports" ports
+                                                        (and (string= type "connect")
+                                                             (list "source"
+                                                                   (property ports "0"))))))))))
      window)))
 
 (defun exception-text (value)

@@ -2339,20 +2339,58 @@
   def("XMLHttpRequest", XMLHttpRequest);
 
   // ---- messaging
-  // (a port queues its messages as tasks of the realm it is in: a port
-  // sent to a worker goes on in the worker)
+  // A port queues its messages as tasks of the realm it is in (a port sent
+  // to a worker goes on in the worker).  A message is a record { data,
+  // sent }: DATA cloned in the realm of the sender, and SENT, what was
+  // transferred (see prepareMessage); the port copies it into its own realm
+  // (_receive) when the task runs.
   const queueTaskHere = $host.taskQueuer();
+  const nativeClone = G.structuredClone;
+  const isPort = (x) => hasOwn(x, "_receive");
+  const dataCloneError = (message) => new DOMException(message, "DataCloneError");
+  const deliverToPort = (port, record) => {
+    if (port._started) port._enqueue(() => { if (!port._closed && !port._detached) port._receive(port, record); });
+    else port._queue.push(record);
+  };
+  const disentangle = (port) => { const o = port._other; if (o && o._other === port) o._other = null; port._other = null; };
+  // Transferring a port: it is detached, and a holder keeps its entangled
+  // port and its queue until the receiver makes a port of its realm from it
+  // (adoptPort).  What the other port posts meanwhile waits in the holder.
+  const detachPort = (port) => {
+    const holder = { _other: port._other, _queue: port._queue, _started: false, _closed: port._closed, _detached: false };
+    if (holder._other) holder._other._other = holder;
+    port._other = null; port._queue = []; port._detached = true;
+    return holder;
+  };
+  const receiveHere = (port, record) => {
+    let r;
+    try { r = helpers.receiveMessage(record.data, record.sent); }
+    catch (e) { fire(port, "messageerror", { data: null, ports: [] }, G.MessageEvent); return; }
+    fire(port, "message", { data: r[0], ports: r[1] }, G.MessageEvent);
+  };
   class MessagePort extends EventTarget {
-    constructor() { super(); this._other = null; this._started = false; this._queue = []; this._closed = false; this._enqueue = queueTaskHere; }
-    postMessage(message) {
-      const other = this._other;
-      if (!other || this._closed) return;
-      const data = G.structuredClone(message);
-      const deliver = () => { if (!other._closed) fire(other, "message", { data, ports: [] }, G.MessageEvent); };
-      if (other._started) other._enqueue(deliver); else other._queue.push(deliver);
+    constructor() {
+      super();
+      this._other = null; this._started = false; this._queue = []; this._closed = false; this._detached = false;
+      this._enqueue = queueTaskHere; this._receive = receiveHere;
     }
-    start() { if (this._started) return; this._started = true; const q = this._queue; this._queue = []; for (const d of q) this._enqueue(d); }
-    close() { this._closed = true; }
+    postMessage(message, transfer = undefined) {
+      if (!isPort(this)) throw new TypeError("Illegal invocation");
+      const target = this._other;
+      const list = transferList(transfer, "MessagePort");
+      if (list.includes(this)) throw dataCloneError("Failed to execute 'postMessage' on 'MessagePort': Port at index " + list.indexOf(this) + " contains the source port.");
+      const [data, sent] = prepareMessage(message, list);
+      // (a message to a port that it transfers is lost)
+      if (!target || this._closed || this._detached || target._detached) return;
+      deliverToPort(target, { data, sent });
+    }
+    start() {
+      if (this._started || this._detached) return;
+      this._started = true;
+      const q = this._queue; this._queue = [];
+      for (const record of q) deliverToPort(this, record);
+    }
+    close() { this._closed = true; this._detached = true; disentangle(this); }
     get onmessage() { return this._onmessage || null; }
     set onmessage(f) {
       if (this._onmessage) this.removeEventListener("message", this._onmessage);
@@ -2362,6 +2400,14 @@
     }
   }
   handlers(MessagePort, ["messageerror"]);
+  // a port of this realm for the HOLDER of a transferred port
+  const adoptPort = (holder) => {
+    const p = new MessagePort();
+    p._queue = holder._queue; p._other = holder._other; p._closed = holder._closed;
+    if (p._other) p._other._other = p;
+    holder._other = null; holder._queue = [];
+    return p;
+  };
   class MessageChannel {
     constructor() { this.port1 = new MessagePort(); this.port2 = new MessagePort(); this.port1._other = this.port2; this.port2._other = this.port1; }
   }
@@ -2375,52 +2421,126 @@
     close() { const s = channels.get(this.name); if (s) s.delete(this); }
   }
   handlers(BroadcastChannel, ["message", "messageerror"]);
-  // postMessage(message, transfer) of workers: the clone made in the
-  // realm of the sender (the receiver copies it into its own realm), and
-  // the transferred ports, which go as they are
-  // A port in the message itself must be transferred; it goes as it is:
-  // the clone has a mark in its place (in plain objects and arrays), which
-  // the receiver puts back (helpers.receiveMessage)
+  // The transfer argument of postMessage(message, transfer) (a sequence, or
+  // StructuredSerializeOptions): a list
+  const notSequence = (iface, what) => new TypeError("Failed to execute 'postMessage' on '" + iface + "': " + what + "The provided value cannot be converted to a sequence.");
+  const transferList = (transfer, iface) => {
+    let list = transfer;
+    if (list === undefined || list === null) return [];
+    if (typeof list !== "object" && typeof list !== "function") throw notSequence(iface, "");
+    if (typeof list[Symbol.iterator] !== "function") {
+      list = list.transfer;
+      if (list === undefined) return [];
+      if (!isObj(list) || typeof list[Symbol.iterator] !== "function")
+        throw notSequence(iface, "Failed to read the 'transfer' property from 'StructuredSerializeOptions': ");
+    }
+    return Array.from(list);
+  };
+  // A transferred port in the message itself goes as it is: the clone has a
+  // mark in its place (in plain objects and arrays), which the receiver
+  // replaces (helpers.receiveMessage)
   const portMark = "\u0000clairn-port";
-  const markPorts = (value, ports, seen) => {
-    if (value instanceof MessagePort) {
-      const i = ports.indexOf(value);
-      if (i < 0) throw new DOMException("Failed to execute 'postMessage': A MessagePort could not be cloned because it was not transferred.", "DataCloneError");
+  const transferKind = (t) => (isPort(t) ? "port" : null);
+  // (an object of another realm too: a frame posts its objects)
+  const isPlainObject = (v) => { const p = Object.getPrototypeOf(v); return p === null || Object.getPrototypeOf(p) === null; };
+  const markPorts = (value, items, seen) => {
+    if (value === null || typeof value !== "object") return value;
+    const kind = transferKind(value);
+    if (kind !== null) {
+      const i = items.indexOf(value);
+      if (i < 0) throw dataCloneError("Failed to execute 'postMessage': A MessagePort could not be cloned because it was not transferred.");
       return { [portMark]: i };
     }
-    if (value === null || typeof value !== "object") return value;
     if (seen.has(value)) return seen.get(value);
     let copy;
-    if (Array.isArray(value)) { copy = []; seen.set(value, copy); for (let i = 0; i < value.length; i++) copy[i] = markPorts(value[i], ports, seen); }
-    else if (Object.getPrototypeOf(value) === Object.prototype) { copy = {}; seen.set(value, copy); for (const k of Object.keys(value)) copy[k] = markPorts(value[k], ports, seen); }
+    if (Array.isArray(value)) { copy = []; seen.set(value, copy); for (let i = 0; i < value.length; i++) copy[i] = markPorts(value[i], items, seen); }
+    else if (isPlainObject(value)) { copy = {}; seen.set(value, copy); for (const k of Object.keys(value)) copy[k] = markPorts(value[k], items, seen); }
     else return value;
     return copy;
   };
-  const unmarkPorts = (value, ports, seen) => {
+  const unmarkPorts = (value, items, seen) => {
     if (value === null || typeof value !== "object" || seen.has(value)) return value;
     seen.add(value);
-    if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) value[i] = unmarkPorts(value[i], ports, seen); return value; }
-    if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+    if (Array.isArray(value)) { for (let i = 0; i < value.length; i++) value[i] = unmarkPorts(value[i], items, seen); return value; }
+    if (!isPlainObject(value)) return value;
     const keys = Object.keys(value);
-    if (keys.length === 1 && keys[0] === portMark && ports[value[portMark]]) return ports[value[portMark]];
-    for (const k of keys) value[k] = unmarkPorts(value[k], ports, seen);
+    if (keys.length === 1 && keys[0] === portMark && value[portMark] in items) return items[value[portMark]];
+    for (const k of keys) value[k] = unmarkPorts(value[k], items, seen);
     return value;
   };
-  helpers.receiveMessage = (data, ports) => {
-    // (a port made in another realm becomes a MessagePort of this one)
-    for (const p of ports) if (typeof p === "object" && p !== null && p._enqueue && Object.getPrototypeOf(p) !== MessagePort.prototype) { Object.setPrototypeOf(p, MessagePort.prototype); p._enqueue = queueTaskHere; }
-    const copy = G.structuredClone(data);
-    return ports.length ? unmarkPorts(copy, ports, new Set()) : copy;
+  // StructuredSerializeWithTransfer: [the clone, what is sent for each port
+  // of LIST]; the buffers of LIST are transferred into the clone
+  const prepareMessage = (message, list) => {
+    const buffers = [], items = [];
+    list.forEach((t, i) => {
+      const kind = isObj(t) ? transferKind(t) : null;
+      if (kind === null) { buffers.push(t); return; }
+      if (items.includes(t)) throw dataCloneError("Failed to execute 'postMessage': Message port at index " + i + " is a duplicate of an earlier port.");
+      if (t._detached) throw dataCloneError("Failed to execute 'postMessage': Port at index " + i + " is already neutered.");
+      items.push(t);
+    });
+    const marked = items.length ? markPorts(message, items, new Map()) : message;
+    const data = Reflect.apply(nativeClone, undefined, [marked, { transfer: buffers }]);
+    return [data, items.map((t) => ({ kind: "port", port: detachPort(t) }))];
   };
-  const prepareMessage = (message, transfer) => {
-    let list = transfer;
-    if (list !== null && typeof list === "object" && typeof list[Symbol.iterator] !== "function") list = list.transfer;
-    list = list === undefined || list === null ? [] : Array.from(list);
-    const buffers = [], ports = [];
-    for (const t of list) (t instanceof MessagePort ? ports : buffers).push(t);
-    const marked = markPorts(message, ports, new Map());
-    return [G.structuredClone(marked, { transfer: buffers }), ports];
+  // StructuredDeserializeWithTransfer in this realm: [the copy, the ports]
+  helpers.receiveMessage = (data, sent) => {
+    const items = [], ports = [];
+    for (const s of sent) {
+      const p = adoptPort(s.port);
+      items.push(p); ports.push(p);
+    }
+    const copy = Reflect.apply(nativeClone, undefined, [data]);
+    return [items.length ? unmarkPorts(copy, items, new Set()) : copy, Object.freeze(ports)];
   };
+  // postMessage of a window (src/script/window.lisp), with ARGS the arguments
+  // after the message: [the clone, what is sent, the target origin ("*",
+  // "/" or an origin)]
+  helpers.windowPostMessage = (message, args) => {
+    let targetOrigin, transfer;
+    if (args.length < 2 && (args.length === 0 || args[0] == null || isObj(args[0]))) {
+      const options = args.length === 0 || args[0] == null ? {} : args[0];
+      const t = options.transfer;
+      if (t !== undefined && (!isObj(t) || typeof t[Symbol.iterator] !== "function"))
+        throw notSequence("Window", "Failed to read the 'transfer' property from 'StructuredSerializeOptions': ");
+      transfer = t === undefined ? [] : Array.from(t);
+      targetOrigin = options.targetOrigin === undefined ? "/" : String(options.targetOrigin);
+    } else {
+      targetOrigin = String(args[0]);
+      const t = args.length > 1 ? args[1] : undefined;
+      if (t !== undefined && (!isObj(t) || typeof t[Symbol.iterator] !== "function")) throw notSequence("Window", "");
+      transfer = t === undefined ? [] : Array.from(t);
+    }
+    if (targetOrigin !== "*" && targetOrigin !== "/") {
+      let url;
+      try { url = new URL(targetOrigin); } catch (e) {
+        throw new DOMException("Failed to execute 'postMessage' on 'Window': Invalid target origin '" + targetOrigin + "' in a call to 'postMessage'.", "SyntaxError");
+      }
+      targetOrigin = url.origin;
+    }
+    const [data, sent] = prepareMessage(message, transfer);
+    return [data, sent, targetOrigin];
+  };
+  // structuredClone(value, { transfer }) with ports in the transfer list
+  {
+    const clone = {
+      structuredClone(value, options = undefined) {
+        if (arguments.length > 1 && isObj(options)) {
+          const t = options.transfer;
+          if (isObj(t) && typeof t[Symbol.iterator] === "function") {
+            const list = Array.from(t);
+            if (list.some((x) => isObj(x) && transferKind(x) !== null)) {
+              const [data, sent] = prepareMessage(value, list);
+              return helpers.receiveMessage(data, sent)[0];
+            }
+            return Reflect.apply(nativeClone, undefined, [value, { transfer: list }]);
+          }
+        }
+        return Reflect.apply(nativeClone, undefined, arguments);
+      },
+    }.structuredClone;
+    Object.defineProperty(G, "structuredClone", { value: clone, writable: true, configurable: true, enumerable: true });
+  }
   // a dedicated worker (src/script/worker.lisp): its script runs in a realm
   // of its own, on the event loop of the page
   class Worker extends EventTarget {
@@ -2434,14 +2554,18 @@
       const blob = resolved.startsWith("blob:") ? blobURLs.get(resolved) : undefined;
       const source = blob ? $host.decodeText(blob._bytes, "utf-8") : undefined;
       const onEvent = (kind, a, b, c, d) => {
-        if (kind === "message") { const ports = Array.from(b); fire(this, "message", { data: helpers.receiveMessage(a, ports), ports }, G.MessageEvent); }
+        if (kind === "message") {
+          let r;
+          try { r = helpers.receiveMessage(a, Array.from(b)); } catch (e) { fire(this, "messageerror", { data: null, ports: [] }, G.MessageEvent); return; }
+          fire(this, "message", { data: r[0], ports: r[1] }, G.MessageEvent);
+        }
         else if (kind === "error") fire(this, "error", { message: a, filename: b, lineno: c, colno: d, error: null, cancelable: true }, G.ErrorEvent);
         else fire(this, "error");
       };
       this._id = $host.workerStart(resolved, source, type, opts.name === undefined ? "" : String(opts.name), onEvent);
     }
     postMessage(message, transfer) {
-      const [data, ports] = prepareMessage(message, transfer);
+      const [data, ports] = prepareMessage(message, transferList(transfer, "Worker"));
       $host.workerPost(this._id, data, ports);
     }
     terminate() { $host.workerTerminate(this._id); }
@@ -2468,7 +2592,7 @@
       const source = blob ? $host.decodeText(blob._bytes, "utf-8") : undefined;
       const channel = new MessageChannel();
       Object.defineProperty(this, "_port", { value: channel.port1 });
-      $host.sharedWorkerConnect(resolved, source, type, opts.name === undefined ? "" : String(opts.name), channel.port2, () => fire(this, "error"));
+      $host.sharedWorkerConnect(resolved, source, type, opts.name === undefined ? "" : String(opts.name), { kind: "port", port: detachPort(channel.port2) }, () => fire(this, "error"));
     }
     get port() { return this._port; }
   }
@@ -2537,7 +2661,7 @@
     Object.defineProperty(G, "location", { get: () => location, configurable: true, enumerable: true });
     const methods = {
       postMessage(message, transfer) {
-        const [data, ports] = prepareMessage(message, transfer);
+        const [data, ports] = prepareMessage(message, transferList(transfer, "DedicatedWorkerGlobalScope"));
         $host.workerPostMessage(data, ports);
       },
       close() { $host.workerClose(); },
@@ -2592,7 +2716,7 @@
     get scriptURL() { return this._url; }
     get state() { return this._state; }
     postMessage(message, transfer) {
-      const [data, ports] = prepareMessage(message, transfer);
+      const [data, ports] = prepareMessage(message, transferList(transfer, "ServiceWorker"));
       $host.serviceWorkerPost(this._scope, data, ports);
     }
   }
