@@ -37,11 +37,18 @@
              (t (- weight max)))
        (if (eq (and (clairn.css:font-face-italic face) t) (and italic t)) 0 2000))))
 
-(defun best-font-faces (faces weight italic)
-  "The faces among FACES (of one family, in order) that match WEIGHT and
-ITALIC best: those of the best score, which differ in their unicode-range."
-  (let ((best (loop for face in faces minimize (font-face-score face weight italic))))
-    (remove-if-not (lambda (face) (= (font-face-score face weight italic) best)) faces)))
+(defun best-font-faces (faces weight italic &optional (stretch 100))
+  "The faces among FACES (of one family, in order) that match STRETCH,
+WEIGHT and ITALIC best, as the font matching of CSS Fonts goes (the
+font-stretch first; a face without one is for 100%): those of the best
+score, which differ in their unicode-range."
+  (flet ((stretch-score (face)
+           (clairn.platform:font-stretch-score (or (clairn.css:font-face-stretch face) '(100 . 100))
+                                               stretch)))
+    (let* ((best-stretch (loop for face in faces minimize (stretch-score face)))
+           (faces (remove-if-not (lambda (face) (= (stretch-score face) best-stretch)) faces))
+           (best (loop for face in faces minimize (font-face-score face weight italic))))
+      (remove-if-not (lambda (face) (= (font-face-score face weight italic) best)) faces))))
 
 (defun font-face-range-vector (face)
   "The unicode-range of FACE as a vector of low, high, ... sorted by low."
@@ -80,7 +87,7 @@ cases: text-transform may change them)."
 
 (defun web-font-uses (page families)
   "What text PAGE sets in the web font FAMILIES (a hash table of lowercase
-family -> faces): a hash table of (family weight italic) -> hash table of
+family -> faces): a hash table of (family weight italic stretch) -> hash table of
 the code points.  The families of the font-family list are tried in turn
 until one with a face for every character."
   (let ((uses (make-hash-table :test 'equal))
@@ -94,7 +101,9 @@ until one with a face for every character."
                                        (let ((w (svref style clairn.css:+font-weight+)))
                                          (if (realp w) (round w) 400))
                                        (not (eq (svref style clairn.css:+font-style+)
-                                                :normal))))
+                                                :normal))
+                                       (clairn.css:font-stretch-percent
+                                        (svref style clairn.css:+font-stretch+))))
                             (codes (or (gethash key uses)
                                        (setf (gethash key uses)
                                              (let ((table (make-hash-table)))
@@ -133,20 +142,21 @@ until one with a face for every character."
     uses))
 
 (defvar *registered-fonts* '()
-  "(URL family weight-min italic) of the font files given to the platform.")
+  "(URL family weight-min italic stretch) of the font files given to the platform.")
 
 (defun font-face-key (face)
   (list (font-source-url face) (ascii-downcase (clairn.css:font-face-family face))
-        (clairn.css:font-face-weight-min face) (clairn.css:font-face-italic face)))
+        (clairn.css:font-face-weight-min face) (clairn.css:font-face-italic face)
+        (clairn.css:font-face-stretch face)))
 
 (defun wanted-font-faces (families uses)
-  "The faces to load for USES (WEB-FONT-USES): for each family, weight and
-style, the best faces whose unicode-range has a character of the text."
+  "The faces to load for USES (WEB-FONT-USES): for each family, weight,
+style and stretch, the best faces whose unicode-range has a character of the text."
   (let ((chosen '()) (vectors (make-hash-table :test 'eq)))
     (maphash
      (lambda (key codes)
-       (destructuring-bind (family weight italic) key
-         (dolist (face (best-font-faces (gethash family families) weight italic))
+       (destructuring-bind (family weight italic stretch) key
+         (dolist (face (best-font-faces (gethash family families) weight italic stretch))
            (unless (member face chosen)
              (when (or (null (clairn.css:font-face-ranges face))
                        (let ((vector (or (gethash face vectors)
@@ -203,6 +213,7 @@ style, the best faces whose unicode-range has a character of the text."
                        (clairn.css:font-face-italic face)
                        (clairn.css:font-face-ranges face)
                        (clairn.css:font-face-size-adjust face)
-                       (clairn.css:font-face-weight-auto face))
+                       (clairn.css:font-face-weight-auto face)
+                       (clairn.css:font-face-stretch face))
                        (error () nil))))))))
   page)

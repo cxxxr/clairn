@@ -177,6 +177,7 @@
   ;; strings ("wght")
   (size-adjust 1d0 :type double-float)
   (weight-min 1) (weight-max 1000)
+  (stretch nil)              ; its font-stretch, (min . max); NIL: none given
   (axes '())
   (coords nil)               ; the design coordinates set on the FT_Face last
   (glyph-cache (make-hash-table)))    ; (glyph-index . size-key) is packed in the key
@@ -205,10 +206,12 @@ min default max), or NIL when it is not one."
                                          (fixed 8) (fixed 16) (fixed 24))))))
             (%ft-done-mm-var (ft-library) mm)))))))
 
-(defun face-variation-coords (face size weight &optional variations)
-  "The design coordinates for FACE (a variable web font) at SIZE px and
-WEIGHT, as Chrome sets them: wght the weight (within the weights of the
-@font-face), opsz the size (font-optical-sizing: auto), the others their
+(defun face-variation-coords (face size weight &optional variations (stretch 100))
+  "The design coordinates for FACE (a variable web font) at SIZE px,
+WEIGHT and STRETCH (font-stretch, a percentage), as Chrome sets them: wght
+the weight (within the weights of the @font-face), wdth the stretch
+(within the font-stretch of the @font-face; with none, the default for
+100%), opsz the size (font-optical-sizing: auto), the others their
 default; VARIATIONS (a list of (tag . value), the last of a tag winning, a
 value of NIL the default) before these.  NIL when FACE is not a variable
 font."
@@ -221,6 +224,10 @@ font."
                            ((and (string= tag "wght") weight)
                             (clamp (max (face-weight-min face)
                                         (min (face-weight-max face) weight))))
+                           ((and (string= tag "wdth") (face-stretch face))
+                            (clamp (max (car (face-stretch face))
+                                        (min (cdr (face-stretch face)) stretch))))
+                           ((and (string= tag "wdth") (/= stretch 100)) (clamp stretch))
                            ((string= tag "opsz") (clamp size))
                            (t default))))))
                (face-axes face))))
@@ -275,11 +282,11 @@ font."
         (%ft-set-char-size pointer 0 (round (* (sized-face-size sized) 64)) 72 72)
         (%ft-select-size pointer 0))))
 
-(defun make-sized (face size &optional weight italic variations)
+(defun make-sized (face size &optional weight italic variations (stretch 100))
   (let* ((flags (cffi:mem-ref (face-pointer face) :long 24))    ; style_flags
          ;; (size-adjust scales the glyphs and the metrics of a web font)
          (size (* size (face-size-adjust face)))
-         (coords (face-variation-coords face size weight variations))
+         (coords (face-variation-coords face size weight variations stretch))
          (sized (make-sized-face :face face :size size :coords coords
                                  :oblique (and italic (not (logtest flags 1)))
                                  :embolden (and weight (>= weight 600)
@@ -490,20 +497,22 @@ bitmap face, an error)."
 ;;; Web fonts: faces made from font files that pages bring (@font-face).
 
 (defvar *web-fonts* (make-hash-table :test 'equal)
-  "Lowercase family -> list of (weight-min weight-max italic face ranges),
-in the order of the @font-face rules.")
+  "Lowercase family -> list of (weight-min weight-max italic face ranges
+stretch), in the order of the @font-face rules.")
 
 (cffi:defcfun ("FT_New_Memory_Face" %ft-new-memory-face) :int
   (library :pointer) (base :pointer) (size :long) (index :long) (face :pointer))
 
 (defun register-web-font (family octets weight-min weight-max italic
-                          &optional ranges (size-adjust 1) weight-auto)
+                          &optional ranges (size-adjust 1) weight-auto stretch)
   "Make the font file in OCTETS (TrueType, OpenType, WOFF, WOFF2) the
 font of FAMILY for the weights WEIGHT-MIN..WEIGHT-MAX and the characters
 of RANGES (a list of (low . high) code points; NIL: all), its glyphs and
 metrics scaled by SIZE-ADJUST.  WEIGHT-AUTO: the @font-face has no
-font-weight (the wght axis of a variable font takes any weight).  True
-when the file could be used."
+font-weight (the wght axis of a variable font takes any weight).
+STRETCH: the font-stretch of the @font-face, (min . max) percentages, or
+NIL when it has none (it is matched as 100%, and the wdth axis of a
+variable font takes any stretch).  True when the file could be used."
   (let ((memory (cffi:foreign-alloc :uint8 :count (length octets))))   ; kept: the face uses it
     (dotimes (i (length octets))
       (setf (cffi:mem-aref memory :uint8 i) (aref octets i)))
@@ -518,44 +527,52 @@ when the file could be used."
                                  :size-adjust (coerce size-adjust 'double-float)
                                  :weight-min (if weight-auto 1 weight-min)
                                  :weight-max (if weight-auto 1000 weight-max)
+                                 :stretch stretch
                                  :axes (face-variation-axes pointer))))
            (setf (gethash (ascii-downcase family) *web-fonts*)
                  (append (gethash (ascii-downcase family) *web-fonts*)
-                         (list (list weight-min weight-max (and italic t) made ranges))))
+                         (list (list weight-min weight-max (and italic t) made ranges
+                                     stretch))))
            ;; fonts opened before may have used another face for this family
            (clrhash *fonts*)
            t))
         (t (cffi:foreign-free memory) nil)))))
 
-(defun web-font-faces (family weight italic)
-  "The registered faces of the family (a string) that match WEIGHT and
-ITALIC best, in order: a list of (face . ranges)."
+(defun web-font-faces (family weight italic &optional (stretch 100))
+  "The registered faces of the family (a string) that match STRETCH, then
+WEIGHT and ITALIC best, in order: a list of (face . ranges).  (A face
+without font-stretch is matched as 100%.)"
   (let ((entries (gethash (ascii-downcase family) *web-fonts*))
-        (best '()) (best-score nil))
+        (best-stretch nil) (best '()) (best-score nil))
+    (dolist (entry entries)
+      (let ((score (font-stretch-score (or (sixth entry) '(100 . 100)) stretch)))
+        (when (or (null best-stretch) (< score best-stretch))
+          (setf best-stretch score))))
     (dolist (entry entries (nreverse best))
-      (destructuring-bind (min max face-italic face ranges) entry
-        (let ((score (+ (cond ((<= min weight max) 0)
-                              ((< weight min) (- min weight))
-                              (t (- weight max)))
-                        (if (eq face-italic (and italic t)) 0 2000))))
-          (cond ((or (null best-score) (< score best-score))
-                 (setf best (list (cons face ranges)) best-score score))
-                ((= score best-score)
-                 (push (cons face ranges) best))))))))
+      (destructuring-bind (min max face-italic face ranges range) entry
+        (when (= (font-stretch-score (or range '(100 . 100)) stretch) best-stretch)
+          (let ((score (+ (cond ((<= min weight max) 0)
+                                ((< weight min) (- min weight))
+                                (t (- weight max)))
+                          (if (eq face-italic (and italic t)) 0 2000))))
+            (cond ((or (null best-score) (< score best-score))
+                   (setf best (list (cons face ranges)) best-score score))
+                  ((= score best-score)
+                   (push (cons face ranges) best)))))))))
 
 (defun ranges-have-p (ranges code)
   (or (null ranges)
       (dolist (range ranges nil)
         (when (<= (car range) code (cdr range)) (return t)))))
 
-(defun font-family-faces (families weight italic)
+(defun font-family-faces (families weight italic &optional (stretch 100))
   "The faces for the computed font-family FAMILIES: the first available
 face (the first whose unicode-range has the space), and the list of
 (face . ranges) to look characters up in, in order: the faces of web fonts
 before it, its own and those of its family."
   (let ((ordered '()))
     (dolist (family families)
-      (let ((web (and (stringp family) (web-font-faces family weight italic))))
+      (let ((web (and (stringp family) (web-font-faces family weight italic stretch))))
         (if web
             (progn
               (setf ordered (append ordered web))
@@ -572,26 +589,29 @@ before it, its own and those of its family."
            (face (open-face (second m) (third m))))
       (values face (append ordered (list (cons face nil)))))))
 
-(defun open-font (families size weight italic &optional features variations)
+(defun open-font (families size weight italic &optional features variations (stretch 100))
   "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
 OpenType features to apply, a list of (tag . value) (font-feature-settings).
 VARIATIONS: the axes of variable fonts to set, a list of (tag . value), the
-last of a tag winning; a value of NIL is the default of the axis."
+last of a tag winning; a value of NIL is the default of the axis.
+STRETCH: the font-stretch, a percentage (it chooses among the faces of a
+web font and sets the wdth axis)."
   (let* ((size (coerce size 'double-float))
-         (key (if (or features variations)
-                  (list families size weight italic features variations)
+         (key (if (or features variations (/= stretch 100))
+                  (list families size weight italic features variations stretch)
                   (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
-              (multiple-value-bind (match entries) (font-family-faces families weight italic)
+              (multiple-value-bind (match entries) (font-family-faces families weight italic stretch)
                (let* ((ordered (mapcar (lambda (entry)
                                          (let ((sized (make-sized (car entry) size weight
-                                                                  italic variations)))
+                                                                  italic variations stretch)))
                                            (setf (sized-face-ranges sized) (cdr entry))
                                            sized))
                                        entries))
                       (sized (or (find match ordered :key #'sized-face-face)
-                                 (make-sized match size weight italic variations)))
+                                 (make-sized match size weight italic variations
+                                             stretch)))
                       (data (make-font-data :faces (list sized)
                                             :ordered (and (rest ordered) ordered)
                                             :weight weight :italic italic

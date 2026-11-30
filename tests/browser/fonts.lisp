@@ -157,6 +157,35 @@
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(1)).join(' ')"))))
 
 #-clysm
+(deftest variable-font-stretch-of-font-face
+  ;; font-stretch sets wdth within the font-stretch of the @font-face, and
+  ;; chooses the face first (at or below 100% the narrower, above it the
+  ;; wider; a face without font-stretch is for 100%)
+  (let ((browser (clairn.browser.tests::open-test-browser
+                  (concatenate
+                   'string
+                   "<style>"
+                   (format nil "@font-face{font-family:SA;src:url(data:font/ttf;base64,~A);font-stretch:100%}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SB;src:url(data:font/ttf;base64,~A);font-stretch:150% 200%}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SC;src:url(data:font/ttf;base64,~A);font-stretch:100%}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SC;src:url(data:font/ttf;base64,~A);font-stretch:150% 200%}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SD;src:url(data:font/ttf;base64,~A)}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SD;src:url(data:font/ttf;base64,~A);font-stretch:200%}" +font-variable-axes+)
+                   (format nil "@font-face{font-family:SF;src:url(data:font/ttf;base64,~A);font-stretch:condensed}" +font-variable-axes+)
+                   "body{margin:0}span{font-size:10px}</style>"
+                   "<span style='font-family:SA;font-stretch:200%'>&#xE000;</span>"
+                   "<span style='font-family:SB'>&#xE000;</span>"
+                   "<span style='font-family:SC;font-stretch:125%'>&#xE000;</span>"
+                   "<span style='font-family:SC;font-stretch:90%'>&#xE000;</span>"
+                   "<span style='font-family:SD;font-stretch:150%'>&#xE000;</span>"
+                   "<span style='font-family:SD'>&#xE000;</span>"
+                   "<span style='font-family:SF;font-stretch:200%'>&#xE000;</span>"
+                   "<span style=\"font-family:SA;font-stretch:200%;font-variation-settings:'wdth' 200\">&#xE000;</span>"))))
+    (is-equal "5.00 6.25 6.25 5.00 7.50 5.00 4.38 7.50"
+              (clairn.browser.tests::browser-js
+               browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(2)).join(' ')"))))
+
+#-clysm
 (deftest variable-font-mvar-metrics
   ;; the vertical metrics follow the axes (MVAR), of the typo values and
   ;; of hhea

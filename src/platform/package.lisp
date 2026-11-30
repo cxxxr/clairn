@@ -13,7 +13,7 @@
            #:font-x-height #:font-cap-height #:font-underline-offset #:font-underline-thickness #:font-data
            #:font-families #:font-weight #:font-italic #:font-space-width
            #:open-font #:text-width #:char-width #:default-font-family
-           #:register-web-font #:text-extent #:text-control-width
+           #:register-web-font #:text-extent #:text-control-width #:font-stretch-score
            ;; images
            #:image #:image-p #:image-width #:image-height #:image-data #:decode-image
            #:make-image
@@ -45,10 +45,13 @@
 
 ;;; ---- fonts
 ;;;
-;;; (open-font families size weight italic &optional features) gives a
+;;; (open-font families size weight italic &optional features variations stretch) gives a
 ;;; FONT: FAMILIES is the computed font-family (strings and generic
 ;;; keywords), SIZE is in px, FEATURES the OpenType features to apply (a
-;;; list of (tag . value), from font-feature-settings).  The
+;;; list of (tag . value), from font-feature-settings), VARIATIONS the
+;;; axes of variable fonts (from font-variation-settings) and STRETCH the
+;;; font-stretch (a percentage: it chooses among the faces of a web font
+;;; and sets the wdth axis within their font-stretch).  The
 ;;; platform chooses the faces (with fallbacks for characters the first
 ;;; face lacks) and measures text with them.
 
@@ -67,6 +70,19 @@
   (underline-offset 0d0 :type double-float)      ; px below the baseline
   (underline-thickness 1d0 :type double-float)
   data)                      ; what the platform needs
+
+;;; The font matching of CSS Fonts by font-stretch (the same on every host).
+
+(defun font-stretch-score (range stretch)
+  "How far the font-stretch RANGE (min . max) of a face is from the wanted
+STRETCH, a percentage (0: in the range).  At or below 100%, the narrower
+faces come first (the nearest first), then the wider; above 100%, the
+wider first."
+  (let ((min (car range)) (max (cdr range)))
+    (cond ((<= min stretch max) 0)
+          ((<= stretch 100)
+           (if (< max stretch) (- stretch max) (+ 10000 (- min stretch))))
+          (t (if (> min stretch) (- min stretch) (+ 10000 (- stretch max)))))))
 
 ;;; ---- images
 

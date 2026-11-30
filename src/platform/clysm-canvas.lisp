@@ -469,7 +469,7 @@
       return this.rasterize(image, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
     } catch (e) { return null; }
   },
-  async addFont(family, bytes, weight, style, unicodeRange, sizeAdjust) {
+  async addFont(family, bytes, weight, style, unicodeRange, sizeAdjust, stretch) {
     try {
       sizeAdjust = (Number(sizeAdjust || 10000) / 100) + '%';
       const axes = this.fontAxes(bytes);
@@ -478,12 +478,16 @@
         const wght = axes.find((a) => a.tag === 'wght');
         weight = wght ? Math.max(1, wght.min) + ' ' + Math.min(1000, wght.max) : '400';
       }
-      const face = new FontFace(family, bytes, { weight, style, unicodeRange, sizeAdjust });
+      // STRETCH: the font-stretch of the @font-face, \"min max\" (none: '')
+      const range = stretch ? stretch.split(' ').map(Number) : null;
+      const descriptors = { weight, style, unicodeRange, sizeAdjust };
+      if (range) descriptors.stretch = range[0] + '% ' + range[1] + '%';
+      const face = new FontFace(family, bytes, descriptors);
       await face.load();
       document.fonts.add(face);
       // (kept for the faces with OpenType features or variations: featureFace)
       const key = family.toLowerCase();
-      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange, sizeAdjust, axes });
+      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange, sizeAdjust, axes, range });
       return true;
     } catch (e) { return false; }
   },
@@ -561,8 +565,10 @@
   // Make ALIAS a family that draws FAMILY (a web font, or the installed face
   // that fontconfig gives for it at WEIGHT and STYLE) with the OpenType
   // features SETTINGS (canvas text has no font-feature-settings).  GENERIC:
-  // FAMILY is a fontconfig name that stands for another family.
-  async featureFace(alias, family, weight, style, settings, generic, variations) {
+  // FAMILY is a fontconfig name that stands for another family.  STRETCH:
+  // the font-stretch, a percentage (canvas text has none): of a web font,
+  // the faces nearest to it, with wdth within their font-stretch.
+  async featureFace(alias, family, weight, style, settings, generic, variations, stretch) {
     try {
       const faces = [];
       settings = settings || 'normal';
@@ -570,23 +576,37 @@
       // the axis (font-optical-sizing: none)
       const wanted = (variations || '').split('\\n').filter((l) => l.length >= 4)
                        .map((l) => [l.slice(0, 4), l.slice(4)]);
-      const variationSettings = (axes) => {
+      stretch = Number(stretch || 100);
+      // (RANGE: the font-stretch of the @font-face, null for none)
+      const variationSettings = (axes, range) => {
         const parts = [];
         for (const [tag, value] of wanted) {
           const axis = axes.find((a) => a.tag === tag);
           if (value !== '') parts.push(\"'\" + tag + \"' \" + Number(value));
           else if (axis) parts.push(\"'\" + tag + \"' \" + axis.def);
         }
+        if (!wanted.some(([tag]) => tag === 'wdth')) {
+          if (range) parts.unshift(\"'wdth' \" + Math.max(range[0], Math.min(range[1], stretch)));
+          else if (stretch !== 100) parts.unshift(\"'wdth' \" + stretch);
+        }
         return parts.length ? parts.join(', ') : 'normal';
       };
-      const web = this.webFaces[family.toLowerCase()];
+      // (as font-stretch-score: 0 in the range; at or below 100% the
+      // narrower faces first, above it the wider; none given: 100%)
+      const stretchScore = ([min, max]) =>
+        min <= stretch && stretch <= max ? 0
+        : stretch <= 100 ? (max < stretch ? stretch - max : 10000 + min - stretch)
+        : (min > stretch ? min - stretch : 10000 + stretch - max);
+      let web = this.webFaces[family.toLowerCase()];
       if (web) {
+        const best = Math.min(...web.map((f) => stretchScore(f.range || [100, 100])));
+        web = web.filter((f) => stretchScore(f.range || [100, 100]) === best);
         for (const f of web)
           faces.push(new FontFace(alias, f.bytes, { weight: f.weight, style: f.style,
                                                     unicodeRange: f.unicodeRange,
                                                     sizeAdjust: f.sizeAdjust,
                                                     featureSettings: settings,
-                                                    variationSettings: variationSettings(f.axes || []) }));
+                                                    variationSettings: variationSettings(f.axes || [], f.range) }));
       } else {
         const fcWeight = weight <= 150 ? 0 : weight <= 250 ? 40 : weight <= 350 ? 50 : weight <= 450 ? 80
                        : weight <= 550 ? 100 : weight <= 650 ? 180 : weight <= 750 ? 200 : weight <= 850 ? 205 : 210;
@@ -602,7 +622,7 @@
         if (!src.length) return false;
         faces.push(new FontFace(alias, src.join(', '), { weight: String(weight), style,
                                                          featureSettings: settings,
-                                                         variationSettings: variationSettings([]) }));
+                                                         variationSettings: variationSettings([], null) }));
       }
       for (const face of faces) { await face.load(); document.fonts.add(face); }
       return true;
@@ -725,6 +745,14 @@ fontconfig gives for a name it does not know, as on SBCL."
   (format nil "~{~A~^, ~}"
           (mapcar (lambda (f) (format nil "\"~A\" ~D" (car f) (cdr f))) features)))
 
+(defun decimal-string (value)
+  "The real VALUE with up to three decimals, for JavaScript."
+  (if (integerp value)
+      (format nil "~D" value)
+      (let ((n (round (* value 1000))))
+        (multiple-value-bind (whole fraction) (floor (abs n) 1000)
+          (format nil "~:[~;-~]~D.~3,'0D" (minusp n) whole fraction)))))
+
 (defun variations-string (variations)
   "VARIATIONS, a list of (tag . value), for featureFace: a line of each tag
 and its value (none: the default of the axis)."
@@ -733,19 +761,13 @@ and its value (none: the default of the axis)."
       (when (and (= (length (car v)) 4)
                  (notany (lambda (c) (member c '(#\Newline #\" #\' #\\))) (car v)))
         (write-string (car v) out)
-        (let ((value (cdr v)))
-          (cond ((null value))
-                ((integerp value) (format out "~D" value))
-                (t (let ((n (round (* value 1000))))
-                     ;; (up to three decimals)
-                     (when (minusp n) (write-char #\- out))
-                     (multiple-value-bind (whole fraction) (floor (abs n) 1000)
-                       (format out "~D.~3,'0D" whole fraction))))))
+        (when (cdr v)
+          (write-string (decimal-string (cdr v)) out))
         (terpri out)))))
 
-(defun feature-families (families weight italic features &optional variations)
-  "FAMILIES with each family replaced by one that applies FEATURES and
-VARIATIONS, where the host could make one."
+(defun feature-families (families weight italic features &optional variations (stretch 100))
+  "FAMILIES with each family replaced by one that applies FEATURES,
+VARIATIONS and STRETCH (font-stretch), where the host could make one."
   (let ((settings (concatenate 'string (feature-settings-string features) "|"
                                (variations-string variations)))
         (style (if italic "italic" "normal")))
@@ -757,7 +779,7 @@ VARIATIONS, where the host could make one."
                           ((eq family :system-ui) (system-ui-family))
                           ((eq family :standard) (default-font-family))
                           (t nil)))
-              (key (list name (round weight) (and italic t) settings))
+              (key (list name (round weight) (and italic t) settings stretch))
               (made (and name
                          (or (gethash key *feature-families*)
                              (setf (gethash key *feature-families*)
@@ -767,27 +789,30 @@ VARIATIONS, where the host could make one."
                                                                 (round weight) style
                                                                 (feature-settings-string features)
                                                                 (not (stringp family))
-                                                                (variations-string variations)))
+                                                                (variations-string variations)
+                                                                (decimal-string stretch)))
                                              t)
                                          alias
                                          :none)))))))
          (if (stringp made) made family)))
      families)))
 
-(defun open-font (families size weight italic &optional features variations)
+(defun open-font (families size weight italic &optional features variations (stretch 100))
   "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
 OpenType features to apply, a list of (tag . value) (font-feature-settings).
 VARIATIONS: the axes of variable fonts to set, a list of (tag . value), the
-last of a tag winning; a value of NIL is the default of the axis."
+last of a tag winning; a value of NIL is the default of the axis.
+STRETCH: the font-stretch, a percentage (it chooses among the faces of a
+web font and sets the wdth axis)."
   (let* ((size (coerce size 'double-float))
-         (key (if (or features variations)
-                  (list families size weight italic features variations)
+         (key (if (or features variations (/= stretch 100))
+                  (list families size weight italic features variations stretch)
                   (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
-              (let* ((css (css-font-string (if (or features variations)
+              (let* ((css (css-font-string (if (or features variations (/= stretch 100))
                                                (feature-families families weight italic features
-                                                                 variations)
+                                                                 variations stretch)
                                                families)
                                            size weight italic))
                      (metrics (js:call (gfx) "metrics" css))
@@ -805,11 +830,12 @@ last of a tag winning; a value of NIL is the default of the axis."
                            :data (make-font-data :css css)))))))
 
 (defun register-web-font (family octets weight-min weight-max italic
-                          &optional ranges (size-adjust 1) weight-auto)
+                          &optional ranges (size-adjust 1) weight-auto stretch)
   "Make the font file in OCTETS the font of FAMILY for the weights
 WEIGHT-MIN..WEIGHT-MAX and the characters of RANGES (a list of (low . high)
 code points; NIL: all), its glyphs and metrics scaled by SIZE-ADJUST.
-WEIGHT-AUTO: the @font-face has no font-weight.  True when the file could
+WEIGHT-AUTO: the @font-face has no font-weight.  STRETCH: its font-stretch,
+(min . max) percentages, or NIL when it has none.  True when the file could
 be used."
   (let ((ok (js:await (js:call (gfx) "addFont" family (js:from-octets octets)
                                (cond (weight-auto "auto")
@@ -823,7 +849,11 @@ be used."
                                                  collect low collect high))
                                    "U+0-10FFFF")
                                ;; (in hundredths of a percent)
-                               (format nil "~D" (round (* 10000 size-adjust)))))))
+                               (format nil "~D" (round (* 10000 size-adjust)))
+                               (if stretch
+                                   (format nil "~A ~A" (decimal-string (car stretch))
+                                           (decimal-string (cdr stretch)))
+                                   "")))))
     (when ok
       ;; what was measured before may have used another font for this family
       (clrhash *fonts*)

@@ -299,19 +299,11 @@ list of (tag . value), as the platform takes them; NIL for normal."
 (defun font-variation-list (style)
   "The variation axes to set for STYLE, as the platform takes them: a list
 of (tag . value), the last of a tag winning; a value of NIL is the default
-of the axis.  wdth from font-stretch, opsz left at its default for
-font-optical-sizing: none, then font-variation-settings.  NIL when none
-of these is given."
-  (let ((variations '())
-        (stretch (let ((value (sref style +font-stretch+)))
-                   (cond ((pct-p value) (pct-value value))
-                         (t (cdr (assoc value '((:ultra-condensed . 50) (:extra-condensed . 62.5d0)
-                                                (:condensed . 75) (:semi-condensed . 87.5d0)
-                                                (:semi-expanded . 112.5d0) (:expanded . 125)
-                                                (:extra-expanded . 150)
-                                                (:ultra-expanded . 200)))))))))
-    (when (and (realp stretch) (/= stretch 100))
-      (push (cons "wdth" stretch) variations))
+of the axis.  opsz left at its default for font-optical-sizing: none, then
+font-variation-settings.  NIL when none of these is given.  (wdth from
+font-stretch is set by the platform, within the font-stretch of the
+@font-face: see STYLE-FONT.)"
+  (let ((variations '()))
     (when (eq (sref style +font-optical-sizing+) :none)
       (push (cons "opsz" nil) variations))
     (let ((value (sref style +font-variation-settings+)))
@@ -345,7 +337,8 @@ of these is given."
           (setf size (* size (/ adjust aspect))))))
     (clairn.platform:open-font families size weight italic
                                (font-feature-list (sref style +font-feature-settings+))
-                               (font-variation-list style))))
+                               (font-variation-list style)
+                               (clairn.css:font-stretch-percent (sref style +font-stretch+)))))
 
 (defun font-line-height (style font)
   "The used line-height in px for STYLE with FONT."

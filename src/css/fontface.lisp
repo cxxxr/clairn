@@ -4,7 +4,8 @@
 
 (export '(font-face font-face-p font-face-family font-face-sources font-face-weight-min
           font-face-weight-max font-face-italic font-face-ranges font-face-covers-p font-face-referrer
-          font-face-size-adjust font-face-weight-auto
+          font-face-size-adjust font-face-weight-auto font-face-stretch
+          font-stretch-percent
           parse-font-face engine-font-faces))
 
 (defstruct font-face
@@ -14,6 +15,7 @@
   (weight-max 400)
   (weight-auto t)            ; no font-weight: the weights of the font (a variable font)
   (italic nil)
+  (stretch nil)              ; font-stretch: (min . max) percentages; NIL: none given (auto)
   (ranges '())               ; list of (low . high) code points; () means all
   (size-adjust 1)            ; size-adjust: the scale of the glyphs and the metrics
   (referrer nil))            ; the URL string of its style sheet when fetched, or NIL
@@ -23,6 +25,18 @@
         ((ident-is value "normal") 400)
         ((ident-is value "bold") 700)
         (t nil)))
+
+(defparameter *font-stretch-keywords*
+  '((:ultra-condensed . 50) (:extra-condensed . 62.5d0) (:condensed . 75)
+    (:semi-condensed . 87.5d0) (:normal . 100) (:semi-expanded . 112.5d0)
+    (:expanded . 125) (:extra-expanded . 150) (:ultra-expanded . 200)))
+
+(defun font-stretch-percent (value)
+  "The percentage of the computed font-stretch VALUE (a keyword or a
+percentage); 100 when it is neither."
+  (cond ((pct-p value) (pct-value value))
+        ((cdr (assoc value *font-stretch-keywords*)))
+        (t 100)))
 
 (defun parse-unicode-range (values)
   "The (low . high) pairs of a unicode-range descriptor."
@@ -79,6 +93,15 @@
                (setf (font-face-weight-auto face) nil
                      (font-face-weight-min face) (reduce #'min numbers)
                      (font-face-weight-max face) (reduce #'max numbers)))))
+          ((string= name "font-stretch")
+           (let ((numbers (mapcar (lambda (v)
+                                    (cond ((and (token-percentage-p v) (>= (cdr v) 0)) (cdr v))
+                                          ((ident-p v)
+                                           (cdr (assoc (value-keyword v) *font-stretch-keywords*)))))
+                                  values)))
+             (when (and numbers (<= (length numbers) 2) (notany #'null numbers))
+               (setf (font-face-stretch face)
+                     (cons (reduce #'min numbers) (reduce #'max numbers))))))
           ((string= name "font-style")
            (setf (font-face-italic face)
                  (and (member (value-keyword (first values)) '(:italic :oblique)) t)))
