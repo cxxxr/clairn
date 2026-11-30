@@ -1159,9 +1159,7 @@ SIZE in a scrollport of PORT."
       (destructuring-bind (name offset) boundary
         (multiple-value-bind (from to) (funcall range-fn name)
           (let ((offset (or offset (list :pct (if end-p 100 0)))))
-            (+ from (if (eq (first offset) :pct)
-                        (* (- to from) (/ (second offset) 100d0))
-                        (second offset))))))))
+            (+ from (clairn.css:timeline-offset-px offset (- to from))))))))
 
 (defun timeline-progress (page element timeline range)
   "How far TIMELINE of ELEMENT (an item of animation-timeline) is in RANGE
@@ -1193,9 +1191,19 @@ layout."
                                                               :transforms nil)
                           ;; (where the subject is in the content of the
                           ;; scroll container, the scrollport less the insets)
+                          ;; (an inset auto: the scroll container's scroll-padding)
                           (let* ((inset (third timeline))
-                                 (inset-start (inset-px (first inset) port))
-                                 (inset-end (inset-px (second inset) port))
+                                 (paddings (multiple-value-list
+                                            (clairn.layout:element-scroll-paddings
+                                             (if (eq source :root)
+                                                 (clairn.dom:document-element
+                                                  (page-document page))
+                                                 source)
+                                             port port)))
+                                 (inset-start (inset-px (first inset) port
+                                                        (nth (if across 3 0) paddings)))
+                                 (inset-end (inset-px (second inset) port
+                                                      (nth (if across 1 2) paddings)))
                                  (pos (- (if across x y) start inset-start))
                                  (size (if across w h))
                                  (port (- port inset-start inset-end)))
@@ -1206,10 +1214,10 @@ layout."
                 (and (> (- to from) 1d-6)
                      (/ (- offset from) (- to from)))))))))))
 
-(defun inset-px (inset port)
-  (cond ((eq inset :auto) 0d0)
-        ((eq (first inset) :pct) (* port (/ (second inset) 100d0)))
-        (t (second inset))))
+(defun inset-px (inset port auto)
+  "The px of an INSET of a view timeline in PORT; AUTO for auto."
+  (cond ((eq inset :auto) auto)
+        (t (clairn.css:timeline-offset-px inset port))))
 
 (defparameter *container-query-passes* 4
   "How many times a page is laid out again because the sizes of its query

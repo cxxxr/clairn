@@ -889,11 +889,14 @@ timeline as its name (a string).  INSET as VIEW-TIMELINE-INSET's items."
                values)))
 
 (defun timeline-offset (v)
-  "A <length-percentage> of a timeline range or inset: (:pct N) or (:px N)."
-  (cond ((token-percentage-p v) (list :pct (cdr v)))
-        ((and (token-dimension-p v) (eq (keyword-of (cddr v)) :px)) (list :px (cadr v)))
-        ((and (token-number-p v) (zerop (cdr v))) (list :px 0))
-        (t nil)))
+  "A <length-percentage> of a timeline range or inset: (:pct N), (:px
+LENGTH) or (:calc CALC)."
+  (let ((l (and (not (token-number-p v)) (parse-length-percentage v))))
+    (cond ((and (token-number-p v) (zerop (cdr v))) (list :px 0))
+          ((null l) nil)
+          ((pct-p l) (list :pct (pct-value l)))
+          ((calc-p l) (list :calc l))
+          (t (list :px l)))))
 
 (defun p-view-timeline-inset-item (part)
   "[ auto | <length-percentage> ]{1,2} as (START END), each :AUTO or an offset."

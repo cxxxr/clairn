@@ -8,7 +8,7 @@
 
 (in-package :clairn.css)
 
-(export '(*minimum-logical-font-size* style-engine make-style-engine style-engine-p engine-document engine-sheets
+(export '(*minimum-logical-font-size* timeline-offset-px style-engine make-style-engine style-engine-p engine-document engine-sheets
           engine-width engine-height engine-scripting engine-author-sheets
           engine-set-author-sheets engine-set-viewport engine-invalidate
           style-document compute-element-style element-computed-style
@@ -41,7 +41,9 @@
   (count 0 :type fixnum)
   (layers (make-hash-table :test 'equal))   ; layer name -> rank
   (font-faces '())
-  (keyframes '()))
+  (keyframes '())
+  (property-rules '())                      ; @property, the last first
+  (registered nil))                         ; name -> REGISTERED-PROPERTY
 
 (defstruct (style-engine (:conc-name engine-) (:constructor %make-style-engine))
   document
@@ -79,6 +81,10 @@
   (keyframes-cache (make-hash-table :test 'eq)))
 
 (defvar *ua-sheet* nil)
+
+(defvar *animated-custom-properties* nil
+  "The custom properties (VARS) that CASCADE-AND-COMPUTE gives the element:
+those with the values of its animations.")
 (defvar *quirks-sheet* nil)
 (defvar *noscript-sheet* nil)
 (defvar *json-document-sheet* nil)
@@ -208,6 +214,7 @@ has one: its transitions start from it (ANIMATE-OWN-STYLE).")
             (when (member name '("scope") :test #'string=)
               (index-rules index (at-rule-rules rule) origin layer layer-name)))
            ((string= name "font-face") (push rule (index-font-faces index)))
+           ((string= name "property") (push rule (index-property-rules index)))
            ((or (string= name "keyframes") (string= name "-webkit-keyframes"))
             (push rule (index-keyframes index)))))))))
 
@@ -485,6 +492,133 @@ one (and lose to them when important)."
                  (< (entry-position a) (entry-position b))))))))
 
 ;;; ---- custom properties and var()
+
+;;; ---- registered custom properties (@property)
+;;;
+;;; A custom property registered with @property has a type (its syntax), an
+;;; initial value, and inherits or not.  As Chrome: the root element (and an
+;;; element without a parent) has the initial values; an element whose
+;;; parent has another value of a property that does not inherit gets its
+;;; initial value (CASCADE-AND-COMPUTE); an animation interpolates a value
+;;; of a type that has one (APPLY-KEYFRAME-VARS).
+
+(defstruct (registered-property (:conc-name registered-))
+  name
+  syntax              ; :length :number :integer :percentage :length-percentage
+                      ; :angle :color, :universal (*), or :other
+  inherits
+  initial             ; component values, or NIL
+  initial-text)
+
+(defparameter *registered-syntaxes*
+  '(("<length>" . :length) ("<number>" . :number) ("<integer>" . :integer)
+    ("<percentage>" . :percentage) ("<length-percentage>" . :length-percentage)
+    ("<angle>" . :angle) ("<color>" . :color) ("*" . :universal)))
+
+(defun parse-property-rule (rule)
+  "The REGISTERED-PROPERTY of the @property RULE, or NIL when it is not valid."
+  (let* ((prelude (strip-ws (at-rule-prelude rule)))
+         (name (and (ident-p (first prelude)) (null (rest prelude))
+                    (string-prefix-p "--" (ident-name (first prelude)))
+                    (ident-name (first prelude))))
+         syntax inherits (inherits-p nil) initial)
+    (when name
+      (dolist (decl (at-rule-declarations rule))
+        (let ((values (strip-ws (decl-value decl))))
+          (cond ((string= (decl-name decl) "syntax")
+                 (let ((v (first values)))
+                   (setf syntax
+                         (and (consp v) (eq (car v) :string) (null (rest values))
+                              (let ((text (string-trim " " (cdr v))))
+                                (or (cdr (assoc text *registered-syntaxes* :test #'string=))
+                                    (and (plusp (length text)) :other)))))))
+                ((string= (decl-name decl) "inherits")
+                 (cond ((and (ident-is (first values) "true") (null (rest values)))
+                        (setf inherits t inherits-p t))
+                       ((and (ident-is (first values) "false") (null (rest values)))
+                        (setf inherits nil inherits-p t))))
+                ((string= (decl-name decl) "initial-value")
+                 (setf initial values)))))
+      (when (and syntax inherits-p)
+        (let ((value (and initial (not (member syntax '(:universal :other)))
+                          (let ((*em* 16d0) (*rem* 16d0) (*vw* 0d0) (*vh* 0d0))
+                            (registered-typed-value syntax initial)))))
+          (cond ((member syntax '(:universal :other))
+                 (make-registered-property :name name :syntax syntax :inherits inherits
+                                           :initial initial
+                                           :initial-text (and initial
+                                                              (serialize-component-values
+                                                               initial))))
+                (value
+                 (let ((text (registered-typed-text syntax value)))
+                   (make-registered-property :name name :syntax syntax :inherits inherits
+                                             :initial (registered-text-values text)
+                                             :initial-text text)))
+                (t nil)))))))
+
+(defun registered-properties (engine)
+  "The registered custom properties of ENGINE: a table of name ->
+REGISTERED-PROPERTY (the last valid @property of a name)."
+  (let ((index (ensure-index engine)))
+    (or (index-registered index)
+        (setf (index-registered index)
+              (let ((table (make-hash-table :test 'equal)))
+                (dolist (rule (reverse (index-property-rules index)) table)
+                  (let ((registered (parse-property-rule rule)))
+                    (when registered
+                      (setf (gethash (registered-name registered) table) registered)))))))))
+
+(defun registered-text-values (text)
+  "The component values of TEXT."
+  (let ((tokens (tokenize text)))
+    (strip-ws (parse-component-values tokens 0 (length tokens)))))
+
+(defun registered-typed-value (syntax values)
+  "The computed value of the component VALUES for the type SYNTAX (lengths
+in px, angles in deg; a length-percentage as (px . percent)), or NIL."
+  (let ((v (and values (null (rest (strip-ws values))) (first (strip-ws values)))))
+    (when v
+      (case syntax
+        (:length (let ((l (parse-length v)))
+                   (and l (let ((c (compute-length l))) (and (realp c) (dfloat* c))))))
+        ((:number :integer)
+         (let ((n (parse-number-value v)))
+           (cond ((realp n) (if (eq syntax :integer) (and (integerp n) n) (dfloat* n)))
+                 ((calc-p n) (let ((x (eval-calc-tree (calc-tree n) nil)))
+                               (and x (if (eq syntax :integer) (round x) x))))
+                 (t nil))))
+        (:percentage (and (token-percentage-p v) (dfloat* (cdr v))))
+        (:length-percentage
+         (let ((l (parse-length-percentage v)))
+           (cond ((null l) nil)
+                 ((pct-p l) (cons 0d0 (dfloat* (pct-value l))))
+                 ((calc-p l)
+                  (let ((px (eval-calc-tree (calc-tree l) 0d0))
+                        (hundred (eval-calc-tree (calc-tree l) 100d0)))
+                    (and px hundred (cons px (- hundred px)))))
+                 (t (let ((c (compute-length l))) (and (realp c) (cons (dfloat* c) 0d0)))))))
+        (:angle (and (token-dimension-p v) (member (keyword-of (cddr v)) *angle-units*)
+                     (dim-px (make-dim (cadr v) (keyword-of (cddr v))))))
+        (:color (let ((c (parse-color v))) (and (color-p c) c)))
+        (t nil)))))
+
+(defun dfloat* (x) (coerce x 'double-float))
+
+(defun registered-typed-text (syntax value)
+  "VALUE of the type SYNTAX as getComputedStyle gives it."
+  (ecase syntax
+    (:length (concat (format-px value) "px"))
+    (:number (format-px value))
+    (:integer (format nil "~D" value))
+    (:percentage (concat (format-px value) "%"))
+    (:length-percentage
+     (destructuring-bind (px . pct) value
+       (cond ((zerop pct) (concat (format-px px) "px"))
+             ((zerop px) (concat (format-px pct) "%"))
+             (t (format nil "calc(~A% ~A ~Apx)" (format-px pct) (if (minusp px) "-" "+")
+                        (format-px (abs px)))))))
+    (:angle (concat (format-px value) "deg"))
+    (:color (color-string value))))
 
 (defstruct (vars (:constructor make-vars (table parent &optional texts)))
   table                      ; name -> component values, or :invalid
@@ -1041,9 +1175,24 @@ below the important ones (the values of a keyframe of an animation)."
           (pending-cache '())
           (dark nil))
       (declare (simple-vector style))
+      ;; (the registered custom properties: the initial values at the root,
+      ;; and of those that do not inherit, before the declarations)
+      (let ((registered (and engine (registered-properties engine))))
+        (when (and registered (plusp (hash-table-count registered)))
+          (let ((parent-vars (and parent (svref parent +custom-properties+))))
+            (maphash (lambda (name r)
+                       (when (and (or (null parent) (not (registered-inherits r)))
+                                  (not (equal (lookup-var parent-vars name) (registered-initial r))))
+                         (setf custom (append custom (list (list* name (registered-initial r)
+                                                                  (registered-initial-text r)))))))
+                     registered))))
       (when custom
         (setf (svref style +custom-properties+)
               (make-element-vars (nreverse custom) (svref style +custom-properties+))))
+      ;; (the custom properties with their animated values: var() of them
+      ;; takes those, ANIMATE-WITH-VARS)
+      (when *animated-custom-properties*
+        (setf (svref style +custom-properties+) *animated-custom-properties*))
       (let ((*em* (if parent (svref parent +font-size+) 16d0))
             (*rem* (engine-root-font-size engine))
             (*vw* (engine-width engine))
@@ -1894,7 +2043,24 @@ translateX(10px) rotate(10deg), as Chrome prints the computed value."
 ;;; (the values of the scroll and view timelines and their ranges, as Chrome)
 
 (defun timeline-offset-string (offset)
-  (format nil "~A~A" (format-px (second offset)) (if (eq (first offset) :pct) "%" "px")))
+  (destructuring-bind (kind value) offset
+    (cond ((eq kind :pct) (concat (format-px value) "%"))
+          ((realp value) (concat (format-px value) "px"))
+          ;; (a calc() with a percentage: calc(P% + Lpx), as Chrome)
+          (t (let* ((tree (calc-tree value))
+                    (px (or (eval-calc-tree tree 0d0) 0d0))
+                    (pct (- (or (eval-calc-tree tree 100d0) 0d0) px)))
+               (cond ((zerop pct) (concat (format-px px) "px"))
+                     ((zerop px) (concat (format-px pct) "%"))
+                     (t (format nil "calc(~A% ~A ~Apx)" (format-px pct)
+                                (if (minusp px) "-" "+") (format-px (abs px))))))))))
+
+(defun timeline-offset-px (offset size)
+  "The px of a timeline range or inset OFFSET in SIZE."
+  (destructuring-bind (kind value) offset
+    (if (eq kind :pct)
+        (* size (/ value 100d0))
+        (resolve-lp value size 0d0))))
 
 (defun inset-string (inset &optional omit-auto)
   "START END of a view timeline inset: one when they are the same; nothing

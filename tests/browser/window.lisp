@@ -3087,6 +3087,57 @@ function op() { return [a, b, u, v, e, x, m, r, z].map(i => (+getComputedStyle(i
  g('scroll-timeline: --a x, --b').scrollTimeline, g('animation-timeline: view(inline 10px auto)').animationTimeline,
  g('animation-range: 100px; animation-range-end: cover 50%').animationRange, g('animation-range: normal 10%').animationRange].join('|')"))))
 
+#-clysm
+(deftest view-timeline-offsets-take-calc-and-scroll-padding
+  ;; offsets of animation-range and view-timeline-inset may be calc() and
+  ;; em; an inset auto is the scroll container's scroll-padding (values
+  ;; compared with Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>@keyframes f{from{opacity:0}to{opacity:1}}
+.s{overflow:auto;height:200px;width:200px;scroll-padding:50px 0 30px;margin:0}
+.s div.sp{height:300px} .s div.t{height:50px;animation:f linear both;animation-timeline:view()}
+#b .t{animation-range:entry calc(10% + 1em) exit calc(100% - 2em)}
+#c .t{animation-timeline:view(block 1em calc(5% + 4px))}
+#d{animation-range:entry calc(10% + 2em) exit 3em;view-timeline:--v;view-timeline-inset:1em calc(5% + 4px)}</style>
+<div class=s id=a><div class=sp></div><div class=t></div><div class=sp></div></div>
+<div class=s id=b><div class=sp></div><div class=t></div><div class=sp></div></div>
+<div class=s id=c><div class=sp></div><div class=t></div><div class=sp></div></div><div id=d></div>
+<script>for (var id of ['a','b','c']) document.getElementById(id).scrollTop = 200;
+function op() { return ['a','b','c'].map(id => getComputedStyle(document.querySelector('#'+id+' .t')).opacity).join(',') }</script>")))
+    (is-equal "0.411765,0.418803,0.390909" (browser-js browser "op()"))
+    (is-equal "entry calc(10% + 32px)|exit 48px|16px calc(5% + 4px)"
+              (browser-js browser "var c = getComputedStyle(d); [c.animationRangeStart, c.animationRangeEnd, c.viewTimelineInset].join('|')"))))
+
+#-clysm
+(deftest registered-custom-properties-animate-by-their-type
+  ;; @property gives a custom property a type, an initial value and
+  ;; whether it inherits; @keyframes interpolate one of a type, and var()
+  ;; of it on the element takes the animated value (values compared with
+  ;; Chrome; an unregistered one changes at the middle)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>
+@property --x{syntax:'<length>';inherits:false;initial-value:0px}
+@property --c{syntax:'<color>';inherits:true;initial-value:red}
+@property --n{syntax:'<number>';inherits:true;initial-value:0}
+@property --p{syntax:'<percentage>';inherits:true;initial-value:0%}
+@property --a{syntax:'<angle>';inherits:true;initial-value:0deg}
+@property --i{syntax:'<integer>';inherits:true;initial-value:0}
+@property --lp{syntax:'<length-percentage>';inherits:true;initial-value:0px}
+@keyframes a{from{--x:0px;--c:red;--n:0;--u:0;--p:0%;--a:0deg;--i:0;--lp:0px}
+ to{--x:100px;--c:blue;--n:10;--u:10;--p:50%;--a:90deg;--i:5;--lp:50%}}
+@keyframes b{to{--x:2em}} @keyframes c{to{--v:40px}}
+#d{animation:a 10s linear paused -3s;width:var(--x);background:var(--c);opacity:calc(var(--n) / 10)}
+#e{width:var(--x)} #f{font-size:10px;animation:b 10s linear paused -5s;width:var(--x)}
+#g{--v:0px;animation:c 10s linear paused -3s;width:var(--v)}</style>
+<div id=d><span id=k></span></div><div id=e></div><div id=f></div><div id=g></div>
+<script>function q(i) { return getComputedStyle(document.getElementById(i)) }
+function report() { var d = q('d'); return ['--x','--c','--n','--u','--p','--a','--i','--lp'].map(n => d.getPropertyValue(n)).join(',')
+ + '|' + [d.width, d.backgroundColor, d.opacity].join(',') + '|' + q('k').getPropertyValue('--x') + ',' + q('k').getPropertyValue('--c')
+ + '|' + q('e').width + ',' + q('e').getPropertyValue('--x') + '|' + q('f').width + ',' + q('f').getPropertyValue('--x')
+ + '|' + q('g').width + ',' + q('g').getPropertyValue('--v') }</script>")))
+    (is-equal "30px,rgb(179, 0, 77),3,0,15%,27deg,2,15%|30px,rgb(179, 0, 77),0.3|0px,rgb(179, 0, 77)|0px,0px|10px,10px|0px,0px"
+              (browser-js browser "report()"))))
+
 ;;; ---- requests: Referer, Origin and SameSite cookies (a fake network)
 
 (defun fake-site-transport (routes log)

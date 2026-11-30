@@ -370,7 +370,8 @@ offset and easing are merged (the later declarations win)."
     (if (< alpha 1d-9)
         (make-color 0 0 0 0)
         (flet ((channel (x y)
-                 (clamp-byte (/ (lerp (* x aa) (* y ba) p) alpha))))
+                 ;; (a half rounds up, as Chrome: 178.5 -> 179)
+                 (clamp-byte (floor (+ (/ (lerp (* x aa) (* y ba) p) alpha) 0.5d0)))))
           (make-color (channel (color-r a) (color-r b))
                       (channel (color-g a) (color-g b))
                       (channel (color-b a) (color-b b))
@@ -1049,33 +1050,69 @@ easing value) sorted by offset."
                                                (cdr pair))))))
         (setf (svref style i)
               (sample-property i frames progress under (anim-keyframe-easing a)))))
-    (apply-keyframe-vars a style progress)))
+    (apply-keyframe-vars a style progress engine)))
 
-(defun apply-keyframe-vars (a style progress)
+(defun interpolate-registered (syntax a b p)
+  "Between the values A and B of a registered custom property of the type SYNTAX."
+  (ecase syntax
+    ((:length :number :percentage :angle) (lerp a b p))
+    (:integer (floor (+ (lerp a b p) 0.5d0)))
+    (:length-percentage (cons (lerp (car a) (car b) p) (lerp (cdr a) (cdr b) p)))
+    (:color (interpolate-color a b p))))
+
+(defun apply-keyframe-vars (a style progress &optional engine)
   "Sets the custom properties of the keyframes of A at PROGRESS on STYLE.
-They are not registered (@property), so they change at the middle of each
-interval (discretely); an end without the property takes the underlying
-value."
+One registered (@property) with a type that interpolates (a length, a
+color ...) is interpolated (ENGINE has the registrations); the others
+change at the middle of each interval (discretely).  An end without the
+property takes the underlying value."
   (let ((names '()))
     (dolist (kf (anim-frames a))
       (dolist (entry (keyframe-vars kf))
         (pushnew (car entry) names :test #'string=)))
     (when names
-      (let ((chosen '()))
+      (let ((chosen '())
+            (registry (and engine (registered-properties engine)))
+            (vars (svref style +custom-properties+))
+            (*em* (let ((size (svref style +font-size+))) (if (realp size) size 16d0)))
+            (*rem* (if engine (engine-root-font-size engine) 16d0))
+            (*vw* (if engine (engine-width engine) 0d0))
+            (*vh* (if engine (engine-height engine) 0d0)))
         (dolist (name (nreverse names))
+          ;; frames: (offset easing . entry), the entry NIL at an end without it
           (let* ((frames (loop for kf in (anim-frames a)
                                for entry = (assoc name (keyframe-vars kf) :test #'string=)
-                               when entry collect (cons (keyframe-offset kf) entry)))
-                 (frames (append (and (> (car (first frames)) 0d0) (list (cons 0d0 nil)))
+                               when entry collect (list* (keyframe-offset kf) (keyframe-easing kf)
+                                                         entry)))
+                 (frames (append (and (> (car (first frames)) 0d0) (list (list 0d0 nil)))
                                  frames
-                                 (and (< (car (lastcar frames)) 1d0) (list (cons 1d0 nil)))))
+                                 (and (< (car (lastcar frames)) 1d0) (list (list 1d0 nil)))))
                  (from (or (find-if (lambda (f) (<= (car f) progress)) frames :from-end t)
                            (first frames)))
                  (to (or (find-if (lambda (f) (> (car f) progress)) frames)
                          (lastcar frames)))
                  (span (- (car to) (car from)))
                  (local (if (zerop span) 1d0 (/ (- progress (car from)) span)))
-                 (entry (cdr (if (< local 0.5d0) from to))))
+                 (registered (and registry (gethash name registry)))
+                 (syntax (and registered (registered-syntax registered)))
+                 (typed (and syntax (not (member syntax '(:universal :other)))
+                             (flet ((typed (frame)
+                                      (registered-typed-value
+                                       syntax (if (cddr frame)
+                                                  (second (cddr frame))
+                                                  (lookup-var vars name)))))
+                               (let ((x (typed from)) (y (typed to)))
+                                 (and x y
+                                      (let ((text (registered-typed-text
+                                                   syntax
+                                                   (interpolate-registered
+                                                    syntax x y
+                                                    (apply-easing (or (second from)
+                                                                      (anim-keyframe-easing a)
+                                                                      :linear)
+                                                                  local)))))
+                                        (list* name (registered-text-values text) text)))))))
+                 (entry (or typed (cddr (if (< local 0.5d0) from to)))))
             (when entry (push entry chosen))))
         (when chosen
           (setf (svref style +custom-properties+)
@@ -1360,16 +1397,35 @@ transitions, and return its style with the animated values."
         (let ((style base))
           (let ((anims (element-anims element pseudo)))
             (when anims
-              (setf style (copy-seq base))
-              (dolist (a (composite-order anims))
-                (unless (eq (anim-replace-state a) :removed)
-                  (apply-anim a style engine element parent-style entries base now)))))
+              (setf style (animate-with-vars engine element parent-style entries base anims now
+                                             t))))
           (if cell
               (setf (cdr cell) (cons base style))
               (push (cons pseudo (cons base style))
                     (getf (clairn.dom:node-plist element) :pseudo-animated)))
           style))
       (animate-own-style engine element parent-style entries base)))
+
+(defun animate-with-vars (engine element parent-style entries base anims now pseudo)
+  "BASE with the values of the animations ANIMS at NOW.  When they change
+custom properties, the style is computed again with those values (var()
+of an animated custom property takes its animated value), and animated."
+  (flet ((animate (base)
+           (let ((style (copy-seq base)))
+             (dolist (a (composite-order anims) style)
+               (unless (eq (anim-replace-state a) :removed)
+                 (apply-anim a style engine element parent-style entries base now))))))
+    (let* ((style (animate base))
+           (vars (svref style +custom-properties+)))
+      (if (eq vars (svref base +custom-properties+))
+          style
+          (let ((again (let ((*animated-custom-properties* vars))
+                         (cascade-and-compute engine element parent-style entries pseudo))))
+            (setf (svref again +-clairn-generation+) (svref base +-clairn-generation+))
+            (let ((style (animate again)))
+              ;; (the custom properties as animated from the first base)
+              (setf (svref style +custom-properties+) vars)
+              style))))))
 
 (defun animate-own-style (engine element parent-style entries base)
   (let* ((plist-base (getf (clairn.dom:node-plist element) :base-style))
@@ -1388,11 +1444,7 @@ transitions, and return its style with the animated values."
       (cond
         (anims
          (setf (getf (clairn.dom:node-plist element) :base-style) base)
-         (let ((style (copy-seq base)))
-           (dolist (a (composite-order anims))
-             (unless (eq (anim-replace-state a) :removed)
-               (apply-anim a style engine element parent-style entries base now)))
-           style))
+         (animate-with-vars engine element parent-style entries base anims now nil))
         (t
          (when plist-base (remf (clairn.dom:node-plist element) :base-style))
          base)))))
