@@ -147,3 +147,70 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
                 (run "log.join('|')"))
       (is-equal "x" (run "log = []; c.getRegistration().then(r => r.unregister()).then(v => { log.push(v); return c.getRegistration() }).then(r => log.push(r)); 'x'"))
       (is-equal "true,|redundant" (run "log.join() + '|' + st.pop()")))))
+
+(defvar *sw-version* "1")
+
+(defun sw-test-window (&optional (url "https://example.com/a/page.html"))
+  "A window of URL whose network serves /sw.js: a service worker that
+answers a message with its version (*SW-VERSION*) and its events."
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
+         (host (clairn.script:make-host
+                :fetch (lambda (url &key method headers body cache referrer destination)
+                         (declare (ignore method headers body cache referrer destination))
+                         (let ((text (format nil "var v = '~A', seen = [];
+self.addEventListener('install', e => { seen.push('install'); if (v === '2') skipWaiting(); });
+self.addEventListener('activate', e => seen.push('activate'));
+self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join('+')));" *sw-version*)))
+                           (if (search "/sw.js" url)
+                               (values 200 "" '(("Content-Type" . "text/javascript"))
+                                       (map '(vector (unsigned-byte 8)) #'char-code text) url)
+                               (values 404 "" '() (make-array 0 :element-type '(unsigned-byte 8)) url))))))
+         (window (clairn.script:make-window document :host host)))
+    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+    window))
+
+(deftest service-worker-versions
+  ;; as Chrome: update() fetches the script again; the same bytes make no
+  ;; new version; other bytes install one (updatefound), which replaces the
+  ;; active one (no page is controlled, or skipWaiting); the active version
+  ;; is kept in the profile and runs again when a page posts to it
+  (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
+                      (clairn.platform:current-time-ms) (random 1000000000)))
+         (clairn.net:*profile-directory* dir)
+         (clairn.script::*service-worker-registrations* '())
+         (clairn.script::*service-workers-loaded-from* nil)
+         (clairn.script:*console-to-stderr* nil)
+         (window (progn (setf *sw-version* "1") ; (not bound: the fetch may run in a thread)
+                        (sw-test-window))))
+    (flet ((run (source) (js window source)))
+      (is-equal "x" (run "var log = [], c = navigator.serviceWorker, reg; c.register('sw.js').then(r => { reg = r; r.onupdatefound = () => log.push('found ' + r.installing.state); }); c.ready.then(r => log.push('ready ' + r.active.state)); 'x'"))
+      (is-equal "ready activating|null null https://example.com/a/sw.js" (run "log.join() + '|' + reg.installing + ' ' + reg.waiting + ' ' + reg.active.scriptURL"))
+      (is-equal "x" (run "log = []; var a1 = reg.active; reg.update().then(r => log.push('same ' + (r === reg) + ' ' + (reg.active === a1))); 'x'"))
+      (is-equal "same true true" (run "log.join('|')"))
+      (setf *sw-version* "2")
+      (is-equal "x" (run "log = []; a1.onstatechange = () => log.push('old ' + a1.state); reg.update().then(() => { var w = reg.installing; log.push('updated ' + (w && w.state)); if (w) w.onstatechange = () => log.push('new ' + w.state); }); 'x'"))
+      (is-equal "found installing|updated installing|new installed|old redundant|new activating|new activated|true"
+                (run "log.join('|') + '|' + (reg.active !== a1)"))
+      (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); reg.active.postMessage('hi', [mc.port2]); 'x'"))
+      (is-equal "2 install+activate" (run "log.join()")))
+    (clairn.net:save-profile)
+    ;; a new run: the registration comes from the profile; its script runs
+    ;; again (no install event) when a page posts to it
+    (dolist (reg clairn.script::*service-worker-registrations*)
+      (clairn.script::make-redundant (clairn.script::registration-active reg)))
+    (setf clairn.script::*service-worker-registrations* '()
+          clairn.script::*service-workers-loaded-from* nil)
+    (let ((w (sw-test-window "https://example.com/a/other.html")))
+      (is-equal "x" (js w "var log = []; navigator.serviceWorker.getRegistration().then(r => { log.push(r.scope + ' ' + r.active.state); var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); r.active.postMessage('hi', [mc.port2]); }); 'x'"))
+      (is-equal "https://example.com/a/ activated|2 " (js w "log.join('|')"))
+      (is-equal "x" (js w "log = []; navigator.serviceWorker.getRegistration().then(r => r.unregister()).then(v => { log.push(v); return navigator.serviceWorker.getRegistrations() }).then(l => log.push(l.length)); 'x'"))
+      (is-equal "true,0" (js w "log.join()")))
+    (clairn.net:save-profile)
+    (setf clairn.script::*service-worker-registrations* '()
+          clairn.script::*service-workers-loaded-from* nil)
+    (let ((w (sw-test-window)))
+      (is-equal "x" (js w "navigator.serviceWorker.getRegistrations().then(l => window.n = l.length); 'x'"))
+      (is-equal "0" (js w "String(n)")))
+    ;; the workers that went no longer run
+    (is-equal 0 (length clairn.loop::*background-loops*))))

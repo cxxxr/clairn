@@ -11,7 +11,8 @@
   (:use :cl :clairn.util)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
            #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
-           #:next-delay #:loop-in-flight #:loop-after-task #:event-loop-frozen))
+           #:next-delay #:loop-in-flight #:loop-after-task #:event-loop-frozen
+           #:add-background-loop #:remove-background-loop))
 
 (in-package :clairn.loop)
 
@@ -31,6 +32,23 @@
                              ; the work that finishes waits in TASKS
 
 (defvar *loop* nil "The event loop of the page whose code runs.")
+
+(defvar *background-loops* '()
+  "The loops that belong to no page (those of service workers): whichever
+loop runs (RUN-READY) runs their tasks and timers too, and waits for them.")
+
+(defun add-background-loop (loop)
+  (pushnew loop *background-loops*)
+  (clairn.platform:schedule-tick 0))
+
+(defun remove-background-loop (loop)
+  (setf *background-loops* (remove loop *background-loops*)))
+
+(defun loops-with (loop)
+  "LOOP and the background loops."
+  (if (member loop *background-loops*)
+      *background-loops*
+      (cons loop *background-loops*)))
 
 (defun now () (clairn.platform:current-time-ms))
 
@@ -79,13 +97,9 @@ page); then CALLBACK is called with its values in the main flow."
     (funcall function)
     (when (event-loop-after-task loop) (funcall (event-loop-after-task loop)))))
 
-(defun run-ready (loop &key (budget-ms 50))
-  "Run what is ready: finished asynchronous work, posted tasks and due
-timers, for at most about BUDGET-MS.  True when anything ran."
-  (let ((ran nil) (start (now)))
-    (dolist (function (clairn.platform:take-posted))
-      (setf ran t)
-      (funcall function))
+(defun run-loop-work (loop start budget-ms)
+  "Run the tasks and the due timers of LOOP (RUN-READY).  True when any ran."
+  (let ((ran nil))
     (loop
       (let ((task (pop (event-loop-tasks loop))))
         (unless task (return))
@@ -109,14 +123,23 @@ timers, for at most about BUDGET-MS.  True when anything ran."
             (unless task (return))
             (run-task loop task))))
       (when (> (- (now) start) budget-ms) (return)))
+    ran))
+
+(defun run-ready (loop &key (budget-ms 50))
+  "Run what is ready: finished asynchronous work, posted tasks and due
+timers (of LOOP and of the background loops), for at most about
+BUDGET-MS.  True when anything ran."
+  (let ((ran nil) (start (now)))
+    (dolist (function (clairn.platform:take-posted))
+      (setf ran t)
+      (funcall function))
+    (dolist (l (loops-with loop))
+      (when (run-loop-work l start budget-ms) (setf ran t)))
     (let ((delay (next-delay loop)))
       (when delay (clairn.platform:schedule-tick delay)))
     ran))
 
-(defun next-delay (loop &optional strong)
-  "ms until the loop has something to do, 0 when it has now, NIL when it
-only waits for asynchronous work (or for nothing).  STRONG: of the timers
-that are not weak."
+(defun next-delay-1 (loop strong)
   (let ((timer (if strong
                    (find nil (event-loop-timers loop) :key #'timer-weak)
                    (first (event-loop-timers loop)))))
@@ -124,10 +147,26 @@ that are not weak."
           (timer (max 0 (- (timer-due timer) (now))))
           (t nil))))
 
+(defun next-delay (loop &optional strong)
+  "ms until the loop (or a background loop) has something to do, 0 when it
+has now, NIL when it only waits for asynchronous work (or for nothing).
+STRONG: of the timers that are not weak."
+  (let ((best nil))
+    (dolist (l (loops-with loop))
+      (let ((d (next-delay-1 l strong)))
+        (when (and d (or (null best) (< d best))) (setf best d))))
+    best))
+
+(defun in-flight (loop)
+  "The asynchronous works of LOOP and the background loops not finished yet."
+  (loop for l in (loops-with loop) sum (event-loop-in-flight l)))
+
 (defun loop-busy-p (loop)
-  "True when the loop has tasks, timers or unfinished asynchronous work."
+  "True when the loop has tasks, timers or unfinished asynchronous work
+\(and the tasks and works of the background loops)."
   (or (event-loop-tasks loop) (event-loop-timers loop)
-      (plusp (event-loop-in-flight loop))))
+      (plusp (in-flight loop))
+      (some #'event-loop-tasks *background-loops*)))
 
 (defun run-until-idle (loop &key (max-ms 5000) (ignore-timers-after 1000))
   "Drive LOOP without a window until it has nothing left to do, for at
@@ -138,7 +177,7 @@ repeating ones, after that time), and weak ones, do not keep it running."
       (run-ready loop)
       (let ((elapsed (- (now) start))
              (delay (next-delay loop t))
-             (waiting (plusp (event-loop-in-flight loop))))
+             (waiting (plusp (in-flight loop))))
         (when (>= elapsed max-ms) (return))
         (cond ((and delay (<= (+ elapsed delay) ignore-timers-after))
                (clairn.platform:wait-for-posted (min delay (- max-ms elapsed))))
@@ -157,7 +196,7 @@ due before its end and no asynchronous work is in flight."
       (run-ready loop)
       (let ((left (- end (now)))
             (delay (next-delay loop))
-            (waiting (plusp (event-loop-in-flight loop))))
+            (waiting (plusp (in-flight loop))))
         (cond ((<= left 0) (return))
               ((and delay (<= delay left))
                (clairn.platform:wait-for-posted (min delay left)))

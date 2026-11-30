@@ -2820,31 +2820,35 @@
       Object.setPrototypeOf(G, ServiceWorkerGlobalScope.prototype);
       class ExtendableEvent extends Event {
         waitUntil(promise) {
-          if (!this._promises) throw new DOMException("Failed to execute 'waitUntil' on 'ExtendableEvent': The event handler is already finished.", "InvalidStateError");
-          this._promises.push(Promise.resolve(promise));
+          if (!this._extend) throw new DOMException("Failed to execute 'waitUntil' on 'ExtendableEvent': The event handler is already finished and no extend lifetime promises are outstanding.", "InvalidStateError");
+          this._extend(promise);
         }
       }
       def("ExtendableEvent", ExtendableEvent);
+      // dispatch EVENT; the promise settles once the promises given to
+      // waitUntil() have (rejected when one of them was)
+      const extend = (event) => new Promise((resolve, reject) => {
+        let pending = 0, failed = false, dispatching = true;
+        const settle = () => { event._extend = null; if (failed) reject(); else resolve(); };
+        const done = () => { if (--pending === 0 && !dispatching) settle(); };
+        event._extend = (p) => { pending++; Promise.resolve(p).then(done, () => { failed = true; done(); }); };
+        try { G.dispatchEvent(event); } finally { dispatching = false; }
+        if (pending === 0) settle();
+      });
       const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: "imports",
                              update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
                              showNotification: () => Promise.reject(new TypeError("No notification permission has been granted for this origin.")),
                              getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
       const clients = { matchAll: () => Promise.resolve([]), get: () => Promise.resolve(undefined), claim: () => Promise.resolve(),
                         openWindow: () => Promise.reject(new DOMException("Not allowed to open a window.", "InvalidAccessError")) };
-      for (const [name, value] of [["registration", registration], ["clients", clients], ["skipWaiting", () => Promise.resolve()]])
+      const skipWaiting = () => { $host.serviceWorkerSkipWaiting(); return Promise.resolve(); };
+      for (const [name, value] of [["registration", registration], ["clients", clients], ["skipWaiting", skipWaiting]])
         Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: true });
-      helpers.serviceWorkerLifecycle = () => {
-        const run = (type) => {
-          const event = new ExtendableEvent(type);
-          event._promises = [];
-          G.dispatchEvent(event);
-          const promises = event._promises;
-          event._promises = null;
-          return Promise.all(promises);
-        };
-        $host.serviceWorkerState("installing");
-        run("install").then(() => { $host.serviceWorkerState("installed"); $host.serviceWorkerState("activating"); return run("activate"); })
-          .then(() => $host.serviceWorkerState("activated"), () => $host.serviceWorkerState("redundant"));
+      helpers.serviceWorkerInstall = () => {
+        extend(new ExtendableEvent("install")).then(() => $host.serviceWorkerInstalled(true), () => $host.serviceWorkerInstalled(false));
+      };
+      helpers.serviceWorkerActivate = () => {
+        extend(new ExtendableEvent("activate")).then(() => $host.serviceWorkerActivated(), () => $host.serviceWorkerActivated());
       };
     } else if (shared) {
       class SharedWorkerGlobalScope extends WorkerGlobalScope {}
@@ -2914,9 +2918,9 @@
   def("BroadcastChannel", BroadcastChannel);
   def("Worker", Worker);
   def("SharedWorker", SharedWorker);
-  // service workers (src/script/worker.lisp): a registration runs its script
-  // in a worker, with the install and activate events; the fetches of the
-  // page do not go through it (controller stays null)
+  // service workers (src/script/worker.lisp): a registration has up to
+  // three versions (installing, waiting, active), each a worker with its
+  // own event loop; this window follows the registrations it has objects for
   const swToken = {};
   class ServiceWorker extends EventTarget {
     constructor(token) { if (token !== swToken) throw new TypeError("Illegal constructor"); super(); }
@@ -2924,7 +2928,7 @@
     get state() { return this._state; }
     postMessage(message, transfer) {
       const [data, ports] = prepareMessage(message, transferList(transfer, "ServiceWorker"));
-      $host.serviceWorkerPost(this._scope, data, ports);
+      $host.serviceWorkerPost(this._id, data, ports);
     }
   }
   handlers(ServiceWorker, ["statechange", "error"]);
@@ -2932,14 +2936,24 @@
     constructor(token, scope) {
       if (token !== swToken) throw new TypeError("Illegal constructor");
       super();
-      this._scope = scope; this._worker = null; this._pending = [];
+      this._scope = scope; this._pending = [];
       this.installing = null; this.waiting = null; this.active = null;
       this.updateViaCache = "imports";
       this.navigationPreload = { enable: () => Promise.resolve(), disable: () => Promise.resolve(), setHeaderValue: () => Promise.resolve(), getState: () => Promise.resolve({ enabled: false, headerValue: "true" }) };
-      this._onState = (kind, url, state) => swStateChanged(this, kind, url, state);
+      this._onState = (kind, a, b, c) => swStateChanged(this, kind, a, b, c);
     }
     get scope() { return this._scope; }
-    update() { return Promise.resolve(this); }
+    update() {
+      return new Promise((resolve, reject) => {
+        const newest = this.installing || this.waiting || this.active;
+        $host.serviceWorkerUpdate(this._scope, (kind, status) => {
+          if (kind === null) return resolve(this);
+          const what = "Failed to update a ServiceWorker for scope ('" + this._scope + "') with script ('" + (newest ? newest._url : "Unknown") + "'): ";
+          if (kind === "gone") reject(new DOMException(what + "The registration does not exist.", "InvalidStateError"));
+          else reject(new TypeError(what + swFailure(kind, status)));
+        });
+      });
+    }
     unregister() { const done = $host.serviceWorkerUnregister(this._scope); if (done) swRegistrations.delete(this._scope); return Promise.resolve(done); }
     showNotification() { return Promise.reject(new TypeError("No notification permission has been granted for this origin.")); }
     getNotifications() { return Promise.resolve([]); }
@@ -2951,41 +2965,65 @@
     if (!r) { r = new ServiceWorkerRegistration(swToken, scope); swRegistrations.set(scope, r); }
     return r;
   };
-  const swStateChanged = (reg, kind, url, state) => {
-    if (kind !== "state") {
+  const swFailure = (kind, status) =>
+    kind === "evalerror" ? "ServiceWorker script evaluation failed"
+      : status !== null && status !== undefined ? "A bad HTTP response code (" + status + ") was received when fetching the script."
+      : "An unknown error occurred when fetching the script.";
+  // the ServiceWorker objects of this window, by the id of the worker
+  const swObjects = new Map();
+  const swObject = (info) => {
+    if (!info) return null;
+    let sw = swObjects.get(info[0]);
+    if (!sw) {
+      sw = new ServiceWorker(swToken);
+      sw._id = info[0]; sw._url = info[1]; sw._state = info[2]; sw._fresh = true;
+      swObjects.set(info[0], sw);
+    }
+    return sw;
+  };
+  // KIND "update": A, B, C are the installing, waiting and active versions
+  // ([id, url, state] or null); "loaderror" (A the URL, B the status) and
+  // "evalerror": a register() failed
+  const swStateChanged = (reg, kind, a, b, c) => {
+    if (kind !== "update") {
       const pending = reg._pending; reg._pending = [];
       const what = "Failed to register a ServiceWorker for scope ('" + reg._scope + "') with script ('";
-      for (const p of pending)
-        p.reject(new TypeError(what + p.url + "'): " + (kind === "evalerror" ? "ServiceWorker script evaluation failed" : state !== null && state !== undefined ? "A bad HTTP response code (" + state + ") was received when fetching the script." : "An unknown error occurred when fetching the script.")));
-      if (!reg._worker) swRegistrations.delete(reg._scope);
+      for (const p of pending) p.reject(new TypeError(what + p.url + "'): " + swFailure(kind, b)));
+      if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(reg._scope);
       return;
     }
-    let sw = reg._worker, created = false;
-    if (!sw || sw._url !== url) {
-      sw = new ServiceWorker(swToken); sw._url = url; sw._scope = reg._scope; sw._state = "parsed";
-      reg._worker = sw; created = true;
+    const infos = [a, b, c];
+    const old = [reg.installing, reg.waiting, reg.active];
+    const now = infos.map(swObject);
+    reg.installing = now[0]; reg.waiting = now[1]; reg.active = now[2];
+    // (the version replaced becomes redundant first)
+    const changed = [];
+    for (const sw of old)
+      if (sw && !now.includes(sw) && sw._state !== "redundant") {
+        sw._state = "redundant"; changed.push(sw); swObjects.delete(sw._id);
+      }
+    for (let i = 0; i < 3; i++) {
+      const sw = now[i];
+      if (sw && !sw._fresh && sw._state !== infos[i][2]) { sw._state = infos[i][2]; changed.push(sw); }
     }
-    if (state === sw._state) return;
-    sw._state = state;
-    reg.installing = state === "installing" ? sw : null;
-    reg.waiting = state === "installed" ? sw : null;
-    if (state === "activating" || state === "activated") reg.active = sw;
-    else if (state === "redundant" && reg.active === sw) reg.active = null;
-    if (created && state === "installing") fire(reg, "updatefound");
-    else if (!created) fire(sw, "statechange");
-    if (state !== "redundant") {
+    const found = now[0] && now[0]._fresh;
+    for (const sw of now) if (sw) sw._fresh = false;
+    if (found) fire(reg, "updatefound");
+    for (const sw of changed) fire(sw, "statechange");
+    if (now[0] || now[1] || now[2]) {
       const pending = reg._pending; reg._pending = [];
       for (const p of pending) p.resolve(reg);
-      if (reg.active) swContainer._registrationActive(reg);
     }
+    if (reg.active) swContainer._registrationActive(reg);
   };
+  helpers.controllerChanged = () => fire(swContainer, "controllerchange");
   class ServiceWorkerContainer extends EventTarget {
     constructor(token) {
       if (token !== swToken) throw new TypeError("Illegal constructor");
       super();
       this._ready = new Promise((resolve) => { this._resolveReady = resolve; });
     }
-    get controller() { return null; }
+    get controller() { return swObject($host.serviceWorkerController()); }
     get ready() { return this._ready; }
     _registrationActive(reg) {
       if (this._resolveReady && String($host.resolveURL("")).startsWith(reg._scope)) { this._resolveReady(reg); this._resolveReady = null; }
@@ -3023,7 +3061,7 @@
     _watch(scope) {
       const reg = swRegistration(scope);
       const now = $host.serviceWorkerWatch(scope, reg._onState);
-      if (now) swStateChanged(reg, "state", now[0], now[1]);
+      if (now) swStateChanged(reg, "update", now[0], now[1], now[2]);
       return reg;
     }
     startMessages() {}

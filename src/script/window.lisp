@@ -1256,6 +1256,7 @@ its workers and frames."
   (setf (window-closed window) t)
   (dolist (worker (wdata :workers window))
     (terminate-worker worker))
+  (service-worker-client-gone window)
   (dolist (frame (wdata :frames window))
     (unless (window-closed frame) (destroy-window frame)))
   (clairn.js:forget-finished-calls)
