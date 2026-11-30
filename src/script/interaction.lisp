@@ -335,6 +335,36 @@ an integer)."
     (and value (parse-integer value :junk-allowed t))))
 
 (defun focusable-p (element)
+  "True when ELEMENT can be focused (focus(), a dialog, a fragment): by its
+markup, or as a scroll container whose content overflows it."
+  (or (focusable-by-markup-p element)
+      (and (element-p element) (not (inert-p element))
+           (scroll-container-focusable-p element))))
+
+(defun scroll-container-focusable-p (element)
+  "True when ELEMENT is a scroll container whose content overflows it in a
+direction in which it scrolls (overflow auto or scroll), as Chrome (keyboard
+focusable scrollers): it can be focused though it has no tabindex.  Not the
+root and the body (the viewport scrolls for them)."
+  (let ((document (node-owner element)))
+    (and (not (eq element (document-element document)))
+         (not (eq element (document-body document)))
+         (let ((style (element-style element)))
+           (and style
+                (or (member (svref style clairn.css:+overflow-x+) '(:auto :scroll))
+                    (member (svref style clairn.css:+overflow-y+) '(:auto :scroll)))
+                (progn (flush-layout) (element-box element))
+                (let ((style (element-style element)))
+                  (flet ((scrolls (property scroll client)
+                           (and (member (svref style property) '(:auto :scroll))
+                                (> (round-px (metric element scroll))
+                                   (round-px (metric element client))))))
+                    (or (scrolls clairn.css:+overflow-x+ :scroll-width :client-width)
+                        (scrolls clairn.css:+overflow-y+ :scroll-height :client-height)))))))))
+
+(defun focusable-by-markup-p (element)
+  "True when ELEMENT can be focused by what it is (a control, a link, a
+tabindex, contenteditable, a summary, an iframe)."
   (and (element-p element)
        (not (inert-p element))
        (or (and (html-named-p element "input" "select" "textarea" "button")
@@ -547,7 +577,8 @@ after setPointerCapture."
 focused (in a modal dialog or on its backdrop, the dialog itself)."
   (let ((focusable (do ((n target (node-parent n)))
                        ((not (element-p n)) nil)
-                     (when (focusable-p n) (return n))))
+                     ;; (as Chrome, a press does not focus a scroll container)
+                     (when (focusable-by-markup-p n) (return n))))
         (modal (blocking-modal (window-document window))))
     ;; a ring only on what the keyboard types into
     (when focusable (setf (wdata :pointer-focus window) t))
@@ -1413,12 +1444,22 @@ without one is not submitted."
         (when (and trigger (= fields 1))
           (request-submit form nil))))))
 
-(defun sequential-focus-p (element)
-  "True when Tab can go to ELEMENT: it is focusable and rendered, and its
-tabindex is not negative."
+(defun tab-focusable-p (element)
+  "True when ELEMENT is focusable and rendered, and its tabindex is not negative."
   (and (focusable-p element)
        (let ((index (tabindex-value element))) (or (null index) (>= index 0)))
        (focus-rendered-p element)))
+
+(defun sequential-focus-p (element)
+  "True when Tab can go to ELEMENT: it is focusable and rendered, and its
+tabindex is not negative.  A scroll container that is focusable only as one,
+as Chrome, only when Tab goes to nothing in it (a scroll container in it
+that is TAB-FOCUSABLE-P is one Tab goes to, or has one in it)."
+  (and (tab-focusable-p element)
+       (or (focusable-by-markup-p element)
+           (do-descendants (d element t)
+             (when (and (element-p d) (tab-focusable-p d))
+               (return nil))))))
 
 (defun radio-stop-p (element current)
   "False for a radio button that Tab passes by, the focus being on CURRENT

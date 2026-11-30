@@ -553,6 +553,39 @@ shown as they end."
       (is-equal "sum" (browser-js browser "dn.focus(), vh.focus(), det.focus(), document.getElementById('in').focus(), document.activeElement.id")))))
 
 #-clysm
+(deftest a-scroll-container-that-overflows-is-focusable
+  ;; as Chrome (keyboard focusable scrollers): focus(), a dialog and Tab
+  ;; focus a scroll container whose content overflows it in a direction in
+  ;; which it scrolls; Tab only when it goes to nothing in it; a press
+  ;; does not focus it
+  (let ((browser (open-test-browser
+                  "<button id=a>a</button>
+<div id=s1 style='overflow:auto;height:50px'><div style='height:200px'><button id=b1>b1</button></div></div>
+<div id=s2 style='overflow:auto;height:50px'><div style='height:200px'>t</div></div>
+<div id=s3 style='overflow:auto;height:50px'><div style='height:200px'><span tabindex=-1>x</span><button style='display:none'>x</button></div></div>
+<div id=s4 style='overflow:auto;height:50px'><div style='height:200px'><div id=s5 style='overflow:auto;height:50px'><div style='height:200px'>t</div></div></div></div>
+<div id=s6 style='overflow:auto;height:50px;visibility:hidden'><div style='height:200px'>t</div></div>
+<div id=s7 style='overflow-y:hidden;overflow-x:auto;height:50px'><div style='height:200px'>t</div></div>
+<div id=s8 style='overflow:scroll;height:50px'><div style='height:20px'>t</div></div>
+<div id=s9 style='overflow:hidden;height:50px'><div style='height:200px'>t</div></div>
+<button id=z>z</button>
+<dialog id=d><div id=ds style='overflow:auto;height:50px'><div style='height:200px'><button id=db>db</button></div></div></dialog>
+<dialog id=e><div id=es style='overflow:auto;height:50px'><div style='height:20px'><button id=eb>eb</button></div></div></dialog>")))
+    (flet ((tabs (n &optional shift)
+             (format nil "~{~A~^ ~}"
+                     (loop repeat n
+                           collect (progn (press-key browser :tab :shift shift)
+                                          (active-id browser))))))
+      (is-equal "a b1 s2 s3 s5 z" (tabs 6))
+      (is-equal "s5 s3 s2 b1 a" (tabs 5 t))
+      (is-equal "s1 s1 s1 s1"
+                (browser-js browser "[s1, s7, s8, s9].map(e => (e.focus(), document.activeElement.id)).join(' ')"))
+      (is-equal "-1" (browser-js browser "String(s2.tabIndex)"))
+      (click-element browser "#s2")
+      (is-equal "" (active-id browser))
+      (is-equal "ds eb" (browser-js browser "[d, e].map(x => (x.showModal(), document.activeElement.id + (x.close(), ''))).join(' ')")))))
+
+#-clysm
 (deftest focus-scrolls-the-element-into-view-if-needed
   ;; as Chrome: Tab and focus() scroll the scroll container around the
   ;; element and the page so that the element is in the middle, unless it
