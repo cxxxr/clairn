@@ -1356,6 +1356,56 @@ shown as they end."
                           "getComputedStyle(b).transition"))))
 
 #-clysm
+(deftest animation-pending-and-ready
+  ;; a new animation is pending until its first frame: then ready resolves
+  ;; (with the animation) and the start time is set; cancel rejects ready;
+  ;; pause() is pending too.  The values are Chrome's
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var log=[];var a=b.animate([{opacity:0},{opacity:1}],{duration:200});log.push(a.pending,a.startTime,a.currentTime,a.playState);a.ready.then(x=>log.push('ready',x===a,a.pending,a.startTime!==null));a.finished.then(()=>log.push('fin'));var c=b.animate([{color:'red'},{color:'blue'}],1000);c.ready.catch(e=>log.push('rej '+e.name));c.cancel();</script>")))
+    (clairn.browser::browser-wait browser 500)
+    (is-equal "true,,0,running,rej AbortError,ready,true,false,true,fin"
+              (browser-js browser "log.join()")))
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var log=[];var a=b.animate([{opacity:0},{opacity:1}],{duration:1000});a.ready.then(()=>{a.pause();log.push(a.pending,a.playState);var r=a.ready;r.then(()=>log.push('paused-ready',a.pending))})</script>")))
+    (clairn.browser::browser-wait browser 300)
+    (is-equal "true,paused,paused-ready,false" (browser-js browser "log.join()"))))
+
+#-clysm
+(deftest replaced-animations-are-removed
+  ;; a finished, filling animation whose properties a later one all sets is
+  ;; removed (a remove event, replaceState "removed"); one with a property
+  ;; of its own stays; persist() keeps a removed one.  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var log=[];var a1=b.animate({opacity:0.5},{duration:50,fill:'forwards'});var a2=b.animate({opacity:0.2},{duration:50,fill:'forwards'});var a3=b.animate({color:'red'},{duration:50,fill:'forwards'});a1.onremove=e=>log.push('remove1 '+e.type+' '+a1.replaceState);a3.onremove=()=>log.push('remove3');a2.finished.then(()=>log.push('fin2 '+a1.replaceState))</script>")))
+    (clairn.browser::browser-wait browser 300)
+    (is-equal "fin2 removed,remove1 remove removed|2 0.2 removed active"
+              (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).opacity+' '+a1.replaceState+' '+a2.replaceState")))
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var log=[];var a1=b.animate({marginLeft:'100px'},{duration:50,fill:'forwards'});var a2=b.animate({marginLeft:'50px'},{duration:50,fill:'forwards',composite:'add'});a1.onremove=()=>{log.push('removed');a1.persist();log.push(a1.replaceState)}</script>")))
+    (clairn.browser::browser-wait browser 300)
+    (is-equal "removed,persisted|2 150px"
+              (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).marginLeft"))))
+
+#-clysm
+(deftest animation-composite-adds-to-underlying-value
+  ;; composite add puts the keyframe value on top of the value under it
+  ;; (lengths are summed, transform lists appended); accumulate combines
+  ;; the functions (scale 1 + 2 - 1); animation-composition does it for CSS
+  ;; animations.  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<div id=b style='margin-left:10px;transform:translateX(10px)'>b</div><script>var a=b.animate([{marginLeft:'20px',transform:'translateX(20px)'},{marginLeft:'20px',transform:'translateX(20px)'}],{duration:1000,composite:'add'});a.pause();var c=b.animate([{transform:'scale(2)'},{transform:'scale(2)'}],{duration:1000,composite:'accumulate'});c.pause();</script>")))
+    (clairn.browser::browser-wait browser 50)
+    (is-equal "30px matrix(2, 0, 0, 2, 30, 0)"
+              (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).transform"))
+    (is-equal "accumulate replace"
+              (browser-js browser "var e=new KeyframeEffect(b,[{marginLeft:'1px',composite:'replace'},{marginLeft:'2px'}],{composite:'accumulate'});e.composite+' '+e.getKeyframes()[0].composite")))
+  (let ((browser (open-live-test-browser
+                  "<style>@keyframes k{from{margin-left:5px}to{margin-left:5px}}#b{margin-left:10px;animation:k 10s;animation-composition:add}</style><div id=b>b</div>")))
+    (clairn.browser::browser-wait browser 50)
+    (is-equal "15px add"
+              (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).animationComposition"))))
+
+#-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around

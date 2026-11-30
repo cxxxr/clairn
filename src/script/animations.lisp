@@ -57,20 +57,29 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                 (or (clairn.css:easing-from-string (str v))
                     (js-type-error "'~A' is not a valid easing" (str v))))))
       (let ((v (dict-get timing "id")))
-        (unless (nullish v) (setf (getf keys :name) (str v)))))
+        (unless (nullish v) (setf (getf keys :name) (str v))))
+      (let ((v (dict-get timing "composite")))
+        (unless (eq v :undefined)
+          (setf (getf keys :composite)
+                (timing-keyword v '("replace" "add" "accumulate") :replace)))))
     keys))
 
 (defun keyframe-arguments (frames)
-  "The keyframes of the prelude, [[offset, easing, name, value, ...], ...],
-as CLAIRN.CSS:MAKE-SCRIPT-ANIMATION takes them."
+  "The keyframes of the prelude, [[offset, easing, composite, name, value,
+...], ...], as CLAIRN.CSS:MAKE-SCRIPT-ANIMATION takes them."
   (mapcar (lambda (frame)
             (let* ((items (js-array-to-list frame))
                    (offset (num (first items)))
                    (easing (or (clairn.css:easing-from-string (str (second items)))
                                (js-type-error "'~A' is not a valid easing"
                                               (str (second items)))))
+                   (composite (let ((c (str (third items))))
+                                (cond ((string= c "add") :add)
+                                      ((string= c "accumulate") :accumulate)
+                                      ((string= c "replace") :replace)
+                                      (t nil))))
                    (decls '()))
-              (loop for (name value) on (cddr items) by #'cddr
+              (loop for (name value) on (cdddr items) by #'cddr
                     do (let ((pairs (handler-case
                                      (let ((clairn.css:*base-url* (current-url)))
                                        (clairn.css:parse-property-value
@@ -80,7 +89,7 @@ as CLAIRN.CSS:MAKE-SCRIPT-ANIMATION takes them."
                          (dolist (pair pairs)
                            (unless (clairn.css:pending-p (cdr pair))
                              (setf decls (cons pair (remove (car pair) decls :key #'car)))))))
-              (list offset (if (eq easing :linear) nil easing) (nreverse decls))))
+              (list offset (if (eq easing :linear) nil easing) (nreverse decls) composite)))
           (js-array-to-list frames)))
 
 (defun restyle-animation-target (a)
@@ -124,10 +133,24 @@ as CLAIRN.CSS:MAKE-SCRIPT-ANIMATION takes them."
 (defnative "animOp" (id (op :str))
   ;; play, pause, finish, cancel, reverse: null, or the name of the error
   (let* ((a (anim-of id))
-         (result (cond ((string= op "play") (clairn.css:animation-play a))
-                       ((string= op "pause") (clairn.css:animation-pause a))
+         (state (clairn.css:animation-play-state a))
+         (pending (clairn.css:anim-pending a))
+         ;; (play() of a running animation and pause() of a paused one change
+         ;; nothing: they stay as they are, not pending)
+         (result (cond ((string= op "play")
+                        (or (clairn.css:animation-play a)
+                            (unless (and (eq state :running) (not pending))
+                              (clairn.css:animation-make-pending a :play))))
+                       ((string= op "pause")
+                        (or (clairn.css:animation-pause a)
+                            (unless (and (eq state :paused) (not pending))
+                              (clairn.css:animation-make-pending a :pause))))
+                       ((string= op "persist") (clairn.css:animation-persist a))
                        ((string= op "finish") (clairn.css:animation-finish a))
-                       ((string= op "cancel") (clairn.css::cancel-anim a :events t))
+                       ;; (the Animation object knows it is cancelled)
+                       ((string= op "cancel")
+                        (clairn.css::cancel-anim a :events t)
+                        (clairn.css::drop-queued-anim-event a :cancel))
                        ((string= op "reverse") (clairn.css:animation-reverse a))
                        (t nil))))
     (restyle-animation-target a)
@@ -142,6 +165,9 @@ as CLAIRN.CSS:MAKE-SCRIPT-ANIMATION takes them."
           ((string= field "playbackRate") (js-number (clairn.css:anim-rate a)))
           ((string= field "name") (js-string (clairn.css:anim-name a)))
           ((string= field "relevant") (jbool (clairn.css:animation-relevant-p a)))
+          ((string= field "pending") (jbool (clairn.css:anim-pending a)))
+          ((string= field "replaceState")
+           (js-string (string-downcase (symbol-name (clairn.css:anim-replace-state a)))))
           (t :undefined))))
 
 (defnative "animSet" (id (field :str) value)

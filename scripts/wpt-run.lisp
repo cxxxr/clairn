@@ -35,7 +35,7 @@
 
 (defvar *generated* nil "path -> text, for the wrappers of .window.js and .any.js tests")
 
-(defun serve (url &key method headers body cache)
+(defun serve (url &key method headers body cache &allow-other-keys)
   (declare (ignore method headers body cache))
   (cond
     ((string-prefix-p "data:" url) (clairn.script::default-fetch url))

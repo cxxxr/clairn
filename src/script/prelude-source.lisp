@@ -2881,14 +2881,19 @@ if (typeof t.duration === \"number\" && (t.duration < 0 || t.duration !== t.dura
 if (t.iterations < 0 || t.iterations !== t.iterations) throw new TypeError(\"The iterations must be a non-negative number\");
 return t;
 };
-const lispTiming = (t) => ({ delay: toMs(Number(t.delay)), endDelay: toMs(Number(t.endDelay)), duration: t.duration === \"auto\" ? 0 : toMs(Number(t.duration)), iterations: toMs(Number(t.iterations)), iterationStart: Number(t.iterationStart), direction: String(t.direction), fill: String(t.fill), easing: String(t.easing) });
+const compositeOf = (v, auto) => {
+const c = String(v);
+if (c === \"replace\" || c === \"add\" || c === \"accumulate\" || (auto && c === \"auto\")) return c;
+throw new TypeError(\"The provided value '\" + c + \"' is not a valid enum value of type CompositeOperation\");
+};
+const lispTiming = (t, composite) => ({ composite: composite || \"replace\", delay: toMs(Number(t.delay)), endDelay: toMs(Number(t.endDelay)), duration: t.duration === \"auto\" ? 0 : toMs(Number(t.duration)), iterations: toMs(Number(t.iterations)), iterationStart: Number(t.iterationStart), direction: String(t.direction), fill: String(t.fill), easing: String(t.easing) });
 const normalizeKeyframes = (input) => {
 if (input === null || input === undefined) return [];
 let frames = [];
 if (typeof input[Symbol.iterator] === \"function\") {
 for (const k of input) {
 if (k === null || typeof k !== \"object\") throw new TypeError(\"A keyframe must be an object\");
-const f = { offset: k.offset === undefined || k.offset === null ? null : Number(k.offset), easing: k.easing === undefined ? \"linear\" : String(k.easing), composite: k.composite === undefined ? \"auto\" : k.composite, props: {} };
+const f = { offset: k.offset === undefined || k.offset === null ? null : Number(k.offset), easing: k.easing === undefined ? \"linear\" : String(k.easing), composite: k.composite === undefined || k.composite === null ? \"auto\" : compositeOf(k.composite, true), props: {} };
 if (f.offset !== null && (f.offset < 0 || f.offset > 1 || f.offset !== f.offset)) throw new TypeError(\"Offsets must be between 0 and 1\");
 for (const p of Object.keys(k)) if (p !== \"offset\" && p !== \"easing\" && p !== \"composite\") f.props[p] = String(k[p]);
 frames.push(f);
@@ -2899,13 +2904,14 @@ for (const f of frames) if (f.offset !== null) { if (f.offset < last) throw new 
 const byOffset = new Map();
 const easings = input.easing === undefined ? [] : Array.isArray(input.easing) ? input.easing : [input.easing];
 const offsets = input.offset === undefined ? [] : Array.isArray(input.offset) ? input.offset : [input.offset];
+const composites = input.composite === undefined || input.composite === null ? [] : (Array.isArray(input.composite) ? input.composite : [input.composite]).map((c) => compositeOf(c, true));
 for (const p of Object.keys(input)) {
 if (p === \"offset\" || p === \"easing\" || p === \"composite\") continue;
 const values = Array.isArray(input[p]) ? input[p] : [input[p]];
 values.forEach((v, i) => {
 const o = offsets[i] !== undefined && offsets[i] !== null ? Number(offsets[i]) : values.length === 1 ? 1 : i / (values.length - 1);
 let f = byOffset.get(o);
-if (!f) { f = { offset: o, easing: easings.length ? String(easings[i % easings.length]) : \"linear\", composite: \"auto\", props: {} }; byOffset.set(o, f); }
+if (!f) { f = { offset: o, easing: easings.length ? String(easings[i % easings.length]) : \"linear\", composite: composites.length ? composites[i % composites.length] : \"auto\", props: {} }; byOffset.set(o, f); }
 f.props[p] = String(v);
 });
 }
@@ -2927,7 +2933,7 @@ i = j;
 return frames;
 };
 const lispFrames = (frames) => frames.map((f) => {
-const out = [f.computedOffset, f.easing];
+const out = [f.computedOffset, f.easing, f.composite];
 for (const p in f.props) out.push(cssName(p), f.props[p]);
 return out;
 });
@@ -2963,7 +2969,7 @@ updateTiming(changes) {
 if (this._cssId) return;
 const t = timingOf(Object.assign({}, this._timing, changes || {}));
 this._timing = t;
-if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t));
+if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t, this._composite));
 }
 }
 class KeyframeEffect extends AnimationEffect {
@@ -2976,18 +2982,20 @@ this._target = source.target; this._frames = normalizeKeyframes(source.getKeyfra
 this._target = target === undefined ? null : target; this._frames = normalizeKeyframes(keyframes); this._timing = timingOf(options);
 }
 this.pseudoElement = options && typeof options === \"object\" && options.pseudoElement ? String(options.pseudoElement) : null;
-this.composite = (options && typeof options === \"object\" && options.composite) || \"replace\";
+this._composite = target instanceof KeyframeEffect ? target.composite : options && typeof options === \"object\" && options.composite !== undefined ? compositeOf(options.composite) : \"replace\";
 this.iterationComposite = \"replace\";
 this._animation = null;
 }
 get target() { return this._target; }
 set target(t) { this._target = t; this._sync(); }
+get composite() { return this._composite; }
+set composite(v) { this._composite = compositeOf(v); this._sync(); }
 getKeyframes() {
 if (this._cssId) return $host.animKeyframes(this._cssId);
 return this._frames.map((f) => Object.assign({ offset: f.offset, computedOffset: f.computedOffset, easing: f.easing, composite: f.composite }, f.props));
 }
 setKeyframes(k) { if (this._cssId) return; this._frames = normalizeKeyframes(k); this._sync(); }
-_sync() { if (this._animation) $host.animSetEffect(this._animation._id, this._target, lispFrames(this._frames), lispTiming(this._timing)); }
+_sync() { if (this._animation) $host.animSetEffect(this._animation._id, this._target, lispFrames(this._frames), lispTiming(this._timing, this._composite)); }
 }
 def(\"AnimationEffect\", AnimationEffect);
 def(\"KeyframeEffect\", KeyframeEffect);
@@ -2996,7 +3004,7 @@ constructor(effect = null, timeline) {
 super();
 this._effect = effect;
 if (adopting !== null) { this._id = adopting; adopting = null; this._init(); return; }
-this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults));
+this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults, effect && effect._composite));
 if (effect) effect._animation = this;
 animObjects.set(this._id, this);
 this._init();
@@ -3013,8 +3021,8 @@ if (e) { e._animation = this; e._sync(); } else $host.animSetEffect(this._id, nu
 get timeline() { return timeline; }
 set timeline(v) {}
 get playState() { return $host.animGet(this._id, \"playState\"); }
-get pending() { return false; }
-get replaceState() { return \"active\"; }
+get pending() { return $host.animGet(this._id, \"pending\"); }
+get replaceState() { return $host.animGet(this._id, \"replaceState\"); }
 get currentTime() { return timeOut($host.animGet(this._id, \"currentTime\")); }
 set currentTime(v) { $host.animSet(this._id, \"currentTime\", v === null ? null : toMs(Number(v))); this._sync(); }
 get startTime() { return timeOut($host.animGet(this._id, \"startTime\")); }
@@ -3026,19 +3034,24 @@ get finished() {
 if (!this._finished || (this._finishedState === \"resolved\" && this.playState !== \"finished\")) this._newFinished();
 return this._finished;
 }
-get ready() { return this._ready || (this._ready = Promise.resolve(this)); }
+get ready() {
+if (!this._ready) { this._ready = deferred(); this._ready.promise.catch(noop); if (!this.pending) this._ready.resolve(this); }
+return this._ready.promise;
+}
+_readyNow() { if (this._ready && !this._ready.settled) this._ready.resolve(this); }
+_op(name) { animErr($host.animOp(this._id, name)); if (this.pending && this._ready && this._ready.settled) this._ready = null; this._sync(); }
 _newFinished() {
 let resolve, reject;
 this._finished = new Promise((a, b) => { resolve = a; reject = b; });
 this._finished.catch(noop);
 this._resolve = resolve; this._reject = reject; this._finishedState = \"pending\";
 }
-play() { animErr($host.animOp(this._id, \"play\")); this._sync(); }
-pause() { animErr($host.animOp(this._id, \"pause\")); this._sync(); }
-finish() { animErr($host.animOp(this._id, \"finish\")); this._sync(); }
-reverse() { animErr($host.animOp(this._id, \"reverse\")); this._sync(); }
+play() { this._op(\"play\"); }
+pause() { this._op(\"pause\"); }
+finish() { this._op(\"finish\"); }
+reverse() { this._op(\"reverse\"); }
 cancel() { const was = this.playState; $host.animOp(this._id, \"cancel\"); if (was !== \"idle\") this._canceled(); }
-persist() {}
+persist() { $host.animOp(this._id, \"persist\"); }
 commitStyles() {
 const t = this._effect && this._effect._target;
 if (!t || !t.style) return;
@@ -3062,6 +3075,7 @@ _canceled() {
 if (this._finished && this._finishedState === \"pending\") this._reject(new DOMException(\"The animation was cancelled\", \"AbortError\"));
 this._newFinished();
 this._wasFinished = false;
+if (this._ready && !this._ready.settled) this._ready.reject(new DOMException(\"The animation was cancelled\", \"AbortError\"));
 this._ready = null;
 const timelineTime = timeline.currentTime;
 $host.queueTask(() => fire(this, \"cancel\", { currentTime: null, timelineTime }, AnimationPlaybackEvent));
@@ -3089,7 +3103,7 @@ adopting = id;
 a = kind === \"css-transition\" ? new CSSTransition() : new CSSAnimation();
 a._cssName = name;
 const effect = Object.create(KeyframeEffect.prototype);
-effect._cssId = id; effect._target = target; effect._animation = a; effect.pseudoElement = null; effect.composite = \"replace\"; effect.iterationComposite = \"replace\";
+effect._cssId = id; effect._target = target; effect._animation = a; effect.pseudoElement = null; effect._composite = \"replace\"; effect.iterationComposite = \"replace\";
 a._effect = effect;
 animObjects.set(id, a);
 return a;
@@ -3099,7 +3113,11 @@ helpers.animationEvent = (id, type) => {
 const a = animObjects.get(id);
 if (!a) return;
 if (type === \"finish\") a._sync();
-else if (type === \"cancel\") {
+else if (type === \"ready\") a._readyNow();
+else if (type === \"remove\") {
+const currentTime = a.currentTime, timelineTime = timeline.currentTime;
+$host.queueTask(() => fire(a, \"remove\", { currentTime, timelineTime }, AnimationPlaybackEvent));
+} else if (type === \"cancel\") {
 if (a._finishedState !== \"resolved\") a._canceled();
 if (a instanceof CSSAnimation || a instanceof CSSTransition) animObjects.delete(id);
 }

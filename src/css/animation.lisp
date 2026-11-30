@@ -33,6 +33,7 @@
           parse-easing easing-string apply-easing +forever+
           make-script-animation set-animation-frames set-animation-timing
           animation-play animation-pause animation-finish animation-cancel
+          animation-make-pending animation-persist anim-pending anim-replace-state
           animation-reverse animation-set-rate animation-set-current-time
           animation-set-start-time animation-current-time animation-play-state
           animation-computed-timing animation-relevant-p animation-effect-end
@@ -153,10 +154,11 @@ BEFORE: the before flag of the step functions."
 
 ;;; ---- @keyframes
 
-(defstruct (keyframe (:constructor make-keyframe (offset easing decls)))
+(defstruct (keyframe (:constructor make-keyframe (offset easing decls &optional composite)))
   offset                     ; 0 to 1
   easing                     ; the easing to the next keyframe, NIL: the default
-  decls)                     ; (PROP . specified value) entries
+  decls                      ; (PROP . specified value) entries
+  composite)                 ; :replace :add :accumulate, NIL: that of the animation
 
 (defun keyframes-rule-name (rule)
   (let ((v (first (at-rule-prelude rule))))
@@ -273,6 +275,64 @@ interpolate (keywords that differ, lists of other shapes)."
                  (if (eq y :fail) :fail (cons x y))))))
         ((equalp a b) a)
         (t :fail)))
+
+;;; adding values (composite add and accumulate)
+
+(defun add-lp (a b)
+  (cond ((and (realp a) (realp b)) (+ (dfloat a) (dfloat b)))
+        ((and (pct-p a) (pct-p b)) (make-pct (+ (pct-value a) (pct-value b))))
+        (t (make-calc (list :+ (scaled-tree a 1d0) (scaled-tree b 1d0))))))
+
+(defun add-colors (a b)
+  (flet ((channel (x y) (min 255 (+ x y))))
+    (let ((alpha (min 1 (+ (color-a a) (color-a b)))))
+      (make-color (channel (color-r a) (color-r b)) (channel (color-g a) (color-g b))
+                  (channel (color-b a) (color-b b)) alpha))))
+
+(defun add-angles (a b)
+  (cons :deg (+ (dfloat (cdr (angle-arg a))) (dfloat (cdr (angle-arg b))))))
+
+(defun accumulate-transforms (a b)
+  "The transform lists A and B accumulated function by function (when they
+have the same functions), else B after A."
+  (let ((na (normalize-transform a)) (nb (normalize-transform b)))
+    (if (and (= (length na) (length nb))
+             (every (lambda (x y) (and (eq (first x) (first y))
+                                       (= (length x) (length y))
+                                       (not (eq (first x) :matrix))))
+                    na nb))
+        (mapcar (lambda (x y)
+                  (cons (first x)
+                        (mapcar (lambda (u v)
+                                  (cond ((member (first x) '(:scale :scalex :scaley :scalez :scale3d))
+                                         (if (and (realp u) (realp v))
+                                             (- (+ (dfloat u) (dfloat v)) 1d0)
+                                             v))
+                                        ((or (consp u) (consp v)) (add-angles u v))
+                                        ((and (lp-value-p u) (lp-value-p v)) (add-lp u v))
+                                        (t v)))
+                                (rest x) (rest y))))
+                na nb)
+        (append a b))))
+
+(defun composite-value (index under value accumulate)
+  "VALUE (of a keyframe) added to the underlying value UNDER of the property
+INDEX: composite add, or accumulate when ACCUMULATE."
+  (cond
+    ((discrete-index-p* index) value)
+    ((discrete-index-p index) value)
+    ((= index +transform+)
+     (cond ((not (consp under)) value)
+           ((not (consp value)) under)
+           (accumulate (accumulate-transforms under value))
+           (t (append under value))))
+    ((or (= index +box-shadow+) (= index +text-shadow+))
+     (cond ((not (consp under)) value)
+           ((not (consp value)) under)
+           (t (append under value))))
+    ((and (lp-value-p under) (lp-value-p value)) (add-lp under value))
+    ((and (color-p under) (color-p value)) (add-colors under value))
+    (t value)))
 
 ;;; transforms
 
@@ -516,6 +576,9 @@ nearer one)."
   (direction :normal) (fill :none) (easing :linear)
   ;; play state
   (start-time nil) (hold-time nil) (rate 1d0) (paused nil)
+  (pending nil)              ; :play or :pause until the next frame (play() and pause())
+  (composite :replace)       ; :replace :add :accumulate
+  (replace-state :active)    ; :active :removed :persisted
   ;; bookkeeping
   (cache nil)                ; (base-style . keyframe values)
   (last-phase :idle) (last-iteration nil) (last-sample nil) (finish-notified nil)
@@ -681,6 +744,11 @@ live, else the end (:SKIP for an animation that repeats forever)."
   (let ((hook (engine-animation-hook (anim-engine a))))
     (when hook (funcall hook))))
 
+(defun drop-queued-anim-event (a type)
+  (setf *pending-animation-events*
+        (remove-if (lambda (p) (and (eq (second p) a) (eq (third p) type)))
+                   *pending-animation-events*)))
+
 (defun cancel-anim (a &key (events t))
   "Make A idle; a CSS animation or transition is dropped."
   (let ((was (animation-play-state a)))
@@ -699,7 +767,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
                              (/ (or (nth-value 1 (anim-timing a (animation-current-time a))) 0d0)
                                 1000d0)))))
       (queue-anim-event a :cancel 0d0))
-    (setf (anim-start-time a) nil (anim-hold-time a) nil (anim-paused a) nil
+    (setf (anim-start-time a) nil (anim-hold-time a) nil (anim-paused a) nil (anim-pending a) nil
           (anim-last-phase a) :idle (anim-last-iteration a) nil (anim-finish-notified a) nil)
     (unregister-anim a)
     (unless (eq (anim-kind a) :script)
@@ -724,7 +792,8 @@ the values computed for ELEMENT (cached while its style is the same)."
                                         (unless (or (assoc i seen) (discrete-index-p* i))
                                           (push (cons i (resolve-current-color
                                                          i (svref style i) style))
-                                                seen))))))))
+                                                seen)))))
+                                  (or (keyframe-composite kf) (anim-composite a)))))
                         (anim-frames a))))
           (setf (anim-cache a) (cons base values))
           values))))
@@ -773,12 +842,17 @@ easing value) sorted by offset."
     (dolist (frame values)
       (dolist (pair (third frame)) (pushnew (car pair) indices)))
     (dolist (i indices)
-      (let ((frames (loop for (offset easing pairs) in values
-                          for pair = (assoc i pairs)
-                          when pair collect (list offset easing (cdr pair)))))
+      (let* ((under (resolve-current-color i (svref style i) style))
+             (frames (loop for (offset easing pairs composite) in values
+                           for pair = (assoc i pairs)
+                           when pair
+                             collect (list offset easing
+                                           (if (member composite '(:add :accumulate))
+                                               (composite-value i under (cdr pair)
+                                                                (eq composite :accumulate))
+                                               (cdr pair))))))
         (setf (svref style i)
-              (sample-property i frames progress (resolve-current-color i (svref style i) style)
-                               (anim-keyframe-easing a)))))))
+              (sample-property i frames progress under (anim-keyframe-easing a)))))))
 
 (defun apply-anim (a style engine element parent-style entries base now)
   (let ((time (anim-sample-time a now)))
@@ -936,6 +1010,9 @@ changes from OLD to BASE (computed values without animations)."
             (anim-fill a) (pick +animation-fill-mode+ :none)
             (anim-keyframe-easing a) (pick +animation-timing-function+ :ease)
             (anim-position a) position))
+    (let ((composite (pick +animation-composition+ :replace)))
+      (unless (eq composite (anim-composite a))
+        (setf (anim-composite a) composite (anim-cache a) nil)))
     (let ((paused (eq (pick +animation-play-state+ :running) :paused)))
       (cond ((and paused (not (anim-paused a))) (animation-pause a now))
             ((and (not paused) (anim-paused a)) (resume-anim a now))))))
@@ -1006,7 +1083,8 @@ with the animated values."
          (setf (getf (clairn.dom:node-plist element) :base-style) base)
          (let ((style (copy-seq base)))
            (dolist (a (composite-order anims))
-             (apply-anim a style engine element parent-style entries base now))
+             (unless (eq (anim-replace-state a) :removed)
+               (apply-anim a style engine element parent-style entries base now)))
            style))
         (t
          (when plist-base (remf (clairn.dom:node-plist element) :base-style))
@@ -1069,7 +1147,36 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
       (setf (anim-paused a) nil)
       (setf (anim-start-time a) (- now (/ limit rate)) (anim-hold-time a) nil)
       (register-anim a)
+      (resolve-pending a)
       nil)))
+
+(defun animation-make-pending (a kind &optional (now (anim-now a)))
+  "After play() (KIND :play) or pause() (:pause): A is pending until the
+next frame, which gives it its start time (a playing animation holds its
+current time until then) and resolves its ready promise."
+  (when (and (eq kind :play) (anim-start-time a) (not (zerop (anim-rate a))))
+    (setf (anim-hold-time a) (animation-current-time a now) (anim-start-time a) nil))
+  (setf (anim-pending a) kind)
+  (register-anim a)
+  nil)
+
+(defun resolve-pending (a &optional (now (anim-now a)))
+  "End the pending play or pause of A (its ready promise resolves)."
+  (when (anim-pending a)
+    (when (and (eq (anim-pending a) :play) (anim-hold-time a) (not (anim-paused a))
+               (not (zerop (anim-rate a))))
+      (setf (anim-start-time a) (- now (/ (anim-hold-time a) (anim-rate a)))
+            (anim-hold-time a) nil))
+    (setf (anim-pending a) nil)
+    (queue-anim-event a :ready 0d0)))
+
+(defun animation-persist (a)
+  "persist(): A is not removed when others replace it (and comes back when it was)."
+  (when (eq (anim-replace-state a) :removed)
+    (setf (anim-replace-state a) :persisted)
+    (register-anim a))
+  (setf (anim-replace-state a) :persisted)
+  nil)
 
 (defun animation-cancel (a)
   (cancel-anim a)
@@ -1086,7 +1193,8 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
   (let ((current (animation-current-time a now))
         (rate (dfloat rate)))
     (setf (anim-rate a) rate)
-    (when (and current (not (anim-paused a)) (or (anim-start-time a) (anim-hold-time a)))
+    (when (and current (not (anim-paused a)) (not (eq (anim-pending a) :play))
+               (or (anim-start-time a) (anim-hold-time a)))
       (if (zerop rate)
           (setf (anim-hold-time a) current (anim-start-time a) nil)
           (setf (anim-start-time a) (- now (/ current rate)) (anim-hold-time a) nil)))
@@ -1096,7 +1204,7 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
   "Seek A to TIME (ms).  An idle animation becomes paused there."
   (let ((time (dfloat time))
         (idle (and (null (anim-start-time a)) (null (anim-hold-time a)))))
-    (if (or (anim-paused a) idle (zerop (anim-rate a)))
+    (if (or (anim-paused a) idle (zerop (anim-rate a)) (eq (anim-pending a) :play))
         (setf (anim-hold-time a) time (anim-start-time a) nil)
         (setf (anim-start-time a) (- now (/ time (anim-rate a))) (anim-hold-time a) nil))
     (when idle (setf (anim-paused a) t))
@@ -1110,6 +1218,7 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
          (unless (anim-hold-time a) (cancel-anim a :events nil)))
         (t (setf (anim-start-time a) (dfloat time) (anim-hold-time a) nil (anim-paused a) nil)
            (register-anim a)))
+  (resolve-pending a)
   nil)
 
 (defun animation-computed-timing (a &optional (now (anim-now a)))
@@ -1126,6 +1235,7 @@ NIL, or :invalid-state when it would have to rewind to an endless end."
   "True when A is current or in effect (getAnimations lists it)."
   (let ((state (animation-play-state a now)))
     (and (not (eq state :idle))
+         (not (eq (anim-replace-state a) :removed))
          (multiple-value-bind (phase active-time) (anim-timing a (animation-current-time a now))
            (or active-time
                (eq phase :active)
@@ -1145,7 +1255,8 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
 
 (defun set-animation-frames (a frames)
   (setf (anim-frames a)
-        (stable-sort (mapcar (lambda (f) (make-keyframe (dfloat (first f)) (second f) (third f)))
+        (stable-sort (mapcar (lambda (f) (make-keyframe (dfloat (first f)) (second f) (third f)
+                                                        (fourth f)))
                              frames)
                      #'< :key #'keyframe-offset)
         (anim-cache a) nil
@@ -1154,7 +1265,8 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
 (defun set-animation-timing (a &key (delay nil delay-p) (end-delay nil end-p)
                                  (duration nil duration-p) (iterations nil iterations-p)
                                  (iteration-start nil start-p) (direction nil direction-p)
-                                 (fill nil fill-p) (easing nil easing-p) (name nil name-p))
+                                 (fill nil fill-p) (easing nil easing-p) (name nil name-p)
+                                 (composite nil composite-p))
   (when delay-p (setf (anim-delay a) (dfloat delay)))
   (when end-p (setf (anim-end-delay a) (dfloat end-delay)))
   (when duration-p (setf (anim-duration a) (min +forever+ (max 0d0 (dfloat duration)))))
@@ -1164,6 +1276,7 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
   (when fill-p (setf (anim-fill a) (if (eq fill :auto) :none fill)))
   (when easing-p (setf (anim-easing a) easing))
   (when name-p (setf (anim-name a) name))
+  (when composite-p (setf (anim-composite a) composite (anim-cache a) nil))
   a)
 
 (defun animation-keyframes-for-script (a)
@@ -1308,6 +1421,8 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
 (defun anim-next-delay (a now live)
   "ms until A needs another frame, or NIL."
   (let ((state (animation-play-state a now)))
+    (when (anim-pending a)
+      (return-from anim-next-delay 1d0))
     (when (and (member state '(:running :finished)) (not (zerop (anim-rate a))))
       (let* ((current (animation-current-time a now))
              (rate (anim-rate a))
@@ -1370,6 +1485,12 @@ and the ms until it should be called again (NIL: when an animation starts)."
           (destructuring-bind (e a type elapsed) p
             (declare (ignore e))
             (event a type elapsed))))
+      ;; play() and pause() of the scripts take effect
+      (let ((*pending-animation-events* '()))
+        (dolist (a (engine-animations engine))
+          (resolve-pending a now))
+        (dolist (p (reverse *pending-animation-events*))
+          (event (second p) (third p) (fourth p))))
       (dolist (a (copy-list (engine-animations engine)))
         (let ((target (anim-target a)))
           (cond
@@ -1410,5 +1531,46 @@ and the ms until it should be called again (NIL: when an animation starts)."
                   (unregister-anim a))
                  (t
                   (let ((d (anim-next-delay a now live)))
-                    (when d (setf next (if next (min next d) d))))))))))))
+                    (when d (setf next (if next (min next d) d)))))))))))
+      ;; animations that others have replaced
+      (dolist (a (replaced-animations engine now))
+        (setf (anim-replace-state a) :removed)
+        (unregister-anim a)
+        (pushnew (anim-target a) changed)
+        (event a :remove 0d0)))
     (values (nreverse events) changed next)))
+
+(defun anim-properties (a)
+  "The indices of the properties that the keyframes of A set."
+  (let ((indices '()))
+    (dolist (kf (anim-frames a) indices)
+      (dolist (pair (keyframe-decls kf))
+        (pushnew (prop-index (car pair)) indices)))))
+
+(defun replaceable-p (a now)
+  "True when A is an animation of a script that has finished and fills
+(others after it can replace it)."
+  (and (eq (anim-kind a) :script)
+       (not (eq (anim-replace-state a) :removed))
+       (anim-target a)
+       (eq (animation-play-state a now) :finished)
+       (nth-value 1 (anim-timing a (animation-current-time a now)))))
+
+(defun replaced-animations (engine now)
+  "The animations of ENGINE to remove: replaceable ones whose every property
+a later replaceable animation of the same element sets."
+  (let ((candidates (remove-if-not (lambda (a) (replaceable-p a now))
+                                   (engine-animations engine)))
+        (removed '()))
+    (when (rest candidates)
+      (dolist (a candidates)
+        (when (eq (anim-replace-state a) :active)
+          (let ((later (remove-if-not (lambda (b) (and (eq (anim-target b) (anim-target a))
+                                                       (> (anim-id b) (anim-id a))))
+                                      candidates))
+                (properties (anim-properties a)))
+            (when (and later properties
+                       (every (lambda (i) (some (lambda (b) (member i (anim-properties b))) later))
+                              properties))
+              (push a removed))))))
+    (nreverse removed)))
