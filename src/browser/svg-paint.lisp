@@ -91,6 +91,34 @@ any."
             (format out "~A:~A;" (car pair) (cdr pair)))
           (when own (write-string own out))))))
 
+(defparameter +svg-root-style-prefixes+
+  '("fill" "stroke" "color" "font" "text-" "letter-spacing" "word-spacing" "visibility"
+    "paint-order" "marker" "shape-rendering" "dominant-baseline" "alignment-baseline"
+    "baseline-shift" "clip-rule" "image-rendering" "direction" "writing-mode"
+    "white-space" "vector-effect" "--")
+  "The properties of the style of the root <svg> that the rasterizer gets:
+those its content inherits.  (The box properties -- position, margin,
+opacity, transform, background... -- are the box's, which Clairn paints;
+the rasterizer would apply them again, or move the picture out of its
+image.)")
+
+(defun svg-root-style (style)
+  "STYLE (a style attribute of the root <svg>) with only the declarations
+of +SVG-ROOT-STYLE-PREFIXES+, or NIL when none is left."
+  (when style
+    (let ((kept (with-output-to-string (out)
+                  (dolist (declaration (split-string style #\;))
+                    (let* ((colon (position #\: declaration))
+                           (name (and colon (ascii-downcase
+                                             (strip-ascii-whitespace
+                                              (subseq declaration 0 colon))))))
+                      (when (and name
+                                 (some (lambda (prefix) (string-prefix-p prefix name))
+                                       +svg-root-style-prefixes+))
+                        (write-string declaration out)
+                        (write-char #\; out)))))))
+      (and (plusp (length kept)) kept))))
+
 (defun svg-transform-property-p (name)
   (member name '("transform" "transform-origin" "transform-box") :test #'string=))
 

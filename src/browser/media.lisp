@@ -378,6 +378,10 @@ With a SEGMENT number, only the shapes of that segment are written."
                   (if (member node layered) 1d0 (svg-own-opacity node)))
                 (style-attribute (node)
                   (let ((style (svg-style-attribute-with-css node)))
+                    (when (and width (eq node element))
+                      ;; the root: what its content inherits (its box is
+                      ;; Clairn's)
+                      (setf style (svg-root-style style)))
                     (cond ((not (member node layered)) style)
                           (style (concat style ";opacity:1"))
                           (t "opacity:1"))))

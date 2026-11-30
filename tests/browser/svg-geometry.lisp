@@ -68,3 +68,18 @@
       (is-equal "0,0,0,0" (box "dr" "getBoundingClientRect"))
       (is-equal "0,0,0,0" (box "hid" "getBoundingClientRect"))
       (is-equal "160,24,8,8" (box "r3" "getBoundingClientRect")))))
+
+(deftest svg-root-style-keeps-what-the-content-inherits
+  ;; the box properties of the root <svg> are not given to the rasterizer
+  ;; (position: absolute moved the picture out of its image on clysm)
+  (is-equal "fill:red; stroke-width:2;"
+            (clairn.browser::svg-root-style
+             "position:absolute;left:100px;fill:red; stroke-width:2;opacity:.5"))
+  (is-equal nil (clairn.browser::svg-root-style "position:relative;top:3px"))
+  (let* ((doc (clairn.html:parse-html
+               "<!DOCTYPE html><svg width=100 height=100 style='position:absolute;left:100px;color:blue'><rect width=50 height=50 fill=blue /></svg>"))
+         (svg (clairn.dom:find-element
+               doc (lambda (e) (string= (clairn.dom:element-local-name e) "svg"))))
+         (markup (clairn.browser::svg-markup svg 100d0 100d0)))
+    (is (not (search "position" markup)))
+    (is (search "color:blue" markup))))
