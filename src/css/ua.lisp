@@ -7,6 +7,9 @@
           *json-document-source* json-mime-type-p presentational-hints))
 
 (defparameter *ua-stylesheet-source* "
+@namespace url(http://www.w3.org/1999/xhtml);
+@namespace svg url(http://www.w3.org/2000/svg);
+@namespace math url(http://www.w3.org/1998/Math/MathML);
 html, body, address, blockquote, center, dialog, div, figure, figcaption, footer, form,
 header, hr, legend, listing, main, p, plaintext, pre, search, xmp, article, aside, h1, h2,
 h3, h4, h5, h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, fieldset, details,
@@ -95,7 +98,7 @@ img, video, canvas, embed, object, iframe { overflow: clip }
 iframe { border: 2px inset }
 video { object-fit: contain }
 audio:not([controls]) { display: none }
-svg:not(:root) { overflow: hidden }
+svg|svg:not(:root) { overflow: hidden }
 input, select, button, textarea {
   display: inline-block; font-size: 13.3333px; font-family: Arial; font-weight: 400;
   font-style: normal; line-height: normal; color: fieldtext; letter-spacing: normal;
@@ -192,7 +195,7 @@ table[align=right i] { float: right }
 textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }
 frameset, frame { display: block }
 marquee { display: inline-block; overflow: hidden }
-math { display: inline-block }
+math|math { display: inline-block }
 ")
 
 (defparameter *noscript-source* "noscript { display: inline }"

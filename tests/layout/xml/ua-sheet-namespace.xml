@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<?xml-stylesheet href="data:text/css,r{display:block}B{color:red}x{display:block;width:100px;height:20px}"?>
+<r><title>shown title</title><p>not a paragraph</p><Body>x</Body><ul><li>a</li></ul><b>small b</b><B>big B</B><x hidden="">hidden x</x><h1>h1</h1></r>

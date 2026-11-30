@@ -66,7 +66,10 @@ has none."
                  parent)))))
 
 (defstruct compound
-  (tag nil)                  ; interned local name, or NIL for any
+  (tag nil)                  ; interned local name (lowercase), or NIL for any
+  (raw-tag nil)              ; the same as written (XML documents keep the case)
+  (namespace :any)           ; the namespace it matches: :ANY, NIL (none), a
+                             ; keyword (:html ...) or a URI string
   (id nil)                   ; string or NIL
   (classes '())              ; interned strings
   (tests '())                ; functions of an element
@@ -87,6 +90,48 @@ has none."
 (defun make-specificity (a b c)
   "Ids A, classes B and types C packed so that fixnum order is specificity order."
   (+ (* (min a 255) 1048576) (* (min b 1023) 1024) (min c 1023)))
+
+;;; ---- namespaces
+
+(defvar *namespace-prefixes* '()
+  "The @namespace declarations in force while selectors are parsed: an alist
+(prefix . namespace), with the prefix NIL for the default namespace.")
+
+(defvar *selector-depth* 0
+  "How many selector lists are being parsed, one inside another (the default
+namespace is not put on compounds without a type in :is() and :not()).")
+
+(defparameter *namespace-uris*
+  '(("http://www.w3.org/1999/xhtml" . :html) ("http://www.w3.org/2000/svg" . :svg)
+    ("http://www.w3.org/1998/Math/MathML" . :mathml))
+  "The namespaces that CLAIRN.DOM names by a keyword.")
+
+(defun namespace-from-uri (uri)
+  (cond ((string= uri "") nil)
+        ((cdr (assoc uri *namespace-uris* :test #'string=)))
+        (t uri)))
+
+(defun sheet-namespace-prefixes (sheet)
+  "The @namespace declarations of SHEET (see *NAMESPACE-PREFIXES*)."
+  (let ((result '()))
+    ;; (they come before every rule but @charset, @import and @layer)
+    (dolist (rule (and sheet (stylesheet-rules sheet)))
+      (cond ((not (and (at-rule-p rule)
+                       (member (at-rule-name rule) '("namespace" "import" "layer" "charset")
+                               :test #'string=)))
+             (return))
+            ((string= (at-rule-name rule) "namespace")
+             (let* ((values (strip-ws (at-rule-prelude rule)))
+                    (prefix (and (ident-p (first values)) (ident-name (pop values))))
+                    (v (first (strip-ws values)))
+                    (uri (cond ((and (consp v) (member (car v) '(:string :url))) (cdr v))
+                               ((and (fn-p v) (ascii-equal (fn-name v) "url"))
+                                (let ((a (first (strip-ws (fn-args v)))))
+                                  (and (consp a) (eq (car a) :string) (cdr a)))))))
+               (when uri
+                 (push (cons prefix (namespace-from-uri uri)) result))))))
+    ;; (a later declaration of a prefix wins: it comes first)
+    result))
 
 ;;; ---- an+b
 
@@ -637,21 +682,40 @@ Returns the compound and the remaining values; NIL when malformed."
     (flet ((fail () (return-from parse-compound nil))
            (add-test (fn) (push fn (compound-tests compound))))
       ;; type selector, with an optional namespace prefix
-      (when (and (or (ident-p (first values)) (eql (first values) #\*))
-                 (eql (second values) #\|)
-                 (or (ident-p (third values)) (eql (third values) #\*)))
-        (setf values (cddr values)))
-      (when (and (eql (first values) #\|)
-                 (or (ident-p (second values)) (eql (second values) #\*)))
-        (pop values))
-      (cond ((ident-p (first values))
-             (setf (compound-tag compound)
-                   (clairn.dom:intern-name (ascii-downcase (ident-name (pop values)))))
-             (incf (sp-c state))
-             (setf seen t))
-            ((eql (first values) #\*)
-             (pop values)
-             (setf seen t)))
+      (let ((namespace :default))
+        (cond ((and (or (ident-p (first values)) (eql (first values) #\*))
+                    (eql (second values) #\|)
+                    (or (ident-p (third values)) (eql (third values) #\*)))
+               (setf namespace
+                     (if (eql (first values) #\*)
+                         :any
+                         (let ((b (assoc (ident-name (first values)) *namespace-prefixes*
+                                         :test #'equal)))
+                           ;; an undeclared prefix makes the selector invalid
+                           (if b (cdr b) (fail)))))
+               (setf values (cddr values)))
+              ((and (eql (first values) #\|)
+                    (or (ident-p (second values)) (eql (second values) #\*)))
+               (setf namespace nil)
+               (pop values)))
+        (cond ((ident-p (first values))
+               (let ((name (ident-name (pop values))))
+                 (setf (compound-tag compound)
+                       (clairn.dom:intern-name (ascii-downcase name))
+                       (compound-raw-tag compound) (clairn.dom:intern-name name)))
+               (incf (sp-c state))
+               (setf seen t))
+              ((eql (first values) #\*)
+               (pop values)
+               (setf seen t)))
+        (setf (compound-namespace compound)
+              (cond ((not (eq namespace :default)) namespace)
+                    ;; the default namespace: on every compound, except one
+                    ;; without a type selector in :is() and :not()
+                    ((and (or seen (<= *selector-depth* 1))
+                          (assoc nil *namespace-prefixes*))
+                     (cdr (assoc nil *namespace-prefixes*)))
+                    (t :any))))
       (loop
         (let ((v (first values)))
           (cond
@@ -857,7 +921,7 @@ then tells how it relates to the anchor)."
 :INVALID.  FORGIVING: drop malformed selectors instead.  PARENT: the
 selector list that & stands for.  NESTED: selectors without & are relative
 to PARENT (CSS Nesting)."
-  (let ((result '()))
+  (let ((result '()) (*selector-depth* (1+ *selector-depth*)))
     (dolist (part (split-on-comma values))
       (multiple-value-bind (complex leading uses-nest) (parse-complex part parent nested)
         (cond ((null complex)
@@ -912,11 +976,14 @@ to PARENT (CSS Nesting)."
                        ;; declarations inside a nested grouping rule
                        (or parent '()))
                       (t
-                       (let ((list (parse-selector-list
-                                    (parse-component-values
-                                     (stylesheet-tokens (rule-sheet rule))
-                                     (car range) (cdr range))
-                                    :parent parent :nested (and parent-rule t))))
+                       (let ((list (let ((*namespace-prefixes*
+                                           (sheet-namespace-prefixes (rule-sheet rule)))
+                                          (*selector-depth* 0))
+                                      (parse-selector-list
+                                       (parse-component-values
+                                        (stylesheet-tokens (rule-sheet rule))
+                                        (car range) (cdr range))
+                                       :parent parent :nested (and parent-rule t)))))
                          (if (eq list :invalid) '() list))))))
         selectors)))
 
@@ -928,14 +995,28 @@ to PARENT (CSS Nesting)."
       (member class classes :test #'ascii-equal)
       (member class classes :test #'eq)))
 
+(defun xml-element-p (element)
+  "True when ELEMENT is in an XML document (not an HTML document)."
+  (let ((document (clairn.dom:node-document element)))
+    (and document (getf (clairn.dom:node-plist document) :xml) t)))
+
 (defun matches-compound-p (compound element)
   (declare (optimize (speed 2)))
-  (and (let ((tag (compound-tag compound)))
+  (and (let ((namespace (compound-namespace compound)))
+         (or (eq namespace :any)
+             (equal namespace (clairn.dom:element-namespace element))))
+       (let ((tag (compound-tag compound)))
          (or (null tag)
-             (eq tag (clairn.dom:element-local-name element))
-             ;; names of foreign elements keep their case
-             (and (not (eq (clairn.dom:element-namespace element) :html))
-                  (ascii-equal tag (clairn.dom:element-local-name element)))))
+             (let ((name (clairn.dom:element-local-name element))
+                   (raw (compound-raw-tag compound)))
+               (if (eq (clairn.dom:element-namespace element) :html)
+                   ;; HTML documents: the selector is made lowercase; XML
+                   ;; documents (XHTML) compare it as written
+                   (and (eq tag name) (or (eq raw tag) (not (xml-element-p element))))
+                   (or (eq raw name)
+                       ;; names of foreign elements in HTML documents keep their
+                       ;; case, and are compared ignoring it
+                       (and (ascii-equal tag name) (not (xml-element-p element))))))))
        (let ((id (compound-id compound)))
          (or (null id)
              (let ((eid (clairn.dom:element-id element)))

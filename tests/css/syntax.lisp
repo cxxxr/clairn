@@ -777,3 +777,46 @@
         (dolist (pair pairs)
           (is-equal (equalp (car pair) (cdr pair))
                     (clairn.css::same-style-p (car pair) (cdr pair))))))))
+
+;;; ---- namespaces and XML documents (#272)
+
+(defun styled-xml (xml &key (css ""))
+  (let* ((d (clairn.html:parse-xml xml))
+         (engine (make-style-engine d :author-sheets (list (parse-stylesheet css)))))
+    (style-document engine)
+    d))
+
+(deftest ua-sheet-is-for-html-elements-only
+  ;; the HTML rules of the user-agent sheet do not apply to elements in no
+  ;; namespace, and type selectors keep their case in XML documents
+  (let ((d (styled-xml "<r><title id='t'>x</title><p id='p'>y</p><Body id='b'>z</Body><x id='h' hidden=''/><B id='u'/></r>"
+                       :css "B { color: red } body { color: blue }")))
+    (is-equal "inline" (cv d "t" "display"))
+    (is-equal "inline" (cv d "p" "display"))
+    (is-equal "0px" (cv d "b" "margin-left"))
+    (is-equal "rgb(0, 0, 0)" (cv d "b" "color"))
+    (is-equal "inline" (cv d "h" "display"))
+    (is-equal "rgb(255, 0, 0)" (cv d "u" "color")))
+  ;; XHTML: the HTML rules apply; an uppercase selector does not match
+  (let ((d (styled-xml "<html xmlns='http://www.w3.org/1999/xhtml'><body><p id='p'>y</p><title id='t'/></body></html>"
+                       :css "P { color: red }")))
+    (is-equal "block" (cv d "p" "display"))
+    (is-equal "none" (cv d "t" "display"))
+    (is-equal "rgb(0, 0, 0)" (cv d "p" "color")))
+  ;; HTML documents: type selectors ignore case
+  (let ((d (styled "<p id=p>x</p>" :css "P { color: red }")))
+    (is-equal "rgb(255, 0, 0)" (cv d "p" "color"))))
+
+(deftest css-namespace-rule
+  (let ((d (styled-xml "<r xmlns:s='http://www.w3.org/2000/svg'><a id='a'/><s:a id='s'/></r>"
+                       :css "@namespace s url(http://www.w3.org/2000/svg);
+                             @namespace url(http://www.w3.org/1999/xhtml);
+                             s|a { color: red } |a { color: blue } a { color: green }
+                             .q, [id] { font-size: 20px } *|*[id=s] { margin-left: 3px }")))
+    (is-equal "rgb(0, 0, 255)" (cv d "a" "color"))
+    (is-equal "rgb(255, 0, 0)" (cv d "s" "color"))
+    ;; the default namespace applies to compounds without a type selector
+    (is-equal "16px" (cv d "a" "font-size"))
+    (is-equal "3px" (cv d "s" "margin-left")))
+  ;; an undeclared prefix makes the selector invalid
+  (is-equal :invalid (selector-list-from-string "q|a")))
