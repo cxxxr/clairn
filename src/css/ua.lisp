@@ -28,8 +28,8 @@ dl dl, dl ol, dl ul, ol dl, ol ol, ol ul, ul dl, ul ol, ul ul, dir dl, dir ol, d
 dir dir, dl dir, dl menu, ol dir, ol menu, ul dir, ul menu, menu dl, menu ol, menu ul, menu dir,
 menu menu { margin-top: 0; margin-bottom: 0 }
 listing, plaintext, pre, xmp { font-family: monospace; white-space: pre }
-dd { margin-left: 40px }
-dir, menu, ol, ul { padding-left: 40px }
+dd { margin-inline-start: 40px }
+dir, menu, ol, ul { padding-inline-start: 40px }
 ol { list-style-type: decimal }
 dir, menu, ul { list-style-type: disc }
 :is(dir, menu, ol, ul) :is(dir, menu, ul) { list-style-type: circle }
@@ -132,7 +132,7 @@ input[type=date i], input[type=time i], input[type=datetime-local i], input[type
   font-family: monospace; padding: 1px 2px; border-width: 2px; white-space: pre }
 input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
 input[type=range i], input[type=file i] { border: 0; background: none }
-input[type=file i]::file-selector-button { margin-right: 4px; height: 100% }
+input[type=file i]::file-selector-button { margin-inline-end: 4px; height: 100% }
 select[multiple], select[size]:not([size='0']):not([size='1']) {
   padding: 0; overflow-x: hidden; overflow-y: auto; vertical-align: text-bottom }
 progress { display: inline-block; box-sizing: border-box; width: 10em; height: 1em;
@@ -141,9 +141,9 @@ meter { display: inline-block; box-sizing: border-box; width: 5em; height: 1em;
         vertical-align: -0.2em }
 option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
 optgroup { font-weight: bolder }
-fieldset { margin-left: 2px; margin-right: 2px; padding: 0.35em 0.75em 0.625em;
+fieldset { margin-inline: 2px; padding: 0.35em 0.75em 0.625em;
            border: 2px groove threedface; min-width: min-content }
-legend { padding-left: 2px; padding-right: 2px }
+legend { padding-inline: 2px }
 label { cursor: default }
 details > summary:first-of-type { display: list-item; list-style: disclosure-closed inside }
 details[open] > summary:first-of-type { list-style-type: disclosure-open }
@@ -164,8 +164,7 @@ img[align=left i] { float: left }
 img[align=right i] { float: right }
 table[align=left i] { float: left }
 table[align=right i] { float: right }
-[dir=rtl i] { direction: rtl }
-[dir=ltr i] { direction: ltr }
+textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }
 frameset, frame { display: block }
 marquee { display: inline-block; overflow: hidden }
 math { display: inline-block }
@@ -273,6 +272,8 @@ ELEMENT."
     (unless (or (clairn.dom:element-attributes element)
                 ;; a cell takes the cellpadding of its table
                 (string= name "td") (string= name "th")
+                ;; takes its direction from its text
+                (string= name "bdi")
                 ;; text fields have a default size
                 (string= name "input") (string= name "textarea"))
       (return-from presentational-hints
@@ -292,6 +293,12 @@ ELEMENT."
                        ((or (string= v "center") (string= v "middle")) :-webkit-center)
                        ((string= v "justify") :justify)
                        (t nil)))))
+      ;; dir: the direction, and the content is isolated (as Chrome does)
+      (let ((state (dir-attribute-state element)))
+        (when (or state (is "bdi"))
+          (add "direction" (element-directionality element))
+          (when (and state (not (is "bdi" "bdo" "output")))
+            (add "unicode-bidi" :isolate))))
       ;; background color and image
       (when (is "body" "table" "thead" "tbody" "tfoot" "tr" "td" "th" "marquee")
         (let ((bgcolor (attr "bgcolor")))

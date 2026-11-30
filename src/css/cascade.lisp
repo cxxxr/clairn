@@ -616,6 +616,20 @@ the size before the minimum was applied."
 
 (defvar *cascaded* (make-array +prop-count+ :initial-element nil))
 (defvar *cascaded-ua* (make-array +prop-count+ :initial-element nil))
+;;; the order in which the values of *CASCADED* and *CASCADED-UA* were set
+;;; (for the logical properties, which are put in place at the end)
+(defvar *cascaded-order* (make-array +prop-count+ :initial-element 0))
+(defvar *cascaded-ua-order* (make-array +prop-count+ :initial-element 0))
+
+(defun cascaded-rtl-p (cascaded cascaded-ua parent)
+  "Whether the element's direction is rtl, from its cascaded value."
+  (let ((v (svref cascaded +direction+)))
+    (when (member v '(:revert :revert-layer))
+      (setf v (svref cascaded-ua +direction+)))
+    (case v
+      (:rtl t)
+      ((:ltr :initial) nil)
+      (t (and parent (eq (svref parent +direction+) :rtl))))))
 
 (defun style-attribute-declarations (element)
   "The declarations of ELEMENT's style attribute (cached on the element)."
@@ -643,16 +657,20 @@ EXTRA: (PROP . specified value) entries above the normal declarations and
 below the important ones (the values of a keyframe of an animation)."
   (declare (ignorable engine))
   (let ((cascaded *cascaded*) (cascaded-ua *cascaded-ua*)
+        (order *cascaded-order*) (ua-order *cascaded-ua-order*) (counter 0)
         (touched '())
         (custom '())
+        (logical '())               ; (prop value ua order), newest first
         (any-important nil)
         (document (clairn.dom:node-document element)))
-    (declare (simple-vector cascaded cascaded-ua))
+    (declare (simple-vector cascaded cascaded-ua order ua-order) (fixnum counter))
     (labels ((set-value (prop value ua)
                (let ((i (prop-index prop)))
                  (unless (svref cascaded i) (push i touched))
-                 (setf (svref cascaded i) value)
-                 (when ua (setf (svref cascaded-ua i) value))))
+                 (setf (svref cascaded i) value
+                       (svref order i) (incf counter))
+                 (when ua (setf (svref cascaded-ua i) value
+                                (svref ua-order i) counter))))
              (apply-declarations (decls important ua base-url)
                (dolist (decl decls)
                  (when (decl-important decl)
@@ -666,8 +684,11 @@ below the important ones (the values of a keyframe of an animation)."
                                            (let ((*base-url* base-url))
                                              (expand-declaration decl))
                                            (decl-parsed decl))))
-                         (dolist (pair expanded)
-                           (set-value (car pair) (cdr pair) ua))))))))
+                         (if (inline-logical-name-p (decl-name decl))
+                             (dolist (pair expanded)
+                               (push (list (car pair) (cdr pair) ua (incf counter)) logical))
+                             (dolist (pair expanded)
+                               (set-value (car pair) (cdr pair) ua)))))))))
       ;; normal declarations: user agent, user, hints, author, style attribute
       (let ((hints-done pseudo))
         (flet ((do-hints ()
@@ -700,7 +721,20 @@ below the important ones (the values of a keyframe of an animation)."
           (dolist (entry (sort (copy-list entries) #'entry-important<))
             (when (< (entry-origin entry) 3)
               (apply-declarations (style-rule-declarations (entry-rule entry)) t t
-                                  (rule-base-url (entry-rule entry))))))))
+                                  (rule-base-url (entry-rule entry)))))))
+      ;; the logical properties go to the side of the direction, unless a
+      ;; later declaration set it
+      (when logical
+        (let ((rtl (cascaded-rtl-p cascaded cascaded-ua parent)))
+          (dolist (entry (reverse logical))
+            (destructuring-bind (prop value ua n) entry
+              (let* ((target (if rtl (physical-mirror prop) prop))
+                     (i (prop-index target)))
+                (when (or (null (svref cascaded i)) (> n (svref order i)))
+                  (unless (svref cascaded i) (push i touched))
+                  (setf (svref cascaded i) value (svref order i) n))
+                (when (and ua (or (null (svref cascaded-ua i)) (> n (svref ua-order i))))
+                  (setf (svref cascaded-ua i) value (svref ua-order i) n))))))))
     ;; ---- compute
     (let ((style (if parent (inherit-style parent) (copy-seq *initial-style*)))
           (root (and (not pseudo)
@@ -734,7 +768,12 @@ below the important ones (the values of a keyframe of an animation)."
                                                      (parse-property-value name values)))))
                                   (push (cons pending result) pending-cache)
                                   result)))
-                          (pair (assoc prop expanded)))
+                          ;; (the longhand the value was for: a logical
+                          ;; property may have been put on the other side)
+                          (pair (assoc (or (and (pending-longhand pending)
+                                                (find-prop (pending-longhand pending)))
+                                           prop)
+                                       expanded)))
                      (if pair (cdr pair) :unset)))
                  (compute (i)
                    (let ((prop (svref *props* i))
@@ -1271,6 +1310,8 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
   "The computed value of the property NAME (a string) in STYLE, or NIL
 when the property is not known."
   (let ((prop (find-prop (or (gethash name *aliases*) name))))
+    (when (and prop (inline-logical-name-p name) (eq (svref style +direction+) :rtl))
+      (setf prop (physical-mirror prop)))
     (cond (prop (computed-value-string style prop parent-style))
           ((string-prefix-p "--" name)
            (let ((value (style-custom-property style name)))

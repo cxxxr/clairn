@@ -6,7 +6,7 @@
 
 (in-package :clairn.css)
 
-(export '(parse-selector-list selector-list-from-string complex csel-p
+(export '(element-directionality parse-selector-list selector-list-from-string complex csel-p
           csel-compounds csel-specificity csel-pseudo-element
           compound compound-tag compound-id compound-classes compound-tests
           compound-combinator
@@ -353,15 +353,12 @@ NIL when it is not known or malformed."
                               langs))))))
          ((string= name "dir")
           (let ((dir (let ((v (first (strip-ws args))))
-                       (and (ident-p v) (ascii-downcase (ident-name v))))))
-            (simple (lambda (e)
-                      (let ((d (do ((a e (clairn.dom:node-parent a)))
-                                   ((not (clairn.dom:element-p a)) "ltr")
-                                 (let ((v (clairn.dom:get-attribute a "dir")))
-                                   (when (and v (member (ascii-downcase v) '("ltr" "rtl")
-                                                        :test #'string=))
-                                     (return (ascii-downcase v)))))))
-                        (equal d dir))))))
+                       (and (ident-p v)
+                            (let ((n (ascii-downcase (ident-name v))))
+                              (cond ((string= n "ltr") :ltr)
+                                    ((string= n "rtl") :rtl)
+                                    (t nil)))))))
+            (simple (lambda (e) (eq (element-directionality e) dir)))))
          ((member name '("host-context" "state" "current" "nth-col" "nth-last-col")
                   :test #'string=)
           (simple (constantly nil)))
@@ -828,3 +825,57 @@ to ANCHOR by COMBINATOR."
     (do ((e element (clairn.dom:node-parent e)))
         ((not (clairn.dom:element-p e)) nil)
       (when (matches-selector-list-p list e) (return e)))))
+
+;;; ---- directionality (HTML: the dir attribute)
+
+(defun dir-attribute-state (element)
+  "The state of ELEMENT's dir attribute: :LTR, :RTL, :AUTO or NIL."
+  (let ((v (clairn.dom:get-attribute element "dir")))
+    (and v
+         (let ((v (ascii-downcase v)))
+           (cond ((string= v "ltr") :ltr)
+                 ((string= v "rtl") :rtl)
+                 ((string= v "auto") :auto)
+                 (t nil))))))
+
+(defun string-strong-direction (string)
+  "The direction of the first strong character of STRING, or NIL."
+  (dotimes (i (length string) nil)
+    (let ((d (clairn.bidi:strong-direction (char-code (char string i)))))
+      (when d (return d)))))
+
+(defun html-named-p (element &rest names)
+  (and (eq (clairn.dom:element-namespace element) :html)
+       (member (clairn.dom:element-local-name element) names :test #'string=)))
+
+(defun auto-directionality (element)
+  "The direction of the first strong character of ELEMENT's text (its
+value for a text control), skipping the descendants whose direction is
+their own, or NIL."
+  (cond
+    ((html-named-p element "input")
+     (string-strong-direction (or (clairn.dom:get-attribute element "value") "")))
+    ((html-named-p element "textarea")
+     (string-strong-direction (clairn.dom:text-content element)))
+    (t
+     (let ((node (clairn.dom:node-first-child element)))
+       (loop
+         (when (null node) (return nil))
+         (cond ((and (clairn.dom:element-p node)
+                     (or (html-named-p node "bdi" "script" "style" "textarea")
+                         (dir-attribute-state node)))
+                (setf node (clairn.dom:next-skipping-children node element)))
+               (t
+                (when (clairn.dom:text-p node)
+                  (let ((d (string-strong-direction (clairn.dom:text-data node))))
+                    (when d (return d))))
+                (setf node (clairn.dom:next-in-tree node element)))))))))
+
+(defun element-directionality (element)
+  "The directionality of ELEMENT: :LTR or :RTL."
+  (do ((e element (clairn.dom:node-parent e)))
+      ((not (clairn.dom:element-p e)) :ltr)
+    (let ((state (dir-attribute-state e)))
+      (cond ((member state '(:ltr :rtl)) (return state))
+            ((or (eq state :auto) (html-named-p e "bdi"))
+             (return (or (auto-directionality e) :ltr)))))))

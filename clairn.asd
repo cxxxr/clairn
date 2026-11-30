@@ -45,7 +45,12 @@
                              (:file "profile")
                              (:file "fetch")))
                (:file "dom")
-               (:file "loop")))
+               (:file "loop")
+               (:module "bidi"
+                :serial t
+                :components ((:file "package")
+                             (:file "data")
+                             (:file "bidi")))))
 
 (defsystem "clairn/core-tests"
   :depends-on ("clairn/core")
@@ -54,7 +59,8 @@
   :components ((:file "url")
                (:file "encoding")
                (:file "http")
-               (:file "compress")))
+               (:file "compress")
+               (:file "bidi")))
 
 ;;; ---- HTML parser
 
@@ -338,4 +344,5 @@
                (:file "canvas")
                (:file "svg-text")
                (:file "fonts")
-               (:file "media")))
+               (:file "media")
+               (:file "bidi")))

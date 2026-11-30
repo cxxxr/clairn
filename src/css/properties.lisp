@@ -1093,6 +1093,42 @@ list (x y)."
       by #'cddr
       do (setf (gethash alias *aliases*) target))
 
+;;; The logical properties of the inline direction stand for the left or
+;;; the right ones by the direction of the element: the cascade puts their
+;;; values on the mirror property in rtl (CASCADE-AND-COMPUTE).
+
+(defvar *inline-logical-names* (make-hash-table :test 'equal)
+  "Names of the properties whose sides follow the inline direction.")
+(defvar *physical-mirror* (make-hash-table :test 'eq)
+  "PROP -> the PROP of the other side (margin-left -> margin-right).")
+
+(dolist (name '("margin-inline-start" "margin-inline-end" "margin-inline"
+                "padding-inline-start" "padding-inline-end" "padding-inline"
+                "inset-inline-start" "inset-inline-end" "inset-inline"
+                "border-inline-start-width" "border-inline-end-width" "border-inline-width"
+                "border-inline-start-style" "border-inline-end-style" "border-inline-style"
+                "border-inline-start-color" "border-inline-end-color" "border-inline-color"
+                "border-inline-start" "border-inline-end"
+                "border-start-start-radius" "border-start-end-radius"
+                "border-end-start-radius" "border-end-end-radius"))
+  (setf (gethash name *inline-logical-names*) t))
+
+(loop for (a b) on '("margin-left" "margin-right" "padding-left" "padding-right"
+                     "left" "right" "border-left-width" "border-right-width"
+                     "border-left-style" "border-right-style"
+                     "border-left-color" "border-right-color"
+                     "border-top-left-radius" "border-top-right-radius"
+                     "border-bottom-left-radius" "border-bottom-right-radius")
+      by #'cddr
+      do (setf (gethash (find-prop a) *physical-mirror*) (find-prop b)
+               (gethash (find-prop b) *physical-mirror*) (find-prop a)))
+
+(defun inline-logical-name-p (name) (gethash name *inline-logical-names*))
+
+(defun physical-mirror (prop)
+  "The property of the other side of PROP (left and right), or PROP."
+  (or (gethash prop *physical-mirror*) prop))
+
 ;;; ---- shorthands
 
 (defmacro defshorthand (name longhands (values) &body body)
