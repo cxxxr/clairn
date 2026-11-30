@@ -111,24 +111,58 @@
   },
   // The canvas does not kern CJK text (kana pairs of Noto Sans CJK), which
   // a page does: two or more such characters are measured in the page.
+  pageKerns(font, text) {
+    return text.length > 1 && typeof document !== 'undefined' && document.body
+      && !font.includes('clairn features ') && /[\\u2e80-\\uffff]/.test(text);
+  },
+  kernSpan(font, text) {
+    if (!this.kernProbe) {
+      const span = document.createElement('span');
+      span.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0;'
+        + 'text-autospace:no-autospace;text-spacing-trim:space-all';
+      document.body.appendChild(span);
+      this.kernProbe = span;
+    }
+    const span = this.kernProbe;
+    if (span.clairnFont !== font) { span.style.font = font; span.clairnFont = font; }
+    span.textContent = text;
+    return span;
+  },
   measure(font, text) {
-    if (text.length > 1 && typeof document !== 'undefined' && document.body
-        && !font.includes('clairn features ') && /[\\u2e80-\\uffff]/.test(text)) {
-      if (!this.kernProbe) {
-        const span = document.createElement('span');
-        span.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0;'
-          + 'text-autospace:no-autospace;text-spacing-trim:space-all';
-        document.body.appendChild(span);
-        this.kernProbe = span;
-      }
-      const span = this.kernProbe;
-      if (span.clairnFont !== font) { span.style.font = font; span.clairnFont = font; }
-      span.textContent = text;
+    if (this.pageKerns(font, text)) {
+      const span = this.kernSpan(font, text);
       // (the page's width is in 1/64 px: the canvas's unless they differ more)
       const page = span.getBoundingClientRect().width, own = this.canvasMeasure(font, text);
       return Math.abs(page - own) < 0.05 ? own : page;
     }
     return this.canvasMeasure(font, text);
+  },
+  // The pieces of TEXT to draw where the page puts them (with the kerning
+  // the canvas does not do, as measure): [[start, end, x], ...], or null
+  // when the canvas draws it all where the page does.  A piece breaks only
+  // between two CJK characters.
+  kernPieces(font, text) {
+    if (!this.pageKerns(font, text) || /[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufeff]/.test(text))
+      return null;
+    const key = font + '\\n' + text;
+    if (!this.kernCache || this.kernCache.size > 4000) this.kernCache = new Map();
+    if (this.kernCache.has(key)) return this.kernCache.get(key);
+    const span = this.kernSpan(font, text), node = span.firstChild, range = document.createRange();
+    const left = span.getBoundingClientRect().left;
+    const cjk = (c) => (c >= 0x2e80 && c < 0xd800) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xff00 && c < 0xfff0);
+    const pieces = [];
+    let start = 0, x = 0;
+    for (let i = 1; i < text.length; i++) {
+      if (!cjk(text.charCodeAt(i - 1)) || !cjk(text.charCodeAt(i))) continue;
+      range.setStart(node, i); range.setEnd(node, i + 1);
+      const at = range.getBoundingClientRect().left - left;
+      if (Math.abs(at - x - this.canvasMeasure(font, text.slice(start, i))) > 0.05) {
+        pieces.push([start, i, x]); start = i; x = at;
+      }
+    }
+    const result = pieces.length ? (pieces.push([start, text.length, x]), pieces) : null;
+    this.kernCache.set(key, result);
+    return result;
   },
   canvasMeasure(font, text) {
     const mc = this.measuring();
@@ -170,14 +204,18 @@
   drawText(ctx, font, text, x, y, r, g, b, a) {
     if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
     this.fill(ctx, r, g, b, a);
-    ctx.fillText(this.featureText(font, text), x, Math.round(y));
+    const pieces = this.kernPieces(font, text);
+    if (!pieces) ctx.fillText(this.featureText(font, text), x, Math.round(y));
+    else for (const [s, e, dx] of pieces) ctx.fillText(text.slice(s, e), x + dx, Math.round(y));
   },
   strokeText(ctx, font, text, x, y, width, join, miter) {
     if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
     ctx.save();
     ctx.strokeStyle = 'rgb(0,0,0)'; ctx.lineWidth = width;
     ctx.lineJoin = join; ctx.miterLimit = miter;
-    ctx.strokeText(this.featureText(font, text), x, Math.round(y));
+    const pieces = this.kernPieces(font, text);
+    if (!pieces) ctx.strokeText(this.featureText(font, text), x, Math.round(y));
+    else for (const [s, e, dx] of pieces) ctx.strokeText(text.slice(s, e), x + dx, Math.round(y));
     ctx.restore();
   },
   drawImage(ctx, image, x, y, w, h) {
