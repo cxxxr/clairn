@@ -132,7 +132,7 @@ input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px s
 input[type=file i] { padding: 0; white-space: pre; overflow: hidden }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i],
 input[type=week i] {
-  font-family: monospace; padding: 1px 0 1px 1px; border-width: 2px; white-space: pre;
+  font-family: monospace; padding: 0 0 0 1px; border-width: 2px; white-space: pre;
   overflow: hidden }
 input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
 input[type=range i], input[type=file i] { border: 0; background: none }

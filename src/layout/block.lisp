@@ -649,6 +649,10 @@ CONTENT-HEIGHT."
   (let ((node (box-node box)))
     (when (control-natural-size box)
       (return-from one-line-control-height (nth-value 1 (control-natural-size box))))
+    (when (and (null (box-pseudo box)) (date-input-type node))
+      ;; (as Chrome's ::-webkit-datetime-edit-fields-wrapper: 1px of padding
+      ;; above and below the fields)
+      (return-from one-line-control-height (+ content-height 2d0)))
     (if (and (null (box-pseudo box))
              (or (and (html-element-named node "select") (not (listbox-rows node)))
                  (and (html-element-named node "input")

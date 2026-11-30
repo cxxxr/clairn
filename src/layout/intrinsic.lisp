@@ -89,6 +89,8 @@ its height, and its width under inline-size.)"
          (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
          (not (eq (sref style +container-type+) :normal))
          (not (getf (box-plist box) :field-size))
+         ;; (a range or a file input: CONTROL-NATURAL-SIZE)
+         (not (control-natural-size box))
          (member (if block :height :width) (contained-axes style))
          (not (and (html-element-named (box-node box) "select")
                    (or block (not (eq (container-size-type (sref style +container-type+))
@@ -98,14 +100,25 @@ its height, and its width under inline-size.)"
 (defun control-natural-size (box)
   "The natural width and height of the content box of BOX when it is a
 range or a file input (as Chrome, they are not set by the style sheet: an
-automatic size is this one, and the height is 0 under size containment, the
-width is kept), else NIL."
+automatic size is this one, and under size containment the size in the block
+axis is 0 and the other is kept; a range in a vertical writing mode is
+vertical), else NIL."
   (let ((node (box-node box)))
     (when (and (null (box-pseudo box)) (html-element-named node "input"))
-      (let ((type (control-input-type node)))
-        (cond ((string= type "range") (values 129d0 16d0))
-              ((string= type "file") (values 253d0 25d0))
-              (t nil))))))
+      (let* ((type (control-input-type node))
+             (style (box-style box))
+             (vertical (and (string= type "range")
+                            (vertical-writing-mode-p (sref style +writing-mode+))))
+             ;; (size containment: 0 in the block axis)
+             (contained (eq (container-size-type (sref style +container-type+)) :size)))
+        (multiple-value-bind (w h)
+            (cond ((string= type "range") (if vertical (values 16d0 129d0) (values 129d0 16d0)))
+                  ((string= type "file") (values 253d0 25d0))
+                  (t nil))
+          (cond ((null w) nil)
+                ((not contained) (values w h))
+                (vertical (values 0d0 h))
+                (t (values w 0d0))))))))
 
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."

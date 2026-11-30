@@ -645,6 +645,13 @@ not be loaded, or NIL when the platform cannot make images (no canvas)."
               (handler-case (clairn.platform:make-image-from-rgba 16 16 octets)
                 (error () nil))))))
 
+(defun image-alt-text (element)
+  "The text an img or an image input ELEMENT shows when its image is not
+there: its alt, or for an input without alt, as Chrome, \"Submit\"."
+  (or (get-attribute element "alt")
+      ;; (the label of a submit button: FORM-CONTROL-TEXT)
+      (if (html-element-named element "input") "送信" "")))
+
 (defun build-image-alt (parent element style &optional sized)
   "The box of the img ELEMENT that could not be loaded and has alt text,
 as Chrome: an inline-block of the icon of a broken image, floated to the
@@ -701,7 +708,7 @@ frame when it is smaller than 18px (the icon, the frame and the padding)."
              (icon (make-box :replaced nil icon-style)))
         (setf (box-image icon) (broken-image-icon))
         (add-child box icon)))
-    (add-child box (make-text-box (get-attribute element "alt") anonymous))
+    (add-child box (make-text-box (image-alt-text element) anonymous))
     (finish-children box)))
 
 (defun build-element (parent element)
@@ -724,10 +731,13 @@ to PARENT."
            (let ((box (make-box :br element style)))
              (setf (element-box element) box)
              (add-child parent box)))
-          ((and (html-element-named element "img")
-                (eq display :inline)
+          ((and (or (and (html-element-named element "img") (eq display :inline))
+                    ;; (an image input is an inline-block)
+                    (and (html-element-named element "input")
+                         (member display '(:inline :inline-block))))
+                (replaced-element-p element)
                 (null (and *image-source* (funcall *image-source* element)))
-                (plusp (length (or (get-attribute element "alt") "")))
+                (plusp (length (image-alt-text element)))
                 ;; (as Chrome: a lazy image that is not fetched yet shows nothing)
                 (not (getf (clairn.dom:node-plist element) :lazy-deferred)))
            ;; an image that could not be loaded is shown as its alt text
