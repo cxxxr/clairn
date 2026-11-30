@@ -677,6 +677,10 @@ Chrome, \"name (1).ext\" when the name is taken.  The path saved to."
     (setf (clairn.dom:document-url document) url)
     (finish-page page)))
 
+(defvar *page-context* nil
+  "While BROWSER-LOAD makes the page of a tab: the tab's browsing context
+(clairn.script), which the window of the page (not those of its frames) gets.")
+
 (defvar *document-referrer* nil
   "While LOAD-PAGE makes its page: the Referer that the request for the
 document had (document.referrer), or NIL.")

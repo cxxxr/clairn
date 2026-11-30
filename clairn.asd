@@ -291,6 +291,7 @@
                (:file "element")
                (:file "html")
                (:file "style")
+               (:file "context")
                (:file "window")
                (:file "observers")
                (:file "animations")

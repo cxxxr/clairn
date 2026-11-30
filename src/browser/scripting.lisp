@@ -935,6 +935,11 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        ;; the window of the tab, before its scripts run (its frames have none)
+        (let ((context *page-context*))
+          (when context
+            (setf *page-context* nil)
+            (clairn.script:attach-context window context)))
         (when *document-referrer*
           (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         ;; an engine from the start: scripts may ask for styles while the

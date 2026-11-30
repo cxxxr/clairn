@@ -52,14 +52,28 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
      (unless (third state) (set-control-checked element nil))
      (when (second state) (set-control-checked (second state) t)))))
 
-(defun follow-link (element)
+(defun follow-link (element &optional user-new-tab)
+  "Follow the link ELEMENT in its target (context.lisp).  USER-NEW-TAB: the
+user asked for a new tab (:background, :foreground) with a modifier key or
+the middle button."
   (let ((href (get-attribute element "href"))
         (download (get-attribute element "download")))
     (when href
-      (if download
+      (if (and download (not user-new-tab))
           ;; the browser saves the file; the page stays
           (navigate-to href :download download)
-          (navigate-to href)))))
+          (let ((url (resolve-url href (node-owner element))))
+            (when url
+              (follow-hyperlink element url :user-new-tab user-new-tab)))))))
+
+(defun link-new-tab-modifier (event)
+  "How the modifiers of the trusted click EVENT open a link, as Chrome:
+Ctrl (or Meta) a tab in the background, Shift (also with Ctrl) a tab in
+front (Chrome: a new window); NIL for none."
+  (flet ((key (name) (eq (event-field event name nil) t)))
+    (and (event-trusted event)
+         (cond ((key "shiftKey") :foreground)
+               ((or (key "ctrlKey") (key "metaKey")) :background)))))
 
 (defun button-type (element)
   (if (html-named-p element "input")
@@ -70,12 +84,9 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
 (defun activate (element event)
   (cond
     ((html-named-p element "a" "area")
-     ;; Ctrl, Shift or Meta with the click: Chrome opens the link in
-     ;; another tab or window; this window stays where it is
-     (unless (and (event-trusted event)
-                  (some (lambda (key) (eq (event-field event key nil) t))
-                        '("ctrlKey" "shiftKey" "metaKey")))
-       (follow-link element)))
+     ;; Ctrl, Shift or Meta with the click: the link opens in another tab;
+     ;; this window stays where it is
+     (follow-link element (link-new-tab-modifier event)))
     ((html-named-p element "input" "button")
      (let ((type (button-type element)))
        (cond ((member type '("checkbox" "radio") :test #'string=)
@@ -260,16 +271,23 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                                                value)
                                               (t (newlines-to-crlf (form-file-name value)))))))
                               (form-entries form submitter))))
-         (cond ((string= method "post")
-                (multiple-value-bind (body content-type) (encode-form-body entries enctype)
-                  (funcall (host-navigate (window-host window)) url-string
-                           :method "POST" :body body
-                           :content-type content-type)))
-               (t
-                (let ((copy (clairn.url:copy-url url)))
-                  (setf (clairn.url:url-query copy) (form-encode entries))
-                  (funcall (host-navigate (window-host window))
-                           (clairn.url:url-string copy))))))))))
+         (flet ((send (url &rest request)
+                  ;; in the form's target (context.lisp): this window, a
+                  ;; frame, another tab or a new one
+                  (let ((target (element-target form submitter)))
+                    (if (target-self-p window target)
+                        (apply (host-navigate (window-host window)) url request)
+                        (multiple-value-bind (noopener noreferrer)
+                            (link-open-flags form target)
+                          (apply #'navigate-target window target url
+                                 :noopener noopener :noreferrer noreferrer request))))))
+           (cond ((string= method "post")
+                  (multiple-value-bind (body content-type) (encode-form-body entries enctype)
+                    (send url-string :method "POST" :body body :content-type content-type)))
+                 (t
+                  (let ((copy (clairn.url:copy-url url)))
+                    (setf (clairn.url:url-query copy) (form-encode entries))
+                    (send (clairn.url:url-string copy)))))))))))
 
 (defun request-submit (form submitter)
   "Submit FORM as the user does: the submit event first."
@@ -674,6 +692,7 @@ at NODE (viewport coordinates X, Y): pointerdown and mousedown, the focus,
 and for the secondary button contextmenu (as Chrome on Linux: on the
 press).  True when the page let the press have its default action (the
 browser may then start a selection)."
+  (note-user-activation window)
   (with-window (window)
     (let ((target (event-target-element node))
           (buttons (logior (or (wdata :buttons window) 0) (dom-button-bit button))))
@@ -720,6 +739,7 @@ browser may then start a selection)."
   "The user released BUTTON at NODE: pointerup and mouseup, then click (the
 main button) or auxclick (the others) at the nearest common ancestor of
 where it was pressed and where it is released."
+  (note-user-activation window)
   (with-window (window)
     (let* ((capture (pointer-capture-target window))
            (target (or capture (event-target-element node)))
@@ -749,9 +769,17 @@ where it was pressed and where it is released."
             (when (and at (connected-p at) (not (inert-p at)))
               (cond
                 ((/= button 0)
-                 ;; (a middle click on a link opens it in a new tab in
-                 ;; Chrome: nothing here)
-                 (mouse "auxclick" at :buttons buttons :detail count))
+                 ;; a middle click on a link opens it in a tab in the
+                 ;; background, as Chrome (unless the page cancels auxclick)
+                 (when (and (mouse "auxclick" at :buttons buttons :detail count)
+                            (= button 1))
+                   (let ((link (do ((n at (node-parent n)))
+                                   ((null n) nil)
+                                 (when (and (element-p n) (html-named-p n "a" "area")
+                                            (has-attribute n "href"))
+                                   (return n)))))
+                     (when link
+                       (follow-link link (if shift :foreground :background))))))
                 ;; a disabled control gets no click from the user
                 ((disabled-control-around-p at) nil)
                 (t
@@ -1673,6 +1701,7 @@ there is one."
 (defun user-key (window key &key ctrl shift alt meta)
   "The user pressed KEY (a keyword such as :return, :backspace, :tab).
 True when the page took the key (the window should not use it)."
+  (unless (eq key :escape) (note-user-activation window))
   (with-window (window)
     (keyboard-input window)
     (setf (wdata :select-typed window) nil)

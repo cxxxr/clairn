@@ -2537,3 +2537,103 @@ String(n)"))))
               (browser-js browser "getComputedStyle(p).opacity + ' ' + getComputedStyle(q).opacity"))
     (browser-js browser "s.scrollTop = 1000")
     (is-equal "1" (browser-js browser "getComputedStyle(p).opacity"))))
+
+(defun tab-urls (browser)
+  "The URLs of the tabs of BROWSER, the shown one marked with a \"*\"."
+  (let ((shown (clairn.browser::active-tab browser)))
+    (mapcar (lambda (tab)
+              (format nil "~A~:[~;*~]"
+                      (let ((url (clairn.browser:browser-url tab)))
+                        (if (stringp url) url (clairn.url:url-string url)))
+                      (eq tab shown)))
+            (clairn.browser::tab-list browser))))
+
+(defun mouse-click (browser selector &key (button 1) ctrl shift)
+  (let* ((tab (clairn.browser::active-tab browser))
+         (element (clairn.browser::shown-element tab selector)))
+    (multiple-value-bind (x y) (clairn.browser::element-center tab element)
+      (clairn.browser:browser-event browser (list :mouse-move x y))
+      (clairn.browser:browser-event browser (list :mouse-down x y button 1 ctrl shift nil nil))
+      (clairn.browser:browser-event browser (list :mouse-up x y button ctrl shift nil nil)))
+    (clairn.browser::browser-run-loop browser)))
+
+#-clysm
+(deftest a-blank-link-opens-a-new-tab
+  ;; target=_blank opens the page in a new tab in front, after the tab of
+  ;; the link, which stays; it has no opener (as Chrome: _blank is
+  ;; noopener) unless rel=opener; a named target opens a tab once and
+  ;; then navigates that one
+  (let ((lines (script-output
+                (test-data-url "<title>One</title><a id=a href=\"data:text/html,<script>document.title=String(window.opener)</script>\" target=_blank>a</a><a id=b href=\"data:text/html,<script>document.title=String(window.opener===null)</script>\" target=_blank rel=opener>b</a><a id=c href=\"data:text/html,<title>C</title>\" target=other>c</a><a id=d href=\"data:text/html,<title>D</title>\" target=other>d</a>")
+                '("click-on #a" "print-title" "print-tabs"
+                  "switch-tab 1" "print-title" "click-on #b" "print-title"
+                  "switch-tab 1" "click-on #c" "print-title" "switch-tab 1" "click-on #d"
+                  "print-title" "print-tabs" "close-tab" "print-tabs"))))
+    (is-equal '("title null" "tabs 2" "title One" "title false" "title C" "title D" "tabs 4" "tabs 3")
+              (remove-if-not (lambda (line)
+                               (or (clairn.util:string-prefix-p "title " line)
+                                   (clairn.util:string-prefix-p "tabs " line)))
+                             lines))
+    ;; closing the tab that #c opened goes back to the tab that opened it
+    (is (member "tab 1 *" lines :test (lambda (a b) (clairn.util:string-prefix-p a b))))))
+
+#-clysm
+(deftest window-open-from-a-click-opens-a-tab-with-an-opener
+  ;; window.open in a click: a tab whose opener is the page; its document
+  ;; may be written to (about:blank, same origin); window.close() closes
+  ;; it and shows the opener again; with no click, the popup blocker
+  ;; gives null
+  (let ((browser (open-test-browser
+                  "<button id=b onclick=\"w = window.open('about:blank', 'pop'); w.document.title = 'Pop'; r = String(w.opener === window)\">open</button><script>blocked = String(window.open('about:blank'))</script>")))
+    (is-equal "null" (browser-js browser "blocked"))
+    (is-equal 1 (length (tab-urls browser)))
+    (mouse-click browser "#b")
+    (is-equal '("about:blank*") (rest (tab-urls browser)))
+    (is-equal "Pop" (browser-js (clairn.browser::active-tab browser) "document.title"))
+    (is-equal "pop true" (browser-js (clairn.browser::active-tab browser) "window.name + ' ' + String(opener.w === window)"))
+    (is-equal "true" (browser-js browser "r"))
+    (browser-js browser "w.close()")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal 1 (length (tab-urls browser)))
+    (is (eq browser (clairn.browser::active-tab browser)))
+    (is-equal "true" (browser-js browser "String(w.closed)"))))
+
+#-clysm
+(deftest ctrl-or-middle-click-opens-a-link-in-a-background-tab
+  ;; Ctrl+click and a middle click open the link in a tab behind (the
+  ;; page stays); Shift+click opens it in front; a base target applies
+  ;; to links without one
+  (let ((browser (open-test-browser
+                  "<a id=a href='data:text/html,A'>a</a> <a id=b href='data:text/html,B'>b</a> <a id=c href='data:text/html,C'>c</a>")))
+    (mouse-click browser "#a" :ctrl t)
+    (mouse-click browser "#b" :button 2)
+    (is-equal 3 (length (tab-urls browser)))
+    (is (eq browser (clairn.browser::active-tab browser)))
+    ;; a tab opened from a tab goes after those it opened before
+    (is-equal '("data:text/html,A" "data:text/html,B") (rest (tab-urls browser)))
+    (mouse-click browser "#c" :shift t)
+    (is-equal "data:text/html,C*" (car (last (tab-urls browser))))
+    ;; the tabs are drawn at the right of the toolbar; a click on one shows it
+    (let ((tab (clairn.browser::active-tab browser)))
+      (is (integerp (window-pixel tab 0 0)))
+      (let ((x (+ 10 (second (first (clairn.browser::tab-strip-geometry tab))))))
+        (clairn.browser:browser-event tab (list :mouse-down x 18 1))
+        (clairn.browser:browser-event tab (list :mouse-up x 18 1))))
+    (is (eq browser (clairn.browser::active-tab browser))))
+  (let ((browser (open-test-browser
+                  "<base target=_blank><a id=a href='data:text/html,A'>a</a> <a id=s href='data:text/html,S' target=_self>s</a>")))
+    (mouse-click browser "#a")
+    (is-equal 2 (length (tab-urls browser)))
+    (clairn.browser:browser-event browser '(:key :tab t nil nil))
+    (clairn.browser::browser-run-loop browser)
+    (is (eq browser (clairn.browser::active-tab browser)))
+    (mouse-click browser "#s")
+    (is-equal '("data:text/html,S*" "data:text/html,A") (tab-urls browser))))
+
+#-clysm
+(deftest a-form-with-a-target-is-sent-in-a-new-tab
+  (let ((browser (open-test-browser
+                  "<form id=f action='data:text/html,sent' target=_blank><button id=go>go</button></form>")))
+    (mouse-click browser "#go")
+    (is-equal 2 (length (tab-urls browser)))
+    (is (search "data:text/html,sent" (second (tab-urls browser))))))

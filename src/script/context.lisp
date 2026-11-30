@@ -1,0 +1,366 @@
+;;;; Top-level browsing contexts (the tabs): window.open, window.opener,
+;;;; window.name of a tab, window.close, the targets of links and forms
+;;;; (_blank, _self, _parent, _top and names), and the WindowProxy that
+;;;; stands for a tab across its navigations.
+;;;;
+;;;; The browser makes a BROWSING-CONTEXT for each tab and gives it to each
+;;;; window that the tab shows (ATTACH-CONTEXT); its functions open, find,
+;;;; close and show tabs.  A window without one (the tests of this system)
+;;;; opens nothing.
+
+(in-package :clairn.script)
+
+(defstruct (browsing-context (:conc-name context-))
+  (name "")                     ; window.name: it stays when the tab navigates
+  (opener nil)                  ; the window that opened the tab, or NIL (noopener)
+  (current (lambda () nil))     ; -> the window that the tab shows now, or NIL
+  (proxy nil)                   ; its WindowProxy, made when a script first needs it
+  (closed nil)                  ; true once the tab is closed (or is being closed)
+  (by-script nil)               ; opened by a script or a link: scripts may close it
+  ;; what the browser does (it sets these):
+  ;; (url &key name opener background method body content-type referrer) -> a new context
+  (open-fn (lambda (url &rest keys) (declare (ignore url keys)) nil))
+  ;; (name) -> the open context of that name, or NIL
+  (find-fn (lambda (name) (declare (ignore name)) nil))
+  (close-fn (lambda ()))        ; close the tab (after the running script)
+  (focus-fn (lambda ())))       ; show the tab
+
+(defvar *proxy-contexts* (make-hash-table :test 'eq)
+  "The WindowProxy objects of the contexts -> the context.")
+
+(defun window-context (window)
+  "The browsing context of the top-level WINDOW, or NIL (a frame, or no browser)."
+  (wdata :context window))
+
+(defun top-window (window)
+  (loop for w = window then (wdata :parent-window w)
+        while (wdata :parent-window w)
+        finally (return w)))
+
+(defun top-context (window)
+  (window-context (top-window window)))
+
+(defun context-window (context)
+  "The window that CONTEXT shows now, or NIL."
+  (let ((window (funcall (context-current context))))
+    (and window (not (window-closed window)) window)))
+
+(defun about-url-window-p (window)
+  (let ((url (current-url window)))
+    (or (null url) (stringp url) (string= (clairn.url:url-scheme url) "about"))))
+
+(defun same-origin-windows-p (a b)
+  "True when the scripts of the window B may use all of the window A.  (An
+opaque origin, \"null\", is the same only for an about:blank document
+that has it from the window that made it.)"
+  (or (eq (top-window a) (top-window b))
+      (let ((origin (window-origin a)))
+        (and (string= origin (window-origin b))
+             (or (not (string= origin "null")) (about-url-window-p a) (about-url-window-p b))))))
+
+(defun context-window-proxy (context)
+  "The WindowProxy of CONTEXT: one object, whatever document the tab shows."
+  (or (context-proxy context)
+      (let ((proxy (call-helper
+                    "windowProxy"
+                    (make-function "" 0
+                                   (lambda (this args)
+                                     (declare (ignore this args))
+                                     (let ((w (and (not (context-closed context))
+                                                   (context-window context))))
+                                       (if w (window-js w) :null))))
+                    (make-function "" 0
+                                   (lambda (this args)
+                                     (declare (ignore this args))
+                                     (let ((w (context-window context)))
+                                       (and w *window* (same-origin-windows-p w *window*) t))))
+                    (make-function "" 1
+                                   (lambda (this args)
+                                     (declare (ignore this))
+                                     (let* ((value (arg args 0))
+                                            (other (gethash value *proxy-contexts*)))
+                                       (if (and other *window*
+                                                (eq (context-window other)
+                                                    (top-window *window*)))
+                                           (window-js (top-window *window*))
+                                           value)))))))
+        (setf (gethash proxy *proxy-contexts*) context
+              (context-proxy context) proxy))))
+
+(defun proxy-window (object)
+  "The window that the WindowProxy OBJECT stands for now, or NIL."
+  (let ((context (gethash object *proxy-contexts*)))
+    (and context (context-window context))))
+
+(defun window-js-for (window seen-from)
+  "The value that stands for WINDOW in the scripts of the window SEEN-FROM:
+the WindowProxy of its tab when it is the top of another tab (the scripts
+compare it with what window.open gave), else its global object."
+  (let ((context (window-context window)))
+    (if (and context seen-from (not (eq (top-window seen-from) window)))
+        (context-window-proxy context)
+        (window-js window))))
+
+(defun opener-value (window)
+  "window.opener of WINDOW, for the script that runs (in *WINDOW*)."
+  (let ((opener (wdata :opener window)))
+    (cond ((null opener) :null)
+          ((window-context opener)
+           (if (context-closed (window-context opener))
+               :null
+               (window-js-for opener *window*)))
+          ((window-closed opener) :null)
+          (t (window-js opener)))))
+
+(defun attach-context (window context)
+  "WINDOW is shown in the tab CONTEXT: its name, its opener.  Called before
+its scripts run."
+  (setf (wdata :context window) context)
+  (let ((opener (context-opener context)))
+    (when opener
+      (setf (wdata :opener window) opener)
+      ;; the first document of a tab that a script opened (about:blank) has
+      ;; the origin and the base URL of the opener
+      (let ((url (window-url window))
+            (document (window-document window)))
+        (when (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+                   (not (window-closed opener)))
+          (setf (getf (node-plist document) :creator-origin) (window-origin opener)
+                (getf (node-plist document) :fallback-base)
+                (document-base (window-document opener)))))))
+  (with-window (window)
+    ;; window.opener: replaceable (a script may set it, or null to let go)
+    (let ((global (window-js window)))
+      (define-accessor global "opener"
+        (lambda (this) (declare (ignore this)) (opener-value window))
+        (lambda (this value)
+          (declare (ignore this))
+          (when (eq value :null) (setf (wdata :opener window) nil))
+          (define-property global "opener" value :enumerable t)))))
+  window)
+
+;;; ---- user activation
+
+(defun note-user-activation (window)
+  "The user pressed a button or a key in WINDOW: what lets a script of its
+tab open a tab for 5 s (HTML: transient activation; as in Chrome, it is
+kept by the top window, so the frames share it).  Opening one uses it up."
+  (setf (wdata :activation-time (top-window window)) (now-ms)))
+
+(defun consume-user-activation (window)
+  "True when a script of WINDOW may open a tab now (the popup blocker); it uses up the activation."
+  (let* ((top (top-window window))
+         (time (wdata :activation-time top)))
+    (when (and time (< (- (now-ms) time) 5000))
+      (setf (wdata :activation-time top) nil)
+      t)))
+
+;;; ---- choosing a navigable
+
+(defun find-named-window (window name)
+  "The window of the frame or the tab that is called NAME, seen from WINDOW
+(the frames of its tab first), or NIL."
+  (let* ((top (top-window window))
+         (context (window-context top)))
+    (or (and context (string= (context-name context) name) top)
+        ;; the frames of the tab, in breadth-first order (no recursion)
+        (let ((queue (list top)))
+          (loop while queue
+                do (let ((w (pop queue)))
+                     (dolist (frame (connected-frames w))
+                       (unless (window-closed frame)
+                         (when (equal (wdata :name frame) name)
+                           (return-from find-named-window frame))
+                         (setf queue (append queue (list frame))))))))
+        (and context
+             (let ((other (funcall (context-find-fn context) name)))
+               (and other (context-window other)))))))
+
+(defun special-target (window lower)
+  "The window that the target keyword LOWER (_self, _parent, _top) names, or NIL."
+  (cond ((string= lower "_self") window)
+        ((string= lower "_parent") (or (wdata :parent-window window) window))
+        ((string= lower "_top") (top-window window))
+        (t nil)))
+
+(defun navigate-window (window url &rest keys)
+  "Navigate WINDOW (the current one, a frame, a parent or another tab) to
+URL, as location.href = URL in it."
+  (if (eq window *window*)
+      (apply #'navigate-in-self url keys)
+      (let ((*calling-window* *window*))
+        (with-window (window) (apply #'navigate-in-self url keys)))))
+
+(defun navigate-in-self (url &key method body content-type replace)
+  (if method
+      (funcall (host-navigate (window-host *window*)) url
+               :method method :body body :content-type content-type)
+      (navigate-to url :replace replace)))
+
+(defun open-in-new-tab (window url &key name noopener noreferrer background method body
+                                        content-type)
+  "Open URL in a new tab, from a script of WINDOW or a link in it.  The
+new context, or NIL when there is no browser."
+  (let ((context (top-context window)))
+    (when context
+      (apply (context-open-fn context) url
+             :name (or name "") :opener (unless noopener window) :background background
+             :referrer (unless noreferrer (current-url-string))
+             (and method (list :method method :body body :content-type content-type))))))
+
+(defun navigate-target (window target url &rest keys
+                        &key noopener noreferrer user-new-tab method body content-type)
+  "Follow a link or submit a form of WINDOW to URL in the navigable that
+TARGET names (\"\" or NIL: WINDOW itself).  USER-NEW-TAB: the user asked
+for a new tab with a modifier key (:background or :foreground)."
+  (declare (ignore method body content-type))
+  (let* ((request (loop for (k v) on keys by #'cddr
+                        when (member k '(:method :body :content-type)) append (list k v)))
+         (target (strip-ascii-whitespace (or target "")))
+         (lower (ascii-downcase target)))
+    (cond
+      (user-new-tab
+       (apply #'open-in-new-tab window url :noopener t :noreferrer noreferrer
+              :background (eq user-new-tab :background) request))
+      ((or (string= lower "") (special-target window lower))
+       (apply #'navigate-window (if (string= lower "") window (special-target window lower))
+              url request))
+      (t
+       (let ((existing (and (string/= lower "_blank") (find-named-window window target))))
+         (cond
+           (existing
+            (let ((context (window-context existing)))
+              (when (and context (not (eq (top-window window) existing)))
+                (funcall (context-focus-fn context))))
+            (apply #'navigate-window existing url request))
+           ;; the popup blocker: a script that the user did not start opens nothing
+           ((not (consume-user-activation window)) nil)
+           (t
+            (apply #'open-in-new-tab window url
+                   :name (if (string= lower "_blank") "" target)
+                   :noopener (or noopener noreferrer)
+                   :noreferrer noreferrer request))))))))
+
+;;; ---- the link types and targets of elements
+
+(defun rel-tokens (element)
+  (mapcar #'ascii-downcase (split-ascii-whitespace (or (get-attribute element "rel") ""))))
+
+(defun document-base-target (document)
+  "The target of the first base element with one, or \"\"."
+  (do-descendants (e document "")
+    (when (and (element-p e) (string= (element-local-name e) "base")
+               (get-attribute e "target"))
+      (return (get-attribute e "target")))))
+
+(defun element-target (element &optional submitter)
+  "The target of the link or form ELEMENT (or of the form's SUBMITTER):
+its target attribute, else the document's base target."
+  (or (and submitter (get-attribute submitter "formtarget"))
+      (get-attribute element "target")
+      (document-base-target (node-owner element))))
+
+(defun target-self-p (window target)
+  "True when TARGET (of a link or a form of WINDOW) names WINDOW itself."
+  (let ((lower (ascii-downcase (strip-ascii-whitespace target))))
+    (or (string= lower "") (eq (special-target window lower) window))))
+
+(defun link-open-flags (element target)
+  "Whether following ELEMENT (a link or a form) to TARGET opens without an
+opener, and without a referrer: its rel, and as Chrome, target=_blank
+implies noopener unless rel=opener."
+  (let* ((rel (rel-tokens element))
+         (noreferrer (and (member "noreferrer" rel :test #'string=) t)))
+    (values (or noreferrer
+                (and (member "noopener" rel :test #'string=) t)
+                (and (string= (ascii-downcase (strip-ascii-whitespace target)) "_blank")
+                     (not (member "opener" rel :test #'string=))))
+            noreferrer)))
+
+(defun follow-hyperlink (element url &key user-new-tab)
+  "Follow the link ELEMENT (a or area) to URL (resolved), in its target."
+  (let ((target (element-target element)))
+    (multiple-value-bind (noopener noreferrer) (link-open-flags element target)
+      (navigate-target *window* target url
+                       :noopener noopener :noreferrer noreferrer
+                       :user-new-tab user-new-tab))))
+
+;;; ---- window.open, close, focus
+
+(defun window-features (features)
+  "The tokens of the features string of window.open: an alist (name . value)."
+  (let ((tokens '()) (i 0) (n (length features)))
+    (flet ((separator-p (c) (member c '(#\Space #\Tab #\Newline #\Return #\Page #\= #\,))))
+      (loop
+        (loop while (and (< i n) (separator-p (char features i))) do (incf i))
+        (when (>= i n) (return))
+        (let ((start i))
+          (loop while (and (< i n) (not (separator-p (char features i)))) do (incf i))
+          (let ((name (ascii-downcase (subseq features start i))) (value ""))
+            (loop while (and (< i n) (member (char features i) '(#\Space #\Tab #\Newline #\Return #\Page)))
+                  do (incf i))
+            (when (and (< i n) (char= (char features i) #\=))
+              (incf i)
+              (loop while (and (< i n) (separator-p (char features i))) do (incf i))
+              (let ((vstart i))
+                (loop while (and (< i n) (not (separator-p (char features i)))) do (incf i))
+                (setf value (ascii-downcase (subseq features vstart i)))))
+            (push (cons name value) tokens)))))
+    (nreverse tokens)))
+
+(defun feature-true-p (tokens name)
+  "HTML: parse a boolean feature."
+  (let ((token (assoc name tokens :test #'string=)))
+    (and token
+         (let ((value (cdr token)))
+           (or (string= value "") (string= value "yes") (string= value "true")
+               (let ((n (parse-integer value :junk-allowed t)))
+                 (and n (/= n 0))))))))
+
+(defun open-window-from-script (window url target features)
+  "window.open(URL, TARGET, FEATURES) in WINDOW: the WindowProxy of the
+tab, or null (noopener, the popup blocker, no browser)."
+  (let* ((tokens (window-features (or features "")))
+         (noreferrer (feature-true-p tokens "noreferrer"))
+         (noopener (or noreferrer (feature-true-p tokens "noopener")))
+         (url (and url (plusp (length url))
+                   (or (resolve-url url)
+                       (dom-throw "SyntaxError" "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '~A'." url))))
+         (target (if (or (null target) (string= target "")) "_blank" target))
+         (lower (ascii-downcase target))
+         (existing (or (special-target window lower)
+                       (and (string/= lower "_blank") (find-named-window window target)))))
+    (cond
+      (existing
+       (when url (navigate-window existing url))
+       (cond (noopener :null)
+             ((window-context existing) (window-js-for existing window))
+             (t (window-js existing))))
+      ;; the popup blocker
+      ((not (consume-user-activation window)) :null)
+      (t
+       (let ((context (open-in-new-tab window (or url "about:blank")
+                                       :name (if (string= lower "_blank") "" target)
+                                       :noopener noopener :noreferrer noreferrer)))
+         (cond ((null context) :null)
+               (noopener :null)
+               (t (setf (context-by-script context) t)
+                  (context-window-proxy context))))))))
+
+(defun close-window-from-script (window)
+  "window.close(): a tab that a script opened, or that has one entry of
+history, closes after the script."
+  (let ((context (window-context window)))
+    (when (and context (not (context-closed context))
+               (or (context-by-script context)
+                   (<= (funcall (host-history-length (window-host window))) 1)))
+      (setf (context-closed context) t)
+      (funcall (context-close-fn context)))))
+
+(defun focus-window-from-script (window)
+  "window.focus() from the script of another window (the opener of a tab
+focuses it): the tab is shown."
+  (let ((context (window-context window)))
+    (when (and context (not (context-closed context))
+               *calling-window* (not (eq *calling-window* window)))
+      (funcall (context-focus-fn context)))))

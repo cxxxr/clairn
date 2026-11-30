@@ -60,6 +60,104 @@
   helpers.nan = NaN;
   helpers.toArray = (x) => Array.from(x);
   helpers.emptyList = () => { const a = []; a.item = () => null; return a; };
+  // The WindowProxy of a tab (src/script/context.lisp): it stands for the
+  // window that the tab shows now, also after the tab navigates.  RESOLVE()
+  // gives that window's global object, or null when the tab is closed;
+  // SAME_ORIGIN() tells whether the calling script may see all of it (else,
+  // as Chrome, only what the cross-origin members are).  LOCALIZE(v) gives
+  // the global object of the calling script for the WindowProxy of its tab
+  // (so that popup.opener.popup === window).
+  helpers.windowProxy = (resolve, sameOrigin, localize) => {
+    const R = Reflect;
+    const crossNames = new Set(["closed", "close", "focus", "blur", "postMessage", "window",
+                                "self", "frames", "length", "opener", "parent", "top"]);
+    const blocked = (k) => {
+      throw new DOMException(`Blocked a frame from accessing a cross-origin frame (${String(k)}).`,
+                             "SecurityError");
+    };
+    let proxy;
+    const own = (w, v) => v === w ? proxy : (typeof v === "object" && v !== null ? localize(v) : v);
+    const crossLocation = (w) => {
+      const location = () => R.get(w, "location", proxy);
+      return Object.freeze({
+        get href() { return blocked("href"); },
+        set href(v) { R.set(location(), "href", v); },
+        replace(v) { location().replace(v); },
+        toString() { return blocked("toString"); },
+      });
+    };
+    const closedValue = (k) => {
+      if (k === "closed") return true;
+      if (k === "window" || k === "self" || k === "frames") return proxy;
+      if (k === "length") return 0;
+      if (k === "opener" || k === "parent" || k === "top") return null;
+      if (k === "close" || k === "focus" || k === "blur" || k === "postMessage") return noop;
+      return undefined;
+    };
+    const handler = {
+      get(t, k) {
+        const w = resolve();
+        if (w === null) return closedValue(k);
+        if (!sameOrigin()) {
+          if (k === "location") return crossLocation(w);
+          if (typeof k === "symbol" || k === "then") return undefined;
+          if (!crossNames.has(k)) blocked(k);
+        }
+        return own(w, R.get(w, k, proxy));
+      },
+      set(t, k, v) {
+        const w = resolve();
+        if (w === null) return true;
+        if (!sameOrigin()) {
+          if (k === "location") { R.set(R.get(w, "location", proxy), "href", v); return true; }
+          blocked(k);
+        }
+        return R.set(w, k, v, proxy);
+      },
+      has(t, k) {
+        const w = resolve();
+        if (w === null) return false;
+        if (!sameOrigin()) return crossNames.has(k) || k === "location";
+        return R.has(w, k);
+      },
+      deleteProperty(t, k) {
+        const w = resolve();
+        if (w === null) return true;
+        if (!sameOrigin()) blocked(k);
+        return R.deleteProperty(w, k);
+      },
+      ownKeys() {
+        const w = resolve();
+        if (w === null) return [];
+        if (!sameOrigin()) return [...crossNames, "location"];
+        return R.ownKeys(w);
+      },
+      getOwnPropertyDescriptor(t, k) {
+        const w = resolve();
+        if (w === null) return undefined;
+        if (!sameOrigin()) {
+          if (!(crossNames.has(k) || k === "location")) blocked(k);
+          return { value: handler.get(t, k), writable: false, enumerable: false, configurable: true };
+        }
+        const d = R.getOwnPropertyDescriptor(w, k);
+        if (d) { d.configurable = true; if ("value" in d) d.value = own(w, d.value); }
+        return d;
+      },
+      defineProperty(t, k, d) {
+        const w = resolve();
+        if (w === null || !sameOrigin()) return false;
+        return R.defineProperty(w, k, { ...d, configurable: true }) && true;
+      },
+      getPrototypeOf() {
+        const w = resolve();
+        return w === null || !sameOrigin() ? null : R.getPrototypeOf(w);
+      },
+      setPrototypeOf() { return false; },
+      preventExtensions() { return false; },
+    };
+    proxy = new Proxy({}, handler);
+    return proxy;
+  };
   helpers.timeRanges = () => ({ length: 0, start() { throw new DOMException("", "IndexSizeError"); }, end() { throw new DOMException("", "IndexSizeError"); } });
 
   class DOMRectReadOnly {

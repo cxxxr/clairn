@@ -369,3 +369,62 @@
     (is-equal "DIV HTML HTML null null null null HTML"
               (js window "[[10, 10], [10, 300], [0, 599], [-1, 10], [10, -1], [800, 10], [10, 600]].map(([x, y]) => { var e = document.elementFromPoint(x, y); return e ? e.tagName : 'null' }).concat(document.elementsFromPoint(10, 300).map(e => e.tagName).join()).join(' ')"))
     (is-equal "TypeError" (js window "try { document.elementFromPoint(NaN, 0) } catch (e) { e.name }"))))
+
+(defun make-opening-context (window opened)
+  "A browsing context for WINDOW (a tab) whose window.open makes another
+test window for the URL and pushes it on the list in the cons OPENED."
+  (clairn.script:make-browsing-context
+   :current (lambda () window)
+   :find-fn (lambda (name)
+              (loop for w in (car opened)
+                    for context = (clairn.script::window-context w)
+                    when (equal (clairn.script:context-name context) name)
+                      return context))
+   :open-fn (lambda (url &key name opener &allow-other-keys)
+              (let* ((new (make-test-window "<p>two</p>" :url url))
+                     (context (make-opening-context new opened)))
+                (setf (clairn.script:context-name context) name
+                      (clairn.script:context-opener context) opener)
+                (clairn.script:attach-context new context)
+                (push new (car opened))
+                context))))
+
+(deftest window-open-gives-the-window-proxy-of-the-tab
+  ;; window.open makes a tab (the browser's open-fn) and gives its
+  ;; WindowProxy; without a press of the user the popup blocker gives null;
+  ;; noopener gives null and the tab has no opener; a cross-origin tab
+  ;; shows only the cross-origin members
+  (let ((w1 (make-test-window "<p>one</p>"))
+         (opened (list '())))
+    (clairn.script:attach-context w1 (make-opening-context w1 opened))
+    (is-equal "null" (js w1 "String(window.open('https://example.com/two'))"))
+    (is-equal 0 (length (car opened)))
+    (clairn.script::note-user-activation w1)
+    (is-equal "true,two,w,true,true,false"
+              (js w1 "p = window.open('https://example.com/two', 'w'); [p !== null, p.document.body.textContent, p.name, p.opener === window, p === p.window, p.closed].join()"))
+    (let ((w2 (first (car opened))))
+      (is-equal "one,true" (js w2 "[opener.document.body.textContent, opener.p === window].join()"))
+      ;; a named target that is open: the same tab, no new one
+      (is-equal "true" (js w1 "String(window.open('', 'w') === p)"))
+      (is-equal 1 (length (car opened)))
+      ;; the opener may be let go
+      (is-equal "null" (js w2 "opener = null; String(opener)")))
+    (clairn.script::note-user-activation w1)
+    (is-equal "null" (js w1 "String(window.open('https://example.com/three', '_blank', 'noopener'))"))
+    (is-equal "null" (js (first (car opened)) "String(window.opener)"))
+    (clairn.script::note-user-activation w1)
+    (is-equal "SecurityError,false,true"
+              (js w1 "q = window.open('https://other.example/'); [(() => { try { q.document; return 'no' } catch (e) { return e.name } })(), q.closed, typeof q.postMessage === 'function'].join()"))
+    ;; window.close() of a tab that a script opened
+    (is-equal "true" (js w1 "q.close(); String(q.closed)"))))
+
+(deftest window-open-features
+  (is-equal '(("noopener" . "") ("width" . "100") ("noreferrer" . "yes"))
+            (clairn.script::window-features " noopener, width = 100 noreferrer=YES"))
+  (let ((tokens (clairn.script::window-features "noopener=0,noreferrer=1")))
+    (is (not (clairn.script::feature-true-p tokens "noopener")))
+    (is (clairn.script::feature-true-p tokens "noreferrer")))
+  ;; without a browser, window.open opens nothing
+  (let ((w (make-test-window "<p>x</p>")))
+    (clairn.script::note-user-activation w)
+    (is-equal "null,false,null" (js w "[String(window.open('https://example.com/')), window.closed, String(window.opener)].join()"))))
