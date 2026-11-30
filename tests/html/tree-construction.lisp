@@ -126,6 +126,14 @@
     (is-equal '("n" "a") seen)
     (is-equal "<script>a</script><b>w</b><script>n</script>c"
               (inner-html (document-body document))))
+  ;; the writes of one script go in in order (each after the one before)
+  (let ((document (parse-html "<body><script>a</script>c"
+                              :script-hook (lambda (element parser)
+                                             (declare (ignore element))
+                                             (dotimes (i 3)
+                                               (insert-input parser (format nil "<i>~D</i>" i)))))))
+    (is-equal "<script>a</script><i>0</i><i>1</i><i>2</i>c"
+              (inner-html (document-body document))))
   (let ((div (make-element (make-document) "div")))
     (is-equal "<p>a</p><p>b</p>"
               (inner-html (parse-html-fragment "<p>a<p>b" div)))))

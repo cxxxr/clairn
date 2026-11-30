@@ -122,6 +122,9 @@
   (doctype-system nil)
   (doctype-quirks nil)
   (stopped nil)
+  ;; where the next document.write goes: (INPUT POS INDEX), valid while the
+  ;; tokenizer has not moved on from POS in INPUT since the last write
+  (write-mark nil)
   ;; -- tree builder
   (document nil)
   (scripting nil)
@@ -168,15 +171,24 @@
       (to-chars string)))
 
 (defun insert-input (parser string)
-  "Insert STRING into the input of PARSER at the current position: the
-tokenizer reads it next (document.write)."
+  "Insert STRING into the input of PARSER at the insertion point: at the
+current position, or after the text that the writes before it inserted while
+the tokenizer has not moved on (the writes of one script, in order)."
   (let* ((new (preprocess-input string))
-         (rest (- (parser-end parser) (parser-pos parser)))
-         (input (make-string (+ (length new) rest))))
-    (replace input new)
-    (replace input (parser-input parser) :start1 (length new)
-                                         :start2 (parser-pos parser) :end2 (parser-end parser))
+         (old (parser-input parser))
+         (pos (parser-pos parser))
+         (end (parser-end parser))
+         (mark (parser-write-mark parser))
+         (at (if (and mark (eq (first mark) old) (= (second mark) pos))
+                 (third mark)
+                 pos))
+         (input (make-string (+ (length new) (- end pos)))))
+    (declare (fixnum pos end at))
+    (replace input old :start2 pos :end2 at)
+    (replace input new :start1 (- at pos))
+    (replace input old :start1 (+ (- at pos) (length new)) :start2 at :end2 end)
     (setf (parser-input parser) input
           (parser-pos parser) 0
-          (parser-end parser) (length input))
+          (parser-end parser) (length input)
+          (parser-write-mark parser) (list input 0 (+ (- at pos) (length new))))
     parser))
