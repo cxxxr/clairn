@@ -446,6 +446,27 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     (is-equal '(("https://example.com/a/f.html" "iframe" "https://example.com/a/" :iframe)) requests)
     (is-equal "in frame" (js window "document.querySelector('iframe').contentDocument.body.textContent"))))
 
+(deftest frame-javascript-url-document
+  ;; as Chrome: a javascript: URL that gives a string makes a document of
+  ;; it at the URL of the document it replaces; one that gives none fires
+  ;; load only for a frame just inserted; pushState to javascript: throws
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+         (window (clairn.script:make-window document :host (clairn.script:make-host)))
+         (clairn.script:*console-to-stderr* nil))
+    (clairn.script:load-document-with-scripts
+     window "<!doctype html><body><script>var log = [];
+function make(src, name) { var f = document.createElement('iframe'); f.src = src;
+  f.onload = () => log.push(name + ':' + f.contentWindow.location.href + ':' + f.contentDocument.body.textContent);
+  document.body.append(f); return f; }
+make(\"javascript:'foo'\", 'a'); make('javascript:void 0', 'b');
+var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'<b>bar</b>'\";
+</script></body>")
+    (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
+    (is-equal "a:about:blank:foo,b:about:blank:,c:about:blank:,c:about:blank:bar"
+              (js window "log.slice().sort().join()"))
+    (is-equal "SecurityError"
+              (js window "try { c.contentWindow.history.pushState(null, '', \"javascript:'x'\"); 'none' } catch (e) { e.name }"))))
+
 (deftest form-submission-sends-crlf-line-breaks
   ;; HTML: the line breaks of the names and values of a form are CR LF when
   ;; it is sent, in each encoding; a textarea's value has LF

@@ -193,9 +193,14 @@ kept by the top window, so the frames share it).  Opening one uses it up."
   (let ((time (wdata :activation-time (top-window window))))
     (and time (< (- (now-ms) time) 5000))))
 
+(defvar *block-popups* t
+  "True: a script opens a tab only after the user acted (the popup blocker).
+NIL lets any script open one (scripts/wpt-run, as WPT runs browsers).")
+
 (defun consume-user-activation (window)
   "True when a script of WINDOW may open a browsing context now (the popup
 blocker); it uses up the activation."
+  (unless *block-popups* (return-from consume-user-activation t))
   (let* ((top (top-window window))
          (time (wdata :activation-time top)))
     (when (and time (< (- (now-ms) time) 5000))

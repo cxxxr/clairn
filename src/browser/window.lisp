@@ -14,7 +14,7 @@
           browser-width browser-height browser-title browser-error browser-hover
           browser-scripting browser-live-animations browser-resize browser-settle
           browser-run-loop browser-wait browser-can-go-p browser-dragging-p browser-cancel-press
-          browser-script-context browser-name browser-closed-p browser-discard browser-script-command browser-record-frames
+          browser-script-context browser-name browser-closed-p browser-discard make-headless-embedder browser-script-command browser-record-frames
           browser-navigate-soon browser-pending-p browser-run-ready browser-zoom browser-set-zoom))
 
 (defstruct browser
@@ -474,6 +474,19 @@ pages of Yahoo! JAPAN have one, from their advertisements.)"
          (control (and response (clairn.net:response-header response "cache-control"))))
     (not (and control (search "no-store" (ascii-downcase control))))))
 
+(defun opener-related-p (browser page)
+  "As Chrome: the page of a tab that a script opened (with an opener), or a
+page whose scripts opened one, is not kept in the back/forward cache: going
+back loads it again (WPT history_back_1.html counts its load events)."
+  (let ((context (browser-context browser))
+        (window (page-window page)))
+    (or (and context (clairn.script:context-opener context) t)
+        (and window
+             (some (lambda (other)
+                     (let ((c (and (not (eq other browser)) (browser-context other))))
+                       (and c (eq (clairn.script:context-opener c) window))))
+                   (related-contexts browser))))))
+
 (defun forget-page (browser page)
   "PAGE is not kept: its scripts stop; going back to its entries loads it again."
   (when (page-window page)
@@ -502,7 +515,8 @@ else its scripts stop."
       ;; controls (the sixth of the entry), for when it is loaded again
       (setf (sixth entry) (clairn.script:save-form-state (page-window page))))
     (cond ((and *cache-left-page* (plusp *page-cache-limit*)
-                (find page history :key #'fourth) (page-cacheable-p page))
+                (find page history :key #'fourth) (page-cacheable-p page)
+                (not (opener-related-p browser page)))
            (setf (getf (page-data page) :cached-entry) entry)
            (when (page-window page)
              (clairn.script:freeze-window (page-window page)))
@@ -629,9 +643,14 @@ of the page that navigates)."
              (when (page-window page)
                (install-page-hooks browser page)
                ;; a navigation that the scripts asked for while the page loaded
-               (let ((pending (getf (page-data page) :pending-navigation)))
-                 (when pending
-                   (setf (browser-pending browser) (list* :navigate pending)))))
+               (let ((pending (getf (page-data page) :pending-navigation))
+                     (delta (getf (page-data page) :pending-go)))
+                 (remf (page-data page) :pending-go)
+                 (cond (pending
+                        (setf (browser-pending browser) (list* :navigate pending)))
+                       ;; (after BROWSER-NAVIGATE adds the entries of its
+                       ;; pushState: BROWSER-SETTLE)
+                       (delta (setf (browser-pending browser) (list :go delta))))))
              (prepare-page browser page))))
         (unless same-document
           (setf (browser-scroll-y browser) 0d0
@@ -850,6 +869,62 @@ scripts of its pages stop."
   (when (browser-context browser)
     (setf (clairn.script:context-closed (browser-context browser)) t))
   (browser-forget-pages browser))
+
+;;; ---- browsing contexts without a window
+
+(defun make-headless-embedder ()
+  "An embedder for runs without a window (the tools of the core, the
+tests, scripts/wpt-run): the browsing contexts that the pages open
+(window.open, a link to a new target) are made, shown nowhere, and their
+scripts run with those of the others (BROWSER-RUN-LOOP).  As in Chrome, a
+new context first has an empty document (about:blank, which the script
+that opened it may use at once), then goes to its URL."
+  (let ((browsers '()) (embedder nil))
+    (labels ((note (browser)
+               (unless (member browser browsers)
+                 (setf browsers (append browsers (list browser)))))
+             (open-context (browser url &rest request
+                            &key (name "") opener background referrer &allow-other-keys)
+               (declare (ignore background))
+               (note browser)
+               (let* ((new (make-browser :width (browser-width browser)
+                                         :height (browser-height browser)
+                                         :view-top (browser-view-top browser)
+                                         :scripting (browser-scripting browser)
+                                         :embedder embedder))
+                      (context (browser-script-context new))
+                      (request (loop for (k v) on request by #'cddr
+                                     unless (member k '(:name :opener :background :referrer))
+                                       append (list k v))))
+                 (note new)
+                 (setf (clairn.script:context-name context) name
+                       (clairn.script:context-opener context) opener
+                       (clairn.script:context-by-script context) t)
+                 (cond ((not (browser-scripting new))
+                        (apply #'browser-navigate new url :referrer referrer request))
+                       (t
+                        (browser-navigate new "about:blank")
+                        (unless (string= url "about:blank")
+                          (apply #'browser-navigate-soon new url :replace t
+                                 :referrer referrer request))))
+                 new)))
+      (setf embedder
+            (make-embedder
+             :open-fn #'open-context
+             :find-fn (lambda (browser name)
+                        (note browser)
+                        (and (plusp (length name))
+                             (find-if (lambda (b)
+                                        (and (string= (browser-name b) name)
+                                             (not (browser-closed-p b))))
+                                      browsers)))
+             :close-fn (lambda (browser)
+                         (browser-discard browser)
+                         (setf browsers (remove browser browsers)))
+             :contexts-fn (lambda (browser)
+                            (note browser)
+                            browsers))))
+    embedder))
 
 ;;; ---- scripts
 

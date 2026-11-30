@@ -338,6 +338,35 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is (clairn.util:string-suffix-p "#a" (clairn.browser:browser-url browser)))))
 
 #-(and clysm (not clysm-native))
+(deftest history-back-while-the-page-loads
+  ;; history.back() in a script that runs as the page loads goes back once
+  ;; the page has its entries (WPT history_back.html); it was dropped
+  (let ((browser (open-test-browser
+                  "<script>history.pushState(1, '', '#x1'); history.pushState(2, '', '#x2'); addEventListener('popstate', e => { document.title = 'pop:' + e.state }); history.back()</script>")))
+    (clairn.browser:browser-wait browser 100)
+    (is-equal "pop:1 #x1" (browser-js browser "document.title + ' ' + location.hash"))
+    (is-equal "3" (browser-js browser "history.length"))))
+
+#-clysm
+(deftest window-open-with-the-headless-embedder
+  ;; without a window, window.open makes a browsing context shown nowhere:
+  ;; it has about:blank at once, then loads its URL; its name finds it.
+  ;; (Without the popup blocker, as scripts/wpt-run: no user acts here.)
+  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                              :scripting t
+                                              :embedder (clairn.browser:make-headless-embedder)))
+        (clairn.script:*console-to-stderr* nil)
+        (clairn.script:*block-popups* nil))
+    (clairn.browser:browser-navigate
+     browser (test-data-url "<script>var w = window.open('data:text/html,<title>t</title>', 'n'); var early = w.document.URL</script>"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "about:blank" (browser-js browser "early"))
+    (is-equal "true" (browser-js browser "window.open('', 'n') === w && w.opener === window"))
+    (let ((contexts (clairn.browser::related-contexts browser)))
+      (is-equal 2 (length contexts))
+      (is-equal "t" (clairn.browser:browser-title (second contexts))))))
+
+#-(and clysm (not clysm-native))
 (deftest scroll-by-scripts-while-the-page-loads-is-shown
   ;; window.scrollTo while the page loads: the window shows the page
   ;; scrolled there (it showed the top while scrollY said 1000)
@@ -2641,8 +2670,11 @@ String(n)"))))
                   "<iframe id=f srcdoc=\"<script>addEventListener('popstate', e => { parent.pops = (parent.pops || '') + JSON.stringify(e.state) })</script>\"></iframe>")))
     (clairn.browser::browser-run-loop browser)
     (let ((top (clairn.browser:browser-url browser)))
-      (browser-js browser "f.contentWindow.history.pushState({n: 1}, '', '#one'); 1")
-      (browser-js browser "f.contentWindow.history.pushState({n: 2}, '', '#two'); 1")
+      ;; (a fragment alone resolves against the base URL of the srcdoc
+      ;; document, that of the page, a data: URL: it cannot replace
+      ;; about:srcdoc, a SecurityError as in Chrome)
+      (browser-js browser "f.contentWindow.history.pushState({n: 1}, '', 'about:srcdoc#one'); 1")
+      (browser-js browser "f.contentWindow.history.pushState({n: 2}, '', 'about:srcdoc#two'); 1")
       (is-equal "3" (browser-js browser "history.length"))
       (is-equal "3" (browser-js browser "f.contentWindow.history.length"))
       (clairn.browser:browser-back browser)

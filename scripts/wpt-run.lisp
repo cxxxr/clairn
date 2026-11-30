@@ -1,9 +1,12 @@
 ;;;; The runner of scripts/wpt-run: testharness.js tests of web-platform-tests
-;;;; in a clairn.script window (no layout), on SBCL.
+;;;; in a browsing context of the core (clairn.browser: session history,
+;;;; layout), without a window, on SBCL.  The contexts that a test opens
+;;;; (window.open) are made by the headless embedder of the core.  Every
+;;;; request goes to SERVE (as *HTTP-TRANSPORT*), which answers as wptserve.
 
 (handler-bind ((warning #'muffle-warning))
   (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
-    (ql:quickload '("clairn/script" "clairn/wpt") :silent t)))
+    (ql:quickload '("clairn" "clairn/wpt") :silent t)))
 
 (defpackage :clairn.wpt-run
   (:use :cl :clairn.util)
@@ -119,6 +122,22 @@ substituted."
                         (values 404 "Not Found" type (string-to-utf8 "not found") url))))))))
       (t nil))))
 
+(defun transport (url &key (method "GET") headers body)
+  "The *HTTP-TRANSPORT* of the run: SERVE, for the browser's fetch."
+  (let ((string (if (stringp url) url (clairn.url:url-string url))))
+    (multiple-value-bind (status reason response-headers octets)
+        (serve string :method method :headers headers :body body)
+      (clairn.net:make-response
+       :status (or status 404) :reason (or reason "Not Found")
+       :url string :headers (or response-headers '())
+       :body (or octets (string-to-utf8 "unknown host"))))))
+
+(defun read-results (window)
+  "The results that *REPORT-SCRIPT* left in WINDOW, or \"\"."
+  (if (clairn.script::window-closed window)
+      ""
+      (clairn.script:window-eval-string window "typeof __wpt === 'string' ? __wpt : ''")))
+
 (defun js-wrapper (path)
   "The HTML that runs the .window.js / .any.js test at PATH."
   (let ((source (read-text (concat *root* path))))
@@ -141,40 +160,44 @@ and (status name message) for each subtest; or (:error message)."
          (*generated* (and js (cons page (js-wrapper file))))
          (url (concat (origin (search ".https." file)) page
                       (if query (subseq path query) "")))
-         (html (multiple-value-bind (status reason headers body) (serve url)
-                 (declare (ignore reason headers))
-                 (unless (eql status 200)
-                   (error "~A: ~A ~A" page status (clairn.encoding:decode body "UTF-8")))
-                 (clairn.encoding:decode body "UTF-8")))
-         (document (clairn.dom:make-document :url (clairn.url:parse-url url)))
-         (host (clairn.script:make-host :fetch #'serve))
+         (html (if js (cdr *generated*) (read-text (concat *root* file))))
          (clairn.script:*console-to-stderr* nil)
+         ;; (as WPT runs browsers: window.open needs no user activation)
+         (clairn.script:*block-popups* nil)
+         (clairn.browser::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
          (*long* (search "name=timeout content=long" html))
          (clairn.script::*script-time-limit-ms* (if *long* 48000 8000))
-         (window (clairn.script:make-window document :host host)))
+         (browser (clairn.browser:make-browser
+                   :width 800 :height 600 :scripting t
+                   :embedder (clairn.browser:make-headless-embedder)))
+         (window nil))
+    ;; (set, not bound: frames load in other threads)
+    (setf clairn.net:*http-transport* #'transport)
     (unwind-protect
          (progn
-           (clairn.script:load-document-with-scripts window html)
+           (clairn.browser:browser-navigate browser url)
+           (setf window (clairn.browser::browser-window browser))
+           (unless window
+             (return-from run-file
+               (list :error (format nil "not loaded~@[ (~A)~]"
+                                    (clairn.browser::browser-error browser)))))
            ;; Wait for the results as long as testharness.js waits for the
            ;; tests (its own timeout then reports the unfinished ones), and a
            ;; little more: a fixed shorter wait made the results depend on
            ;; how busy the machine was.
-           (let* ((limit (+ (if *long* 60000 10000) 5000))
-                  (start (get-internal-real-time))
-                  (result nil))
+           (let ((limit (+ (if *long* 60000 10000) 5000))
+                 (start (get-internal-real-time))
+                 (result ""))
              (loop
-               (let ((elapsed (floor (* 1000 (- (get-internal-real-time) start))
-                                     internal-time-units-per-second)))
-                 (clairn.loop:run-until-idle (clairn.script:window-loop window)
-                                             :max-ms 500
-                                             :ignore-timers-after (max 1 (- limit elapsed)))
-                 (setf result (clairn.script:window-eval-string
-                               window "typeof __wpt === 'string' ? __wpt : ''"))
-                 (when (or (plusp (length result))
-                           (>= elapsed limit)
-                           (not (clairn.loop:loop-busy-p (clairn.script:window-loop window))))
-                   (return))))
+               (clairn.browser:browser-wait browser 200)
+               (setf result (read-results window))
+               (when (or (plusp (length result))
+                         (clairn.script::window-closed window)
+                         (>= (floor (* 1000 (- (get-internal-real-time) start))
+                                    internal-time-units-per-second)
+                             limit))
+                 (return)))
              (if (zerop (length result))
                  (list :error (format nil "no result~@[ (~A)~]"
                                       (first (clairn.script:window-errors window))))
@@ -185,7 +208,8 @@ and (status name message) for each subtest; or (:error message)."
                                      (list (parse-integer (first parts) :junk-allowed t)
                                            (second parts) (or (third parts) ""))))
                                  (rest lines)))))))
-      (clairn.script:destroy-window window))))
+      (dolist (b (clairn.browser::related-contexts browser))
+        (clairn.browser:browser-discard b)))))
 
 (defun test-file-p (path)
   (and (not (search "/support/" path)) (not (search "/resources/" path))

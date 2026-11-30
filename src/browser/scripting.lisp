@@ -1315,7 +1315,11 @@ smooth scroll (a page that no window runs scripts in)."
                                          (list (list url replace state)))))))
      :history-go (lambda (delta)
                    (let ((f (hook :history-go)))
-                     (when f (funcall f delta))))
+                     (if f
+                         (funcall f delta)
+                         ;; (history.back() as the page loads: the window
+                         ;; goes there once the page has its entries)
+                         (setf (getf (page-data page) :pending-go) delta))))
      :history-length (lambda () (page-history-length page))
      :frame-history (lambda (&rest arguments)
                       (let ((f (hook :frame-history)))

@@ -928,14 +928,16 @@ the selection in its line (a collapsible space at the start is kept)."
 (definterface "HTMLAnchorElement" (:parent "HTMLElement" :type element)
   (:get "text" :str (e) (text-content e))
   (:set "text" (e (v :str)) (set-text-content e v))
-  (:get "relList" :any (e) (element-token-list e "rel" '("noreferrer" "noopener" "opener"))))
+  (:get "relList" :any (e) (element-token-list e "rel" '("noreferrer" "noopener" "opener")))
+  (:set "relList" (e (v :str)) (set-attribute e "rel" v)))
 (define-reflections "HTMLAnchorElement"
   ("href" "href" :url) ("target") ("download") ("ping") ("rel") ("hreflang") ("type")
   ("referrerPolicy") ("name") ("charset") ("coords") ("rev") ("shape"))
 (define-hyperlink-members "HTMLAnchorElement")
 
 (definterface "HTMLAreaElement" (:parent "HTMLElement" :type element)
-  (:get "relList" :any (e) (element-token-list e "rel" '("noreferrer" "noopener" "opener"))))
+  (:get "relList" :any (e) (element-token-list e "rel" '("noreferrer" "noopener" "opener")))
+  (:set "relList" (e (v :str)) (set-attribute e "rel" v)))
 (define-reflections "HTMLAreaElement"
   ("href" "href" :url) ("target") ("download") ("rel") ("alt") ("coords") ("shape")
   ("referrerPolicy"))
@@ -1012,7 +1014,9 @@ window makes it); else NIL."
   (:get "contentDocument" :node (e)
     (let ((w (element-frame-window e)))
       (and w (same-origin-windows-p w *window*) (window-document w))))
-  (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin"))))
+  ;; ([PutForwards=value]: as classList, setting the list sets the attribute)
+  (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin")))
+  (:set "sandbox" (e (v :str)) (set-attribute e "sandbox" v)))
 (definterface "HTMLFrameElement" (:parent "HTMLElement" :type element)
   (:get "contentWindow" :any (e)
     (let ((w (element-frame-window e)))
@@ -1055,7 +1059,9 @@ window makes it); else NIL."
     (element-token-list e "rel" '("stylesheet" "preload" "prefetch" "modulepreload" "icon"
                                   "alternate" "dns-prefetch" "preconnect" "manifest")))
   (:get "sheet" :any (e) (owner-sheet-object e))
-  (:get "sizes" :any (e) (element-token-list e "sizes")))
+  (:get "sizes" :any (e) (element-token-list e "sizes"))
+  (:set "relList" (e (v :str)) (set-attribute e "rel" v))
+  (:set "sizes" (e (v :str)) (set-attribute e "sizes" v)))
 (define-reflections "HTMLLinkElement"
   ("href" "href" :url) ("rel") ("media") ("type") ("as") ("disabled" "disabled" :bool)
   ("crossOrigin" "crossorigin") ("integrity") ("hreflang") ("referrerPolicy") ("charset")
@@ -1869,6 +1875,7 @@ UP is (as POPOVER-POINTER-TARGET): hide the popovers above it."
       (or (resolve-url (or action "") (node-owner e)) "")))
   (:set "action" (e (v :str)) (set-attribute e "action" v))
   (:get "relList" :any (e) (element-token-list e "rel"))
+  (:set "relList" (e (v :str)) (set-attribute e "rel" v))
   (:method "submit" :void (e) (submit-form e nil nil))
   (:method "requestSubmit" :void (e &optional (submitter :node)) (request-submit e submitter))
   (:method "reset" :void (e) (reset-form e))

@@ -48,7 +48,7 @@
    ;; windows
    #:window #:window-p #:make-window #:window-document #:window-realm #:window-loop
    #:window-host #:window-errors #:window-url #:*window* #:with-window
-   #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr*
+   #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr* #:*block-popups*
    #:window-data #:destroy-window #:freeze-window #:thaw-window
    ;; service workers (worker.lisp)
    #:service-worker-for-navigation #:service-worker-navigation-response

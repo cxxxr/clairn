@@ -1,9 +1,11 @@
 #!/bin/sh
-# Run web-platform-tests (testharness.js tests) in Clairn on SBCL, without a window.
+# Run web-platform-tests (testharness.js tests) in Clairn on SBCL, without a window
+# (a clairn.browser browser with the headless embedder: session history and
+# window.open work; the WPT hosts and .sub templates are served in-process).
 #   scripts/wpt-run [-v] [DIRECTORY-OR-FILE]...
 # Paths are relative to the WPT checkout ($WPT_ROOT; clone it sparsely:
 #   git clone --depth 1 --filter=blob:none --sparse https://github.com/web-platform-tests/wpt
-#   git sparse-checkout set dom html/dom resources common).
+#   git sparse-checkout set dom html/dom html/browsers resources common).
 # Default: dom/nodes dom/events dom/collections dom/lists dom/traversal.
 # Prints one line a file (passed/total subtests) and totals; -v lists the
 # subtests that fail with their messages.

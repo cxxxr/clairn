@@ -234,13 +234,15 @@ its own); false when it goes over the limit, and it is ignored."
   "location.href = STRING and the like.  DOWNLOAD: the download attribute of
 the link followed (the file is saved, the document stays)."
   (let* ((window *window*)
-         (resolved (resolve-url string))
+         ;; (relative to the document of the script that asked: a parent
+         ;; that navigates its frame names a URL of its own)
+         (resolved (resolve-url string (window-document (or *calling-window* window))))
          (url (and resolved (clairn.url:parse-url resolved))))
     (cond
       ((null url) nil)
       ((not (navigation-allowed-p window)) nil)
       ((string= (clairn.url:url-scheme url) "javascript")
-       (queue-task (lambda () (run-javascript-url resolved))))
+       (navigate-to-javascript-url window resolved))
       (download
        (funcall (host-navigate (window-host window)) resolved :download download))
       ((same-document-url-p url)
@@ -267,7 +269,10 @@ the link followed (the file is saved, the document stays)."
   "location.href = STRING, location.assign and location.replace: STRING is
 resolved against the document of the script that calls (HTML: the entry
 settings object; as Chrome, also for the Location of a frame); one that is
-not a URL throws a SyntaxError."
+not a URL throws a SyntaxError.  (HTML: the Location of a window without a
+browsing context does nothing.)"
+  (when (window-closed *window*)
+    (return-from location-navigate nil))
   (let ((url (resolve-url string (window-document (or *calling-window* *window*)))))
     (unless url
       (dom-throw "SyntaxError" (format nil "'~A' is not a valid URL." string)))
@@ -307,7 +312,8 @@ not a URL throws a SyntaxError."
                                   (new (and u (not (stringp u))
                                             (handler-case (url-with-component u part value)
                                               (error () nil)))))
-                             (cond ((or (null u) (stringp u)))
+                             (cond ((or (null u) (stringp u) (window-closed *window*))
+                                    (setf new nil))
                                    ;; (HTML: setting the hash to the one there is does nothing)
                                    ((eq part :hash)
                                     (when (and new (equal (clairn.url:url-fragment
@@ -348,22 +354,19 @@ not a URL throws a SyntaxError."
 
 (defun url-rewritable-p (document-url target)
   "HTML, can have its URL rewritten: the URL of a document can become TARGET
-(URLs) with pushState."
+(URLs) with pushState.  As Chrome, about:blank, about:srcdoc, data: and
+javascript: documents can change only their fragment."
   (flet ((u (x) (if (stringp x) (clairn.url:parse-url x) x)))
     (let ((d (u document-url)) (n (u target)))
-      (cond ((or (null d) (null n)) nil)
-            ;; (about:srcdoc and about:blank documents resolve against the base
-            ;; of their parent: they are left as they were)
-            ((not (member (clairn.url:url-scheme d) '("http" "https" "file") :test #'string=)) t)
-            ((not (and (string= (clairn.url:url-scheme d) (clairn.url:url-scheme n))
-                       (string= (clairn.url:url-username d) (clairn.url:url-username n))
-                       (string= (clairn.url:url-password d) (clairn.url:url-password n))
-                       (equal (clairn.url:url-host d) (clairn.url:url-host n))
-                       (eql (clairn.url:url-port d) (clairn.url:url-port n))))
-             nil)
-            ((member (clairn.url:url-scheme d) '("http" "https") :test #'string=) t)
-            ;; (file: only the query and fragment may change)
-            (t (equal (clairn.url:url-path-string d) (clairn.url:url-path-string n)))))))
+      (and d n
+           (every (lambda (part) (equal (funcall part d) (funcall part n)))
+                  (list #'clairn.url:url-scheme #'clairn.url:url-username
+                        #'clairn.url:url-password #'clairn.url:url-host #'clairn.url:url-port))
+           (or (member (clairn.url:url-scheme n) '("http" "https") :test #'string=)
+               (if (string= (clairn.url:url-scheme n) "file")
+                   ;; (file: only the query and fragment may change)
+                   (equal (clairn.url:url-path-string d) (clairn.url:url-path-string n))
+                   (clairn.url:url-equal d n :fragment nil)))))))
 
 (defun check-fully-active (window)
   "HTML: the history of a window whose frame went (its document is no longer
@@ -1176,9 +1179,50 @@ longer waits for it."
         (setf (wdata :load-waiting window) nil)
         (queue-task (lambda () (finish-document-load window)) window)))))
 
+;;; (HTML) A navigation to a javascript: URL runs its script from a task, in
+;;; the window navigated; when the script gives a string, that is the HTML of
+;;; the new document of the window, with the URL of the document it replaces
+;;; (Chrome: an iframe whose src is javascript:'foo' shows "foo" at
+;;; about:blank, and fires load).  Only frames get the new document here.
+
+(defun navigate-to-javascript-url (window url-string &optional initial)
+  "Navigate WINDOW to the javascript: URL URL-STRING.  INITIAL: WINDOW is
+the about:blank window of an iframe just inserted, whose load event comes
+after the script whatever it gives."
+  (let* ((element (wdata :frame-element window))
+         (parent (wdata :parent-window window))
+         (generation (and element (getf (node-plist element) :frame-generation 0))))
+    (when (and element parent)
+      (with-window (parent) (frame-delays-load element)))
+    (with-window (window)
+      (queue-task
+       (lambda ()
+         (let ((result (with-window (window) (run-javascript-url url-string))))
+           (when (and element parent)
+             (with-window (parent)
+               (cond ((or (window-closed window) (window-closed parent)
+                          (not (eq (getf (node-plist element) :content-window) window))
+                          (/= generation (getf (node-plist element) :frame-generation 0)))
+                      (frame-stopped-delaying-load element))
+                     ((typep result 'js-string)
+                      (load-frame-document element (lisp-string result)
+                                           (document-url (window-document window))
+                                           :replace))
+                     (initial (fire-frame-load element))
+                     (t (frame-stopped-delaying-load element)))))))))))
+
 (defparameter *frame-request-headers*
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
   "The headers of the request for the document of an iframe.")
+
+(defun with-request-fragment (final url-string url)
+  "The URL of the document of the response at FINAL (or URL-STRING, the
+URL asked, parsed as URL): as Fetch, the fragment of the URL asked when
+FINAL has none (a reload of page.html#foo stays at #foo)."
+  (let ((fragment (clairn.url:url-fragment url)))
+    (cond ((null final) url-string)
+          ((and fragment (not (find #\# final))) (concat final "#" fragment))
+          (t final))))
 
 (defun load-frame-url (element url-string &optional initial history)
   "Navigate the iframe ELEMENT of the current window to URL-STRING.
@@ -1202,9 +1246,7 @@ or :replace, the document loaded goes into the session history."
            (fire-frame-load element)
            (queue-task (lambda () (fire-frame-load element)))))
       ((string= (clairn.url:url-scheme url) "javascript")
-       (let ((window (frame-window element)))
-         (queue-task (lambda ()
-                       (with-window (window) (run-javascript-url url-string))))))
+       (navigate-to-javascript-url (frame-window element) url-string initial))
       ((or (not *load-frames*)
            (>= (window-depth-in-frames parent) *frame-depth-limit*))
        (frame-window element)
@@ -1236,7 +1278,8 @@ or :replace, the document loaded goes into the session history."
                         (let ((*navigation-controller* controller))
                           (load-frame-document
                            element html
-                           (or (handler-case (clairn.url:parse-url (or final url-string))
+                           (or (handler-case (clairn.url:parse-url
+                                              (with-request-fragment final url-string url))
                                  (error () nil))
                                url)
                            history content-type xml)))
