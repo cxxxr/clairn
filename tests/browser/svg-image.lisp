@@ -172,3 +172,82 @@
       (is-equal #xff0000 (page-pixel browser 210 110))
       (is-equal #xffffff (page-pixel browser 230 110))
       (clairn.browser.tests::press-key browser :|0| :ctrl t))))
+
+;;; ---- layers, clips and texts of the segments
+
+(defun pixels-in (browser x0 y0 x1 y1 predicate)
+  "How many pixels in the box X0 Y0 X1 Y1 the color of which PREDICATE accepts."
+  (let ((count 0))
+    (loop for y from y0 below y1
+          do (loop for x from x0 below x1
+                   do (when (funcall predicate (page-pixel browser x y)) (incf count))))
+    count))
+
+(defun color-near-p (color r g b)
+  (and (<= (abs (- (ldb (byte 8 16) color) r)) 3)
+       (<= (abs (- (ldb (byte 8 8) color) g)) 3)
+       (<= (abs (- (ldb (byte 8 0) color) b)) 3)))
+
+(defun bluish-p (color)
+  (> (ldb (byte 8 0) color) (+ 60 (ldb (byte 8 16) color))))
+
+(defun reddish-p (color)
+  (> (ldb (byte 8 16) color) (+ 60 (ldb (byte 8 0) color))))
+
+(defun dark-p (color)
+  (< (+ (ldb (byte 8 16) color) (ldb (byte 8 8) color) (ldb (byte 8 0) color)) 300))
+
+#-clysm
+(deftest svg-group-opacity-applies-to-the-group
+  ;; the shapes of a group with opacity are drawn together, then faded:
+  ;; where they overlap, only the one on top shows
+  (let ((browser (open-svg "<g opacity=0.5><rect width=60 height=60 fill='#ff0000' /><rect x=20 y=20 width=60 height=60 fill='#0000ff' /></g>")))
+    (is (color-near-p (page-pixel browser 30 30) 128 128 255))
+    (is (color-near-p (page-pixel browser 10 10) 255 128 128))))
+
+#-clysm
+(deftest svg-rotated-marker-is-clipped-to-its-rotated-viewport
+  (let ((browser (open-svg "<marker id=m markerWidth=20 markerHeight=20 refX=10 refY=10 markerUnits=userSpaceOnUse orient=45><rect x=-10 y=-10 width=40 height=40 fill='#00ff00' /></marker><path d='M10 50 L60 50' stroke='#000' marker-end='url(#m)' />")))
+    (is-equal #x00ff00 (page-pixel browser 70 50))
+    (is-equal #xffffff (page-pixel browser 69 59))
+    (is-equal #xffffff (page-pixel browser 51 41))))
+
+#-clysm
+(deftest svg-mask-is-clipped-to-its-region
+  (let ((browser (open-svg "<mask id=k x=0 y=0 width=0.5 height=1><rect width=200 height=100 fill='#fff' /></mask><rect x=10 y=10 width=100 height=80 fill='#0000ff' mask='url(#k)' /><mask id=u maskUnits=userSpaceOnUse x=150 y=0 width=10 height=100><rect width=200 height=100 fill='#fff' /></mask><rect x=130 y=10 width=60 height=80 fill='#0000ff' mask='url(#u)' />")))
+    (is-equal #x0000ff (page-pixel browser 30 50))
+    (is-equal #xffffff (page-pixel browser 90 50))
+    (is-equal #xffffff (page-pixel browser 140 50))
+    (is-equal #x0000ff (page-pixel browser 155 50))
+    (is-equal #xffffff (page-pixel browser 170 50))))
+
+#-clysm
+(deftest svg-filter-and-clip-path-of-one-element
+  ;; the filter, then the clip-path
+  (let ((browser (open-svg "<filter id=f><feFlood flood-color='#ffa500' /><feComposite in2=SourceGraphic operator=in /></filter><clipPath id=c><rect width=50 height=100 /></clipPath><rect x=10 y=10 width=100 height=80 fill='#000' filter='url(#f)' clip-path='url(#c)' />")))
+    (is-equal #xffa500 (page-pixel browser 30 50))
+    (is-equal #xffffff (page-pixel browser 90 50))))
+
+#-clysm
+(deftest svg-text-in-nested-viewports-uses-and-markers
+  ;; the viewBox of a nested <svg> moves and scales its text; the text of
+  ;; a <use> and of a marker is drawn
+  (let ((browser (open-svg "<svg width=100 height=100 viewBox='50 0 25 25'><text x=55 y=20 font-size=5 fill='#0000ff'>M</text></svg><defs><text id=t x=0 y=0 font-size=20 fill='#0000ff'>W</text></defs><use href='#t' x=110 y=40 /><marker id=mt markerWidth=40 markerHeight=20 refX=0 refY=10 markerUnits=userSpaceOnUse overflow=visible><text x=0 y=15 font-size=16 fill='#ff0000'>M</text></marker><path d='M110 80 L150 80' stroke='#000' marker-end='url(#mt)' />")))
+    (is (> (pixels-in browser 15 50 60 85 #'bluish-p) 50))
+    (is (zerop (pixels-in browser 50 5 70 25 #'bluish-p)))
+    (is (> (pixels-in browser 108 20 140 45 #'bluish-p) 20))
+    (is (> (pixels-in browser 148 70 175 90 #'reddish-p) 20))))
+
+#-clysm
+(deftest svg-many-segments-keep-their-clips
+  ;; more than 64 nested viewports: each still clips its content
+  (let ((browser (open-svg (format nil "~{~A~}~A"
+                                   (loop for i below 70
+                                         collect (format nil "<svg x=~D y=~D width=2 height=10><rect x=-5 y=-5 width=20 height=20 fill='#0000ff' /></svg>"
+                                                         (* 3 (mod i 35)) (* 20 (floor i 35))))
+                                   "<text x=10 y=80 font-size=20>W</text>"))))
+    (is-equal #x0000ff (page-pixel browser 1 5))
+    (is-equal #xffffff (page-pixel browser 2 5))
+    (is-equal #x0000ff (page-pixel browser 103 25))
+    (is-equal #xffffff (page-pixel browser 104 25))
+    (is (> (pixels-in browser 10 60 40 85 #'dark-p) 20))))

@@ -926,6 +926,30 @@ text of an element with a filter is drawn on a layer that is filtered
       (walk image svg root 0)))
     image))
 
+(defun draw-svg-text-placement (image text matrix opacity path viewport
+                                &key (fill clairn.css:+black+) (color clairn.css:+black+))
+  "Draw the <text> element TEXT over IMAGE where SVG-MARKUP placed it:
+MATRIX maps the user space of its parent to IMAGE's pixels, OPACITY is
+that of TEXT and its ancestors, PATH lists the elements it inherits
+from, outermost first (the root, whose inherited FILL and COLOR are
+given, through a <use> or a marker), and VIEWPORT is the size (w h) of
+its viewport."
+  (unless (some (lambda (e) (equal (svg-property e "display") "none")) (cons text path))
+    (let* ((view-box (let ((svg (find "svg" (reverse path)
+                                      :key #'clairn.dom:element-local-name :test #'string=)))
+                       (and svg (svg-numbers (or (clairn.dom:get-attribute svg "viewBox") "")))))
+           (viewport (if (= (length view-box) 4)
+                         (list (third view-box) (fourth view-box))
+                         (mapcar (lambda (v) (coerce v 'double-float)) viewport)))
+           (style (make-svg-text-style :fill fill :color color :viewport viewport)))
+      (dolist (e path)
+        (setf style (svg-child-style e style)))
+      (setf (svg-ts-matrix style) matrix
+            (svg-ts-viewport style) viewport)
+      (let ((style (svg-child-style text style)))
+        (setf (svg-ts-opacity style) opacity)
+        (svg-draw-text-element image text style viewport)))))
+
 (defun svg-has-text-p (element)
   (and (clairn.dom:find-element
         element (lambda (e) (string= (clairn.dom:element-local-name e) "text")))

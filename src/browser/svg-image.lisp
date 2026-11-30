@@ -341,17 +341,18 @@ of the image shown; NIL when nothing is drawn."
           ((search "%" v) (max 0d0 (min 1d0 (/ n 100d0))))
           (t (max 0d0 (min 1d0 (coerce n 'double-float)))))))
 
-(defun draw-svg-image-element (target element matrix opacity document &optional clip)
+(defun draw-svg-image-element (target element matrix opacity document &optional clip (own t))
   "Draw the <image> ELEMENT over the image TARGET, MATRIX mapping the
 user space of its parent to TARGET's pixels and OPACITY that of its
-ancestors; only inside the box CLIP (x0 y0 x1 y1) when given."
+ancestors (and of ELEMENT, when OWN is false); only inside the box CLIP
+(x0 y0 x1 y1) when given."
   (unless (or (member (ascii-downcase (or (svg-inherited-property element "visibility") ""))
                       '("hidden" "collapse") :test #'string=)
               (equal (svg-property element "display") "none"))
     (let ((placement (svg-image-placement
                       element
                       (svg-multiply matrix (or (svg-element-transform element) +svg-identity+))
-                      (* opacity (svg-own-opacity element))
+                      (if own (* opacity (svg-own-opacity element)) opacity)
                       document)))
       (when placement
         (destructuring-bind (picture matrix opacity part) placement
