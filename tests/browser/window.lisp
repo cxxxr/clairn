@@ -2277,3 +2277,81 @@ String(n)"))))
     (clairn.browser:browser-back browser)
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
+
+;;; ---- the zoom of the page (Ctrl+plus, Ctrl+minus, Ctrl+0)
+
+(defmacro with-fresh-zooms (&body body)
+  `(let ((clairn.browser::*host-zooms* (make-hash-table :test 'equal))
+         (clairn.css:*device-pixel-ratio* 1d0))
+     ,@body))
+
+#-clysm
+(deftest ctrl-plus-zooms-the-page-as-chrome
+  ;; as Chrome: each Ctrl+plus goes to the next zoom (110 %, 125 %), the
+  ;; viewport in CSS px shrinks, devicePixelRatio and the media queries
+  ;; follow; Ctrl+minus goes back, Ctrl+0 resets
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    "<style>p{color:red} @media (min-resolution:1.2dppx){p{color:blue}}
+                     @media (max-width:700px){#w{color:green}}</style>
+                     <body style='margin:0'><p id=p>a</p><p id=w>b</p>
+                     <div style='height:5000px'></div>")))
+      (flet ((state ()
+               (browser-js browser "[innerWidth, innerHeight, devicePixelRatio,
+                 getComputedStyle(p).color, getComputedStyle(w).color,
+                 matchMedia('(min-resolution: 1.2dppx)').matches].join(' ')")))
+        (is-equal "800 564 1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
+        (press-key browser :+ :ctrl t)
+        (is-equal "727 513 1.1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
+        (press-key browser := :ctrl t)
+        (is-equal "640 451 1.25 rgb(0, 0, 255) rgb(0, 128, 0) true" (state))
+        (press-key browser :- :ctrl t)
+        (is-equal "727 513 1.1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
+        (press-key browser :|0| :ctrl t)
+        (is-equal "800 564 1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
+        (press-key browser :- :ctrl t)
+        (is-equal "889 627 0.9" (browser-js browser
+                                            "[innerWidth, innerHeight, devicePixelRatio].join(' ')"))
+        (press-key browser :|0| :ctrl t)))))
+
+#-clysm
+(deftest a-page-that-takes-ctrl-plus-is-not-zoomed
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    "<script>addEventListener('keydown', e => e.preventDefault())</script>")))
+      (press-key browser :+ :ctrl t)
+      (is-equal "1" (browser-js browser "devicePixelRatio")))))
+
+#-clysm
+(deftest the-zoom-is-kept-for-the-host-and-resize-fires
+  ;; the zoom stays with the host (here the "" of data: URLs) for the next
+  ;; page; the page gets a resize event
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    "<script>var n = 0; addEventListener('resize', () => n++)</script>")))
+      (press-key browser :+ :ctrl t)
+      (is-equal "1" (browser-js browser "n"))
+      (clairn.browser:browser-navigate browser (test-data-url "<p>next"))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "1.1" (browser-js browser "devicePixelRatio"))
+      (press-key browser :|0| :ctrl t)
+      (is-equal 0 (hash-table-count clairn.browser::*host-zooms*)))))
+
+#-clysm
+(deftest clicks-and-drawing-follow-the-zoom
+  ;; at 200 % the box at 100,100 (CSS px) is drawn at 200,200 of the page
+  ;; area, and a click there hits it
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    "<body style='margin:0'><div id=d style='position:absolute;left:100px;
+                     top:100px;width:50px;height:50px;background:#00f'
+                     onclick='this.textContent=1'></div>")))
+      (dotimes (i 5) (press-key browser :+ :ctrl t))
+      (is-equal "2" (browser-js browser "devicePixelRatio"))
+      (is-equal #x0000ff (window-pixel browser 250 250))
+      (is-equal #xffffff (window-pixel browser 150 150))
+      (dolist (type '(:mouse-move :mouse-down :mouse-up))
+        (clairn.browser:browser-event browser (list type 250 (+ 36 250) 1)))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "1" (browser-js browser "d.textContent"))
+      (press-key browser :|0| :ctrl t))))

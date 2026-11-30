@@ -56,6 +56,7 @@
   (scroll-states (make-hash-table :test 'eq))
   (width 1280d0)
   (height 720d0)
+  (resolution 1d0)            ; the *device-pixel-ratio* the index was made for
   (scripting nil)
   (root-font-size 16d0)
   (generation 0 :type fixnum)
@@ -215,6 +216,10 @@ name if it has layer() (\"\" for an anonymous layer)."
             (t (return (nreverse result)))))))
 
 (defun ensure-index (engine)
+  ;; (the zoom of the page changes the resolution media features)
+  (unless (= (engine-resolution engine) *device-pixel-ratio*)
+    (setf (engine-resolution engine) *device-pixel-ratio*)
+    (engine-invalidate engine))
   (or (engine-index engine)
       (let ((index (make-rule-index))
             (*media-width* (engine-width engine))

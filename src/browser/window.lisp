@@ -8,7 +8,8 @@
 
 (export '(browser make-browser browser-page browser-navigate browser-back browser-forward
           browser-reload browser-event browser-draw browser-scroll-x browser-scroll-y browser-url
-          browser-width browser-height run-browser run-browser-script browser-title))
+          browser-width browser-height run-browser run-browser-script browser-title
+          browser-zoom browser-set-zoom browser-zoom-step))
 
 (defconstant +toolbar-height+ 36)
 
@@ -20,6 +21,7 @@
   (index -1)
   (scroll-x 0d0)
   (scroll-y 0d0)
+  (zoom 1d0)                 ; the zoom of the page (Ctrl+plus): window px per CSS px
   (width 1280)
   (height 800)
   (url-text "")
@@ -54,21 +56,147 @@ no entry to come back to.")
         "Clairn")))
 
 (defun page-area-height (browser)
+  "The height of the page area in window px."
   (max 1 (- (browser-height browser) +toolbar-height+)))
+
+(defun view-width (browser)
+  "The width of the viewport in CSS px (the page area at the zoom)."
+  (max 1 (round (browser-width browser) (browser-zoom browser))))
+
+(defun view-height (browser)
+  (max 1 (round (page-area-height browser) (browser-zoom browser))))
+
+;;; Positions in the window are window px.  The code below works with view
+;;; positions: those of the window, except that below the toolbar a px is
+;;; a CSS px of the page (x / zoom, toolbar + (y - toolbar) / zoom).
+
+(defun view-point (browser x y)
+  "The view position of the window position X, Y."
+  (let ((zoom (browser-zoom browser)))
+    (if (or (= zoom 1) (< y +toolbar-height+))
+        (values x y)
+        (values (/ x zoom) (+ +toolbar-height+ (/ (- y +toolbar-height+) zoom))))))
+
+(defun window-point (browser x y &optional page)
+  "The window position of the view position X, Y.  PAGE: X, Y is a point of
+the page even when it is above the page area (a box scrolled out)."
+  (let ((zoom (browser-zoom browser)))
+    (if (or (= zoom 1) (and (not page) (< y +toolbar-height+)))
+        (values x y)
+        (values (* x zoom) (+ +toolbar-height+ (* (- y +toolbar-height+) zoom))))))
+
+(defun fill-view-rect (browser canvas x y w h r g b &optional (a 1))
+  "Fill the rectangle X Y W H of the page in the view (see VIEW-POINT) on
+the window's CANVAS."
+  (let ((zoom (browser-zoom browser)))
+    (multiple-value-bind (wx wy) (window-point browser x y t)
+      (clairn.platform:canvas-fill-rect canvas wx wy (* w zoom) (* h zoom) r g b a))))
+
+;;; ---- the zoom of the page (Chrome: Ctrl+plus, Ctrl+minus, Ctrl+0)
+;;;
+;;; As Chrome: a zoom is the device px per CSS px.  The viewport is the page
+;;; area divided by it (innerWidth, the width media feature), devicePixelRatio
+;;; and the resolution media feature are it.  Each host keeps its zoom, and
+;;; the profile keeps them between runs.
+
+(defparameter *zoom-levels*
+  (list 0.25d0 (/ 1d0 3) 0.5d0 (/ 2d0 3) 0.75d0 0.8d0 0.9d0 1d0 1.1d0 1.25d0 1.5d0
+        1.75d0 2d0 2.5d0 3d0 4d0 5d0)
+  "The zooms that Ctrl+plus and Ctrl+minus go through (Chrome's).")
+
+(defvar *host-zooms* nil
+  "host -> its zoom when it is not 1 (an EQUAL hash table), or NIL before
+it is loaded from the profile.")
+
+(defparameter *zoom-header* "clairn zoom 1")
+
+(defun nearest-zoom-level (zoom)
+  (let ((best 1d0))
+    (dolist (level *zoom-levels* best)
+      (when (< (abs (- level zoom)) (abs (- best zoom)))
+        (setf best level)))))
+
+(defun host-zooms ()
+  (or *host-zooms*
+      (let ((table (make-hash-table :test 'equal))
+            (dir (clairn.net:profile-directory)))
+        (when dir
+          ;; records: host, zoom in thousandths
+          (dolist (record (clairn.net:read-records (concat dir "zoom") *zoom-header*))
+            (let ((n (and (second record) (parse-integer (second record) :junk-allowed t))))
+              (when (and n (plusp n))
+                (setf (gethash (first record) table) (nearest-zoom-level (/ n 1000d0)))))))
+        (setf *host-zooms* table))))
+
+(defun save-zooms (dir)
+  (let ((records '()))
+    (maphash (lambda (host zoom)
+               (push (list host (princ-to-string (round (* zoom 1000)))) records))
+             (host-zooms))
+    (clairn.net:write-records (concat dir "zoom") *zoom-header*
+                              (sort records #'string< :key #'first))))
+
+(clairn.net:register-profile-part "zoom" 'save-zooms)
+
+(defun zoom-key (url)
+  "What the zoom of the page at URL is kept under: its host (\"\" for none)."
+  (or (and url (clairn.url:url-host url)) ""))
+
+(defun url-zoom (url)
+  (gethash (zoom-key url) (host-zooms) 1d0))
+
+(defun use-zoom (browser zoom)
+  "Show the pages at ZOOM from now on."
+  (setf (browser-zoom browser) zoom
+        clairn.css:*device-pixel-ratio* zoom))
+
+(defun browser-set-zoom (browser zoom)
+  "Zoom the page that is shown, and the other pages of its host, to ZOOM.  True."
+  (let ((zoom (coerce zoom 'double-float))
+        (page (browser-page browser)))
+    (when page
+      (let ((key (zoom-key (page-url page))))
+        (unless (= zoom (gethash key (host-zooms) 1d0))
+          (if (= zoom 1)
+              (remhash key (host-zooms))
+              (setf (gethash key (host-zooms)) zoom))
+          (clairn.net:profile-changed "zoom"))))
+    (unless (= zoom (browser-zoom browser))
+      (use-zoom browser zoom)
+      (fit-page-to-window browser))
+    t))
+
+(defun browser-zoom-step (browser direction)
+  "Zoom in (DIRECTION 1) or out (-1) to the next of *ZOOM-LEVELS*.  True."
+  (let* ((zoom (browser-zoom browser))
+         (next (if (plusp direction)
+                   (find-if (lambda (level) (> level (+ zoom 1d-6))) *zoom-levels*)
+                   (find-if (lambda (level) (< level (- zoom 1d-6))) *zoom-levels*
+                            :from-end t))))
+    (browser-set-zoom browser (or next zoom))))
+
+(defun zoom-key-command (browser name ctrl alt)
+  "Ctrl+plus (or Ctrl+=), Ctrl+minus, Ctrl+0: zoom.  True when NAME was one."
+  (when (and ctrl (not alt))
+    (case name
+      ((:|=| :|+|) (browser-zoom-step browser 1))
+      (:|-| (browser-zoom-step browser -1))
+      (:|0| (browser-set-zoom browser 1d0))
+      (t nil))))
 
 (defun content-height (browser)
   (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
     (if boxes (clairn.layout:box-scroll-height boxes) 0d0)))
 
 (defun max-scroll (browser)
-  (max 0d0 (- (content-height browser) (page-area-height browser))))
+  (max 0d0 (- (content-height browser) (view-height browser))))
 
 (defun content-width (browser)
   (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
     (if boxes (clairn.layout:box-scroll-width boxes) 0d0)))
 
 (defun max-scroll-x (browser)
-  (max 0d0 (- (content-width browser) (browser-width browser))))
+  (max 0d0 (- (content-width browser) (view-width browser))))
 
 (defun user-scroll-x (browser dx)
   "Where the user scrolls the page across by DX: nowhere when the overflow
@@ -104,8 +232,9 @@ position changed."
 
 (defun prepare-page (browser page)
   "Images, layout and display list of PAGE for the window's size."
-  (setf (page-width page) (browser-width browser)
-        (page-height page) (page-area-height browser))
+  (setf (page-width page) (view-width browser)
+        (page-height page) (view-height browser)
+        (getf (page-data page) :zoom) (browser-zoom browser))
   (clairn.css:engine-set-viewport (page-engine page) (page-width page) (page-height page))
   (setf (clairn.css:engine-animations-live (page-engine page)) (browser-live-animations browser))
   (cond ((page-window page)
@@ -378,8 +507,10 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
           (browser-index browser) index
           (browser-error browser) nil
           (browser-hover browser) nil)
-    (unless (and (= (page-width page) (browser-width browser))
-                 (= (page-height page) (page-area-height browser)))
+    (use-zoom browser (url-zoom (page-url page)))
+    (unless (and (= (page-width page) (view-width browser))
+                 (= (page-height page) (view-height browser))
+                 (eql (getf (page-data page) :zoom) (browser-zoom browser)))
       (prepare-page browser page))
     ;; where the page was scrolled: no scroll event, as Chrome
     (setf (browser-scroll-y browser) (min (page-scroll-y page) (max-scroll browser))
@@ -421,13 +552,21 @@ of the page that navigates)."
            ;; the same document: only scroll
            (setf (page-url current) url))
           (t
-           (let ((page (handler-case
-                           (apply #'load-page url :width (browser-width browser)
-                                                  :height (page-area-height browser)
-                                                  :scripting (browser-scripting browser)
-                                                  request)
-                         (download-response (c)
-                           (return-from browser-load (browser-download browser c))))))
+           (let* ((old-zoom (browser-zoom browser))
+                  (page (handler-case
+                            (progn
+                              ;; (the scripts of the page see its zoom while it loads)
+                              (use-zoom browser (url-zoom url))
+                              (apply #'load-page url :width (view-width browser)
+                                                     :height (view-height browser)
+                                                     :scripting (browser-scripting browser)
+                                                     request))
+                          (download-response (c)
+                            (use-zoom browser old-zoom)
+                            (return-from browser-load (browser-download browser c)))
+                          (error (e)
+                            (use-zoom browser old-zoom)
+                            (error e)))))
              (when (and (clairn.url:url-fragment url)
                         (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
@@ -580,6 +719,10 @@ of the page that navigates)."
 (defun browser-resize (browser width height)
   (setf (browser-width browser) (max 100 width)
         (browser-height browser) (max 100 height))
+  (fit-page-to-window browser))
+
+(defun fit-page-to-window (browser)
+  "The window's size or zoom changed: the page is laid out for it again.  True."
   (when (browser-page browser)
     (prepare-page browser (browser-page browser))
     (adopt-anchored-scroll browser)
@@ -769,8 +912,14 @@ to meanwhile has the rest of the time."
       (button 4 "◀" can-back)
       (button 36 "▶" can-forward)
       (button 68 "↻" t))
-    ;; the URL field
-    (let ((x 104) (w (max 50 (- width 112))))
+    ;; the URL field (and at its right end the zoom, when it is not 100%)
+    (let* ((zoom (browser-zoom browser))
+           (label (and (/= zoom 1) (format nil "~D%" (round (* zoom 100)))))
+           (label-width (if label (+ 16 (clairn.platform:text-width font label)) 0))
+           (x 104) (w (max 50 (- width 112 label-width))))
+      (when label
+        (clairn.platform:canvas-draw-text canvas font label 0 (length label)
+                                          (+ x w 8d0) baseline 60 60 60))
       (clairn.platform:canvas-fill-rect canvas x 5 w 26 255 255 255)
       (if (browser-url-focus browser)
           (clairn.platform:canvas-fill-rect canvas x 30 w 2 60 120 220)
@@ -792,22 +941,22 @@ to meanwhile has the rest of the time."
 
 (defun scrollbar-thumb (browser axis)
   "Where the thumb of the page's scroll bar AXIS (:y at the right edge, :x
-at the bottom edge) is drawn in the window: start (top or left), length,
-and the length of the track it moves along; NIL when the page does not
-scroll that way."
+at the bottom edge) is drawn in the window (window px): start (top or
+left), length, and the length of the track it moves along; NIL when the
+page does not scroll that way."
   (if (eq axis :y)
       (let ((total (content-height browser))
-            (area (page-area-height browser)))
+            (area (view-height browser)))
         (when (> total (+ area 1))
-          (let* ((track area)
+          (let* ((track (page-area-height browser))
                  (thumb (max 24d0 (* track (/ area total)))))
             (values (+ +toolbar-height+
                        (* (- track thumb) (/ (browser-scroll-y browser) (- total area))))
                     thumb track))))
       (let ((total (content-width browser))
-            (area (browser-width browser)))
+            (area (view-width browser)))
         (when (> total (+ area 1))
-          (let* ((track (- area 10))
+          (let* ((track (- (browser-width browser) 10))
                  (thumb (max 24d0 (* track (/ area total)))))
             (values (* (- track thumb) (/ (browser-scroll-x browser) (- total area)))
                     thumb track))))))
@@ -826,8 +975,9 @@ scroll that way."
 ;;; ---- dragging the thumbs of the scroll bars
 
 (defun page-thumb-at (browser x y)
-  "When X, Y (in the window) is on a thumb of the page's scroll bars: the
+  "When X, Y (in the view) is on a thumb of the page's scroll bars: the
 press that drags it, a plist (:kind :scrollbar :axis A :grab G)."
+  (multiple-value-setq (x y) (window-point browser x y))
   (multiple-value-bind (top thumb) (scrollbar-thumb browser :y)
     (when (and top (>= x (- (browser-width browser) 12)) (<= top y (+ top thumb)))
       (return-from page-thumb-at (list :kind :scrollbar :axis :y :grab (- y top)))))
@@ -890,6 +1040,7 @@ X, Y.  True when something scrolled."
                    (clairn.script:note-element-scroll (clairn.layout:box-node box)
                                                       (page-window page)))
                  t))))))
+      ((progn (multiple-value-setq (x y) (window-point browser x y)) nil))
       ((eq (getf press :axis) :y)
        (multiple-value-bind (top thumb track) (scrollbar-thumb browser :y)
          (declare (ignore top))
@@ -926,7 +1077,13 @@ select, x, y, width, row height, labels; NIL when no list is open."
 (defun draw-select-list (browser canvas)
   (multiple-value-bind (select x y width row labels) (select-list-geometry browser)
     (when select
-      (let ((font (ui-font)) (height (* row (length labels))))
+      (let* ((zoom (browser-zoom browser))
+             (font (if (= zoom 1)
+                       (ui-font)
+                       (clairn.platform:open-font '(:sans-serif) (* 14 zoom) 400 nil)))
+             (height (* row (length labels) zoom)))
+        (multiple-value-setq (x y) (window-point browser x y t))
+        (setf width (* width zoom) row (* row zoom))
         (clairn.platform:canvas-fill-rect canvas (1- x) (1- y) (+ width 2) (+ height 2) 120 120 120)
         (clairn.platform:canvas-fill-rect canvas x y width height 255 255 255)
         (loop for (label selected disabled) in labels
@@ -935,8 +1092,9 @@ select, x, y, width, row height, labels; NIL when no list is open."
                    (clairn.platform:canvas-fill-rect canvas x top width row 210 228 255))
                  (let ((shade (if disabled 150 20)))
                    (clairn.platform:canvas-draw-text
-                    canvas font label 0 (length label) (+ x 8d0)
-                    (+ top 4d0 (clairn.platform:font-ascent font)) shade shade shade)))))))
+                    canvas font label 0 (length label) (+ x (* 8d0 zoom))
+                    (+ top (* 4d0 zoom) (clairn.platform:font-ascent font))
+                    shade shade shade)))))))
 
 (defun select-list-click (browser x y)
   "A click while a select list is open: an entry is chosen, or the list
@@ -968,9 +1126,9 @@ color of the highlight with the text showing through)."
                      (lambda (node) (clairn.script:selection-node-span window node))
                      :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)))
         (destructuring-bind (x y w h) rect
-          (clairn.platform:canvas-fill-rect canvas (- x (browser-scroll-x browser))
-                                            (+ (- y (browser-scroll-y browser)) +toolbar-height+)
-                                            w h 51 144 255 0.4d0))))))
+          (fill-view-rect browser canvas (- x (browser-scroll-x browser))
+                          (+ (- y (browser-scroll-y browser)) +toolbar-height+)
+                          w h 51 144 255 0.4d0))))))
 
 (defun draw-control-selection (browser canvas)
   "The text selected in the focused text control is highlighted."
@@ -986,10 +1144,9 @@ color of the highlight with the text showing through)."
                            :scroll-x (browser-scroll-x browser)
                            :scroll-y (browser-scroll-y browser)))
               (destructuring-bind (x y w h) rect
-                (clairn.platform:canvas-fill-rect
-                 canvas (- x (browser-scroll-x browser))
-                 (+ (- y (browser-scroll-y browser)) +toolbar-height+)
-                 w h 51 144 255 0.4d0)))
+                (fill-view-rect browser canvas (- x (browser-scroll-x browser))
+                                (+ (- y (browser-scroll-y browser)) +toolbar-height+)
+                                w h 51 144 255 0.4d0)))
             (draw-control-caret browser canvas control))))))
 
 (defun draw-control-caret (browser canvas control)
@@ -1016,11 +1173,13 @@ inside its padding box."
                  (x (if (<= (- right w) x right) (- right w) x))
                  (sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
             (when (<= left x (- right w))
-              (clairn.platform:canvas-push-clip
-               canvas (- left sx) (+ (- by sy) +toolbar-height+) (- right left) bh)
+              (multiple-value-bind (cx cy)
+                  (window-point browser (- left sx) (+ (- by sy) +toolbar-height+) t)
+                (let ((zoom (browser-zoom browser)))
+                  (clairn.platform:canvas-push-clip canvas cx cy (* zoom (- right left))
+                                                    (* zoom bh))))
               (multiple-value-bind (r g b) (caret-color control)
-                (clairn.platform:canvas-fill-rect
-                 canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b))
+                (fill-view-rect browser canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b))
               (clairn.platform:canvas-pop-clip canvas))))))))
 
 (defun draw-editable-caret (browser canvas)
@@ -1041,8 +1200,8 @@ the text there (or its caret-color)."
           (when (and rect (clairn.dom:element-p element))
             (destructuring-bind (x y w h) rect
               (multiple-value-bind (r g b) (caret-color element)
-                (clairn.platform:canvas-fill-rect
-                 canvas (- x sx) (+ (- y sy) +toolbar-height+) w h r g b)))))))))
+                (fill-view-rect browser canvas (- x sx) (+ (- y sy) +toolbar-height+)
+                                w h r g b)))))))))
 
 (defun caret-color (element)
   "The color of the caret in ELEMENT: its caret-color, or (auto) the color
@@ -1069,7 +1228,8 @@ of its text.  Red, green and blue."
            (clairn.paint:render-display-list (page-display-list page) canvas
                                              :scroll-x (browser-scroll-x browser)
                                              :scroll-y (browser-scroll-y browser)
-                                             :origin-y (coerce +toolbar-height+ 'double-float))))
+                                             :origin-y (coerce +toolbar-height+ 'double-float)
+                                             :zoom (browser-zoom browser))))
     (draw-selection browser canvas)
     (draw-control-selection browser canvas)
     (draw-editable-caret browser canvas)
@@ -1106,7 +1266,7 @@ scroll by DX, DY.  True when one did (the page is painted again)."
             (clairn.script:note-element-scroll (clairn.layout:box-node box) (page-window page)))
           (return t))))))
 
-(defun key-scroll-container (browser key shift)
+(defun key-scroll-container (browser key shift &optional (zoom 1d0))
   "The keys that scroll (KEY: :down, :page-down, :home ...) scroll first the
 scroll container around the focused element, or around what was clicked
 last (as Chrome), and those around it, that can still scroll that way.
@@ -1127,8 +1287,8 @@ True when one did."
                           (clairn.layout:box-border-bottom c)))
                  (page-step (coerce (floor (* 0.875d0 view)) 'double-float))
                  (dy (case key
-                       (:down 40d0)
-                       (:up -40d0)
+                       (:down (/ 40d0 zoom))
+                       (:up (/ -40d0 zoom))
                        (:page-down page-step)
                        (:page-up (- page-step))
                        (:space (if shift (- page-step) page-step))
@@ -1358,9 +1518,14 @@ itself drags.  True when the window has to be drawn again."
         (or (browser-settle browser) result))))
 
 (defun browser-event-1 (browser event)
-  ;; as Chrome: an arrow key scrolls 40 px, a page 87.5 % of the view
-  (let ((line 40d0)
-        (page-step (coerce (floor (* 0.875d0 (page-area-height browser))) 'double-float)))
+  ;; as Chrome: an arrow key scrolls 40 px (of the window: fewer CSS px
+  ;; when the page is zoomed in), a page 87.5 % of the view
+  (let ((line (/ 40d0 (browser-zoom browser)))
+        (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float)))
+    (when (member (first event) '(:mouse-move :mouse-down :mouse-up))
+      ;; (from here on positions are those of the view: see VIEW-POINT)
+      (multiple-value-bind (x y) (view-point browser (second event) (third event))
+        (setf event (list* (first event) x y (nthcdr 3 event)))))
     (case (first event)
       (:quit :quit)
       (:init t)
@@ -1376,11 +1541,16 @@ itself drags.  True when the window has to be drawn again."
               nil)))
       (:resize (browser-resize browser (second event) (third event)))
       (:wheel
-       ;; (:wheel dx dy): positive dy scrolls down, in px.  A scroll container
-       ;; under the pointer scrolls first; when it is at its end, the page does.
-       (or (scroll-container-under-pointer browser (second event) (third event))
-           (set-scroll browser (+ (browser-scroll-y browser) (third event))
-                       (user-scroll-x browser (second event)))))
+       ;; (:wheel dx dy ctrl): positive dy scrolls down, in window px.  A
+       ;; scroll container under the pointer scrolls first; when it is at its
+       ;; end, the page does.  With Ctrl the wheel zooms (as Chrome).
+       (destructuring-bind (dx dy &optional ctrl) (rest event)
+         (if ctrl
+             (and (/= dy 0) (browser-zoom-step browser (if (minusp dy) 1 -1)))
+             (let ((dx (/ dx (browser-zoom browser))) (dy (/ dy (browser-zoom browser))))
+               (or (scroll-container-under-pointer browser dx dy)
+                   (set-scroll browser (+ (browser-scroll-y browser) dy)
+                               (user-scroll-x browser dx)))))))
       (:mouse-move
        ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
@@ -1417,6 +1587,7 @@ itself drags.  True when the window has to be drawn again."
            ((or (and ctrl (eq name :r)) (eq name :f5)) (browser-reload browser) t)
            ((and alt (eq name :left)) (browser-back browser) t)
            ((and alt (eq name :right)) (browser-forward browser) t)
+           ((and (browser-url-focus browser) (zoom-key-command browser name ctrl alt)))
            ((browser-url-focus browser)
             (case name
               (:return (go-to-typed-url browser) t)
@@ -1436,11 +1607,12 @@ itself drags.  True when the window has to be drawn again."
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
             nil)
+           ((zoom-key-command browser name ctrl alt))
            ((and ctrl (not alt) (member name '(:c :x :v :a)) (browser-window browser))
             ;; the clipboard, and select all
             (clairn.script:user-clipboard-key (browser-window browser) name)
             (take-selection-redraw browser))
-           ((key-scroll-container browser name shift) t)
+           ((key-scroll-container browser name shift (browser-zoom browser)) t)
            (t
             (case name
               (:down (set-scroll browser (+ (browser-scroll-y browser) line)))
@@ -1516,10 +1688,10 @@ a user could click), scrolled into view."
                                               :scroll-y (browser-scroll-y browser))
         (let ((middle (+ y (/ h 2)))
               (top (browser-scroll-y browser))
-              (area (page-area-height browser))
+              (area (view-height browser))
               (center (+ x (/ w 2)))
               (left (browser-scroll-x browser))
-              (width (browser-width browser)))
+              (width (view-width browser)))
           (unless (< top middle (+ top area))
             (set-scroll browser (- middle (/ area 2))))
           (unless (< left center (+ left width))
@@ -1531,8 +1703,10 @@ a user could click), scrolled into view."
   (multiple-value-bind (x y w h)
       (clairn.layout:element-rect element :scroll-x (browser-scroll-x browser)
                                           :scroll-y (browser-scroll-y browser))
-    (values (round (- (+ x (/ w 2)) (browser-scroll-x browser)))
-            (round (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+)))))
+    (multiple-value-bind (wx wy)
+        (window-point browser (- (+ x (/ w 2)) (browser-scroll-x browser))
+                      (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+))
+      (values (round wx) (round wy)))))
 
 ;;; ---- frames: what the window would show, one picture after another
 
@@ -1554,7 +1728,7 @@ elements are inserted before it)."
   (let* ((page (browser-page browser))
          (top (browser-scroll-y browser))
          (left (browser-scroll-x browser))
-         (bottom (+ top (page-area-height browser)))
+         (bottom (+ top (view-height browser)))
          (out '()))
     (when (and page (page-boxes page))
       (clairn.dom:do-descendants (node (page-document page))
@@ -1747,7 +1921,9 @@ Returns the browser."
           ((string= name "hscroll") (browser-event browser (list :wheel (first numbers) 0)))
           ((string= name "key")
            (let* ((parts (split-string rest #\+))
-                  (key (intern (string-upcase (lastcar parts)) :keyword)))
+                  ;; ("Ctrl++": the last part is empty)
+                  (key (intern (if (string= (lastcar parts) "") "+" (string-upcase (lastcar parts)))
+                               :keyword)))
              (browser-event browser
                             (list :key key
                                   (and (member "Ctrl" parts :test #'string=) t)
@@ -1772,7 +1948,8 @@ Returns the browser."
            (format t "scroll ~D of ~D~%" (round (browser-scroll-y browser))
                    (round (max-scroll browser))))
           ((string= name "print-link")
-           (format t "link ~A~%" (link-at browser (first numbers) (second numbers))))
+           (format t "link ~A~%" (multiple-value-call #'link-at browser
+                                   (view-point browser (first numbers) (second numbers)))))
           ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
           ((string= name "record-frames") (setf frames (string= rest "on")))
           ((string= name "live-animations")

@@ -604,6 +604,8 @@ of the host, or NIL when it cannot be decoded."
         ((string= key "ArrowUp") :up) ((string= key "ArrowDown") :down)
         ((string= key "PageUp") :page-up) ((string= key "PageDown") :page-down)
         ((string= key "Home") :home) ((string= key "End") :end) ((string= key "F5") :f5)
+        ;; (with Ctrl: the zoom)
+        ((member key '("=" "+" "-" "0") :test #'string=) (intern key :keyword))
         ((and (= (length key) 1) (alpha-char-p (char key 0)) (< (char-code (char key 0)) 128))
          (intern (string (char-upcase (char key 0))) :keyword))
         (t nil)))
@@ -682,7 +684,10 @@ when the window is closed."
                 nil))
       (listen window "wheel"
               (lambda (e)
-                (dispatch (list :wheel (js:get e "deltaX") (js:get e "deltaY")))
+                ;; (with Ctrl it zooms, not the shell)
+                (when (js:get e "ctrlKey") (js:call e "preventDefault"))
+                (dispatch (list :wheel (js:get e "deltaX") (js:get e "deltaY")
+                                (and (js:get e "ctrlKey") t)))
                 nil))
       (listen window "mousemove"
               (lambda (e)

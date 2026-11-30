@@ -1384,11 +1384,18 @@ where the page is on the canvas."
     new))
 
 (defun render-display-list (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
-                                           (origin-x 0d0) (origin-y 0d0))
+                                           (origin-x 0d0) (origin-y 0d0) (zoom 1d0))
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
-SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas."
-  (let ((dx (- origin-x scroll-x)) (dy (- origin-y scroll-y)))
-    (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0)))
+SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas.
+ZOOM: canvas px per px of the page (the zoom of the page)."
+  (if (= zoom 1)
+      (let ((dx (- origin-x scroll-x)) (dy (- origin-y scroll-y)))
+        (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0))
+      ;; (RENDER-ITEMS multiplies the canvas coordinates by ZOOM)
+      (let* ((zoom (coerce zoom 'double-float))
+             (ox (/ origin-x zoom)) (oy (/ origin-y zoom))
+             (dx (- ox scroll-x)) (dy (- oy scroll-y)))
+        (render-items items 0 (length items) canvas dx dy dx dy ox oy 0 zoom))))
 
 (defun matching-end (items start)
   "The index of the :untransform that ends the :transform at START."

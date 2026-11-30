@@ -323,6 +323,10 @@ used (the origins used since the browser started stay as they are)."
 (defun viewport-size ()
   (funcall (host-viewport-size (window-host *window*))))
 
+(defun device-pixel-ratio (window)
+  "devicePixelRatio of WINDOW: its host's, or else the zoom of the page."
+  (or (host-device-pixel-ratio (window-host window)) clairn.css:*device-pixel-ratio*))
+
 (defun scroll-position ()
   (funcall (host-scroll-position (window-host *window*))))
 
@@ -381,15 +385,17 @@ NIL for one that is not given."
     (let ((e (wdata :current-event w))) (if e (event-js e) :undefined)))
   (:get "innerWidth" :num (w) (nth-value 0 (viewport-size)))
   (:get "innerHeight" :num (w) (nth-value 1 (viewport-size)))
-  (:get "outerWidth" :num (w) (nth-value 0 (viewport-size)))
-  (:get "outerHeight" :num (w) (+ 36 (nth-value 1 (viewport-size))))
+  ;; (the window's own size, in device px: the zoom of the page does not change it)
+  (:get "outerWidth" :num (w) (round (* (nth-value 0 (viewport-size)) (device-pixel-ratio w))))
+  (:get "outerHeight" :num (w)
+    (+ 36 (round (* (nth-value 1 (viewport-size)) (device-pixel-ratio w)))))
   (:get "scrollX" :num (w) (round-px (nth-value 0 (scroll-position))))
   (:get "scrollY" :num (w) (round-px (nth-value 1 (scroll-position))))
   (:get "pageXOffset" :num (w) (round-px (nth-value 0 (scroll-position))))
   (:get "pageYOffset" :num (w) (round-px (nth-value 1 (scroll-position))))
   (:get "screenX" :num (w) 0) (:get "screenY" :num (w) 0)
   (:get "screenLeft" :num (w) 0) (:get "screenTop" :num (w) 0)
-  (:get "devicePixelRatio" :num (w) (host-device-pixel-ratio (window-host w)))
+  (:get "devicePixelRatio" :num (w) (device-pixel-ratio w))
   (:get "length" :num (w) (length (connected-frames w)))
   (:get "closed" :bool (w) nil)
   (:get "isSecureContext" :bool (w) t)

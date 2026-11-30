@@ -221,7 +221,8 @@ nothing, so that a window works without a browser."
   ;; and who we really are (Wikimedia refuses a browser-like User-Agent
   ;; without a contact from a client that does not look like the browser)
   (user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Clairn/0.1 (+https://github.com/cxxxr/clairn)")
-  (device-pixel-ratio 1))
+  ;; NIL: clairn.css:*device-pixel-ratio* (the zoom of the page)
+  (device-pixel-ratio nil))
 
 ;;; ---- windows
 

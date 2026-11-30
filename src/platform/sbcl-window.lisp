@@ -27,7 +27,15 @@
         ((= sym #x4000004B) :page-up) ((= sym #x4000004E) :page-down)
         ((= sym #x4000004A) :home) ((= sym #x4000004D) :end)
         ((= sym #x4000003E) :f5)
+        ;; (for Ctrl+plus, Ctrl+minus and Ctrl+0: see ZOOM-KEY-P)
+        ((or (= sym 61) (= sym 43) (= sym 45) (= sym 48))
+         (intern (string (code-char sym)) :keyword))
+        ((= sym #x40000057) :+) ((= sym #x40000056) :-) ((= sym #x40000062) :|0|)
         (t nil)))
+
+(defun zoom-key-p (name)
+  "True for the keys that are only keys with Ctrl (else they type text)."
+  (member name '(:= :+ :- :|0|)))
 
 (defvar *clipboard* "" "The clipboard when no window runs (SDL's needs its video).")
 
@@ -233,7 +241,7 @@ closes.  Returns when the window is closed."
                       (let* ((sym (cffi:mem-ref event :int32 20))
                              (mod (cffi:mem-ref event :uint16 24))
                              (name (sdl-key-name sym)))
-                        (when name
+                        (when (and name (or (not (zoom-key-p name)) (logtest mod #x00C0)))
                           (dispatch (list :key name (logtest mod #x00C0) (logtest mod #x0300)
                                           (logtest mod #x0003))))))
                      (#x303                                ; SDL_TEXTINPUT
@@ -267,6 +275,9 @@ closes.  Returns when the window is closed."
                                    (logtest (cffi:foreign-funcall "SDL_GetModState" :int)
                                             #x0003))
                           (setf dx (- dy) dy 0))
-                        (dispatch (list :wheel (* 100 dx) (* -100 dy)))))))))))
+                        ;; (with Ctrl it zooms)
+                        (dispatch (list :wheel (* 100 dx) (* -100 dy)
+                                        (logtest (cffi:foreign-funcall "SDL_GetModState" :int)
+                                                 #x00C0)))))))))))
       (cffi:foreign-funcall "SDL_DestroyWindow" :pointer window :void)
       (cffi:foreign-funcall "SDL_Quit" :void))))

@@ -2,10 +2,15 @@
 
 (in-package :clairn.css)
 
-(export '(media-matches-p supports-condition-p *media-width* *media-height*))
+(export '(media-matches-p supports-condition-p *media-width* *media-height*
+          *device-pixel-ratio*))
 
 (defvar *media-width* 1280d0 "The viewport's width in px, for media queries.")
 (defvar *media-height* 720d0)
+
+(defvar *device-pixel-ratio* 1d0
+  "Device pixels per CSS px: the zoom of the page (Ctrl+plus), for the
+resolution media features and devicePixelRatio.")
 
 (defvar *query-feature* nil
   "When true, a function from a feature name to its value (as
@@ -42,10 +47,10 @@ keyword, or NIL when the feature is not known."
         ((string= name "device-aspect-ratio") (/ *media-width* *media-height*))
         ((string= name "orientation")
          (if (>= *media-height* *media-width*) :portrait :landscape))
-        ((string= name "resolution") 1d0)
+        ((string= name "resolution") *device-pixel-ratio*)
         ((or (string= name "-webkit-device-pixel-ratio") (string= name "device-pixel-ratio")
              (string= name "-moz-device-pixel-ratio"))
-         1d0)
+         *device-pixel-ratio*)
         ((string= name "color") 8)
         ((string= name "color-index") 0)
         ((string= name "monochrome") 0)
@@ -69,7 +74,7 @@ keyword, or NIL when the feature is not known."
         ((string= name "color-gamut") :srgb)
         ((string= name "dynamic-range") :standard)
         ((string= name "video-dynamic-range") :standard)
-        ((string= name "-webkit-min-device-pixel-ratio") 1d0)
+        ((string= name "-webkit-min-device-pixel-ratio") *device-pixel-ratio*)
         ((string= name "-webkit-transform-3d") 1)
         ((string= name "-webkit-transform-2d") 1)
         (t nil)))
