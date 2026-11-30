@@ -754,9 +754,10 @@ load it again; the parser and innerHTML make elements with their attributes)."
 (defun image-complete-p (element)
   (not (eq (image-state element) :loading)))
 
-(defun update-image-data (element)
+(defun update-image-data (element &key keep-decodes)
   "The src or srcset of the img ELEMENT changed (or it was made with them):
-load its image, then fire load or error."
+load its image, then fire load or error.  KEEP-DECODES: the same image (a lazy
+one that waited), whose promises of decode() still wait."
   (let ((window *window*)
         (src (get-attribute element "src"))
         (srcset (get-attribute element "srcset"))
@@ -765,20 +766,34 @@ load its image, then fire load or error."
       ;; a lazy image that waited: the layout fetches it and shows it
       (setf (wdata :lazy-images window) (remove element (wdata :lazy-images window)))
       (invalidate :image element))
-    (flet ((finish (url width height)
+    (flet ((finish (url width height &optional after)
+             ;; As Chrome: a broken image rejects the promises of decode() at
+             ;; once, and its error event follows in a task of its own.
              (setf (getf (node-plist element) :image-state) (if width :loaded :broken)
                    (getf (node-plist element) :natural-width) (and width (round width))
                    (getf (node-plist element) :natural-height) (and height (round height))
                    (getf (node-plist element) :current-src) url)
-             (let ((waiters (getf (node-plist element) :decode-waiters)))
+             (let ((waiters (reverse (getf (node-plist element) :decode-waiters))))
                (remf (node-plist element) :decode-waiters)
-               (fire-event element (if width "load" "error"))
-               (dolist (resolve (reverse waiters))
-                 (call-reporting resolve :undefined
-                                 (if width
-                                     :undefined
-                                     (call-helper "rejectedPromise"
-                                                  (js-string "EncodingError"))))))))
+               (cond (width
+                      (fire-event element "load")
+                      (dolist (waiter waiters)
+                        (call-reporting (car waiter) :undefined :undefined))
+                      (when after (funcall after)))
+                     (t
+                      (dolist (waiter waiters)
+                        (call-reporting (cdr waiter) :undefined (image-decode-error)))
+                      (queue-task (lambda ()
+                                    (when (eql generation (getf (node-plist element) :image-generation))
+                                      (fire-event element "error"))
+                                    (when after (funcall after)))
+                                  window))))))
+      ;; the promises of decode() of the image that was loading are rejected
+      (unless keep-decodes
+        (let ((waiters (reverse (getf (node-plist element) :decode-waiters))))
+          (remf (node-plist element) :decode-waiters)
+          (dolist (waiter waiters)
+            (call-reporting (cdr waiter) :undefined (image-decode-error)))))
       (cond
         ((and (null src) (null srcset))
          ;; no image: complete, without an event
@@ -787,10 +802,15 @@ load its image, then fire load or error."
                (getf (node-plist element) :natural-height) nil
                (getf (node-plist element) :current-src) nil))
         ((and (null srcset) (zerop (length (strip-ascii-whitespace src))))
-         (setf (getf (node-plist element) :image-state) :broken)
+         ;; broken at once (decode() is rejected at once): only the error
+         ;; event waits for a task
+         (setf (getf (node-plist element) :image-state) :broken
+               (getf (node-plist element) :natural-width) nil
+               (getf (node-plist element) :natural-height) nil
+               (getf (node-plist element) :current-src) "")
          (queue-task (lambda ()
                        (when (eql generation (getf (node-plist element) :image-generation))
-                         (finish "" nil nil)))))
+                         (fire-event element "error")))))
         ((and (lazy-loading-p element)
               (not (getf (node-plist element) :lazy-released)))
          (setf (getf (node-plist element) :image-state) :loading)
@@ -808,9 +828,11 @@ load its image, then fire load or error."
                       (unless (window-closed window)
                         (queue-task
                          (lambda ()
-                           (when (eql generation (getf (node-plist element) :image-generation))
-                             (finish (or url "") width height))
-                           (when delays (image-stopped-delaying-load window)))
+                           (let ((after (and delays
+                                             (lambda () (image-stopped-delaying-load window)))))
+                             (if (eql generation (getf (node-plist element) :image-generation))
+                                 (finish (or url "") width height after)
+                                 (when after (funcall after)))))
                          window))))))))))
 
 ;;; As Chrome: the margins around the viewport (and around each scroll
@@ -833,7 +855,7 @@ not in the document never does, as in Chrome.)"
 (defun release-lazy-image (element)
   "The lazy img ELEMENT came near the viewport (or is no longer lazy): it loads."
   (setf (getf (node-plist element) :lazy-released) t)
-  (update-image-data element))
+  (update-image-data element :keep-decodes t))
 
 (defun schedule-lazy-image-check (window)
   "After layout or scrolling: the lazy images that wait are looked at in a task."
@@ -895,16 +917,24 @@ scroll containers it is in (as an intersection observer, edges included)."
     (setf (wdata :load-waiting window) nil)
     (finish-document-load window)))
 
+(defun image-decode-error ()
+  (construct (property (window-js *window*) "DOMException")
+          (js-string "The source image cannot be decoded.")
+          (js-string "EncodingError")))
+
 (defun image-decode (element)
   "The promise of decode(): it is fulfilled when the image is available, and
 rejected (EncodingError) when it is broken or has no source."
   (case (image-state element)
     (:loaded (resolved-promise))
     (:loading
-     (multiple-value-bind (promise resolve) (new-promise)
-       (push resolve (getf (node-plist element) :decode-waiters))
+     (multiple-value-bind (promise resolve reject) (new-promise)
+       (push (cons resolve reject) (getf (node-plist element) :decode-waiters))
        promise))
-    (t (call-helper "rejectedPromise" (js-string "EncodingError")))))
+    (t (multiple-value-bind (promise resolve reject) (new-promise)
+         (declare (ignore resolve))
+         (call-reporting reject :undefined (image-decode-error))
+         promise))))
 
 (defun iframe-connected (element)
   (frame-connected element))

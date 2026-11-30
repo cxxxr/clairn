@@ -265,7 +265,13 @@
   (js-all "<!doctype html><body><img id=a src='data:text/plain,x' onload=\"log.push('a-load')\"><script>var log = []; a.addEventListener('load', () => log.push('a-listener')); addEventListener('load', () => log.push('win'))</script></body>"
     "log.join()" "a-load,a-listener,win"
     "var e = new Image(); e.onerror = () => log.push('e-err'); e.onload = () => log.push('e-load'); e.src = ''; log = []; 'x'" "x"
-    "log.join() + ' ' + e.complete + ' ' + new Image().complete" "e-err true true"))
+    "log.join() + ' ' + e.complete + ' ' + new Image().complete" "e-err true true"
+    ;; an image that fails while loading rejects decode() before its error
+    ;; event, which comes in a later task (as Chrome)
+    "var f = new Image(); f.onerror = () => { log.push('f-err ' + f.complete); Promise.resolve().then(() => log.push('f-micro')) }; f.src = 'file:///nonexistent/clairn-missing.png'; f.decode().then(() => log.push('ok'), x => log.push(x.name + ' ' + x.message + ' ' + f.complete)); log = []; 'x'" "x"
+    "log.join()" "EncodingError The source image cannot be decoded. true,f-err true,f-micro"
+    "log = []; new Image().decode().catch(x => log.push(x.name)); 'x'" "x"
+    "log.join()" "EncodingError"))
 
 (deftest declarative-shadow-dom
   (js-all "<!doctype html><body><div id=host><template shadowrootmode=open><p id=in>shadow <slot></slot></p></template><b>light</b></div><div id=c><template shadowrootmode=closed><i>x</i></template></div></body>"

@@ -1194,15 +1194,21 @@ shown as they end."
   ;; as Chrome: an image with loading=lazy is fetched when it comes within
   ;; 1250px of the viewport (they were all fetched at once); until then it
   ;; is not complete, fires nothing and shows nothing (not its alt text); one
-  ;; that is not in the document is not fetched; one made eager is fetched
+  ;; that is not in the document is not fetched; one made eager is fetched;
+  ;; its decode() waits
   (let ((browser (open-test-browser
                   (format nil "<img id=a loading=lazy src='~A' onload=\"L('a')\"><div style='height:5000px'></div><img id=b loading=lazy alt='some words' src='~A' onload=\"L('b')\"><div style='height:5000px'></div><img id=c loading=lazy src='~A' onload=\"L('c')\"><div style='height:5000px'></div><script>var log = []; function L(s) { log.push(s) } var n = new Image(); n.loading = 'lazy'; n.onload = () => L('n'); n.src = a.src</script>"
                           *png-20x20* *png-20x20* *png-20x20*))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "a|true false false false|20 0 0"
               (browser-js browser "log.join() + '|' + [a, b, c, n].map(i => i.complete).join(' ') + '|' + [a, b, c].map(i => i.getBoundingClientRect().width).join(' ')"))
+    ;; decode() of a lazy image waits for it to load (it is not rejected)
+    (browser-js browser "var d = []; b.decode().then(() => d.push('ok'), e => d.push(e.name)); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "" (browser-js browser "d.join()"))
     (clairn.browser:browser-event browser '(:wheel 0 4000))
     (clairn.browser::browser-run-loop browser)
+    (is-equal "ok" (browser-js browser "d.join()"))
     (is-equal "a,b|true true false|20 20 0"
               (browser-js browser "log.join() + '|' + [a, b, c].map(i => i.complete).join(' ') + '|' + [a, b, c].map(i => i.getBoundingClientRect().width).join(' ')"))
     (browser-js browser "c.loading = 'eager'; 1")
