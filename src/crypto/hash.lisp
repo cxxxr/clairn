@@ -2,7 +2,12 @@
 ;;;; PBKDF2 (RFC 8018) and HKDF (RFC 5869).  Words are integers kept below
 ;;;; 2^32 or 2^64 with LOGAND: on clysm (31-bit fixnums) they are boxed.
 
-(in-package :clairn.crypto)
+(defpackage :clairn/crypto/hash
+  (:use :cl :clairn.util)
+  (:import-from :clairn.platform)
+  (:export #:random-octets #:octets-integer #:integer-octets #:concat-octets #:xor-octets
+           #:digest #:hash-length #:hmac #:pbkdf2 #:hkdf))
+(in-package :clairn/crypto/hash)
 
 (defun random-octets (n)
   "N octets from the host's source of randomness."

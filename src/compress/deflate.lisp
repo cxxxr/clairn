@@ -2,7 +2,23 @@
 ;;;; step of lazy matching) with Huffman codes, written as deflate blocks
 ;;;; (raw, zlib or gzip) or as Brotli meta-blocks.
 
-(in-package :clairn.compress)
+(defpackage :clairn/compress/deflate
+  (:use :cl :clairn.util)
+  (:import-from :clairn/compress/common
+                #:decompress-error #:crc32-update #:crc32-value #:adler32-update
+                #:%make-decoder #:decoder-done-p #:decoder-step #:decoder-phase #:decoder-brotli
+                #:reverse-bits #:decompressor-feed)
+  (:import-from :clairn/compress/inflate
+                #:inflate-step #:fixed-lengths
+                #:*code-length-order* #:*length-base* #:*length-extra*
+                #:*distance-base* #:*distance-extra*)
+  (:import-from :clairn/compress/brotli
+                #:make-brotli #:brotli-step
+                #:*code-length-code-order* #:*insert-base* #:*insert-extra* #:*copy-base*
+                #:*copy-extra* #:*command-insert-start* #:*command-copy-start*)
+  (:export #:make-decompressor #:decompressor-done-p #:decompress-octets
+           #:make-compressor #:compressor-feed #:compress-octets))
+(in-package :clairn/compress/deflate)
 
 ;;; ---- decompression
 

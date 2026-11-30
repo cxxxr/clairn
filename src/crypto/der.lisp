@@ -6,7 +6,15 @@
 ;;;; (:kind :rsa :rsa (n e d p q dp dq qi)) or (:kind :okp :curve "Ed25519"
 ;;;; :d SEED :x PUBLIC), where D X Y are integers and SEED PUBLIC octets.
 
-(in-package :clairn.crypto)
+(defpackage :clairn/crypto/der
+  (:use :cl :clairn.util)
+  (:import-from :clairn/crypto/hash #:octets-integer #:integer-octets #:concat-octets)
+  (:import-from :clairn/crypto/pk
+                #:+curves+ #:curve-name #:curve-p #:curve-oid #:curve-size #:curve-n #:curve-by-name
+                #:ec-public-key #:ec-valid-point-p #:ec-decompress
+                #:ed25519-public-key #:x25519 #:integer-le)
+  (:export #:encode-spki #:encode-pkcs8 #:decode-spki #:decode-pkcs8))
+(in-package :clairn/crypto/der)
 
 (defparameter +oid-ec+ '(1 2 840 10045 2 1))
 (defparameter +oid-rsa+ '(1 2 840 113549 1 1 1))

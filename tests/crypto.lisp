@@ -59,12 +59,12 @@
   (let ((pt (hex-octets "00112233445566778899aabbccddeeff")))
     ;; FIPS 197, appendix C
     (is-equal "69c4e0d86a7b0430d8cdb78070b4c55a"
-              (octets-hex (clairn.crypto::aes-encrypt-block
-                           (clairn.crypto::aes-expand-key (hex-octets "000102030405060708090a0b0c0d0e0f")) pt)))
-    (let ((w (clairn.crypto::aes-expand-key
+              (octets-hex (clairn/crypto/aes::aes-encrypt-block
+                           (clairn/crypto/aes::aes-expand-key (hex-octets "000102030405060708090a0b0c0d0e0f")) pt)))
+    (let ((w (clairn/crypto/aes::aes-expand-key
               (hex-octets "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))))
-      (is-equal "8ea2b7ca516745bfeafc49904b496089" (octets-hex (clairn.crypto::aes-encrypt-block w pt)))
-      (is-equal pt (clairn.crypto::aes-decrypt-block w (hex-octets "8ea2b7ca516745bfeafc49904b496089")))))
+      (is-equal "8ea2b7ca516745bfeafc49904b496089" (octets-hex (clairn/crypto/aes::aes-encrypt-block w pt)))
+      (is-equal pt (clairn/crypto/aes::aes-decrypt-block w (hex-octets "8ea2b7ca516745bfeafc49904b496089")))))
   ;; GCM, test cases 2 and 4 of McGrew and Viega
   (is-equal "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
             (octets-hex (aes-gcm-encrypt (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)
@@ -118,11 +118,11 @@
 (deftest curves-have-their-order
   (dolist (name '("P-256" "P-384" "P-521"))
     (let ((curve (curve-by-name name)))
-      (is (ec-valid-point-p curve (clairn.crypto::curve-gx curve) (clairn.crypto::curve-gy curve)))
+      (is (ec-valid-point-p curve (clairn/crypto/pk::curve-gx curve) (clairn/crypto/pk::curve-gy curve)))
       ;; n G is the point at infinity
-      (is (null (clairn.crypto::ec-affine curve (clairn.crypto::ec-multiply
-                                                 curve (clairn.crypto::curve-n curve)
-                                                 (clairn.crypto::ec-base curve)))))
+      (is (null (clairn/crypto/pk::ec-affine curve (clairn/crypto/pk::ec-multiply
+                                                 curve (clairn/crypto/pk::curve-n curve)
+                                                 (clairn/crypto/pk::ec-base curve)))))
       (multiple-value-bind (d public) (ec-generate curve)
         (let ((key (list :kind :ec :curve name :d d :x (first public) :y (second public))))
           (is-equal key (decode-pkcs8 (encode-pkcs8 key)))

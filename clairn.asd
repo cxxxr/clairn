@@ -18,6 +18,7 @@
   :components ((:file "util")))
 
 (register-system-packages "clairn/util" '(:clairn.util))
+(register-system-packages "clairn/core" '(:clairn.platform))
 
 (defsystem "clairn/core"
   :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
@@ -26,7 +27,8 @@
                (:feature :sbcl "sb-bsd-sockets")
                "clairn/util"
                "clairn/encoding"
-               "clairn/bidi")
+               "clairn/bidi"
+               "clairn/compress")
   :pathname "src/"
   :serial t
   :components ((:file "stages")
@@ -43,14 +45,6 @@
                              (:file "sbcl-window" :if-feature :sbcl)
                              (:file "clysm" :if-feature :clysm)
                              (:file "clysm-canvas" :if-feature :clysm)))
-               (:module "compress"
-                :serial t
-                :components ((:file "package")
-                             (:file "common")
-                             (:file "inflate")
-                             (:file "brotli-data")
-                             (:file "brotli")
-                             (:file "deflate")))
                (:module "net"
                 :serial t
                 :components ((:file "http")
@@ -200,17 +194,6 @@
                (:file "shapes")))
 
 ;;; ---- cryptography for crypto.subtle
-
-(defsystem "clairn/crypto"
-  :description "Hashes, AES, elliptic curves, RSA and the DER of keys"
-  :depends-on ("clairn/core")
-  :pathname "src/crypto/"
-  :serial t
-  :components ((:file "package")
-               (:file "hash")
-               (:file "aes")
-               (:file "pk")
-               (:file "der")))
 
 (defsystem "clairn/crypto-tests"
   :depends-on ("clairn/crypto")

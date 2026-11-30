@@ -2,7 +2,12 @@
 ;;;; Crypto counts (the low LENGTH bits of the block), GCM (NIST SP 800-38D)
 ;;;; and key wrap (RFC 3394).
 
-(in-package :clairn.crypto)
+(defpackage :clairn/crypto/aes
+  (:use :cl :clairn.util)
+  (:import-from :clairn/crypto/hash #:octets-integer #:integer-octets #:concat-octets #:xor-octets)
+  (:export #:aes-supported-key-p #:aes-cbc-encrypt #:aes-cbc-decrypt #:aes-ctr #:aes-gcm-encrypt
+           #:aes-gcm-decrypt #:aes-kw-wrap #:aes-kw-unwrap))
+(in-package :clairn/crypto/aes)
 
 (defun gf8-mul (a b)
   "A times B in GF(2^8) with the polynomial of AES."

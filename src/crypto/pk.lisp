@@ -3,7 +3,18 @@
 ;;;; 8032, X25519 of RFC 7748) and RSA (PKCS #1 v2.2: v1.5 and PSS
 ;;;; signatures, OAEP).
 
-(in-package :clairn.crypto)
+(defpackage :clairn/crypto/pk
+  (:use :cl :clairn.util)
+  (:import-from :clairn/crypto/hash
+                #:random-octets #:octets-integer #:integer-octets #:concat-octets #:xor-octets
+                #:digest #:hash-length #:hmac)
+  (:export #:+curves+ #:curve-name #:curve-p #:curve-oid #:curve-size #:curve-n #:curve-by-name
+           #:ec-generate #:ec-public-key #:ec-valid-point-p #:ec-decompress
+           #:ecdsa-sign #:ecdsa-verify #:ecdh
+           #:ed25519-public-key #:ed25519-sign #:ed25519-verify #:x25519 #:integer-le
+           #:rsa-generate #:rsa-complete #:rsa-pkcs1-sign #:rsa-pkcs1-verify #:rsa-pss-sign
+           #:rsa-pss-verify #:rsa-oaep-encrypt #:rsa-oaep-decrypt))
+(in-package :clairn/crypto/pk)
 
 ;;; ---- modular arithmetic
 

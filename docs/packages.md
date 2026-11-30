@@ -24,6 +24,10 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 - **まだ移していない部品は今の形のまま。** `clairn.asd` に `:components` で並べ、移した部品は
   `:depends-on` に入口の名前(`"clairn/encoding"`)で書く。移した部品が使う、まだ移していないパッケージは
   `register-system-packages` でシステムの名前を教える(例: `clairn.util` は `"clairn/util"`)。
+  名前を `:import-from` できないとき(同じ名前をそのファイルでも定義するなど)は、接頭辞 `pkg:name` のまま参照し、
+  依存だけを名前のない `(:import-from :pkg)` で書く(例: `src/crypto/hash.lisp` の `clairn.platform`)。
+- **部品の中の名前を外から `::` で使っていたら**(テストなど)、入口ではなく、定義しているファイルのパッケージで書く
+  (`clairn/crypto/aes::aes-expand-key`)。入口は外に見せる名前だけを持つ。
 - **生成するファイル**(`tables.lisp` など)は、生成するスクリプトが `defpackage` も出す。
 - `scripts/lint` の「`clairn.util` の名前を定義しない」の検査はそのまま使う(各ファイルのパッケージも
   `clairn.util` を `:use` するので、意味は変わらない)。
@@ -45,3 +49,5 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 |------|------|------|
 | encoding | `clairn/encoding`(nickname `clairn.encoding`) | `src/util.lisp` を `clairn/util` システムに分けた |
 | bidi | `clairn/bidi`(nickname `clairn.bidi`) | |
+| compress | `clairn/compress`(nickname `clairn.compress`) | `gen-brotli-data.py` が `defpackage` を出す |
+| crypto | `clairn/crypto`(nickname `clairn.crypto`) | `clairn/crypto` の従来のシステムを消した。`clairn.platform` は `"clairn/core"` に登録 |

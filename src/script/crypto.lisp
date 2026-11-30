@@ -117,7 +117,7 @@
                 (x (crypto-integer (second parts)))
                 (y (crypto-integer (third parts))))
            (when d
-             (unless (< 0 d (clairn.crypto::curve-n c)) (error "bad d"))
+             (unless (< 0 d (clairn/crypto/pk::curve-n c)) (error "bad d"))
              (destructuring-bind (px py) (clairn.crypto:ec-public-key c d)
                (when (and x (or (/= x px) (/= y py))) (error "the key does not match"))
                (setf x px y py)))
@@ -150,7 +150,7 @@
   ;; -> [x, y] of an uncompressed or compressed point, or null
   (let ((c (crypto-curve curve)))
     (handler-case
-        (destructuring-bind (x y) (clairn.crypto::parse-ec-point c (crypto-bytes bytes))
+        (destructuring-bind (x y) (clairn/crypto/der::parse-ec-point c (crypto-bytes bytes))
           (crypto-array (list (curve-octets c x) (curve-octets c y))))
       (error () :null))))
 

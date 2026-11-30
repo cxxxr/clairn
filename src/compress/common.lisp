@@ -7,7 +7,19 @@
 ;;;; when more input comes.  A step changes the decoder's state (other than the
 ;;;; bit reader and the output, which are put back) only after its last read.
 
-(in-package :clairn.compress)
+(defpackage :clairn/compress/common
+  (:use :cl :clairn.util)
+  (:export #:decompress-error #:corrupt
+           #:crc32 #:crc32-update #:crc32-value #:adler32 #:adler32-update
+           #:%make-decoder #:decoder-done-p #:decoder-step #:decoder-format #:decoder-phase
+           #:decoder-out #:decoder-out-len #:decoder-window #:decoder-crc-hi #:decoder-crc-lo
+           #:decoder-adler-a #:decoder-adler-b #:decoder-final #:decoder-lit #:decoder-dist
+           #:decoder-remaining #:decoder-brotli
+           #:output-position #:read-bits #:read-long-bits #:align-to-byte #:input-left-p
+           #:read-aligned-byte #:emit-byte #:copy-back #:update-check
+           #:make-huff #:huff-single #:huff-symbols #:reverse-bits #:build-huff #:single-huff
+           #:decode-symbol #:wait-for-input #:decompressor-feed))
+(in-package :clairn/compress/common)
 
 (define-condition decompress-error (error)
   ((kind :initarg :kind :initform :corrupt :reader decompress-error-kind)

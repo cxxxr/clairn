@@ -2,7 +2,20 @@
 ;;;; (RFC 1952) wrapper.  The wrappers' headers and checksums are checked as
 ;;;; zlib checks them.
 
-(in-package :clairn.compress)
+(defpackage :clairn/compress/inflate
+  (:use :cl :clairn.util)
+  (:import-from :clairn/compress/common
+                #:corrupt #:crc32 #:crc32-value #:decoder-format #:decoder-phase
+                #:decoder-crc-hi #:decoder-crc-lo #:decoder-adler-a #:decoder-adler-b
+                #:decoder-final #:decoder-lit #:decoder-dist #:decoder-remaining
+                #:output-position #:read-bits #:align-to-byte #:input-left-p
+                #:read-aligned-byte #:emit-byte #:copy-back #:update-check
+                #:make-huff #:huff-single #:huff-symbols #:build-huff #:decode-symbol
+                #:wait-for-input)
+  (:export #:inflate-step #:fixed-lengths
+           #:*code-length-order* #:*length-base* #:*length-extra*
+           #:*distance-base* #:*distance-extra*))
+(in-package :clairn/compress/inflate)
 
 (defparameter *length-base*
   #(3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258))

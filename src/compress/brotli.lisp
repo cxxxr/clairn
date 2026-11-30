@@ -2,7 +2,20 @@
 ;;;; decoder.  The steps are those of common.lisp: a meta-block's header is
 ;;;; read in a few steps, then a command, each literal and each copy is one.
 
-(in-package :clairn.compress)
+(defpackage :clairn/compress/brotli
+  (:use :cl :clairn.util)
+  (:import-from :clairn/compress/common
+                #:corrupt #:decoder-phase #:decoder-out #:decoder-out-len #:decoder-window
+                #:decoder-remaining #:decoder-brotli
+                #:output-position #:read-bits #:read-long-bits #:align-to-byte #:input-left-p
+                #:read-aligned-byte #:emit-byte #:copy-back
+                #:build-huff #:single-huff #:decode-symbol #:wait-for-input)
+  (:import-from :clairn/compress/brotli-data
+                #:*brotli-dictionary-hex* #:*brotli-transform-source*)
+  (:export #:make-brotli #:brotli-step
+           #:*code-length-code-order* #:*insert-base* #:*insert-extra* #:*copy-base*
+           #:*copy-extra* #:*command-insert-start* #:*command-copy-start*))
+(in-package :clairn/compress/brotli)
 
 (defun hex-octets (parts)
   (let* ((total (reduce #'+ parts :key #'length))
