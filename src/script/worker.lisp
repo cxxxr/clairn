@@ -711,3 +711,182 @@ now activate; the version of a registration that went becomes redundant."
       (when (eq (registration-waiting (worker-registration worker)) worker)
         (try-activate (worker-registration worker)))))
   :undefined)
+
+;;; ---- the fetch event
+;;;
+;;; A window is controlled by the active version of the registration that
+;;; its navigation matched (the controller); about:blank frames have that
+;;; of their parent.  The requests of a controlled window (fetch(),
+;;; XMLHttpRequest that is not synchronous) and the navigations (of the top
+;;; level and of iframes) under the scope of a registration go first to the
+;;; fetch event of the service worker; a response given to respondWith() is
+;;; the response, else the request goes to the network.
+
+(defvar *navigation-timeout-ms* 30000
+  "How long a navigation waits for the response of a service worker.")
+
+(defun service-worker-for-navigation (url-string)
+  "The active service worker whose scope URL-STRING is under (an http: or
+https: URL), or NIL."
+  (when (and (stringp url-string)
+             (or (string-prefix-p "http:" url-string) (string-prefix-p "https:" url-string)))
+    (let* ((reg (matching-registration url-string))
+           (active (and reg (registration-active reg))))
+      (and active (not (worker-terminated active)) active))))
+
+(defun set-initial-controller (window parent)
+  "The controller of the new WINDOW (MAKE-WINDOW, not a worker)."
+  (let ((worker (if (eq *navigation-controller* :none)
+                    (and parent
+                         (let ((url (document-url (window-document window))))
+                           (or (null url) (stringp url)
+                               (string= (clairn.url:url-scheme url) "about")))
+                         (wdata :controller parent))
+                    *navigation-controller*)))
+    (when worker
+      (setf (wdata :controller window) worker)
+      (pushnew window (worker-controlled worker)))))
+
+(defun window-client-id (&optional (window *window*))
+  "The id of WINDOW as a client of service workers."
+  (or (wdata :client-id window)
+      (setf (wdata :client-id window)
+            (format nil "~8,'0x-~4,'0x-4~3,'0x-~4,'0x-~12,'0x"
+                    (random #x100000000) (random #x10000) (random #x1000)
+                    (logior #x8000 (random #x4000)) (random #x1000000000000)))))
+
+(defvar *fetch-event-count* 0)
+
+(defvar *fetch-event-callbacks* '() "(id . callback) of the fetch events not answered.")
+
+(defun service-worker-host-for (worker)
+  (or (worker-host worker)
+      (setf (worker-host worker) (make-host :fetch #'default-fetch))))
+
+(defun dispatch-fetch-event (worker callback &key url (method "GET") headers body
+                                                  (mode "cors") (destination "")
+                                                  (client-id "") (resulting-client-id "")
+                                                  (referrer ""))
+  "Fire the fetch event of the service WORKER for a request; CALLBACK is
+called in the main flow (in a task of the worker) with :FALLBACK (to the
+network), NIL (a network error) or the list (status reason headers body
+url) of the response."
+  (service-worker-host-for worker)
+  (unless (ensure-service-worker-running worker)
+    (return-from dispatch-fetch-event (funcall callback :fallback)))
+  (let ((id (incf *fetch-event-count*))
+        (window (worker-window worker)))
+    (push (cons id callback) *fetch-event-callbacks*)
+    (queue-task
+     (lambda ()
+       (with-window (window)
+         (js-entry
+          (call-helper "serviceWorkerFetch" (js-number id) (js-string url) (js-string method)
+                       (js-list (mapcar (lambda (h)
+                                          (js-list (list (js-string (ascii-downcase (car h)))
+                                                         (js-string (cdr h)))))
+                                        headers))
+                       (if body (octets-object body) :null)
+                       (js-string mode) (js-string destination)
+                       (js-string client-id) (js-string resulting-client-id)
+                       (js-string referrer)))))
+     window)))
+
+(defun answer-fetch-event (id result)
+  (let ((entry (assoc id *fetch-event-callbacks*)))
+    (when entry
+      (setf *fetch-event-callbacks* (remove entry *fetch-event-callbacks*))
+      (funcall (cdr entry) result))))
+
+(defnative "serviceWorkerRespond" ((id :int) result)
+  ;; RESULT: undefined (to the network), null (a network error) or
+  ;; [status, statusText, [[name, value]...], bytes, url]
+  (answer-fetch-event
+   id
+   (cond ((eq result :undefined) :fallback)
+         ((js-object-p result)
+          (let ((v (js-array-to-vector result)))
+            (list (int (svref v 0))
+                  (str (svref v 1))
+                  (mapcar (lambda (pair)
+                            (let ((p (js-array-to-vector pair)))
+                              (cons (str (svref p 0)) (str (svref p 1)))))
+                          (js-array-to-list (svref v 2)))
+                  (copy-seq (or (clairn.js:buffer-source-bytes (svref v 3)) (make-octets 0)))
+                  (str (svref v 4)))))
+         (t nil)))
+  :undefined)
+
+(defun fetch-through-service-worker (window url network callback &key (method "GET") headers
+                                                                      body (mode "cors")
+                                                                      (destination "")
+                                                                      (worker :controller))
+  "Fetch URL for WINDOW: through the fetch event of WORKER (:CONTROLLER: the
+controller of WINDOW) when there is one, else with NETWORK (a function
+called away from the main flow that returns the values of a host fetch).
+CALLBACK gets in the main flow, on the loop of WINDOW, status, reason,
+headers, body and final URL (no values: a network error)."
+  (let ((worker (if (eq worker :controller) (wdata :controller window) worker))
+        (loop (window-loop window)))
+    (flet ((from-network ()
+             (clairn.loop:start-async loop network callback)))
+      (if (and worker (not (worker-terminated worker))
+               (or (string-prefix-p "http:" url) (string-prefix-p "https:" url)))
+          (dispatch-fetch-event
+           worker
+           (lambda (result)
+             (cond ((eq result :fallback)
+                    (unless (window-closed window) (from-network)))
+                   (t (clairn.loop:post-task
+                       loop (lambda ()
+                              (unless (window-closed window)
+                                (if result
+                                    (destructuring-bind (status reason headers body final) result
+                                      (funcall callback status reason headers body
+                                               (if (string= final "") url final)))
+                                    (funcall callback))))))))
+           :url url :method method :headers headers :body body :mode mode
+           :destination destination
+           :client-id (if (string= mode "navigate") "" (window-client-id window))
+           :referrer (let ((url (document-url (window-document window))))
+                       (if (or (null url) (stringp url)) "" (clairn.url:url-string url))))
+          (from-network)))))
+
+;; (a request that the main flow waits for: the worker's loop runs here
+;; until the response comes)
+(defun service-worker-response-now (worker url &key (method "GET") headers body (mode "no-cors")
+                                                    (destination "") (client-id "")
+                                                    (resulting-client-id ""))
+  "Fire the fetch event of the service WORKER and wait for its response:
+:FALLBACK (to the network), NIL (a network error) or (status reason headers
+body final-url)."
+  (let ((done nil) (result :fallback)
+        (deadline (+ (clairn.platform:current-time-ms) *navigation-timeout-ms*)))
+    (dispatch-fetch-event worker (lambda (r) (setf done t result r))
+                          :url url :method method :headers headers :body body
+                          :mode mode :destination destination :client-id client-id
+                          :resulting-client-id resulting-client-id)
+    (loop until done
+          do (clairn.loop:run-ready (worker-loop worker))
+             (unless done
+               (when (> (clairn.platform:current-time-ms) deadline) (return))
+               (clairn.platform:wait-for-posted
+                (min 20 (or (clairn.loop:next-delay (worker-loop worker)) 20)))))
+    (if done
+        (if (and (consp result) (string= (fifth result) ""))
+            (append (butlast result) (list url))
+            result)
+        :fallback)))
+
+(defun service-worker-navigation-response (worker url &key (method "GET") headers body)
+  "The response of the service WORKER to the navigation to URL (a
+clairn.net response), NIL when it leaves it to the network (or does not
+answer in time).  Signals an error when it gives a network error."
+  (let ((result (service-worker-response-now worker url :method method :headers headers
+                                                        :body body :mode "navigate"
+                                                        :destination "document")))
+    (cond ((eq result :fallback) nil)
+          ((null result) (error "The service worker gave a network error for ~A" url))
+          (t (destructuring-bind (status reason headers body final) result
+               (clairn.net:make-response :status status :reason reason :headers headers
+                                         :body body :url (clairn.url:parse-url final)))))))

@@ -65,9 +65,9 @@ DESTINATION are as for clairn.net:fetch."
                (fetch-result status reason response-headers response-body final)
                :null)))
         (t
-         (clairn.loop:start-async
-          (window-loop window)
-          #'request
+         ;; (through the service worker that controls the window)
+         (fetch-through-service-worker
+          window resolved #'request
           (lambda (&optional status reason response-headers response-body final)
             (unless (window-closed window)
               (with-window (window)
@@ -76,7 +76,8 @@ DESTINATION are as for clairn.net:fetch."
                                   (if status
                                       (fetch-result status reason response-headers
                                                     response-body final)
-                                      :null)))))))
+                                      :null))))))
+          :method method :headers headers :body body)
          :undefined)))))
 
 (defnative "decodeText" (bytes (label :str))

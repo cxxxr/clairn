@@ -2260,6 +2260,7 @@
       this.integrity = init.integrity || ""; this.keepalive = !!init.keepalive;
       this.signal = init.signal || (from ? from.signal : new G.AbortController().signal);
       this.destination = "";
+      this.isReloadNavigation = false; this.isHistoryNavigation = false;
       this._bytes = null; this._stream = null; this._used = false;
       if (init.body !== undefined && init.body !== null) {
         if (init.body instanceof ReadableStream) {
@@ -2825,15 +2826,82 @@
       }
       def("ExtendableEvent", ExtendableEvent);
       // dispatch EVENT; the promise settles once the promises given to
-      // waitUntil() have (rejected when one of them was)
-      const extend = (event) => new Promise((resolve, reject) => {
+      // waitUntil() have (rejected when one of them was).  The microtasks
+      // that the listeners queued run before the dispatch ends (as the
+      // checkpoint after each callback): they may still call waitUntil()
+      // and respondWith(); then AFTER is called.
+      const extend = (event, after) => new Promise((resolve, reject) => {
         let pending = 0, failed = false, dispatching = true;
         const settle = () => { event._extend = null; if (failed) reject(); else resolve(); };
         const done = () => { if (--pending === 0 && !dispatching) settle(); };
         event._extend = (p) => { pending++; Promise.resolve(p).then(done, () => { failed = true; done(); }); };
-        try { G.dispatchEvent(event); } finally { dispatching = false; }
-        if (pending === 0) settle();
+        event._dispatching = true;
+        const end = () => {
+          dispatching = false; event._dispatching = false;
+          if (pending === 0) settle();
+          if (after) after();
+        };
+        try { G.dispatchEvent(event); } catch (e) { end(); throw e; }
+        Promise.resolve().then(end);
       });
+      class FetchEvent extends ExtendableEvent {
+        constructor(type, init) {
+          super(type, init);
+          if (!init || !(init.request instanceof Request)) throw new TypeError("Failed to construct 'FetchEvent': required member request is undefined.");
+          this._request = init.request;
+          this._clientId = init.clientId === undefined ? "" : String(init.clientId);
+          this._resultingClientId = init.resultingClientId === undefined ? "" : String(init.resultingClientId);
+          this._handled = new Promise((resolve, reject) => { this._settleHandled = [resolve, reject]; });
+          this._handled.catch(noop);
+        }
+        get request() { return this._request; }
+        get clientId() { return this._clientId; }
+        get resultingClientId() { return this._resultingClientId; }
+        get replacesClientId() { return ""; }
+        get preloadResponse() { return Promise.resolve(undefined); }
+        get handled() { return this._handled; }
+        respondWith(r) {
+          if (!this._dispatching) throw new DOMException("Failed to execute 'respondWith' on 'FetchEvent': The event handler is already finished.", "InvalidStateError");
+          if (this._responded) throw new DOMException("Failed to execute 'respondWith' on 'FetchEvent': The event has already been responded to.", "InvalidStateError");
+          const p = Promise.resolve(r);
+          this._responded = p;
+          this.waitUntil(p);
+          this.stopImmediatePropagation();
+        }
+      }
+      def("FetchEvent", FetchEvent);
+      // the fetch event of a request of a page (worker.lisp): the response
+      // goes back with serviceWorkerRespond (undefined: to the network;
+      // null: a network error)
+      helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination, clientId, resultingClientId, referrer) => {
+        const respond = (r) => $host.serviceWorkerRespond(id, r);
+        let request;
+        try {
+          request = new Request(url, { method, headers, body: body === null || method === "GET" || method === "HEAD" ? undefined : body });
+        } catch (e) { respond(undefined); return; }
+        request.mode = mode; request.destination = destination;
+        if (referrer) request.referrer = referrer;
+        if (mode === "navigate") request.redirect = "manual";
+        const event = new FetchEvent("fetch", { request, clientId, resultingClientId, cancelable: true });
+        extend(event, () => {
+          const responded = event._responded;
+          if (!responded) {
+            // (canceled without a response: a network error)
+            if (event.defaultPrevented) event._settleHandled[1](new DOMException("The fetch event was canceled.", "NetworkError"));
+            else event._settleHandled[0]();
+            respond(event.defaultPrevented ? null : undefined);
+            return;
+          }
+          const fail = (e) => { event._settleHandled[1](e); respond(null); };
+          responded.then((r) => {
+            if (!(r instanceof Response) || r.type === "error" || r.bodyUsed) return fail(new TypeError("The response is not usable."));
+            return r.arrayBuffer().then((buffer) => {
+              event._settleHandled[0]();
+              respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url]);
+            }, fail);
+          }, fail);
+        }).catch(noop);
+      };
       const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: "imports",
                              update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
                              showNotification: () => Promise.reject(new TypeError("No notification permission has been granted for this origin.")),

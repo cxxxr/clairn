@@ -52,8 +52,17 @@
 (defun fetch-script (url &optional element)
   "The text of the script at URL (a string), or NIL.  Blocks."
   (multiple-value-bind (status reason headers body)
-      (funcall (host-fetch (window-host *window*)) url :cache t
-               :referrer (document-url (window-document *window*)) :destination :script)
+      (let* ((worker (wdata :controller))
+             (result (if (and worker (not (worker-terminated worker))
+                              (or (string-prefix-p "http:" url) (string-prefix-p "https:" url)))
+                         ;; (the fetch event of the controller first)
+                         (service-worker-response-now worker url :destination "script"
+                                                                 :client-id (window-client-id))
+                         :fallback)))
+        (if (eq result :fallback)
+            (funcall (host-fetch (window-host *window*)) url :cache t
+                     :referrer (document-url (window-document *window*)) :destination :script)
+            (values-list result)))
     (declare (ignore reason))
     (and status (< status 400) body
          (decode-script body headers element))))
@@ -380,8 +389,8 @@ the text of a script inside it is not)."
                (when entry
                  (setf (wdata :ordered-scripts window)
                        (append (wdata :ordered-scripts window) (list entry))))
-               (clairn.loop:start-async
-                (window-loop window)
+               (fetch-through-service-worker
+                window url
                 (lambda () (funcall fetch url :cache t
                                     :referrer (document-url (window-document window))
                                     :destination :script))
@@ -395,7 +404,8 @@ the text of a script inside it is not)."
                                (setf (cdr entry) (or text :failed))
                                (run-ordered-scripts window))
                               (text (run-external-script element text))
-                              (t (fire-event element "error"))))))))))
+                              (t (fire-event element "error")))))))
+                :mode "no-cors" :destination "script")))
             ((and (null (get-attribute element "src"))
                   (plusp (length (child-text-content element))))
              (setf (getf (node-plist element) :script-started) t)

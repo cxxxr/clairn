@@ -908,6 +908,12 @@ WORKER: the global of a worker, which has no window, frames or opener."
       (setf (realm-hook (window-realm window) :global-missing)
             (lambda (name) (with-window (window) (window-named-property name)))))))
 
+(defvar *navigation-controller* :none
+  "While a navigation makes its window: the service worker that controls it
+\(or NIL), as SERVICE-WORKER-FOR-NAVIGATION gave it.  :NONE: not a
+navigation (the window takes the controller of its parent when it is
+about:blank).")
+
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
                                parent worker (scripts t))
   "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
@@ -939,6 +945,7 @@ URLs; what the user does goes through the window all the same."
         (when *prelude-function*
           (funcall *prelude-function* window host-object)))
       (install-realm-hooks window))
+    (unless worker (set-initial-controller window parent))
     (cond (worker)
           (parent
            (setf (wdata :parent-window window) parent)
@@ -1204,9 +1211,10 @@ or :replace, the document loaded goes into the session history."
        (queue-task (lambda () (fire-frame-load element))))
       (t
        (frame-delays-load element)
-       (let ((fetch (host-fetch (window-host parent))))
-         (clairn.loop:start-async
-          (window-loop parent)
+       (let ((fetch (host-fetch (window-host parent)))
+             (controller (service-worker-for-navigation url-string)))
+         (fetch-through-service-worker
+          parent url-string
           ;; (Fetch) the destination and the referrer of the request: servers
           ;; answer an iframe differently (MDN's runner.html is a warning
           ;; page at the top level, and forbidden without a Referer)
@@ -1225,12 +1233,13 @@ or :replace, the document loaded goes into the session history."
                                 status headers body (or final url-string))
                      (case kind
                        (:document
-                        (load-frame-document
-                         element html
-                         (or (handler-case (clairn.url:parse-url (or final url-string))
-                               (error () nil))
-                             url)
-                         history content-type xml))
+                        (let ((*navigation-controller* controller))
+                          (load-frame-document
+                           element html
+                           (or (handler-case (clairn.url:parse-url (or final url-string))
+                                 (error () nil))
+                               url)
+                           history content-type xml)))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
                        (:download (frame-window element)
@@ -1238,7 +1247,9 @@ or :replace, the document loaded goes into the session history."
                        (t (frame-window element)
                           (fire-frame-load element)))))
                   (t (frame-window element)
-                     (fire-frame-load element))))))))))))
+                     (fire-frame-load element))))))
+          :headers *frame-request-headers* :mode "navigate" :destination "iframe"
+          :worker controller))))))
 
 (defun default-frame-response (headers body)
   "The FRAME-RESPONSE of a host without a browser: an HTML (or XML or plain

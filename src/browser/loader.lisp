@@ -891,13 +891,26 @@ NIL for a URL that the user gave."
   ;; pages that run scripts are fetched the way scripts see the browser
   ;; (navigator.userAgent): sites choose what they send by it
   (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
-  (let* ((response (if (or body (and method (string/= method "GET")))
-                       (clairn.net:fetch url :method method :body body :referrer referrer
-                                             :initiator referrer
-                                             :headers (and content-type
-                                                           (list (cons "Content-Type"
-                                                                       content-type))))
-                       (clairn.net:fetch url :referrer referrer :initiator referrer)))
+  (let* ((controller (and scripting (not download)
+                          (clairn.script:service-worker-for-navigation
+                           (if (stringp url) url (clairn.url:url-string url)))))
+         (clairn.script:*navigation-controller* controller)
+         (response (or
+                    ;; (the fetch event of the service worker whose scope the
+                    ;; URL is under; it controls the page)
+                    (and controller
+                         (clairn.script:service-worker-navigation-response
+                          controller (if (stringp url) url (clairn.url:url-string url))
+                          :method (or method "GET") :body body
+                          :headers (and content-type
+                                        (list (cons "Content-Type" content-type)))))
+                    (if (or body (and method (string/= method "GET")))
+                        (clairn.net:fetch url :method method :body body :referrer referrer
+                                              :initiator referrer
+                                              :headers (and content-type
+                                                            (list (cons "Content-Type"
+                                                                        content-type))))
+                        (clairn.net:fetch url :referrer referrer :initiator referrer))))
          (final (clairn.net:response-url response))
          (*document-referrer* (and referrer final
                                    (clairn.net:request-referrer referrer final))))

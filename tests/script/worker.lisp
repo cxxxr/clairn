@@ -214,3 +214,71 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
       (is-equal "0" (js w "String(n)")))
     ;; the workers that went no longer run
     (is-equal 0 (length clairn.loop::*background-loops*))))
+
+(defparameter *fetch-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  const path = new URL(e.request.url).pathname;
+  if (path.endsWith('/hello')) {
+    e.respondWith(e.request.text().then(body => new Response('from sw ' + e.request.method + ' ' + body + ' ' + e.request.mode + ' ' + (e.clientId.length > 0) + ' ' + (e instanceof FetchEvent), {status: 201, statusText: 'Made', headers: {'x-sw': '1'}})));
+    try { e.respondWith(new Response('twice')); } catch (x) { self.twice = x.name; }
+  }
+  else if (path.endsWith('/s.js')) e.respondWith(new Response('log.push(\\'script ' + e.request.destination + ' ' + e.request.mode + '\\')'));
+  else if (path.endsWith('/micro')) Promise.resolve().then(() => e.respondWith(new Response('in a microtask')));
+  else if (path.endsWith('/err')) e.respondWith(Promise.reject(new Error('no')));
+  else if (path.endsWith('/cancel')) e.preventDefault();
+  else if (path.endsWith('/proxy')) e.respondWith(fetch('net.txt').then(r => r.text()).then(t => new Response('proxied ' + t)));
+  else if (path.endsWith('/frame.html')) e.respondWith(new Response('<p>framed ' + e.request.mode + ' ' + e.request.destination + ' ' + (e.resultingClientId === ''), {headers: {'content-type': 'text/html'}}));
+});")
+
+(defun fetch-sw-window (&key controlled (url "https://example.com/a/page.html"))
+  "A window of URL whose network serves sw.js (*FETCH-SERVICE-WORKER-SCRIPT*)
+and net.txt; CONTROLLED: its navigation went through the service worker of
+its scope."
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
+         (host (clairn.script:make-host
+                :fetch (lambda (url &key method headers body cache referrer destination)
+                         (declare (ignore method headers body cache referrer destination))
+                         (flet ((reply (status text &optional (type "text/plain"))
+                                  (values status "" (list (cons "content-type" type))
+                                          (map '(vector (unsigned-byte 8)) #'char-code text) url)))
+                           (cond ((search "/sw.js" url)
+                                  (reply 200 *fetch-service-worker-script* "text/javascript"))
+                                 ((search "/net.txt" url) (reply 200 "net"))
+                                 (t (reply 404 "none")))))))
+         (window (let ((clairn.script:*navigation-controller*
+                         (and controlled (clairn.script:service-worker-for-navigation url))))
+                   (clairn.script:make-window document :host host))))
+    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+    window))
+
+(deftest service-worker-fetch-event
+  ;; as Chrome: the requests of a controlled page (fetch, XMLHttpRequest,
+  ;; the navigation of an iframe) go to the fetch event; respondWith gives
+  ;; the response; a rejected promise or a canceled event is a network
+  ;; error; without respondWith the request goes to the network
+  (let ((clairn.script::*service-worker-registrations* '())
+        (clairn.script::*service-workers-loaded-from* nil)
+        (clairn.net:*profile-directory* nil)
+        (clairn.script:*console-to-stderr* nil)
+        (first (fetch-sw-window)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (is-equal "null" (js first "window.log = []; fetch('hello').then(r => log.push(r.status)); String(navigator.serviceWorker.controller)"))
+    (is-equal "404" (js first "log.join()"))
+    (let ((page (fetch-sw-window :controlled t)))
+      (flet ((run (source) (js page source)))
+        (is-equal "https://example.com/a/sw.js activated"
+                  (run "var log = [], c = navigator.serviceWorker.controller; c.scriptURL + ' ' + c.state"))
+        (is-equal "x" (run "fetch('hello', {method: 'POST', body: 'b'}).then(r => r.text().then(t => log.push(r.status + ' ' + r.statusText + ' ' + r.headers.get('x-sw') + ' ' + r.url + ' ' + t))); 'x'"))
+        (is-equal "201 Made 1 https://example.com/a/hello from sw POST b cors true true" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; for (const p of ['net.txt', 'err', 'cancel', 'proxy']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t), e => log.push(p + ':' + e.name)); 'x'"))
+        (is-equal "cancel:TypeError|err:TypeError|net.txt:net|proxy:proxied net" (run "log.sort().join('|')"))
+        (is-equal "x" (run "log = []; fetch('micro').then(r => r.text()).then(t => log.push(t)); var s = document.createElement('script'); s.src = 's.js'; document.body.append(s); 'x'"))
+        (is-equal "in a microtask|script script no-cors" (run "log.sort().join('|')"))
+        (is-equal "x" (run "log = []; var x = new XMLHttpRequest(); x.open('GET', 'hello'); x.onload = () => log.push(x.status + ' ' + x.responseText); x.send(); 'x'"))
+        (is-equal "201 from sw GET  cors true true" (run "log.join()"))
+        (is-equal "x" (run "var f = document.createElement('iframe'); f.src = 'frame.html'; f.onload = () => log.push(f.contentDocument.body.textContent + ' ' + (f.contentWindow.navigator.serviceWorker.controller !== null)); document.body.append(f); 'x'"))
+        (is-equal "201 from sw GET  cors true true,framed navigate iframe true true" (run "log.join()"))))
+    (is-equal 1 (length clairn.loop::*background-loops*))
+    (dolist (reg clairn.script::*service-worker-registrations*)
+      (clairn.script::make-redundant (clairn.script::registration-active reg)))))
