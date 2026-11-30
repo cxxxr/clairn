@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>text-autospace and min-content</title>
+<style>
+/* The min-content width of a word that may break anywhere is its widest
+   character with the space of text-autospace next to it (as Chrome). */
+body { margin: 8px; font: 17px/20px sans-serif; text-autospace: normal; }
+div { width: min-content; margin-bottom: 4px; background: #eee; }
+span { background: #def; }
+</style></head><body>
+<div style="word-break:break-all">約2,896円</div>
+<div style="overflow-wrap:anywhere">約2,896円</div>
+<div style="word-break:break-all">A約B</div>
+<div style="overflow-wrap:anywhere">2あ</div>
+<div style="overflow-wrap:anywhere">AB<span>約</span>CD</div>
+<div style="text-autospace:no-autospace;word-break:break-all">約2,896円</div>
+<div style="overflow-wrap:anywhere">い<span style="text-autospace:no-autospace">B</span>う<span>C</span></div>
+<table style="width:10px"><tr><td style="word-break:break-all">約2,896円</td><td>約2,896円</td></tr></table>
+</body></html>

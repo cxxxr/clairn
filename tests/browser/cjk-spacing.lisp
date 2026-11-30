@@ -99,3 +99,14 @@
     (is-equal '(16 18) (span-box browser "d"))
     ;; and it stays at the start of a line
     (is-equal 0 (first (span-box browser "e")))))
+
+#-clysm
+(deftest text-autospace-min-content
+  ;; 16px: 1/8 em is 2px.  A word that may break anywhere: its widest
+  ;; character with the space next to it
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif;text-autospace:normal'>
+<div id=a style='width:min-content;word-break:break-all'>A約B</div>
+<div id=b style='width:min-content;word-break:break-all;text-autospace:no-autospace'>A約B</div>")))
+    (is-equal '(0 18) (span-box browser "a"))
+    (is-equal '(0 16) (span-box browser "b"))))

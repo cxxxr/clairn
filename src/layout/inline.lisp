@@ -2053,13 +2053,23 @@ under edge.  Returns the content height."
     (values min max)))
 
 (defun widest-char-width (segment)
-  (let ((widest 0d0))
+  "The widest character of SEGMENT, with the space of text-autospace next
+to it (as Chrome counts it)."
+  (let ((widest 0d0) (lead 0d0))
     (dolist (part (seg-parts segment) widest)
       (case (part-kind part)
         (:text
-         (let* ((box (part-box part)) (font (box-font box)) (text (box-text box)))
-           (loop for i from (part-start part) below (part-end part)
-                 do (setf widest (max widest (clairn.platform:char-width font (char text i)))))))
+         (let* ((box (part-box part)) (font (box-font box)) (text (box-text box))
+                (end (part-end part)))
+           (if (= (part-start part) end)
+               ;; the space at the start of a box: before the next character
+               (incf lead (part-autospace part))
+               (loop for i from (part-start part) below end
+                     do (setf widest (max widest
+                                          (+ (clairn.platform:char-width font (char text i))
+                                             lead
+                                             (if (= i (1- end)) (part-autospace part) 0d0)))
+                              lead 0d0)))))
         (:atomic (setf widest (max widest (part-width part))))))))
 
 (defun atomic-intrinsic-width (box)
