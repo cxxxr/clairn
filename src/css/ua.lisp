@@ -298,6 +298,7 @@ ELEMENT."
           ;; SVG presentation attributes that matter to us
           (let ((fill (clairn.dom:get-attribute element "fill"))
                 (stroke (clairn.dom:get-attribute element "stroke"))
+                (opacity (clairn.dom:get-attribute element "opacity"))
                 (width (clairn.dom:get-attribute element "width"))
                 (height (clairn.dom:get-attribute element "height")))
             (when fill
@@ -305,6 +306,10 @@ ELEMENT."
             (when stroke
               (add "stroke" (parse-longhand "stroke"
                                             (split-on-ws (component-values-from-string stroke)))))
+            (when opacity
+              ;; (the opacity of the box of an <svg>)
+              (add "opacity" (parse-longhand "opacity"
+                                             (split-on-ws (component-values-from-string opacity)))))
             (when (string= (clairn.dom:element-local-name element) "svg")
               ;; (the document element of an SVG document fills the
               ;; viewport: its width and height default to 100%)

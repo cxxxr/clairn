@@ -277,3 +277,14 @@
 
 (defun concat-base64 (prefix octets)
   (concatenate 'string prefix (clairn.canvas:base64-encode octets)))
+
+#-clysm
+(deftest svg-opacity-attribute-is-the-opacity-of-its-box
+  ;; as in Chrome: the opacity attribute of the outer <svg> fades its
+  ;; box, the border too, and the picture is not faded again
+  (let ((browser (clairn.browser.tests::open-test-browser
+                  "<body style='margin:0'><svg width=60 height=60 opacity=0.5 style='display:block;border:2px solid black'><rect width=50 height=50 fill=blue /></svg>")))
+    (is (color-near-p (clairn.browser.tests::page-pixel browser 1 1) 127 127 127))
+    (is (color-near-p (clairn.browser.tests::page-pixel browser 20 20) 127 127 255))
+    (is-equal "0.5" (clairn.browser.tests::browser-js
+                     browser "getComputedStyle(document.querySelector('svg')).opacity"))))

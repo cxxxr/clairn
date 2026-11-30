@@ -1448,119 +1448,126 @@ file; NIL for none (svg-paint.lisp).")
 (defvar *svg-cache* (make-hash-table :test 'equal)
   "SVG text and size -> image.")
 
+;;; True while the markup of an <svg> that has a box is written: the box
+;;; is Clairn's, with the opacity of the root (its opacity attribute is a
+;;; presentation attribute, ua.lisp), which the rasterizer would apply
+;;; again (svg-markup, media.lisp).
+(defvar *svg-root-box* nil)
+
 (defun svg-element-image (element style width height)
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached), or
 at that size in device px when the page is zoomed."
-  (let* ((zoom (let ((ratio clairn.css:*device-pixel-ratio*))
-                 (if (<= (* width height ratio ratio) 16000000) ratio 1)))
-         (zoomed-width (* width zoom)) (zoomed-height (* height zoom))
-         (color (clairn.css:color-string (svref style clairn.css:+color+)))
-         (fill (svref style clairn.css:+fill+)))
-    (labels ((prepared (text)
-               ;; the root needs the namespace; colors come from CSS
-               (let* ((close (position #\> text))
-                      (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
-                                    (if (search "xmlns:xlink" text) ""
-                                        " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
-                                    (if (and (clairn.css:color-p fill)
-                                             (not (clairn.dom:get-attribute element "fill")))
-                                        (format nil " fill=\"~A\"" (clairn.css:color-string fill))
-                                        "")
-                                    (format nil " color=\"~A\"" color)
-                                    (subseq text 4 close)
-                                    (subseq text close)))
-                      (out (make-string-output-stream)) (start 0))
-                 ;; currentColor is not known to every rasterizer
-                 (loop
-                   (let ((pos (search "currentColor" text :start2 start :test #'char-equal)))
-                     (write-string text out :start start :end (or pos (length text)))
-                     (if pos
-                         (progn (write-string color out) (setf start (+ pos 12)))
-                         (return))))
-                 (get-output-stream-string out)))
-             (rasterize (text)
-               (clairn.platform:decode-svg (string-to-utf8 text) zoomed-width zoomed-height))
-             (zoomed-overlay (o)
-               (list* (first o) (second o)
-                      (svg-multiply (list zoom 0d0 0d0 zoom 0d0 0d0) (third o))
-                      (cdddr o)))
-             (zoomed (segment)
-               ;; (a segment of SVG-MARKUP, its clips in device px)
-               (destructuring-bind (clip shapes &optional op overlays) segment
-                 (list (svg-scale-clip clip zoom)
-                       shapes
-                       (if (eq (first op) :pop)
-                           (cons :pop
-                                 (mapcar (lambda (e)
-                                           (if (eq (first e) :filter)
-                                               (list :filter (second e)
-                                                     (svg-multiply
-                                                      (list zoom 0d0 0d0 zoom 0d0 0d0)
-                                                      (third e)))
-                                               e))
-                                         (rest op)))
-                           op)
-                       (mapcar #'zoomed-overlay overlays))))
-             (draw-overlay (layer o &optional clip)
-               (destructuring-bind (kind node matrix opacity &optional path viewport) o
-                 (if (eq kind :image)
-                     (draw-svg-image-element layer node matrix opacity
-                                             (clairn.dom:node-document element) clip nil)
-                     (draw-svg-text-placement
-                      layer node matrix opacity path viewport
-                      :fill (if (clairn.css:color-p fill) fill nil)
-                      :color (svref style clairn.css:+color+))))))
-      ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
-      ;; with its viewBox applied)
-      (multiple-value-bind (markup segments late) (svg-markup element width height)
-        (let* ((text (prepared markup))
-               (key (list text (round zoomed-width) (round zoomed-height))))
-          (multiple-value-bind (cached found) (gethash key *svg-cache*)
-            (if found
-                cached
-                (progn
-                  (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
-                  (setf (gethash key *svg-cache*)
-                        (handler-case
-                            (let* ((document (clairn.dom:node-document element))
-                                   (segmented (and (not (clairn.platform:svg-clip-supported-p))
-                                                   (svg-segments-affordable-p
-                                                    segments zoomed-width zoomed-height markup)))
-                                   ;; the images drawn with the segments
-                                   (overlaid (and segmented
-                                                  (loop for s across segments
-                                                        append (mapcar #'second (fourth s)))))
-                                   (image
-                                     (if segmented
-                                         ;; the rasterizer does not clip: each
-                                         ;; segment on its own, clipped here,
-                                         ;; with the images and text in it
-                                         ;; drawn over it
-                                         (svg-segments-image
-                                          (if (= zoom 1) segments (map 'vector #'zoomed segments))
-                                          zoomed-width zoomed-height
-                                          (lambda (i)
-                                            (rasterize (prepared (svg-markup element width
-                                                                             height i))))
-                                          (lambda (layer overlays clip)
-                                            (dolist (o overlays)
-                                              (draw-overlay layer o clip))))
-                                         (rasterize text))))
-                              (when (and image (not (clairn.platform:svg-image-supported-p))
-                                         (svg-has-image-p element))
-                                (draw-svg-images image element document overlaid))
-                              (when image
-                                ;; the texts drawn over the picture (all of
-                                ;; them when it is in one piece)
-                                (dolist (o (append
-                                            (and (not segmented)
-                                                 (loop for s across segments
-                                                       append (remove :image (reverse (fourth s))
-                                                                      :key #'first)))
-                                            late))
-                                  (draw-overlay image (if (= zoom 1) o (zoomed-overlay o)))))
-                              image)
-                          (error () nil)))))))))))
+  (let ((*svg-root-box* t))
+    (let* ((zoom (let ((ratio clairn.css:*device-pixel-ratio*))
+                   (if (<= (* width height ratio ratio) 16000000) ratio 1)))
+           (zoomed-width (* width zoom)) (zoomed-height (* height zoom))
+           (color (clairn.css:color-string (svref style clairn.css:+color+)))
+           (fill (svref style clairn.css:+fill+)))
+      (labels ((prepared (text)
+                 ;; the root needs the namespace; colors come from CSS
+                 (let* ((close (position #\> text))
+                        (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                                      (if (search "xmlns:xlink" text) ""
+                                          " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+                                      (if (and (clairn.css:color-p fill)
+                                               (not (clairn.dom:get-attribute element "fill")))
+                                          (format nil " fill=\"~A\"" (clairn.css:color-string fill))
+                                          "")
+                                      (format nil " color=\"~A\"" color)
+                                      (subseq text 4 close)
+                                      (subseq text close)))
+                        (out (make-string-output-stream)) (start 0))
+                   ;; currentColor is not known to every rasterizer
+                   (loop
+                     (let ((pos (search "currentColor" text :start2 start :test #'char-equal)))
+                       (write-string text out :start start :end (or pos (length text)))
+                       (if pos
+                           (progn (write-string color out) (setf start (+ pos 12)))
+                           (return))))
+                   (get-output-stream-string out)))
+               (rasterize (text)
+                 (clairn.platform:decode-svg (string-to-utf8 text) zoomed-width zoomed-height))
+               (zoomed-overlay (o)
+                 (list* (first o) (second o)
+                        (svg-multiply (list zoom 0d0 0d0 zoom 0d0 0d0) (third o))
+                        (cdddr o)))
+               (zoomed (segment)
+                 ;; (a segment of SVG-MARKUP, its clips in device px)
+                 (destructuring-bind (clip shapes &optional op overlays) segment
+                   (list (svg-scale-clip clip zoom)
+                         shapes
+                         (if (eq (first op) :pop)
+                             (cons :pop
+                                   (mapcar (lambda (e)
+                                             (if (eq (first e) :filter)
+                                                 (list :filter (second e)
+                                                       (svg-multiply
+                                                        (list zoom 0d0 0d0 zoom 0d0 0d0)
+                                                        (third e)))
+                                                 e))
+                                           (rest op)))
+                             op)
+                         (mapcar #'zoomed-overlay overlays))))
+               (draw-overlay (layer o &optional clip)
+                 (destructuring-bind (kind node matrix opacity &optional path viewport) o
+                   (if (eq kind :image)
+                       (draw-svg-image-element layer node matrix opacity
+                                               (clairn.dom:node-document element) clip nil)
+                       (draw-svg-text-placement
+                        layer node matrix opacity path viewport
+                        :fill (if (clairn.css:color-p fill) fill nil)
+                        :color (svref style clairn.css:+color+))))))
+        ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
+        ;; with its viewBox applied)
+        (multiple-value-bind (markup segments late) (svg-markup element width height)
+          (let* ((text (prepared markup))
+                 (key (list text (round zoomed-width) (round zoomed-height))))
+            (multiple-value-bind (cached found) (gethash key *svg-cache*)
+              (if found
+                  cached
+                  (progn
+                    (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
+                    (setf (gethash key *svg-cache*)
+                          (handler-case
+                              (let* ((document (clairn.dom:node-document element))
+                                     (segmented (and (not (clairn.platform:svg-clip-supported-p))
+                                                     (svg-segments-affordable-p
+                                                      segments zoomed-width zoomed-height markup)))
+                                     ;; the images drawn with the segments
+                                     (overlaid (and segmented
+                                                    (loop for s across segments
+                                                          append (mapcar #'second (fourth s)))))
+                                     (image
+                                       (if segmented
+                                           ;; the rasterizer does not clip: each
+                                           ;; segment on its own, clipped here,
+                                           ;; with the images and text in it
+                                           ;; drawn over it
+                                           (svg-segments-image
+                                            (if (= zoom 1) segments (map 'vector #'zoomed segments))
+                                            zoomed-width zoomed-height
+                                            (lambda (i)
+                                              (rasterize (prepared (svg-markup element width
+                                                                               height i))))
+                                            (lambda (layer overlays clip)
+                                              (dolist (o overlays)
+                                                (draw-overlay layer o clip))))
+                                           (rasterize text))))
+                                (when (and image (not (clairn.platform:svg-image-supported-p))
+                                           (svg-has-image-p element))
+                                  (draw-svg-images image element document overlaid))
+                                (when image
+                                  ;; the texts drawn over the picture (all of
+                                  ;; them when it is in one piece)
+                                  (dolist (o (append
+                                              (and (not segmented)
+                                                   (loop for s across segments
+                                                         append (remove :image (reverse (fourth s))
+                                                                        :key #'first)))
+                                              late))
+                                    (draw-overlay image (if (= zoom 1) o (zoomed-overlay o)))))
+                                image)
+                            (error () nil))))))))))))
 
 (setf clairn.layout:*frame-hit-test*
       (lambda (element x y)

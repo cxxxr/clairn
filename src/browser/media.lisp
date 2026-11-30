@@ -761,7 +761,11 @@ With a SEGMENT number, only the shapes of that segment are written."
                     ((and width (= depth 0))
                      ;; the root at its size
                      (write-string "<svg" out)
-                     (attributes node '("width" "height" "viewBox" "preserveAspectRatio" "xmlns"))
+                     (attributes node (if *svg-root-box*
+                                          '("width" "height" "viewBox" "preserveAspectRatio"
+                                            "xmlns" "opacity")
+                                          '("width" "height" "viewBox" "preserveAspectRatio"
+                                            "xmlns")))
                      (format out " width=\"~D\" height=\"~D\">" (max 1 (round width))
                              (max 1 (round height)))
                      (viewport node node 0d0 0d0 width height (1+ depth) (children node))
