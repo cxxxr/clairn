@@ -777,6 +777,17 @@ per em), so advances are exact and are scaled to px here."
              (incf width (shaped-advance g)))
            width))))
 
+(defparameter *families-without-average-width*
+  '("American Typewriter" "Arial Hebrew" "Chalkboard" "Cochin" "Corsiva Hebrew" "Courier"
+    "Euphemia UCAS" "Geneva" "Gill Sans" "Hei" "Helvetica" "Hoefler Text" "InaiMathi" "Kai"
+    "Lucida Grande" "Marker Felt" "Monaco" "Mshtakan" "New Peninim MT" "Osaka" "Raanana"
+    "STHeiti" "Symbol" "Times" "Apple Braille" "Apple LiGothic" "Apple LiSung"
+    "Apple Symbols" "AppleGothic" "AppleMyungjo" "#GungSeo" "#HeadLineA" "#PCMyungjo"
+    "#PilGi")
+  "The families whose average character width a text field does not use
+(Chrome's kFontFamiliesWithInvalidCharWidth, compared case-sensitively with
+the first family that font-family names).")
+
 (defun text-control-width (font size)
   "The content width in px of a one-line text field that shows SIZE
 characters of FONT, as Chrome sizes it: SIZE average characters (OS/2
@@ -784,7 +795,8 @@ xAvgCharWidth) and the difference between the widest and the average one
 (the head table's xMax - xMin, rounded), rounded up to a whole px.  The
 average counts as rounded when that makes it larger (Chrome's widths at
 each font size from 8 to 40px fit this).  Fonts whose average is that of
-full-width characters (CJK fonts) count the width of \"0\" instead."
+full-width characters (CJK fonts), and the families that Chrome lists in
+*families-without-average-width*, count the width of \"0\" instead."
   (let* ((face (sized-face-face (first (font-data-faces (font-data font)))))
          (pointer (face-pointer face))
          (os2 (%ft-get-sfnt-table pointer 2))
@@ -795,7 +807,10 @@ full-width characters (CJK fonts) count the width of \"0\" instead."
                       (* scale (cffi:mem-ref os2 :int16 2))
                       0d0)))
     (if (or (not (face-scalable face)) (zerop average)
-            (and (plusp zero) (> average (* 1.7d0 zero))))
+            (and (plusp zero) (> average (* 1.7d0 zero)))
+            (let ((family (first (font-families font))))
+              (and (stringp family)
+                   (member family *families-without-average-width* :test #'string=))))
         (fceiling (* size zero))
         (let ((average (max average (fround average)))
               (widest (fround (* scale (- (cffi:mem-ref pointer :long 120)

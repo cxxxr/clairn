@@ -206,6 +206,20 @@
     (is (/= #xFFFFFF (page-pixel browser 1 81)))))
 
 #-clysm
+(deftest text-fields-in-listed-families-use-the-width-of-zero
+  ;; Chrome does not use the average character width of the families in
+  ;; its list (Helvetica, Times, ...; the first family named, compared
+  ;; case-sensitively): SIZE times the width of "0", without the widest
+  ;; character.  The widths are Chrome's.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<input id=a style='font-size:16px;font-family:Helvetica'>
+<input id=b style='font-size:16px;font-family:helvetica'>
+<input id=c style='font-size:16px;font-family:Arial, Helvetica'>")))
+    (is-equal "186 215 215"
+              (browser-js browser "a.offsetWidth + ' ' + b.offsetWidth + ' ' + c.offsetWidth"))))
+
+#-clysm
 (deftest z-index-and-opacity-of-inline-boxes
   ;; an inline box that is positioned or makes a stacking context is a
   ;; layer: its z-index takes it over a later positioned box, a negative
