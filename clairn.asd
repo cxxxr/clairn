@@ -371,4 +371,5 @@
                (:file "bidi")
                (:file "cjk-spacing")
                (:file "xml-documents")
-               (:file "borders")))
+               (:file "borders")
+               (:file "small-caps")))

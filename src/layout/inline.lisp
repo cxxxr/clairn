@@ -31,7 +31,15 @@
   (autospace 0d0 :type double-float)
   ;; true when that space is between two characters of the same text: it
   ;; is dropped where a line breaks after the part
-  (autospace-inner nil))
+  (autospace-inner nil)
+  ;; of a text part drawn in another font than its box's: the smaller font
+  ;; of the lowercase letters in synthesized small capitals
+  (font nil))
+
+(declaim (inline text-part-font))
+(defun text-part-font (part)
+  "The font the text PART is measured and drawn with."
+  (or (part-font part) (box-font (part-box part))))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -389,6 +397,15 @@ white space as its white-space property says."
                                     (or (box-text box) ""))
                                 (sref style +text-transform+))))
          (font (style-font style))
+         ;; font-variant-caps: small capitals, synthesized as Chrome does
+         ;; for a font without them: the letters that are made uppercase
+         ;; are drawn 0.7 times the size (all-small-caps: every letter)
+         (caps (case (sref style +font-variant-caps+)
+                 ((:small-caps :petite-caps) :small)
+                 ((:all-small-caps :all-petite-caps) :all)
+                 (t nil)))
+         (small-font (and caps (style-font style 0.7d0)))
+         (small nil)                    ; the current part is in SMALL-FONT
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
          (out (make-array (length raw) :element-type 'character :fill-pointer 0))
@@ -405,7 +422,8 @@ white space as its white-space property says."
                ;; the characters of OUT from PART-START are one text part;
                ;; NEXT: the character that follows it in the same text;
                ;; TRIM: the part is one punctuation character set half-width
-               (let ((end (length out)))
+               (let ((end (length out))
+                     (font (if small small-font font)))
                  (when (> end part-start)
                    (let ((width (+ (clairn.platform:text-width font out part-start end)
                                    (* letter-spacing (- end part-start))
@@ -421,6 +439,7 @@ white space as its white-space property says."
                          (part nil))
                      (setf part (make-part :text box part-start end width))
                      (setf (part-trim part) trim)
+                     (when small (setf (part-font part) small-font))
                      ;; text of other scripts may be drawn with fonts that
                      ;; are taller: with line-height normal the line grows
                      (when (and (eq (sref style +line-height+) :normal)
@@ -546,6 +565,14 @@ white space as its white-space property says."
                    (let ((part (make-part :text box at at space)))
                      (setf (part-autospace part) space)
                      (push part *word-parts*))))
+               (when caps
+                 ;; a lowercase letter is drawn as a smaller uppercase one,
+                 ;; in a part of its own font
+                 (let ((smaller (if (eq caps :all) (both-case-p c) (lower-case-p c))))
+                   (unless (eq smaller small)
+                     (end-part)
+                     (setf small smaller))
+                   (setf c (char-upcase c))))
                (cond (trim
                       ;; the character is a part of its own, in the same word
                       (end-part (and *last-char* (autospace-class (char-code *last-char*)) c))
@@ -764,7 +791,7 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
                      (t
                       ;; pieces of one level each
                       (let* ((box (part-box part))
-                             (font (box-font box))
+                             (font (text-part-font part))
                              (text (box-text box))
                              (letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
                              (pieces '())
@@ -780,6 +807,7 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
                                                       font text start end)
                                                      (* letter-spacing (- end start))))))
                                      (setf (part-level piece) (svref levels (+ index i -1))
+                                           (part-font piece) (part-font part)
                                            (part-ascent piece) (part-ascent part)
                                            (part-descent piece) (part-descent part))
                                      (push piece pieces)
@@ -1029,7 +1057,7 @@ soft wrap: not the first line, nor one after a forced break)."
                    (t nil))))
         segment
         (let* ((box (part-box part))
-               (font (box-font box))
+               (font (text-part-font part))
                (text (box-text box))
                (start (part-start part))
                (end (part-end part))
@@ -1043,6 +1071,7 @@ soft wrap: not the first line, nor one after a forced break)."
                                       (+ (* 0.5d0 width) letter-spacing)))
                      (pieces (list half)))
                 (setf (part-trim half) :open
+                      (part-font half) (part-font part)
                       (part-level half) (part-level part)
                       (part-ascent half) (part-ascent part)
                       (part-descent half) (part-descent part))
@@ -1056,6 +1085,7 @@ soft wrap: not the first line, nor one after a forced break)."
                                                (clairn.platform:text-width font text start end)
                                                (* letter-spacing (- end start)))))))
                     (setf (part-level rest) (part-level part)
+                          (part-font rest) (part-font part)
                           (part-autospace rest) (part-autospace part)
                           (part-ascent rest) (part-ascent part)
                           (part-descent rest) (part-descent part))
@@ -1082,7 +1112,7 @@ it does not fit."
           ((and (eq (part-kind part) :text) (> (+ used (part-width part)) available))
            ;; cut this text part
            (let* ((box (part-box part))
-                  (font (box-font box))
+                  (font (text-part-font part))
                   (text (box-text box))
                   (letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
                   (start (part-start part))
@@ -1134,6 +1164,8 @@ it does not fit."
                                       (* letter-spacing (- end start)))))))
                (setf (part-level first-piece) (part-level part)
                      (part-level second-piece) (part-level part)
+                     (part-font first-piece) (part-font part)
+                     (part-font second-piece) (part-font part)
                      (part-autospace second-piece) (part-autospace part))
                (push first-piece head)
                (setf rest (if (< cut (part-end part))
@@ -1195,12 +1227,13 @@ hyphen part to show after it at the end of a line, or NIL."
                (end (part-end text)))
           (when (and string (> end (part-start text))
                      (= (char-code (char string (1- end))) #xAD))
-            (let* ((font (box-font box))
+            (let* ((font (text-part-font text))
                    (hyphen (string (code-char #x2010)))
                    (part (make-part :text box end end
                                     (+ (clairn.platform:text-width font hyphen)
                                        (px (sref (box-style box) +letter-spacing+) 0d0)))))
               (setf (part-text part) hyphen
+                    (part-font part) (part-font text)
                     (part-level part) (part-level text))
               part)))))))
 
@@ -1642,6 +1675,7 @@ CONTAINER): positions the fragments and aligns them."
                           (eq (frag-box previous) box)
                           (null (part-text part))
                           (null (frag-text previous))
+                          (eq (frag-font previous) (text-part-font part))
                           ;; (punctuation set half-width is drawn alone)
                           (null (part-trim part))
                           (null (frag-trim previous))
@@ -1660,7 +1694,8 @@ CONTAINER): positions the fragments and aligns them."
                                             :height (+ ascent descent)
                                             :baseline (- shift)
                                             :start (part-start part) :end (part-end part)
-                                            :font font :trim (part-trim part)
+                                            :font (text-part-font part)
+                                            :trim (part-trim part)
                                             :text (part-text part)
                                             :level (part-level part))))
                        (push frag frags)
@@ -2166,7 +2201,7 @@ to it (as Chrome counts it)."
     (dolist (part (seg-parts segment) widest)
       (case (part-kind part)
         (:text
-         (let* ((box (part-box part)) (font (box-font box)) (text (box-text box))
+         (let* ((box (part-box part)) (font (text-part-font part)) (text (box-text box))
                 (end (part-end part)))
            (if (= (part-start part) end)
                ;; the space at the start of a box: before the next character

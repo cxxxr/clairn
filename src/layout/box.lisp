@@ -324,15 +324,17 @@ font-stretch is set by the platform, within the font-stretch of the
               (push (cons (cdr tag) (cdr setting)) variations))))))
     (nreverse variations)))
 
-(defun style-font (style)
-  "The platform font for the computed STYLE."
+(defun style-font (style &optional (scale 1))
+  "The platform font for the computed STYLE, its size times SCALE (the
+lowercase letters of synthesized small capitals)."
   (let ((families (sref style +font-family+))
          (weight (let ((w (sref style +font-weight+))) (if (realp w) w 400)))
          (italic (not (eq (sref style +font-style+) :normal)))
          (size (let ((size (sref style +font-size+)))
-                 (if (and (plusp size) (< size *minimum-font-size*))
-                     *minimum-font-size*
-                     size)))
+                 (* scale
+                    (if (and (plusp size) (< size *minimum-font-size*))
+                        *minimum-font-size*
+                        size))))
          (adjust (sref style +font-size-adjust+)))
     (when (and (realp adjust) (plusp adjust) (plusp size))
       ;; font-size-adjust: scale so that the x-height is ADJUST times the size
