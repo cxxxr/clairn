@@ -161,6 +161,16 @@ shown as they end."
               (list (window-pixel browser 320 45) (window-pixel browser 10 20)))))
 
 #-clysm
+(deftest offsets-leave-out-transforms
+  ;; offsetLeft, offsetTop, offsetWidth and offsetHeight are where the
+  ;; layout puts the box: without its transform and its ancestors' (as in
+  ;; Chrome).  They had the translation of the transform in them.
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0}</style><div id=a style='width:100px;height:50px;transform:translateX(10px)'>x</div><div id=p style='position:relative;margin-left:50px;width:200px;height:100px;transform:translate(5px,7px) rotate(30deg)'><div id=b style='margin-left:20px;width:100px;height:50px;transform:translate(3px,4px) scale(2)'></div></div>")))
+    (is-equal "0 10 50 50 200 20 0 100 50 p"
+              (browser-js browser "[a.offsetLeft, a.getBoundingClientRect().left, p.offsetLeft, p.offsetTop, p.offsetWidth, b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight, b.offsetParent.id].join(' ')"))))
+
+#-clysm
 (deftest page-scrolls-across
   ;; a page wider than the window scrolls across: the wheel, the right
   ;; key and scrollTo; scrollX, the rectangles, what is hit and what is

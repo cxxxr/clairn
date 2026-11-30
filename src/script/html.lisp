@@ -599,14 +599,22 @@ space at its start too."
     "animationstart" "volumechange" "waiting" "wheel" "readystatechange"
     "fullscreenchange" "fullscreenerror" "gotpointercapture" "lostpointercapture"))
 
+(defun layout-rect (host element)
+  "x y w h of the border box of ELEMENT without the transforms (page coordinates)."
+  (let ((rect (funcall (host-element-metric host) element :layout-rect)))
+    (if (consp rect)
+        (values-list rect)
+        (funcall (host-element-rect host) element))))
+
 (defun offset-values (element)
   "offsetLeft, offsetTop, offsetWidth, offsetHeight and the offsetParent."
   (let ((host (node-host element)))
     (funcall (host-flush-layout host))
-    (multiple-value-bind (x y w h) (funcall (host-element-rect host) element)
+    ;; (where the layout puts the boxes: without their transforms)
+    (multiple-value-bind (x y w h) (layout-rect host element)
       (let ((parent (funcall (host-element-metric host) element :offset-parent)))
         (if (element-p parent)
-            (multiple-value-bind (px py) (funcall (host-element-rect host) parent)
+            (multiple-value-bind (px py) (layout-rect host parent)
               ;; (as if the scroll containers up to the parent were not
               ;; scrolled; those inside the parent do not move an absolute
               ;; or fixed element, whose containing block the parent is)

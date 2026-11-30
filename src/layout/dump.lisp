@@ -83,12 +83,12 @@ its own: what it draws (*SVG-ELEMENT-RECT*), placed in the box of the
                       (list (+ x scroll-x) (+ y scroll-y) w h)
                       (list x y w h)))))))))))
 
-(defun element-rect (element &key (scroll-x 0d0) (scroll-y 0d0))
+(defun element-rect (element &key (scroll-x 0d0) (scroll-y 0d0) (transforms t))
   "x, y, width, height of ELEMENT's border box in page coordinates with
 the page scrolled by SCROLL-X, SCROLL-Y (getBoundingClientRect plus the
 scroll): a box inside a fixed box moves with the scroll.  For an element
 drawn in an inline <svg>, the box of what it draws.  Zeros when it has no
-box."
+box.  TRANSFORMS NIL: without the transforms of ELEMENT and its ancestors."
   (let ((box (element-box element)))
     (if box
         (multiple-value-bind (x y w h) (box-absolute-rect box)
@@ -110,7 +110,11 @@ box."
                 (declare (ignore ry))
                 (setf x rx w (box-width ruby)))))
           ;; the boxes that a transform scales, rotates or skews
-          (multiple-value-setq (x y w h) (transformed-box-rect box x y w h))
+          (if transforms
+              (multiple-value-setq (x y w h) (transformed-box-rect box x y w h))
+              (multiple-value-bind (dx dy) (box-transform-shift-total box)
+                (decf x dx)
+                (decf y dy)))
           (if (inside-fixed-p box)
               (values (+ x scroll-x) (+ y scroll-y) w h)
               (values x y w h)))
@@ -119,6 +123,22 @@ box."
           (if rect
               (values-list rect)
               (values 0d0 0d0 0d0 0d0))))))
+
+(defun box-transform-shift-total (box)
+  "How far the transforms of BOX and of its containers move it, as the
+layout adds them to the positions of the boxes (SHIFT-BY-TRANSFORM): dx dy."
+  (let ((dx 0d0) (dy 0d0))
+    (do ((b box (box-container b)))
+        ((null b) (values dx dy))
+      (let ((shift (getf (box-plist b) :transform-shift)))
+        (when shift
+          (incf dx (car shift))
+          (incf dy (cdr shift)))))))
+
+(defun element-layout-rect (element &key (scroll-x 0d0) (scroll-y 0d0))
+  "As ELEMENT-RECT, without the transforms of ELEMENT and its ancestors:
+where the layout puts its border box (offsetLeft, offsetWidth ...)."
+  (element-rect element :scroll-x scroll-x :scroll-y scroll-y :transforms nil))
 
 (defun dump-boxes (root &optional (out *standard-output*) (depth 0))
   "Print the box tree under ROOT with the page coordinates of each box."
