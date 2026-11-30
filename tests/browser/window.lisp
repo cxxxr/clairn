@@ -2707,24 +2707,25 @@ draws (those of :image and :mask items, and of masks of :layer items)."
   ;; a frame is drawn and hit as far as it is scrolled; a selection
   ;; dragged in it scrolls it (the moves go to it, also outside it), and
   ;; within 20 px of its edge too (as Chrome); one from the page scrolls
-  ;; the page
+  ;; the page (the scroll events of the scrollTo before come in a task:
+  ;; wait for them before the log is emptied)
   (let ((lines (script-output
                 (test-data-url
                  (format nil "<body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>top</p><iframe id=f style='border:0;display:block;width:300px;height:100px' srcdoc=\"<body style='margin:0;font:16px/20px sans-serif'>~{<p style=margin:0>inner ~D</p>~}\"></iframe>~{<p style='margin:0'>line ~D</p>~}<script>var fw, log = []; onload = () => { fw = f.contentWindow; fw.onscroll = () => log.push('f' + fw.scrollY) }; onscroll = () => log.push('w' + scrollY)</script></body>"
                          (loop for i below 30 collect i) (loop for i below 100 collect i)))
                 '("wait 50"
-                  "eval fw.scrollTo(0, 100); log.length = 0; ''"
+                  "eval fw.scrollTo(0, 100); ''" "wait 30" "eval log.length = 0; ''"
                   "mouse-down 20 66" "mouse-up 20 66"
                   "eval fw.getSelection().anchorNode.data"
-                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "eval fw.scrollTo(0, 0); ''" "wait 30" "eval log.length = 0; ''"
                   "mouse-down 20 66" "mouse-move 20 186" "wait 50"
                   "eval [log.join(' '), scrollY, fw.getSelection().focusNode.data].join()"
                   "mouse-up 20 186" "click 600 500"
-                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "eval fw.scrollTo(0, 0); ''" "wait 30" "eval log.length = 0; ''"
                   "mouse-down 20 66" "mouse-move 20 150" "wait 50"
                   "eval log.join(' ')"
                   "mouse-up 20 150" "click 600 500"
-                  "eval fw.scrollTo(0, 0); log.length = 0; ''"
+                  "eval fw.scrollTo(0, 0); ''" "wait 30" "eval log.length = 0; ''"
                   "mouse-down 20 300" "mouse-move 20 640" "wait 50"
                   "eval [log.join(' '), fw.scrollY].join()"
                   "mouse-up 20 640"))))
@@ -2771,6 +2772,17 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                   "<!doctype html><body style='margin:0;height:2000px'><div style='height:50px'>top</div><iframe id=f style='border:0;width:300px;height:200px;display:block' srcdoc=\"<body style='margin:0;height:1000px'><div id=a style='height:30px'>aaa</div><div id=b style='height:30px'>bbb</div>\"></iframe>")))
     (is-equal "b,b BODY HTML,bbb,30,30,20,20,0,10,b"
               (browser-js browser "var d = f.contentDocument, b = d.getElementById('b'); [d.elementFromPoint(10, 40).id, d.elementsFromPoint(10, 40).map(e => e.id || e.nodeName).join(' '), d.caretPositionFromPoint(2, 40).offsetNode.data, b.getClientRects()[0].top, b.offsetTop, (d.documentElement.scrollTop = 20, d.documentElement.scrollTop), f.contentWindow.scrollY, scrollY, b.getBoundingClientRect().top, d.elementFromPoint(10, 15).id].join()"))))
+
+#-clysm
+(deftest scroll-events-of-scripts-come-later-once
+  ;; as Chrome (#213): scrollTo and scrollTop = ... fire no event in the
+  ;; call; scroll and scrollend come later, once a target however often
+  ;; it was scrolled, in the order of the scrolls, the page's first, then
+  ;; those of its frames
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='height:3000px'><iframe id=f srcdoc=\"<body style='height:2000px'>\"></iframe><div id=s style='overflow:auto;height:50px'><div style='height:500px'></div></div><div id=s2 style='overflow:auto;height:50px'><div style='height:500px'></div></div><script>log = []; onload = () => { var fw = f.contentWindow; fw.onscroll = () => log.push('f' + fw.scrollY); fw.onscrollend = () => log.push('fe'); onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); s.onscroll = () => log.push('s'); s.onscrollend = () => log.push('se'); s2.onscroll = () => log.push('s2'); s2.onscrollend = () => log.push('s2e'); fw.scrollTo(0, 10); fw.scrollTo(0, 5000); s.scrollTop = 20; s2.scrollTop = 5; s.scrollTop = 30; scrollTo(0, 10); scrollTo(0, 30); log.push('sync') }</script>")
+                (list "wait 100" "eval log.join()"))))
+    (is-equal '("sync,s,se,s2,s2e,p30,pe,f1866,fe") (remove "" lines :test #'string=))))
 
 #-clysm
 (deftest dragging-the-selected-text

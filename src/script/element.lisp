@@ -130,23 +130,40 @@ element whose overflow is visible."
             (note-element-scroll element)))))))
 
 (defun note-element-scroll (element &optional (window *window*))
-  "ELEMENT (a scroll container) was scrolled: as Chrome, a scroll event and
-then a scrollend event go to it in a task, once however many times it was
-scrolled before that."
+  "ELEMENT (a scroll container, or the document of WINDOW for its viewport)
+was scrolled: as Chrome, a scroll event and then a scrollend event go to
+it later, once however many times it was scrolled before that (those at
+the document bubble to the window).  One task fires them for all the
+windows of the frame tree, the page first, then its frames in tree order
+(as the rendering step of HTML), each in the order they were scrolled."
   (when window
     (schedule-lazy-image-check window)
-    (let ((pending (wdata :scrolled-elements window)))
-      (unless (member element pending)
-        (unless pending
+    (unless (member element (wdata :scrolled-elements window))
+      (push element (wdata :scrolled-elements window))
+      (let ((top (first (frame-tree-windows window))))
+        (unless (wdata :scroll-events-queued top)
+          (setf (wdata :scroll-events-queued top) t)
           (queue-task (lambda ()
-                        (let ((elements (reverse (wdata :scrolled-elements))))
-                          (setf (wdata :scrolled-elements) nil)
-                          (dolist (e elements) (fire-event e "scroll"))
-                          ;; (a smooth scroll that goes on ends later)
-                          (dolist (e elements)
-                            (unless (smooth-scroll-of e) (fire-event e "scrollend")))))
-                      window))
-        (push element (wdata :scrolled-elements window))))))
+                        (setf (wdata :scroll-events-queued top) nil)
+                        (dolist (w (frame-tree-windows top))
+                          (unless (window-closed w)
+                            (fire-scroll-events w))))
+                      top))))))
+
+(defun fire-scroll-events (window)
+  "The scroll and scrollend events of the targets scrolled in WINDOW (NOTE-ELEMENT-SCROLL)."
+  (let ((targets (reverse (wdata :scrolled-elements window))))
+    (when targets
+      (setf (wdata :scrolled-elements window) nil)
+      (with-window (window)
+        (dolist (e targets)
+          (let ((bubbles (document-p e)))
+            (fire-event e "scroll" :bubbles bubbles)
+            ;; (a smooth scroll that goes on ends later)
+            (unless (smooth-scroll-of (if bubbles :viewport e))
+              (fire-event e "scrollend" :bubbles bubbles))))
+        (when (some #'document-p targets)
+          (js-entry (call-helper "layoutChanged")))))))
 
 ;;; ---- smooth scrolling
 
@@ -268,9 +285,9 @@ X, Y (as far as it goes)."
                 (let ((changed (not (and (= nx cx) (= ny cy)))))
                   (when changed (setf (smooth-moved s) t))
                   (setf (smooth-x s) nx (smooth-y s) ny)
-                  ;; (the scrollend of a scroll container that moved comes
-                  ;; with its last scroll: NOTE-ELEMENT-SCROLL)
-                  (when (and done (smooth-moved s) (or (eq target :viewport) (not changed)))
+                  ;; (the scrollend of a scroll container or viewport that
+                  ;; moved comes with its last scroll: NOTE-ELEMENT-SCROLL)
+                  (when (and done (smooth-moved s) (not changed))
                     (queue-task (lambda ()
                                   (if (eq target :viewport)
                                       (fire-event (window-document *window*) "scrollend"

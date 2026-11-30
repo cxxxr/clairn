@@ -2026,10 +2026,9 @@ True when the page took the key (the window should not use it)."
     (fire-event (or node window) type :bubbles bubbles :cancelable cancelable)))
 
 (defun notify-scroll (window)
-  (with-window (window)
-    (fire-event (window-document window) "scroll" :bubbles t)
-    (schedule-lazy-image-check window)
-    (js-entry (call-helper "layoutChanged"))))
+  "The viewport of WINDOW was scrolled: scroll at its document in a task,
+with those of its scroll containers (NOTE-ELEMENT-SCROLL)."
+  (note-element-scroll (window-document window) window))
 
 (defun notify-resize (window)
   (with-window (window)
