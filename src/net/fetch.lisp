@@ -531,18 +531,21 @@ origin to another, nothing from https to http.  NIL when none is sent."
 (scripts, fonts, fetch() and XMLHttpRequest).")
 
 (defun request-headers (url &key (method "GET") headers referrer (destination :document)
-                                tainted-origin)
+                                tainted-origin (referer-from referrer))
   "The headers of a request for URL: HEADERS, then Accept (unless HEADERS
 have one), Referer and Origin.  REFERRER is the URL of the document that
 makes the request (NIL for one that the user typed).  DESTINATION is
 :document, :iframe, :image, :style, :script, :font or :empty (fetch() and
 XMLHttpRequest, which are CORS requests: Origin goes to another origin).
 TAINTED-ORIGIN: the request was redirected from another origin than the
-document's (Fetch: a redirect-tainted origin), so an Origin sent is null."
+document's (Fetch: a redirect-tainted origin), so an Origin sent is null.
+REFERER-FROM: the URL that Referer is made from, when it is not REFERRER
+(after redirects: the Referer of the request before), or :NONE."
   (let* ((url (as-url url))
          (client (and referrer (as-url referrer)))
          (client-origin (and client (url-origin client)))
-         (referer (and client (request-referrer client url)))
+         (referer (and referer-from (not (eq referer-from :none))
+                       (request-referrer referer-from url)))
          (origin
            (and client-origin (string/= client-origin "null")
                 (cond ((and (eq destination :empty)
@@ -589,6 +592,9 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
                   url))
          (referrer (and referrer (as-url referrer)))
          (client-origin (and referrer (url-origin referrer)))
+         ;; (Fetch) the referrer of the request: at each redirect, what the
+         ;; Referer of the request before was (an origin stays an origin)
+         (referer-from referrer)
          (tainted nil))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
@@ -607,12 +613,13 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
                       url :site-for-cookies site-for-cookies
                           :context (and (null site-for-cookies)
                                         (navigation-cookie-context url method initiator))))
-             ;; (the Referer of each request of the redirects is for its URL)
              (request-headers (append (request-headers url :method method :headers headers
                                                            :referrer referrer
+                                                           :referer-from referer-from
                                                            :destination destination
                                                            :tainted-origin tainted)
                                       (and cookie (list (cons "Cookie" cookie)))))
+             (referer (cdr (assoc "Referer" request-headers :test #'ascii-equal)))
              (response (funcall (or *http-transport* #'http-request)
                                 url :method method :headers request-headers :body body))
              (status (response-status response)))
@@ -636,7 +643,10 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
                               (string/= (url-origin next) (url-origin url))
                               (string/= client-origin (url-origin url)))
                      (setf tainted t))
-                   (setf url next)))
+                   (setf url next
+                         referer-from (cond ((null referrer) nil)
+                                            (referer (or (parse-url referer) :none))
+                                            (t :none)))))
                 (t (return response))))))))
 
 ;;; ---- which encoding a document is in

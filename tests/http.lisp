@@ -267,6 +267,31 @@
       (is-equal "lax=1; strict=1" (cookie "https://www.example.com/r"))
       (is-equal "lax=1" (cookie "https://www.example.com/s" :initiator "https://other.org/a")))))
 
+(deftest the-referer-stays-an-origin-after-a-redirect-to-another-origin
+  ;; as Chrome (Fetch: the request's referrer is what the Referer of the
+  ;; request before was): back at the document's origin after a redirect
+  ;; through another, the Referer is still the origin; from https to http
+  ;; it is dropped and not sent again to https
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://a.example/1" 302 ("location" . "https://b.example/2"))
+                             ("https://b.example/2" 302 ("location" . "https://a.example/3"))
+                             ("https://a.example/4" 302 ("location" . "https://a.example/5"))
+                             ("https://a.example/6" 302 ("location" . "http://a.example/7"))
+                             ("http://a.example/7" 302 ("location" . "https://a.example/8")))
+                           log)))
+    (fetch "https://a.example/1" :referrer "https://a.example/page")
+    (is-equal '("https://a.example/page" "https://a.example/" "https://a.example/")
+              (mapcar (lambda (url) (logged-header log url "Referer"))
+                      '("https://a.example/1" "https://b.example/2" "https://a.example/3")))
+    (fetch "https://a.example/4" :referrer "https://a.example/page")
+    (is-equal "https://a.example/page" (logged-header log "https://a.example/5" "Referer"))
+    (fetch "https://a.example/6" :referrer "https://a.example/page")
+    (is-equal '(nil nil)
+              (mapcar (lambda (url) (logged-header log url "Referer"))
+                      '("http://a.example/7" "https://a.example/8")))))
+
 (deftest origin-is-null-after-a-redirect-from-another-origin
   ;; (Fetch) a request redirected from a URL of another origin than the
   ;; document's has a tainted origin: Origin: null; the Referer stays
