@@ -144,7 +144,20 @@ string (or a symbol key), LENGTH its number of expected arguments."
                              (realm-function-shape realm)
                              (function-shape-for proto))
                   :slots (vector length (function-name-for-key name))
-                  :call function :realm realm :data data))
+                  :call (native-in-realm function realm) :realm realm :data data))
+
+(defun native-in-realm (function realm)
+  "FUNCTION, the behaviour of a native function of REALM (see NATIVE), that
+runs in REALM when the code of another realm calls it: the objects and the
+exceptions it makes are those of REALM."
+  (declare (function function))
+  (let ((vm *vm*))
+    (lambda (fn this argc a0 a1 a2 a3 rest)
+      (if (and (vm-multi-realm vm) (not (eq *realm* realm)))
+          (call-in-realm realm
+                         (lambda () (funcall function fn this argc a0 a1 a2 a3 rest))
+                         t)
+          (funcall function fn this argc a0 a1 a2 a3 rest)))))
 
 (defun function-shape-for (proto)
   "The shape of a function with the properties length and name whose
@@ -167,7 +180,7 @@ PROTOTYPE becomes its prototype property (and gets a constructor property)."
                                        (declare (ignore this))
                                        (funcall function fn :undefined argc a0 a1 a2 a3 rest)))
                                  :realm realm :proto proto)))
-    (setf (fn-construct f) function)
+    (setf (fn-construct f) (native-in-realm function realm))
     (when prototype
       (put f "prototype" prototype prototype-attrs)
       (put prototype "constructor" f +attr-hidden+))

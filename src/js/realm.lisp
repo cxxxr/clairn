@@ -158,6 +158,26 @@ and column and the name of the source.  NIL otherwise."
                    "")))
     (values message stack)))
 
+(defun call-in-realm (realm thunk &optional native)
+  "Call THUNK, the body of a function of REALM called from the code of
+another realm, with REALM current, as the embedder enters it (its window).
+NATIVE: the function is a built-in one (the caller is still the incumbent)."
+  (declare (function thunk))
+  (let ((*realm* realm)
+        (enter (realm-enter realm)))
+    (if enter
+        (funcall (the function enter) thunk native)
+        (funcall thunk))))
+
+(defmacro with-function-realm ((vm realm &optional native) &body body)
+  "BODY, the body of a function of REALM: in REALM when it is not the
+current one (once more than one realm has been made)."
+  `(flet ((%body () ,@body))
+     (declare (inline %body))
+     (if (and (vm-multi-realm ,vm) (not (eq *realm* ,realm)))
+         (call-in-realm ,realm #'%body ,native)
+         (%body))))
+
 (defun call-with-realm (realm function)
   (if (and *in-javascript* (eq realm *realm*))
       (funcall function)

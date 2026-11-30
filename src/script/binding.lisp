@@ -526,12 +526,23 @@ be called inside (see JS-ENTRY)."
 
 (defvar *draining-frames* nil)
 
+(defun queue-window (window)
+  "The window whose realm holds the microtask queue of WINDOW: the top
+window of its page (see MAKE-WINDOW)."
+  (let ((w window))
+    (loop while (and (wdata :parent-window w)
+                     (realm-hook (window-realm w) :microtask-realm))
+          do (setf w (wdata :parent-window w)))
+    w))
+
 (defun microtask-checkpoint (window)
-  "Run the microtasks of WINDOW, then those that the frames of its page (and
-its parents) queued meanwhile: a function of a frame called by the page
-queues its jobs in the realm of the frame (HTML: the frames share one
-microtask queue)."
-  (%microtask-checkpoint window)
+  "Run the microtasks of the page of WINDOW (its windows share one queue),
+then those that windows of the page whose realm keeps its own queue (a
+removed frame) queued meanwhile."
+  (let ((top (queue-window window)))
+    (if (or (eq top window) (window-closed top))
+        (%microtask-checkpoint window)
+        (with-window (top) (%microtask-checkpoint top))))
   (unless *draining-frames*
     (let ((*draining-frames* t))
       (loop repeat 1000
@@ -601,17 +612,27 @@ uses the queue of the realm directly: see docs/js-engine-requests.md.)"
   (setf (step-budget) 200000
         (interrupt-hook) #'watchdog))
 
+(defvar *script-entries* 0
+  "The scripts and callbacks running (JS-ENTRY), of any window: a frame's
+callback that the script of the page calls (or the reverse) is not the end
+of a script, and the shared microtask queue waits for the outer one.")
+
+(defun javascript-running-p ()
+  (plusp *script-entries*))
+
 (defun call-js-entry (function)
   (clairn.stages:with-stage (:script)
-    (let ((window *window*))
+    (let ((window *window*)
+          (outer *script-entries*))
       (when (zerop (window-depth window)) (arm-watchdog window))
       (incf (window-depth window))
       (let ((result
-              (unwind-protect
-                   (catching-js-exceptions ((funcall function))
-                     (lambda (e) (report-exception e) :undefined))
-                (decf (window-depth window)))))
-        (when (zerop (window-depth window))
+              (let ((*script-entries* (1+ outer)))
+                (unwind-protect
+                     (catching-js-exceptions ((funcall function))
+                       (lambda (e) (report-exception e) :undefined))
+                  (decf (window-depth window))))))
+        (when (and (zerop (window-depth window)) (zerop outer))
           (microtask-checkpoint window))
         result))))
 

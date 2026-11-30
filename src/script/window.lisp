@@ -839,6 +839,9 @@ URLs; what the user does goes through the window all the same."
           (parent
            (setf (wdata :parent-window window) parent)
            (push window (wdata :frames parent))
+           ;; (HTML: the windows of a page share one microtask queue, that
+           ;; of the top window here)
+           (setf (realm-hook realm :microtask-realm) (window-realm parent))
            (with-window (window)
              ;; (their WindowProxy, asked for when a script reads them: the
              ;; tab of the top is not there yet)
@@ -1297,6 +1300,26 @@ the document, then pageshow (persisted); then what waited runs."
 
 (defun install-realm-hooks (window)
   (let ((realm (window-realm window)))
+    ;; a function of this window called by the script of another (a frame,
+    ;; its parent) works for this window: its DOM, its DOMExceptions, its
+    ;; microtasks.  A built-in one, as a member of Window, keeps the
+    ;; caller as the incumbent (the source of postMessage)
+    ;; (what a built-in one gives back is seen from the caller: this
+    ;; window as its WindowProxy, the WindowProxy of the caller as its
+    ;; global object)
+    (setf (clairn.js::realm-enter realm)
+          (lambda (thunk native)
+            (declare (function thunk))
+            (let* ((caller *window*)
+                   (value (let ((*calling-window* (if native caller nil))
+                                (*window* window)
+                                (clairn.loop:*loop* (window-loop window)))
+                            (funcall thunk))))
+              (cond ((or (not native) (null caller) (eq caller window)) value)
+                    ((eq value (window-js window)) (window-js-for window caller))
+                    ((and (js-object-p value) (eq (proxy-window value) caller))
+                     (window-js caller))
+                    (t value)))))
     (setf (realm-hook realm :uncaught-exception)
           (lambda (value) (report-exception value)))
     (setf (realm-hook realm :structured-clone)
@@ -1357,11 +1380,13 @@ value).  An exception is signalled as JS-CONDITION."
     (let ((result :undefined) (failed nil))
       (when (zerop (window-depth window)) (arm-watchdog window))
       (incf (window-depth window))
-      (unwind-protect
-           (setf result (catching-js-exceptions ((evaluate source :name name))
-                          (lambda (e) (setf failed (list e)) :undefined)))
-        (decf (window-depth window)))
-      (when (zerop (window-depth window)) (microtask-checkpoint window))
+      (let ((*script-entries* (1+ *script-entries*)))
+        (unwind-protect
+             (setf result (catching-js-exceptions ((evaluate source :name name))
+                            (lambda (e) (setf failed (list e)) :undefined)))
+          (decf (window-depth window))))
+      (when (and (zerop (window-depth window)) (not (javascript-running-p)))
+        (microtask-checkpoint window))
       (when failed
         (error 'js-condition :value (first failed)
                              :message (describe-exception (first failed)) :stack ""))

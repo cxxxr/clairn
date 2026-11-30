@@ -356,6 +356,9 @@
   (modules (make-hash-table :test 'equal))
   (module-loader nil)                   ; (lambda (specifier referrer-name)) -> (values source name)
   (hooks nil)                           ; plist of embedder hooks
+  ;; NIL, or (lambda (thunk native)): how the embedder enters this realm
+  ;; when a function of it is called from another (see CALL-IN-REALM)
+  (enter nil)
   (time-zone-offset-hook nil)
   (data nil))
 

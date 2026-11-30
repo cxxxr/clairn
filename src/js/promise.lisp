@@ -7,11 +7,20 @@
 
 (defun enqueue-microtask (thunk &optional (realm *realm*))
   "Queue the Lisp function THUNK (no arguments) as a microtask.  A realm
-with the hook :microtask-realm (another realm) queues it there: the realm
-of a removed frame, whose own queue no longer runs."
-  (loop repeat 8
-        for next = (getf (realm-hooks realm) :microtask-realm)
-        while next do (setf realm next))
+with the hook :microtask-realm (another realm) queues it there (the frames
+of a page share the queue of its top realm; a removed frame queues in the
+realm of the page); the job then runs in its own realm all the same."
+  (let ((origin realm))
+    (loop repeat 8
+          for next = (getf (realm-hooks realm) :microtask-realm)
+          while next do (setf realm next))
+    (unless (eq realm origin)
+      (let ((job thunk))
+        (declare (function job))
+        (setf thunk (lambda ()
+                      (if (eq *realm* origin)
+                          (funcall job)
+                          (call-in-realm origin job)))))))
   (let ((cell (list thunk)))
     (if (realm-microtasks-tail realm)
         (setf (cdr (realm-microtasks-tail realm)) cell)

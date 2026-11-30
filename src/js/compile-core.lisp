@@ -704,8 +704,10 @@ the function."
                         ;; a function of another realm runs in its own realm
                         (when (and (vm-multi-realm vm) (not (eq *realm* realm)))
                           (return-from entry
-                            (let ((*realm* realm))
-                              (funcall (the function self) fn this argc a0 a1 a2 a3 rest))))
+                            (call-in-realm realm
+                                           (lambda ()
+                                             (funcall (the function self)
+                                                      fn this argc a0 a1 a2 a3 rest)))))
                         (let ((env (make-array size :initial-element :undefined))
                               (d (vm-depth vm)))
                           (declare (type (integer 0 100000) d))

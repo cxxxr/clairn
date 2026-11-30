@@ -617,3 +617,31 @@ test window for the URL and pushes it on the list in the cons OPENED."
   (let ((w (make-test-window "<p>x</p>")))
     (clairn.script::note-user-activation w)
     (is-equal "null,false,null" (js w "[String(window.open('https://example.com/')), window.closed, String(window.opener)].join()"))))
+
+(deftest frame-function-realm
+  ;; a function of a frame called by the page runs in the frame's realm:
+  ;; the objects and the exceptions it makes are the frame's (#112)
+  (js-all "<!doctype html><body><iframe></iframe></body>"
+    "var fw = frames[0]; fw.eval('function mk() { return {} } function bad() { null.x } function rng() { return document.createRange() } async function af() { await 0; return [] }'); 'x'" "x"
+    "Object.getPrototypeOf(fw.mk()) === fw.Object.prototype" "true"
+    "try { fw.bad() } catch (e) { (e instanceof fw.TypeError) + ',' + (e instanceof TypeError) }" "true,false"
+    "fw.rng() instanceof fw.Range" "true"
+    "var r = new fw.Range(); r.selectNodeContents(fw.document.body); try { r.insertNode(fw.document) } catch (e) { (e instanceof fw.DOMException) + ',' + (e instanceof DOMException) + ',' + e.name }"
+    "true,false,HierarchyRequestError"
+    "Object.getPrototypeOf(fw.JSON.parse('{}')) === fw.Object.prototype" "true"
+    "out = []; fw.af().then(a => out.push(a instanceof fw.Array, a instanceof Array)); 'x'" "x"
+    "out.join()" "true,false")
+  ;; the page's promise resolved by a frame: the page goes on as the page
+  ;; (the source of its postMessage is the page)
+  (js-all "<!doctype html><body></body>"
+    "function mk() { const f = document.createElement('iframe');
+       f.srcdoc = \"<script>onmessage = e => { parent.out.push('got ' + (e.source === window.parent)); if (e.data === 'call') parent.r(); };<\" + \"/script>\";
+       document.body.append(f); return new Promise(r => { f.onload = () => r(f.contentWindow); }); }
+     window.out = [];
+     (async () => { const a = await mk(), b = await mk();
+       const p = new Promise(res => { window.r = res; }); a.postMessage('call', '*'); await p; b.postMessage('after', '*'); })(); 'x'" "x"
+    "out.join()" "got true,got true")
+  ;; the frames of a page share one microtask queue (as Chrome)
+  (js-all "<!doctype html><body><iframe></iframe></body>"
+    "out = []; const ac = new frames[0].AbortController(); ac.signal.addEventListener('abort', () => out.push('abort')); const p = new ReadableStream({ pull() { return new Promise(() => {}); } }).pipeTo(new WritableStream(), { signal: ac.signal }); ac.abort(); out.push('after'); p.catch(e => out.push(e.name)); Promise.resolve().then(() => out.push('t1')).then(() => out.push('t2')); frames[0].Promise.resolve().then(() => out.push('f1')); 'x'" "x"
+    "out.join()" "abort,after,t1,f1,t2,AbortError"))

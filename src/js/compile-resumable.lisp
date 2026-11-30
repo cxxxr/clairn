@@ -915,7 +915,8 @@ continue when the awaited promise settles."
          (*suspend-memo* (make-hash-table :test 'eq))
          (generator (code-generator code))
          (async (code-async code))
-         (vm *vm*))
+         (vm *vm*)
+         (realm (ctx-realm *ctx*)))
     (multiple-value-bind (body-fn resumable) (compile-rstatements body)
       (flet ((make-env (fn this argc a0 a1 a2 a3 rest)
                (let ((env (make-array size :initial-element :undefined)))
@@ -930,6 +931,7 @@ continue when the awaited promise settles."
         (cond
           ((and generator async)
            (lambda (fn this argc a0 a1 a2 a3 rest)
+            (with-function-realm (vm realm)
              (let* ((env (make-env fn this argc a0 a1 a2 a3 rest))
                     (co (make-coroutine :async-generator))
                     (g (make-generator-object fn co)))
@@ -940,17 +942,19 @@ continue when the awaited promise settles."
                          (root-shape (realm-async-generator-prototype (function-realm fn))))))
                (setf (co-ret co) ret
                      (co-start co) (make-body-starter co body-fn resumable env ret))
-               g)))
+               g))))
           (generator
            (lambda (fn this argc a0 a1 a2 a3 rest)
+            (with-function-realm (vm realm)
              (let* ((env (make-env fn this argc a0 a1 a2 a3 rest))
                     (co (make-coroutine :generator))
                     (g (make-generator-object fn co)))
                (setf (co-ret co) ret
                      (co-start co) (make-body-starter co body-fn resumable env ret))
-               g)))
+               g))))
           (t
            (lambda (fn this argc a0 a1 a2 a3 rest)
+            (with-function-realm (vm realm)
              (let ((promise (new-promise))
                    (co (make-coroutine :async))
                    (depth (vm-depth vm))
@@ -962,4 +966,4 @@ continue when the awaited promise settles."
                       (reject-promise promise (vm-exception vm)))
                      (t
                       (async-step co (make-body-starter co body-fn resumable env ret))))
-               promise))))))))
+               promise)))))))))
