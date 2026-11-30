@@ -109,7 +109,28 @@
       ? text.replace(/([、。，．「」『』（）〔〕［］｛｝〈〉《》【】〘〙〖〗〝〟：；・　“‘”’])(?=[、。，．「」『』（）〔〕［］｛｝〈〉《》【】〘〙〖〗〝〟：；・　“‘”’])/g, '$1\\u2060')
       : text;
   },
+  // The canvas does not kern CJK text (kana pairs of Noto Sans CJK), which
+  // a page does: two or more such characters are measured in the page.
   measure(font, text) {
+    if (text.length > 1 && typeof document !== 'undefined' && document.body
+        && !font.includes('clairn features ') && /[\\u2e80-\\uffff]/.test(text)) {
+      if (!this.kernProbe) {
+        const span = document.createElement('span');
+        span.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;left:-9999px;top:0;'
+          + 'text-autospace:no-autospace;text-spacing-trim:space-all';
+        document.body.appendChild(span);
+        this.kernProbe = span;
+      }
+      const span = this.kernProbe;
+      if (span.clairnFont !== font) { span.style.font = font; span.clairnFont = font; }
+      span.textContent = text;
+      // (the page's width is in 1/64 px: the canvas's unless they differ more)
+      const page = span.getBoundingClientRect().width, own = this.canvasMeasure(font, text);
+      return Math.abs(page - own) < 0.05 ? own : page;
+    }
+    return this.canvasMeasure(font, text);
+  },
+  canvasMeasure(font, text) {
     const mc = this.measuring();
     if (font !== this.current) { mc.font = font; this.current = font; }
     return mc.measureText(this.featureText(font, text)).width;
