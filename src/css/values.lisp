@@ -86,6 +86,7 @@ devicePixelRatio)."
 (defstruct gradient
   (kind :linear)             ; :linear :radial :conic
   (repeating nil)
+  (prefixed nil)             ; true for -webkit-linear-gradient() and the like
   (args nil)                 ; direction / shape arguments (component values, parsed)
   (stops '())                ; list of (color . position or NIL); (:hint . position)
   (prelude nil)              ; the direction / shape as written (a string), or NIL
@@ -852,12 +853,13 @@ conic one; NIL when VALUE is not one."
               (t nil)))
       (parse-length-percentage value)))
 
-(defun linear-direction-p (values)
+(defun linear-direction-p (values &optional legacy)
   "Are VALUES the direction of a linear-gradient: an angle or to and one
-or two sides?"
-  (if (ident-is (first values) "to")
+or two sides?  When LEGACY (-webkit-linear-gradient), an angle or one or
+two sides without to."
+  (if (or (ident-is (first values) "to") (and legacy (ident-p (first values))))
       (let ((sides (mapcar (lambda (v) (and (ident-p v) (ascii-downcase (ident-name v))))
-                           (rest values))))
+                           (if legacy values (rest values)))))
         (and sides (null (cddr sides))
              (every (lambda (side) (member side '("left" "right" "top" "bottom")
                                            :test #'equal))
@@ -871,14 +873,33 @@ or two sides?"
                  (let ((d (and (token-dimension-p v) (dimension-value v))))
                    (and d (member (dim-unit d) *angle-units*))))))))
 
+(defun gradient-prelude-string (kind values)
+  "The CSS text of VALUES, the direction or the shape of a gradient of
+KIND, as getComputedStyle gives it: an angle in degrees (a 0 that is an
+angle too)."
+  (let ((previous nil))
+    (format nil "~{~A~^ ~}"
+            (mapcar (lambda (value)
+                      (let ((d (and (token-dimension-p value) (dimension-value value))))
+                        (prog1
+                            (cond ((and d (member (dim-unit d) *angle-units*))
+                                   (concat (format-px (dim-px d)) "deg"))
+                                  ((and (token-number-p value) (zerop (cdr value))
+                                        (or (and (eq kind :linear) (null (rest values)))
+                                            (and previous (ident-is previous "from"))))
+                                   "0deg")
+                                  (t (serialize-component-values (list value))))
+                          (setf previous value))))
+                    values))))
+
 (defun parse-gradient (name args)
-  (let* ((repeating (string-prefix-p "repeating-" name))
-         (base (if repeating (subseq name 10) name))
-         (prefixed (string-prefix-p "-webkit-" base))
-         (base (if prefixed (subseq base 8) base))
+  (let* ((prefixed (string-prefix-p "-webkit-" name))
+         (base (if prefixed (subseq name 8) name))
+         (repeating (string-prefix-p "repeating-" base))
+         (base (if repeating (subseq base 10) base))
          (kind (cond ((string= base "linear-gradient") :linear)
                      ((string= base "radial-gradient") :radial)
-                     ((string= base "conic-gradient") :conic)
+                     ((and (string= base "conic-gradient") (not prefixed)) :conic)
                      (t (return-from parse-gradient nil))))
          (parts (split-on-comma args))
          (first-args nil)
@@ -890,14 +911,16 @@ or two sides?"
       (unless (and first (parse-color (first first)))
         (setf first-args (split-on-ws first))
         (pop parts)))
-    (unless prefixed
-      (multiple-value-bind (method rest) (parse-color-interpolation first-args)
-        (when (eq method :invalid) (return-from parse-gradient nil))
-        (setf interpolation method)
-        (when method
-          (setf first-args rest)))
-      (when (and (eq kind :linear) first-args (not (linear-direction-p first-args)))
-        (return-from parse-gradient nil)))
+    (multiple-value-bind (method rest) (parse-color-interpolation first-args)
+      ;; (as Chrome, -webkit-linear-gradient() takes a color space, which
+      ;; getComputedStyle leaves out; -webkit-radial-gradient() does not)
+      (when (or (eq method :invalid) (and method prefixed (not (eq kind :linear))))
+        (return-from parse-gradient nil))
+      (setf interpolation method)
+      (when method
+        (setf first-args rest)))
+    (when (and (eq kind :linear) first-args (not (linear-direction-p first-args prefixed)))
+      (return-from parse-gradient nil))
     (dolist (part parts)
       (let* ((values (split-on-ws part))
              (color (and values (parse-color (first values)))))
@@ -919,20 +942,19 @@ or two sides?"
               (t (return-from parse-gradient nil)))))
     (and stops
          (not (eq (car (first stops)) :hint))
-         (make-gradient :kind kind :repeating repeating
+         (make-gradient :kind kind :repeating repeating :prefixed prefixed
                         :prelude (let ((direction
                                          (and first-args
-                                              (format nil "~{~A~^ ~}"
-                                                      (mapcar (lambda (v)
-                                                                (serialize-component-values
-                                                                 (list v)))
-                                                              first-args)))))
-                                   (if interpolation
-                                       (format nil "~@[~A ~]in ~(~A~)~:[ ~(~A~) hue~;~*~]"
-                                               direction (car interpolation)
-                                               (eq (cdr interpolation) :shorter)
-                                               (cdr interpolation))
-                                       direction))
+                                              (gradient-prelude-string kind first-args))))
+                                   (cond
+                                     (prefixed
+                                      (or direction (if (eq kind :linear) "top" "center")))
+                                     (interpolation
+                                      (format nil "~@[~A ~]in ~(~A~)~:[ ~(~A~) hue~;~*~]"
+                                              direction (car interpolation)
+                                              (eq (cdr interpolation) :shorter)
+                                              (cdr interpolation)))
+                                     (t direction)))
                         :args (parse-gradient-args kind first-args)
                         :interpolation (or interpolation (and (not legacy) '(:oklab . :shorter)))
                         :stops (nreverse stops)))))
@@ -1102,19 +1124,25 @@ properties get them) separated by spaces, and commas followed by one."
 (defun gradient-string (gradient)
   "The CSS text of GRADIENT, as getComputedStyle gives it."
   (let ((prelude (gradient-prelude gradient)))
-    (format nil "~:[~;repeating-~]~(~A~)-gradient(~@[~A, ~]~{~A~^, ~})"
-            (gradient-repeating gradient) (gradient-kind gradient)
+    (flet ((position-string (position)
+             ;; the angle of a conic gradient's stop is in degrees
+             (if (and (floatp position) (eq (gradient-kind gradient) :conic))
+                 (concat (format-px position) "deg")
+                 (serialize-value position))))
+    (format nil "~:[~;-webkit-~]~:[~;repeating-~]~(~A~)-gradient(~@[~A, ~]~{~A~^, ~})"
+            (gradient-prefixed gradient) (gradient-repeating gradient) (gradient-kind gradient)
             (and prelude
                  (not (and (eq (gradient-kind gradient) :linear)
+                           (not (gradient-prefixed gradient))
                            (member prelude '("to bottom" "180deg") :test #'string=)))
                  prelude)
             (mapcar (lambda (stop)
                       (cond
-                        ((eq (car stop) :hint) (serialize-value (cdr stop)))
+                        ((eq (car stop) :hint) (position-string (cdr stop)))
                         ((cdr stop)
-                         (concat (serialize-value (car stop)) " " (serialize-value (cdr stop))))
+                         (concat (serialize-value (car stop)) " " (position-string (cdr stop))))
                         (t (serialize-value (car stop)))))
-                    (gradient-stops gradient)))))
+                    (gradient-stops gradient))))))
 
 (defun serialize-value (value)
   "CSS text of a computed VALUE."

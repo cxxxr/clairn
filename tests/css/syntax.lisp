@@ -477,6 +477,39 @@
     (is (null (text "linear-gradient(red 30deg, blue)")))
     (is (null (text "linear-gradient(10%, red, blue)")))))
 
+(deftest gradient-angles-and-prefixes
+  ;; as Chrome's getComputedStyle (#195): the angles of a conic gradient's
+  ;; stops in degrees, -webkit- gradients with their prefix, a
+  ;; -webkit-linear-gradient() takes a color space (which is not printed),
+  ;; a -webkit-radial-gradient() does not
+  (flet ((text (css)
+           (let ((g (clairn.css:parse-image
+                     (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
+             (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+    (is-equal "conic-gradient(rgb(255, 0, 0) 10deg, rgb(0, 0, 255) 180deg)"
+              (text "conic-gradient(red 10deg, blue 0.5turn)"))
+    (is-equal "conic-gradient(from 360deg, rgb(255, 0, 0) 0deg, 25%, rgb(0, 0, 255) 1.8deg)"
+              (text "conic-gradient(from 1turn, red 0, 25%, blue 2grad)"))
+    (is-equal "linear-gradient(360deg, rgb(255, 0, 0), rgb(0, 0, 255))"
+              (text "linear-gradient(1turn, red, blue)"))
+    (is-equal "-webkit-linear-gradient(top, rgb(255, 0, 0), rgb(0, 0, 255))"
+              (text "-webkit-linear-gradient(in oklch, red, blue)"))
+    (is-equal '(:oklch . :shorter)
+              (clairn.css::gradient-interpolation
+               (clairn.css:parse-image
+                (first (clairn.css::parse-component-values
+                        (clairn.css::tokenize "-webkit-linear-gradient(left in oklch, red, blue)"))))))
+    (is-equal "-webkit-linear-gradient(left, rgb(255, 0, 0), rgb(0, 0, 255))"
+              (text "-webkit-linear-gradient(left in oklch, red, blue)"))
+    (is-equal "-webkit-repeating-linear-gradient(0deg, rgb(255, 0, 0), rgb(0, 0, 255) 20px)"
+              (text "-webkit-repeating-linear-gradient(0, red, blue 20px)"))
+    (is-equal "-webkit-radial-gradient(center, rgb(255, 0, 0), rgb(0, 0, 255))"
+              (text "-webkit-radial-gradient(red, blue)"))
+    (is (null (text "-webkit-radial-gradient(in oklch, red, blue)")))
+    (is (null (text "-webkit-linear-gradient(in foo, red, blue)")))
+    (is (null (text "-webkit-linear-gradient(to right, red, blue)")))
+    (is (null (text "-webkit-conic-gradient(red, blue)")))))
+
 (deftest computed-value-shapes
   (let ((d (styled "<!doctype html><div id=a>a</div><div id=b>b</div><input id=c type=checkbox>"
                    :css "#a { --x: #000; --y:  1.50  .5em ; box-shadow: inset 1px 2px 3px 4px red, 0 0 1px blue;
