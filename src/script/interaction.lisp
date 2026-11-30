@@ -56,8 +56,12 @@ is dispatched.  Returns what CANCEL-ACTIVATION needs to undo it."
   "Follow the link ELEMENT in its target (context.lisp).  USER-NEW-TAB: the
 user asked for a new tab (:background, :foreground) with a modifier key or
 the middle button."
+  ;; (the link is followed from the window of its document: one in a frame,
+  ;; also when a script of the parent clicks it; its URL is resolved there,
+  ;; and the frame's document is the referrer)
   (let ((href (get-attribute element "href"))
-        (download (get-attribute element "download")))
+        (download (get-attribute element "download"))
+        (*window* (or (document-window (node-document element)) *window*)))
     (when href
       (if (and download (not user-new-tab))
           ;; the browser saves the file; the page stays

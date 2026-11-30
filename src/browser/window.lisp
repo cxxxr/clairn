@@ -466,9 +466,15 @@ pages of Yahoo! JAPAN have one, from their advertisements.)"
   (when (page-window page)
     (clairn.script:destroy-window (page-window page)))
   (setf (browser-cached browser) (remove page (browser-cached browser)))
-  (loop for entry across (browser-history browser)
-        do (when (eq (fourth entry) page)
-             (setf (fourth entry) nil))))
+  (let ((referrer (page-navigation-referrer page)))
+    (loop for entry across (browser-history browser)
+          do (when (eq (fourth entry) page)
+               ;; (the referrer stays with the entry: ENTRY-REFERRER)
+               (when referrer
+                 (loop while (< (length entry) 8)
+                       do (setf (cdr (last entry)) (list nil)))
+                 (setf (nth 7 entry) referrer))
+               (setf (fourth entry) nil)))))
 
 (defun leave-page (browser page)
   "PAGE is no longer shown: it goes to the back/forward cache when it can,
@@ -580,6 +586,13 @@ of the page that navigates)."
                           (error (e)
                             (use-zoom browser old-zoom)
                             (error e)))))
+             ;; the referrer is kept: going back to the page, or reloading
+             ;; it, sends the Referer again (and the same SameSite cookies)
+             (let ((referrer (getf request :referrer)))
+               (setf (getf (page-data page) :navigation-referrer)
+                     (if (or (null referrer) (stringp referrer))
+                         referrer
+                         (clairn.url:url-string referrer))))
              (when (and (clairn.url:url-fragment url)
                         (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
@@ -690,7 +703,8 @@ of the page that navigates)."
            (restore-cached-page browser index))
           ((let ((*load-history-position* (cons (length history) index))
                  (*restore-form-state* (sixth entry)))
-             (browser-load browser (first entry) (second entry)))
+             (browser-load browser (first entry) (second entry)
+                           :referrer (entry-referrer entry)))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
            (when (fifth entry)
@@ -698,6 +712,15 @@ of the page that navigates)."
            (trim-page-cache browser)
            (adopt-load-history browser)
            t))))))
+
+(defun page-navigation-referrer (page)
+  "The URL string of the page that navigated to PAGE, or NIL (BROWSER-LOAD)."
+  (and page (getf (page-data page) :navigation-referrer)))
+
+(defun entry-referrer (entry)
+  "The referrer of the history ENTRY: of its page, or kept when the page
+was let go (FORGET-PAGE)."
+  (or (page-navigation-referrer (fourth entry)) (nth 7 entry)))
 
 (defun browser-back (browser) (browser-go browser -1))
 (defun browser-forward (browser) (browser-go browser 1))
@@ -716,7 +739,8 @@ of the page that navigates)."
         (setf (browser-page browser) nil)
         (let* ((loaded (let ((*load-history-position*
                                (cons (max 1 (length history)) (max 0 index))))
-                         (browser-load browser url scroll)))
+                         (browser-load browser url scroll
+                                       :referrer (page-navigation-referrer old))))
                (new (and loaded (browser-page browser))))
           ;; as Chrome: the entries of the old document are those of the
           ;; new one (going back to one of them is within the document)

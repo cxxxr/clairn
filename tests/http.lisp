@@ -176,6 +176,93 @@
     (is (not (clairn.net::same-site-p (cookie-url "https://a.co.jp/")
                                       (cookie-url "https://b.co.jp/"))))))
 
+;;; a fake network: *HTTP-TRANSPORT* answers from a table and keeps the requests
+
+(defun fake-transport (routes log)
+  "A transport for *HTTP-TRANSPORT*: ROUTES is a list of (URL-string status
+. headers); LOG, a cons whose car collects (URL-string method . headers)."
+  (lambda (url &key (method "GET") headers body)
+    (declare (ignore body))
+    (let* ((key (clairn.url:url-string url :fragment nil))
+           (route (or (assoc key routes :test #'string=) (list key 200))))
+      (push (list* key method headers) (car log))
+      (make-response :status (second route) :reason "OK" :url url
+                     :headers (cddr route) :body (make-octets 0)))))
+
+(defun logged-header (log url name)
+  "The header NAME of the last request for URL in LOG (FAKE-TRANSPORT)."
+  (let ((entry (find url (car log) :key #'first :test #'string=)))
+    (and entry (cdr (assoc name (cddr entry) :test #'string=)))))
+
+(deftest registrable-domain-by-the-public-suffix-list
+  (is-equal '("example.com" "example.co.jp" "metro.tokyo.jp" "alice.github.io"
+              "www.ck" "a.b.ck" "city.kawasaki.jp" "com" "co.jp" "192.168.0.1"
+              "example.co.uk" "example.xn--q9jyb4c")
+            (mapcar #'registrable-domain
+                    '("www.example.com" "a.b.example.co.jp" "www.metro.tokyo.jp"
+                      "alice.github.io" "www.ck" "a.b.ck" "www.city.kawasaki.jp" "com"
+                      "co.jp" "192.168.0.1" "example.co.uk." "www.example.xn--q9jyb4c")))
+  (is (not (same-site-p (cookie-url "https://alice.github.io/")
+                        (cookie-url "https://bob.github.io/"))))
+  (is (same-site-p (cookie-url "https://www.example.co.uk/")
+                   (cookie-url "https://shop.example.co.uk/")))
+  ;; a cookie for a public suffix is refused
+  (let ((*cookie-jar* '()))
+    (is-equal nil (store-cookie (cookie-url "https://alice.github.io/") "a=1; Domain=github.io"))
+    (is-equal nil (store-cookie (cookie-url "https://www.example.co.jp/") "a=1; Domain=co.jp"))
+    (is (store-cookie (cookie-url "https://www.example.co.jp/") "a=1; Domain=example.co.jp"))))
+
+(deftest same-site-cookies-of-requests-and-navigations
+  (let* ((*cookie-jar* '())
+         (log (list '()))
+         (*http-transport* (fake-transport '() log))
+         (url (cookie-url "https://www.example.com/")))
+    (store-cookie url "lax=1")
+    (store-cookie url "strict=1; SameSite=Strict")
+    (store-cookie url "none=1; SameSite=None; Secure")
+    (flet ((cookie (&rest keys)
+             (setf (car log) '())
+             (apply #'fetch "https://www.example.com/" keys)
+             (logged-header log "https://www.example.com/" "Cookie")))
+      ;; a subresource of a page of the same site, of another, of a frame
+      ;; under one of another
+      (is-equal "lax=1; strict=1; none=1"
+                (cookie :site-for-cookies "https://shop.example.com/" :destination :image))
+      (is-equal "none=1" (cookie :site-for-cookies "https://other.org/" :destination :image))
+      (is-equal "none=1" (cookie :site-for-cookies :opaque :destination :image))
+      ;; a top-level navigation: typed, from the same site, from another
+      ;; (Lax but not Strict), a form that posts from another (only None)
+      (is-equal "lax=1; strict=1; none=1" (cookie))
+      (is-equal "lax=1; strict=1; none=1" (cookie :initiator "https://shop.example.com/a"))
+      (is-equal "lax=1; none=1" (cookie :initiator "https://other.org/a"))
+      (is-equal "none=1" (cookie :initiator "https://other.org/a" :method "POST")))
+    ;; the site for cookies of frames
+    (is-equal "https://a.example.com/"
+              (frame-site-for-cookies "https://a.example.com/" "https://b.example.com/f"))
+    (is-equal "https://a.example.com/" (frame-site-for-cookies "https://a.example.com/" "about:blank"))
+    (is-equal :opaque (frame-site-for-cookies "https://a.example.com/" "https://other.org/f"))
+    (is-equal :opaque (frame-site-for-cookies :opaque "https://a.example.com/f"))))
+
+(deftest origin-is-null-after-a-redirect-from-another-origin
+  ;; (Fetch) a request redirected from a URL of another origin than the
+  ;; document's has a tainted origin: Origin: null; the Referer stays
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://a.example/1" 307 ("location" . "https://b.example/2"))
+                             ("https://b.example/2" 307 ("location" . "https://c.example/3"))
+                             ("https://a.example/s" 307 ("location" . "https://a.example/t")))
+                           log)))
+    (fetch "https://a.example/1" :method "POST" :referrer "https://a.example/page")
+    (is-equal '("https://a.example" "https://a.example" "null")
+              (mapcar (lambda (url) (logged-header log url "Origin"))
+                      '("https://a.example/1" "https://b.example/2" "https://c.example/3")))
+    (is-equal "https://a.example/" (logged-header log "https://c.example/3" "Referer"))
+    (fetch "https://a.example/s" :destination :empty :referrer "https://other.org/page")
+    (is-equal '("https://other.org" "https://other.org")
+              (mapcar (lambda (url) (logged-header log url "Origin"))
+                      '("https://a.example/s" "https://a.example/t")))))
+
 ;;; the profile: cookies are kept between runs
 
 (defun temporary-profile ()

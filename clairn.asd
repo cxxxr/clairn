@@ -44,6 +44,7 @@
                 :serial t
                 :components ((:file "http")
                              (:file "profile")
+                             (:file "public-suffix-data")
                              (:file "fetch")))
                (:file "dom")
                (:file "loop")

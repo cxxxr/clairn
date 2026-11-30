@@ -25,6 +25,7 @@
    #:token-number-p #:token-dimension-p #:token-percentage-p
    ;; style sheets
    #:stylesheet #:make-stylesheet #:stylesheet-rules #:stylesheet-url #:stylesheet-origin
+   #:stylesheet-referrer
    #:stylesheet-tokens #:stylesheet-disabled #:stylesheet-media #:stylesheet-owner
    #:stylesheet-data #:style-rule-body #:at-rule-body
    #:parse-stylesheet #:parse-declaration-list
@@ -470,6 +471,8 @@ length of SOURCE at the end."
 (defstruct stylesheet
   (rules '())                ; list of rules, in order
   (url nil)                  ; base URL (a clairn.url:url) or NIL
+  (referrer nil)             ; the URL string it was fetched from (the Referer
+                             ; of the requests of its url()s), or NIL
   (origin :author)           ; :user-agent, :user or :author
   (tokens #() :type simple-vector)
   (source nil)               ; the text, and where each token starts in it
@@ -772,10 +775,11 @@ Returns the declarations and the nested rules."
                 '()))))
   (at-rule-%declarations rule))
 
-(defun parse-stylesheet (source &key url (origin :author) owner media)
-  "Parse the CSS text SOURCE into a STYLESHEET."
+(defun parse-stylesheet (source &key url (origin :author) owner media referrer)
+  "Parse the CSS text SOURCE into a STYLESHEET.  REFERRER: the URL string it
+was fetched from (see STYLESHEET-REFERRER)."
   (multiple-value-bind (tokens positions) (tokenize source :positions t)
-    (let ((sheet (make-stylesheet :url url :origin origin :tokens tokens
+    (let ((sheet (make-stylesheet :url url :origin origin :tokens tokens :referrer referrer
                                   :source (coerce source 'simple-string)
                                   :positions positions
                                   :owner owner :media media)))

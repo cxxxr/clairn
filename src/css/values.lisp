@@ -24,7 +24,7 @@
           +transparent+ +black+ +white+ parse-color color-string color-equal
           light-dark light-dark-p make-light-dark light-dark-light light-dark-dark
           resolve-scheme light-color
-          css-url css-url-p css-url-string make-css-url
+          css-url css-url-p css-url-string css-url-referrer make-css-url *url-referrer*
           gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
           parse-length parse-length-percentage parse-number-value parse-integer-value
           parse-calc parse-image
@@ -48,8 +48,13 @@
   (b 0 :type (integer 0 255))
   (a 1 :type real))
 
-(defstruct (css-url (:constructor make-css-url (string)))
-  (string "" :type string))
+(defvar *url-referrer* nil
+  "The URL string of the style sheet whose url()s are being read, when it
+was fetched (the Referer of their requests), or NIL (the document's).")
+
+(defstruct (css-url (:constructor make-css-url (string &optional (referrer *url-referrer*))))
+  (string "" :type string)
+  (referrer nil))            ; the URL string of the style sheet it is from, or NIL
 
 (defstruct gradient
   (kind :linear)             ; :linear :radial :conic

@@ -3,7 +3,7 @@
 (in-package :clairn.css)
 
 (export '(font-face font-face-p font-face-family font-face-sources font-face-weight-min
-          font-face-weight-max font-face-italic font-face-ranges font-face-covers-p
+          font-face-weight-max font-face-italic font-face-ranges font-face-covers-p font-face-referrer
           parse-font-face engine-font-faces))
 
 (defstruct font-face
@@ -12,7 +12,8 @@
   (weight-min 400)
   (weight-max 400)
   (italic nil)
-  (ranges '()))              ; list of (low . high) code points; () means all
+  (ranges '())               ; list of (low . high) code points; () means all
+  (referrer nil))            ; the URL string of its style sheet when fetched, or NIL
 
 (defun font-weight-number (value)
   (cond ((token-number-p value) (cdr value))
@@ -39,8 +40,9 @@
 
 (defun parse-font-face (rule)
   "The FONT-FACE of the @font-face RULE, or NIL when it has no family or source."
-  (let ((face (make-font-face))
-        (*base-url* (let ((sheet (rule-sheet rule))) (and sheet (stylesheet-url sheet)))))
+  (let* ((sheet (rule-sheet rule))
+         (face (make-font-face :referrer (and sheet (stylesheet-referrer sheet))))
+         (*base-url* (and sheet (stylesheet-url sheet))))
     (dolist (decl (at-rule-declarations rule))
       (let ((name (decl-name decl))
             (values (split-on-ws (decl-value decl))))

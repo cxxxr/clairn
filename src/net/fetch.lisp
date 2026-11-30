@@ -37,23 +37,61 @@
        (or (char= (char host 0) #\[)
            (every (lambda (c) (or (ascii-digit-p c) (char= c #\.))) host))))
 
+;;; The registrable domain (eTLD+1) is found by the Public Suffix List
+;;; (public-suffix-data.lisp, made by scripts/gen-public-suffixes).
+
+(defvar *public-suffixes* nil
+  "Rule string (\"co.jp\", \"*.ck\", \"!www.ck\") -> T, made from
+*PUBLIC-SUFFIX-RULES* when first needed.")
+
+(defun public-suffixes ()
+  (or *public-suffixes*
+      (clairn.platform:with-global-lock
+        (or *public-suffixes*
+            (let ((table (make-hash-table :test 'equal :size 12000)))
+              (dolist (line (split-string *public-suffix-rules* #\Newline))
+                (let* ((words (split-string line #\Space))
+                       (tld (first words)))
+                  (setf (gethash tld table) t)
+                  (dolist (rest (rest words))
+                    (if (char= (char rest 0) #\!)
+                        (setf (gethash (concat "!" (subseq rest 1) "." tld) table) t)
+                        (setf (gethash (concat rest "." tld) table) t)))))
+              (setf *public-suffixes* table))))))
+
+(defun public-suffix-start (labels)
+  "The index in LABELS (of a host name) where its public suffix starts:
+the longest rule of the list that matches, an exception rule (!) taking
+one label off, a wildcard (*) matching any label; else the last label."
+  (let ((table (public-suffixes))
+        (n (length labels)))
+    (loop for i from 0 below n
+          for suffix = (join-strings (nthcdr i labels) ".")
+          do (cond ((gethash (concat "!" suffix) table)
+                    (return-from public-suffix-start (1+ i)))
+                   ((or (gethash suffix table)
+                        (and (< (1+ i) n)
+                             (gethash (concat "*." (join-strings (nthcdr (1+ i) labels) "."))
+                                      table)))
+                    (return-from public-suffix-start i))))
+    (max 0 (1- n))))
+
+(defun public-suffix-p (domain)
+  "Whether the lowercase DOMAIN is a public suffix (com, co.jp, github.io)."
+  (zerop (public-suffix-start (split-string domain #\.))))
+
 (defun registrable-domain (host)
-  "An approximation of the registrable domain (eTLD+1) of HOST: the last
-two labels, or three under the common second-level labels of a country
-(co.jp, co.uk, com.au).  There is no public suffix list."
-  (if (ip-address-host-p host)
-      host
-      (let* ((parts (split-string host #\.))
-             (n (length parts)))
-        (if (<= n 2)
-            host
-            (let ((keep (if (and (= (length (nth (- n 1) parts)) 2)
-                                 (member (nth (- n 2) parts)
-                                         '("co" "ne" "or" "ac" "go" "ed" "gr" "lg"
-                                           "com" "net" "org" "gov" "edu")
-                                         :test #'string=))
-                            3 2)))
-              (join-strings (last parts keep) "."))))))
+  "The registrable domain (eTLD+1) of the lowercase HOST: its public suffix
+and the label before it.  HOST itself when it is an IP address or a public
+suffix (as Chrome, the site is then the host)."
+  (let ((host (string-right-trim "." host)))
+    (if (or (ip-address-host-p host) (zerop (length host)))
+        host
+        (let* ((labels (split-string host #\.))
+               (start (public-suffix-start labels)))
+          (if (zerop start)
+              host
+              (join-strings (nthcdr (1- start) labels) "."))))))
 
 (defun secure-scheme-url-p (url)
   (and (member (url-scheme url) '("https" "wss") :test #'string=) t))
@@ -63,6 +101,25 @@ two labels, or three under the common second-level labels of a country
   (and (eq (secure-scheme-url-p a) (secure-scheme-url-p b))
        (string= (registrable-domain (ascii-downcase (or (url-host a) "")))
                 (registrable-domain (ascii-downcase (or (url-host b) ""))))))
+
+(defun cross-site-p (url site-for-cookies)
+  "Whether a request for URL is cross-site under SITE-FOR-COOKIES: the URL
+of the top-level document (NIL for a top-level navigation), or :OPAQUE
+when a frame between is of another site (as Chrome: then every request is)."
+  (and site-for-cookies
+       (or (eq site-for-cookies :opaque)
+           (not (same-site-p (as-url url) (as-url site-for-cookies))))))
+
+(defun frame-site-for-cookies (parent-site url)
+  "The site for cookies of the document at URL in a frame of a document
+whose site for cookies is PARENT-SITE (see CROSS-SITE-P).  A document of
+about: or blob: is of its creator's site."
+  (let ((url (as-url url)))
+    (cond ((or (null parent-site) (eq parent-site :opaque)) parent-site)
+          ((or (null url) (member (url-scheme url) '("about" "blob") :test #'string=))
+           parent-site)
+          ((same-site-p url (as-url parent-site)) parent-site)
+          (t :opaque))))
 
 (defun potentially-trustworthy-url-p (url)
   (or (secure-scheme-url-p url)
@@ -178,8 +235,8 @@ value is the SameSite attribute as given (NIL when absent or unknown)."
                          ((string= domain host)
                           (unless (ip-address-host-p host)
                             (setf (cookie-host-only cookie) nil)))
-                         ;; (an IP address, or a public suffix, roughly: one label)
-                         ((or (ip-address-host-p host) (not (find #\. domain)))
+                         ;; (an IP address, or a public suffix: co.jp, github.io)
+                         ((or (ip-address-host-p host) (public-suffix-p domain))
                           (return-from parse-set-cookie nil))
                          (t (setf (cookie-domain cookie) domain
                                   (cookie-host-only cookie) nil))))))
@@ -228,7 +285,7 @@ request, or NIL for a top-level navigation."
     (when (or (null cookie)
               (and from-script (cookie-http-only cookie))
               ;; a cross-site response sets only SameSite=None cookies
-              (and site-for-cookies (not (same-site-p url site-for-cookies))
+              (and (cross-site-p url site-for-cookies)
                    (not (eq (cookie-same-site cookie) :none))))
       (return-from store-cookie nil))
     (clairn.platform:with-global-lock
@@ -257,16 +314,18 @@ request, or NIL for a top-level navigation."
             (profile-changed "cookies"))
           t)))))
 
-(defun cookie-header-for (url &key from-script site-for-cookies)
+(defun cookie-header-for (url &key from-script site-for-cookies context)
   "The value of the Cookie header for a request to URL, or NIL.  FROM-SCRIPT
 leaves out HttpOnly cookies (document.cookie).  SITE-FOR-COOKIES is the URL of
-the top-level document of a subresource request: when it is of another site,
-only SameSite=None cookies are sent."
+the top-level document of a subresource request (see CROSS-SITE-P): when it is
+of another site, only SameSite=None cookies are sent.  CONTEXT, when given,
+says which are sent instead: :same-site (all), :lax (a top-level navigation by
+GET from another site: not Strict ones) or :cross-site (only None)."
   (ensure-cookies-loaded)
   (let ((host (ascii-downcase (or (url-host url) "")))
         (path (let ((p (url-path-string url))) (if (zerop (length p)) "/" p)))
         (secure (potentially-trustworthy-url-p url))
-        (cross-site (and site-for-cookies (not (same-site-p url site-for-cookies))))
+        (context (or context (if (cross-site-p url site-for-cookies) :cross-site :same-site)))
         (now (cookie-now))
         (matches '()))
     (dolist (c (clairn.platform:with-global-lock (copy-list *cookie-jar*)))
@@ -277,7 +336,10 @@ only SameSite=None cookies are sent."
                  (or secure (not (cookie-secure c)))
                  (not (cookie-expired-p c now))
                  (not (and from-script (cookie-http-only c)))
-                 (not (and cross-site (not (eq (cookie-same-site c) :none)))))
+                 (case context
+                   (:cross-site (eq (cookie-same-site c) :none))
+                   (:lax (not (eq (cookie-same-site c) :strict)))
+                   (t t)))
         (push c matches)))
     ;; longer paths first, then the older first (RFC 6265, 5.4)
     (setf matches (sort matches (lambda (a b)
@@ -468,12 +530,15 @@ origin to another, nothing from https to http.  NIL when none is sent."
   "The Accept header of a request for each destination; */* for the others
 (scripts, fonts, fetch() and XMLHttpRequest).")
 
-(defun request-headers (url &key (method "GET") headers referrer (destination :document))
+(defun request-headers (url &key (method "GET") headers referrer (destination :document)
+                                tainted-origin)
   "The headers of a request for URL: HEADERS, then Accept (unless HEADERS
 have one), Referer and Origin.  REFERRER is the URL of the document that
 makes the request (NIL for one that the user typed).  DESTINATION is
 :document, :iframe, :image, :style, :script, :font or :empty (fetch() and
-XMLHttpRequest, which are CORS requests: Origin goes to another origin)."
+XMLHttpRequest, which are CORS requests: Origin goes to another origin).
+TAINTED-ORIGIN: the request was redirected from another origin than the
+document's (Fetch: a redirect-tainted origin), so an Origin sent is null."
   (let* ((url (as-url url))
          (client (and referrer (as-url referrer)))
          (client-origin (and client (url-origin client)))
@@ -491,23 +556,40 @@ XMLHttpRequest, which are CORS requests: Origin goes to another origin)."
                             (not (potentially-trustworthy-url-p url)))
                        "null")
                       (t client-origin)))))
+    (when (and origin tainted-origin) (setf origin "null"))
     (append headers
             (and (not (assoc "Accept" headers :test #'ascii-equal))
                  (list (cons "Accept" (or (cdr (assoc destination *accept-headers*)) "*/*"))))
             (and referer (list (cons "Referer" referer)))
             (and origin (list (cons "Origin" origin))))))
 
+(defvar *http-transport* nil
+  "When true, a function that FETCH calls in place of HTTP-REQUEST (with the
+same arguments) to get the response of each request: tests answer with it.")
+
+(defun navigation-cookie-context (url method initiator)
+  "Which SameSite cookies go with a top-level navigation to URL (see
+COOKIE-HEADER-FOR) that the document at INITIATOR starts (NIL: the user)."
+  (cond ((or (null initiator) (same-site-p url (as-url initiator))) :same-site)
+        ((member method '("GET" "HEAD") :test #'string=) :lax)
+        (t :cross-site)))
+
 (defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
-                        site-for-cookies (destination :document))
+                        site-for-cookies initiator (destination :document))
   "Fetch URL (a string or URL), following redirects.  The final RESPONSE.
 REFERRER (a URL or string) is the document that makes the request, and
 DESTINATION what it is for (see REQUEST-HEADERS): they give Referer, Origin
 and Accept.  SITE-FOR-COOKIES is the URL of the top-level document of a
-subresource request (SameSite cookies are not sent to another site), or NIL."
-  (let ((url (if (stringp url)
-                 (or (parse-url url) (http-error "invalid URL ~S" url))
-                 url))
-        (referrer (and referrer (as-url referrer))))
+subresource request (SameSite cookies are not sent to another site; see
+CROSS-SITE-P), or NIL for a top-level navigation.  INITIATOR is the URL of
+the document that starts a top-level navigation (NIL for the user): from
+another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
+  (let* ((url (if (stringp url)
+                  (or (parse-url url) (http-error "invalid URL ~S" url))
+                  url))
+         (referrer (and referrer (as-url referrer)))
+         (client-origin (and referrer (url-origin referrer)))
+         (tainted nil))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
       (cond
@@ -521,14 +603,20 @@ subresource request (SameSite cookies are not sent to another site), or NIL."
         ((string= (url-scheme url) "about")
          (return (make-response :status 200 :reason "OK" :url url
                                 :headers '(("content-type" . "text/html;charset=utf-8"))))))
-      (let* ((cookie (cookie-header-for url :site-for-cookies site-for-cookies))
+      (let* ((cookie (cookie-header-for
+                      url :site-for-cookies site-for-cookies
+                          :context (and (null site-for-cookies)
+                                        (navigation-cookie-context url method initiator))))
              ;; (the Referer of each request of the redirects is for its URL)
              (request-headers (append (request-headers url :method method :headers headers
                                                            :referrer referrer
-                                                           :destination destination)
+                                                           :destination destination
+                                                           :tainted-origin tainted)
                                       (and cookie (list (cons "Cookie" cookie)))))
-             (response (http-request url :method method :headers request-headers :body body))
+             (response (funcall (or *http-transport* #'http-request)
+                                url :method method :headers request-headers :body body))
              (status (response-status response)))
+        (setf (response-url response) url)
         (dolist (set-cookie (response-headers-all response "set-cookie"))
           (store-cookie url set-cookie :site-for-cookies site-for-cookies))
         (let ((location (response-header response "location")))
@@ -542,6 +630,12 @@ subresource request (SameSite cookies are not sent to another site), or NIL."
                    (when (or (= status 303)
                              (and (member status '(301 302)) (string= method "POST")))
                      (setf method "GET" body nil))
+                   ;; (Fetch) from a URL of another origin than the document's
+                   ;; to one of yet another: the origin is tainted
+                   (when (and client-origin
+                              (string/= (url-origin next) (url-origin url))
+                              (string/= client-origin (url-origin url)))
+                     (setf tainted t))
                    (setf url next)))
                 (t (return response))))))))
 

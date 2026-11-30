@@ -540,7 +540,7 @@ breaks (see the textarea wrapping transformation in clairn.script)."
 (defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
                           (destination :empty))
   "The fetch of the host interface: status, reason, headers, body, final URL.
-SITE-FOR-COOKIES is the URL of the page; REFERRER (the document that makes
+SITE-FOR-COOKIES is that of the document (DOCUMENT-SITE-FOR-COOKIES); REFERRER (the document that makes
 the request) and DESTINATION are as for clairn.net:fetch."
   (let ((response (if (and cache (string= method "GET") (null body))
                       (fetch-resource url :headers headers :site-for-cookies site-for-cookies
@@ -570,7 +570,9 @@ CALLBACK gets its URL and natural size (NIL when it fails)."
   (let ((url (handler-case (element-image-url (page-document page) element) (error () nil))))
     (flet ((finish (&rest ignore)
              (declare (ignore ignore))
-             (let ((image (and url (fetch-image url :referrer (page-url page)))))
+             (let ((image (and url (fetch-image url :referrer (page-url page)
+                                                    :site-for-cookies (document-site-for-cookies
+                                                                       (page-document page))))))
                (funcall callback url
                         (and image (clairn.platform:image-width image))
                         (and image (clairn.platform:image-height image))))))
@@ -579,6 +581,8 @@ CALLBACK gets its URL and natural size (NIL when it fails)."
           (clairn.loop:start-async (page-loop page)
                                    (lambda ()
                                      (fetch-resource url :referrer (page-url page)
+                                                         :site-for-cookies (document-site-for-cookies
+                                                                            (page-document page))
                                                          :destination :image)
                                      nil)
                                    #'finish)))))
@@ -807,13 +811,23 @@ scrolls smoothly is put back and goes there in the next frames
                (when *script-log* (format *error-output* "~&[prompt] ~A~%" message))
                default)
      :fetch (lambda (url &rest keys)
-              (apply #'script-fetch url :site-for-cookies (page-url page) keys))
+              (apply #'script-fetch url
+                     :site-for-cookies (document-site-for-cookies (page-document page)) keys))
      :load-image (lambda (element callback) (load-element-image page element callback))
      :image-for-url #'cached-image
      :get-cookies (lambda ()
-                    (or (handler-case (clairn.net::cookie-header-for (page-url page) :from-script t) (error () nil)) ""))
+                    (or (handler-case
+                         (clairn.net:cookie-header-for
+                          (page-url page) :from-script t
+                          :site-for-cookies (document-site-for-cookies (page-document page)))
+                         (error () nil))
+                        ""))
      :set-cookie (lambda (string)
-                   (handler-case (clairn.net::store-cookie (page-url page) string :from-script t) (error () nil)))
+                   (handler-case
+                    (clairn.net:store-cookie
+                     (page-url page) string :from-script t
+                     :site-for-cookies (document-site-for-cookies (page-document page)))
+                    (error () nil)))
      :title-changed (lambda ()
                       (let ((f (hook :title-changed)))
                         (when f (funcall f))))
@@ -881,6 +895,12 @@ content box; NIL when the frame has no document of its own."
                                                    :scripting t)
             (page-sheets-dirty page) t
             (getf (page-data page) :parent-page) parent
+            ;; (SameSite cookies: the frame's requests are of the top-level
+            ;; document's site, unless a frame between is of another)
+            (getf (clairn.dom:node-plist document) :site-for-cookies)
+            (clairn.net:frame-site-for-cookies
+             (document-site-for-cookies (page-document parent))
+             (clairn.dom:document-url document))
             ;; history.length of a frame is that of the joint session
             ;; history: the top-level page's (the window of the frame
             ;; sends its pushState and navigations there)
@@ -960,7 +980,8 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              :prefetch (lambda (urls)
                          (clairn.platform:pmap
                           (lambda (url)
-                            (fetch-resource url :referrer final :destination :script))
+                            (fetch-resource url :referrer final :site-for-cookies final
+                                                :destination :script))
                           urls)))
           (error (e)
             (format *error-output* "~&; error while loading scripts: ~A~%" e)))

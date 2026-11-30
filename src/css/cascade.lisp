@@ -700,6 +700,10 @@ the size before the minimum was applied."
   (let ((sheet (rule-sheet rule)))
     (and sheet (stylesheet-url sheet))))
 
+(defun rule-url-referrer (rule)
+  (let ((sheet (rule-sheet rule)))
+    (and sheet (stylesheet-referrer sheet))))
+
 (defun cascade-and-compute (engine element parent entries pseudo &optional extra)
   "Compute a style from the matched ENTRIES (sorted for normal
 declarations).  PSEUDO: the style is for a pseudo-element (no style
@@ -722,7 +726,7 @@ below the important ones (the values of a keyframe of an animation)."
                        (svref order i) (incf counter))
                  (when ua (setf (svref cascaded-ua i) value
                                 (svref ua-order i) counter))))
-             (apply-declarations (decls important ua base-url)
+             (apply-declarations (decls important ua base-url &optional referrer)
                (dolist (decl decls)
                  (when (decl-important decl)
                    (setf any-important t))
@@ -733,7 +737,8 @@ below the important ones (the values of a keyframe of an animation)."
                        (push (list* (decl-name decl) (decl-value decl) (decl-text decl))
                              custom)
                        (let ((expanded (if (eq (decl-parsed decl) :unparsed)
-                                           (let ((*base-url* base-url))
+                                           (let ((*base-url* base-url)
+                                                 (*url-referrer* referrer))
                                              (expand-declaration decl))
                                            (decl-parsed decl))))
                          (if (inline-logical-name-p (decl-name decl))
@@ -755,7 +760,7 @@ below the important ones (the values of a keyframe of an animation)."
             (let ((rule (entry-rule entry)))
               (apply-declarations (style-rule-declarations rule) nil
                                   (< (entry-origin entry) 2)
-                                  (rule-base-url rule))))
+                                  (rule-base-url rule) (rule-url-referrer rule))))
           (do-hints)))
       (let ((style-decls (and (not pseudo) (style-attribute-declarations element))))
         (when style-decls
@@ -768,12 +773,14 @@ below the important ones (the values of a keyframe of an animation)."
           (dolist (entry (sort (copy-list entries) #'entry-important<))
             (when (= (entry-origin entry) 3)
               (apply-declarations (style-rule-declarations (entry-rule entry)) t nil
-                                  (rule-base-url (entry-rule entry)))))
+                                  (rule-base-url (entry-rule entry))
+                                  (rule-url-referrer (entry-rule entry)))))
           (when style-decls (apply-declarations style-decls t nil nil))
           (dolist (entry (sort (copy-list entries) #'entry-important<))
             (when (< (entry-origin entry) 3)
               (apply-declarations (style-rule-declarations (entry-rule entry)) t t
-                                  (rule-base-url (entry-rule entry)))))))
+                                  (rule-base-url (entry-rule entry))
+                                  (rule-url-referrer (entry-rule entry)))))))
       ;; the logical properties go to the side of the direction, unless a
       ;; later declaration set it
       (when logical

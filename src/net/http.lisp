@@ -11,6 +11,8 @@
            #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
            #:response-encoding #:cookie-header-for #:store-cookie
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
+           #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
+           #:*http-transport*
            #:*profile-directory* #:profile-directory #:default-profile-directory
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))

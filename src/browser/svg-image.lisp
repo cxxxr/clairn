@@ -296,7 +296,10 @@ the image shown, and BELOW is true when no shape is painted before it."
         (painted nil) (placements '()))
     (labels ((image (element style)
                (let* ((url (svg-image-url element document))
-                      (picture (and url (fetch-image url))))
+                      (picture (and url (fetch-image
+                                         url :referrer (and document (clairn.dom:document-url document))
+                                             :site-for-cookies (and document
+                                                                    (document-site-for-cookies document))))))
                  (when (and picture (svg-ts-visible style)
                             (vectorp (clairn.platform:image-data picture)))
                    (let* ((iw (clairn.platform:image-width picture))

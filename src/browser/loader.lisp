@@ -63,8 +63,11 @@ for clairn.net:fetch (part of the key when of another site)."
     (when (and key headers)
       (dolist (header headers)
         (setf key (concat key " " (car header) ":" (cdr header)))))
-    (when (and key site-for-cookies (not (clairn.net::same-site-p url site-for-cookies)))
-      (setf key (concat key " cross-site:" (clairn.url:url-origin site-for-cookies))))
+    (when (and key (clairn.net:cross-site-p url site-for-cookies))
+      (setf key (concat key " cross-site:" (if (eq site-for-cookies :opaque)
+                                               "opaque"
+                                               (clairn.url:url-origin
+                                                (clairn.net::as-url site-for-cookies))))))
     (and url
          (or (clairn.platform:with-global-lock (gethash key *resource-cache*))
              (let ((response
@@ -83,6 +86,15 @@ for clairn.net:fetch (part of the key when of another site)."
                  (clairn.platform:with-global-lock
                    (setf (gethash key *resource-cache*) response)))
                response)))))
+
+(defun document-site-for-cookies (document)
+  "The site for cookies of the requests of DOCUMENT (clairn.net:cross-site-p):
+the URL of the top-level document, or :opaque in a frame under a frame of
+another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
+  (let ((plist (clairn.dom:node-plist document)))
+    (if (getf plist :site-for-cookies)
+        (getf plist :site-for-cookies)
+        (clairn.dom:document-url document))))
 
 (defvar *base-url-cache* nil
   "(document . base URL) while the tree of the document does not change
@@ -155,29 +167,36 @@ for clairn.net:fetch (part of the key when of another site)."
   (let ((media (clairn.dom:get-attribute element "media")))
     (and media (clairn.css:component-values-from-string media))))
 
-(defun load-imports (sheet encoding depth)
-  "Fetch the style sheets that SHEET imports and put their rules in the
-@import rules."
+(defun load-imports (sheet encoding depth document)
+  "Fetch the style sheets that SHEET (of DOCUMENT) imports and put their
+rules in the @import rules."
   (when (< depth 6)
     (let* ((imports (clairn.css:stylesheet-import-rules sheet))
            (base (clairn.css:stylesheet-url sheet))
+           ;; (the Referer: the URL of the sheet, or the document's for a <style>)
+           (referrer (or (clairn.css:stylesheet-referrer sheet)
+                         (clairn.dom:document-url document)))
+           (site (document-site-for-cookies document))
            (loaded
              (clairn.platform:pmap
               (lambda (import)
                 (let* ((url (clairn.url:parse-url (cdr import) base))
-                       (response (and url (fetch-resource url :referrer base
-                                                                  :destination :style))))
+                       (response (and url (fetch-resource url :referrer referrer
+                                                              :site-for-cookies site
+                                                              :destination :style))))
                   (and response
                        (< (clairn.net:response-status response) 400)
                        (let* ((clairn.css:*base-url* url)
+                              (clairn.css:*url-referrer* (clairn.url:url-string url :fragment nil))
                               (imported (clairn.css:parse-stylesheet
-                                         (decode-css response encoding) :url url)))
+                                         (decode-css response encoding)
+                                         :url url :referrer clairn.css:*url-referrer*)))
                          imported))))
               imports)))
       (loop for import in imports
             for imported in loaded
             do (when imported
-                 (load-imports imported encoding (1+ depth))
+                 (load-imports imported encoding (1+ depth) document)
                  (setf (clairn.css:at-rule-rules (car import))
                        (clairn.css:stylesheet-rules imported)))))))
 
@@ -190,6 +209,7 @@ fetched (several at a time)."
                   document
                   (lambda (e) (or (stylesheet-link-p e) (style-element-p e)))))
          (links (remove-if-not #'stylesheet-link-p owners))
+         (site (document-site-for-cookies document))
          (responses (make-hash-table :test 'eq)))
     (loop for link in links
           for response in (clairn.platform:pmap
@@ -198,6 +218,7 @@ fetched (several at a time)."
                                (and url
                                     (not (cached-link-sheet link url))
                                     (fetch-resource url :referrer (clairn.dom:document-url document)
+                                                        :site-for-cookies site
                                                         :destination :style))))
                            links)
           do (setf (gethash link responses) response))
@@ -211,7 +232,7 @@ fetched (several at a time)."
                    (let ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
                           (sheet (clairn.script:element-stylesheet owner)))
                      (unless (and cache (eq (cdr cache) sheet))
-                       (load-imports sheet encoding 0))
+                       (load-imports sheet encoding 0 document))
                      sheet))
                   ((cached-link-sheet owner (link-url owner base)))
                   (t
@@ -221,14 +242,17 @@ fetched (several at a time)."
                           (< (clairn.net:response-status response) 400)
                           (let* ((url (clairn.net:response-url response))
                                  (clairn.css:*base-url* url)
+                                 (clairn.css:*url-referrer*
+                                   (clairn.url:url-string (clairn.net::as-url url) :fragment nil))
                                  (sheet (clairn.css:parse-stylesheet
                                          (decode-css response
                                                      (or (clairn.encoding:get-encoding
                                                           (clairn.dom:get-attribute owner "charset"))
                                                          encoding))
                                          :url url :owner owner
+                                         :referrer clairn.css:*url-referrer*
                                          :media (media-attribute owner))))
-                            (load-imports sheet encoding 0)
+                            (load-imports sheet encoding 0 document)
                             (setf (getf (clairn.dom:node-plist owner) :sheet-cache)
                                   (cons (and key (clairn.url:url-string key)) sheet))
                             sheet)))))))
@@ -699,10 +723,11 @@ NIL for a URL that the user gave."
   (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
   (let* ((response (if (or body (and method (string/= method "GET")))
                        (clairn.net:fetch url :method method :body body :referrer referrer
+                                             :initiator referrer
                                              :headers (and content-type
                                                            (list (cons "Content-Type"
                                                                        content-type))))
-                       (clairn.net:fetch url :referrer referrer)))
+                       (clairn.net:fetch url :referrer referrer :initiator referrer)))
          (final (clairn.net:response-url response))
          (*document-referrer* (and referrer final
                                    (clairn.net:request-referrer referrer final))))
@@ -1152,18 +1177,21 @@ unless the anchor went or the styles around it changed."
 (defvar *image-cache* (make-hash-table :test 'equal)
   "URL string -> decoded image, or :failed.")
 
-(defun fetch-image-resource (url-string referrer)
-  "The response for the image at URL-STRING, requested by the document at REFERRER."
-  (fetch-resource url-string :referrer referrer :destination :image))
+(defun fetch-image-resource (url-string referrer &optional site-for-cookies)
+  "The response for the image at URL-STRING, requested by the document (or
+style sheet) at REFERRER, under SITE-FOR-COOKIES (see fetch-resource)."
+  (fetch-resource url-string :referrer referrer :site-for-cookies site-for-cookies
+                             :destination :image))
 
-(defun fetch-image (url-string &key referrer)
+(defun fetch-image (url-string &key referrer site-for-cookies)
   "The decoded image at URL-STRING (cached), or NIL.  REFERRER: the URL of
-the document that shows it."
+the document (or style sheet) that shows it; SITE-FOR-COOKIES: as for
+fetch-resource."
   (let ((cached (gethash url-string *image-cache*)))
     (cond ((eq cached :failed) nil)
           (cached cached)
           (t
-           (let* ((response (fetch-image-resource url-string referrer))
+           (let* ((response (fetch-image-resource url-string referrer site-for-cookies))
                   (image (and response
                               (< (clairn.net:response-status response) 400)
                               (handler-case
@@ -1197,17 +1225,17 @@ poster of a video) shows."
     (and url (clairn.url:url-string url))))
 
 (defun style-image-urls (style)
-  "The URLs of the images that the computed STYLE refers to."
+  "The images that the computed STYLE refers to: a list of (URL-string
+. referrer), the referrer the URL string of the style sheet they are from,
+or NIL (the document's)."
   (let ((urls '()))
-    (dolist (image (svref style clairn.css:+background-image+))
-      (when (clairn.css:css-url-p image)
-        (push (clairn.css:css-url-string image) urls)))
-    (dolist (image (svref style clairn.css:+mask-image+))
-      (when (clairn.css:css-url-p image)
-        (push (clairn.css:css-url-string image) urls)))
-    (let ((marker (svref style clairn.css:+list-style-image+)))
-      (when (clairn.css:css-url-p marker)
-        (push (clairn.css:css-url-string marker) urls)))
+    (flet ((add (image)
+             (when (clairn.css:css-url-p image)
+               (push (cons (clairn.css:css-url-string image) (clairn.css:css-url-referrer image))
+                     urls))))
+      (dolist (image (svref style clairn.css:+background-image+)) (add image))
+      (dolist (image (svref style clairn.css:+mask-image+)) (add image))
+      (add (svref style clairn.css:+list-style-image+)))
     urls))
 
 (defun load-images (page)
@@ -1217,7 +1245,7 @@ layout knows their sizes."
   (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
                                     (coerce (page-height page) 'double-float)))
   (let ((document (page-document page))
-         (urls '()))
+         (urls '()))                    ; (URL-string . referrer or NIL)
     (clairn.dom:do-descendants (node document)
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
         (when (and (eq (clairn.dom:element-namespace node) :html)
@@ -1226,27 +1254,32 @@ layout knows their sizes."
                    ;; (a lazy image waits to come near the viewport: style.lisp)
                    (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
           (let ((url (element-image-url document node)))
-            (when url (pushnew url urls :test #'string=))))
+            (when url (pushnew (list url) urls :test #'string= :key #'car))))
         (when (and (eq (clairn.dom:element-namespace node) :svg)
                    (string= (clairn.dom:element-local-name node) "image")
                    (not (clairn.platform:svg-image-supported-p)))
           ;; (svg-image.lisp: drawn on the picture of the <svg>)
           (let ((url (svg-image-url node document)))
-            (when url (pushnew url urls :test #'string=))))
+            (when url (pushnew (list url) urls :test #'string= :key #'car))))
         (dolist (url (style-image-urls (clairn.dom:element-style node)))
-          (pushnew url urls :test #'string=))
+          (pushnew url urls :test #'string= :key #'car))
         ;; (and the images of its pseudo-elements)
         (when (getf (clairn.dom:node-plist node) :pseudo-entries)
           (dolist (pseudo '(:before :after :marker))
             (let ((style (clairn.css:pseudo-style (page-engine page) node pseudo)))
               (when style
                 (dolist (url (style-image-urls style))
-                  (pushnew url urls :test #'string=))))))))
-    (let ((new (remove-if (lambda (url) (gethash url *image-cache*)) urls)))
-      ;; the files are fetched several at a time, then decoded one by one
-      (let ((referrer (clairn.dom:document-url document)))
-        (clairn.platform:pmap (lambda (url) (fetch-image-resource url referrer)) new)
-        (dolist (url new) (fetch-image url :referrer referrer))))
+                  (pushnew url urls :test #'string= :key #'car))))))))
+    (let ((new (remove-if (lambda (url) (gethash (car url) *image-cache*)) urls)))
+      ;; the files are fetched several at a time, then decoded one by one;
+      ;; as Chrome, the Referer of an image of a style sheet is the sheet's URL
+      (let ((referrer (clairn.dom:document-url document))
+            (site (document-site-for-cookies document)))
+        (clairn.platform:pmap (lambda (url)
+                                (fetch-image-resource (car url) (or (cdr url) referrer) site))
+                              new)
+        (dolist (url new)
+          (fetch-image (car url) :referrer (or (cdr url) referrer) :site-for-cookies site))))
     page))
 
 (defun page-image (page element)

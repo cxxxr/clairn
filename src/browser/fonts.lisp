@@ -181,8 +181,13 @@ style, the best faces whose unicode-range has a character of the text."
                (new (subseq new 0 (min *web-font-limit* (length new))))
                (responses (clairn.platform:pmap
                            (lambda (face)
+                             ;; (as Chrome, the Referer is the URL of the style sheet)
                              (fetch-resource (font-source-url face)
-                                             :referrer (page-url page) :destination :font))
+                                             :referrer (or (clairn.css:font-face-referrer face)
+                                                           (page-url page))
+                                             :site-for-cookies (document-site-for-cookies
+                                                                (page-document page))
+                                             :destination :font))
                            new)))
           (loop for face in new
                 for response in responses

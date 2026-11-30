@@ -2637,3 +2637,142 @@ String(n)"))))
     (mouse-click browser "#go")
     (is-equal 2 (length (tab-urls browser)))
     (is (search "data:text/html,sent" (second (tab-urls browser))))))
+
+;;; ---- requests: Referer, Origin and SameSite cookies (a fake network)
+
+(defun fake-site-transport (routes log)
+  "A clairn.net:*http-transport* that answers from ROUTES, a list of
+(URL-string content-type body-string . headers), and pushes each request,
+(URL-string method . headers), on the car of LOG."
+  (lambda (url &key (method "GET") headers body)
+    (declare (ignore body))
+    (let* ((key (clairn.url:url-string url :fragment nil))
+           (route (assoc key routes :test #'string=)))
+      (push (list* key method headers) (car log))
+      (if route
+          (clairn.net:make-response
+           :status 200 :reason "OK" :url url
+           :headers (list* (cons "content-type" (second route)) (cdddr route))
+           :body (clairn.util:string-to-utf8 (third route)))
+          (clairn.net:make-response :status 404 :reason "Not Found" :url url
+                                    :body (clairn.util:make-octets 0))))))
+
+(defun requests-for (log url)
+  "The requests for URL in LOG, the latest first."
+  (remove url (car log) :key #'first :test-not #'string=))
+
+(defun request-header (request name)
+  (cdr (assoc name (cddr request) :test #'string=)))
+
+(defmacro with-fake-sites ((log routes) &body body)
+  "Run BODY with the network of ROUTES (FAKE-SITE-TRANSPORT) and an empty
+cookie jar.  The variables are set, not bound: frames load in other threads."
+  (let ((symbols '(clairn.net:*http-transport* clairn.net:*cookie-jar*
+                   clairn.net::*cookies-loaded-from* clairn.net::*profile-directory*))
+        (saved (gensym)))
+    `(let* ((,log (list '()))
+            (,saved (mapcar #'symbol-value ',symbols))
+            (clairn.script:*console-to-stderr* nil))
+       (unwind-protect
+            (progn
+              (setf clairn.net:*http-transport* (fake-site-transport ,routes ,log)
+                    clairn.net:*cookie-jar* '()
+                    clairn.net::*cookies-loaded-from* t
+                    clairn.net::*profile-directory* nil)
+              (clairn.browser:clear-resource-cache)
+              (clrhash clairn.browser::*image-cache*)
+              ,@body)
+         (mapc #'set ',symbols ,saved)
+         (clairn.browser:clear-resource-cache)
+         (clrhash clairn.browser::*image-cache*)))))
+
+#-clysm
+(deftest urls-in-a-style-sheet-have-the-sheet-as-referrer
+  ;; as Chrome: the Referer of a background image and of a font of a style
+  ;; sheet is the URL of the sheet; an image of the document has the
+  ;; document's.  The requests to another site send no Lax cookie
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<link rel=stylesheet href='https://cdn.test/css/s.css'><p>text</p><img src='https://cdn.test/i.png'>")
+                          ("https://cdn.test/css/s.css" "text/css"
+                           "@font-face { font-family: F; src: url(f.woff2) format('woff2') } p { font-family: F; background-image: url(bg.png) }")))
+    (clairn.net:store-cookie (clairn.url:parse-url "https://cdn.test/") "lax=1")
+    (clairn.net:store-cookie (clairn.url:parse-url "https://cdn.test/") "none=1; SameSite=None; Secure")
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+      (clairn.browser:browser-navigate browser "https://a.test/p.html")
+      (clairn.browser::browser-run-loop browser)
+      (flet ((referer (url) (request-header (first (requests-for log url)) "Referer"))
+             (cookie (url) (request-header (first (requests-for log url)) "Cookie")))
+        (is-equal "https://cdn.test/css/s.css" (referer "https://cdn.test/css/bg.png"))
+        (is-equal "https://cdn.test/css/s.css" (referer "https://cdn.test/css/f.woff2"))
+        (is-equal "https://a.test/" (referer "https://cdn.test/i.png"))
+        (is-equal "https://a.test/" (referer "https://cdn.test/css/s.css"))
+        (is-equal '("none=1" "none=1" "none=1")
+                  (mapcar #'cookie '("https://cdn.test/css/s.css" "https://cdn.test/css/bg.png"
+                                     "https://cdn.test/i.png")))))))
+
+#-clysm
+(deftest back-and-reload-send-the-referer-again
+  ;; as Chrome: going back to a page, or reloading it, requests it with the
+  ;; Referer it had; a page that another site led to has no Strict cookie
+  (with-fake-sites (log '(("https://a.test/a.html" "text/html" "<a href='https://b.test/b.html'>b</a>")
+                          ("https://b.test/b.html" "text/html" "<p>b</p>")
+                          ("https://c.test/c.html" "text/html" "<p>c</p>")))
+    (clairn.net:store-cookie (clairn.url:parse-url "https://b.test/") "lax=1")
+    (clairn.net:store-cookie (clairn.url:parse-url "https://b.test/") "strict=1; SameSite=Strict")
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
+          (clairn.browser::*page-cache-limit* 0))
+      (clairn.browser:browser-navigate browser "https://a.test/a.html")
+      (clairn.browser:browser-navigate browser "https://b.test/b.html"
+                                       :referrer (clairn.url:parse-url "https://a.test/a.html"))
+      (clairn.browser:browser-navigate browser "https://c.test/c.html")
+      (clairn.browser:browser-back browser)
+      (clairn.browser:browser-reload browser)
+      (let ((requests (requests-for log "https://b.test/b.html")))
+        (is-equal 3 (length requests))
+        (is-equal '("https://a.test/" "https://a.test/" "https://a.test/")
+                  (mapcar (lambda (r) (request-header r "Referer")) requests))
+        (is-equal '("lax=1" "lax=1" "lax=1")
+                  (mapcar (lambda (r) (request-header r "Cookie")) requests)))
+      ;; a typed URL: no Referer, all the cookies
+      (clairn.browser:browser-navigate browser "https://b.test/b.html")
+      (clairn.browser:browser-reload browser)
+      (is-equal '((nil "lax=1; strict=1") (nil "lax=1; strict=1"))
+                (mapcar (lambda (r) (list (request-header r "Referer") (request-header r "Cookie")))
+                        (subseq (requests-for log "https://b.test/b.html") 0 2))))))
+
+#-clysm
+(deftest requests-of-a-frame-are-of-the-top-level-site
+  ;; SameSite: the requests of a frame of another site are cross-site (the
+  ;; site for cookies is the top-level document's), those of a frame of the
+  ;; same site are not; a download link in a frame sends the frame's URL as
+  ;; the Referer (#128)
+  (let* ((dir (format nil "~A/clairn-downloads-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp") (random 1000000000)))
+         (clairn.browser::*downloads-directory* dir))
+    (with-fake-sites (log '(("https://a.test/top.html" "text/html"
+                             "<script>var n = 0</script><iframe id=x src='https://b.test/f.html'></iframe><iframe id=y src='https://www.a.test/g.html'></iframe>")
+                            ("https://b.test/f.html" "text/html"
+                             "<img src='https://b.test/i.png'><script>fetch('https://b.test/api')</script>")
+                            ("https://www.a.test/g.html" "text/html"
+                             "<img src='https://a.test/j.png'><a id=d href='/file.txt' download>d</a>")
+                            ("https://www.a.test/file.txt" "text/plain" "abc")))
+      (dolist (site '("https://b.test/" "https://a.test/"))
+        (clairn.net:store-cookie (clairn.url:parse-url site) "lax=1")
+        (clairn.net:store-cookie (clairn.url:parse-url site) "none=1; SameSite=None; Secure"))
+      (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+        (unwind-protect
+             (progn
+               (clairn.browser:browser-navigate browser "https://a.test/top.html")
+               (clairn.browser::browser-run-loop browser)
+               (flet ((cookie (url) (request-header (first (requests-for log url)) "Cookie")))
+                 (is-equal '("none=1" "none=1" "none=1" "lax=1; none=1")
+                           (mapcar #'cookie '("https://b.test/f.html" "https://b.test/i.png"
+                                              "https://b.test/api" "https://a.test/j.png"))))
+               (browser-js browser "document.getElementById('y').contentDocument.getElementById('d').click()")
+               (clairn.browser::browser-run-loop browser)
+               (is-equal "https://www.a.test/g.html"
+                         (request-header (first (requests-for log "https://www.a.test/file.txt"))
+                                         "Referer")))
+          (dolist (path (clairn.browser::browser-downloads browser))
+            (handler-case (delete-file path) (error () nil)))
+          #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))))

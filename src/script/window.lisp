@@ -735,8 +735,10 @@ replaces the window that the frame had."
             (unless (window-closed parent)
               (if download
                   ;; (a link with the download attribute: as Chrome, the
-                  ;; browser saves the file and the frame stays)
-                  (apply (host-navigate (window-host parent)) url keys)
+                  ;; browser saves the file and the frame stays; the
+                  ;; frame's document is the referrer)
+                  (apply (host-navigate (window-host parent)) url
+                         :referrer (document-url document) keys)
                   (with-window (parent)
                     (load-frame-url element url nil (if replace :replace :push))))))
           (host-history-push host) (lambda (url replace state)
