@@ -59,23 +59,33 @@
   },
   extent(font, text) {
     // ascent and descent of a line of TEXT: larger than the font's own
-    // when fallback fonts draw it.  The page's own text layout gives them.
+    // when fallback fonts draw it.  The page's own text layout gives them:
+    // the line box (line-height: normal) of TEXT, against that of an x
+    // (the box of a span has the height of the first font only).
     if (typeof document === 'undefined' || !document.body) return null;
-    if (!this.extentProbe) {
+    const probe = (content) => {
       const outer = document.createElement('div');
       outer.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;left:-9999px;top:0;line-height:normal';
       const span = document.createElement('span');
+      span.textContent = content;
       const mark = document.createElement('span');
       mark.style.cssText = 'display:inline-block;width:0;height:0';
       outer.append(span, mark);
       document.body.appendChild(outer);
-      this.extentProbe = { outer, span, mark };
-    }
-    const p = this.extentProbe;
-    p.outer.style.font = font; p.outer.style.lineHeight = 'normal';
-    p.span.textContent = text;
-    const r = p.span.getBoundingClientRect(), base = p.mark.getBoundingClientRect().bottom;
-    return [Math.round(base - r.top), Math.round(r.bottom - base)];
+      return { outer, span, mark };
+    };
+    if (!this.extentProbe) this.extentProbe = [probe('x'), probe('')];
+    const measure = (p) => {
+      p.outer.style.font = font; p.outer.style.lineHeight = 'normal';
+      const r = p.outer.getBoundingClientRect(), base = p.mark.getBoundingClientRect().bottom;
+      return [base - r.top, r.bottom - base];
+    };
+    const [x, t] = this.extentProbe;
+    t.span.textContent = text;
+    const own = measure(x), line = measure(t);
+    // -1: as the font's own
+    return [line[0] > own[0] + 0.01 ? Math.round(line[0]) : -1,
+            line[1] > own[1] + 0.01 ? Math.round(line[1]) : -1];
   },
   // Text in a family of featureFace: the canvas sets two fullwidth
   // punctuation marks together half-width once more after palt has made
