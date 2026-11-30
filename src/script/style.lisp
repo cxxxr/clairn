@@ -1091,17 +1091,23 @@ are dropped from the sheet)."
      (let ((prelude (strip-ascii-whitespace
                      (clairn.css:serialize-component-values (clairn.css:at-rule-prelude rule))))
            (name (clairn.css:at-rule-name rule)))
+       ;; (no space for an empty prelude: `@font-face {')
+       (when (plusp (length prelude)) (setf prelude (concatenate 'string " " prelude)))
        (cond ((not (clairn.css:at-rule-has-block rule))
-              (format nil "@~A ~A;" name prelude))
+              (format nil "@~A~A;" name prelude))
              ((rule-child-rules rule)
-              (format nil "@~A ~A {~%~{  ~A~%~}}" name prelude
+              (format nil "@~A~A {~%~{  ~A~%~}}" name prelude
                       (mapcar #'rule-css-text (rule-child-rules rule))))
              (t
-              (format nil "@~A ~A { ~A }" name prelude
-                      (entries-to-text (declarations-to-entries
-                                        (handler-case
-                                            (clairn.css:at-rule-declarations rule)
-                                          (error () nil)))))))))))
+              (let ((declarations (handler-case (clairn.css:at-rule-declarations rule)
+                                    (error () nil))))
+                (format nil "@~A~A { ~A }" name prelude
+                        (entries-to-text
+                         (if (string= name "font-face")
+                             ;; (as Chrome: only the valid descriptors, in its form)
+                             (mapcar (lambda (e) (list (first e) (second e) nil))
+                                     (clairn.css:font-face-descriptor-entries declarations))
+                             (declarations-to-entries declarations)))))))))))
 
 (defun parse-one-rule (text sheet)
   "The rule of the CSS TEXT, to be put into SHEET."

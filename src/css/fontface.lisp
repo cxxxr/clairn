@@ -101,3 +101,172 @@
 (defun engine-font-faces (engine)
   "The FONT-FACEs of the style sheets of ENGINE, in order."
   (remove nil (mapcar #'parse-font-face (font-face-rules engine))))
+
+;;; ---- cssText of an @font-face rule (as Chrome: invalid descriptors are dropped)
+
+(export '(font-face-descriptor-entries))
+
+(defparameter *generic-family-names*
+  '("serif" "sans-serif" "cursive" "fantasy" "monospace" "system-ui" "math" "emoji"
+    "fangsong" "ui-serif" "ui-sans-serif" "ui-monospace" "ui-rounded"))
+
+(defun css-wide-keyword-name-p (name)
+  (member (ascii-downcase name) '("inherit" "initial" "unset" "revert" "revert-layer" "default")
+          :test #'string=))
+
+(defun font-family-name-text (name)
+  "NAME as Chrome serializes a family name: an identifier, or quoted when it
+is not one."
+  (if (and (plusp (length name))
+           (every (lambda (c) (or (name-char-p c) (char= c #\-))) name)
+           (not (ascii-digit-p (char name 0)))
+           (not (and (char= (char name 0) #\-)
+                     (or (= (length name) 1) (ascii-digit-p (char name 1)))))
+           (not (css-wide-keyword-name-p name))
+           (not (member (ascii-downcase name) *generic-family-names* :test #'string=)))
+      name
+      (with-output-to-string (out) (serialize-string name out))))
+
+(defun family-name-of (values &optional allow-generic)
+  "The family name of VALUES (one string, or identifiers), or NIL."
+  (cond ((and values (null (rest values)) (consp (first values))
+              (eq (car (first values)) :string))
+         (cdr (first values)))
+        ((and values (every #'ident-p values)
+              (notany (lambda (v) (css-wide-keyword-name-p (ident-name v))) values)
+              (or allow-generic (rest values)
+                  (not (member (ascii-downcase (ident-name (first values)))
+                               *generic-family-names* :test #'string=))))
+         (join-strings (mapcar #'ident-name values) " "))
+        (t nil)))
+
+(defun serialize-values-text (values)
+  (with-output-to-string (out)
+    (loop for (v . more) on values
+          do (serialize-component-values (list v) out)
+             (when more (write-char #\Space out)))))
+
+(defun font-face-src-text (values)
+  (let ((parts '()))
+    (dolist (part (split-on-comma values))
+      (let* ((items (split-on-ws part))
+             (first (first items)))
+        (cond
+          ;; local(<family-name>)
+          ((and (fn-p first) (string= (fn-name first) "local") (null (rest items)))
+           (let ((name (family-name-of (split-on-ws (fn-args first)) t)))
+             (when name
+               (push (with-output-to-string (out)
+                       (write-string "local(" out) (serialize-string name out)
+                       (write-char #\) out))
+                     parts))))
+          ((or (and (consp first) (eq (car first) :url))
+               (and (fn-p first) (string= (fn-name first) "url")))
+           (let ((text (with-output-to-string (out)
+                         (serialize-component-values (list first) out)))
+                 (ok t) (seen-format nil) (seen-tech nil))
+             (dolist (item (rest items))
+               (let ((args (and (fn-p item) (split-on-ws (fn-args item)))))
+                 (cond
+                   ((and (fn-p item) (string= (fn-name item) "format") (not seen-format)
+                         (not seen-tech) args (null (rest args)))
+                    (let* ((arg (first args))
+                           (name (cond ((and (consp arg) (eq (car arg) :string))
+                                        (ascii-downcase (cdr arg)))
+                                       ((ident-p arg) (ascii-downcase (ident-name arg))))))
+                      (setf seen-format t)
+                      (if (member name '("woff" "woff2" "truetype" "opentype" "collection"
+                                         "embedded-opentype")
+                                  :test #'equal)
+                          (setf text (format nil "~A format(\"~A\")" text name))
+                          (setf ok nil))))
+                   ((and (fn-p item) (string= (fn-name item) "tech") (not seen-tech)
+                         args (every #'ident-p (remove #\, args)))
+                    (setf seen-tech t
+                          text (format nil "~A tech(~{~A~^, ~})" text
+                                       (mapcar (lambda (v) (ascii-downcase (ident-name v)))
+                                               (remove #\, args)))))
+                   (t (setf ok nil)))))
+             (when ok (push text parts))))
+          (t nil))))
+    (and parts (format nil "~{~A~^, ~}" (nreverse parts)))))
+
+(defun font-face-angle-ok-p (v)
+  (and (token-dimension-p v)
+       (member (keyword-of (cddr v)) *angle-units*)
+       (or (not (eq (keyword-of (cddr v)) :deg)) (<= -90 (cadr v) 90))))
+
+(defun font-face-descriptor-text (name values)
+  "The text of the @font-face descriptor NAME with the component VALUES, or
+NIL when it is not a valid one."
+  (let ((items (split-on-ws values)))
+    (flet ((one-of (&rest names)
+             (and items (null (rest items)) (ident-p (first items))
+                  (let ((k (ascii-downcase (ident-name (first items)))))
+                    (and (member k names :test #'string=) k))))
+           (percentage-ok (v) (and (token-percentage-p v) (>= (cdr v) 0))))
+      (cond
+        ((some (lambda (v) (and (fn-p v) (member (fn-name v) '("var" "env") :test #'string=)))
+               items)
+         nil)
+        ((string= name "font-family")
+         (let ((family (and (notany (lambda (v) (eql v #\,)) items) (family-name-of items))))
+           (and family (font-family-name-text family))))
+        ((string= name "src") (font-face-src-text values))
+        ((string= name "font-weight")
+         (cond ((one-of "normal" "bold"))
+               ((and items (<= (length items) 2)
+                     (every (lambda (v) (and (token-number-p v) (<= 1 (cdr v) 1000))) items))
+                (serialize-values-text items))))
+        ((string= name "font-style")
+         (cond ((one-of "normal" "italic" "oblique"))
+               ((and (ident-is (first items) "oblique") (<= 2 (length items) 3)
+                     (every #'font-face-angle-ok-p (rest items)))
+                (format nil "oblique ~A" (serialize-values-text (rest items))))))
+        ((string= name "font-stretch")
+         (cond ((one-of "normal" "ultra-condensed" "extra-condensed" "condensed"
+                        "semi-condensed" "semi-expanded" "expanded" "extra-expanded"
+                        "ultra-expanded"))
+               ((and items (<= (length items) 2) (every #'percentage-ok items))
+                (serialize-values-text items))))
+        ((string= name "font-display")
+         (one-of "auto" "block" "swap" "fallback" "optional"))
+        ((string= name "unicode-range")
+         (let ((ranges (parse-unicode-range values)))
+           (and ranges
+                (every (lambda (v) (or (eql v #\,) (and (consp v) (eq (car v) :urange))))
+                       items)
+                (= (length ranges) (count-if #'consp items))
+                (format nil "~{~A~^, ~}"
+                        (mapcar (lambda (r)
+                                  (if (= (car r) (cdr r))
+                                      (format nil "U+~X" (car r))
+                                      (format nil "U+~X-~X" (car r) (cdr r))))
+                                ranges)))))
+        ((string= name "size-adjust")
+         (and items (null (rest items)) (percentage-ok (first items))
+              (serialize-values-text items)))
+        ((member name '("ascent-override" "descent-override" "line-gap-override")
+                 :test #'string=)
+         (or (one-of "normal")
+             (and items (null (rest items)) (percentage-ok (first items))
+                  (serialize-values-text items))))
+        ((member name '("font-feature-settings" "font-variation-settings" "font-variant")
+                 :test #'string=)
+         (and items (strip-ascii-ws-text (serialize-component-values (strip-ws values)))))
+        (t nil)))))
+
+(defun strip-ascii-ws-text (text)
+  (string-trim '(#\Space #\Tab #\Newline #\Return #\Page) text))
+
+(defun font-face-descriptor-entries (declarations)
+  "The (name text) of the valid descriptors among the @font-face DECLARATIONS,
+in order; a later one replaces an earlier one and takes its place at the end."
+  (let ((entries '()))
+    (dolist (decl declarations (nreverse entries))
+      (let ((text (and (not (decl-important decl))
+                       (font-face-descriptor-text (decl-name decl) (decl-value decl)))))
+        (when text
+          (setf entries (cons (list (decl-name decl) text)
+                              (remove (decl-name decl) entries :key #'first
+                                                               :test #'string=))))))))

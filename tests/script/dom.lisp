@@ -126,6 +126,20 @@
     "try { k.cssRules[0].keyText = 'nope'; 'no' } catch (e) { e.name }" "SyntaxError"
     "k.name = 'fade2'; k.cssText.slice(0, 18)" "@keyframes fade2 {"))
 
+(deftest css-font-face-rule-text
+  ;; (as Chrome: one space after @font-face, the family quoted when it is not
+  ;; an identifier, invalid descriptors dropped, a repeated one moved to the end)
+  (js-all "<!doctype html><style>
+@font-face { font-family: JetBrains Mono; src: url(a.woff2) format(woff2), local(Foo Bar), url(b) format(bogus); font-weight: var(--w); font-display: Swap; unicode-range: U+0000-00FF, u+4??; }
+@font-face { font-family: X; font-weight: bold; color: red; font-weight: 300; font-style: oblique -100deg; size-adjust: 90%; }
+@font-face { font-family: serif; font-weight: 400 bold; font-stretch: 75% 125%; }
+@page { margin: 1px }
+</style>"
+    "var r = document.styleSheets[0].cssRules; r[0].cssText" "@font-face { font-family: \"JetBrains Mono\"; src: url(\"a.woff2\") format(\"woff2\"), local(\"Foo Bar\"); font-display: swap; unicode-range: U+0-FF, U+400-4FF; }"
+    "r[1].cssText" "@font-face { font-family: X; font-weight: 300; size-adjust: 90%; }"
+    "r[2].cssText" "@font-face { font-stretch: 75% 125%; }"
+    "r[0].constructor.name + ',' + r[3].cssText" "CSSFontFaceRule,@page { margin: 1px; }"))
+
 (defun fonts-available-p ()
   "False where text cannot be measured (clysm on Node.js, without a canvas)."
   (handler-case (clairn.platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))
