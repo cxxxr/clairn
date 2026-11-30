@@ -279,17 +279,22 @@ try {
     const heldButtons = () => (held.has('left') ? 1 : 0) | (held.has('right') ? 2 : 0) |
                               (held.has('middle') ? 4 : 0);
     let pageHeight = height, pageWidth = width;
+    let pointer = null;           // the last position of mouse-move, mouse-down, mouse-up
     for (const step of steps) {
       const space = step.indexOf(' ');
       const name = space < 0 ? step : step.slice(0, space);
       const arg = space < 0 ? '' : step.slice(space + 1).trim();
       let input = true;
       if (name === 'scroll') {
-        await mouse('mouseMoved', width / 2, height / 2);
-        await mouse('mouseWheel', width / 2, height / 2, { deltaX: 0, deltaY: parseFloat(arg) });
+        // (where the pointer is, as Clairn; at first the middle)
+        const [wx, wy] = pointer || [width / 2, height / 2];
+        await mouse('mouseMoved', wx, wy);
+        await mouse('mouseWheel', wx, wy, { deltaX: 0, deltaY: parseFloat(arg) });
       } else if (name === 'hscroll') {
-        await mouse('mouseMoved', width / 2, height / 2);
-        await mouse('mouseWheel', width / 2, height / 2, { deltaX: parseFloat(arg), deltaY: 0 });
+        // (where the pointer is, as Clairn; at first the middle)
+        const [wx, wy] = pointer || [width / 2, height / 2];
+        await mouse('mouseMoved', wx, wy);
+        await mouse('mouseWheel', wx, wy, { deltaX: parseFloat(arg), deltaY: 0 });
       } else if (name === 'click-on') {
         // as Clairn: the first matching element with an area, its middle
         // brought into view when it is not in view.  (The scroll is
@@ -341,6 +346,7 @@ try {
         const count = Number((words.find((w) => w.startsWith('count=')) || 'count=1').slice(6));
         const modifiers = (words.includes('alt') ? 1 : 0) | (words.includes('ctrl') ? 2 : 0) |
                           (words.includes('meta') ? 4 : 0) | (words.includes('shift') ? 8 : 0);
+        pointer = [x, y - 36];
         if (name === 'mouse-move') {
           await mouse('mouseMoved', x, y - 36, { modifiers, buttons: heldButtons(),
                                                  button: held.size ? [...held][0] : 'none' });

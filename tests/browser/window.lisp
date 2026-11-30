@@ -2711,6 +2711,22 @@ draws (those of :image and :mask items, and of masks of :layer items)."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest the-wheel-scrolls-what-is-under-the-pointer-in-a-frame
+  ;; as Chrome (#191): the innermost scroll container under the pointer in
+  ;; a frame, then (at its end) the frame's document, then the page
+  (let* ((probe "eval log.join()+' '+f.contentDocument.getElementById('s').scrollTop+' '+f.contentWindow.scrollY+' '+scrollY")
+         (lines (script-output
+                 (test-data-url "<!doctype html><body style='margin:0;height:3000px'><iframe id=f style='border:0;margin:0;width:400px;height:200px;display:block' srcdoc=\"<!doctype html><body style='margin:0;height:600px'><div id=s style='overflow:auto;width:200px;height:100px;margin-left:200px'><div style='height:250px'></div></div>\"></iframe><script>log = []; onload = () => { f.contentWindow.onscroll = () => log.push('fv' + f.contentWindow.scrollY); f.contentDocument.getElementById('s').onscroll = (e) => log.push('fs' + e.target.scrollTop); onscroll = () => log.push('top' + scrollY) }</script>")
+                 (list "wait 100" "mouse-move 300 86" "scroll 100" "wait 50" probe
+                       "scroll 100" "wait 50" probe "scroll 300" "wait 50" probe
+                       "mouse-move 50 86" "scroll 300" "wait 50" probe
+                       "scroll 100" "wait 50" probe))))
+    (is-equal '("fs100 100 0 0" "fs100,fs150 150 0 0" "fs100,fs150,fv300 150 300 0"
+                "fs100,fs150,fv300,fv400 150 400 0"
+                "fs100,fs150,fv300,fv400,top100 150 400 100")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest fixed-boxes-of-a-frame-stay-in-its-viewport
   ;; as Chrome (#181): a fixed box of a frame's document is placed in the
   ;; frame's viewport, however far the frame and the page are scrolled;

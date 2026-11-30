@@ -1573,21 +1573,6 @@ of its text.  Red, green and blue."
 
 (defvar *pointer* nil "The last known position of the pointer in the window: (x . y).")
 
-(defun scroll-container-under-pointer (browser dx dy)
-  "Scroll the innermost scroll container under the pointer that can still
-scroll by DX, DY.  True when one did (the page is painted again)."
-  (let ((page (browser-page browser)))
-    (when (and page *pointer* (page-boxes page) (>= (cdr *pointer*) +toolbar-height+))
-      (dolist (box (clairn.layout:scroll-container-at
-                    (page-boxes page) (+ (car *pointer*) (browser-scroll-x browser))
-                    (+ (- (cdr *pointer*) +toolbar-height+) (browser-scroll-y browser)))
-                   nil)
-        (when (clairn.layout:scroll-box-by box dx dy)
-          (paint-page page)
-          (when (page-window page)
-            (clairn.script:note-element-scroll (clairn.layout:box-node box) (page-window page)))
-          (return t))))))
-
 (defun key-scroll-container (browser key shift &optional (zoom 1d0))
   "The keys that scroll (KEY: :down, :page-down, :home ...) scroll first the
 scroll container around the focused element, or around what was clicked
@@ -1984,13 +1969,15 @@ moves (as Chrome), anywhere in the window: what is there in its document
                                     :scroll-y (frame-view-sy view))
             (pointer-node browser x y)))))
 
-(defun autoscroll-chain (browser node)
+(defun autoscroll-chain (browser node &key wheel)
   "What a selection dragged from NODE (under the pointer at the first move)
 scrolls: the scroll containers and the viewports from the innermost one
 that can scroll out to the page, each (:box box . frame) or (:viewport nil
 . frame), FRAME the page of a frame or NIL (the page).  NIL when NODE is
-in a box fixed to the viewport (as Chrome)."
-  (let ((chain '()) (started nil) (n node))
+in a box fixed to the viewport (as Chrome).  WHEEL: what the wheel over
+NODE may scroll, every scroll container and viewport around it (fixed or
+not, overflowing or not)."
+  (let ((chain '()) (started wheel) (n node))
     (loop
       (when (null n) (return))
       (let* ((frame (pressed-frame browser n))
@@ -2056,17 +2043,9 @@ far it scrolled, across and down."
          (set-scroll browser (+ y dy) (user-scroll-x browser dx))
          (values (- (browser-scroll-x browser) x) (- (browser-scroll-y browser) y))))
       ((eq kind :viewport)
-       (let* ((boxes (page-boxes frame))
-              (x (page-scroll-x frame)) (y (page-scroll-y frame))
-              (nx (max 0d0 (min (+ x dx) (- (clairn.layout:box-scroll-width boxes)
-                                            (page-width frame)))))
-              (ny (max 0d0 (min (+ y dy) (- (clairn.layout:box-scroll-height boxes)
-                                            (page-height frame))))))
-         (unless (and (= nx x) (= ny y))
-           (setf (page-scroll-x frame) nx (page-scroll-y frame) ny)
-           (when (page-window frame)
-             (clairn.script:notify-scroll (page-window frame))))
-         (values (- nx x) (- ny y))))
+       (let ((x (page-scroll-x frame)) (y (page-scroll-y frame)))
+         (scroll-frame-page frame (+ x dx) (+ y dy))
+         (values (- (page-scroll-x frame) x) (- (page-scroll-y frame) y))))
       (t
        (multiple-value-bind (x y) (clairn.layout:box-scroll-offset box)
          (when (clairn.layout:scroll-box-by box dx dy)
@@ -2076,6 +2055,22 @@ far it scrolled, across and down."
                                                   (page-window page)))))
          (multiple-value-bind (nx ny) (clairn.layout:box-scroll-offset box)
            (values (- nx x) (- ny y))))))))
+
+(defun wheel-scroll (browser dx dy)
+  "The wheel scrolls by DX, DY (CSS px) the innermost scroll container or
+viewport around what is under the pointer that can still scroll that way,
+out of frames to the page (as Chrome); with nothing there, the page.  True
+when one did."
+  (let* ((node (and *pointer* (node-at browser (car *pointer*) (cdr *pointer*))))
+         (chain (or (and node (autoscroll-chain browser node :wheel t))
+                    (list (list* :viewport nil nil)))))
+    (dolist (scroller chain nil)
+      (multiple-value-bind (sx sy) (scroll-scroller-by browser scroller dx dy)
+        (unless (and (zerop sx) (zerop sy))
+          (unless (and (eq (first scroller) :viewport) (null (cddr scroller)))
+            ;; (the page scrolled draws itself: SET-SCROLL)
+            (paint-page (browser-page browser)))
+          (return t))))))
 
 (defun autoscroll-need (v low high)
   "How far to scroll so that the pixel at V is within LOW .. HIGH."
@@ -2269,9 +2264,7 @@ strip).  Two values: true when EVENT was for them, and the result."
          (if ctrl
              (and (/= dy 0) (browser-zoom-step browser (if (minusp dy) 1 -1)))
              (let ((dx (/ dx (browser-zoom browser))) (dy (/ dy (browser-zoom browser))))
-               (or (scroll-container-under-pointer browser dx dy)
-                   (set-scroll browser (+ (browser-scroll-y browser) dy)
-                               (user-scroll-x browser dx)))))))
+               (wheel-scroll browser dx dy)))))
       (:mouse-move
        ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
