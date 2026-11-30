@@ -278,9 +278,10 @@ it; the report of its first error goes in the document)."
       window)))
 
 (defun finish-document-load (window)
-  "The load event (once), when no image of the document delays it."
+  "The load event (once), when no image or frame of the document delays it."
   (with-window (window)
-    (when (plusp (or (wdata :images-delaying-load) 0))
+    (when (or (plusp (or (wdata :images-delaying-load) 0))
+              (plusp (or (wdata :frames-delaying-load) 0)))
       (setf (wdata :load-waiting) t)
       (return-from finish-document-load nil))
     (unless (string= (window-ready-state window) "complete")

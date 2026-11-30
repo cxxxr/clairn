@@ -1035,7 +1035,33 @@ document of CONTENT-TYPE, for the XML parser."
 
 (defun fire-frame-load (element)
   (when (in-main-document-p element)
-    (fire-event element "load")))
+    (fire-event element "load"))
+  (frame-stopped-delaying-load element))
+
+;; (HTML: an iframe that loads a document delays the load event of the
+;; document it is in, until its own load event; as Chrome, the page's load
+;; comes after that of its frames)
+(defun frame-delays-load (element)
+  "The iframe ELEMENT of the current window starts loading a document: the
+load event of the window waits for that of the frame."
+  (let ((window *window*))
+    (when (and (in-main-document-p element)
+               (string/= (window-ready-state window) "complete")
+               (null (getf (node-plist element) :delaying-load)))
+      (setf (getf (node-plist element) :delaying-load) window
+            (wdata :frames-delaying-load window)
+            (1+ (or (wdata :frames-delaying-load window) 0))))))
+
+(defun frame-stopped-delaying-load (element)
+  "The iframe ELEMENT loaded, or went: the load event of its window no
+longer waits for it."
+  (let ((window (getf (node-plist element) :delaying-load)))
+    (when window
+      (remf (node-plist element) :delaying-load)
+      (decf (wdata :frames-delaying-load window))
+      (when (and (wdata :load-waiting window) (not (window-closed window)))
+        (setf (wdata :load-waiting window) nil)
+        (queue-task (lambda () (finish-document-load window)) window)))))
 
 (defparameter *frame-request-headers*
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
@@ -1070,6 +1096,7 @@ or :replace, the document loaded goes into the session history."
        (frame-window element)
        (queue-task (lambda () (fire-frame-load element))))
       (t
+       (frame-delays-load element)
        (let ((fetch (host-fetch (window-host parent))))
          (clairn.loop:start-async
           (window-loop parent)
@@ -1099,7 +1126,8 @@ or :replace, the document loaded goes into the session history."
                          history content-type xml))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
-                       (:download (frame-window element))
+                       (:download (frame-window element)
+                        (frame-stopped-delaying-load element))
                        (t (frame-window element)
                           (fire-frame-load element)))))
                   (t (frame-window element)
@@ -1177,6 +1205,7 @@ it, or reloaded it), each frame goes to its entry as it was."
       (remf (node-plist element) :lazy-frame-load)
       (cond (srcdoc
              (incf (getf (node-plist element) :frame-generation 0))
+             (frame-delays-load element)
              (queue-task
               (lambda ()
                 (when (in-main-document-p element)

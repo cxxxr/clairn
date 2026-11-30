@@ -392,6 +392,8 @@ streams, its promises) still settles."
                (when (eq n (window-focus window))
                  (setf (window-focus window) nil)
                  (set-focus-ancestors window nil))
+               (when (getf (node-plist n) :delaying-load)
+                 (frame-stopped-delaying-load n))
                (let ((frame (getf (node-plist n) :content-window)))
                  ;; the window of a removed frame goes (and its workers)
                  (when (and frame (not (window-closed frame)))

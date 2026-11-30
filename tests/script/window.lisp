@@ -295,6 +295,13 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     "var fp = d.createElement('div'); fp.innerHTML = '<i></i>'; document.body.appendChild(fp); (fp.firstChild instanceof h.contentWindow.HTMLElement) + ',' + (h.contentWindow.DOMImplementation.prototype.createHTMLDocument.call(document.implementation, '') instanceof Document)"
     "true,true"))
 
+(deftest frames-delay-the-load-of-the-page
+  ;; as Chrome: the load event of the page comes after those of its frames
+  ;; (and of the frames in them); a frame removed no longer delays it (the
+  ;; page's load came first)
+  (js-all "<!doctype html><body><script>var log = []; addEventListener('load', () => log.push('load'))</script><iframe src='data:text/html,d' onload=\"log.push('d')\"></iframe><iframe src=\"data:text/html,<iframe src='data:text/html,x'></iframe>\" onload=\"log.push('n')\"></iframe><script>var r = document.createElement('iframe'); r.src = 'data:text/html,r'; r.onload = () => log.push('r'); document.body.appendChild(r); r.remove(); var f = document.createElement('iframe'); f.onload = () => log.push('blank'); document.body.appendChild(f)</script></body>"
+    "log.join()" "blank,d,n,load"))
+
 (deftest body-onload-with-iframe
   ;; the load event of an iframe passing the body does not make the body's
   ;; onload a handler of the body: it stays the window's
