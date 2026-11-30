@@ -47,3 +47,39 @@
     (is-equal #xAB0000 (page-pixel browser 3 0))
     (is-equal #x0000AB (page-pixel browser 0 14))
     (is-equal #x0000AB (page-pixel browser 0 3))))
+
+(deftest dashes-fit-the-side
+  ;; as Chrome: a dash at each end, the gaps stretched or shrunk to fit
+  (is-equal '((0d0 . 12d0) (20d0 . 32d0) (40d0 . 52d0))
+            (clairn.paint::dash-intervals 52d0 12d0 6d0))
+  (is-equal '((0d0 . 16d0) (32d0 . 48d0)) (clairn.paint::dash-intervals 48d0 16d0 8d0))
+  (let ((dots (clairn.paint::dash-intervals 50d0 5d0 5d0)))
+    (is-equal 6 (length dots))
+    (is-equal '(9d0 . 14d0) (second dots))
+    (is-equal '(45d0 . 50d0) (car (last dots))))
+  ;; too short for two dashes: solid
+  (is-equal nil (clairn.paint::dash-intervals 10d0 6d0 3d0)))
+
+#-clysm
+(deftest dotted-dashed-and-double-borders
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'>
+<div style='width:40px;height:40px;border:5px dotted black'></div>
+<div style='width:40px;height:40px;border:7px double green'></div>
+<div style='width:40px;height:40px;border:6px dashed red;border-left:6px solid blue'></div>")))
+    ;; round dots: the center of the corner dot, not its corner; a gap
+    (is-equal 0 (page-pixel browser 2 2))
+    (is (> (page-pixel browser 0 0) #x808080))
+    (is-equal #xFFFFFF (page-pixel browser 7 2))
+    (is-equal 0 (page-pixel browser 11 2))
+    ;; double: two lines of 2px with 3px between
+    (is-equal '(#x008000 #x008000 #xFFFFFF #xFFFFFF #xFFFFFF #x008000 #x008000 #xFFFFFF)
+              (loop for y from 50 below 58 collect (page-pixel browser 25 y)))
+    ;; the inner line is a square inside the outer one
+    (is-equal #xFFFFFF (page-pixel browser 5 53))
+    ;; dashes of 12px with gaps of 8px from corner to corner; the
+    ;; corner split on the diagonal with the left side
+    (is-equal '(#xFF0000 #xFFFFFF #xFF0000 #xFFFFFF #xFF0000)
+              (loop for x in '(10 16 25 36 46) collect (page-pixel browser x 106)))
+    (is-equal #x0000FF (page-pixel browser 1 109))
+    (is-equal #xFF0000 (page-pixel browser 4 105))))

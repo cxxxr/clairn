@@ -2119,14 +2119,50 @@ side itself."
            (values (three-d-shade color nil) color))
           (t (values (three-d-shade color nil) (three-d-shade color t))))))
 
-(defun border-bands (style color width top-or-left)
+(defun dash-intervals (length dash gap)
+  "Where the dashes (or dots) of DASH px with gaps of about GAP px go along
+a side LENGTH px long, as Chrome: a dash at each end and the gaps
+stretched or shrunk to fit a whole number of dashes.  A list of (from
+. to), or NIL when the side is too short for dashes (it is solid)."
+  (when (and (plusp dash) (> length (* 2 dash)))
+    (let* ((fewer (max 2 (floor (+ length gap) (+ dash gap))))
+           (more (1+ fewer))
+           (fewer-gap (/ (- length (* fewer dash)) (1- fewer)))
+           (more-gap (/ (- length (* more dash)) (1- more)))
+           (count (if (or (<= more-gap 0) (< (abs (- fewer-gap gap)) (abs (- more-gap gap))))
+                      fewer
+                      more))
+           (gap (/ (- length (* count dash)) (1- count))))
+      (loop for i below count
+            for from = (* i (+ dash gap))
+            collect (cons from (+ from dash))))))
+
+(defun border-bands (style color width top-or-left &optional (length 0d0))
   "The bands of a border side of STYLE, COLOR and WIDTH, from the outer
-edge in: a list of (from to color), depths in px; NIL for a side not
-drawn, :PATTERN for one drawn in dots, dashes or two lines."
+edge in: a list of (from to color [dashes [round]]), depths in px, where
+DASHES (from dash-intervals along the side, LENGTH px long) are the parts
+drawn and ROUND makes them dots; NIL for a side not drawn."
   (cond ((or (not (plusp width)) (member style '(:none :hidden))
              (not (color-p color)) (not (plusp (color-a color))))
          nil)
-        ((member style '(:dotted :dashed :double)) :pattern)
+        ((member style '(:dotted :dashed))
+         ;; (as Chrome: a dash is twice as long as the side is wide, with
+         ;; gaps as wide; below 3px three times, with gaps twice as wide;
+         ;; a dot is round from 3px on)
+         (let* ((dotted (eq style :dotted))
+                (thin (< width 3))
+                (dashes (dash-intervals length
+                                        (cond (dotted width) (thin (* 3 width)) (t (* 2 width)))
+                                        (cond (dotted width) (thin (* 2 width)) (t width)))))
+           (if dashes
+               (list (list 0d0 width color dashes (and dotted (not thin))))
+               (list (list 0d0 width color)))))
+        ((eq style :double)
+         ;; two lines of (width + 1) / 3 px, rounded down; solid below 3px
+         (let ((line (float (floor (+ width 1) 3) 1d0)))
+           (if (< width 3)
+               (list (list 0d0 width color))
+               (list (list 0d0 line color) (list (- width line) width color)))))
         ((eq style :solid) (list (list 0d0 width color)))
         (t
          (multiple-value-bind (dark light) (three-d-colors color)
@@ -2150,119 +2186,108 @@ drawn, :PATTERN for one drawn in dots, dashes or two lines."
   "The border sides of BANDS (top right bottom left, each from
 border-bands) meeting at the corners on the diagonals, a px row or
 column at a time: a pixel whose center is on a diagonal goes to the top
-or the bottom, half and half with the side when the two are as wide."
+or the bottom, half and half with the side when the two are as wide.
+The dashes of a dashed side are the parts of its rows along the side
+that they cover; the dots of a dotted one are drawn round, whole."
   (destructuring-bind (top right bottom left) widths
-    (flet ((fill-band (c rx ry rw rh)
-             (when (and (plusp rw) (plusp rh))
-               (clairn.platform:canvas-fill-rect canvas rx ry rw rh (color-r c) (color-g c)
-                                                 (color-b c) (color-a c))))
-           (share (other own mid)
-             ;; how far the top or the bottom (width OWN) stops short of
-             ;; the corner with a side of width OTHER, MID px in
-             (if (plusp own) (max 0d0 (fceiling (- (/ (* other mid) own) 0.5d0))) 0d0))
-           (side-share (other own mid)
-             ;; how far the left or the right side (width OWN) stops short
-             ;; of the corner with the top or the bottom (width OTHER)
-             (if (plusp own)
-                 (min other (max 0d0 (+ (ffloor (- (/ (* other mid) own) 0.5d0)) 1d0)))
-                 other)))
+    (labels ((fill-rect (c rx ry rw rh)
+               (when (and (plusp rw) (plusp rh))
+                 (clairn.platform:canvas-fill-rect canvas rx ry rw rh (color-r c) (color-g c)
+                                                   (color-b c) (color-a c))))
+             (fill-band (c dashes horizontal rx ry rw rh)
+               ;; (the dashes are along the side from X or Y)
+               (if (null dashes)
+                   (fill-rect c rx ry rw rh)
+                   (dolist (dash dashes)
+                     (if horizontal
+                         (let ((from (max rx (+ x (car dash)))) (to (min (+ rx rw) (+ x (cdr dash)))))
+                           (fill-rect c from ry (- to from) rh))
+                         (let ((from (max ry (+ y (car dash)))) (to (min (+ ry rh) (+ y (cdr dash)))))
+                           (fill-rect c rx from rw (- to from)))))))
+             (share (other own mid)
+               ;; how far the top or the bottom (width OWN) stops short of
+               ;; the corner with a side of width OTHER, MID px in
+               (if (plusp own) (max 0d0 (fceiling (- (/ (* other mid) own) 0.5d0))) 0d0))
+             (side-share (other own mid)
+               ;; how far the left or the right side (width OWN) stops short
+               ;; of the corner with the top or the bottom (width OTHER)
+               (if (plusp own)
+                   (min other (max 0d0 (+ (ffloor (- (/ (* other mid) own) 0.5d0)) 1d0)))
+                   other)))
       (loop for side in '(:top :right :bottom :left)
             for side-bands in bands
             for width in widths
             do (dolist (band side-bands)
-                 (destructuring-bind (from to color) band
-                   (loop for d = from then (+ d 1d0)
-                         while (< d to)
-                         do (let* ((e (min to (+ d 1d0)))
-                                   (mid (/ (+ d e) 2)))
-                              (ecase side
-                                (:top
-                                 (let ((xs (+ x (share left width mid)))
-                                       (xe (- (+ x w) (share right width mid))))
-                                   (fill-band color xs (+ y d) (- xe xs) (- e d))))
-                                (:bottom
-                                 (let ((xs (+ x (share left width mid)))
-                                       (xe (- (+ x w) (share right width mid))))
-                                   (fill-band color xs (- (+ y h) e) (- xe xs) (- e d))))
-                                ((:left :right)
-                                 (let* ((cx (if (eq side :left) (+ x d) (- (+ x w) e)))
-                                        (top-share (side-share top width mid))
-                                        (bottom-share (side-share bottom width mid))
-                                        (ys (+ y top-share))
-                                        (ye (- (+ y h) bottom-share)))
-                                   (fill-band color cx ys (- e d) (- ye ys))
-                                   ;; the pixels on the diagonals, half and half with
-                                   ;; the top and the bottom
-                                   (when (and (= top width) (plusp top-share))
-                                     (fill-band (half-color color) cx (- ys 1d0) (- e d) 1d0))
-                                   (when (and (= bottom width) (plusp bottom-share))
-                                     (fill-band (half-color color) cx ye (- e d) 1d0)))))))))))))
+                 (destructuring-bind (from to color &optional dashes round) band
+                   (if round
+                       (dolist (dash dashes)
+                         (let ((size (- (cdr dash) (car dash))))
+                           (multiple-value-bind (dx dy)
+                               (ecase side
+                                 (:top (values (+ x (car dash)) y))
+                                 (:bottom (values (+ x (car dash)) (- (+ y h) width)))
+                                 (:left (values x (+ y (car dash))))
+                                 (:right (values (- (+ x w) width) (+ y (car dash)))))
+                             (let ((radius (/ size 2)))
+                               (clairn.platform:canvas-fill-rounded-rect
+                                canvas dx dy size size (list radius radius radius radius)
+                                (color-r color) (color-g color) (color-b color) (color-a color))))))
+                       (loop for d = from then (+ d 1d0)
+                             while (< d to)
+                             do (let* ((e (min to (+ d 1d0)))
+                                       (mid (/ (+ d e) 2)))
+                                  (ecase side
+                                    (:top
+                                     (let ((xs (+ x (share left width mid)))
+                                           (xe (- (+ x w) (share right width mid))))
+                                       (fill-band color dashes t xs (+ y d) (- xe xs) (- e d))))
+                                    (:bottom
+                                     (let ((xs (+ x (share left width mid)))
+                                           (xe (- (+ x w) (share right width mid))))
+                                       (fill-band color dashes t xs (- (+ y h) e) (- xe xs) (- e d))))
+                                    ((:left :right)
+                                     (let* ((cx (if (eq side :left) (+ x d) (- (+ x w) e)))
+                                            (top-share (side-share top width mid))
+                                            (bottom-share (side-share bottom width mid))
+                                            (ys (+ y top-share))
+                                            (ye (- (+ y h) bottom-share)))
+                                       (fill-band color dashes nil cx ys (- e d) (- ye ys))
+                                       ;; the pixels on the diagonals, half and half with
+                                       ;; the top and the bottom
+                                       (when (and (= top width) (plusp top-share))
+                                         (fill-band (half-color color) dashes nil
+                                                    cx (- ys 1d0) (- e d) 1d0))
+                                       (when (and (= bottom width) (plusp bottom-share))
+                                         (fill-band (half-color color) dashes nil
+                                                    cx ye (- e d) 1d0))))))))))))))
 
 (defun render-border (canvas x y w h widths colors styles)
   (let ((bands (loop for style in styles for color in colors for width in widths
                      for top-or-left in '(t nil nil t)
-                     collect (border-bands style color width top-or-left))))
-    (if (or (member :pattern bands)
-            ;; one color all around: the plain rectangles do
-            (let ((one (find-if #'identity bands)))
-              (every (lambda (b)
-                       (or (null b)
-                           (and (null (rest b))
-                                (color-equal (third (first b)) (third (first one))))))
-                     bands)))
-        (render-plain-border canvas x y w h widths colors styles bands)
+                     for length in (list w h w h)
+                     collect (border-bands style color width top-or-left length))))
+    (if (let ((one (find-if #'identity bands)))
+          ;; one solid color all around: the plain rectangles do
+          (every (lambda (b)
+                   (or (null b)
+                       (and (null (rest b))
+                            (null (fourth (first b)))
+                            (color-equal (third (first b)) (third (first one))))))
+                 bands))
+        (render-plain-border canvas x y w h widths bands)
         (render-mitered-border canvas x y w h widths bands))))
 
-(defun render-plain-border (canvas x y w h widths colors styles bands)
-  "The border sides as rectangles: the top and the bottom take the
-corners.  A side of BANDS (from border-bands) is in its outer color."
+(defun render-plain-border (canvas x y w h widths bands)
+  "The border sides, each of one solid band (BANDS from border-bands), as
+rectangles: the top and the bottom take the corners."
   (destructuring-bind (top right bottom left) widths
-    (destructuring-bind (ct cr cb cl) colors
-      (destructuring-bind (st sr sb sl) styles
-        (destructuring-bind (bt br bb bl) bands
-          (flet ((side (style color rx ry rw rh side-bands)
-                   (when (and (plusp rw) (plusp rh) (not (member style '(:none :hidden)))
-                              (color-p color) (plusp (color-a color)))
-                     (let ((c (if (consp side-bands) (third (first side-bands)) color)))
-                       (case style
-                         ((:dotted :dashed)
-                          ;; dashes along the longer direction
-                          (let* ((horizontal (>= rw rh))
-                                 (thickness (if horizontal rh rw))
-                                 (dash (if (eq style :dotted) thickness (* 3 thickness)))
-                                 (period (* 2 dash)))
-                            (when (plusp period)
-                              (loop for offset = 0d0 then (+ offset period)
-                                    while (< offset (if horizontal rw rh))
-                                    do (if horizontal
-                                           (clairn.platform:canvas-fill-rect
-                                            canvas (+ rx offset) ry (min dash (- rw offset)) rh
-                                            (color-r c) (color-g c) (color-b c) (color-a c))
-                                           (clairn.platform:canvas-fill-rect
-                                            canvas rx (+ ry offset) rw (min dash (- rh offset))
-                                            (color-r c) (color-g c) (color-b c) (color-a c)))))))
-                         (:double
-                          (let ((horizontal (>= rw rh)))
-                            (if horizontal
-                                (let ((third (max 1d0 (/ rh 3))))
-                                  (clairn.platform:canvas-fill-rect
-                                   canvas rx ry rw third (color-r c) (color-g c) (color-b c)
-                                   (color-a c))
-                                  (clairn.platform:canvas-fill-rect
-                                   canvas rx (- (+ ry rh) third) rw third
-                                   (color-r c) (color-g c) (color-b c) (color-a c)))
-                                (let ((third (max 1d0 (/ rw 3))))
-                                  (clairn.platform:canvas-fill-rect
-                                   canvas rx ry third rh (color-r c) (color-g c) (color-b c)
-                                   (color-a c))
-                                  (clairn.platform:canvas-fill-rect
-                                   canvas (- (+ rx rw) third) ry third rh
-                                   (color-r c) (color-g c) (color-b c) (color-a c))))))
-                         (t
-                          (clairn.platform:canvas-fill-rect
-                           canvas rx ry rw rh (color-r c) (color-g c) (color-b c)
-                           (color-a c))))))))
-            (side st ct x y w top bt)
-            (side sb cb x (- (+ y h) bottom) w bottom bb)
-            (side sl cl x (+ y top) left (max 0d0 (- h top bottom)) bl)
-            (side sr cr (- (+ x w) right) (+ y top) right (max 0d0 (- h top bottom)) br)))))))
+    (destructuring-bind (bt br bb bl) bands
+      (flet ((side (rx ry rw rh side-bands)
+               (when (and (plusp rw) (plusp rh) side-bands)
+                 (let ((c (third (first side-bands))))
+                   (clairn.platform:canvas-fill-rect
+                    canvas rx ry rw rh (color-r c) (color-g c) (color-b c) (color-a c))))))
+        (side x y w top bt)
+        (side x (- (+ y h) bottom) w bottom bb)
+        (side x (+ y top) left (max 0d0 (- h top bottom)) bl)
+        (side (- (+ x w) right) (+ y top) right (max 0d0 (- h top bottom)) br)))))
