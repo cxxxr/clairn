@@ -155,13 +155,17 @@
     (unwind-protect
          (flet ((frame (id expression)
                   (browser-js browser (format nil "(function (d) { return ~A })(document.getElementById('~A').contentDocument)"
-                                              expression id))))
+                                              expression id)))
+                ;; (a frame of a data: URL is of another origin: its own script)
+                (inside (id expression)
+                  (clairn.browser.tests::frame-js
+                   browser id (format nil "(function (d) { return ~A })(document)" expression))))
            (clairn.browser::browser-run-loop browser)
            (is-equal "f,i,t" (browser-js browser "log.slice().sort().join()"))
            (is-equal "<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">a &lt;b&gt;b&lt;/b&gt;</pre> 0"
-                     (frame "t" "d.body.innerHTML + ' ' + d.getElementsByTagName('b').length"))
+                     (inside "t" "d.body.innerHTML + ' ' + d.getElementsByTagName('b').length"))
            (is-equal "display: block;-webkit-user-select: none; 20 0 0"
-                     (frame "i" "d.images[0].getAttribute('style') + ' ' + d.images[0].naturalWidth + ' ' + d.images[0].getBoundingClientRect().left + ' ' + d.images[0].getBoundingClientRect().top"))
+                     (inside "i" "d.images[0].getAttribute('style') + ' ' + d.images[0].naturalWidth + ' ' + d.images[0].getBoundingClientRect().left + ' ' + d.images[0].getBoundingClientRect().top"))
            (is-equal "about:blank" (frame "z" "d.URL"))
            (is-equal (list (clairn.util:concat dir "download.zip"))
                      (browser-downloads browser))
@@ -492,7 +496,8 @@
                  (is-equal '("none=1" "none=1" "none=1" "lax=1; none=1")
                            (mapcar #'cookie '("https://b.test/f.html" "https://b.test/i.png"
                                               "https://b.test/api" "https://a.test/j.png"))))
-               (browser-js browser "document.getElementById('y').contentDocument.getElementById('d').click()")
+               ;; (the frame is of another origin: its own script)
+               (clairn.browser.tests::frame-js browser "y" "document.getElementById('d').click()")
                (clairn.browser::browser-run-loop browser)
                (is-equal "https://www.a.test/g.html"
                          (request-header (first (requests-for log "https://www.a.test/file.txt"))

@@ -49,6 +49,20 @@ shown as they end."
 (defun browser-js (browser source)
   (clairn.browser:page-eval (clairn.browser:browser-page browser) source))
 
+(defun frame-js (browser ids source)
+  "Run SOURCE in the frame of the iframe of id IDS (or of a list: the
+frame of a frame...), as its own script: its document is of another origin
+than the page when it is a data: URL."
+  (let ((window (clairn.browser::page-window (clairn.browser:browser-page browser))))
+    (dolist (id (if (listp ids) ids (list ids)))
+      (let ((element (and window
+                          (clairn.dom:get-element-by-id (clairn.script::window-document window) id))))
+        (setf window (and element (getf (clairn.dom:node-plist element) :content-window)))))
+    (if window
+        (handler-case (clairn.script:window-eval-string window source)
+          (error (e) (format nil "error: ~A" e)))
+        "-")))
+
 #-clysm
 (deftest a-data-url-keeps-its-query
   ;; the query of a data: URL is part of the document (it was dropped,
@@ -1259,7 +1273,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "len4:about:blank,a,b" (browser-js browser "log.filter(s => s != 'load').join()"))
     (browser-js browser "c.loading = 'eager'; 1")
     (clairn.browser::browser-run-loop browser)
-    (is-equal "len4:about:blank,a,b,c|b" (browser-js browser "log.filter(s => s != 'load').join() + '|' + b.contentDocument.body.textContent"))))
+    (is-equal "len4:about:blank,a,b,c" (browser-js browser "log.filter(s => s != 'load').join()"))
+    (is-equal "b" (frame-js browser "b" "document.body.textContent"))))
 
 #-clysm
 (deftest text-and-images-are-shown-as-chrome-shows-them
@@ -2620,18 +2635,19 @@ String(n)"))))
     (clairn.browser:browser-navigate
      browser (test-data-url "<iframe id=f src='data:text/html,<p>A'></iframe>"))
     (clairn.browser::browser-run-loop browser)
-    (is-equal "A" (browser-js browser "f.contentDocument.body.textContent"))
+    (is-equal "A" (frame-js browser "f" "document.body.textContent"))
     (browser-js browser "f.src = 'data:text/html,<p>B'; 1")
     (clairn.browser::browser-run-loop browser)
-    (is-equal "B" (browser-js browser "f.contentDocument.body.textContent"))
+    (is-equal "B" (frame-js browser "f" "document.body.textContent"))
     (is-equal "3" (browser-js browser "history.length"))
     (browser-js browser "window.mark = 1; 1")
     (clairn.browser:browser-back browser)
     (clairn.browser::browser-run-loop browser)
-    (is-equal "A 1" (browser-js browser "f.contentDocument.body.textContent + ' ' + window.mark"))
+    (is-equal "A 1" (format nil "~A ~A" (frame-js browser "f" "document.body.textContent")
+                            (browser-js browser "window.mark")))
     (clairn.browser:browser-forward browser)
     (clairn.browser::browser-run-loop browser)
-    (is-equal "B 3" (browser-js browser "f.contentDocument.body.textContent + ' ' + history.length"))
+    (is-equal "B 3" (frame-js browser "f" "document.body.textContent + ' ' + history.length"))
     (clairn.browser:browser-back browser)
     (clairn.browser:browser-back browser)
     (clairn.browser::browser-run-loop browser)
@@ -2644,12 +2660,12 @@ String(n)"))))
   ;; back gives the frame its first document again.  (Its frame is loaded
   ;; anew: Chrome gives it its last entry.)
   (let ((browser (open-test-browser
-                  "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (!top.doneG) { top.doneG = 1; onload = () => setTimeout(() => m.click(), 10) }</script>'></iframe><script>if (!top.doneF) { top.doneF = 1; setTimeout(() => l.click(), 500) }</script>\"></iframe>")))
+                  "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
     (clairn.browser::browser-run-loop browser)
-    (is-equal "3 F2" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent"))
+    (is-equal "3 F2" (frame-js browser "f" "history.length + ' ' + document.body.textContent"))
     (clairn.browser:browser-back browser)
     (clairn.browser::browser-run-loop browser)
-    (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
+    (is-equal "3 x" (frame-js browser "f" "history.length + ' ' + document.body.textContent.slice(0, 1)"))))
 
 #-clysm
 (deftest frames-of-frames-return-to-their-entries
@@ -2658,10 +2674,12 @@ String(n)"))))
   ;; (not in the back/forward cache); reload loads the frames' src
   (let* ((clairn.browser::*cache-left-page* nil)
          (browser (open-test-browser
-                   "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (top.history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (top.history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
+                   "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
     (flet ((frames ()
              (clairn.browser::browser-run-loop browser)
-             (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1) + ' ' + (f.contentDocument.getElementById('g') ? f.contentDocument.getElementById('g').contentDocument.body.firstChild.textContent : '-')")))
+             (format nil "~A ~A"
+                     (frame-js browser "f" "history.length + ' ' + document.body.textContent.slice(0, 1)")
+                     (frame-js browser '("f" "g") "document.body.firstChild.textContent"))))
       (is-equal "3 F -" (frames))
       (clairn.browser:browser-back browser)
       (is-equal "3 x G2" (frames))

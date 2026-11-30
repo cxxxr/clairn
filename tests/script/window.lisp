@@ -185,12 +185,13 @@
 <iframe id=g src='data:text/html,<title>G</title><b>data frame</b>'></iframe></body>"
     "var f = document.getElementById('f'); f.contentWindow.inner + f.contentDocument.getElementById('x').textContent + log.join()" "7innerchild ran"
     "window.length + ',' + (frames[0] === f.contentWindow) + ',' + (window.kid === f.contentWindow) + ',' + (f.contentWindow.frameElement === f) + ',' + f.contentWindow.location.href" "2,true,true,true,about:srcdoc"
-    "document.getElementById('g').contentDocument.title + document.getElementById('g').contentDocument.body.textContent" "Gdata frame"
+    ;; (a data: URL is of another origin: as Chrome, no document)
+    "String(document.getElementById('g').contentDocument)" "null"
     "log = []; f.contentWindow.postMessage('ping', '*'); 'x'" "x"
     "log.join()" "child got pingtrue,parent got pong from child:true"
     "var loads = 0; var g = document.getElementById('g'); g.onload = () => loads++; g.src = 'data:text/html,<i>second</i>'; 'x'" "x"
-    "loads + g.contentDocument.body.innerHTML" "1<i>second</i>"
-    "g.contentWindow.location.href = 'data:text/html,<u>third</u>'; 'x'" "x"
+    "loads + String(g.contentDocument)" "1null"
+    "g.srcdoc = '<u>third</u>'; 'x'" "x"
     "loads + g.contentDocument.body.innerHTML" "2<u>third</u>"
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
@@ -202,9 +203,10 @@
     "var f = document.getElementById('f'); seen + ',' + f.contentWindow.name" "kid,kid"
     "f.name = 'other'; f.contentWindow.name" "other"
     "f.contentWindow.name = 'set'; f.getAttribute('name') + ',' + f.contentWindow.name" "other,set"
-    "f.removeAttribute('srcdoc'); f.src = 'data:text/html,<script>parent.seen = window.name</script>'; 'x'" "x"
+    ;; (a frame of another origin tells its name by a message)
+    "onmessage = e => seen = e.data; f.removeAttribute('srcdoc'); f.src = 'data:text/html,<script>parent.postMessage(window.name, \"*\")</script>'; 'x'" "x"
     "seen" "set"
-    "var g = document.createElement('iframe'); g.name = '1-0-45;5;hello{}'; g.src = 'data:text/html,<script>parent.got = window.name; window.name = \"\"</script>'; document.body.appendChild(g); 'x'" "x"
+    "var g = document.createElement('iframe'); g.name = '1-0-45;5;hello{}'; g.srcdoc = '<script>parent.got = window.name; window.name = \"\"</script>'; document.body.appendChild(g); 'x'" "x"
     "got + ',' + g.contentWindow.name.length" "1-0-45;5;hello{},0"))
 
 (deftest frames-are-there-before-they-load
@@ -213,8 +215,45 @@
   ;; (window.length was 0 and self[0] undefined until then)
   (js-all "<!doctype html><body><iframe src='data:text/html,<p>x'></iframe><iframe srcdoc='<p>y'></iframe><script>var early = [frames.length, typeof self[0], typeof self[1], self[0].location.href].join()</script></body>"
     "early" "2,object,object,about:blank"
-    "[frames.length, self[0].document.body.textContent, self[1].document.body.textContent, self[1] === document.querySelectorAll('iframe')[1].contentWindow].join()"
-    "2,x,y,true"))
+    ;; (the data: URL is of another origin, once it is loaded)
+    "[frames.length, (() => { try { return self[0].document } catch (e) { return e.name } })(), self[1].document.body.textContent, self[1] === document.querySelectorAll('iframe')[1].contentWindow].join()"
+    "2,SecurityError,y,true"))
+
+;; (T runs the function of the page: a value, "fn" or the name of the error)
+(defparameter *cross-origin-page*
+  "<!doctype html><body><iframe id=f></iframe><script>
+function t(f) { try { var v = f(); return typeof v == 'function' ? 'fn' : String(v) } catch (e) { return e.name } }
+var w = f.contentWindow, before = w.document.URL, got = [];
+onmessage = e => got.push(e.data);
+f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() => { try { parent.document; return 'ok' } catch (e) { return e.name } })(), parent === top].join(), '*')<\\/script>\";
+</script></body>")
+
+(deftest cross-origin-window-proxy-shows-only-its-members
+  ;; as Chrome (WPT cross-origin-objects): the WindowProxy of a frame of
+  ;; another origin, kept from when it was of the same origin, gives only
+  ;; the members that the spec lets through; others throw SecurityError;
+  ;; the frame sees no frameElement and no document of its parent
+  (js-all *cross-origin-page*
+    "before" "about:blank"
+    "[w === f.contentWindow, t(() => w.closed), t(() => w.frames === w), t(() => w.length), t(() => w.top === window), t(() => w.parent === window), t(() => w.self === w), t(() => w.window === w), t(() => w.postMessage), t(() => w.focus), t(() => w.blur), t(() => w.close), t(() => w.opener), t(() => w.then), t(() => w[Symbol.toStringTag])].join()"
+    "true,false,true,0,true,true,true,true,fn,fn,fn,fn,null,undefined,undefined"
+    "[t(() => w.document), t(() => w.name), t(() => w.foo), t(() => w.alert), t(() => { w.foo = 1 }), t(() => { w.name = 'x' }), t(() => Object.getPrototypeOf(w)), t(() => Object.defineProperty(w, 'q', {value: 1})), t(() => f.contentDocument)].join()"
+    "SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,SecurityError,null,SecurityError,null"
+    "got.join()" "null,SecurityError,true"))
+
+(deftest cross-origin-location-gives-only-href-and-replace
+  ;; as Chrome: the Location of a frame of another origin is always the
+  ;; same object; it lets set href and call replace, which navigate the
+  ;; frame; reading anything throws SecurityError
+  (js-all *cross-origin-page*
+    "var l = w.location; [l === w.location, t(() => l.href), t(() => l.replace), t(() => l.toString()), t(() => l.host), t(() => { l.host = 'x' }), t(() => l.then), t(() => Object.getPrototypeOf(l)), Object.getOwnPropertyNames(l).join('/')].join()"
+    "true,SecurityError,fn,SecurityError,SecurityError,SecurityError,undefined,null,href/replace/then"
+    "l.href = \"data:text/html,<script>parent.postMessage('href', '*')<\\/script>\"; 'x'" "x"
+    "got.slice(1).join()" "href"
+    "w.location.replace(\"data:text/html,<script>parent.postMessage('replace', '*')<\\/script>\"); 'x'" "x"
+    "got.slice(1).join()" "href,replace"
+    "w.location = \"data:text/html,<script>parent.postMessage('assign', '*')<\\/script>\"; 'x'" "x"
+    "got.slice(1).join()" "href,replace,assign"))
 
 (deftest location-protocol-setter-checks-the-scheme
   ;; as Chrome (WPT location-protocol-setter): a value that does not begin

@@ -68,13 +68,14 @@
   helpers.nan = NaN;
   helpers.toArray = (x) => Array.from(x);
   helpers.emptyList = () => { const a = []; a.item = () => null; return a; };
-  // The WindowProxy of a tab (src/script/context.lisp): it stands for the
-  // window that the tab shows now, also after the tab navigates.  RESOLVE()
-  // gives that window's global object, or null when the tab is closed;
-  // SAME_ORIGIN() tells whether the calling script may see all of it (else,
-  // as Chrome, only what the cross-origin members are).  LOCALIZE(v) gives
-  // the global object of the calling script for the WindowProxy of its tab
-  // (so that popup.opener.popup === window).
+  // The WindowProxy of a tab or a frame (src/script/context.lisp): it
+  // stands for the window that the tab or the frame shows now, also after
+  // it navigates.  RESOLVE() gives that window's global object, or null
+  // when the tab is closed (the frame is gone); SAME_ORIGIN() tells whether
+  // the calling script may see all of it (else, as HTML and Chrome, only
+  // the cross-origin members, the frames by index and a Location that
+  // only navigates).  LOCALIZE(v) gives the global object of the calling
+  // script for its own WindowProxy (so that popup.opener.popup === window).
   helpers.windowProxy = (resolve, sameOrigin, localize) => {
     const R = Reflect;
     const crossNames = new Set(["closed", "close", "focus", "blur", "postMessage", "window",
@@ -83,17 +84,53 @@
       throw new DOMException(`Blocked a frame from accessing a cross-origin frame (${String(k)}).`,
                              "SecurityError");
     };
+    // (HTML, CrossOriginPropertyFallback: then and the well-known symbols
+    // are undefined, not an error)
+    const fallback = (k) => typeof k === "symbol" || k === "then";
+    const isIndex = (k) => typeof k === "string" && /^(0|[1-9][0-9]*)$/.test(k) && +k < 4294967295;
     let proxy;
     const own = (w, v) => v === w ? proxy : (typeof v === "object" && v !== null ? localize(v) : v);
-    const crossLocation = (w) => {
-      const location = () => R.get(w, "location", proxy);
-      return Object.freeze({
-        get href() { return blocked("href"); },
-        set href(v) { R.set(location(), "href", v); },
-        replace(v) { location().replace(v); },
-        toString() { return blocked("toString"); },
-      });
+    // the Location of a window of another origin: href can be set, and
+    // replace() called; the rest throws (also for a Location taken
+    // before the window went to another origin: it asks every time)
+    let crossLocation;
+    const location = () => {
+      const w = resolve();
+      return w === null ? null : R.get(w, "location", proxy);
     };
+    const navigate = (v, replace) => {
+      const l = location();
+      if (l !== null) { if (replace) l.replace(v); else R.set(l, "href", v); }
+    };
+    const crossLocationMembers = {
+      set href(v) { navigate(String(v), false); },
+      replace(v) { navigate(String(v), true); },
+    };
+    const crossLocationObject = () => crossLocation || (crossLocation = new Proxy({}, {
+      get(t, k) {
+        if (k === "replace") return crossLocationMembers.replace;
+        if (fallback(k)) return undefined;
+        return blocked(k);
+      },
+      set(t, k, v) {
+        if (k === "href") { navigate(String(v), false); return true; }
+        return blocked(k);
+      },
+      has(t, k) { return k === "href" || k === "replace"; },
+      ownKeys() { return ["href", "replace", "then", Symbol.toStringTag, Symbol.hasInstance, Symbol.isConcatSpreadable]; },
+      getOwnPropertyDescriptor(t, k) {
+        if (k === "replace") return { value: crossLocationMembers.replace, writable: false, enumerable: false, configurable: true };
+        if (k === "href") return { get: undefined, set: R.getOwnPropertyDescriptor(crossLocationMembers, "href").set, enumerable: false, configurable: true };
+        if (fallback(k)) return undefined;
+        return blocked(k);
+      },
+      defineProperty(t, k) { return blocked(k); },
+      deleteProperty(t, k) { return blocked(k); },
+      getPrototypeOf() { return null; },
+      setPrototypeOf(t, p) { return p === null; },
+      isExtensible() { return true; },
+      preventExtensions() { return false; },
+    }));
     const closedValue = (k) => {
       if (k === "closed") return true;
       if (k === "window" || k === "self" || k === "frames") return proxy;
@@ -102,14 +139,21 @@
       if (k === "close" || k === "focus" || k === "blur" || k === "postMessage") return noop;
       return undefined;
     };
+    const crossKeys = (w) => {
+      const keys = [];
+      const n = R.get(w, "length", proxy);
+      for (let i = 0; i < n; i++) keys.push(String(i));
+      return [...keys, ...crossNames, "location", "then", Symbol.toStringTag,
+              Symbol.hasInstance, Symbol.isConcatSpreadable];
+    };
     const handler = {
       get(t, k) {
         const w = resolve();
         if (w === null) return closedValue(k);
         if (!sameOrigin()) {
-          if (k === "location") return crossLocation(w);
-          if (typeof k === "symbol" || k === "then") return undefined;
-          if (!crossNames.has(k)) blocked(k);
+          if (k === "location") return crossLocationObject();
+          if (fallback(k)) return undefined;
+          if (!(crossNames.has(k) || isIndex(k))) blocked(k);
         }
         return own(w, R.get(w, k, proxy));
       },
@@ -117,7 +161,7 @@
         const w = resolve();
         if (w === null) return true;
         if (!sameOrigin()) {
-          if (k === "location") { R.set(R.get(w, "location", proxy), "href", v); return true; }
+          if (k === "location") { navigate(String(v), false); return true; }
           blocked(k);
         }
         return R.set(w, k, v, proxy);
@@ -125,7 +169,11 @@
       has(t, k) {
         const w = resolve();
         if (w === null) return false;
-        if (!sameOrigin()) return crossNames.has(k) || k === "location";
+        if (!sameOrigin()) {
+          if (crossNames.has(k) || k === "location") return true;
+          if (isIndex(k)) return +k < R.get(w, "length", proxy);
+          return blocked(k);
+        }
         return R.has(w, k);
       },
       deleteProperty(t, k) {
@@ -137,13 +185,19 @@
       ownKeys() {
         const w = resolve();
         if (w === null) return [];
-        if (!sameOrigin()) return [...crossNames, "location"];
+        if (!sameOrigin()) return crossKeys(w);
         return R.ownKeys(w);
       },
       getOwnPropertyDescriptor(t, k) {
         const w = resolve();
         if (w === null) return undefined;
         if (!sameOrigin()) {
+          if (isIndex(k)) {
+            const v = R.get(w, k, proxy);
+            return v === undefined ? undefined
+              : { value: own(w, v), writable: false, enumerable: true, configurable: true };
+          }
+          if (fallback(k)) return undefined;
           if (!(crossNames.has(k) || k === "location")) blocked(k);
           return { value: handler.get(t, k), writable: false, enumerable: false, configurable: true };
         }
@@ -153,7 +207,8 @@
       },
       defineProperty(t, k, d) {
         const w = resolve();
-        if (w === null || !sameOrigin()) return false;
+        if (w === null) return false;
+        if (!sameOrigin()) blocked(k);
         return R.defineProperty(w, k, { ...d, configurable: true }) && true;
       },
       getPrototypeOf() {

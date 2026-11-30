@@ -133,6 +133,26 @@ srcdoc or about:blank, that of the window that made it."
           ((getf (node-plist (window-document window)) :creator-origin))
           (t "null"))))
 
+;; (an opaque origin is that of the document that made it: two data: URLs
+;; are of two origins; the about:blank or srcdoc document of a frame, and a
+;; tab opened by a script, have the origin of the window that made them.
+;; It is that of the document as it was made: pushState does not change it)
+(defun window-origin-key (&optional (window *window*))
+  "What tells the origin of WINDOW from others: its serialized origin, or
+for an opaque origin, the document that has it (EQUAL compares them)."
+  (let ((document (window-document window)))
+    (or (getf (node-plist document) :origin-key)
+        (setf (getf (node-plist document) :origin-key)
+              (let ((url (current-url window))
+                    (plist (node-plist document)))
+                (cond ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
+                       (let ((origin (clairn.url:url-origin url)))
+                         (if (string= origin "null") document origin)))
+                      ((getf plist :creator-key))
+                      ((let ((origin (getf plist :creator-origin)))
+                         (and origin (string/= origin "null") origin)))
+                      (t document)))))))
+
 (defun current-url-string ()
   (let ((url (current-url)))
     (cond ((null url) "about:blank")
@@ -452,7 +472,7 @@ NIL for one that is not given."
                                          (equal (get-attribute (wdata :frame-element w) "name")
                                                 name))
                                        (connected-frames window))))
-                   (if frame (window-js frame) :absent)))
+                   (if frame (window-js-for frame *window*) :absent)))
                 (t :absent)))
         :absent)))
 
@@ -488,7 +508,11 @@ NIL for one that is not given."
   (:get "isSecureContext" :bool (w) t)
   (:get "crossOriginIsolated" :bool (w) nil)
   (:get "origin" :str (w) (window-origin))
-  (:get "frameElement" :node (w) (wdata :frame-element w))
+  ;; (null for a script of another origin than the document of the frame)
+  (:get "frameElement" :node (w)
+    (let ((parent (wdata :parent-window w)))
+      (and parent (or (null *window*) (same-origin-windows-p parent *window*))
+           (wdata :frame-element w))))
   (:get "name" :str (w)
     (let ((context (window-context w)))
       (if context (context-name context) (or (wdata :name w) ""))))
@@ -816,14 +840,22 @@ URLs; what the user does goes through the window all the same."
            (setf (wdata :parent-window window) parent)
            (push window (wdata :frames parent))
            (with-window (window)
-             (dolist (name '("parent" "top"))
-               (define-property (window-js window) name
-                 (window-js (if (string= name "top")
-                                (loop for w = parent then (wdata :parent-window w)
-                                      while (wdata :parent-window w)
-                                      finally (return w))
-                                parent))
-                 :enumerable t))))
+             ;; (their WindowProxy, asked for when a script reads them: the
+             ;; tab of the top is not there yet)
+             (let ((global (window-js window)))
+               (define-accessor global "top"
+                 (lambda (this)
+                   (declare (ignore this))
+                   (window-js-for (top-window window) window)))
+               (define-accessor global "parent"
+                 (lambda (this)
+                   (declare (ignore this))
+                   (window-js-for parent window))
+                 ;; ([Replaceable])
+                 (lambda (this value)
+                   (declare (ignore this))
+                   (define-property global "parent" value :enumerable t
+                                                          :writable t :configurable t))))))
           (t
            (setf (clairn.loop::event-loop-after-task loop)
                  (lambda ()
@@ -913,7 +945,7 @@ replaces the window that the frame had."
   "window[0], window[1] ... and window[name]: the frames of WINDOW."
   (let ((global (window-js window)) (i 0))
     (dolist (frame (connected-frames window))
-      (setf (property global i) (window-js frame))
+      (setf (property global i) (window-js-for frame window))
       (incf i)
       (let ((name (get-attribute (wdata :frame-element frame) "name")))
         (when (and name (plusp (length name))
@@ -923,7 +955,7 @@ replaces the window that the frame had."
               (lambda (this)
                 (declare (ignore this))
                 (let ((w (getf (node-plist element) :content-window)))
-                  (if (and w (connected-p element)) (window-js w) :undefined))))))))
+                  (if (and w (connected-p element)) (window-js-for w window) :undefined))))))))
     ;; the indices of frames that went
     (loop for j from i below (or (wdata :indexed-frames window) 0)
           do (delete-property global j))
@@ -933,7 +965,10 @@ replaces the window that the frame had."
   "The window of the iframe ELEMENT (an about:blank document until its own is loaded)."
   (or (getf (node-plist element) :content-window)
       (let ((document (build-html-document nil)))
-        (setf (document-url document) (clairn.url:parse-url "about:blank"))
+        ;; (of the origin of the parent, as the about:blank of a src)
+        (setf (document-url document) (clairn.url:parse-url "about:blank")
+              (getf (node-plist document) :creator-origin) (window-origin *window*)
+              (getf (node-plist document) :creator-key) (window-origin-key *window*))
         (let ((window (make-frame-window element document)))
           (setf (window-ready-state window) "complete")
           window))))
@@ -982,7 +1017,8 @@ document of CONTENT-TYPE, for the XML parser."
                    ;; relative URLs of about:srcdoc go by the base URL of the parent
                    (setf (getf (node-plist document) :fallback-base)
                          (document-base (window-document parent))
-                         (getf (node-plist document) :creator-origin) (window-origin parent))
+                         (getf (node-plist document) :creator-origin) (window-origin parent)
+                         (getf (node-plist document) :creator-key) (window-origin-key parent))
                    (make-frame-window element document))))
     (when (and history old-entry)
       ;; (before its scripts run: their pushState comes after)
@@ -1016,7 +1052,8 @@ or :replace, the document loaded goes into the session history."
        (let ((document (build-html-document nil)))
          (setf (document-url document) (clairn.url:parse-url "about:blank")
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
-               (getf (node-plist document) :creator-origin) (window-origin parent))
+               (getf (node-plist document) :creator-origin) (window-origin parent)
+               (getf (node-plist document) :creator-key) (window-origin-key parent))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
        (if initial
            (fire-frame-load element)

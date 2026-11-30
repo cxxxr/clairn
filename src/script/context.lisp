@@ -50,61 +50,95 @@
   (let ((window (funcall (context-current context))))
     (and window (not (window-closed window)) window)))
 
-(defun about-url-window-p (window)
-  (let ((url (current-url window)))
-    (or (null url) (stringp url) (string= (clairn.url:url-scheme url) "about"))))
-
 (defun same-origin-windows-p (a b)
-  "True when the scripts of the window B may use all of the window A.  (An
-opaque origin, \"null\", is the same only for an about:blank document
-that has it from the window that made it.)"
-  (or (eq (top-window a) (top-window b))
-      (let ((origin (window-origin a)))
-        (and (string= origin (window-origin b))
-             (or (not (string= origin "null")) (about-url-window-p a) (about-url-window-p b))))))
+  "True when the scripts of the window B may use all of the window A: they
+are of the same origin (WINDOW-ORIGIN-KEY)."
+  (or (eq a b)
+      (equal (window-origin-key a) (window-origin-key b))))
+
+(defun make-window-proxy (current)
+  "A WindowProxy: CURRENT gives the window that it stands for now, or NIL."
+  (call-helper
+   "windowProxy"
+   (make-function "" 0
+                  (lambda (this args)
+                    (declare (ignore this args))
+                    (let ((w (funcall current)))
+                      (if w (window-js w) :null))))
+   (make-function "" 0
+                  (lambda (this args)
+                    (declare (ignore this args))
+                    (let ((w (funcall current)))
+                      (and w *window* (same-origin-windows-p w *window*) t))))
+   (make-function "" 1
+                  (lambda (this args)
+                    (declare (ignore this))
+                    ;; (a WindowProxy for the window that runs is its global
+                    ;; object: popup.opener.popup === window)
+                    (let* ((value (arg args 0))
+                           (w (and *window* (js-object-p value) (proxy-window value))))
+                      (if (eq w *window*) (window-js w) value))))))
 
 (defun context-window-proxy (context)
   "The WindowProxy of CONTEXT: one object, whatever document the context shows."
   (or (context-proxy context)
-      (let ((proxy (call-helper
-                    "windowProxy"
-                    (make-function "" 0
-                                   (lambda (this args)
-                                     (declare (ignore this args))
-                                     (let ((w (and (not (context-closed context))
-                                                   (context-window context))))
-                                       (if w (window-js w) :null))))
-                    (make-function "" 0
-                                   (lambda (this args)
-                                     (declare (ignore this args))
-                                     (let ((w (context-window context)))
-                                       (and w *window* (same-origin-windows-p w *window*) t))))
-                    (make-function "" 1
-                                   (lambda (this args)
-                                     (declare (ignore this))
-                                     (let* ((value (arg args 0))
-                                            (other (gethash value *proxy-contexts*)))
-                                       (if (and other *window*
-                                                (eq (context-window other)
-                                                    (top-window *window*)))
-                                           (window-js (top-window *window*))
-                                           value)))))))
+      (let ((proxy (make-window-proxy
+                    (lambda () (and (not (context-closed context)) (context-window context))))))
         (setf (gethash proxy *proxy-contexts*) context
               (context-proxy context) proxy))))
+
+;;; As the tabs, each frame has its WindowProxy (made when a script first
+;;; needs it): contentWindow, frames[i], parent and top give it, and it
+;;; stands for the document that the frame shows now.  The top-level
+;;; window of the frame keeps the table of them (its :window-proxies).
+
+(defun frame-current-window (element)
+  (let ((w (getf (node-plist element) :content-window)))
+    (and w (not (window-closed w)) w)))
+
+(defun frame-window-proxy (element window)
+  "The WindowProxy of the frame ELEMENT, whose window is WINDOW."
+  (or (getf (node-plist element) :window-proxy)
+      (let ((proxy (make-window-proxy (lambda () (frame-current-window element))))
+            (top (top-window window)))
+        (setf (gethash proxy (or (wdata :window-proxies top)
+                                 (setf (wdata :window-proxies top)
+                                       (make-hash-table :test 'eq))))
+              element
+              (getf (node-plist element) :window-proxy) proxy))))
 
 (defun proxy-window (object)
   "The window that the WindowProxy OBJECT stands for now, or NIL."
   (let ((context (gethash object *proxy-contexts*)))
-    (and context (context-window context))))
+    (if context
+        (context-window context)
+        (let* ((proxies (and *window* (wdata :window-proxies (top-window *window*))))
+               (owner (and proxies (gethash object proxies))))
+          (cond ((window-p owner) owner)
+                (owner (frame-current-window owner)))))))
+
+(defun window-proxy (window)
+  "The WindowProxy of WINDOW: that of its frame, or of its tab; else (a
+window without a browser) one that stands for WINDOW only."
+  (let ((element (wdata :frame-element window))
+        (context (window-context window)))
+    (cond ((and element (wdata :parent-window window)) (frame-window-proxy element window))
+          (context (context-window-proxy context))
+          ((wdata :window-proxy window))
+          (t (let ((proxy (make-window-proxy (lambda () window)))
+                   (table (or (wdata :window-proxies window)
+                              (setf (wdata :window-proxies window) (make-hash-table :test 'eq)))))
+               (setf (gethash proxy table) window
+                     (wdata :window-proxy window) proxy))))))
 
 (defun window-js-for (window seen-from)
   "The value that stands for WINDOW in the scripts of the window SEEN-FROM:
-the WindowProxy of its browsing context when it is the top of another one (the scripts
-compare it with what window.open gave), else its global object."
-  (let ((context (window-context window)))
-    (if (and context seen-from (not (eq (top-window seen-from) window)))
-        (context-window-proxy context)
-        (window-js window))))
+its global object for SEEN-FROM itself, else its WindowProxy (it stands
+for what the frame or the tab shows, and lets a script of another origin
+use only some of it)."
+  (if (eq window seen-from)
+      (window-js window)
+      (window-proxy window)))
 
 (defun opener-value (window)
   "window.opener of WINDOW, for the script that runs (in *WINDOW*)."
@@ -115,7 +149,7 @@ compare it with what window.open gave), else its global object."
                :null
                (window-js-for opener *window*)))
           ((window-closed opener) :null)
-          (t (window-js opener)))))
+          (t (window-js-for opener *window*)))))
 
 (defun attach-context (window context)
   "WINDOW is shown in the browsing context CONTEXT: its name, its opener.  Called before
@@ -131,6 +165,7 @@ its scripts run."
         (when (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
                    (not (window-closed opener)))
           (setf (getf (node-plist document) :creator-origin) (window-origin opener)
+                (getf (node-plist document) :creator-key) (window-origin-key opener)
                 (getf (node-plist document) :fallback-base)
                 (document-base (window-document opener)))))))
   (with-window (window)
@@ -342,8 +377,7 @@ new browsing context, or null (noopener, the popup blocker, no browser)."
       (existing
        (when url (navigate-window existing url))
        (cond (noopener :null)
-             ((window-context existing) (window-js-for existing window))
-             (t (window-js existing))))
+             (t (window-js-for existing window))))
       ;; the popup blocker
       ((not (consume-user-activation window)) :null)
       (t

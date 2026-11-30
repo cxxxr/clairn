@@ -1154,7 +1154,7 @@ for the live ranges (range.lisp).")
   ;; -- HTML
   (:get "defaultView" :any (d)
     (let ((window (document-window d)))
-      (if window (window-js window) :null)))
+      (if window (window-js-for window *window*) :null)))
   (:get "location" :any (d) (if (main-document-p d) (property (window-js *window*) "location") :null))
   (:set "location" (d (v :str))
     (when (main-document-p d) (navigate-to v)))
