@@ -2539,6 +2539,7 @@ from (the dragged RANGE)."
                    (<= (point-compare text units (dom-range-end-node range)
                                       (dom-range-end-offset range))
                        0))
+        (let ((style (dragged-text-style host range)))
         (when source (delete-dragged source range))
         (let ((s (unwrap (selection-object)))
               (node (dom-range-start-node point))
@@ -2555,12 +2556,120 @@ from (the dragged RANGE)."
               (drag-state transfer "ro" "uninitialized" "none")
               (edit-host-input host "insertFromDrop" nil
                                (lambda ()
-                                 (setf start (drop-text-at-caret host smart lead trail)))
+                                 (setf start (drop-text-at-caret host smart lead trail style)))
                                transfer)
               (multiple-value-bind (end-node end-offset) (edit-selection host)
                 (when (and start (connected-p (first start)) end-node)
                   (selection-set s (first start) (second start) end-node end-offset
-                                 "forward"))))))))))
+                                 "forward")))))))))))
+
+;;; ---- the style of dropped text (as Chrome: it keeps the look it had)
+
+(defparameter *editing-style-properties*
+  '("color" "font-family" "font-size" "font-style" "font-variant-caps" "font-weight"
+    "letter-spacing" "text-align" "text-indent" "text-transform" "white-space"
+    "word-spacing")
+  "The inherited properties Chrome carries with dropped text, in the order it writes them.")
+
+(defun computed-property (element name)
+  "The value of the property NAME that getComputedStyle gives for ELEMENT (a string)."
+  (let ((style (computed-style-vector element)))
+    (or (and style
+             (computed-longhand (make-style-decl :kind :computed :owner element) style name))
+        "")))
+
+(defun editing-style (element)
+  "The style of the text in ELEMENT that a drop carries, an alist of
+property names and values: the inherited properties, the background
+color in effect (that of the nearest ancestor that has one) and the
+text decorations in effect."
+  (let ((style (mapcar (lambda (name) (cons name (computed-property element name)))
+                       *editing-style-properties*))
+        (background nil)
+        (lines '()))
+    (do ((e element (node-parent e)))
+        ((not (element-p e)))
+      (unless background
+        (let ((b (computed-property e "background-color")))
+          (unless (or (string= b "") (string= b "rgba(0, 0, 0, 0)") (string= b "transparent"))
+            (setf background b))))
+      (let ((line (computed-property e "text-decoration-line")))
+        (dolist (word '("underline" "overline" "line-through"))
+          (when (and (search word line) (not (member word lines :test #'string=)))
+            (push word lines)))))
+    (append style
+            (list (cons "background-color" background)
+                  (cons "text-decoration"
+                        (and lines
+                             (let ((ordered (remove-if-not (lambda (w) (member w lines :test #'string=))
+                                                           '("underline" "overline" "line-through"))))
+                               (format nil "~{~A~^ ~}" ordered))))))))
+
+(defun dragged-text-style (host range)
+  "The style of the dragged RANGE (that of the element its text starts
+in), when it is a range of the document of the editing HOST; or NIL."
+  (when (and range (not (listp range)))
+    (let* ((node (dom-range-start-node range))
+           (element (if (element-p node) node (node-parent node))))
+      (and (element-p element) (connected-p element)
+           (eq (node-document element) (node-document host))
+           (editing-style element)))))
+
+(defun bold-weight-p (value)
+  "True when the font-weight VALUE (a string) is bold (600 or more)."
+  (let ((n (and value (parse-integer value :junk-allowed t))))
+    (and n (>= n 600) t)))
+
+(defun style-differences (style element)
+  "The declarations of STYLE (from editing-style) that the text in
+ELEMENT does not have already, as a style attribute (\"color: red;\"), or NIL."
+  (let ((here (editing-style element))
+        (parts '()))
+    (dolist (cell style)
+      (let ((value (cdr cell)))
+        (when (and value
+                   (let ((there (cdr (assoc (car cell) here :test #'string=))))
+                     (if (string= (car cell) "font-weight")
+                         ;; (as Chrome: a weight is bold or not)
+                         (not (eq (bold-weight-p value) (bold-weight-p there)))
+                         (not (equal value there)))))
+          (push (format nil "~A: ~A;" (car cell) value) parts))))
+    (and parts (format nil "~{~A~^ ~}" (nreverse parts)))))
+
+(defun drop-styled-text (host string style)
+  "Insert STRING at the caret of HOST in a span with the declarations of
+STYLE that differ there.  As Chrome, a drop at the end of an inline
+element goes after it.  Returns the start of the text (a node and an
+offset), or NIL when it is to go at the caret as it is (nothing is
+inserted)."
+  (multiple-value-bind (node offset) (edit-selection host)
+    (let (parent before split moved)
+      (cond ((not (text-p node))
+             (setf parent node before (nth offset (children node))))
+            ((zerop offset) (setf parent (node-parent node) before node))
+            ((= offset (length (cd-units node)))
+             (setf parent (node-parent node) before (node-next-sibling node)))
+            (t (setf parent (node-parent node) split t)))
+      (loop while (and (null before) (not split) (element-p parent) (not (eq parent host))
+                       (contains-p host parent) (not (block-element-p parent)))
+            do (setf before (node-next-sibling parent) parent (node-parent parent) moved t))
+      (let ((declarations (and (element-p parent) (style-differences style parent))))
+        (when (or declarations moved)
+          (when split (setf before (split-text node offset)))
+          (when (and before (html-named-p before "br") (placeholder-br-p before))
+            (let ((next (node-next-sibling before)))
+              (remove-node before)
+              (setf before next)))
+          (let* ((document (node-document host))
+                 (text (make-text document string)))
+            (if declarations
+                (let ((span (create-element document "span")))
+                  (element-set-attribute span "style" declarations)
+                  (insert-before span text nil)
+                  (insert-before parent span before))
+                (insert-before parent text before))
+            (set-edit-selection text (length (cd-units text)))
+            (list text 0)))))))
 
 (defun collapsible-space-p (char)
   (member char '(#\Space #\Tab #\Newline #\Return)))
@@ -2612,13 +2721,14 @@ spaces there that collapse away."
             do (incf units)))
     (values text units)))
 
-(defun drop-text-at-caret (host string lead trail)
+(defun drop-text-at-caret (host string lead trail &optional style)
   "Insert the dropped STRING at the caret of HOST; LEAD, TRAIL: it starts
 or ends with a space put for smart replace.  As Chrome, where it has not
 one, the spaces beside it in the text node are rebalanced: those before
 it are one space (none at the start of the line), the first of those
 after it is a no-break space (none at the end of the line).  Returns
-the start of the inserted text (a node and an offset)."
+the start of the inserted text (a node and an offset).  STYLE: the style
+of the dragged text (editing-style), which it keeps where it differs."
   (multiple-value-bind (node offset) (edit-selection host)
     (when (and (text-p node) (collapses-spaces-p node))
       (let* ((data (cd-units node))
@@ -2637,9 +2747,10 @@ the start of the inserted text (a node and an offset)."
               (progn (cd-replace node 0 offset "") (setf offset 0))
               (progn (cd-replace node start (- offset start) " ") (setf offset (1+ start))))))
       (set-edit-selection node offset))
-    (multiple-value-bind (node offset) (edit-selection host)
-      (insert-text-at-caret host string :raw t)
-      (list node offset))))
+    (or (and style (drop-styled-text host string style))
+        (multiple-value-bind (node offset) (edit-selection host)
+          (insert-text-at-caret host string :raw t)
+          (list node offset)))))
 
 ;;; ---- the caret and the selection of a text control, with the mouse
 

@@ -3508,6 +3508,30 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest dropped-text-keeps-its-style
+  ;; as Chrome (its innerHTML): the dropped text is in a span with the
+  ;; style it had where it differs at the drop (the inherited properties,
+  ;; the background color and the text decorations in effect; a weight
+  ;; only as bold or not); after an inline element at the end of the text
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0;font:16px/20px monospace'><p id=p style='margin:0;font-family:serif;font-style:italic;letter-spacing:2px;text-decoration:underline;text-transform:uppercase;word-spacing:3px;color:red;background:yellow;font-weight:300'>hello world here</p><div id=e contenteditable>ab cd</div><div style='background:lime'><p id=q style='margin:0'>qq ww</p></div><div id=g contenteditable style='background:yellow;text-decoration:underline'>xy</div><div id=h contenteditable><span style='color:red'>ab</span></div><p id=s style='margin:0'>same</p>")
+                '("eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-move 10 46" "mouse-down 10 46" "mouse-move 15 46"
+                   "mouse-move 100 66" "mouse-up 100 66"
+                   "eval getSelection().setBaseAndExtent(q.firstChild,0,q.firstChild,2); ''"
+                   "mouse-move 5 86" "mouse-down 5 86" "mouse-move 8 86"
+                   "mouse-move 100 106" "mouse-up 100 106"
+                   "eval getSelection().setBaseAndExtent(q.firstChild,3,q.firstChild,5); ''"
+                   "mouse-move 29 86" "mouse-down 29 86" "mouse-move 32 86"
+                   "mouse-move 100 126" "mouse-up 100 126"
+                   "eval getSelection().setBaseAndExtent(s.firstChild,0,s.firstChild,4); ''"
+                   "mouse-move 5 146" "mouse-down 5 146" "mouse-move 8 146"
+                   "mouse-move 100 126" "mouse-up 100 126"
+                   "eval JSON.stringify([e.innerHTML, g.innerHTML, h.innerHTML, getSelection().getRangeAt(0).toString()])"))))
+    (is-equal '("[\"ab cd<span style=\\\"color: rgb(255, 0, 0); font-family: serif; font-style: italic; letter-spacing: 2px; text-transform: uppercase; word-spacing: 3px; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> hello</span>\",\"xy<span style=\\\"background-color: rgb(0, 255, 0);\\\"> qq</span>\",\"<span style=\\\"color:red\\\">ab</span><span style=\\\"background-color: rgb(0, 255, 0);\\\"> ww</span> same\",\" same\"]")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest dragging-text-into-and-out-of-a-frame
   ;; as Chrome (its log): the selected text is dragged from the page into
   ;; a textarea of a frame, and from the frame to a textarea of the page;
