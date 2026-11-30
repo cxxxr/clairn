@@ -254,9 +254,9 @@ ones), with how many there are; NIL when there are none."
 (deftest svg-text-length-with-spacing-and-glyphs
   ;; lengthAdjust="spacingAndGlyphs" stretches the glyphs to textLength
   ;; (it was left as it was)
-  (let ((natural (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30'>II</text></svg>")))
-        (spacing (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' textLength='150'>II</text></svg>")))
-        (stretched (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' textLength='150' lengthAdjust='spacingAndGlyphs'>II</text></svg>"))))
+  (let ((natural (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' font-family='serif'>II</text></svg>")))
+        (spacing (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' font-family='serif' textLength='150'>II</text></svg>")))
+        (stretched (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' font-family='serif' textLength='150' lengthAdjust='spacingAndGlyphs'>II</text></svg>"))))
     (is (and natural spacing stretched))
     (when (and natural spacing stretched)
       (is (< (- (third natural) (first natural)) 40))
@@ -412,3 +412,25 @@ ones), with how many there are; NIL when there are none."
     (is-equal #xff0000 (logand (svg-pixel browser 120 30) #xffffff))
     (is-equal #xffffff (logand (svg-pixel browser 105 45) #xffffff))
     (is-equal "true" (svg-js browser "(r => String(r.x >= 49 && r.x < 52))(document.querySelector('text').getBoundingClientRect())"))))
+
+(deftest svg-text-default-font-is-the-standard-font
+  ;; as in Chrome: font-family is inherited from the page, and its
+  ;; initial value is the standard font (not serif)
+  (is-equal '(:standard)
+            (clairn.browser::svg-ts-families (clairn.browser::make-svg-text-style))))
+
+#-clysm
+(defun svg-text-right-edge (family)
+  "The rightmost column with a dark pixel of a line of i in FAMILY."
+  (let ((browser (open-svg-page
+                  (format nil "<body style='margin:0;font-family:~A'><svg width=300 height=40 style='display:block'><text x=0 y=30 font-size=20>iiiiiiii</text></svg>"
+                          family))))
+    (loop for x from 299 downto 0
+          when (loop for y from 5 below 35
+                     thereis (< (ldb (byte 8 8) (svg-pixel browser x y)) 128))
+            return x)))
+
+#-clysm
+(deftest inline-svg-text-inherits-the-page-font
+  ;; i is as wide as any letter in monospace and narrow in the others
+  (is (> (svg-text-right-edge "monospace") (+ 20 (svg-text-right-edge "sans-serif")))))

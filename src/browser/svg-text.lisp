@@ -154,7 +154,7 @@ height attributes)."
 ;;; ---- properties
 
 (defstruct (svg-text-style (:conc-name svg-ts-))
-  (families '(:serif))
+  (families '(:standard))       ; the initial value: the default font
   (size 16d0)
   (weight 400)
   (italic nil)
@@ -927,13 +927,14 @@ text of an element with a filter is drawn on a layer that is filtered
     image))
 
 (defun draw-svg-text-placement (image text matrix opacity path viewport
-                                &key (fill clairn.css:+black+) (color clairn.css:+black+))
+                                &key (fill clairn.css:+black+) (color clairn.css:+black+)
+                                     (families '(:standard)) (size 16d0))
   "Draw the <text> element TEXT over IMAGE where SVG-MARKUP placed it:
 MATRIX maps the user space of its parent to IMAGE's pixels, OPACITY is
 that of TEXT and its ancestors, PATH lists the elements it inherits
 from, outermost first (the root, whose inherited FILL and COLOR are
-given, through a <use> or a marker), and VIEWPORT is the size (w h) of
-its viewport."
+given, as are the FAMILIES and the SIZE of its font, through a <use>
+or a marker), and VIEWPORT is the size (w h) of its viewport."
   (unless (some (lambda (e) (equal (svg-property e "display") "none")) (cons text path))
     (let* ((view-box (let ((svg (find "svg" (reverse path)
                                       :key #'clairn.dom:element-local-name :test #'string=)))
@@ -941,7 +942,8 @@ its viewport."
            (viewport (if (= (length view-box) 4)
                          (list (third view-box) (fourth view-box))
                          (mapcar (lambda (v) (coerce v 'double-float)) viewport)))
-           (style (make-svg-text-style :fill fill :color color :viewport viewport)))
+           (style (make-svg-text-style :fill fill :color color :viewport viewport
+                                       :families families :size size)))
       (dolist (e path)
         (setf style (svg-child-style e style)))
       (setf (svg-ts-matrix style) matrix

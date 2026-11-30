@@ -1454,6 +1454,34 @@ file; NIL for none (svg-paint.lisp).")
 ;;; again (svg-markup, media.lisp).
 (defvar *svg-root-box* nil)
 
+;;; The text of an inline <svg> inherits the font of the page: for a
+;;; rasterizer that draws the text (clysm), the root's attributes say it.
+(defun svg-root-font-attributes (element style)
+  (let ((families (remove :standard (svref style clairn.css:+font-family+)))
+        (size (svref style clairn.css:+font-size+)))
+    (concat
+     (if (and families (not (clairn.dom:get-attribute element "font-family")))
+         (format nil " font-family=\"~{~A~^, ~}\""
+                 (mapcar (lambda (f)
+                           (if (keywordp f)
+                               (ascii-downcase (symbol-name f))
+                               ;; a string in quotes (the quote is
+                               ;; (code-char 39), a CSS escape inside)
+                               (with-output-to-string (out)
+                                 (write-char (code-char 39) out)
+                                 (loop for c across f
+                                       do (cond ((= (char-code c) 39) (write-string "\\27 " out))
+                                                ((char= c #\&) (write-string "&amp;" out))
+                                                ((char= c #\<) (write-string "&lt;" out))
+                                                ((= (char-code c) 34) (write-string "&quot;" out))
+                                                (t (write-char c out))))
+                                 (write-char (code-char 39) out))))
+                         families))
+         "")
+     (if (and (realp size) (not (clairn.dom:get-attribute element "font-size")))
+         (format nil " font-size=\"~Fpx\"" (float size 1d0))
+         ""))))
+
 (defun svg-element-image (element style width height)
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached), or
 at that size in device px when the page is zoomed."
@@ -1474,6 +1502,7 @@ at that size in device px when the page is zoomed."
                                           (format nil " fill=\"~A\"" (clairn.css:color-string fill))
                                           "")
                                       (format nil " color=\"~A\"" color)
+                                      (svg-root-font-attributes element style)
                                       (subseq text 4 close)
                                       (subseq text close)))
                         (out (make-string-output-stream)) (start 0))
@@ -1516,11 +1545,15 @@ at that size in device px when the page is zoomed."
                        (draw-svg-text-placement
                         layer node matrix opacity path viewport
                         :fill (if (clairn.css:color-p fill) fill nil)
-                        :color (svref style clairn.css:+color+))))))
+                        :color (svref style clairn.css:+color+)
+                        :families (svref style clairn.css:+font-family+)
+                        :size (svref style clairn.css:+font-size+))))))
         ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
         ;; with its viewBox applied)
         (multiple-value-bind (markup segments late) (svg-markup element width height)
           (let* ((text (prepared markup))
+                 ;; (TEXT has the font and the color that the text drawn over
+                 ;; the picture inherits)
                  (key (list text (round zoomed-width) (round zoomed-height))))
             (multiple-value-bind (cached found) (gethash key *svg-cache*)
               (if found
