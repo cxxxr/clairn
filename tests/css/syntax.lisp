@@ -657,6 +657,16 @@
     (is-equal "block" (cv d "b" "display"))
     (is-equal "inline" (cv d "c" "display"))))
 
+(deftest legend-display-blockified
+  ;; as Chrome, a legend is block-level wherever it is (not display: contents)
+  (let ((d (styled "<!doctype html><legend id=a style='display:inline'>x</legend><legend id=b style='display:inline-flex'>x</legend><legend id=c style='display:inline-table'>x</legend><fieldset><legend id=d style='display:inline-block'>x</legend></fieldset><legend id=e style='display:contents'>x</legend><legend id=f style='display:none'>x</legend>")))
+    (is-equal "block" (cv d "a" "display"))
+    (is-equal "flex" (cv d "b" "display"))
+    (is-equal "table" (cv d "c" "display"))
+    (is-equal "block" (cv d "d" "display"))
+    (is-equal "contents" (cv d "e" "display"))
+    (is-equal "none" (cv d "f" "display"))))
+
 (deftest cascade-details-content-inheritance
   (let ((d (styled "<!doctype html><details id=d open><summary id=s>s</summary><p id=p>x</p><summary id=s2>t</summary></details>"
                    :css "details { color: red; font-size: 10px }

@@ -1018,6 +1018,12 @@ below the important ones (the values of a keyframe of an animation)."
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
       (fix-up-style style parent root pseudo element)
+      ;; a legend is always a block-level box, as Chrome's StyleAdjuster does
+      ;; (inline is block, inline-flex is flex ...)
+      (when (and (not pseudo)
+                 (clairn.dom:html-element-p element)
+                 (string= (clairn.dom:element-local-name element) "legend"))
+        (setf (svref style +display+) (blockify (svref style +display+))))
       ;; tables reset the -webkit- alignments (from <center> and align) to
       ;; start, as Chrome's StyleAdjuster does: they center the table, not its cells
       (when (and (not pseudo)
