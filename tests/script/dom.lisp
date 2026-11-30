@@ -242,7 +242,30 @@ b { transform: translatey(0) SCALE(2) matrix(1,0,0,1,0,0); transition: opacity 0
     "r[1].cssText"
     "a { color: rgb(255, 255, 255); border: 1px solid blue; width: calc(10% + 2px); min-width: calc(97px); font-family: Red, Arial; opacity: 0; flex: 1 1 0px; animation-name: Fade; height: 1234.57px; left: var(--X, 0); }"
     "[r[2].style.getPropertyValue('transform'), r[2].style.transition, r[3].cssRules[0].cssText, document.querySelector('div').style.cssText].join('|')"
-    "translateY(0px) scale(2) matrix(1, 0, 0, 1, 0, 0)|opacity 0s ease-in|0% { transform: translateY(1px); left: 0px; }|color: red; margin: 0px; transform: rotateZ(1deg);"))
+    "translateY(0px) scale(2) matrix(1, 0, 0, 1, 0, 0)|opacity ease-in|0% { transform: translateY(1px); left: 0px; }|color: red; margin: 0px; transform: rotateZ(1deg);"))
+
+(deftest css-text-keeps-declarations-as-chrome
+  ;; as Chrome: one declaration of each property, the shorthands of sides
+  ;; written again from their longhands in the shortest form, the values of
+  ;; other shorthands in Chrome's order and without the initial values
+  (js-all "<!doctype html><style>a { background: #abc URL(x.png) No-Repeat; width: 1px; width: 2px; padding: 0 0 0 0; inset: 0; box-shadow: 0 0 2px Red; transition: opacity 0S EASE-IN }
+b { padding: 1px; padding-left: 2px; top: 1px; right: 1px; bottom: 1px; left: 1px; overflow-x: hidden; overflow-y: hidden; gap: 1px; row-gap: 2px; margin-left: 1px; margin-right: 1px }
+i { margin: 1px; margin-top: 1px !important; width: 1px !important; width: 2px; color: red; COLOR: blue }
+q { animation: x 1s; transition: opacity 1s ease 0s, all; outline: 1px solid; flex: 2 3; flex-flow: row wrap; border-radius: 1px 2px 1px 2px; box-shadow: 1px 1px red inset; margin-inline: 1px 1px }</style>"
+    "var r = document.styleSheets[0].cssRules; r[0].style.cssText"
+    "background: url(\"x.png\") no-repeat rgb(170, 187, 204); width: 2px; padding: 0px; inset: 0px; box-shadow: red 0px 0px 2px; transition: opacity ease-in;"
+    "r[1].style.cssText"
+    "padding: 1px 1px 1px 2px; inset: 1px; overflow: hidden; gap: 2px 1px; margin-left: 1px; margin-right: 1px;"
+    "r[2].style.cssText"
+    "margin-right: 1px; margin-bottom: 1px; margin-left: 1px; margin-top: 1px !important; width: 1px !important; color: blue;"
+    "r[3].style.cssText"
+    "animation: 1s ease 0s 1 normal none running x; transition: opacity 1s, all; outline: solid 1px; flex: 2 3 0%; flex-flow: wrap; border-radius: 1px 2px; box-shadow: red 1px 1px inset; margin-inline: 1px;"
+    "var d = document.createElement('div'); d.style.cssText = 'padding: 1px'; d.style.paddingLeft = '2px'; d.style.cssText + '|' + d.style.paddingLeft"
+    "padding: 1px 1px 1px 2px;|2px"
+    "d.style.removeProperty('padding-top'); d.style.cssText = d.style.cssText; d.style.cssText"
+    "padding-right: 1px; padding-bottom: 1px; padding-left: 2px;"
+    "d.style.cssText = 'gap: 3px 4px'; d.style.rowGap + ',' + d.style.columnGap"
+    "3px,4px"))
 
 (deftest computed-style-newer-properties
   ;; values compared with Chrome (without a host the origins are not resolved to px)

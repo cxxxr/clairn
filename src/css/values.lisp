@@ -1188,10 +1188,16 @@ gradient (its first candidate when that is one), or NIL."
 ;;; ---- serialization of computed values (as getComputedStyle prints them)
 
 (defun format-px (n)
-  "N px as CSS text: at most 6 significant decimals, no trailing zeros."
+  "N px as CSS text: 6 significant digits (as Chrome: 0.123457, 1234.57),
+no trailing zeros."
   (with-output-to-string (out)
-    (serialize-number (if (integerp n) n
-                          (let ((r (/ (fround (* n 10000d0)) 10000d0)))
+    (serialize-number (if (integerp n)
+                          n
+                          (let* ((x (coerce n 'double-float))
+                                 (r (if (< (abs x) 1d-6)
+                                        0d0
+                                        (let ((scale (expt 10d0 (- 5 (floor (log (abs x) 10d0))))))
+                                          (/ (fround (* x scale)) scale)))))
                             (if (= r (ffloor r)) (round r) r)))
                       out)))
 

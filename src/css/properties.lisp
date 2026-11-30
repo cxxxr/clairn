@@ -2038,6 +2038,8 @@ longhands (those an item leaves out take their initial value)."
                    (let ((d (dimension-value v)))
                      (unless (member (dim-unit d) *time-units*) (return-from expand-time-shorthand nil))
                      (push (dim-px d) times)))
+                  ;; (the duration auto, as cssText writes the shorthand: 0s)
+                  ((and (not transition) (eq k :auto) (null times)) (push 0d0 times))
                   ((and (null easing) (parse-easing v)) (setf easing (parse-easing v)))
                   ((and (not transition) (null count)
                         (or (eq k :infinite) (and (token-number-p v) (>= (cdr v) 0))))

@@ -682,3 +682,10 @@
       (is-equal '((:rotate3d 1d0 1d0 0d0 (:deg . 45d0)) (:scale3d 2d0 1d0 3d0)) (fns "c"))
       (is-equal nil (fns "d"))
       (is-equal "1px 2px 3px" (cv d "c" "translate")))))
+
+(deftest format-px-six-significant-digits
+  ;; as Chrome writes the computed values: 6 significant digits
+  (is-equal "0.123457" (clairn.css:format-px 0.123456789d0))
+  (is-equal "1234.57" (clairn.css:format-px 1234.5678d0))
+  (is-equal "10" (clairn.css:format-px 10.0000001d0))
+  (is-equal "-2.5" (clairn.css:format-px -2.5d0)))

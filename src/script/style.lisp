@@ -199,17 +199,299 @@ significant digits and a space after commas.  A value with var() is kept."
                      (t v))))
           (comma-spaced (mapcar (lambda (v) (one v t keep-idents)) values))))))
 
+;;; ---- the declarations as Chrome keeps them (cssText)
+;;;
+;;; Chrome keeps one declaration of each property (the last; an earlier
+;;; !important one wins over a later normal one), splits the shorthands of
+;;; *FOLD-GROUPS* into their longhands and writes such a shorthand again
+;;; where the first of its longhands is when they are all there.  It writes
+;;; the values of the other shorthands in the shortest form, without the
+;;; parts that have their initial values (transition) or with all of them
+;;; (animation), in its own order (the color last in background, first in
+;;; box-shadow).
+
+(defparameter *fold-groups*
+  '(("margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
+    ("padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
+    ("border-width" "border-top-width" "border-right-width" "border-bottom-width"
+     "border-left-width")
+    ("border-style" "border-top-style" "border-right-style" "border-bottom-style"
+     "border-left-style")
+    ("border-color" "border-top-color" "border-right-color" "border-bottom-color"
+     "border-left-color")
+    ("inset" "top" "right" "bottom" "left")
+    ("scroll-margin" "scroll-margin-top" "scroll-margin-right" "scroll-margin-bottom"
+     "scroll-margin-left")
+    ("scroll-padding" "scroll-padding-top" "scroll-padding-right" "scroll-padding-bottom"
+     "scroll-padding-left")
+    ("border-radius" "border-top-left-radius" "border-top-right-radius"
+     "border-bottom-right-radius" "border-bottom-left-radius")
+    ("gap" "row-gap" "column-gap")
+    ("overflow" "overflow-x" "overflow-y"))
+  "The shorthands (of four sides or two values) that cssText splits into
+their longhands and writes again from them.")
+
+(defparameter *pair-shorthands*
+  '("margin-inline" "margin-block" "padding-inline" "padding-block" "inset-inline"
+    "inset-block" "scroll-margin-inline" "scroll-margin-block" "scroll-padding-inline"
+    "scroll-padding-block" "border-inline-width" "border-block-width"
+    "border-inline-style" "border-block-style" "border-inline-color" "border-block-color")
+  "Shorthands of two values that are written as one when both are the same.")
+
+(defparameter *css-wide-keywords* '("inherit" "initial" "unset" "revert" "revert-layer"))
+
+(defun split-words (string)
+  "The space-separated parts of STRING (spaces inside parentheses do not separate)."
+  (let ((words '()) (depth 0) (start nil))
+    (loop for i from 0 below (length string)
+          for c = (char string i)
+          do (cond ((and (zerop depth) (member c '(#\Space #\Tab #\Newline)))
+                    (when start
+                      (push (subseq string start i) words)
+                      (setf start nil)))
+                   (t
+                    (unless start (setf start i))
+                    (case c
+                      (#\( (incf depth))
+                      (#\) (when (plusp depth) (decf depth)))))))
+    (when start (push (subseq string start) words))
+    (nreverse words)))
+
+(defun join-words (words)
+  (join-strings (remove nil words) " "))
+
+(defun expand-fold-value (longhands value)
+  "The values of LONGHANDS of a shorthand of *FOLD-GROUPS* whose value is
+VALUE, or NIL when it is not split."
+  (let ((parts (split-ascii-whitespace value)))
+    (and (notany (lambda (c) (find c value)) "(/!")
+         (if (= (length longhands) 4)
+             (and (<= 1 (length parts) 4)
+                  (list (first parts)
+                        (or (second parts) (first parts))
+                        (or (third parts) (first parts))
+                        (or (fourth parts) (second parts) (first parts))))
+             (and (<= 1 (length parts) 2)
+                  (list (first parts) (or (second parts) (first parts))))))))
+
+(defun fold-value (values)
+  (cond ((= (length values) 4) (compress-sides values))
+        ((string= (first values) (second values)) (first values))
+        (t (join-words values))))
+
+(defun foldable-values-p (values)
+  (and (notany (lambda (v) (find-if (lambda (c) (member c '(#\Space #\( #\/))) v)) values)
+       (or (notany (lambda (v) (member v *css-wide-keywords* :test #'string=)) values)
+           (every (lambda (v) (string= v (first values))) values))))
+
+(defun time-word-p (word)
+  (let ((token (single-token word)))
+    (and (clairn.css::token-dimension-p token)
+         (member (ascii-downcase (cddr token)) '("s" "ms") :test #'string=))))
+
+(defun zero-time-p (word)
+  (and (time-word-p word) (zerop (cadr (single-token word)))))
+
+(defun timing-word-p (word)
+  (or (member word '("ease" "linear" "ease-in" "ease-out" "ease-in-out" "step-start" "step-end")
+              :test #'string=)
+      (some (lambda (f) (string-prefix-p f word)) '("cubic-bezier(" "steps(" "linear("))))
+
+(defun number-word-p (word)
+  (clairn.css::token-number-p (single-token word)))
+
+(defun length-word-p (word)
+  (let ((token (single-token word)))
+    (or (clairn.css::token-number-p token)
+        (clairn.css::token-dimension-p token)
+        (string-prefix-p "calc(" word))))
+
+(defun color-word-p (word)
+  (or (some (lambda (f) (string-prefix-p f word))
+            '("rgb(" "rgba(" "hsl(" "hsla(" "hwb(" "lab(" "lch(" "oklab(" "oklch(" "color("
+              "color-mix(" "light-dark(" "#"))
+      (let ((token (single-token word)))
+        (and (consp token) (eq (car token) :ident)
+             (handler-case (clairn.css::parse-color token) (error () nil))
+             t))))
+
+(defun map-list-items (fn value)
+  "VALUE with FN applied to the words of each of its comma-separated items."
+  (join-strings (mapcar (lambda (item) (funcall fn (split-words item)))
+                        (split-list-value value))
+                ", "))
+
+(defun canonical-transition (words)
+  (let (property duration timing delay behavior)
+    (dolist (w words)
+      (cond ((time-word-p w) (if duration (setf delay w) (setf duration w)))
+            ((and (not timing) (timing-word-p w)) (setf timing w))
+            ((member w '("normal" "allow-discrete") :test #'string=) (setf behavior w))
+            (t (setf property w))))
+    (let* ((delay (and delay (not (zero-time-p delay)) delay))
+           (text (join-words (list (and property (string/= property "all") property)
+                                   (and duration (or delay (not (zero-time-p duration)))
+                                        duration)
+                                   (and timing (string/= timing "ease") timing)
+                                   delay
+                                   (and behavior (string/= behavior "normal") behavior)))))
+      ;; (an item with only initial values is `all')
+      (if (string= text "") "all" text))))
+
+(defun canonical-animation (words)
+  (let (duration timing delay count direction fill play name)
+    (dolist (w words)
+      (cond ((time-word-p w) (if duration (setf delay w) (setf duration w)))
+            ((and (not timing) (timing-word-p w)) (setf timing w))
+            ((and (not count) (or (number-word-p w) (string= w "infinite"))) (setf count w))
+            ((and (not direction)
+                  (member w '("normal" "reverse" "alternate" "alternate-reverse")
+                          :test #'string=))
+             (setf direction w))
+            ((and (not fill) (member w '("none" "forwards" "backwards" "both") :test #'string=))
+             (setf fill w))
+            ((and (not play) (member w '("running" "paused") :test #'string=)) (setf play w))
+            (t (setf name w))))
+    (join-words (list (or duration "auto") (or timing "ease") (or delay "0s") (or count "1")
+                      (or direction "normal") (or fill "none") (or play "running")
+                      (or name "none")))))
+
+(defun canonical-box-shadow (words)
+  (let ((color (find-if #'color-word-p words))
+        (inset (find "inset" words :test #'string=)))
+    (join-words (append (list color)
+                        (remove-if (lambda (w) (or (eq w color) (eq w inset))) words)
+                        (list inset)))))
+
+(defun canonical-outline (words)
+  (let (color style width)
+    (dolist (w words)
+      (cond ((member w '("none" "hidden" "dotted" "dashed" "solid" "double" "groove" "ridge"
+                         "inset" "outset" "auto")
+                     :test #'string=)
+             (setf style w))
+            ((or (member w '("thin" "medium" "thick") :test #'string=) (length-word-p w))
+             (setf width w))
+            (t (setf color w))))
+    (join-words (list color style width))))
+
+(defun canonical-flex (words)
+  (cond ((equal words '("none")) "0 0 auto")
+        ((equal words '("auto")) "1 1 auto")
+        (t
+         (let ((numbers (remove-if-not #'number-word-p words))
+               (basis (find-if-not #'number-word-p words)))
+           (join-words (list (or (first numbers) "1") (or (second numbers) "1")
+                             (or basis "0%")))))))
+
+(defun canonical-value (name value)
+  "VALUE of the declaration NAME as Chrome writes it in cssText."
+  (if (or (search "var(" value) (search "env(" value) (search "attr(" value)
+          (member value *css-wide-keywords* :test #'string=))
+      value
+      (let ((words (split-words value)))
+        (cond
+          ((null words) value)
+          ((string= name "transition") (map-list-items #'canonical-transition value))
+          ((string= name "animation") (map-list-items #'canonical-animation value))
+          ((string= name "box-shadow")
+           (if (string= value "none") value (map-list-items #'canonical-box-shadow value)))
+          ((and (string= name "background") (null (rest (split-list-value value))))
+           (let ((color (find-if #'color-word-p words)))
+             (if (and color (rest words))
+                 (join-words (append (remove color words :test #'eq) (list color)))
+                 value)))
+          ((string= name "outline") (canonical-outline words))
+          ((string= name "flex") (canonical-flex words))
+          ((string= name "flex-flow")
+           (let ((rest (remove-if (lambda (w) (member w '("row" "nowrap") :test #'string=))
+                                  words)))
+             (if rest (join-words rest) "row")))
+          ((member name *pair-shorthands* :test #'string=)
+           (if (and (= (length words) 2) (string= (first words) (second words)))
+               (first words)
+               value))
+          (t value)))))
+
+(defun canonical-entries (entries)
+  "ENTRIES (name value important) as Chrome keeps the declarations (see above)."
+  (let ((items '()))                    ; (the newest first)
+    (flet ((add (e)
+             (let* ((name (first e))
+                    (important (third e))
+                    (covers (cons name (clairn.css:shorthand-longhands name))))
+               ;; (an earlier !important declaration wins over a later normal one)
+               (unless (and (not important)
+                            (some (lambda (old)
+                                    (and (third old)
+                                         (or (string= (first old) name)
+                                             (member name (clairn.css:shorthand-longhands
+                                                           (first old))
+                                                     :test #'string=))))
+                                  items))
+                 (setf items (remove-if (lambda (old)
+                                          (and (member (first old) covers :test #'string=)
+                                               (or important (not (third old)))))
+                                        items))
+                 (push e items)))))
+      (dolist (e entries)
+        (let* ((name (first e))
+               (custom (string-prefix-p "--" name))
+               (value (if custom (second e) (canonical-value name (second e))))
+               (group (and (not custom) (find name *fold-groups* :key #'first :test #'string=)))
+               (values (and group (expand-fold-value (rest group) value))))
+          (if values
+              (loop for longhand in (rest group)
+                    for v in values
+                    do (add (list longhand v (third e))))
+              (add (list name value (third e))))))
+      (fold-entries (reverse items)))))
+
+(defun fold-entries (entries)
+  "ENTRIES with the longhands of each group of *FOLD-GROUPS* that are all
+there (with the same priority) put together as the shorthand, where the
+first of them is."
+  (let ((out entries))
+    (dolist (group *fold-groups* out)
+      (let ((found (mapcar (lambda (l) (find l out :key #'first :test #'string=))
+                           (rest group))))
+        (when (and (every #'identity found)
+                   (every (lambda (f) (eq (third f) (third (first found)))) found)
+                   (foldable-values-p (mapcar #'second found)))
+          (let ((head (find-if (lambda (e) (member e found :test #'eq)) out)))
+            (setf out (mapcan (lambda (e)
+                                (cond ((eq e head)
+                                       (list (list (first group)
+                                                   (fold-value (mapcar #'second found))
+                                                   (third e))))
+                                      ((member e found :test #'eq) nil)
+                                      (t (list e))))
+                              out))))))))
+
+(defun split-folded-entry (entries name)
+  "ENTRIES with the shorthand of *FOLD-GROUPS* that has the longhand NAME
+written as its longhands (to change or remove one of them)."
+  (mapcan (lambda (e)
+            (let* ((group (find (first e) *fold-groups* :key #'first :test #'string=))
+                   (values (and group (member name (rest group) :test #'string=)
+                                (expand-fold-value (rest group) (second e)))))
+              (if values
+                  (mapcar (lambda (l v) (list l v (third e))) (rest group) values)
+                  (list e))))
+          entries))
+
 (defun declarations-to-entries (declarations)
-  "A list of (name value important) from CSS declarations."
-  (mapcar (lambda (d)
-            (let ((name (clairn.css:decl-name d)))
-              (list name
-                    (strip-ascii-whitespace
-                     (or (clairn.css:decl-text d)
-                         (clairn.css:serialize-component-values
-                          (normalize-specified-values name (clairn.css:decl-value d)))))
-                    (clairn.css:decl-important d))))
-          declarations))
+  "A list of (name value important) from CSS declarations, as Chrome keeps them."
+  (canonical-entries
+   (mapcar (lambda (d)
+             (let ((name (clairn.css:decl-name d)))
+               (list name
+                     (strip-ascii-whitespace
+                      (or (clairn.css:decl-text d)
+                          (clairn.css:serialize-component-values
+                           (normalize-specified-values name (clairn.css:decl-value d)))))
+                     (clairn.css:decl-important d))))
+           declarations)))
 
 (defun entries-to-text (entries)
   (with-output-to-string (out)
@@ -238,6 +520,8 @@ significant digits and a space after commas.  A value with var() is kept."
     (:computed '())))
 
 (defun (setf style-entries) (entries sd)
+  (unless (eq (style-decl-kind sd) :computed)
+    (setf entries (canonical-entries entries)))
   (ecase (style-decl-kind sd)
     (:inline
      (let ((element (style-decl-owner sd))
@@ -257,39 +541,18 @@ significant digits and a space after commas.  A value with var() is kept."
      (dom-throw "NoModificationAllowedError" "A computed style cannot be changed")))
   entries)
 
-(defparameter *side-shorthands*
-  '(("margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
-    ("padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
-    ("border-width" "border-top-width" "border-right-width" "border-bottom-width"
-     "border-left-width")
-    ("border-style" "border-top-style" "border-right-style" "border-bottom-style"
-     "border-left-style")
-    ("border-color" "border-top-color" "border-right-color" "border-bottom-color"
-     "border-left-color")
-    ("inset" "top" "right" "bottom" "left")))
-
-(defun side-value (shorthand-value index)
-  "The value of side INDEX (0 top .. 3 left) of a 1-4 value shorthand; NIL when unclear."
-  (let ((parts (split-ascii-whitespace shorthand-value)))
-    (and (<= 1 (length parts) 4)
-         (notany (lambda (p) (find #\( p)) parts)
-         (ecase index
-           (0 (first parts))
-           (1 (or (second parts) (first parts)))
-           (2 (or (third parts) (first parts)))
-           (3 (or (fourth parts) (second parts) (first parts)))))))
-
 (defun entry-value (entries name)
   (let ((e (find name entries :key #'first :test #'string= :from-end t)))
     (cond (e (second e))
           (t
            ;; a longhand of a shorthand that is there, or a shorthand whose longhands are
-           (or (loop for (shorthand . longhands) in *side-shorthands*
+           (or (loop for (shorthand . longhands) in *fold-groups*
                      do (let ((pos (position name longhands :test #'string=)))
                           (when pos
                             (let ((s (find shorthand entries :key #'first :test #'string=
                                                              :from-end t)))
-                              (when s (return (side-value (second s) pos)))))
+                              (when s
+                                (return (nth pos (expand-fold-value longhands (second s)))))))
                           (when (string= name shorthand)
                             (let ((values (mapcar (lambda (l) (entry-value-1 entries l))
                                                   longhands)))
@@ -313,7 +576,7 @@ significant digits and a space after commas.  A value with var() is kept."
                  (clairn.css:parse-property-value name (clairn.css:decl-value d)))))))
 
 (defun style-set-property (sd name value &optional important)
-  (let* ((entries (style-entries sd))
+  (let* ((entries (split-folded-entry (style-entries sd) name))
          (value (strip-ascii-whitespace value))
          (bang (search "!important" value)))
     (cond ((zerop (length value))
@@ -337,8 +600,8 @@ significant digits and a space after commas.  A value with var() is kept."
         entries)))
 
 (defun style-remove-property (sd name)
-  (let* ((entries (style-entries sd))
-         (old (entry-value entries name))
+  (let* ((old (entry-value (style-entries sd) name))
+         (entries (split-folded-entry (style-entries sd) name))
          (longhands (clairn.css:shorthand-longhands name))
          (new (remove-if (lambda (e)
                            (or (string= (first e) name)
