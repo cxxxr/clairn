@@ -172,22 +172,37 @@ position changed."
 
 (defun prepare-page (browser page)
   "Images, layout and display list of PAGE for the window's size."
-  (setf (page-width page) (view-width browser)
-        (page-height page) (view-height browser)
-        (getf (page-data page) :zoom) (browser-zoom browser))
-  (clairn.css:engine-set-viewport (page-engine page) (page-width page) (page-height page))
-  (setf (clairn.css:engine-animations-live (page-engine page)) (browser-live-animations browser))
+  (let* ((engine (page-engine page))
+         ;; (the styles were computed for this viewport, zoom and way of
+         ;; showing the animations: only the layout is done again)
+         (same (and (= (clairn.css:engine-width engine) (view-width browser))
+                    (= (clairn.css:engine-height engine) (view-height browser))
+                    (= (clairn.css:engine-resolution engine) clairn.css:*device-pixel-ratio*)
+                    (or (eq (clairn.css:engine-animations-live engine)
+                            (browser-live-animations browser))
+                        (null (clairn.css:engine-animations engine))))))
+    (setf (page-width page) (view-width browser)
+          (page-height page) (view-height browser)
+          (getf (page-data page) :zoom) (browser-zoom browser))
+    (unless same
+      (clairn.css:engine-set-viewport engine (page-width page) (page-height page)))
+    (setf (clairn.css:engine-animations-live engine) (browser-live-animations browser))
+    (prepare-page-1 page same))
+  (paint-page page)
+  page)
+
+(defun prepare-page-1 (page same)
   (cond ((page-window page)
-         (setf (page-style-dirty page) t)
-         (remf (page-data page) :style-dirty-by-roots)   ; (laid out again)
+         (unless same
+           (setf (page-style-dirty page) t)
+           (remf (page-data page) :style-dirty-by-roots))
+         (setf (page-layout-dirty page) t)   ; (laid out again)
          (page-flush page))
         (t
          (note-scroll-anchor page)
          (restyle-page page)
          (load-images page)
-         (layout-page page)))
-  (paint-page page)
-  page)
+         (layout-page page))))
 
 (defun install-page-hooks (browser page)
   "Connect what the scripts of PAGE ask for (navigation, history, scrolling) to BROWSER."

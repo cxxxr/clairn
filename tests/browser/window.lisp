@@ -2578,6 +2578,30 @@ String(n)"))))
     (is (getf (clairn.browser::page-timings page) :style-part))))
 
 #-clysm
+(deftest links-that-are-not-sheets-do-not-restyle-the-document
+  ;; a <link> that is no style sheet (preload), put in or taken out, leaves
+  ;; the list of sheets as it was: the styles are not all computed again.
+  ;; A sheet added, a rule inserted, the media of a sheet changed, or a
+  ;; <style> in a shadow tree do
+  (let* ((browser (open-test-browser
+                   "<style>p{color:green}</style><p id=p>p</p><div id=h></div>"))
+         (page (clairn.browser:browser-page browser)))
+    (flet ((full-restyles (js)
+             (setf (getf (clairn.browser::page-data page) :timings) nil)
+             (browser-js browser js)
+             (car (getf (clairn.browser::page-timings page) :style '(0)))))
+      (is-equal 0 (full-restyles "var l = document.createElement('link'); l.rel = 'preload'; l.href = 'x.js'; document.head.append(l); p.offsetWidth; l.remove(); p.offsetWidth"))
+      (is-equal "rgb(0, 128, 0)" (browser-js browser "getComputedStyle(p).color"))
+      (is-equal 1 (full-restyles "document.styleSheets[0].insertRule('p{color:rgb(1,2,3)}', 1); p.offsetWidth"))
+      (is-equal "rgb(1, 2, 3)" (browser-js browser "getComputedStyle(p).color"))
+      (is-equal 1 (full-restyles "var s = document.createElement('style'); s.textContent = 'p{color:rgb(4,5,6)}'; document.head.append(s); p.offsetWidth"))
+      (is-equal "rgb(4, 5, 6)" (browser-js browser "getComputedStyle(p).color"))
+      (is-equal 1 (full-restyles "s.media = 'print'; p.offsetWidth"))
+      (is-equal "rgb(1, 2, 3)" (browser-js browser "getComputedStyle(p).color"))
+      (is-equal 1 (full-restyles "var r = h.attachShadow({mode: 'open'}); r.innerHTML = '<style>b{color:rgb(7,8,9)}</style><b id=b>b</b>'; h.offsetWidth"))
+      (is-equal "rgb(7, 8, 9)" (browser-js browser "getComputedStyle(h.shadowRoot.getElementById('b')).color")))))
+
+#-clysm
 (deftest form-state-is-matched-by-the-signature-of-the-form
   ;; as Chrome: a control gets the state of the control of the same name and
   ;; type in the form of the same signature (its action without the query,

@@ -534,6 +534,15 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
     (format *error-output* "~&; invalidate ~(~A~) ~A ~@[~A~]~%" kind node detail))
   (case kind
     (:sheets (setf (page-sheets-dirty page) t)
+     ;; (a <style> or <link> of the document that came or went changes
+     ;; the styles only when the list of sheets changes: PAGE-LOAD-SHEETS.
+     ;; The rules of a sheet, adopted sheets and the <style> elements of
+     ;; shadow trees change them anyway; a <link> outside the document has
+     ;; no sheet that counts: CLAIRN.CSS::SHADOW-ROOT-SHEETS)
+     (unless (and (clairn.dom:element-p node) (not (eq detail :rules))
+                  (or (eq (clairn.dom:node-root node) (page-document page))
+                      (string= (clairn.dom:element-local-name node) "link")))
+       (setf (getf (page-data page) :sheet-rules-changed) t))
      (remf (page-data page) :selector-attributes)
      (remf (page-data page) :sheet-features))
     ((:text :control :image) (setf (page-layout-dirty page) t)) ; (:image: a lazy one is fetched)
@@ -702,21 +711,46 @@ return true; else NIL (the page is to be laid out again)."
   "When the style sheets of PAGE changed, fetch and parse them again (the
 styles are then to be computed again)."
   (when (and (page-engine page) (page-sheets-dirty page))
-    (let ((document (page-document page))
-          (start (clairn.platform:current-time-ms)))
+    (let* ((document (page-document page))
+           (start (clairn.platform:current-time-ms))
+           (sheets (append (collect-stylesheets document)
+                           (and (page-window page)
+                                (clairn.script:with-window ((page-window page))
+                                  (clairn.script:document-adopted-stylesheets document)))))
+           (signature (sheets-signature sheets))
+           (old (getf (page-data page) :sheet-signature :none)))
       (setf (page-sheets-dirty page) nil)
-      (clairn.css:engine-set-author-sheets
-       (page-engine page)
-       (append (collect-stylesheets document)
-               (and (page-window page)
-                    (clairn.script:with-window ((page-window page))
-                      (clairn.script:document-adopted-stylesheets document)))))
-      (remf (page-data page) :selector-attributes)
-      (remf (page-data page) :sheet-features)
-      ;; (all the styles are computed again, not only those of some roots)
-      (remf (page-data page) :style-dirty-by-roots)
-      (note-time page :sheets start)
-      (setf (page-style-dirty page) t))))
+      (cond
+        ((and (not (getf (page-data page) :sheet-rules-changed))
+              (listp old) (same-sheets-signature-p old signature))
+         ;; (the same sheets as before: the styles stay)
+         (note-time page :sheets start))
+        (t
+         (remf (page-data page) :sheet-rules-changed)
+         (setf (getf (page-data page) :sheet-signature) signature)
+         (clairn.css:engine-set-author-sheets (page-engine page) sheets)
+         (remf (page-data page) :selector-attributes)
+         (remf (page-data page) :sheet-features)
+         ;; (all the styles are computed again, not only those of some roots)
+         (remf (page-data page) :style-dirty-by-roots)
+         (note-time page :sheets start)
+         (setf (page-style-dirty page) t))))))
+
+(defun sheets-signature (sheets)
+  "What the styles depend on in the list SHEETS, besides the rules (the
+scripts that change those make the styles be computed again)."
+  (mapcar (lambda (sheet)
+            (list sheet (clairn.css:stylesheet-disabled sheet)
+                  (clairn.css:stylesheet-media sheet)))
+          sheets))
+
+(defun same-sheets-signature-p (a b)
+  (and (= (length a) (length b))
+       (every (lambda (x y)
+                (and (eq (first x) (first y)) (eq (second x) (second y))
+                     ;; (media lists are parsed again each time)
+                     (equalp (third x) (third y))))
+              a b)))
 
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."

@@ -9,7 +9,7 @@
 (in-package :clairn.css)
 
 (export '(*minimum-logical-font-size* timeline-offset-px style-engine make-style-engine style-engine-p engine-document engine-sheets
-          engine-width engine-height engine-scripting engine-author-sheets
+          engine-width engine-height engine-resolution engine-scripting engine-author-sheets
           engine-set-author-sheets engine-set-viewport engine-invalidate
           style-document compute-element-style element-computed-style
           pseudo-style style-custom-property initial-style

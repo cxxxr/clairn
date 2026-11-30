@@ -1993,7 +1993,7 @@ the element under :SHEET-CACHE as (key . sheet)."
   (declare (ignorable sheet))
   (incf (window-version *window*))
   (incf *dom-version*)
-  (invalidate :sheets (clairn.css:stylesheet-owner sheet)))
+  (invalidate :sheets (clairn.css:stylesheet-owner sheet) :rules))
 
 (defun rule-changed (rule)
   (let ((sheet (rule-top-sheet rule)))
