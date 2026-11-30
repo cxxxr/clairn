@@ -716,3 +716,22 @@ div { width: 100px; height: 100px }
               (browser-js browser "[10,30].map(y=>{const e=document.elementFromPoint(10,y);return e.tagName+':'+e.id+':'+document.elementsFromPoint(10,y).map(e=>e.tagName).join()}).join(' ')"))
     (is-equal "SPAN SPAN,DIV,BODY,HTML DIV"
               (browser-js browser "const r=o.shadowRoot;[r.elementFromPoint(10,10).tagName, r.elementsFromPoint(10,10).map(e=>e.tagName).join(), r.elementFromPoint(10,30).tagName].join(' ')"))))
+
+#-clysm
+(deftest opacity-paints-the-layer-as-one-picture
+  ;; opacity applies to what the box and its descendants paint together:
+  ;; the boxes that overlap in it do not show through each other (white
+  ;; text on a black box with opacity 0.5 over black is gray 128, not
+  ;; darker; the red box under the green one does not show). As Chrome.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;background:#000'>
+<div style='opacity:.4;width:200px;height:100px;background:#00f;position:relative'>
+<div style='position:absolute;left:20px;top:20px;width:60px;height:60px;background:#f00'></div>
+<div style='position:absolute;left:50px;top:40px;width:60px;height:40px;background:#0f0'></div></div>
+<div style='opacity:.5;width:200px;height:60px;position:relative'><div style='position:absolute;width:100px;height:60px;background:#fff;opacity:.5'></div><div style='position:absolute;left:50px;width:100px;height:60px;background:#fff'></div></div>")))
+    (is-equal #x000066 (page-pixel browser 10 10))
+    (is-equal #x660000 (page-pixel browser 30 30))
+    (is-equal #x006600 (page-pixel browser 60 50))
+    (is-equal #x404040 (page-pixel browser 25 130))
+    (is-equal #x808080 (page-pixel browser 75 130))
+    (is-equal #x808080 (page-pixel browser 125 130))))

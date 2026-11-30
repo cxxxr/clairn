@@ -147,8 +147,25 @@
   popLayer(ctx) {
     this.unclip(ctx);
     const e = ctx.clairnLayers && ctx.clairnLayers.pop();
-    if (!e || !e.saved) return;
+    if (!e) return;
     const cw = e.x1 - e.x0, ch = e.y1 - e.y0, n = cw * ch;
+    if (e.backdrop) {
+      // opacity: what the layer drew over the region, put back on the
+      // pixels from before it with the opacity (the layer as one picture,
+      // so that what overlaps in it does not show through)
+      const drawn = new OffscreenCanvas(cw, ch);
+      drawn.getContext('2d').drawImage(ctx.canvas, e.x0, e.y0, cw, ch, 0, 0, cw, ch);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+      ctx.clearRect(e.x0, e.y0, cw, ch);
+      ctx.drawImage(e.backdrop, e.x0, e.y0);
+      ctx.globalAlpha = e.opacity;
+      ctx.drawImage(drawn, e.x0, e.y0);
+      ctx.restore();
+      return;
+    }
+    if (!e.saved) return;
     // the alpha of each group of layers (bottom layer first), added
     const total = new Float32Array(n);
     for (const group of e.groups) {
@@ -179,7 +196,7 @@
     }
     const now = ctx.getImageData(e.x0, e.y0, cw, ch), d = now.data, o = e.saved.data;
     for (let i = 0; i < d.length; i += 4) {
-      const a = Math.min(1, total[i >> 2]);
+      const a = Math.min(1, total[i >> 2]) * e.opacity;
       if (a >= 1) continue;
       for (let k = 0; k < 4; k++) d[i + k] = o[i + k] + (d[i + k] - o[i + k]) * a;
     }
@@ -336,12 +353,14 @@
     groups[group].push({ composite, mode, clip, kind, geom, stops, image });
   },
   pushLayer(ctx, x, y, w, h, radii, opacity, masked) {
-    // a mask: the pixels of the region are kept, to be mixed with what is
-    // drawn by the mask's alpha when the layer ends
+    // a mask or an opacity: the pixels of the region are kept, to be mixed
+    // with what is drawn (by the mask's alpha and the opacity) when the
+    // layer ends.  (A globalAlpha would draw each item of the layer
+    // translucent on the one under it.)
     let entry = null;
     const groups = ctx.clairnMask || [];
     ctx.clairnMask = null;
-    if (masked) {
+    if (masked || opacity < 1) {
       const m = ctx.getTransform();
       const xs = [], ys = [];
       for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
@@ -350,15 +369,21 @@
       const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
       const x1 = Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)));
       const y1 = Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)));
-      entry = { x0, y0, x1, y1, m, x, y, w, h, groups,
-                saved: (x1 > x0 && y1 > y0) ? ctx.getImageData(x0, y0, x1 - x0, y1 - y0) : null };
+      const some = x1 > x0 && y1 > y0;
+      entry = { x0, y0, x1, y1, m, x, y, w, h, groups, opacity: Math.max(0, opacity),
+                saved: masked && some ? ctx.getImageData(x0, y0, x1 - x0, y1 - y0) : null,
+                backdrop: null };
+      if (!masked && some) {
+        entry.backdrop = new OffscreenCanvas(x1 - x0, y1 - y0);
+        entry.backdrop.getContext('2d').drawImage(ctx.canvas, x0, y0, x1 - x0, y1 - y0,
+                                                  0, 0, x1 - x0, y1 - y0);
+      }
     }
     (ctx.clairnLayers || (ctx.clairnLayers = [])).push(entry);
     ctx.save();
     ctx.beginPath();
     if (radii) this.rrectPath(ctx, x, y, w, h, radii); else ctx.rect(x, y, w, h);
     ctx.clip();
-    if (opacity < 1) ctx.globalAlpha = ctx.globalAlpha * opacity;
   },
   transform(ctx, a, b, c, d, e, f) {
     ctx.save(); ctx.transform(a, b, c, d, e, f);
