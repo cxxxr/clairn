@@ -314,7 +314,7 @@ content heights; it returns the height of the content."
                                 (shrink-to-fit-width box available)))
                            ((keywordp width-value)
                             (intrinsic-keyword-width box width-value cb-width))
-                           (t (or (content-size width-value cb-width edges style)
+                           (t (or (width-content-size width-value cb-width edges style)
                                   (shrink-to-fit-width box available))))))
          (setf (box-width box) (+ (clamp-width box width cb-width) edges))))
       (t
@@ -399,7 +399,9 @@ content heights; it returns the height of the content."
 it is not definite."
   (let ((v (sref style index)))
     (and (not (keywordp v))
-         (content-size v basis extra style))))
+         (if (or (= index +width+) (= index +min-width+) (= index +max-width+))
+             (width-content-size v basis extra style)
+             (content-size v basis extra style)))))
 
 (defun flex-row-item-sizes (fi content-width definite-height)
   "Set the flex base size and the min and max main sizes of FI in a row
@@ -414,7 +416,7 @@ container."
                     (definite-size style +max-width+ content-width pb))))
          (basis (sref style +flex-basis+))
          (v (if (eq basis :auto) width-value basis))
-         (base (or (and (not (keywordp v)) (content-size v content-width pb style))
+         (base (or (and (not (keywordp v)) (width-content-size v content-width pb style))
                    (and (member v '(:min-content :max-content :fit-content :stretch))
                         (intrinsic-keyword-width box v content-width))
                    ;; content
@@ -434,7 +436,7 @@ container."
                            content)))
                     ((keywordp min-value)
                      (or (intrinsic-keyword-width box min-value content-width) 0d0))
-                    (t (or (content-size min-value content-width pb style) 0d0)))))
+                    (t (or (width-content-size min-value content-width pb style) 0d0)))))
     (setf (fi-base fi) (max 0d0 base) (fi-min fi) min (fi-max fi) max)))
 
 (defun flex-column-item-width (fi content-width definite-height stretch)
@@ -456,7 +458,7 @@ container."
                  ((keywordp width-value)
                   (or (intrinsic-keyword-width box width-value content-width)
                       (shrink-to-fit-width box available)))
-                 (t (or (content-size width-value content-width edges style)
+                 (t (or (width-content-size width-value content-width edges style)
                         (shrink-to-fit-width box available))))))
     (clamp-width box width content-width)))
 
@@ -856,11 +858,11 @@ cannot shrink is no narrower."
         (let* ((pb (horizontal-padding-border style))
                (extra (+ pb (horizontal-margins style)))
                (content (- outer extra))
-               (base (if (border-box-p style) (max 0d0 (- basis pb)) basis))
+               (base (content-box-width basis style pb))
                (min-value (sref style +min-width+))
                (max-value (sref style +max-width+))
                (width-value (sref style +width+)))
-          (flet ((content-box (v) (if (border-box-p style) (max 0d0 (- v pb)) v)))
+          (flet ((content-box (v) (content-box-width v style pb)))
             (when (zerop (sref style +flex-grow+)) (setf content (min content base)))
             (when (zerop (sref style +flex-shrink+)) (setf content (max content base)))
             (when (floatp max-value) (setf content (min content (content-box max-value))))

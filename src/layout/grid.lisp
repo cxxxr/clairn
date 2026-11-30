@@ -660,9 +660,7 @@ tracks are positioned."
          (width (sref style +width+))
          (min-width (sref style +min-width+)))
     (flet ((content-box (v)
-             (if (border-box-p style)
-                 (max 0d0 (- v (horizontal-padding-border style)))
-                 v)))
+             (content-box-width v style (horizontal-padding-border style))))
       (ecase kind
         (:min-content (outer-intrinsic-width box :min))
         (:max-content (outer-intrinsic-width box :max))
@@ -700,7 +698,7 @@ width of its border box."
                         ((keywordp width-value)
                          (or (intrinsic-keyword-width box width-value area-width)
                              (shrink-to-fit-width box available)))
-                        (t (or (content-size width-value area-width edges style)
+                        (t (or (width-content-size width-value area-width edges style)
                                (shrink-to-fit-width box available))))))
       (setf (gi-width gi) (+ (clamp-width box width area-width) edges)))))
 

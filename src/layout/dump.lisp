@@ -279,9 +279,11 @@ BOX (BOX does not clip nor scroll it)."
 
 (defun box-scroll-extent (box)
   "The width and height of the content of the scroll container BOX,
-measured from the top left of its padding box."
+measured from the top left of its padding box without the gutters of
+scrollbar-gutter (the client area)."
+  (multiple-value-bind (gutter-left gutter-right) (box-gutter box)
   (let ((right 0d0) (bottom 0d0)
-        (left-edge (box-border-left box)) (top-edge (box-border-top box)))
+        (left-edge (+ (box-border-left box) gutter-left)) (top-edge (box-border-top box)))
     (labels ((note (x y w h)
                (setf right (max right (+ x w)) bottom (max bottom (+ y h))))
              (walk (b ox oy)
@@ -300,8 +302,13 @@ measured from the top left of its padding box."
       (dolist (line (box-lines box))
         (note (line-x line) (line-y line) (line-width line) (line-height line)))
       (dolist (child (box-children box)) (walk child 0d0 0d0)))
-    (values (max 0d0 (+ (- right left-edge) (box-padding-right box)))
-            (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box))))))
+    (values (max 0d0 (+ (- right left-edge) (- (box-padding-right box) gutter-right)))
+            (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box)))))))
+
+(defun box-client-width (box)
+  "The width of the padding box of BOX without its scrollbar gutters."
+  (multiple-value-bind (gutter-left gutter-right) (box-gutter box)
+    (- (box-width box) (box-border-left box) (box-border-right box) gutter-left gutter-right)))
 
 (defun scroll-box-by (box dx dy)
   "Scroll the content of the scroll container BOX by DX, DY px, as far as
@@ -309,7 +316,7 @@ it goes.  True when the scroll position changed."
   (multiple-value-bind (content-width content-height) (box-scroll-extent box)
     (multiple-value-bind (sx sy) (box-scroll-offset box)
       (let* ((style (box-style box))
-             (view-width (- (box-width box) (box-border-left box) (box-border-right box)))
+             (view-width (box-client-width box))
              (view-height (- (box-height box) (box-border-top box) (box-border-bottom box)))
              (max-x (if (member (sref style +overflow-x+) '(:auto :scroll))
                         (max 0d0 (- content-width view-width))
@@ -926,9 +933,9 @@ kept on its element (:scroll)."
             (multiple-value-bind (content-width content-height) (box-scroll-extent box)
               (let* ((style (box-style box))
                      ;; the caret in the content, from the padding box's top left
-                     (cx (+ (- x bx (box-border-left box)) sx))
+                     (cx (+ (- x bx (box-border-left box) (box-gutter box)) sx))
                      (cy (+ (- y by (box-border-top box)) sy))
-                     (view-width (- (box-width box) (box-border-left box) (box-border-right box)))
+                     (view-width (box-client-width box))
                      (view-height (- (box-height box) (box-border-top box)
                                      (box-border-bottom box)))
                      (max-x (if (member (sref style +overflow-x+) '(:auto :scroll))

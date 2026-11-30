@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- scrollbar-gutter on elements (#173): the gutter is between the border
+     and the padding of a scroll container, on the side of its vertical
+     scrollbar.  A definite width loses it from the content; a
+     shrink-to-fit width adds it. -->
+<style>
+  body { margin: 8px; font: 16px sans-serif; }
+  .o { width: 200px; height: 60px; border: 3px solid #888; padding: 5px; scrollbar-gutter: stable; margin-bottom: 4px; overflow: auto; }
+  .c { background: #cfc; height: 20px; }
+  .fit { width: auto; display: inline-block; vertical-align: top; }
+</style>
+<div class="o" id="auto"><div class="c">auto</div></div>
+<div class="o" id="hidden" style="overflow: hidden"><div class="c">hidden</div></div>
+<div class="o" id="visible" style="overflow: visible"><div class="c">visible: no gutter</div></div>
+<div class="o" id="clip" style="overflow: clip"><div class="c">clip: no gutter</div></div>
+<div class="o" id="both" style="scrollbar-gutter: stable both-edges"><div class="c">both-edges</div></div>
+<div class="o" id="thin" style="scrollbar-width: thin"><div class="c">thin</div></div>
+<div class="o" id="none" style="scrollbar-width: none"><div class="c">none</div></div>
+<div class="o" id="border-box" style="box-sizing: border-box"><div class="c">border-box</div></div>
+<div class="o" id="rtl" style="direction: rtl"><div class="c">rtl</div></div>
+<div class="o" id="abs" style="position: relative"><div class="c" style="position: absolute; right: 0; top: 0; width: 30px">r</div></div>
+<div class="o" id="wide"><div class="c" style="width: 400px">wide</div></div>
+<div class="o fit" id="ib" style="overflow-x: hidden; overflow-y: auto"><div class="c" style="width: 50px">ib</div></div>
+<div class="o fit" id="ib-both" style="scrollbar-gutter: stable both-edges"><div class="c" style="width: 50px">ib</div></div>
+<div class="o fit" id="ib-tall" style="height: 30px"><div class="c" style="width: 50px; height: 100px">tall</div></div>
+<div style="display: flex"><div class="o" id="flex-item" style="width: auto"><div class="c" style="width: 50px">flex item</div></div><div class="o" id="flex-container" style="display: flex"><div class="c" style="flex: 1">flex container</div></div></div>
+<div style="display: grid; grid-template-columns: max-content 1fr"><div class="o" id="grid-item" style="width: auto"><div class="c" style="width: 50px">grid</div></div></div>
+<table><tr><td class="o" id="td" style="width: auto"><div class="c">td</div></td></tr></table>
+<button class="o" id="button" style="width: auto; height: auto">button</button>

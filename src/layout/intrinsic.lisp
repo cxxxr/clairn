@@ -15,7 +15,11 @@
         (when (floatp v) (incf sum v))))))
 
 (defun horizontal-padding-border (style)
-  (edge-sum style +padding-left+ +padding-right+ +border-left-width+ +border-right-width+))
+  "The padding and border of STYLE on the left and right, with the
+gutters that scrollbar-gutter keeps."
+  (multiple-value-bind (left right) (element-scrollbar-gutter style)
+    (+ (edge-sum style +padding-left+ +padding-right+ +border-left-width+ +border-right-width+)
+       left right)))
 
 (defun horizontal-margins (style)
   (edge-sum style +margin-left+ +margin-right+))
@@ -27,9 +31,7 @@ width with padding, border and margins, or its fixed width."
          (padding-border (horizontal-padding-border style))
          (width-value (sref style +width+))
          (specified (and (floatp width-value)
-                         (if (border-box-p style)
-                             (max 0d0 (- width-value padding-border))
-                             width-value)))
+                         (content-box-width width-value style padding-border)))
          (content (or specified
                       (if (eq which :min) (min-content-width box) (max-content-width box))))
          (min-value (sref style +min-width+))
@@ -42,13 +44,9 @@ width with padding, border and margins, or its fixed width."
                (or (pct-p width-value) (pct-p max-value)))
       (setf content 0d0))
     (when (floatp max-value)
-      (setf content (min content (if (border-box-p style)
-                                     (max 0d0 (- max-value padding-border))
-                                     max-value))))
+      (setf content (min content (content-box-width max-value style padding-border))))
     (when (floatp min-value)
-      (setf content (max content (if (border-box-p style)
-                                     (max 0d0 (- min-value padding-border))
-                                     min-value))))
+      (setf content (max content (content-box-width min-value style padding-border))))
     ;; min-width: max-content (Primer's buttons) or min-content
     (case min-value
       (:max-content (setf content (max content (max-content-width box))))

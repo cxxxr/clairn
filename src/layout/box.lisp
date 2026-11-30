@@ -18,7 +18,7 @@
    #:box-x #:box-y #:box-width #:box-height
    #:box-margin-top #:box-margin-right #:box-margin-bottom #:box-margin-left
    #:box-border-top #:box-border-right #:box-border-bottom #:box-border-left
-   #:box-padding-top #:box-padding-right #:box-padding-bottom #:box-padding-left
+   #:box-padding-top #:box-padding-right #:box-padding-bottom #:box-padding-left #:box-gutter
    #:box-lines #:box-text #:box-fragments #:box-baseline #:box-plist #:box-font
    #:box-content-width #:box-content-height #:box-container #:box-pseudo
    #:box-scroll-width #:box-scroll-height #:box-image #:box-floats #:box-positioned

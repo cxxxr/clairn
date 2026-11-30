@@ -443,9 +443,11 @@ return true; else NIL (the page is to be laid out again)."
             :margin-bottom (clairn.layout:box-margin-bottom box)
             :margin-left (clairn.layout:box-margin-left box)
             :padding-top (clairn.layout:box-padding-top box)
-            :padding-right (clairn.layout:box-padding-right box)
+            :padding-right (- (clairn.layout:box-padding-right box)
+                              (nth-value 1 (clairn.layout:box-gutter box)))
             :padding-bottom (clairn.layout:box-padding-bottom box)
-            :padding-left (clairn.layout:box-padding-left box)
+            :padding-left (- (clairn.layout:box-padding-left box)
+                             (clairn.layout:box-gutter box))
             :cb-width (if cb
                           (if out-of-flow
                               (- (clairn.layout:box-width cb) (clairn.layout:box-border-left cb)
@@ -521,8 +523,10 @@ breaks (see the textarea wrapping transformation in clairn.script)."
         ((null box) 0)
         ((member (clairn.layout:box-kind box) '(:inline :text :br)) 0)
         (t
+         (multiple-value-bind (gutter-left gutter-right) (clairn.layout:box-gutter box)
+         ;; (the gutters of scrollbar-gutter are the scrollbar's, not the client area's)
          (let ((client-width (- (clairn.layout:box-width box) (clairn.layout:box-border-left box)
-                                (clairn.layout:box-border-right box)))
+                                (clairn.layout:box-border-right box) gutter-left gutter-right))
                (client-height (- (clairn.layout:box-height box)
                                  (clairn.layout:box-border-top box)
                                  (clairn.layout:box-border-bottom box))))
@@ -530,12 +534,13 @@ breaks (see the textarea wrapping transformation in clairn.script)."
              (:client-width client-width)
              (:client-height client-height)
              (:client-top (clairn.layout:box-border-top box))
-             (:client-left (clairn.layout:box-border-left box))
+             (:client-left (+ (clairn.layout:box-border-left box) gutter-left))
              ;; (the content that overflows, as far as scrolling reaches it)
-             (:scroll-width (max client-width (clairn.layout:box-scroll-width box)
+             (:scroll-width (max client-width
+                                 (- (clairn.layout:box-scroll-width box) gutter-left gutter-right)
                                  (nth-value 0 (clairn.layout:box-scroll-extent box))))
              (:scroll-height (max client-height (clairn.layout:box-scroll-height box)
-                                  (nth-value 1 (clairn.layout:box-scroll-extent box)))))))))))
+                                  (nth-value 1 (clairn.layout:box-scroll-extent box))))))))))))
 
 (defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
                           (destination :empty))

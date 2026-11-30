@@ -534,3 +534,21 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal 45d0 (first (args "from 45deg, ")))
     (is-equal 90d0 (first (args "from 0.25turn at 10px 20%, ")))
     (is-equal 10 (car (second (args "from 0.25turn at 10px 20%, "))))))
+
+#-clysm
+(deftest scrollbar-gutter-on-elements
+  ;; on a scroll container the gutter is between the border and the
+  ;; padding (#173): a content-box width loses it, a shrink-to-fit width
+  ;; gains it; clientWidth, scrollWidth and the computed padding leave
+  ;; it out, clientLeft counts a left gutter (rtl); an absolute child's
+  ;; containing block leaves it out; visible boxes keep no gutter
+  (let ((browser (open-test-browser
+                  "<style>.o{width:200px;height:60px;border:3px solid;padding:5px;overflow:auto;scrollbar-gutter:stable;position:relative}</style>
+<body style='margin:0'>
+<div class=o id=a><div style='width:400px;height:5px'></div></div>
+<div class=o id=b style='scrollbar-gutter:stable both-edges'></div>
+<div class=o id=c style='overflow:visible'></div>
+<div class=o id=d style='width:auto;display:inline-block'><div style='width:50px'></div></div>
+<div class=o id=e style='direction:rtl'><div id=r style='position:absolute;left:0;width:30px;height:5px'></div></div>")))
+    (is-equal "a:195,3,410,216,5px b:180,18,180,216,5px c:210,3,210,216,5px d:60,3,60,81,5px e:195,18,195,216,5px r:18"
+              (browser-js browser "[a, b, c, d, e].map(e => e.id + ':' + [e.clientWidth, e.clientLeft, e.scrollWidth, e.offsetWidth, getComputedStyle(e).paddingRight].join(',')).join(' ') + ' r:' + r.getBoundingClientRect().left"))))

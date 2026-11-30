@@ -625,7 +625,8 @@ in the coordinates of the table's border box."
 count as 0)."
   (let ((style (box-style (tc-box cell))))
     (if (tg-collapsed g)
-        (+ (edge-sum style +padding-left+ +padding-right+) (tc-bl cell) (tc-br cell))
+        (+ (edge-sum style +padding-left+ +padding-right+) (tc-bl cell) (tc-br cell)
+           (multiple-value-bind (left right) (element-scrollbar-gutter style) (+ left right)))
         (horizontal-padding-border style))))
 
 (defun cell-width-constraint (g cell)

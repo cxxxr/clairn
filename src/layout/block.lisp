@@ -28,7 +28,24 @@ margins are 0 for now).  Percentages refer to CB-WIDTH."
           (box-margin-right box) (px (sref style +margin-right+) cb-width)
           (box-margin-bottom box) (px (sref style +margin-bottom+) cb-width)
           (box-margin-left box) (px (sref style +margin-left+) cb-width))
+    (unless (and (null (box-pseudo box))
+                 (let ((node (box-node box)))
+                   (and (element-p node) (viewport-overflow-element-p node))))
+      ;; the gutter of scrollbar-gutter is between the border and the padding
+      (multiple-value-bind (left right) (element-scrollbar-gutter style)
+        (cond ((or (plusp left) (plusp right))
+               (incf (box-padding-left box) left)
+               (incf (box-padding-right box) right)
+               (setf (getf (box-plist box) :gutter) (cons left right)))
+              ((getf (box-plist box) :gutter)
+               (remf (box-plist box) :gutter)))))
     box))
+
+(defun box-gutter (box)
+  "The scrollbar gutters of BOX on the left and right (values LEFT RIGHT):
+the part of its padding that scrollbar-gutter keeps."
+  (let ((gutter (getf (box-plist box) :gutter)))
+    (if gutter (values (car gutter) (cdr gutter)) (values 0d0 0d0))))
 
 (defun clear-edges (box)
   (setf (box-padding-top box) 0d0 (box-padding-right box) 0d0
@@ -50,13 +67,30 @@ margins are 0 for now).  Percentages refer to CB-WIDTH."
 
 (defun border-box-p (style) (eq (sref style +box-sizing+) :border-box))
 
-(defun content-size (value basis extra style)
+(defun content-size (value basis extra style &optional (gutter 0d0))
   "The content-box size for the computed size VALUE (a length-percentage)
 of STYLE; EXTRA is the padding and border in that axis.  NIL when VALUE
-is not a definite length."
+is not a definite length.  GUTTER: the scrollbar gutters in that axis,
+which a content-box size includes (they are in EXTRA)."
   (let ((v (if (floatp value) value (resolve-lp value basis nil))))
     (and v
-         (max 0d0 (if (border-box-p style) (- v extra) v)))))
+         (max 0d0 (if (border-box-p style) (- v extra) (- v gutter))))))
+
+(defun gutter-width (style)
+  "The scrollbar gutters that scrollbar-gutter keeps on the left and right
+of a box with STYLE, together."
+  (multiple-value-bind (left right) (element-scrollbar-gutter style)
+    (+ left right)))
+
+(defun width-content-size (value basis extra style)
+  "CONTENT-SIZE for a width: a content-box width includes the gutters of
+scrollbar-gutter."
+  (content-size value basis extra style (gutter-width style)))
+
+(defun content-box-width (value style padding-border)
+  "The content width for the width VALUE (px) of STYLE, PADDING-BORDER
+being its horizontal padding and border with the scrollbar gutters."
+  (max 0d0 (- value (if (border-box-p style) padding-border (gutter-width style)))))
 
 (defun clamp-width (box width cb-width)
   "WIDTH (content box) clamped by min-width and max-width of BOX."
@@ -65,11 +99,11 @@ is not a definite length."
          (max (let ((v (sref style +max-width+)))
                 (cond ((eq v :none) nil)
                       ((keywordp v) (intrinsic-keyword-width box v cb-width))
-                      (t (content-size v cb-width extra style)))))
+                      (t (width-content-size v cb-width extra style)))))
          (min (let ((v (sref style +min-width+)))
                 (cond ((eq v :auto) 0d0)
                       ((keywordp v) (or (intrinsic-keyword-width box v cb-width) 0d0))
-                      (t (or (content-size v cb-width extra style) 0d0))))))
+                      (t (or (width-content-size v cb-width extra style) 0d0))))))
     (when (and max (> width max)) (setf width max))
     (when (< width min) (setf width min))
     width))
@@ -439,7 +473,7 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
                            (ratio-width box cb-height)))
                       ((keywordp width-value)
                        (intrinsic-keyword-width box width-value cb-width))
-                      (t (content-size width-value cb-width edges style)))))
+                      (t (width-content-size width-value cb-width edges style)))))
     (cond
       ((null width)
        (setf width (max 0d0 (- cb-width edges (box-margin-left box) (box-margin-right box))))
@@ -781,7 +815,7 @@ shrinks to fit when auto.  Sets its size and margins; not its position."
                                                    (box-margin-right box))))))
                              ((keywordp width-value)
                               (intrinsic-keyword-width box width-value available))
-                             (t (or (content-size width-value cb-width edges style)
+                             (t (or (width-content-size width-value cb-width edges style)
                                     (shrink-to-fit-width
                                      box (max 0d0 (- available edges (box-margin-left box)
                                                      (box-margin-right box)))))))))
@@ -942,9 +976,14 @@ positioned BOX."
   (let* ((style (box-style box))
          (cb (containing-block-of-positioned box))
          (viewport (null (box-parent cb)))
+         ;; the scrollbar gutters of CB are not in its padding box
+         (cb-left (if viewport
+                      *viewport-left*
+                      (+ (box-border-left cb) (box-gutter cb))))
          (cb-width (if viewport
                        *viewport-width*
-                       (- (box-width cb) (box-border-left cb) (box-border-right cb))))
+                       (multiple-value-bind (gl gr) (box-gutter cb)
+                         (- (box-width cb) (box-border-left cb) (box-border-right cb) gl gr))))
          (cb-height (if viewport
                         (if (eq (sref style +position+) :fixed)
                             *viewport-height*
@@ -1007,9 +1046,8 @@ positioned BOX."
           (if (or (null container) (eq container cb))
               (values 0d0 0d0)
               (offset-between container cb))
-        (let ((x (cond (left (+ (if viewport *viewport-left* (box-border-left cb)) left
-                                (box-margin-left box)))
-                       (right (- (+ (if viewport *viewport-left* (box-border-left cb)) cb-width)
+        (let ((x (cond (left (+ cb-left left (box-margin-left box)))
+                       (right (- (+ cb-left cb-width)
                                  right (box-margin-right box) (box-width box)))
                        (t (+ ox (getf (box-plist box) :static-x 0d0)
                              (static-alignment-offset box t)
@@ -1531,6 +1569,35 @@ thin."
       (:stable (values 0d0 size))
       (:both-edges (values size size))
       (t (values 0d0 0d0)))))
+
+(defun element-scrollbar-gutter (style)
+  "The gutters that scrollbar-gutter in STYLE keeps on the left and right
+of a box (values LEFT RIGHT): only for a scroll container in a horizontal
+writing mode, on the side of its vertical scrollbar (the left in rtl)."
+  (if (and (not (eq (sref style +scrollbar-gutter+) :auto))
+           (eq (sref style +writing-mode+) :horizontal-tb)
+           (or (member (sref style +overflow-x+) '(:hidden :scroll :auto :overlay))
+               (member (sref style +overflow-y+) '(:hidden :scroll :auto :overlay))))
+      (multiple-value-bind (start end) (scrollbar-gutter style)
+        (if (eq (sref style +direction+) :rtl)
+            (values end start)
+            (values start end)))
+      (values 0d0 0d0)))
+
+(defun viewport-overflow-element-p (element)
+  "True for the element whose overflow applies to the viewport: the root,
+or body when the root's overflow is visible (its scrollbar-gutter keeps
+nothing on its own box)."
+  (let ((parent (clairn.dom:node-parent element)))
+    (or (clairn.dom:document-p parent)
+        (and (eq (clairn.dom:element-namespace element) :html)
+             (string= (clairn.dom:element-local-name element) "body")
+             (element-p parent)
+             (clairn.dom:document-p (clairn.dom:node-parent parent))
+             (let ((style (clairn.dom:element-style parent)))
+               (and style
+                    (eq (sref style +overflow-x+) :visible)
+                    (eq (sref style +overflow-y+) :visible)))))))
 
 (defun layout-document (document engine &key (width 1280) (height 720))
   "Build the box tree of the styled DOCUMENT and lay it out for a viewport
