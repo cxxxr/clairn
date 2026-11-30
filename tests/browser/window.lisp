@@ -3738,6 +3738,21 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest a-scroll-moves-the-hover-without-a-move-of-the-pointer
+  ;; as Chrome (its log): when a script scrolls a frame or the page under
+  ;; the pointer, what is under it now has its mouseover at once (no
+  ;; mousemove until the pointer moves)
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0'><div style='height:50px'></div><iframe id=f style='border:3px solid;padding:5px;width:200px;height:100px;margin:0;display:block' srcdoc='<body style=&#39;margin:0&#39;><p id=fp style=&#39;margin:5px 0;height:20px&#39;>p</p><div style=&#39;height:300px&#39;></div>'></iframe><textarea id=t></textarea><div style='height:2000px'></div><script>var log=[];function lab(e) { return e.id || e.nodeName; }function add(doc, pre) { for (const k of ['mouseover','mouseout','mouseenter','mouseleave','mousemove']) doc.addEventListener(k, e => log.push(pre+'.'+e.type+'@'+lab(e.target)+'('+e.clientX+','+e.clientY+')'+(e.relatedTarget ? '>'+lab(e.relatedTarget) : '')), true); }add(document, 'T'); f.onload = () => add(f.contentDocument, 'F');</script>")
+                '("mouse-move 50 104" "mouse-move 50 105"
+                  "eval log.length = 0; f.contentWindow.scrollTo(0,30); ''" "mouse-move 51 105"
+                  "eval window.first = log.join(' '); ''" "mouse-move 50 215"
+                  "eval log.length = 0; scrollTo(0,100); ''"
+                  "eval first + ' | ' + log.join(' ')"))))
+    (is-equal '("F.mouseout@fp(42,11)>DIV F.mouseleave@fp(42,11)>DIV F.mouseover@DIV(42,11)>fp F.mouseenter@DIV(42,11)>fp F.mousemove@DIV(43,11) | T.mouseout@t(50,179)>DIV T.mouseleave@t(50,179)>DIV T.mouseover@DIV(50,179)>t T.mouseenter@DIV(50,179)>t")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest mouse-events-in-a-frame-have-the-frame-s-coordinates
   ;; as Chrome (its log): clientX and clientY of the mouse events of a
   ;; frame's document are in the frame's viewport (from the content box

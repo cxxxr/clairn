@@ -138,6 +138,7 @@ them (the scroll steps of UPDATE-THE-RENDERING): the page's first, then
 those of its frames in tree order, each in the order they were scrolled."
   (when window
     (schedule-lazy-image-check window)
+    (setf (wdata :hover-stale (top-window window)) t)
     (unless (member element (wdata :scrolled-elements window))
       (push element (wdata :scrolled-elements window))
       (request-rendering-update window))))

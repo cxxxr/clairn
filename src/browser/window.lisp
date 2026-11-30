@@ -981,7 +981,9 @@ another tab)."
               (when inner (return inner)))))))))
 
 (defvar *pending-hover* nil
-  "Where the pointer moved to, when the page has not been told yet: (time x y).")
+  "Where the pointer moved to, when the page has not been told yet: (time x
+y ctrl shift alt meta still); STILL: it did not move, what is under it did
+(a scroll).")
 
 (defun apply-pending-hover (browser &optional (press (browser-press browser)))
   "Tell the scripts and the styles (:hover) where the pointer is.  PRESS:
@@ -990,7 +992,7 @@ the button held (BROWSER-PRESS), whose frame has the mouse events."
         (window (browser-window browser)))
     (setf *pending-hover* nil)
     (when (and pending window)
-      (destructuring-bind (x y &optional ctrl shift alt meta) (rest pending)
+      (destructuring-bind (x y &optional ctrl shift alt meta still) (rest pending)
         (clairn.script:set-hover-target window (or (pressed-frame-node browser press x y)
                                                    (node-at browser x y)
                                                    ;; (as Chrome, where no box is:
@@ -999,7 +1001,21 @@ the button held (BROWSER-PRESS), whose frame has the mouse events."
                                                         (clairn.dom:document-element
                                                          (page-document (browser-page browser)))))
                                         x (- y (browser-view-top browser))
-                                        :ctrl ctrl :shift shift :alt alt :meta meta)))))
+                                        :ctrl ctrl :shift shift :alt alt :meta meta
+                                        :move (not still))))))
+
+(defun hover-after-scroll (browser)
+  "As Chrome, when a script or the user scrolled the page, a frame or a
+scroll container, what the pointer is over now has its mouseover (and
+:hover) at once, without a mousemove.  True when the hover state changed."
+  (let ((window (browser-window browser))
+        (press (browser-press browser)))
+    (when (and window (clairn.script:take-hover-stale window)
+               *pointer* (null *pending-hover*)
+               (not (getf press :dragging)))
+      (setf *pending-hover* (list (clairn.platform:current-time-ms)
+                                  (car *pointer*) (cdr *pointer*) nil nil nil nil t))
+      (apply-pending-hover browser))))
 
 (defun pressed-frame-node (browser press x y)
   "While the button of PRESS (BROWSER-PRESS) pressed in a frame is held, the
@@ -1053,7 +1069,10 @@ page up to date.  True when the window has to be drawn again."
       (when (and page (adopt-anchored-scroll browser))
         (setf changed t))
       (when (browser-scrolled browser)
-        (setf (browser-scrolled browser) nil changed t)))
+        (setf (browser-scrolled browser) nil changed t))
+      (when (and page (hover-after-scroll browser))
+        (page-flush page)
+        (setf changed t)))
     (or (take-selection-redraw browser) changed)))
 
 (defun adopt-anchored-scroll (browser)

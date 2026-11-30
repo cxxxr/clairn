@@ -1337,10 +1337,11 @@ script of a window adds those of the documents of the others too)."
     (some (lambda (w) (let ((*window* w)) (type-listened-p name)))
           (frame-tree-windows window))))
 
-(defun set-hover-target (window node x y &key ctrl shift alt meta)
+(defun set-hover-target (window node x y &key ctrl shift alt meta (move t))
   "The pointer is over NODE now (of the document of WINDOW or of a frame
 in it): hover state and the mouse events of moving (with the buttons that
-are held: a drag).  While an element has
+are held: a drag).  MOVE false: the pointer did not move (what is under it
+did: a scroll), the mousemove events do not come.  While an element has
 captured the pointer, the events go to it and the hover state stays.  As
 Chrome, each document has what the pointer is over: in those above the
 frame, its iframe; the documents that the pointer leaves have their
@@ -1363,7 +1364,7 @@ the hover state of an element changed."
           (when (change-hover w nil x y) (setf changed t))))
       (dolist (target targets)
         (when (change-hover (car target) (cdr target) x y) (setf changed t)))
-      (when new
+      (when (and new move)
         (let ((w (node-frame-window new)))
           (with-window (w)
             (when (tree-listened-p w "pointermove")
@@ -1374,9 +1375,18 @@ the hover state of an element changed."
               (dispatch-mouse-event w "mousemove" new x y :buttons buttons
                                                           :ctrl ctrl :shift shift :alt alt
                                                           :meta meta)))))
-      (when (and (logtest buttons 1) (wdata :range-drag window))
+      (when (and move (logtest buttons 1) (wdata :range-drag window))
         (range-drag window x))
       changed)))
+
+(defun take-hover-stale (window)
+  "True once after a viewport or a scroll container of the frame tree of
+WINDOW scrolled (NOTE-ELEMENT-SCROLL): what is under the pointer may have
+changed."
+  (let ((top (top-window window)))
+    (when (wdata :hover-stale top)
+      (setf (wdata :hover-stale top) nil)
+      t)))
 
 ;;; ---- the keyboard
 

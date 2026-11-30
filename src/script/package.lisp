@@ -78,7 +78,7 @@
    #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
    #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
-   #:set-hover-target #:run-animation-frames #:dispatch-animation-events #:window-time-origin
+   #:set-hover-target #:take-hover-stale #:run-animation-frames #:dispatch-animation-events #:window-time-origin
    #:open-select #:close-select #:select-option-labels #:choose-select-option
    ;; state of form controls
    #:control-value #:control-checked-p #:select-selected-option
