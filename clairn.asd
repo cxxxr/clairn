@@ -171,7 +171,8 @@
   :depends-on ("clairn/media" "clairn/core")
   :pathname "tests/media/"
   :serial t
-  :components ((:file "demux")))
+  :components ((:file "demux")
+               (:file "vp8")))
 
 (defsystem "clairn/crypto-tests"
   :depends-on ("clairn/crypto")
