@@ -36,7 +36,8 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     "transition-property" "transition-duration" "transition-timing-function"
     "transition-delay" "animation-name" "animation-duration" "animation-timing-function"
     "animation-delay" "animation-iteration-count" "animation-direction"
-    "animation-fill-mode" "animation-play-state" "transform-origin" "perspective"
+    "animation-fill-mode" "animation-play-state" "transition-behavior" "animation-composition"
+    "transform-origin" "perspective"
     "backface-visibility" "object-fit" "object-position" "zoom"
     "overscroll-behavior" "caret-color" "accent-color" "color-scheme"))
 
@@ -378,12 +379,13 @@ that have their initial values, as Chrome does."
   (let* ((transition (string= prefix "transition"))
          (longhands (if transition
                         '("transition-property" "transition-duration"
-                          "transition-timing-function" "transition-delay")
+                          "transition-timing-function" "transition-delay"
+                          "transition-behavior")
                         '("animation-name" "animation-duration" "animation-timing-function"
                           "animation-delay" "animation-iteration-count" "animation-direction"
                           "animation-fill-mode" "animation-play-state")))
          (defaults (if transition
-                       '("all" "0s" "ease" "0s")
+                       '("all" "0s" "ease" "0s" "normal")
                        '("none" "0s" "ease" "0s" "1" "normal" "none" "running")))
          (lists (mapcar (lambda (l) (split-list-value (funcall value l))) longhands))
          (names (first lists)))

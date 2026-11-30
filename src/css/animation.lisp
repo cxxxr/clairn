@@ -429,7 +429,8 @@ a list; NIL when it has percentages or functions that are not known."
     "container-name" "transition-property" "transition-duration" "transition-delay"
     "transition-timing-function" "animation-name" "animation-duration" "animation-delay"
     "animation-iteration-count" "animation-direction" "animation-fill-mode"
-    "animation-play-state" "animation-timing-function" "-clairn-quirky-margins"
+    "animation-play-state" "animation-timing-function" "transition-behavior"
+    "animation-composition" "-clairn-quirky-margins"
     "-clairn-author-decorated" "-clairn-generation")
   "Properties whose values are not interpolated, even when they are numbers.")
 
@@ -468,6 +469,15 @@ nearer one)."
   (let ((p (dfloat p)))
     (flet ((discrete () (values (if (< p 0.5d0) a b) nil)))
       (cond
+        ;; (display and content-visibility: from or to none, the other
+        ;; value the whole time; they transition with allow-discrete)
+        ((and (or (= index +display+) (= index +content-visibility+))
+              (not (eq a b))
+              (or (member a '(:none :hidden)) (member b '(:none :hidden))))
+         (values (cond ((<= p 0d0) a) ((>= p 1d0) b)
+                       ((member a '(:none :hidden)) b)
+                       (t a))
+                 nil))
         ((= index +visibility+)
          (if (and (or (eq a :visible) (eq b :visible)) (not (eq a b)))
              (values (cond ((<= p 0d0) a) ((>= p 1d0) b) (t :visible)) t)
@@ -811,13 +821,14 @@ animation-name), animations of scripts, then transitions (they win)."
   (if (consp list) (nth (mod i (length list)) list) nil))
 
 (defun transition-parameters (style)
-  "For STYLE: a vector, by property index, of (duration delay easing) in
-ms for the properties it transitions (NIL for the others), or NIL when it
-transitions none."
+  "For STYLE: a vector, by property index, of (duration delay easing
+allow-discrete) in ms for the properties it transitions (NIL for the
+others), or NIL when it transitions none."
   (let ((names (svref style +transition-property+))
         (durations (svref style +transition-duration+))
         (delays (svref style +transition-delay+))
         (easings (svref style +transition-timing-function+))
+        (behaviors (svref style +transition-behavior+))
         (table nil))
     (when (and (consp names)
                (or (some (lambda (d) (and (realp d) (plusp d))) durations)
@@ -827,12 +838,14 @@ transitions none."
             do (let ((indices (and (stringp name) (transitioned-indices name)))
                      (params (list (* 1000d0 (max 0d0 (dfloat (or (nth-cyclic durations i) 0d0))))
                                    (* 1000d0 (dfloat (or (nth-cyclic delays i) 0d0)))
-                                   (or (nth-cyclic easings i) :ease))))
+                                   (or (nth-cyclic easings i) :ease)
+                                   (eq (nth-cyclic behaviors i) :allow-discrete))))
                  (when indices
                    (unless table (setf table (make-array +prop-count+ :initial-element nil)))
                    (if (eq indices :all)
                        (loop for j from 2 below +prop-count+
-                             unless (discrete-index-p* j)
+                             unless (and (discrete-index-p* j)
+                                         (not (and (fourth params) (= j +display+))))
                                do (setf (svref table j) params))
                        (dolist (j indices) (setf (svref table j) params)))))))
     table))
@@ -852,7 +865,8 @@ transitions none."
               (anim-to a))))))
 
 (defun start-transition (engine element index from to params now &optional old)
-  (destructuring-bind (duration delay easing) params
+  (destructuring-bind (duration delay easing &optional allow-discrete) params
+    (declare (ignore allow-discrete))
     (let ((reversing-start from) (shortening 1d0))
       (when (and old (equalp to (anim-reversing-start old)))
         ;; going back to where the transition being replaced began: as far
@@ -897,7 +911,9 @@ changes from OLD to BASE (computed values without animations)."
                         (when (and same-generation
                                    (plusp (+ (first params) (second params)))
                                    (not (equalp from b))
-                                   (nth-value 1 (interpolate-property i from b 0.5d0)))
+                                   ;; (discrete values with allow-discrete)
+                                   (or (fourth params)
+                                       (nth-value 1 (interpolate-property i from b 0.5d0))))
                           (start-transition engine element i from b params now tr))))))))))
 
 ;;; ---- CSS animations
@@ -979,7 +995,9 @@ with the animated values."
          (previous (clairn.dom:element-style element))
          (old (and previous (or plist-base previous)))
          (now (timeline-time engine)))
-    (when (and old (not (eq old base)))
+    ;; (an element that was display: none has no before-change style: no
+    ;; transitions start)
+    (when (and old (not (eq old base)) (not (eq (svref previous +display+) :none)))
       (update-transitions engine element old base now))
     (update-css-animations engine element base now)
     (let ((anims (element-anims element)))
@@ -1356,7 +1374,12 @@ and the ms until it should be called again (NIL: when an animation starts)."
         (let ((target (anim-target a)))
           (cond
             ((and (not (eq (anim-kind a) :script))
-                  (or (null target) (not (element-shown-p target document))))
+                  (or (null target) (not (element-shown-p target document)))
+                  ;; (one that has just ended, as a transition of display
+                  ;; to none does, ends)
+                  (not (and target (not (eq (anim-last-phase a) :after))
+                            (eq (anim-timing a (animation-current-time a now)) :after)
+                            (eq (clairn.dom:node-root target) document))))
              (cancel-anim a :events (and target (eq (clairn.dom:node-root target) document)))
              (when target (push target changed)))
             (t

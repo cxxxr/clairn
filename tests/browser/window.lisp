@@ -22,6 +22,17 @@
     (clairn.browser::browser-run-loop browser)
     browser))
 
+(defun open-live-test-browser (html)
+  "A browser whose animations run as time passes (as in a window), not
+shown as they end."
+  (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t))
+        (clairn.script:*console-to-stderr* nil))
+    (setf (clairn.browser::browser-live-animations browser) t)
+    (clairn.browser:browser-navigate browser (test-data-url html))
+    (is-equal nil (clairn.browser::browser-error browser))
+    (clairn.browser::browser-run-loop browser)
+    browser))
+
 (defun window-pixel (browser x y)
   "The color #xRRGGBB that the window draws at X, Y of the page area."
   (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
@@ -1327,6 +1338,22 @@
                              "wait 600"
                              "eval n + ' ' + (worst < 0.006)")))))
     (is-equal '("ok" "12 true") lines)))
+
+#-clysm
+(deftest display-transition-with-allow-discrete
+  ;; with transition-behavior: allow-discrete, an element going to
+  ;; display: none stays shown until its transition ends (it went at once,
+  ;; and the opacity transition beside it was cancelled); without it, it
+  ;; goes at once, as in Chrome
+  (flet ((run (behavior)
+           (let ((browser (open-live-test-browser
+                           (format nil "<style>#b{display:block;transition:display .3s~A, opacity .3s}#b.off{display:none;opacity:0}</style><div id=b>b</div><script>var log=[];b.addEventListener('transitionend',e=>log.push('end '+e.propertyName));b.addEventListener('transitioncancel',e=>log.push('cancel '+e.propertyName));requestAnimationFrame(()=>requestAnimationFrame(()=>{b.classList.add('off');getComputedStyle(b).opacity;setTimeout(()=>log.push(getComputedStyle(b).display+' '+(getComputedStyle(b).opacity>0&&getComputedStyle(b).opacity<1)),100);setTimeout(()=>log.push(getComputedStyle(b).display),500)}))</script>" behavior))))
+             (browser-js browser "log.join()"))))
+    (is-equal "block true,end display,end opacity,none" (run " allow-discrete"))
+    (is-equal "none false,none" (run ""))
+    (is-equal "display 0.3s allow-discrete"
+              (browser-js (open-test-browser "<div id=b style='transition:display .3s allow-discrete'></div>")
+                          "getComputedStyle(b).transition"))))
 
 #-clysm
 (deftest range-rects-are-those-of-its-text

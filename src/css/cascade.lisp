@@ -1333,7 +1333,8 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
        (join-strings (mapcar #'easing-string value) ", "))
       ((and (consp value)
             (member name '("transition-property" "animation-name" "animation-iteration-count"
-                           "animation-direction" "animation-fill-mode" "animation-play-state")
+                           "animation-direction" "animation-fill-mode" "animation-play-state"
+                           "transition-behavior" "animation-composition")
                     :test #'string=))
        (join-strings (mapcar (lambda (v)
                                (cond ((stringp v) v)
