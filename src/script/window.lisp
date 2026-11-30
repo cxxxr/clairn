@@ -956,11 +956,12 @@ loaded, is replaced."
            :replace)
           (t history))))
 
-(defun load-frame-document (element html url &optional history content-type)
+(defun load-frame-document (element html url &optional history content-type xml)
   "Parse HTML as the new document of the iframe ELEMENT and run its scripts.
 HISTORY: :push or :replace, the new document goes into the session history
 (FRAME-NAVIGATION-HISTORY).  CONTENT-TYPE: that of the document, when it is
-not text/html (a JSON response)."
+not text/html (a JSON response, an XML document).  XML: the text is an XML
+document of CONTENT-TYPE, for the XML parser."
   (let* ((parent *window*)
          (history (frame-navigation-history element history))
          (old (getf (node-plist element) :content-window))
@@ -984,7 +985,7 @@ not text/html (a JSON response)."
                element (clairn.url:url-string url) (eq history :replace) :null
                (getf (node-plist element) :frame-key)
                (first old-entry) (second old-entry) old-key))
-    (handler-case (load-document-with-scripts window html)
+    (handler-case (load-document-with-scripts window html :xml (and xml content-type))
       (js-condition (c) (report-js-condition c)))
     window))
 
@@ -1040,7 +1041,7 @@ or :replace, the document loaded goes into the session history."
               (with-window (parent)
                 (cond
                   ((and status body (in-main-document-p element))
-                   (multiple-value-bind (kind html content-type)
+                   (multiple-value-bind (kind html content-type xml)
                        (funcall (host-frame-response (window-host parent))
                                 status headers body (or final url-string))
                      (case kind
@@ -1050,7 +1051,7 @@ or :replace, the document loaded goes into the session history."
                          (or (handler-case (clairn.url:parse-url (or final url-string))
                                (error () nil))
                              url)
-                         history content-type))
+                         history content-type xml))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
                        (:download (frame-window element))

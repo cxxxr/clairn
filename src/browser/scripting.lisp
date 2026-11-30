@@ -1119,13 +1119,16 @@ either.  Those at the same depth are fetched together."
                                                   (clairn.dom:document-mode document) :no-quirks)
                                             (make-static-frame-page parent element document))
                                           (when response
-                                            (multiple-value-bind (html encoding content-type)
+                                            (multiple-value-bind (html encoding content-type xml)
                                                 (response-document-text response :frame t)
                                               (let* ((url (clairn.net:response-url response))
-                                                     (document (clairn.html:parse-html
-                                                                html :url url :encoding encoding)))
+                                                     (document (if xml
+                                                                   (frame-xml-document
+                                                                    html url encoding content-type)
+                                                                   (clairn.html:parse-html
+                                                                    html :url url :encoding encoding))))
                                                 (setf (clairn.dom:document-url document) url)
-                                                (when content-type
+                                                (when (and content-type (not xml))
                                                   (setf (clairn.dom:document-content-type document)
                                                         content-type
                                                         (clairn.dom:document-mode document)
@@ -1166,16 +1169,27 @@ as its document goes, and fire scroll at it (as the top-level page does: SET-SCR
         while parent do (setf page parent))
   page)
 
+(defun frame-xml-document (text url encoding content-type)
+  "The document of a frame (without scripts) of the XML TEXT, read by the
+XML parser: the report of its first error goes in it."
+  (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
+         (document (multiple-value-bind (document errors)
+                       (clairn.html:parse-xml text :url url :content-type content-type)
+                     (when errors (clairn.html:insert-xml-error-report document errors))
+                     document)))
+    (setf (clairn.dom:document-encoding document) encoding)
+    document))
+
 (defun frame-response-document (page status headers body final)
   "The FRAME-RESPONSE of the host of PAGE: as the top-level page shows a
 response (an image, text, HTML), but as Chrome shows them in a frame; a
 file to save is saved (the downloads of the browser), and the frame stays."
   (let ((response (clairn.net:make-response :status status :headers headers
                                             :body (or body (make-octets 0)) :url final)))
-    (handler-case (multiple-value-bind (html encoding content-type)
+    (handler-case (multiple-value-bind (html encoding content-type xml)
                       (response-document-text response :frame t)
                     (declare (ignore encoding))
-                    (values :document html content-type))
+                    (values :document html content-type xml))
       (download-response (c)
         (handler-case
             (let ((path (save-download (download-response-response c)

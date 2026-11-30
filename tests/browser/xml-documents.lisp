@@ -53,16 +53,44 @@
 
 (deftest xml-document-in-a-frame-is-shown-as-itself
   (flet ((frame-text (type text)
-           (clairn.browser::response-document-text
-            (clairn.net:make-response :status 200 :url "http://example.com/a"
-                                      :headers (list (cons "content-type" type))
-                                      :body (clairn.util:string-to-utf8 text))
-            :frame t)))
-    (let ((text (frame-text "image/svg+xml" "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")))
+           (multiple-value-list
+            (clairn.browser::response-document-text
+             (clairn.net:make-response :status 200 :url "http://example.com/a"
+                                       :headers (list (cons "content-type" type))
+                                       :body (clairn.util:string-to-utf8 text))
+             :frame t))))
+    ;; the text, for the XML parser
+    (destructuring-bind (text encoding type xml)
+        (frame-text "image/svg+xml" "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect/></svg>")
       (is (search "<svg" text))
-      (is (search "margin: 0px" text)))
+      (is-equal "UTF-8" encoding)
+      (is-equal "image/svg+xml" type)
+      (is xml))
     ;; not as its tree
-    (is (null (search "style information" (frame-text "text/xml" "<a><b>x</b></a>"))))))
+    (is (null (search "style information" (first (frame-text "text/xml" "<a><b>x</b></a>")))))))
+
+(deftest xml-document-in-a-frame-keeps-its-xml-dom
+  ;; the document of the frame is read by the XML parser: names keep their
+  ;; case, <title> stays where it is, the content type is the response's
+  (dolist (scripting '(nil #-clysm t))
+    (let* ((page (clairn.browser:load-page
+                  "data:text/html,<iframe src='data:text/xml,<Note><title>t</title><Text/></Note>'></iframe>"
+                  :width 800 :height 600 :scripting scripting))
+           (iframe (clairn.dom:find-element (clairn.browser:page-document page)
+                                            (lambda (e) (string= (clairn.dom:element-local-name e)
+                                                                 "iframe")))))
+      (when scripting (clairn.browser::run-page-loop page))
+      (let* ((document (if scripting
+                           (clairn.script:window-document
+                            (getf (clairn.dom:node-plist iframe) :content-window))
+                           (clairn.browser:page-document (clairn.browser::frame-page iframe))))
+             (root (clairn.dom:document-element document)))
+        (is-equal "text/xml" (clairn.dom:document-content-type document))
+        (is-equal "Note" (clairn.dom:element-local-name root))
+        (is-equal nil (clairn.dom:element-namespace root))
+        (is-equal "title" (clairn.dom:element-local-name (clairn.dom:first-element-child root)))
+        (is-equal "Text" (clairn.dom:element-local-name
+                          (clairn.dom:node-next-sibling (clairn.dom:first-element-child root))))))))
 
 (deftest xml-stylesheet-pseudo-attributes-are-read
   (is-equal '(("type" . "text/css") ("href" . "a&b.css") ("title" . "x<y"))

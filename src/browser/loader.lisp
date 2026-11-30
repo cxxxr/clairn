@@ -562,31 +562,22 @@ type is the response's, which gives it that sheet."
             (escaped-html text)
             "</pre><div class=\"json-formatter-container\"><template shadowrootmode=\"closed\"><form autocomplete=\"off\"><label>Pretty-print<input type=\"checkbox\" aria-label=\"Pretty-print\"></label></form></template></div></body></html>")))
 
-(defun xml-frame-document-html (document errors)
-  "The HTML text that a frame shows for the XML DOCUMENT (a frame reads
-HTML: the document as HTML, which is near enough).  As Chrome, a frame
-shows an XML document as itself, not as its tree."
-  (when errors (clairn.html:insert-xml-error-report document errors))
-  (let* ((root (clairn.dom:document-element document))
-         (text (if root (clairn.dom:outer-html root) "")))
-    (concat "<!DOCTYPE html>"
-            (if (and root (not (eq (clairn.dom:element-namespace root) :html)))
-                ;; (an SVG or other document element fills the frame)
-                (concat "<html><body style=\"margin: 0px;\">" text "</body></html>")
-                text))))
-
 (defun response-document-text (response &key frame)
   "The HTML text of the document that shows RESPONSE, its encoding, and
 its content type when it is not text/html (a JSON response).
-FRAME: the document is that of an iframe.  Signals DOWNLOAD-RESPONSE when
-it is a file to save.  (An XML document shown as itself, not as its tree,
-does not come here, but for a frame: see LOAD-PAGE.)"
+FRAME: the document is that of an iframe; then an XML document is shown
+as itself (as Chrome does), not as its tree: the values are its text, its
+encoding, its MIME type and T (the text is to be read by the XML parser).
+Signals DOWNLOAD-RESPONSE when it is a file to save.  (An XML document
+shown as itself at the top level does not come here: see LOAD-PAGE.)"
   (ecase (response-kind response)
     (:html (clairn.net:decode-document response))
-    (:xml (multiple-value-bind (document errors encoding) (xml-response-document response)
-            (if (and (not frame) (xml-tree-view-p document errors))
-                (values (xml-tree-view-html document) encoding)
-                (values (xml-frame-document-html document errors) encoding))))
+    (:xml (if frame
+              (multiple-value-bind (text encoding) (xml-response-text response)
+                (values text encoding (response-mime-type response) t))
+              (multiple-value-bind (document errors encoding) (xml-response-document response)
+                (declare (ignore errors))
+                (values (xml-tree-view-html document) encoding))))
     (:image (values (image-document-html response frame) "UTF-8"))
     (:json (multiple-value-bind (text encoding)
                (clairn.net:decode-document response :default "UTF-8")
