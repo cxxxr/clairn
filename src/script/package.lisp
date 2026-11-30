@@ -245,6 +245,11 @@ nothing, so that a window works without a browser."
 
 ;;; ---- windows
 
+(defvar *dom-version* 0
+  "Counts the mutations of the DOM in all windows.  A live collection is
+recomputed when it changed: a script may read the collections of the nodes
+of another window (a frame), whose mutations that window counts.")
+
 (defstruct (window (:constructor %make-window))
   realm
   document

@@ -437,9 +437,17 @@ outside the modal dialog that blocks its document."
 ;;; ---- tree mutation
 
 (defun set-document-recursively (node document)
-  (unless (eq (node-document node) document)
-    (setf (node-document node) document)
-    (do-descendants (d node) (setf (node-document d) document))))
+  (let ((old (node-document node)))
+    (unless (eq old document)
+      (flet ((adopt (n)
+               ;; a node that has no object yet keeps the realm of the
+               ;; document it was made in (its creation realm)
+               (when (and old (null (node-js n))
+                          (null (getf (node-plist n) :creation-document)))
+                 (setf (getf (node-plist n) :creation-document) old))
+               (setf (node-document n) document)))
+        (adopt node)
+        (do-descendants (d node) (adopt d))))))
 
 (defun adopt-node (node document)
   (when (node-parent node) (remove-child (node-parent node) node))

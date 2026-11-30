@@ -45,7 +45,9 @@
 (defun range-object (r)
   (or (dom-range-js r)
       (setf (dom-range-js r)
-            (make-host-object (wclass (if (dom-range-static r) "StaticRange" "Range")) r))))
+            (make-host-object (wclass (if (dom-range-static r) "StaticRange" "Range")
+                                      (node-window (dom-range-start-node r)))
+                              r))))
 
 (defun make-live-range (node offset &optional (end-node node) (end-offset offset))
   (let ((r (make-dom-range :start-node node :start-offset offset
@@ -231,9 +233,23 @@ third value: the boundary point where the range collapses (:EXTRACT)."
       (cd-replace node offset (- length offset) "")
       new)))
 
+(defun attr-boundary-p (node)
+  "True if NODE stands for an Attr as a boundary point (see range-boundary-node)."
+  (and (document-fragment-p node) (null (node-parent node))
+       (let ((js (node-js node)))
+         (and (host-object-p js) (typep (host-object-data js) 'attr-ref)))))
+
+(defun unwrap-insertable-node (value)
+  "The node of an argument of insertNode or surroundContents.  An Attr is not
+a node that can go in a tree: HierarchyRequestError, as the DOM Standard says."
+  (or (unwrap-node value)
+      (if (and (host-object-p value) (typep (host-object-data value) 'attr-ref))
+          (hierarchy-error "An attribute cannot be inserted")
+          (js-type-error "The argument is not a Node"))))
+
 (defun range-insert-node (r node)
   (let ((sn (dom-range-start-node r)) (so (dom-range-start-offset r)))
-    (when (or (processing-instruction-p sn) (comment-p sn)
+    (when (or (processing-instruction-p sn) (comment-p sn) (attr-boundary-p sn)
               (and (text-p sn) (null (node-parent sn)))
               (eq sn node))
       (hierarchy-error "The node cannot be inserted at the start of the range"))
@@ -497,8 +513,12 @@ and a height (none has: the first one; no rectangles: zeros)."
                             (dom-range-end-node r) (dom-range-end-offset r) :clone)))
   (:method "extractContents" :node (r) (range-extract-contents r))
   (:method "deleteContents" :void (r) (range-delete-contents r))
-  (:method "insertNode" :void (r (node :node!)) (range-insert-node r node))
-  (:method "surroundContents" :void (r (new-parent :node!))
+  (:method "expand" :void (r &optional (unit :str?)) (when unit (range-expand r unit)))
+  (:method "insertNode" :void (r node) (range-insert-node r (unwrap-insertable-node node)))
+  (:method "surroundContents" :void (r new-parent)
+    (setf new-parent (unwrap-insertable-node new-parent))
+    (when (attr-boundary-p (dom-range-start-node r))
+      (hierarchy-error "The node cannot be inserted at the start of the range"))
     (flet ((holder (n) (if (text-p n) (node-parent n) n)))
       (unless (eq (holder (dom-range-start-node r)) (holder (dom-range-end-node r)))
         (dom-throw "InvalidStateError" "The range partially contains a node that is not text")))
@@ -507,7 +527,7 @@ and a height (none has: the first one; no rectangles: zeros)."
     (let ((fragment (range-extract-contents r)))
       (remove-all-children new-parent)
       (range-insert-node r new-parent)
-      (append-child new-parent fragment)
+      (dom-insert new-parent fragment nil)
       (range-select-node r new-parent)))
   (:method "createContextualFragment" :node (r (markup :str))
     (let* ((start (dom-range-start-node r))
@@ -865,6 +885,80 @@ collapses away): start and end in characters, or NIL when nothing is."
                          (when (or (null n) (eq n root)) (setf n nil) (return))
                          (when (caret-block-p n) (add :exit n))))))))
     items))
+
+;;; ---- Range.expand (not in the DOM Standard; Chrome and WebKit have it)
+;;; It stays in the tree of the range's start: it never goes into a shadow
+;;; tree nor out of one.
+
+(defun expand-rendered-p (node)
+  "True if NODE is rendered: no element above it (across shadow roots) has
+display: none."
+  (loop for n = node then (or (node-parent n)
+                              (and (document-fragment-p n) (document-fragment-host n)))
+        while n
+        do (when (element-p n)
+             (let ((style (computed-style-vector n)))
+               (when (or (null style) (eq (svref style clairn.css:+display+) :none))
+                 (return nil))))
+        finally (return t)))
+
+(defun expand-text-point (node offset)
+  "The text node and character offset where expand looks for a word or a
+sentence, from the boundary point NODE OFFSET; NIL when there is no text there."
+  (if (text-p node)
+      (values node (units-offset-chars node offset))
+      (let* ((kids (children node))
+             (after (nth offset kids))
+             (before (and (plusp offset) (nth (1- offset) kids))))
+        (cond ((and after (text-p after)) (values after 0))
+              ((and before (text-p before)) (values before (length (text-data before))))
+              (t nil)))))
+
+(defun sentence-bounds (data offset)
+  "The sentence of the string DATA at OFFSET: start and end (after its
+terminating punctuation, or at its last character that is not white space)."
+  (flet ((end-p (c) (member c '(#\. #\! #\?))))
+    (let* ((n (length data))
+           (start (or (loop for i downfrom (1- (min offset n)) to 0
+                            when (end-p (char data i)) return (1+ i))
+                      0))
+           (start (or (position-if-not #'ascii-whitespace-p data :start start) n))
+           (stop (position-if #'end-p data :start (min offset n)))
+           (end (if stop
+                    (1+ stop)
+                    (let ((last (position-if-not #'ascii-whitespace-p data :from-end t)))
+                      (if last (1+ last) n)))))
+      (values (min start end) end))))
+
+(defun range-expand (r unit)
+  (let ((sn (dom-range-start-node r)) (so (dom-range-start-offset r))
+         (unit (ascii-downcase unit)))
+    (unless (expand-rendered-p sn) (return-from range-expand))
+    (cond ((member unit '("word" "sentence") :test #'string=)
+           (multiple-value-bind (text at) (expand-text-point sn so)
+             (when text
+               (multiple-value-bind (start end)
+                   (if (string= unit "word")
+                       (word-bounds (text-data text) at)
+                       (sentence-bounds (text-data text) at))
+                 (let ((new-end (char-offset-units text end)))
+                   (setf (dom-range-start-node r) text
+                         (dom-range-start-offset r) (char-offset-units text start))
+                   ;; the end moves only forward
+                   (when (> (point-compare text new-end (dom-range-end-node r)
+                                          (dom-range-end-offset r))
+                            0)
+                     (setf (dom-range-end-node r) text (dom-range-end-offset r) new-end)))))))
+          ((string= unit "block")
+           (let ((block (loop for e = (if (element-p sn) sn (node-parent sn)) then (node-parent e)
+                              while (element-p e)
+                              do (let ((style (computed-style-vector e)))
+                                   (when (and style (not (member (svref style clairn.css:+display+)
+                                                                 *inline-displays*)))
+                                     (return e))))))
+             (range-select-contents r (or block (node-root sn)))))
+          ((string= unit "document")
+           (range-select-contents r (node-root sn))))))
 
 (defun item-start (item)
   "The first place the caret can be at ITEM (:text or :atom): node, offset."

@@ -32,6 +32,21 @@
     "var f = document.createRange(); f.selectNode(b); var frag = f.createContextualFragment('<i>x</i>tail'); frag.childNodes.length + frag.firstChild.outerHTML" "2<i>x</i>"
     "var sr = new StaticRange({startContainer: p1, startOffset: 0, endContainer: p1, endOffset: 1}); sr.collapsed + ',' + (sr instanceof AbstractRange) + ',' + (sr instanceof Range)" "false,true,false"))
 
+(deftest range-edge-cases
+  (js-all "<!doctype html><body><div id=d><p id=a>x</p><p id=b>y</p></div><div id=w>one two. Three four.</div></body>"
+    ;; replaceChild(x, x) removes x and inserts it again: the ranges move as for that
+    "var d = document.getElementById('d'), a = document.getElementById('a'), r = document.createRange(); r.setStart(d, 0); r.setEnd(d, 2); var c = document.createRange(); c.setStart(a, 0); d.replaceChild(a, a); r.startOffset + ',' + r.endOffset + ',' + (c.startContainer === d) + c.startOffset + ',' + (d.firstChild === a)"
+    "0,2,true0,true"
+    ;; an Attr cannot be inserted, nor can a range rooted at an Attr take a node
+    "var at = document.createAttribute('x'), ar = new Range(); ar.selectNodeContents(at); var out = []; for (const f of [() => ar.insertNode(document.createElement('i')), () => ar.surroundContents(document.createElement('i')), () => r.insertNode(document.createAttribute('y'))]) { try { f(); out.push('none') } catch (e) { out.push(e.name) } } out.join()"
+    "HierarchyRequestError,HierarchyRequestError,HierarchyRequestError"
+    ;; a clonable shadow root is cloned with its host (cloneNode, cloneContents)
+    "var h = document.createElement('div'), sr = h.attachShadow({mode: 'open', clonable: true}); sr.innerHTML = '<b>in</b>'; d.appendChild(h); var k = h.cloneNode(false), cr = document.createRange(); cr.selectNode(h); var f = cr.cloneContents(); sr.clonable + ',' + k.shadowRoot.innerHTML + ',' + (k.shadowRoot !== sr) + ',' + f.firstChild.shadowRoot.innerHTML + ',' + (document.createElement('p').attachShadow({mode: 'open'}).clonable)"
+    "true,<b>in</b>,true,<b>in</b>,false"
+    ;; Range.expand
+    "var t = document.getElementById('w').firstChild, e = document.createRange(); e.setStart(t, 5); e.expand('word'); var s1 = e.toString(); e.setStart(t, 12); e.collapse(true); e.expand('sentence'); s1 + '|' + e.toString()"
+    "two|Three four."))
+
 (deftest live-ranges
   (js-all "<!doctype html><body><p id=p>abcdef</p><p id=q><i>1</i><i>2</i><i>3</i></p></body>"
     "var t = document.getElementById('p').firstChild, q = document.getElementById('q'); var r = document.createRange(); r.setStart(t, 2); r.setEnd(t, 5); t.insertData(0, 'XX'); r.startOffset + ',' + r.endOffset" "4,7"

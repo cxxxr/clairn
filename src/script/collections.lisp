@@ -14,7 +14,7 @@
   (declare (type collection c))
   (let ((compute (collection-compute c)))
     (when compute
-      (let ((version (window-version *window*)))
+      (let ((version *dom-version*))
         (unless (eql version (collection-version c))
           (setf (collection-items c) (coerce (funcall compute (collection-root c)) 'simple-vector)
                 (collection-version c) version))))

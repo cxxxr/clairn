@@ -918,7 +918,11 @@ replaces the window that the frame had."
               (lambda (this)
                 (declare (ignore this))
                 (let ((w (getf (node-plist element) :content-window)))
-                  (if (and w (connected-p element)) (window-js w) :undefined))))))))))
+                  (if (and w (connected-p element)) (window-js w) :undefined))))))))
+    ;; the indices of frames that went
+    (loop for j from i below (or (wdata :indexed-frames window) 0)
+          do (delete-property global j))
+    (setf (wdata :indexed-frames window) i)))
 
 (defun frame-window (element)
   "The window of the iframe ELEMENT (an about:blank document until its own is loaded)."

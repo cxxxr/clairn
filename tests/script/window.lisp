@@ -233,7 +233,45 @@
     "2,2"
     ;; a member of the frame's interfaces throws the frame's DOMException
     "try { d.createElement('a b') } catch (e) { (e instanceof h.contentWindow.DOMException) + ',' + (e instanceof DOMException) }"
-    "true,false"))
+    "true,false"
+    ;; the parent reads a live list of the frame's nodes after the frame changed them
+    "var q = d.createElement('div'); q.innerHTML = '<i></i><b></b>'; var cn = q.childNodes; cn.length; h.contentWindow.eval('document').body.appendChild(q); h.contentWindow.Node.prototype.removeChild.call(q, q.firstChild); cn.length + ',' + q.firstChild.nodeName"
+    "1,B"
+    ;; the objects of the frame's nodes, its ranges and the documents its
+    ;; members make are of the frame's realm, even when the parent first reads them
+    "var r2 = d.createRange(), od = d.implementation.createHTMLDocument(''), fr = od.createRange(); (d.body instanceof h.contentWindow.HTMLBodyElement) + ',' + (r2 instanceof h.contentWindow.Range) + ',' + (od.body instanceof h.contentWindow.HTMLBodyElement) + ',' + (fr instanceof h.contentWindow.Range)"
+    "true,true,true,true"
+    "try { fr.setStart(od.body, 5) } catch (e) { (e instanceof h.contentWindow.DOMException) + e.name }"
+    "trueIndexSizeError"
+    ;; surroundContents with a text node throws (it cannot take the contents)
+    "var tp = d.createElement('p'); tp.textContent = 'abc'; var sr = d.createRange(); sr.setStart(tp.firstChild, 0); try { sr.surroundContents(d.createTextNode('x')); 'none' } catch (e) { e.name }"
+    "HierarchyRequestError"
+    ;; a node moved to another document before it had an object keeps the
+    ;; realm it was made in; createHTMLDocument makes the document in the
+    ;; realm of the DOMImplementation
+    "var fp = d.createElement('div'); fp.innerHTML = '<i></i>'; document.body.appendChild(fp); (fp.firstChild instanceof h.contentWindow.HTMLElement) + ',' + (h.contentWindow.DOMImplementation.prototype.createHTMLDocument.call(document.implementation, '') instanceof Document)"
+    "true,true"))
+
+(deftest post-connection-steps
+  (js-all "<!doctype html><body></body>"
+    ;; the scripts inserted together run after all the nodes are in, in tree
+    ;; order; a script's source is the text of its text children only
+    "var log = []; window.rec = x => log.push(x); var s1 = document.createElement('script'), s2 = document.createElement('script'); s1.textContent = 'rec(1)'; s2.textContent = 'rec(2)'; s1.appendChild(s2); var div = document.createElement('div'); div.appendChild(s1); document.body.appendChild(div); log.join()"
+    "1,2"
+    ;; a script that had no text runs when it gets one (children changed)
+    "log = []; var e = document.createElement('script'); document.body.appendChild(e); e.appendChild(document.createTextNode('rec(3)')); log.join()"
+    "3"
+    ;; an earlier script does not see the window of a later iframe; a later one does
+    "var ifr = document.createElement('iframe'), s3 = document.createElement('script'); s3.textContent = 'rec(String(ifr.contentWindow))'; var f = document.createDocumentFragment(); f.append(s3, ifr); log = []; document.body.append(f); log.join() + ',' + (ifr.contentWindow !== null)"
+    "null,true"
+    "var ifr2 = document.createElement('iframe'), s4 = document.createElement('script'); s4.textContent = 'rec(ifr2.contentWindow !== null)'; log = []; document.body.append(ifr2, s4); log.join()"
+    "true"
+    ;; a script inserted into a frame's document runs in the frame; window[i]
+    ;; follows the frames that are removed
+    "var d = ifr2.contentDocument, w = ifr2.contentWindow; w.rec = rec; var s5 = d.createElement('script'); s5.textContent = 'rec(typeof frameElement)'; log = []; d.body.append(s5); log.join()"
+    "object"
+    "window.length + ',' + (window[1] === ifr2.contentWindow)" "2,true"
+    "ifr.remove(); window.length + ',' + (window[0] === ifr2.contentWindow) + ',' + (1 in window)" "1,true,false"))
 
 (deftest shadow-scoping-and-retargeting
   (js-all "<!doctype html><style>p { color: red }</style><body><div id=host><b>light</b></div><div id=closed></div></body>"

@@ -366,9 +366,11 @@ NEW-TARGET (a subclass gets its own prototype)."
     (processing-instruction "ProcessingInstruction")))
 
 (defun make-node-wrapper (node)
-  ;; (in the realm of the window that shows the node's document: a node
-  ;; that a script makes in the document of a frame is of the frame's realm)
-  (let* ((window (if (document-p node) *window* (node-window node)))
+  ;; (in the realm of the window of NODE's document: a frame's node read
+  ;; first by its parent has the frame's prototypes; a node adopted before
+  ;; it had an object, that of the document it was made in)
+  (let* ((window (let ((creation (getf (node-plist node) :creation-document)))
+                   (if creation (document-realm-window creation) (node-window node))))
          (class (if (element-p node)
                     (let ((name (element-local-name node)))
                       (if (and (eq (element-namespace node) :html)

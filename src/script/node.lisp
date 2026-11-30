@@ -172,7 +172,15 @@ was told of it until then)."
 (defun node-window (node)
   "The window that shows the document of NODE (that of a frame for a node
 of the frame's document read from its parent), or else the current one."
-  (or (document-window (node-owner node)) *window*))
+  (document-realm-window (node-owner node)))
+
+(defun document-realm-window (owner)
+  "The window whose realm the nodes of the document OWNER are of."
+  (or (document-window owner)
+      ;; a document a script made: the window of that script, while it lives
+      (let ((w (getf (node-plist owner) :realm-window)))
+        (and w (not (window-closed w)) w))
+      *window*))
 
 (defun node-host (node)
   "The host of NODE-WINDOW: the layout that the geometry of NODE comes from."
@@ -218,6 +226,7 @@ and every frame below it, breadth first (no recursion)."
 
 (defun dom-mutated (window kind node details)
   (incf (window-version window))
+  (incf *dom-version*)
   (if (eq window *window*)
       (dom-mutated-1 kind node details)
       (let ((*window* window))
@@ -235,7 +244,14 @@ and every frame below it, breadth first (no recursion)."
              (invalidate :tree node)
              (unless (wdata :moving window) (node-connected child))))
          (when (and (text-p child) (element-p node))
-           (text-parent-changed node))))
+           (text-parent-changed node))
+         (when (and (element-p node) (eq (element-namespace node) :html)
+                    (eq (element-local-name node) (load-time-value (intern-name "script")))
+                    (not (wdata :moving window))
+                    (in-main-document-p node))
+           ;; children changed steps: a script that has not run yet runs
+           ;; when it gets its text (after the nodes inserted with it are in)
+           (post-connection #'script-post-connection node))))
       (:remove
        (let ((child (first details)))
          (when (wdata :observers window)
@@ -272,16 +288,56 @@ and every frame below it, breadth first (no recursion)."
            (unless (getf (node-plist element) :dirty-value)
              (invalidate :control element))))))
 
+(defvar *post-connection* nil
+  "While one insertion runs (appendChild, append, replaceChild...): a cons
+whose car collects, newest first, the post-connection steps of the nodes it
+connected, (WINDOW FUNCTION . ELEMENT).  They run when all the nodes are in
+(DOM Standard, insert): a script then sees the later nodes, and frames get
+their windows in tree order.")
+
+(defun call-with-post-connection (function)
+  (if *post-connection*
+      (funcall function)
+      (let ((queue (list '())))
+        (multiple-value-prog1 (let ((*post-connection* queue)) (funcall function))
+          (dolist (entry (reverse (car queue)))
+            (destructuring-bind (window function . element) entry
+              (unless (window-closed window)
+                (with-window (window) (funcall function element)))))))))
+
+(defmacro with-post-connection (&body body)
+  `(call-with-post-connection (lambda () ,@body)))
+
+(defun post-connection (function element)
+  "Run FUNCTION on ELEMENT when the insertion that runs ends (now when none does)."
+  (if *post-connection*
+      (push (list* *window* function element) (car *post-connection*))
+      (funcall function element)))
+
+(defun script-post-connection (element)
+  (when (in-main-document-p element) (script-connected element)))
+
+(defun frame-post-connection (element)
+  (remf (node-plist element) :frame-pending)
+  (when (in-main-document-p element) (iframe-connected element)))
+
 (defun node-connected (node)
   "NODE (with its descendants) was inserted into the window's document."
   (flet ((visit (n)
            (when (element-p n)
              (let ((name (element-local-name n)))
-               (cond ((eq name (load-time-value (intern-name "script"))) (script-connected n))
+               (cond ((eq name (load-time-value (intern-name "script")))
+                      (post-connection #'script-post-connection n))
                      ((or (eq name (load-time-value (intern-name "style")))
                           (eq name (load-time-value (intern-name "link"))))
                       (sheet-owner-connected n))
-                     ((eq name (load-time-value (intern-name "iframe"))) (iframe-connected n))
+                     ((or (eq name (load-time-value (intern-name "iframe")))
+                          (and (eq name (load-time-value (intern-name "frame")))
+                               (eq (element-namespace n) :html)))
+                      (when *post-connection*
+                        ;; no window until its post-connection steps
+                        (setf (getf (node-plist n) :frame-pending) t))
+                      (post-connection #'frame-post-connection n))
                      ((and (eq name (load-time-value (intern-name "img")))
                            (eq (element-namespace n) :html))
                       (image-connected n))
@@ -313,7 +369,7 @@ and every frame below it, breadth first (no recursion)."
     (nreverse list)))
 
 (defun node-disconnected (node)
-  (let ((window *window*))
+  (let ((window *window*) (frames-removed nil))
     (flet ((visit (n)
              (when (element-p n)
                (let ((name (element-local-name n)))
@@ -327,7 +383,8 @@ and every frame below it, breadth first (no recursion)."
                  ;; the window of a removed frame goes (and its workers)
                  (when (and frame (not (window-closed frame)))
                    (destroy-window frame)
-                   (setf (wdata :frames window) (remove frame (wdata :frames window)))))
+                   (setf frames-removed t
+                         (wdata :frames window) (remove frame (wdata :frames window)))))
                (when (getf (node-plist n) :popover-open)
                  (popover-disconnected n))
                (when (getf (node-plist n) :modal)
@@ -340,7 +397,9 @@ and every frame below it, breadth first (no recursion)."
                  (custom-element-disconnected n)))))
       (visit node)
       (when (node-first-child node)
-        (do-descendants (d node) (visit d))))))
+        (do-descendants (d node) (visit d)))
+      ;; window[i] of the frames that stay
+      (when frames-removed (sync-frame-properties window)))))
 
 (defun attribute-changed-steps (element name old new)
   (declare (ignorable old))
@@ -488,9 +547,10 @@ REPLACING, in place of CHILD)."
 (defun dom-insert (parent node child)
   "insertBefore: NODE into PARENT before CHILD (NIL: at the end)."
   (check-insertion parent node child)
-  (if (document-fragment-p node)
-      (with-mutation-batch (parent) (insert-before parent node child))
-      (insert-before parent node child))
+  (with-post-connection
+    (if (document-fragment-p node)
+        (with-mutation-batch (parent) (insert-before parent node child))
+        (insert-before parent node child)))
   node)
 
 (defun dom-replace (parent node child)
@@ -504,9 +564,11 @@ REPLACING, in place of CHILD)."
     (when (eq reference node) (setf reference (node-next-sibling node)))
     ;; a child that moves within PARENT leaves it first (a record of its own)
     (when (eq (node-parent node) parent) (remove-child parent node))
-    (with-mutation-batch (parent)
-      (remove-child parent child)
-      (insert-before parent node reference)))
+    (with-post-connection
+      (with-mutation-batch (parent)
+        ;; (replacing a child with itself: it was removed just above, and goes back)
+        (unless (eq node child) (remove-child parent child))
+        (insert-before parent node reference))))
   child)
 
 (defun dom-move-before (parent node child)
@@ -629,6 +691,7 @@ like) stands for."
   "cloneNode: the copy also gets the script-visible state of NODE."
   (let ((copy (clone-node node deep document)))
     (copy-clone-state node copy deep)
+    (copy-clonable-shadows node copy deep)
     copy))
 
 ;;; ---- namespaces in scope (DOM Standard, "locate a namespace")
@@ -787,9 +850,10 @@ like) stands for."
   (:method "replaceChildren" :void (n &rest nodes)
     (let ((node (nodes-to-node (node-owner n) nodes)))
       (check-insertion n node nil)
-      (with-mutation-batch (n)
-        (remove-all-children n)
-        (insert-before n node nil))))
+      (with-post-connection
+        (with-mutation-batch (n)
+          (remove-all-children n)
+          (insert-before n node nil)))))
   (:method "moveBefore" :void (n (node :node!) (child :node))
     (unless (or (nullish (arg %args 1)) child)
       (js-type-error "moveBefore: the reference is not a Node"))
@@ -976,14 +1040,19 @@ for the live ranges (range.lisp).")
     (values prefix local)))
 
 (defun new-document (&key (url (clairn.url:parse-url "about:blank")) xml
-                       (content-type "text/html"))
-  (let ((d (make-document :url url :content-type content-type)))
+                       (content-type "text/html") window)
+  (let ((d (make-document :url url :content-type content-type))
+        ;; (the realm of the method that made it, or WINDOW: a frame's
+        ;; createHTMLDocument called by its parent makes a document of the
+        ;; frame)
+        (window (or window *method-window* *window*)))
     (when xml (setf (getf (node-plist d) :xml) t))
-    (watch-document *window* d)
+    (setf (getf (node-plist d) :realm-window) window)
+    (watch-document window d)
     d))
 
-(defun build-html-document (title)
-  (let* ((d (new-document))
+(defun build-html-document (title &optional window)
+  (let* ((d (new-document :window window))
          (html (make-element d "html"))
          (head (make-element d "head"))
          (body (make-element d "body")))
@@ -1006,7 +1075,8 @@ for the live ranges (range.lisp).")
   (:get "implementation" :any (d)
     (or (getf (node-plist d) :implementation)
         (setf (getf (node-plist d) :implementation)
-              (make-wrapper "DOMImplementation" d))))
+              ;; (of the realm of D: the documents it makes are of that window)
+              (make-host-object (wclass "DOMImplementation" (node-window d)) d))))
   (:get "URL" :str (d) (document-url-string d))
   (:get "documentURI" :str (d) (document-url-string d))
   (:get "compatMode" :str (d) (if (eq (document-mode d) :quirks) "BackCompat" "CSS1Compat"))
@@ -1207,12 +1277,13 @@ from shadow roots to their hosts), each retargeted against ROOT, once each."
 
 (definterface "DOMImplementation" (:type document)
   (:method "createHTMLDocument" :node (d &optional (title :str?))
-    (build-html-document title))
+    ;; (in the realm of the DOMImplementation: that of its document)
+    (build-html-document title (node-window d)))
   (:method "createDocument" :node (d (ns :str?) (qname :lstr) &optional (doctype :node))
     (unless (or doctype (nullish (arg %args 2)))
       (js-type-error "createDocument: the doctype is not a DocumentType"))
     (let* ((namespace (namespace-from-uri ns))
-           (new (new-document :xml t
+           (new (new-document :xml t :window (node-window d)
                               :content-type (case namespace
                                               (:html "application/xhtml+xml")
                                               (:svg "image/svg+xml")

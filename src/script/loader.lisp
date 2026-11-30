@@ -162,6 +162,12 @@
       (parser-script element))))
 
 (defun parser-script (element)
+  (when (and (not (getf (node-plist element) :script-started))
+             (null (get-attribute element "src"))
+             (zerop (length (text-content element))))
+    ;; an empty script has not started: it runs when a script gives it text
+    (setf (getf (node-plist element) :parser-passed) t)
+    (return-from parser-script nil))
   (unless (getf (node-plist element) :script-started)
     (setf (getf (node-plist element) :script-started) t)
     (let ((kind (script-kind element))
@@ -322,10 +328,22 @@ it; the report of its first error goes in the document)."
           (run-external-script (car entry) (cdr entry))
           (fire-event (car entry) "error")))))
 
+(defun child-text-content (element)
+  "The data of the text children of ELEMENT, joined (the source of a script:
+the text of a script inside it is not)."
+  (let ((texts '()))
+    (do-children (c element)
+      (when (text-p c) (push (text-data c) texts)))
+    (if (and texts (null (rest texts)))
+        (first texts)
+        (apply #'concat (nreverse texts)))))
+
 (defun script-connected (element)
   "ELEMENT, a script made by a script, is in the document: run it."
   (let ((window *window*))
-    (when (and (getf (node-plist element) :script-created)
+    (when (and (or (getf (node-plist element) :script-created)
+                   ;; the parser passed it while it was empty
+                   (getf (node-plist element) :parser-passed))
                (not (getf (node-plist element) :script-started))
                (in-main-document-p element))
       (let ((kind (script-kind element))
@@ -359,9 +377,9 @@ it; the report of its first error goes in the document)."
                               (text (run-external-script element text))
                               (t (fire-event element "error"))))))))))
             ((and (null (get-attribute element "src"))
-                  (plusp (length (text-content element))))
+                  (plusp (length (child-text-content element))))
              (setf (getf (node-plist element) :script-started) t)
-             (run-script-element element (text-content element)
+             (run-script-element element (child-text-content element)
                                  (inline-script-name element)))))))))
 
 ;;; ---- document.write, javascript: URLs

@@ -838,7 +838,7 @@ the selection in its line (a collapsible space at the start is kept)."
   "HTMLTableCaptionElement" "HTMLUListElement" "HTMLMeterElement" "HTMLProgressElement"
   "HTMLTableColElement" "HTMLEmbedElement" "HTMLObjectElement" "HTMLTrackElement"
   "HTMLFieldSetElement" "HTMLOptGroupElement" "HTMLFontElement" "HTMLMenuElement"
-  "HTMLDirectoryElement" "HTMLFrameSetElement" "HTMLFrameElement" "HTMLMarqueeElement"
+  "HTMLDirectoryElement" "HTMLFrameSetElement" "HTMLMarqueeElement"
   "HTMLParamElement")
 
 ;; the handlers of body (and frameset) that belong to the window
@@ -1023,10 +1023,10 @@ the selection in its line (a collapsible space at the start is kept)."
   "The window of the iframe ELEMENT when it is in the document of a window
 of the frame tree (that of a frame, when the parent asks: the frame's
 window makes it); else NIL."
-  (if (in-main-document-p element)
-      (frame-window element)
-      (let ((window (document-window (shadow-including-root element))))
-        (and window (with-window (window) (frame-window element))))))
+  (cond ((getf (node-plist element) :frame-pending) nil)
+        ((in-main-document-p element) (frame-window element))
+        (t (let ((window (document-window (shadow-including-root element))))
+             (and window (with-window (window) (frame-window element)))))))
 
 (definterface "HTMLIFrameElement" (:parent "HTMLElement" :type element)
   ;; (shadow-including: an iframe in a shadow tree has its document too)
@@ -1037,6 +1037,17 @@ window makes it); else NIL."
     (let ((w (element-frame-window e)))
       (and w (window-document w))))
   (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin"))))
+(definterface "HTMLFrameElement" (:parent "HTMLElement" :type element)
+  (:get "contentWindow" :any (e)
+    (let ((w (element-frame-window e)))
+      (if w (window-js w) :null)))
+  (:get "contentDocument" :node (e)
+    (let ((w (element-frame-window e)))
+      (and w (window-document w)))))
+(define-reflections "HTMLFrameElement"
+  ("src" "src" :url) ("name") ("scrolling") ("frameBorder" "frameborder")
+  ("longDesc" "longdesc" :url) ("noResize" "noresize" :bool)
+  ("marginHeight" "marginheight") ("marginWidth" "marginwidth"))
 (define-reflections "HTMLIFrameElement"
   ("src" "src" :url) ("srcdoc") ("name") ("width") ("height") ("allow") ("loading")
   ("allowFullscreen" "allowfullscreen" :bool) ("referrerPolicy") ("frameBorder" "frameborder")

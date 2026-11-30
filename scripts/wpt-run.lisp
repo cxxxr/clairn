@@ -81,9 +81,12 @@ is not called for the others: it changes what some tests see).")
 (defun run-file (path)
   "Run the test at PATH (relative to the root).  A list: the harness status
 and (status name message) for each subtest; or (:error message)."
-  (let* ((js (string-suffix-p ".js" path))
-         (html (if js (js-wrapper path) (read-text (concat *root* path))))
-         (url (concat *origin* (if js (concat path ".html") path)))
+  (let* ((query (position #\? path))   ; FILE?QUERY runs FILE with that query
+         (file (subseq path 0 query))
+         (js (string-suffix-p ".js" file))
+         (html (if js (js-wrapper file) (read-text (concat *root* file))))
+         (url (concat *origin* (if js (concat file ".html") file)
+                      (if query (subseq path query) "")))
          (document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host :fetch #'serve))
          (clairn.script:*console-to-stderr* nil)
@@ -94,17 +97,25 @@ and (status name message) for each subtest; or (:error message)."
     (unwind-protect
          (progn
            (clairn.script:load-document-with-scripts window html)
-           (let ((start (get-internal-real-time)) (result nil))
+           ;; Wait for the results as long as testharness.js waits for the
+           ;; tests (its own timeout then reports the unfinished ones), and a
+           ;; little more: a fixed shorter wait made the results depend on
+           ;; how busy the machine was.
+           (let* ((limit (+ (if *long* 60000 10000) 5000))
+                  (start (get-internal-real-time))
+                  (result nil))
              (loop
-               (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 1500
-                                                                              :ignore-timers-after 1000)
-               (setf result (clairn.script:window-eval-string
-                             window "typeof __wpt === 'string' ? __wpt : ''"))
-               (when (or (plusp (length result))
-                         (> (- (get-internal-real-time) start)
-                            (* 3 internal-time-units-per-second))
-                         (not (clairn.loop:loop-busy-p (clairn.script:window-loop window))))
-                 (return)))
+               (let ((elapsed (floor (* 1000 (- (get-internal-real-time) start))
+                                     internal-time-units-per-second)))
+                 (clairn.loop:run-until-idle (clairn.script:window-loop window)
+                                             :max-ms 500
+                                             :ignore-timers-after (max 1 (- limit elapsed)))
+                 (setf result (clairn.script:window-eval-string
+                               window "typeof __wpt === 'string' ? __wpt : ''"))
+                 (when (or (plusp (length result))
+                           (>= elapsed limit)
+                           (not (clairn.loop:loop-busy-p (clairn.script:window-loop window))))
+                   (return))))
              (if (zerop (length result))
                  (list :error (format nil "no result~@[ (~A)~]"
                                       (first (clairn.script:window-errors window))))
@@ -126,7 +137,7 @@ and (status name message) for each subtest; or (:error message)."
                 (search "testharness.js" (read-text (concat *root* path)))))))
 
 (defun files-under (path)
-  (let ((full (concat *root* path)))
+  (let ((full (concat *root* (subseq path 0 (position #\? path)))))
     (if (and (probe-file full) (pathname-name (probe-file full)))
         (list path)
         (sort (loop for f in (directory (concat full (if (string-suffix-p "/" full) "" "/")
@@ -164,7 +175,13 @@ and (status name message) for each subtest; or (:error message)."
                          (unless (eql (first test) 0)
                            (format t "    ~[PASS~;FAIL~;TIMEOUT~;NOTRUN~:;?~] ~A~%        ~A~%"
                                    (first test) (second test)
-                                   (let ((m (third test))) (subseq m 0 (min 300 (length m)))))))))))
+                                   ;; (the start and the end of a long message:
+                                   ;; assert_throws_dom puts the function first)
+                                   (let ((m (third test)))
+                                     (if (> (length m) 400)
+                                         (concat (subseq m 0 150) " ... "
+                                                 (subseq m (- (length m) 250)))
+                                         m)))))))))
             (finish-output)))
         (format t "== ~A: ~D of ~D subtests pass (~,1F%); ~D of ~D files pass completely~%"
                 path pass total (if (plusp total) (* 100.0 (/ pass total)) 0) clean files)
