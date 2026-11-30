@@ -251,3 +251,29 @@
     (is-equal #x0000ff (page-pixel browser 103 25))
     (is-equal #xffffff (page-pixel browser 104 25))
     (is (> (pixels-in browser 10 60 40 85 #'dark-p) 20))))
+
+(deftest svg-image-href-as-a-data-url
+  ;; for a rasterizer that reads only the markup (clysm), the picture of an
+  ;; <image> is given as a data: URL of what Clairn loaded
+  (let* ((doc (clairn.html:parse-html
+               "<!DOCTYPE html><svg><image href='pic.svg'/><image href='data:image/png;base64,AA=='/><image href='missing.png'/></svg>"))
+         (images (clairn.dom:find-elements
+                  doc (lambda (e) (string= (clairn.dom:element-local-name e) "image"))))
+         (body (clairn.util:string-to-utf8 "<svg xmlns='http://www.w3.org/2000/svg'/>")))
+    (setf (clairn.dom:document-url doc) (clairn.url:parse-url "http://svg-image.test/a/"))
+    (clrhash clairn.browser::*svg-image-data-urls*)
+    (setf (gethash "http://svg-image.test/a/pic.svg" clairn.browser::*resource-cache*)
+          (clairn.net:make-response :status 200 :headers '() :body body))
+    (is-equal (concat-base64 "data:image/svg+xml;base64," body)
+              (clairn.browser::svg-image-data-url (first images) doc))
+    (is-equal "data:image/png;base64,AA=="
+              (clairn.browser::svg-image-data-url (second images) doc))
+    (setf (gethash "http://svg-image.test/a/missing.png" clairn.browser::*resource-cache*)
+          (clairn.net:make-response :status 404 :headers '() :body body))
+    (is-equal nil (clairn.browser::svg-image-data-url (third images) doc))
+    (remhash "http://svg-image.test/a/pic.svg" clairn.browser::*resource-cache*)
+    (remhash "http://svg-image.test/a/missing.png" clairn.browser::*resource-cache*)
+    (clrhash clairn.browser::*svg-image-data-urls*)))
+
+(defun concat-base64 (prefix octets)
+  (concatenate 'string prefix (clairn.canvas:base64-encode octets)))

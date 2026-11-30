@@ -286,6 +286,36 @@ image, which loads nothing) only a data: URL."
               (document (let ((url (resolve-url document href)))
                           (and url (clairn.url:url-string url)))))))))
 
+(defvar *svg-image-data-urls* (make-hash-table :test 'equal)
+  "URL string -> the data: URL of the picture there (NIL: not loaded).")
+
+(defun svg-image-data-url (element document)
+  "The href of the <image> ELEMENT for a rasterizer that draws images but
+reads nothing but the markup (clysm: the host renders the SVG text apart
+from the document): a data: URL with the picture Clairn loaded.  NIL when
+it cannot be loaded."
+  (let ((url (svg-image-url element document)))
+    (cond ((null url) nil)
+          ((ascii-prefix-p "data:" url) url)
+          (t
+           (multiple-value-bind (cached found) (gethash url *svg-image-data-urls*)
+             (if found
+                 cached
+                 (let* ((response (fetch-image-resource
+                                   url (clairn.dom:document-url document)
+                                   (document-site-for-cookies document)))
+                        (body (and response
+                                   (< (clairn.net:response-status response) 400)
+                                   (clairn.net:response-body response)))
+                        (data (and body (plusp (length body))
+                                   (concat (if (svg-octets-search "<svg" body)
+                                               "data:image/svg+xml;base64,"
+                                               "data:image/png;base64,")
+                                           (clairn.canvas:base64-encode body)))))
+                   (when (> (hash-table-count *svg-image-data-urls*) 200)
+                     (clrhash *svg-image-data-urls*))
+                   (setf (gethash url *svg-image-data-urls*) data))))))))
+
 (defun svg-image-urls (svg document)
   "The URL strings of the <image> elements in the inline <svg> SVG."
   (let ((urls '()))
