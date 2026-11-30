@@ -31,11 +31,64 @@ its transform, or NIL when its transform does not change it."
               (values (+ bx ox (/ (- (* d px) (* c py)) det))
                       (+ by oy (/ (- (* a py) (* b px)) det)))))))))
 
+(defvar *svg-element-rect* nil
+  "A function of an element drawn in an inline <svg> (with no box of its
+own), the <svg> element and the size of its content box: the rectangle
+(x0 y0 x1 y1) that the element covers, in px of that content box, or NIL.
+(Set by the browser, which knows SVG geometry.)")
+
+(defun transformed-box-rect (box x y w h)
+  "The rectangle X, Y, W, H in page coordinates (inside BOX), as the
+transforms of BOX and its ancestors show it: the bounding box of its
+corners transformed, from the inside out."
+  (let ((corners (list (cons x y) (cons (+ x w) y)
+                       (cons x (+ y h)) (cons (+ x w) (+ y h))))
+        (transformed nil))
+    (do ((b box (box-parent b)))
+        ((null b))
+      (when (box-paint-transform b)
+        (setf transformed t)
+        (multiple-value-bind (bx by) (box-absolute-position b)
+          (dolist (corner corners)
+            (multiple-value-bind (cx cy)
+                (box-transformed-point b bx by (car corner) (cdr corner))
+              (setf (car corner) cx (cdr corner) cy))))))
+    (if transformed
+        (let ((xs (mapcar #'car corners)) (ys (mapcar #'cdr corners)))
+          (values (reduce #'min xs) (reduce #'min ys)
+                  (- (reduce #'max xs) (reduce #'min xs))
+                  (- (reduce #'max ys) (reduce #'min ys))))
+        (values x y w h))))
+
+(defun svg-element-rect (element scroll-x scroll-y)
+  "As ELEMENT-RECT, for an element in an inline <svg> that has no box of
+its own: what it draws (*SVG-ELEMENT-RECT*), placed in the box of the
+<svg>; NIL when it is not in one or draws nothing."
+  (when *svg-element-rect*
+    (let ((svg (do ((p (node-parent element) (node-parent p)))
+                   ((not (and (element-p p) (eq (clairn.dom:element-namespace p) :svg))) nil)
+                 (when (element-box p) (return p)))))
+      (when (and svg (string= (element-local-name svg) "svg"))
+        (let* ((box (element-box svg))
+               (rect (funcall *svg-element-rect* element svg
+                              (box-content-width box) (box-content-height box))))
+          (when rect
+            (multiple-value-bind (bx by) (box-absolute-position box)
+              (destructuring-bind (x0 y0 x1 y1) rect
+                (multiple-value-bind (x y w h)
+                    (transformed-box-rect box (+ bx (box-content-x box) x0)
+                                          (+ by (box-content-y box) y0)
+                                          (- x1 x0) (- y1 y0))
+                  (if (inside-fixed-p box)
+                      (list (+ x scroll-x) (+ y scroll-y) w h)
+                      (list x y w h)))))))))))
+
 (defun element-rect (element &key (scroll-x 0d0) (scroll-y 0d0))
   "x, y, width, height of ELEMENT's border box in page coordinates with
 the page scrolled by SCROLL-X, SCROLL-Y (getBoundingClientRect plus the
-scroll): a box inside a fixed box moves with the scroll.  Zeros when it
-has no box."
+scroll): a box inside a fixed box moves with the scroll.  For an element
+drawn in an inline <svg>, the box of what it draws.  Zeros when it has no
+box."
   (let ((box (element-box element)))
     (if box
         (multiple-value-bind (x y w h) (box-absolute-rect box)
@@ -56,28 +109,16 @@ has no box."
               (multiple-value-bind (rx ry) (box-absolute-position ruby)
                 (declare (ignore ry))
                 (setf x rx w (box-width ruby)))))
-          ;; the boxes that a transform scales, rotates or skews, from the
-          ;; inside out: the bounding box of the corners transformed
-          (let ((corners (list (cons x y) (cons (+ x w) y)
-                               (cons x (+ y h)) (cons (+ x w) (+ y h))))
-                (transformed nil))
-            (do ((b box (box-parent b)))
-                ((null b))
-              (when (box-paint-transform b)
-                (setf transformed t)
-                (multiple-value-bind (bx by) (box-absolute-position b)
-                  (dolist (corner corners)
-                    (multiple-value-bind (cx cy)
-                        (box-transformed-point b bx by (car corner) (cdr corner))
-                      (setf (car corner) cx (cdr corner) cy))))))
-            (when transformed
-              (let ((xs (mapcar #'car corners)) (ys (mapcar #'cdr corners)))
-                (setf x (reduce #'min xs) y (reduce #'min ys)
-                      w (- (reduce #'max xs) x) h (- (reduce #'max ys) y)))))
+          ;; the boxes that a transform scales, rotates or skews
+          (multiple-value-setq (x y w h) (transformed-box-rect box x y w h))
           (if (inside-fixed-p box)
               (values (+ x scroll-x) (+ y scroll-y) w h)
               (values x y w h)))
-        (values 0d0 0d0 0d0 0d0))))
+        (let ((rect (and (element-p element) (eq (clairn.dom:element-namespace element) :svg)
+                         (svg-element-rect element scroll-x scroll-y))))
+          (if rect
+              (values-list rect)
+              (values 0d0 0d0 0d0 0d0))))))
 
 (defun dump-boxes (root &optional (out *standard-output*) (depth 0))
   "Print the box tree under ROOT with the page coordinates of each box."

@@ -186,7 +186,8 @@
     (:svg (let ((name (element-local-name element)))
             (cond ((string= name "svg") "SVGSVGElement")
                   ((member name '("g" "path" "rect" "circle" "ellipse" "line" "polyline"
-                                  "polygon" "text" "use" "image" "a" "foreignObject" "defs")
+                                  "polygon" "text" "tspan" "textPath" "use" "image" "a"
+                                  "foreignObject" "defs" "switch")
                            :test #'string=)
                    "SVGGraphicsElement")
                   (t "SVGElement"))))
@@ -729,7 +730,10 @@ space at its start too."
 (define-event-handlers "SVGElement" *global-event-handlers*)
 (definterface "SVGGraphicsElement" (:parent "SVGElement" :type element)
   (:method "getBBox" :any (e)
-    (multiple-value-bind (x y w h) (element-client-rect e) (make-dom-rect x y w h)))
+    (let ((host (window-host *window*)))
+      (funcall (host-flush-layout host))
+      (destructuring-bind (x y w h) (or (funcall (host-svg-bbox host) e) '(0 0 0 0))
+        (make-dom-rect x y w h))))
   (:method "getCTM" :any (e) :null)
   (:method "getScreenCTM" :any (e) :null))
 (definterface "SVGSVGElement" (:parent "SVGGraphicsElement" :type element)

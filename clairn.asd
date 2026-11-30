@@ -340,7 +340,8 @@
                              (:file "svg-text")
                              (:file "svg-image")
                              (:file "svg-paint")
-                             (:file "svg-filter")))
+                             (:file "svg-filter")
+                             (:file "svg-geometry")))
                (:file "main")
                (:file "check")))
 
@@ -354,6 +355,7 @@
                (:file "canvas")
                (:file "svg-text")
                (:file "svg-image")
+               (:file "svg-geometry")
                (:file "fonts")
                (:file "media")
                (:file "bidi")

@@ -1,0 +1,70 @@
+;;;; Tests of the geometry of the elements of inline <svg> pictures
+;;;; (src/browser/svg-geometry.lisp): getBBox() and getBoundingClientRect().
+;;;; The expected values are Chrome's.
+
+(defpackage :clairn.svg-geometry.tests
+  (:use :cl :clairn.test))
+
+(in-package :clairn.svg-geometry.tests)
+
+(defun rounded-extent (data)
+  (mapcar (lambda (v) (/ (round (* v 100)) 100))
+          (clairn.browser::svg-path-extent data)))
+
+(deftest svg-path-extent-of-curves
+  ;; the extremes of the curves, not their control points
+  (is-equal '(0 20 40 30) (rounded-extent "M0 20 Q20 40 40 20"))
+  (is-equal '(0 0 10 15/2) (rounded-extent "M0 0 C0 10 10 10 10 0"))
+  (is-equal '(10 5 20 10) (rounded-extent "M10 10 A5 5 0 0 1 20 10"))
+  (is-equal '(10 10 20 15) (rounded-extent "M10 10 A5 5 0 0 0 20 10"))
+  (is-equal nil (clairn.browser::svg-path-extent "")))
+
+#-clysm
+(defparameter +svg-geometry-page+
+  "<body style='margin:8px'><svg id='a' width='200' height='100' viewBox='0 0 100 50'
+ style='border:3px solid;padding:5px'>
+<g id='g' transform='translate(10 5)'>
+ <circle id='c' cx='10' cy='10' r='5' stroke='black' stroke-width='4'/>
+ <path id='p' d='M0 20 Q20 40 40 20'/>
+ <line id='l' x1='50' y1='0' x2='60' y2='30'/>
+ <use id='u' href='#c' x='30'/>
+</g>
+<rect id='r2' x='10%' y='20%' width='50%' height='10' transform='rotate(45)'/>
+<g id='g1'><rect x='50' y='50' width='10' height='0'/><rect x='10' y='10' width='5' height='5'/></g>
+<g id='empty'></g>
+<defs><rect id='dr' width='5' height='5'/></defs>
+<rect id='hid' width='5' height='5' style='display:none'/>
+<svg id='n' x='70' y='2' width='8' height='8' viewBox='0 0 4 4'><rect id='r3' x='1' y='1' width='2' height='2'/></svg>
+</svg>")
+
+#-clysm
+(deftest svg-element-boxes
+  (let ((browser (clairn.browser.tests::open-test-browser +svg-geometry-page+)))
+    (flet ((box (id method)
+             (clairn.browser.tests::browser-js
+              browser
+              (format nil "(b => [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(','))(document.getElementById('~A').~A())"
+                      id method))))
+      ;; getBBox(): in the user space of the element, without the stroke
+      (is-equal "-7.07,4,83.07,52.57" (box "a" "getBBox"))
+      (is-equal "5,5,10,10" (box "c" "getBBox"))
+      (is-equal "0,20,40,10" (box "p" "getBBox"))
+      (is-equal "35,5,10,10" (box "u" "getBBox"))
+      (is-equal "0,0,60,30" (box "g" "getBBox"))
+      (is-equal "10,10,50,10" (box "r2" "getBBox"))
+      ;; a rectangle of no size does not count in its group
+      (is-equal "10,10,5,5" (box "g1" "getBBox"))
+      (is-equal "0,0,5,5" (box "dr" "getBBox"))
+      (is-equal "0,0,0,0" (box "hid" "getBBox"))
+      (is-equal "1,1,2,2" (box "r3" "getBBox"))
+      ;; getBoundingClientRect(): where it is drawn (the picture is twice
+      ;; the viewBox, its content box at 16,16; the outer svg: its border box)
+      (is-equal "8,8,216,116" (box "a" "getBoundingClientRect"))
+      (is-equal "46,36,20,20" (box "c" "getBoundingClientRect"))
+      (is-equal "36,66,80,20" (box "p" "getBoundingClientRect"))
+      (is-equal "136,26,20,60" (box "l" "getBoundingClientRect"))
+      (is-equal "106,36,20,20" (box "u" "getBoundingClientRect"))
+      (is-equal "16,16,0,0" (box "empty" "getBoundingClientRect"))
+      (is-equal "0,0,0,0" (box "dr" "getBoundingClientRect"))
+      (is-equal "0,0,0,0" (box "hid" "getBoundingClientRect"))
+      (is-equal "160,24,8,8" (box "r3" "getBoundingClientRect")))))

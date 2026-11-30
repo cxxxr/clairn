@@ -123,6 +123,9 @@ nothing, so that a window works without a browser."
   ;; border boxes of ELEMENT (an inline box: one for each line), or NIL
   ;; when the host does not know them (the ELEMENT-RECT then)
   (element-rects (lambda (element) (declare (ignore element)) nil))
+  ;; (element) -> (x y width height): getBBox() of the SVG ELEMENT, in its
+  ;; user space; NIL when the host does not know it
+  (svg-bbox (lambda (element) (declare (ignore element)) nil))
   ;; (text-node from to) -> a list of (x y width height), page coordinates:
   ;; the characters FROM to TO of the text, one for each line they are on
   ;; (FROM = TO: the caret there, no width)
