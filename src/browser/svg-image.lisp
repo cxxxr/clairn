@@ -328,10 +328,31 @@ of the image shown; NIL when nothing is drawn."
                  (v0 (/ (- (sixth view)) (fourth view)))
                  (u1 (+ u0 (/ w (first view))))
                  (v1 (+ v0 (/ h (fourth view)))))
-            (list picture
-                  (svg-multiply matrix (svg-multiply (list 1d0 0d0 0d0 1d0 x y) view))
-                  opacity
-                  (list (max 0d0 u0) (max 0d0 v0) (min iw u1) (min ih v1)))))))))
+            (svg-sharp-placement
+             picture
+             (svg-multiply matrix (svg-multiply (list 1d0 0d0 0d0 1d0 x y) view))
+             opacity
+             (list (max 0d0 u0) (max 0d0 v0) (min iw u1) (min ih v1)))))))))
+
+(defun svg-sharp-placement (picture matrix opacity clip)
+  "The placement (picture matrix opacity clip) of SVG-IMAGE-PLACEMENT, with
+a PICTURE of an SVG file rasterized again at the size it is drawn at (as
+Chrome; scaled, it would be blurred), MATRIX and CLIP then of its pixels."
+  (destructuring-bind (a b c d e f) matrix
+    (let* ((iw (clairn.platform:image-width picture))
+           (ih (clairn.platform:image-height picture))
+           (sharp (svg-image-at-scale picture        ; (loader.lisp)
+                                      (* iw (sqrt (+ (* a a) (* b b))))
+                                      (* ih (sqrt (+ (* c c) (* d d)))))))
+      (if (and sharp (vectorp (clairn.platform:image-data sharp)))
+          (let ((kx (/ iw (clairn.platform:image-width sharp)))
+                (ky (/ ih (clairn.platform:image-height sharp))))
+            (destructuring-bind (u0 v0 u1 v1) clip
+              (list sharp
+                    (list (* a kx) (* b kx) (* c ky) (* d ky) e f)
+                    opacity
+                    (list (/ u0 kx) (/ v0 ky) (/ u1 kx) (/ v1 ky)))))
+          (list picture matrix opacity clip)))))
 
 (defun svg-own-opacity (element)
   "The opacity property of ELEMENT, 0 to 1."

@@ -999,12 +999,43 @@ failure."
                 (svg-octets-search "filter" octets)))
        t))
 
-(defun svg-file-viewports-image (octets)
+(defun svg-scaled-segments (segments sx sy)
+  "The SEGMENTS of SVG-MARKUP for its picture scaled by SX across and SY
+down: their clips and the matrices of their filters and overlays too."
+  (let ((scale (list sx 0d0 0d0 sy 0d0 0d0)))
+    (map 'vector
+         (lambda (segment)
+           (destructuring-bind (clip shapes &optional op overlays) segment
+             (list (cond ((null clip) nil)
+                         ((svg-clip-polygon-p clip)
+                          (cons :polygon (mapcar (lambda (p) (cons (* (car p) sx) (* (cdr p) sy)))
+                                                 (rest clip))))
+                         (t (list (* (first clip) sx) (* (second clip) sy)
+                                  (* (third clip) sx) (* (fourth clip) sy))))
+                   shapes
+                   (if (eq (first op) :pop)
+                       (cons :pop
+                             (mapcar (lambda (e)
+                                       (if (eq (first e) :filter)
+                                           (list :filter (second e)
+                                                 (svg-multiply scale (third e)))
+                                           e))
+                                     (rest op)))
+                       op)
+                   (mapcar (lambda (o)
+                             (list* (first o) (second o) (svg-multiply scale (third o))
+                                    (cdddr o)))
+                           overlays))))
+         segments)))
+
+(defun svg-file-viewports-image (octets &optional to-width to-height)
   "When OCTETS is an SVG file with a nested <svg>, a <style> or a filter
-that the platform's rasterizer does not know: its picture at its size,
-with the content of each nested viewport clipped to it, the properties of
-its style sheets written in style attributes and its filters applied
-(SVG-SEGMENTS-IMAGE); else NIL."
+that the platform's rasterizer does not know: its picture at its size (or
+stretched to TO-WIDTH x TO-HEIGHT px, rasterized at that size), with the
+content of each nested viewport clipped to it, the properties of its
+style sheets written in style attributes and its filters applied
+(SVG-SEGMENTS-IMAGE); :TOO-COSTLY when it is too costly to draw so at
+TO-WIDTH x TO-HEIGHT (not at its size); else NIL."
   (when (svg-file-viewports-p octets)
     (handler-case
         (let* ((element (svg-file-element octets))
@@ -1023,8 +1054,10 @@ its style sheets written in style attributes and its filters applied
                               300))
                    (height (or (svg-length (clairn.dom:get-attribute element "height") 16d0)
                                (and (= (length view-box) 4) (fourth view-box))
-                               150)))
-              (when (and (plusp width) (plusp height) (<= (* width height) 16000000))
+                               150))
+                   (to-width (or to-width width)) (to-height (or to-height height)))
+              (when (and (plusp width) (plusp height) (plusp to-width) (plusp to-height)
+                         (<= (* to-width to-height) 16000000))
                 (flet ((rasterize (markup)
                          (clairn.platform:decode-svg
                           (string-to-utf8
@@ -1033,13 +1066,25 @@ its style sheets written in style attributes and its filters applied
                                markup
                                (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
                                        (subseq markup 4))))
-                          width height)))
+                          to-width to-height)))
+                  ;; (the markup is of the picture at its size: the segments
+                  ;; are scaled to the size it is rasterized at)
                   (multiple-value-bind (markup segments) (svg-markup element width height)
-                    (if (svg-segments-affordable-p segments width height markup)
-                        (svg-segments-image segments width height
-                                            (lambda (i)
-                                              (rasterize (svg-markup element width height i))))
-                        (rasterize markup))))))))
+                    (cond ((svg-segments-affordable-p segments to-width to-height markup)
+                           (svg-segments-image
+                            (if (and (= to-width width) (= to-height height))
+                                segments
+                                (svg-scaled-segments segments
+                                                     (/ to-width width) (/ to-height height)))
+                            to-width to-height
+                            (lambda (i)
+                              (rasterize (svg-markup element width height i)))))
+                          ((and (or (/= to-width width) (/= to-height height))
+                                (svg-segments-affordable-p segments width height markup))
+                           ;; (too costly at that size: the picture at its
+                           ;; size is drawn scaled)
+                           :too-costly)
+                          (t (rasterize markup)))))))))
       (error () nil))))
 
 (defun expand-svg-file (octets)

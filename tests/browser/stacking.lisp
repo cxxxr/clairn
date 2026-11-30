@@ -579,6 +579,23 @@ div { width: 100px; height: 100px }
     (is-equal #x0000FF (page-pixel browser 60 150))))
 
 #-clysm
+(deftest svg-images-are-rasterized-at-the-drawn-size
+  ;; as Chrome (#180): an SVG file of 2 x 2 px drawn at 100 x 100 is
+  ;; rasterized at that size, not scaled up and blurred: in an img with a
+  ;; size, one drawn piece by piece (a <style>, a nested <svg>), and one
+  ;; that an <image> of an inline <svg> shows
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><style>img, svg { display: block }</style>
+<img width=100 height=100 src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect x='1' width='1' height='2' fill='red'/></svg>\">
+<img width=100 height=100 src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><style>rect { fill: blue }</style><rect x='1' width='1' height='2'/></svg>\">
+<img width=100 height=100 src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><svg x='1' width='1' height='2'><rect width='5' height='5' fill='lime'/></svg></svg>\">
+<svg width=100 height=100><image width=100 height=100 href=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect x='1' width='1' height='2' fill='red'/></svg>\"/></svg>")))
+    (loop for y from 50 by 100
+          for color in '(#xFF0000 #x0000FF #x00FF00 #xFF0000)
+          do (is-equal #xFFFFFF (page-pixel browser 45 y))
+             (is-equal color (page-pixel browser 55 y)))))
+
+#-clysm
 (deftest gradient-backgrounds-are-tiled-by-background-size
   ;; a gradient filled the whole box whatever its background-size
   (let ((browser (open-test-browser

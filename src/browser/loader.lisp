@@ -1293,16 +1293,15 @@ fetch-resource."
 
 (defun svg-image-at-scale (image width height)
   "The SVG file that IMAGE was decoded from rasterized at WIDTH x HEIGHT
-px (cached), as it is drawn; NIL when IMAGE is not of an SVG file, is
-of that size already, or the file is drawn piece by piece
-(SVG-FILE-VIEWPORTS-IMAGE)."
+px (cached), as it is drawn; NIL when IMAGE is not of an SVG file or is
+of that size already.  (A file drawn piece by piece, SVG-FILE-VIEWPORTS-
+IMAGE, is drawn so again at the size.)"
   (let ((octets (gethash image *svg-sources*))
         (w (max 1 (round width))) (h (max 1 (round height))))
     (when (and octets
                (or (> (abs (- w (clairn.platform:image-width image))) 1)
                    (> (abs (- h (clairn.platform:image-height image))) 1))
-               (<= (* w h) 16000000)
-               (not (svg-file-viewports-p octets)))
+               (<= (* w h) 16000000))
       (let ((key (list image w h)))
         (multiple-value-bind (cached found) (gethash key *svg-scaled-cache*)
           (if found
@@ -1312,11 +1311,14 @@ of that size already, or the file is drawn piece by piece
                   (clrhash *svg-scaled-cache*))
                 (setf (gethash key *svg-scaled-cache*)
                       (handler-case
-                          (add-svg-file-text
-                           (add-svg-file-images
-                            (clairn.platform:decode-svg (expand-svg-file octets) w h)
-                            octets)
-                           octets)
+                          (let ((pieces (svg-file-viewports-image octets w h))) ; (media.lisp)
+                            (unless (eq pieces :too-costly)
+                              (add-svg-file-text
+                               (add-svg-file-images
+                                (or pieces
+                                    (clairn.platform:decode-svg (expand-svg-file octets) w h))
+                                octets)
+                               octets)))
                         (error () nil))))))))))
 
 (defun element-image-url (document element)
