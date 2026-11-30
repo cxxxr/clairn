@@ -201,6 +201,10 @@ and every frame below it, breadth first (no recursion)."
           do (setf root (node-root host)))
     root))
 
+(defun shadow-connected-p (node)
+  "True when NODE is in a document, shadow trees included (isConnected)."
+  (document-p (shadow-including-root node)))
+
 (defun in-main-document-p (node)
   "True when NODE is in the document of the window (shadow trees included)."
   (let ((window *window*))
@@ -684,7 +688,7 @@ like) stands for."
       (cond ((null base) "about:blank")
             ((stringp base) base)
             (t (clairn.url:url-string base)))))
-  (:get "isConnected" :bool (n) (document-p (shadow-including-root n)))
+  (:get "isConnected" :bool (n) (shadow-connected-p n))
   (:get "ownerDocument" :node (n) (node-document n))
   (:get "parentNode" :node (n) (node-parent n))
   (:get "parentElement" :node (n) (parent-element n))

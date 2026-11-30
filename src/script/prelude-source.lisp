@@ -173,6 +173,145 @@ mediaText: text, length: text ? 1 : 0, item(i) { return i === 0 && text ? text :
 appendMedium: noop, deleteMedium: noop, toString() { return text; },
 });
 helpers.styleSheetList = (sheets) => { sheets.item = (i) => sheets[i] || null; return sheets; };
+helpers.prettyJSON = (text) => {
+const n = text.length;
+let i = 0;
+const fail = () => { throw fail; };
+const ws = () => {
+while (i < n) {
+const c = text.charCodeAt(i);
+if (c === 32 || c === 9 || c === 10 || c === 13) i++; else break;
+}
+};
+const escapes = { '\"': '\"', \"\\\\\": \"\\\\\", \"/\": \"/\", b: \"\\b\", f: \"\\f\", n: \"\\n\", r: \"\\r\", t: \"\\t\" };
+const hex4 = /[0-9a-fA-F]{4}/y;
+const str = () => {
+let s = \"\";
+i++;
+for (;;) {
+if (i >= n) fail();
+const c = text[i++];
+if (c === '\"') {
+for (let k = 0; k < s.length; k++) {
+const u = s.charCodeAt(k);
+if (u >= 0xD800 && u <= 0xDBFF) {
+const v = s.charCodeAt(k + 1);
+if (v >= 0xDC00 && v <= 0xDFFF) k++; else fail();
+} else if (u >= 0xDC00 && u <= 0xDFFF) fail();
+}
+return s;
+}
+if (c === \"\\\\\") {
+const e = text[i++];
+if (e === \"u\") {
+hex4.lastIndex = i;
+if (!hex4.test(text)) fail();
+s += String.fromCharCode(parseInt(text.slice(i, i + 4), 16));
+i += 4;
+} else {
+const m = escapes[e];
+if (m === undefined) fail();
+s += m;
+}
+} else if (c < \" \") fail();
+else s += c;
+}
+};
+const num = /-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
+const value = (depth) => {
+if (depth > 200) fail();
+ws();
+const c = text[i];
+if (c === \"{\" || c === \"[\") {
+const object = c === \"{\", close = object ? \"}\" : \"]\";
+const items = object ? new Map() : [];
+i++;
+ws();
+if (text[i] === close) { i++; return items; }
+for (;;) {
+if (object) {
+ws();
+if (text[i] !== '\"') fail();
+const key = str();
+ws();
+if (text[i++] !== \":\") fail();
+items.set(key, value(depth + 1));
+} else items.push(value(depth + 1));
+ws();
+const d = text[i++];
+if (d === close) return items;
+if (d !== \",\") fail();
+}
+}
+if (c === '\"') return str();
+for (const [word, v] of [[\"true\", true], [\"false\", false], [\"null\", null]])
+if (text.startsWith(word, i)) { i += word.length; return v; }
+num.lastIndex = i;
+const m = num.exec(text);
+if (!m) fail();
+i += m[0].length;
+const x = Number(m[0]);
+if (!isFinite(x)) fail();
+return x;
+};
+const quote = (s) => {
+let o = '\"';
+for (let k = 0; k < s.length; k++) {
+const c = s.charCodeAt(k);
+if (c === 34) o += '\\\\\"';
+else if (c === 92) o += \"\\\\\\\\\";
+else if (c === 8) o += \"\\\\b\";
+else if (c === 12) o += \"\\\\f\";
+else if (c === 10) o += \"\\\\n\";
+else if (c === 13) o += \"\\\\r\";
+else if (c === 9) o += \"\\\\t\";
+else if (c < 32 || c === 60 || c === 62) o += \"\\\\u\" + c.toString(16).toUpperCase().padStart(4, \"0\");
+else o += s[k];
+}
+return o + '\"';
+};
+const number = (x) => {
+const s = String(x);
+if (Math.abs(x) < 1e18 || s.includes(\"e\")) return s;
+const sign = x < 0 ? \"-\" : \"\", whole = sign ? s.slice(1) : s;
+const digits = whole.replace(/0+$/, \"\");
+return sign + digits[0] + (digits.length > 1 ? \".\" + digits.slice(1) : \"\") + \"e+\" + (whole.length - 1);
+};
+const block = (v) => typeof v === \"string\" || (v !== null && typeof v === \"object\");
+const format = (v, indent) => {
+const inner = indent + \"  \";
+if (v instanceof Map) {
+let s = \"{\\n\", first = true;
+for (const [key, item] of v) {
+s += (first ? \"\" : \",\\n\") + inner + quote(key) + \": \" + format(item, inner);
+first = false;
+}
+return s + \"\\n\" + indent + \"}\";
+}
+if (Array.isArray(v)) {
+if (v.length === 0) return \"[]\";
+let s = \"[\";
+for (let k = 0; k < v.length; k++) {
+if (k === 0) s += block(v[k]) ? \"\\n\" + inner : \"\";
+else s += block(v[k - 1]) ? \",\\n\" + inner : \", \";
+s += format(v[k], inner);
+}
+return s + (block(v[v.length - 1]) ? \"\\n\" + indent : \"\") + \"]\";
+}
+if (typeof v === \"string\") return quote(v);
+if (typeof v === \"number\") return number(v);
+return String(v);
+};
+try {
+const v = value(0);
+ws();
+if (i < n) return null;
+return format(v, \"\") + \"\\n\";
+} catch (e) {
+if (e === fail) return null;
+throw e;
+}
+};
 helpers.styleMap = (element) => ({
 get(name) { const v = G.getComputedStyle(element).getPropertyValue(name); return v === \"\" ? null : { toString() { return v; }, value: parseFloat(v), unit: \"px\" }; },
 has(name) { return G.getComputedStyle(element).getPropertyValue(name) !== \"\"; },

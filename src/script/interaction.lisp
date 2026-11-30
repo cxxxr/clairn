@@ -85,6 +85,37 @@ front (Chrome: a new window); NIL for none."
       (let ((type (ascii-downcase (or (get-attribute element "type") "submit"))))
         (if (member type '("submit" "reset" "button") :test #'string=) type "submit"))))
 
+;;; ---- the JSON viewer
+;;;
+;;; As Chrome, a JSON response is shown in a <pre>, under a bar with the
+;;; Pretty-print checkbox in a closed shadow root (CLAIRN.BROWSER's
+;;; JSON-DOCUMENT-HTML).  Checking it puts the pretty-printed JSON in the
+;;; <pre> (the helper prettyJSON of the prelude); unchecking it, the text of
+;;; the response again.
+
+(defun json-viewer-checkbox-p (element)
+  (let ((root (node-root element)))
+    (and (document-fragment-p root)
+         (let ((host (document-fragment-host root))
+               (document (node-owner element)))
+           (and (element-p host)
+                (equal (get-attribute host "class") "json-formatter-container")
+                (document-p document)
+                (eq (node-parent host) (document-body document))
+                (clairn.css:json-mime-type-p (document-content-type document)))))))
+
+(defun json-viewer-pretty-print (checkbox)
+  (let ((pre (find-if (lambda (e) (html-named-p e "pre"))
+                      (child-elements (document-body (node-owner checkbox))))))
+    (when pre
+      (let* ((source (or (getf (node-plist pre) :json-source)
+                         (setf (getf (node-plist pre) :json-source) (text-content pre))))
+             (pretty (if (control-checked-p checkbox)
+                         (call-helper "prettyJSON" (js-string source))
+                         :null)))
+        ;; (null when the text is not JSON)
+        (set-text-content pre (if (eq pretty :null) source (lisp-string pretty)))))))
+
 (defun activate (element event)
   (cond
     ((html-named-p element "a" "area")
@@ -94,9 +125,11 @@ front (Chrome: a new window); NIL for none."
     ((html-named-p element "input" "button")
      (let ((type (button-type element)))
        (cond ((member type '("checkbox" "radio") :test #'string=)
-              (when (connected-p element)
+              (when (shadow-connected-p element)
                 (fire-event element "input" :bubbles t :composed t)
-                (fire-event element "change" :bubbles t)))
+                (fire-event element "change" :bubbles t))
+              (when (json-viewer-checkbox-p element)
+                (json-viewer-pretty-print element)))
              ((control-disabled-p element))   ; a listener may have disabled it
              ((member type '("submit" "image") :test #'string=)
               (let ((form (control-form element)))
@@ -909,9 +942,9 @@ where it was pressed and where it is released."
           (when (= button 0) (range-release window))
           (when (pointer-capture-target window) (release-pointer-capture window))
           (let ((at (and press (eql (second press) button)
-                         (connected-p (first press))
+                         (shadow-connected-p (first press))
                          (common-inclusive-ancestor (first press) target))))
-            (when (and at (connected-p at) (not (inert-p at)))
+            (when (and at (shadow-connected-p at) (not (inert-p at)))
               (cond
                 ((/= button 0)
                  ;; a middle click on a link opens it in a tab in the

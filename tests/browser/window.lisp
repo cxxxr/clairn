@@ -3206,6 +3206,47 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 (browser-js browser "var d = f.contentDocument; d.body.innerHTML + ' ' + d.compatMode + ' ' + d.contentType")))))
 
 #-clysm
+(deftest a-click-in-a-shadow-tree-is-a-click
+  ;; as Chrome: pressing and releasing on a check box in a shadow tree
+  ;; clicks it, and input (composed) reaches the host, change (not composed)
+  ;; does not (there was no click, as the shadow tree was not taken to be
+  ;; in the document)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=d><template shadowrootmode=open><input type=checkbox style='margin:0;width:20px;height:20px'></template></div><script>var log = []; d.addEventListener('click', e => log.push(e.type)); d.addEventListener('input', e => log.push(e.type)); d.addEventListener('change', e => log.push(e.type));</script>"))
+        (y (+ 10 clairn.browser::+toolbar-height+)))
+    (clairn.browser:browser-event browser (list :mouse-down 10 y 1))
+    (clairn.browser:browser-event browser (list :mouse-up 10 y 1))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "click,input true" (browser-js browser "log + ' ' + d.shadowRoot.firstChild.checked"))))
+
+#-clysm
+(deftest the-json-viewer-pretty-prints
+  ;; as Chrome (#182): checking Pretty-print puts the JSON in the <pre>
+  ;; with two spaces of indent, the keys in their order, an array of
+  ;; numbers, booleans and nulls on one line; unchecking it puts back the
+  ;; text of the response; text that is not JSON stays as it is
+  (with-fake-sites (log '(("https://a.test/j" "application/json"
+                           "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{\"d\":{},\"e\":[]},\"b\":[1,2e18]}")
+                          ("https://a.test/bad" "application/json" "[1,]")))
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+      (clairn.browser:browser-navigate browser "https://a.test/j")
+      (clairn.browser::browser-run-loop browser)
+      (flet ((click ()
+               (clairn.browser:browser-event browser (list :mouse-down 81 45 1 1))
+               (clairn.browser:browser-event browser (list :mouse-up 81 45 1))
+               (clairn.browser::browser-run-loop browser))
+             (text () (browser-js browser "document.querySelector('pre').textContent")))
+        (click)
+        (is-equal (format nil "{~%  \"a\": 1,~%  \"b\": [1, 2e+18],~%  \"c\": {~%    \"d\": {~%~%    },~%    \"e\": []~%  }~%}~%")
+                  (text))
+        (click)
+        (is-equal "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{\"d\":{},\"e\":[]},\"b\":[1,2e18]}" (text))
+        (clairn.browser:browser-navigate browser "https://a.test/bad")
+        (clairn.browser::browser-run-loop browser)
+        (click)
+        (is-equal "[1,]" (text))))))
+
+#-clysm
 (deftest the-keys-go-to-the-frame-with-the-focus
   ;; as Chrome: a click in a frame gives it the focus (blur and focus of
   ;; the windows, activeElement the iframe, hasFocus); Tab goes into and
