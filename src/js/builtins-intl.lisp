@@ -682,7 +682,11 @@ offset in minutes, and the identifier to report."
                    (when (> mn mx)
                      (throw-range-error "maximumFractionDigits value is out of range."))
                    (setf (getf o :min-frac) mn (getf o :max-frac) mx)))))
-        (intl-option opts "roundingMode")
+        (setf (getf o :rounding-mode)
+              (intl-option opts "roundingMode"
+                           '("ceil" "floor" "expand" "trunc" "halfCeil" "halfFloor"
+                             "halfExpand" "halfTrunc" "halfEven")
+                           "halfExpand"))
         (intl-option opts "roundingPriority" '("auto" "morePrecision" "lessPrecision"))
         (intl-option opts "trailingZeroDisplay" '("auto" "stripIfInteger"))
         (let ((compact-display (intl-option opts "compactDisplay" '("short" "long") "short"))
@@ -734,14 +738,47 @@ more than there are)."
                  (zeros (or (position #\0 digits :test #'char/=) (length digits))))
             (values (subseq digits zeros) (- point zeros))))))
 
-(defun intl-round-digits (digits point keep)
-  "DIGITS (with the decimal point after POINT of them) rounded half away
-from zero to its first KEEP digits: two values, the digits and the point."
+(defun intl-rounding-direction (mode negative)
+  "The roundingMode MODE (a string; NIL: halfExpand) of a number that is
+NEGATIVE or not, for its magnitude: :up (away from zero), :down, :half-up,
+:half-down or :half-even."
+  (let ((mode (or mode "halfExpand")))
+    (cond ((string= mode "ceil") (if negative :down :up))
+          ((string= mode "floor") (if negative :up :down))
+          ((string= mode "expand") :up)
+          ((string= mode "trunc") :down)
+          ((string= mode "halfCeil") (if negative :half-down :half-up))
+          ((string= mode "halfFloor") (if negative :half-up :half-down))
+          ((string= mode "halfTrunc") :half-down)
+          ((string= mode "halfEven") :half-even)
+          (t :half-up))))
+
+(defun intl-round-digits (digits point keep &optional (direction :half-up))
+  "DIGITS (with the decimal point after POINT of them) rounded to its first
+KEEP digits as DIRECTION says (INTL-ROUNDING-DIRECTION; by default half
+away from zero): two values, the digits and the point."
   (cond ((>= keep (length digits)) (values digits point))
-        ((< keep 0) (values "" 0))
+        ((< keep 0)
+         ;; (all the digits are below the last place kept)
+         (if (and (eq direction :up) (find #\0 digits :test #'char/=))
+             (values "1" (1+ (- point keep)))
+             (values "" 0)))
         (t
-         (let ((up (char>= (char digits keep) #\5))
-               (kept (subseq digits 0 keep)))
+         (let* ((first (char digits keep))
+                (rest-nonzero (find #\0 digits :start (1+ keep) :test #'char/=))
+                (up (ecase direction
+                      (:up (or (char/= first #\0) rest-nonzero))
+                      (:down nil)
+                      ((:half-up :half-down :half-even)
+                       (cond ((char> first #\5) t)
+                             ((char< first #\5) nil)
+                             (rest-nonzero t)
+                             ((eq direction :half-up) t)
+                             ((eq direction :half-down) nil)
+                             ;; (a tie: to the even digit)
+                             (t (and (> keep 0)
+                                     (oddp (digit-char-p (char digits (1- keep))))))))))
+                (kept (subseq digits 0 keep)))
            (if (not up)
                (values kept point)
                (let ((i (1- keep)))
@@ -754,20 +791,20 @@ from zero to its first KEEP digits: two values, the digits and the point."
                          (t (setf (char kept i) (code-char (1+ (char-code (char kept i)))))
                             (return (values kept point)))))))))))
 
-(defun intl-exponential-digits (x digits)
+(defun intl-exponential-digits (x digits &optional (direction :half-up))
   "Two values: the DIGITS significant digits of the positive number X (a
-string) and the decimal exponent of the first."
+string), rounded as DIRECTION says, and the decimal exponent of the first."
   (multiple-value-bind (d point) (intl-decimal-digits x)
-    (multiple-value-bind (d point) (intl-round-digits d point digits)
+    (multiple-value-bind (d point) (intl-round-digits d point digits direction)
       (values (if (< (length d) digits)
                   (strcat d (make-string (- digits (length d)) :initial-element #\0))
                   d)
               (1- point)))))
 
-(defun intl-round-magnitude (mag o &optional compact)
+(defun intl-round-magnitude (mag o &optional compact negative)
   "Two values: the integer digits and the fraction digits (strings) of the
 non-negative number MAG (an integer or a finite double) rounded as the
-options O say."
+options O say (the magnitude of a NEGATIVE number, for roundingMode)."
   (let ((min-sig (getf o :min-sig)) (max-sig (getf o :max-sig))
         (min-frac (getf o :min-frac 0)) (max-frac (getf o :max-frac 3)))
     (when (and compact (getf o :compact-rounding))
@@ -777,7 +814,8 @@ options O say."
           (setf min-frac 0 max-frac 0 min-sig nil max-sig nil)))
     (multiple-value-bind (digits point) (intl-decimal-digits mag)
       (multiple-value-bind (digits point)
-          (intl-round-digits digits point (if max-sig max-sig (+ point max-frac)))
+          (intl-round-digits digits point (if max-sig max-sig (+ point max-frac))
+                             (intl-rounding-direction (getf o :rounding-mode) negative))
         ;; drop the trailing zeros
         (let ((end (length digits)))
           (loop while (and (> end 0) (char= (char digits (1- end)) #\0)) do (decf end))
@@ -837,7 +875,7 @@ options O say."
                                                 (/ (if (integerp mag) (integer-to-double mag) mag)
                                                    (integer-to-double p))))
                                           mag)))
-                          (multiple-value-setq (int frac) (intl-round-magnitude scaled o t))
+                          (multiple-value-setq (int frac) (intl-round-magnitude scaled o t negative))
                           ;; rounding may reach the next group: 999999 is 1M
                           (let* ((pos (position entry table))
                                  (next (cond ((null entry) (car (last table)))
@@ -863,7 +901,9 @@ options O say."
                           ;; SHIFT: the digits before the point besides the first
                           (dotimes (pass 3)
                             (multiple-value-bind (digits exponent)
-                                (intl-exponential-digits x (min 100 (+ 1 shift max-frac)))
+                                (intl-exponential-digits x (min 100 (+ 1 shift max-frac))
+                                                        (intl-rounding-direction
+                                                         (getf o :rounding-mode) negative))
                               (let ((wanted (if (string= notation "engineering") (mod exponent 3) 0)))
                                 (when (= wanted shift)
                                   (let ((e (- exponent shift)))
@@ -876,7 +916,7 @@ options O say."
                                                               (integer-to-js-string (abs e)))))))
                                   (return))
                                 (setf shift wanted)))))))
-                   (t (multiple-value-setq (int frac) (intl-round-magnitude mag o))))
+                   (t (multiple-value-setq (int frac) (intl-round-magnitude mag o nil negative))))
              (setf zero (and (every (lambda (c) (char= c #\0)) int)
                              (every (lambda (c) (char= c #\0)) frac)))
              ;; minimum integer digits
@@ -1009,7 +1049,7 @@ options O say."
                    "compactDisplay" (opt :compact-display)
                    "signDisplay" (getf o :sign-display)
                    "roundingIncrement" 1
-                   "roundingMode" "halfExpand"
+                   "roundingMode" (getf o :rounding-mode "halfExpand")
                    "roundingPriority" (if (getf o :compact-rounding) "morePrecision" "auto")
                    "trailingZeroDisplay" "auto"))))
 
