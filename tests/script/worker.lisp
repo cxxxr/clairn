@@ -1,4 +1,4 @@
-;;;; Dedicated workers: a realm of their own, messages both ways, errors.
+;;;; Dedicated and shared workers: a realm of their own, messages both ways, errors.
 
 (in-package :clairn.script.tests)
 
@@ -99,3 +99,51 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
     "new URL('blob:https://example.com/x').origin + ' ' + new URL('blob:data:x').origin" "https://example.com null"
     "try { new Worker('https://other.example/w.js'); 'no' } catch (e) { e.name + ': ' + e.message }" "SecurityError: Failed to construct 'Worker': Script at 'https://other.example/w.js' cannot be accessed from origin 'https://example.com'."
     "new Worker('data:text/javascript,1') instanceof Worker" "true"))
+
+(deftest shared-worker-connections
+  ;; as Chrome: one shared worker per URL and name; each SharedWorker
+  ;; connects to it with its port (the connect event: data null, source and
+  ;; ports[0] the port); its global has no postMessage
+  (js-all *worker-page*
+    "log = []; var src = URL.createObjectURL(new Blob([\"var n = 0; onconnect = e => { var p = e.ports[0]; n++; p.onmessage = ev => p.postMessage([ev.data, n, name, e.ports.length, e.data === null, e.source === p, typeof postMessage, self instanceof SharedWorkerGlobalScope, typeof DedicatedWorkerGlobalScope, typeof SharedWorker, e.constructor.name].join(' ')) }\"])); var s1 = new SharedWorker(src, 'nm'), s2 = new SharedWorker(src, {name: 'nm'}), s3 = new SharedWorker(src); [s1, s2, s3].forEach((s, i) => { s.port.onmessage = e => log.push(i + ':' + e.data); s.port.postMessage('m' + i) }); (s1.port instanceof MessagePort) + ' ' + (s1.port === s1.port) + ' ' + Object.prototype.toString.call(s1)" "true true [object SharedWorker]"
+    "log.sort().join('|')" "0:m0 2 nm 1 true true undefined true undefined undefined MessageEvent|1:m1 2 nm 1 true true undefined true undefined undefined MessageEvent|2:m2 1  1 true true undefined true undefined undefined MessageEvent"
+    "try { new SharedWorker('https://other.example/x.js'); 'no' } catch (e) { e.name }" "SecurityError"
+    "try { new SharedWorker(); 'no' } catch (e) { e.name }" "TypeError"
+    "log = []; var bad = new SharedWorker('missing.js'); bad.onerror = e => log.push('bad ' + e.type); 'x'" "x"
+    "log.join()" "bad error"
+    "typeof new Worker(src).port" "undefined"))
+
+(defparameter *service-worker-script*
+  "var seen = [];
+self.addEventListener('install', e => { seen.push('install ' + (e instanceof ExtendableEvent)); e.waitUntil(new Promise(r => setTimeout(r, 20))); });
+self.addEventListener('activate', e => seen.push('activate'));
+self.addEventListener('message', e => { seen.push('msg ' + e.data); e.ports[0].postMessage(seen.join('|')); });
+seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registration.scope, typeof clients.matchAll, typeof skipWaiting, typeof close, typeof navigator.serviceWorker].join(' '));")
+
+(deftest service-worker-registration
+  ;; register runs the script, then install (waitUntil) and
+  ;; activate; the states reach the page; the messages of the errors as Chrome
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/page.html")))
+         (host (clairn.script:make-host
+                :fetch (lambda (url &key method headers body cache referrer destination)
+                         (declare (ignore method headers body cache referrer destination))
+                         (flet ((reply (status text)
+                                  (values status "" '(("Content-Type" . "text/javascript"))
+                                          (map '(vector (unsigned-byte 8)) #'char-code text) url)))
+                           (cond ((search "/sw.js" url) (reply 200 *service-worker-script*))
+                                 ((search "/throw.js" url) (reply 200 "throw new Error('bad')"))
+                                 (t (reply 404 "")))))))
+         (window (clairn.script:make-window document :host host))
+         (clairn.script:*console-to-stderr* nil))
+    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+    (flet ((run (source) (js window source)))
+      (is-equal "true null" (run "var log = [], st = [], c = navigator.serviceWorker; c.ready.then(r => st.push('ready ' + r.active.state)); c.register('sw.js').then(reg => { log.push('reg ' + reg.scope + ' ' + (reg.installing && reg.installing.state)); var w = reg.installing; w.onstatechange = () => st.push(w.state); }); c.register('sw.js', {scope: '/'}).catch(e => log.push('scope ' + e.name)); c.register('https://other.example/sw.js').catch(e => log.push('other ' + e.name)); c.register('none.js', {scope: 'x/'}).catch(e => log.push('missing ' + e.message)); c.register('throw.js', {scope: 'y/'}).catch(e => log.push('throw ' + e.name + ' ' + e.message)); (c instanceof ServiceWorkerContainer) + ' ' + c.controller"))
+      (is-equal "missing Failed to register a ServiceWorker for scope ('https://example.com/a/x/') with script ('https://example.com/a/none.js'): A bad HTTP response code (404) was received when fetching the script.|other SecurityError|reg https://example.com/a/ installing|scope SecurityError|throw TypeError Failed to register a ServiceWorker for scope ('https://example.com/a/y/') with script ('https://example.com/a/throw.js'): ServiceWorker script evaluation failed"
+                (run "log.sort().join('|')"))
+      (is-equal "installed|activating|ready activating|activated" (run "st.join('|')"))
+      (is-equal "x"
+                (run "log = []; c.getRegistration().then(r => { log.push((r instanceof ServiceWorkerRegistration) + ' ' + r.scope); return c.getRegistrations() }).then(l => log.push(l.length)); var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); c.getRegistration().then(r => r.active.postMessage('hi', [mc.port2])); 'x'"))
+      (is-equal "true https://example.com/a/|1|true undefined https://example.com/a/ function function undefined undefined|install true|activate|msg hi"
+                (run "log.join('|')"))
+      (is-equal "x" (run "log = []; c.getRegistration().then(r => r.unregister()).then(v => { log.push(v); return c.getRegistration() }).then(r => log.push(r)); 'x'"))
+      (is-equal "true,|redundant" (run "log.join() + '|' + st.pop()")))))

@@ -2182,10 +2182,7 @@
     constructor(url, options) {
       super();
       if (arguments.length < 1) throw new TypeError("Failed to construct 'Worker': 1 argument required, but only 0 present.");
-      const resolved = $host.resolveURL(String(url));
-      if (resolved === null) throw new DOMException("Failed to construct 'Worker': The URL '" + String(url) + "' is invalid.", "SyntaxError");
-      if (!resolved.startsWith("data:") && new URL(resolved).origin !== G.origin)
-        throw new DOMException("Failed to construct 'Worker': Script at '" + resolved + "' cannot be accessed from origin '" + G.origin + "'.", "SecurityError");
+      const resolved = workerScriptURL("Worker", url);
       const opts = options === undefined || options === null ? {} : options;
       const type = opts.type === undefined ? "classic" : String(opts.type);
       if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'Worker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
@@ -2205,16 +2202,84 @@
     terminate() { $host.workerTerminate(this._id); }
   }
   handlers(Worker, ["message", "messageerror", "error"]);
+  const workerScriptURL = (what, url) => {
+    const resolved = $host.resolveURL(String(url));
+    if (resolved === null) throw new DOMException("Failed to construct '" + what + "': The URL '" + String(url) + "' is invalid.", "SyntaxError");
+    if (!resolved.startsWith("data:") && new URL(resolved).origin !== G.origin)
+      throw new DOMException("Failed to construct '" + what + "': Script at '" + resolved + "' cannot be accessed from origin '" + G.origin + "'.", "SecurityError");
+    return resolved;
+  };
+  // a shared worker (src/script/worker.lisp): one per origin, URL and name;
+  // this object talks with it through port
+  class SharedWorker extends EventTarget {
+    constructor(url, options) {
+      super();
+      if (arguments.length < 1) throw new TypeError("Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
+      const resolved = workerScriptURL("SharedWorker", url);
+      const opts = typeof options === "string" ? { name: options } : options === undefined || options === null ? {} : options;
+      const type = opts.type === undefined ? "classic" : String(opts.type);
+      if (type !== "classic" && type !== "module") throw new TypeError("Failed to construct 'SharedWorker': The provided value '" + type + "' is not a valid enum value of type WorkerType.");
+      const blob = resolved.startsWith("blob:") ? blobURLs.get(resolved) : undefined;
+      const source = blob ? $host.decodeText(blob._bytes, "utf-8") : undefined;
+      const channel = new MessageChannel();
+      Object.defineProperty(this, "_port", { value: channel.port1 });
+      $host.sharedWorkerConnect(resolved, source, type, opts.name === undefined ? "" : String(opts.name), channel.port2, () => fire(this, "error"));
+    }
+    get port() { return this._port; }
+  }
+  handlers(SharedWorker, ["error"]);
   // the global of a worker: called in the realm of the worker once the
   // members of windows that workers lack are gone
-  helpers.workerScope = (href) => {
+  helpers.workerScope = (href, kind, scope) => {
+    const shared = kind !== "dedicated";
     class WorkerGlobalScope extends EventTarget {
       constructor() { throw new TypeError("Illegal constructor"); }
     }
-    class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
     def("WorkerGlobalScope", WorkerGlobalScope);
-    def("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
-    Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
+    delete navigator.serviceWorker;
+    if (kind === "service") {
+      class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
+      handlers(ServiceWorkerGlobalScope, ["install", "activate", "fetch", "push", "sync", "notificationclick", "notificationclose"]);
+      def("ServiceWorkerGlobalScope", ServiceWorkerGlobalScope);
+      Object.setPrototypeOf(G, ServiceWorkerGlobalScope.prototype);
+      class ExtendableEvent extends Event {
+        waitUntil(promise) {
+          if (!this._promises) throw new DOMException("Failed to execute 'waitUntil' on 'ExtendableEvent': The event handler is already finished.", "InvalidStateError");
+          this._promises.push(Promise.resolve(promise));
+        }
+      }
+      def("ExtendableEvent", ExtendableEvent);
+      const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: "imports",
+                             update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
+                             showNotification: () => Promise.reject(new TypeError("No notification permission has been granted for this origin.")),
+                             getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
+      const clients = { matchAll: () => Promise.resolve([]), get: () => Promise.resolve(undefined), claim: () => Promise.resolve(),
+                        openWindow: () => Promise.reject(new DOMException("Not allowed to open a window.", "InvalidAccessError")) };
+      for (const [name, value] of [["registration", registration], ["clients", clients], ["skipWaiting", () => Promise.resolve()]])
+        Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: true });
+      helpers.serviceWorkerLifecycle = () => {
+        const run = (type) => {
+          const event = new ExtendableEvent(type);
+          event._promises = [];
+          G.dispatchEvent(event);
+          const promises = event._promises;
+          event._promises = null;
+          return Promise.all(promises);
+        };
+        $host.serviceWorkerState("installing");
+        run("install").then(() => { $host.serviceWorkerState("installed"); $host.serviceWorkerState("activating"); return run("activate"); })
+          .then(() => $host.serviceWorkerState("activated"), () => $host.serviceWorkerState("redundant"));
+      };
+    } else if (shared) {
+      class SharedWorkerGlobalScope extends WorkerGlobalScope {}
+      handlers(SharedWorkerGlobalScope, ["connect"]);
+      def("SharedWorkerGlobalScope", SharedWorkerGlobalScope);
+      Object.setPrototypeOf(G, SharedWorkerGlobalScope.prototype);
+    } else {
+      class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+      def("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
+      Object.setPrototypeOf(G, DedicatedWorkerGlobalScope.prototype);
+    }
     class WorkerLocation {
       constructor() { throw new TypeError("Illegal constructor"); }
       toString() { return this.href; }
@@ -2247,6 +2312,8 @@
         }
       },
     };
+    if (shared) delete methods.postMessage;
+    if (kind === "service") { delete methods.close; delete G.close; }
     for (const name in methods) Object.defineProperty(G, name, { value: methods[name], writable: true, configurable: true, enumerable: true });
   };
   class WebSocket extends EventTarget {
@@ -2270,6 +2337,127 @@
   def("MessageChannel", MessageChannel);
   def("BroadcastChannel", BroadcastChannel);
   def("Worker", Worker);
+  def("SharedWorker", SharedWorker);
+  // service workers (src/script/worker.lisp): a registration runs its script
+  // in a worker, with the install and activate events; the fetches of the
+  // page do not go through it (controller stays null)
+  const swToken = {};
+  class ServiceWorker extends EventTarget {
+    constructor(token) { if (token !== swToken) throw new TypeError("Illegal constructor"); super(); }
+    get scriptURL() { return this._url; }
+    get state() { return this._state; }
+    postMessage(message, transfer) {
+      const [data, ports] = prepareMessage(message, transfer);
+      $host.serviceWorkerPost(this._scope, data, ports);
+    }
+  }
+  handlers(ServiceWorker, ["statechange", "error"]);
+  class ServiceWorkerRegistration extends EventTarget {
+    constructor(token, scope) {
+      if (token !== swToken) throw new TypeError("Illegal constructor");
+      super();
+      this._scope = scope; this._worker = null; this._pending = [];
+      this.installing = null; this.waiting = null; this.active = null;
+      this.updateViaCache = "imports";
+      this.navigationPreload = { enable: () => Promise.resolve(), disable: () => Promise.resolve(), setHeaderValue: () => Promise.resolve(), getState: () => Promise.resolve({ enabled: false, headerValue: "true" }) };
+      this._onState = (kind, url, state) => swStateChanged(this, kind, url, state);
+    }
+    get scope() { return this._scope; }
+    update() { return Promise.resolve(this); }
+    unregister() { const done = $host.serviceWorkerUnregister(this._scope); if (done) swRegistrations.delete(this._scope); return Promise.resolve(done); }
+    showNotification() { return Promise.reject(new TypeError("No notification permission has been granted for this origin.")); }
+    getNotifications() { return Promise.resolve([]); }
+  }
+  handlers(ServiceWorkerRegistration, ["updatefound"]);
+  const swRegistrations = new Map();
+  const swRegistration = (scope) => {
+    let r = swRegistrations.get(scope);
+    if (!r) { r = new ServiceWorkerRegistration(swToken, scope); swRegistrations.set(scope, r); }
+    return r;
+  };
+  const swStateChanged = (reg, kind, url, state) => {
+    if (kind !== "state") {
+      const pending = reg._pending; reg._pending = [];
+      const what = "Failed to register a ServiceWorker for scope ('" + reg._scope + "') with script ('";
+      for (const p of pending)
+        p.reject(new TypeError(what + p.url + "'): " + (kind === "evalerror" ? "ServiceWorker script evaluation failed" : state !== null && state !== undefined ? "A bad HTTP response code (" + state + ") was received when fetching the script." : "An unknown error occurred when fetching the script.")));
+      if (!reg._worker) swRegistrations.delete(reg._scope);
+      return;
+    }
+    let sw = reg._worker, created = false;
+    if (!sw || sw._url !== url) {
+      sw = new ServiceWorker(swToken); sw._url = url; sw._scope = reg._scope; sw._state = "parsed";
+      reg._worker = sw; created = true;
+    }
+    if (state === sw._state) return;
+    sw._state = state;
+    reg.installing = state === "installing" ? sw : null;
+    reg.waiting = state === "installed" ? sw : null;
+    if (state === "activating" || state === "activated") reg.active = sw;
+    else if (state === "redundant" && reg.active === sw) reg.active = null;
+    if (created && state === "installing") fire(reg, "updatefound");
+    else if (!created) fire(sw, "statechange");
+    if (state !== "redundant") {
+      const pending = reg._pending; reg._pending = [];
+      for (const p of pending) p.resolve(reg);
+      if (reg.active) swContainer._registrationActive(reg);
+    }
+  };
+  class ServiceWorkerContainer extends EventTarget {
+    constructor(token) {
+      if (token !== swToken) throw new TypeError("Illegal constructor");
+      super();
+      this._ready = new Promise((resolve) => { this._resolveReady = resolve; });
+    }
+    get controller() { return null; }
+    get ready() { return this._ready; }
+    _registrationActive(reg) {
+      if (this._resolveReady && String($host.resolveURL("")).startsWith(reg._scope)) { this._resolveReady(reg); this._resolveReady = null; }
+    }
+    register(url, options) {
+      return new Promise((resolve, reject) => {
+        const fail = (message, name) => reject(name ? new DOMException("Failed to register a ServiceWorker: " + message, name) : new TypeError("Failed to register a ServiceWorker: " + message));
+        if (G.origin === "null") return fail("The URL protocol of the current origin ('null') is not supported.", "SecurityError");
+        const script = $host.resolveURL(String(url));
+        if (script === null) return fail("The provided scriptURL ('" + String(url) + "') is invalid.");
+        const scriptURL = new URL(script);
+        if (scriptURL.protocol !== "http:" && scriptURL.protocol !== "https:") return fail("The URL protocol of the script ('" + script + "') is not supported.");
+        if (scriptURL.origin !== G.origin) return fail("The origin of the provided scriptURL ('" + scriptURL.origin + "') does not match the current origin ('" + G.origin + "').", "SecurityError");
+        const opts = options === undefined || options === null ? {} : options;
+        const scope = opts.scope === undefined ? new URL("./", script).href : $host.resolveURL(String(opts.scope));
+        if (scope === null) return fail("The provided scope ('" + String(opts.scope) + "') is invalid.");
+        const scopeURL = new URL(scope);
+        if (scopeURL.origin !== G.origin) return fail("The origin of the provided scope ('" + scopeURL.origin + "') does not match the current origin ('" + G.origin + "').", "SecurityError");
+        const max = new URL("./", script).pathname;
+        if (!scopeURL.pathname.startsWith(max))
+          return reject(new DOMException("Failed to register a ServiceWorker for scope ('" + scope + "') with script ('" + script + "'): The path of the provided scope ('" + scopeURL.pathname + "') is not under the max scope allowed ('" + max + "'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.", "SecurityError"));
+        const reg = swRegistration(scope);
+        reg._pending.push({ resolve, reject, url: script });
+        $host.serviceWorkerRegister(script, scope, reg._onState);
+      });
+    }
+    getRegistration(url) {
+      const target = $host.resolveURL(url === undefined ? "" : String(url));
+      let best = null;
+      for (const scope of $host.serviceWorkerScopes())
+        if (target !== null && target.startsWith(scope) && (best === null || scope.length > best.length)) best = scope;
+      return Promise.resolve(best === null ? undefined : this._watch(best));
+    }
+    getRegistrations() { return Promise.resolve(Array.from($host.serviceWorkerScopes(), (scope) => this._watch(scope))); }
+    _watch(scope) {
+      const reg = swRegistration(scope);
+      const now = $host.serviceWorkerWatch(scope, reg._onState);
+      if (now) swStateChanged(reg, "state", now[0], now[1]);
+      return reg;
+    }
+    startMessages() {}
+  }
+  handlers(ServiceWorkerContainer, ["controllerchange", "message", "messageerror"]);
+  const swContainer = new ServiceWorkerContainer(swToken);
+  def("ServiceWorker", ServiceWorker);
+  def("ServiceWorkerRegistration", ServiceWorkerRegistration);
+  def("ServiceWorkerContainer", ServiceWorkerContainer);
+
   def("WebSocket", WebSocket);
   def("EventSource", EventSource);
 
@@ -2312,6 +2500,7 @@
     geolocation: { getCurrentPosition: (ok, err) => { if (err) $host.queueTask(() => err({ code: 1, message: "denied" })); }, watchPosition: () => 0, clearWatch: noop },
     getBattery: () => Promise.reject(new DOMException("Not supported", "NotSupportedError")),
   });
+  Object.defineProperty(navigator, "serviceWorker", { value: swContainer, configurable: true, enumerable: true });
   def("navigator", navigator);
   def("clientInformation", navigator);
   const screen = Object.create(Screen.prototype, Object.getOwnPropertyDescriptors({
