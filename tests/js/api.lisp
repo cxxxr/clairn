@@ -54,6 +54,31 @@
               (handler-case (with-realm (realm) (evaluate "var x = 1; x()"))
                 (js-condition (c) (js-condition-message c))))))
 
+(defun thrown-location (text)
+  "(line column name) where evaluating TEXT throws."
+  (let ((realm (make-realm)))
+    (handler-case (progn (with-realm (realm) (evaluate text)) :no-throw)
+      (js-condition (c)
+        (with-realm (realm)
+          (multiple-value-list (exception-location (js-condition-value c))))))))
+
+(deftest api-exception-location
+  ;; as Chrome's ErrorEvent: the line and column (1-based, UTF-16) of the
+  ;; statement that throws, inside the function that throws it
+  (is-equal '(2 3) (subseq (thrown-location (format nil "var a = 1;~%  null.x;")) 0 2))
+  (is-equal '(2 5) (subseq (thrown-location (format nil "function f() {~%    throw 1;~%}~%f();")) 0 2))
+  (is-equal '(2 2) (subseq (thrown-location (format nil "[1].map(v =>~% v.q.r)")) 0 2))
+  (is-equal '(3 3) (subseq (thrown-location (format nil "1;~C~C2;~C~C  throw new Error('e')"
+                                                    #\Return #\Newline #\Return #\Newline))
+                           0 2))
+  (is-equal '(3 4) (subseq (thrown-location (format nil "1;~C2;~C   throw 0"
+                                                    (code-char #x2028) (code-char #x2029)))
+                           0 2))
+  (is-equal '(2 2 "eval") (thrown-location "1; eval('1;\\n throw 2')"))
+  (is-equal '(2 3) (subseq (thrown-location (format nil "try { null.x } catch (e) {~%  throw e }")) 0 2))
+  (is-equal '(1 1) (subseq (thrown-location "1 + JSON.parse('{')") 0 2))
+  (is-equal '(1 7) (subseq (thrown-location "'😀'; null.x") 0 2)))
+
 (deftest api-host-objects
   (with-fresh-realm (realm)
     (let* ((node (define-host-class realm "Node"))

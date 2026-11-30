@@ -261,6 +261,7 @@ functions that can recurse without calling a closure."
   `(progn
      (when (>= *depth* *max-depth*) (throw-stack-overflow))
      (incf *depth*)
+     (setf (svref *positions* *depth*) nil)
      ,@(when fn `((setf (svref *call-stack* *depth*) ,fn)))
      (multiple-value-prog1 (progn ,@body)
        (decf *depth*))))

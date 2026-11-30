@@ -99,6 +99,41 @@ signalled as the Lisp condition JS-CONDITION."
 
 (defvar *in-javascript* nil "True inside CALL-WITH-REALM.")
 
+(defun source-line-column (source offset)
+  "Two values: the 1-based line and column (in UTF-16 code units) of the
+OFFSET into the text of SOURCE.  Lines end with LF, CR, CRLF, U+2028 or U+2029."
+  (let ((starts (source-line-starts source)))
+    (unless starts
+      (let* ((text (source-text source))
+             (n (length text))
+             (list (list 0)))
+        (dotimes (i n)
+          (let ((c (char-code (char text i))))
+            (when (or (= c 10) (= c #x2028) (= c #x2029)
+                      (and (= c 13) (not (and (< (1+ i) n) (= (char-code (char text (1+ i))) 10)))))
+              (push (1+ i) list))))
+        (setf starts (coerce (nreverse list) 'simple-vector)
+              (source-line-starts source) starts)))
+    ;; the last line start <= OFFSET
+    (let ((lo 0) (hi (1- (length starts))))
+      (declare (fixnum lo hi))
+      (loop while (< lo hi)
+            do (let ((mid (ceiling (+ lo hi) 2)))
+                 (if (<= (svref starts mid) offset)
+                     (setf lo mid)
+                     (setf hi (1- mid)))))
+      (values (1+ lo) (1+ (- offset (svref starts lo)))))))
+
+(defun exception-location (value)
+  "Where the exception VALUE was thrown, if it is the last value thrown and
+that was in code with recorded positions: three values, the 1-based line
+and column and the name of the source.  NIL otherwise."
+  (let* ((vm *vm*)
+         (position (and (eq value (vm-throw-value vm)) (vm-throw-position vm))))
+    (when position
+      (multiple-value-bind (line column) (source-line-column (car position) (cdr position))
+        (values line column (source-name (car position)))))))
+
 (defun describe-exception (value)
   "Two values: a Lisp string describing the thrown VALUE and its stack."
   (let ((message
@@ -125,8 +160,13 @@ signalled as the Lisp condition JS-CONDITION."
   (if (and *in-javascript* (eq realm *realm*))
       (funcall function)
       (let ((*realm* realm)
-            (*in-javascript* t)
             (vm *vm*))
+        ;; (what ran at this depth before is not the caller of what runs now)
+        (unless *in-javascript*
+          (let ((d (vm-depth vm)))
+            (when (< -1 d (length (vm-positions vm)))
+              (setf (svref (vm-positions vm) d) nil))))
+        (let ((*in-javascript* t))
         (with-float-traps-masked-portably
           (let* ((depth (vm-depth vm))
                  (coroutine (vm-coroutine vm))
@@ -144,4 +184,4 @@ signalled as the Lisp condition JS-CONDITION."
                    (let ((value (vm-exception vm)))
                      (multiple-value-bind (message stack) (describe-exception value)
                        (error 'js-condition :value value :message message :stack stack))))
-                  (t (values-list values))))))))
+                  (t (values-list values)))))))))

@@ -143,7 +143,10 @@ the parenthesis.  Returns the :function node."
           (*ps-has-eval* param-eval))
       (let ((body (if (eq *lx-tt* :lbrace)
                       (ps-parse-function-body simple)
-                      (list (list :return (ps-parse-assign no-in))))))
+                      (let ((start *lx-tstart*)
+                            (ret (list :return (ps-parse-assign no-in))))
+                        (when *ps-offsets* (setf (gethash ret *ps-offsets*) start))
+                        (list ret)))))
         (ps-check-params params simple *ps-strict* outer-strict t start)
         (setf node (ps-make-function nil params body :arrow nil async *ps-strict* simple
                                      start *lx-last-end* line))))
@@ -602,7 +605,9 @@ declarations are allowed), :IF for the body of an if, :SUB for another
 single-statement body."
   (when (> (incf *ps-depth*) +ps-max-depth+)
     (lx-error *lx-tstart* "Too much nesting"))
-  (prog1
+  (let ((start *lx-tstart*)
+        (node
+          (prog1
       (case *lx-tt*
         (:lbrace (list :block (ps-parse-block)))
         (:semi (lx-next) (list :empty))
@@ -696,7 +701,9 @@ single-statement body."
         (:export
          (lx-error *lx-tstart* "Unexpected token export"))
         (t (ps-parse-expression-statement)))
-    (decf *ps-depth*)))
+    (decf *ps-depth*))))
+    (when *ps-offsets* (setf (gethash node *ps-offsets*) start))
+    node))
 
 ;;; ---- modules
 

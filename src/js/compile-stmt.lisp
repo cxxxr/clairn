@@ -7,8 +7,33 @@
 undefined (compound statements start that way)."
   `(ctx-completion *ctx*))
 
+(defun statement-position (node)
+  "The position (SOURCE . offset) where the statement NODE starts, or NIL
+when the parser did not record it."
+  (let* ((source (ctx-source *ctx*))
+         (offsets (and source (source-offsets source)))
+         (offset (and offsets (gethash node offsets))))
+    (and offset (cons source offset))))
+
 (defun compile-stmt (node)
-  "The statement closure of NODE, or NIL when the statement does nothing."
+  "The statement closure of NODE, or NIL when the statement does nothing.
+A statement that can throw first records its position for the call that
+runs it (VM-POSITIONS): that is the place of an exception it throws."
+  (let ((f (compile-stmt-1 node)))
+    (if (and f (member (car node) '(:var :expr :if :return :throw :switch :with
+                                    :class-declaration :for :for-in :for-of :while
+                                    :do-while :export-default)))
+        (let ((position (statement-position node)))
+          (if position
+              (locally (declare (function f))
+                (lambda (env)
+                  (let ((vm *vm*))
+                    (setf (svref (vm-positions vm) (vm-depth vm)) position))
+                  (funcall f env)))
+              f))
+        f)))
+
+(defun compile-stmt-1 (node)
   (let ((mine *pending-labels*)
         (*pending-labels* nil))
     (ecase (car node)

@@ -136,11 +136,11 @@ completion value, and the prologue (lambda (env)) that prepares ENV."
   "Evaluate the script TEXT (a UTF-16 string) in REALM; returns its
 completion value.  Throws JavaScript exceptions (also for syntax errors)."
   (let* ((*realm* realm)
-         (source (make-source text name))
+         (source (make-source-with-offsets text name))
          (*current-source* source))
     (multiple-value-bind (scope body)
         (with-syntax-errors
-          (let* ((program (parse-script text))
+          (let* ((program (let ((*ps-offsets* (source-offsets source))) (parse-script text)))
                  (scope (analyze-program program :script :source source)))
             (values scope (second program))))
       (mark-const-lexicals scope body)
@@ -311,13 +311,14 @@ function (and not only through a function in a block)."
            (create-global-var-binding global key t)))))))
 
 (defun perform-eval (text parent-scope parent-env strict)
-  (let* ((source (make-source text "eval"))
+  (let* ((source (make-source-with-offsets text "eval"))
          (*current-source* source)
          (realm *realm*))
     (multiple-value-bind (scope body)
         (with-syntax-errors
-          (let* ((program (apply #'parse-script text :strict strict :eval-p t
-                                 (if parent-scope (eval-context-options parent-scope) nil)))
+          (let* ((program (let ((*ps-offsets* (source-offsets source)))
+                            (apply #'parse-script text :strict strict :eval-p t
+                                 (if parent-scope (eval-context-options parent-scope) nil))))
                  (scope (analyze-program program :eval :parent parent-scope :source source)))
             (values scope (second program))))
       (let ((env (make-array (scope-size scope) :initial-element :undefined)))
@@ -356,9 +357,12 @@ ARGS: a simple vector of the arguments of the constructor."
                        (concat-strings (nreverse parts)))))
          (body (if (= n 0) "" (to-string (svref args (1- n)))))
          (realm *realm*))
-    (multiple-value-bind (node text)
-        (with-syntax-errors (parse-function-constructor kind params body))
-      (let* ((source (make-source text "anonymous"))
+    (multiple-value-bind (node text offsets)
+        (let ((*ps-offsets* (make-hash-table :test 'eq)))
+          (multiple-value-bind (node text)
+              (with-syntax-errors (parse-function-constructor kind params body))
+            (values node text *ps-offsets*)))
+      (let* ((source (make-source-with-offsets text "anonymous" offsets))
              (*current-source* source)
              (scope (%make-scope :script nil)))
         (setf (scope-function scope) scope)

@@ -37,9 +37,10 @@
 
 (defun make-module-from-source (text name realm)
   "Parse and analyze the module TEXT (UTF-16) named NAME."
-  (let* ((source (make-source text name))
+  (let* ((source (make-source-with-offsets text name))
          (*current-source* source)
-         (program (with-syntax-errors (parse-module text)))
+         (program (with-syntax-errors
+                    (let ((*ps-offsets* (source-offsets source))) (parse-module text))))
          (scope (with-syntax-errors (analyze-program program :module :source source)))
          (m (%make-module-record :name name :realm realm :scope scope
                                  :body (second program) :source source)))

@@ -132,11 +132,11 @@ DATA (cloned in the page) made in the worker's realm."
   (catching-js-exceptions ((lisp-string value))
     (lambda (e) (declare (ignore e)) "an exception")))
 
-(defun worker-error-to-parent (worker value)
-  "An uncaught exception VALUE in WORKER that its global did not cancel:
-the error event of the Worker object."
+(defun worker-error-to-parent (worker value line column)
+  "An uncaught exception VALUE in WORKER, thrown at LINE and COLUMN, that
+its global did not cancel: the error event of the Worker object."
   (worker-call-parent worker "error" (concat "Uncaught " (exception-text value))
-                      (worker-url worker) (js-number (exception-line value)) (js-number 0)))
+                      (worker-url worker) (js-number line) (js-number column)))
 
 ;;; ---- natives: the page side
 

@@ -9,9 +9,20 @@
 
 ;;; ---- throwing
 
+(defun current-position (vm)
+  "The position (SOURCE . offset) of the statement that runs: that of the
+innermost call that has one (a native function has none)."
+  (let ((positions (vm-positions vm)))
+    (loop for d of-type fixnum from (min (vm-depth vm) (1- (length positions))) downto 0
+          do (let ((p (svref positions d)))
+               (when p (return p))))))
+
 (defun js-throw (value)
   "Throw the JavaScript value VALUE."
   (setf *exception* value)
+  (let ((vm *vm*))
+    (setf (vm-throw-value vm) value
+          (vm-throw-position vm) (current-position vm)))
   (throw '%js-throw '%thrown))
 
 (defmacro js-try (form (var) &body handler)

@@ -678,24 +678,32 @@ handlers that belong to the window follow at once."
   (dispatch-event target (make-js-event iface type :bubbles bubbles :cancelable cancelable
                                                     :composed composed :fields fields)))
 
-(defun exception-line (value)
-  "The line of the exception VALUE, as far as the engine tells it (that of
-a SyntaxError, whose message ends with \"(line N)\"), or 0."
-  (or (catching-js-exceptions
-          ((and (js-object-p value)
-                (let ((message (property value "message")))
-                  (and (stringp message)
-                       (let* ((m (lisp-string message))
-                              (at (search "(line " m :from-end t)))
-                         (and at (string-suffix-p ")" m)
-                              (parse-integer m :start (+ at 6) :end (1- (length m))
-                                               :junk-allowed t)))))))
-        (lambda (e) (declare (ignore e)) nil))
-      0))
+(defun syntax-error-line (value)
+  "The line of a SyntaxError VALUE, whose message ends with \"(line N)\", or NIL."
+  (catching-js-exceptions
+      ((and (js-object-p value)
+            (let ((message (property value "message")))
+              (and (stringp message)
+                   (let* ((m (lisp-string message))
+                          (at (search "(line " m :from-end t)))
+                     (and at (string-suffix-p ")" m)
+                          (parse-integer m :start (+ at 6) :end (1- (length m))
+                                           :junk-allowed t)))))))
+    (lambda (e) (declare (ignore e)) nil)))
 
-(defun fire-error-event (window value text)
+(defun exception-position (value)
+  "Two values: the line and column (1-based) where the exception VALUE was
+thrown, as far as the engine tells it, or 0 and 0.  For a SyntaxError of a
+script, the line of the error (and column 0)."
+  (let ((line (syntax-error-line value)))
+    (if line
+        (values line 0)
+        (multiple-value-bind (line column) (clairn.js:exception-location value)
+          (if line (values line column) (values 0 0))))))
+
+(defun fire-error-event (window value text &optional (line 0) (column 0))
   (dispatch-event window
                   (make-js-event "ErrorEvent" "error" :cancelable t
                                  :fields (list "message" (js-string text)
-                                               "lineno" (exception-line value)
+                                               "lineno" line "colno" column
                                                "error" value))))

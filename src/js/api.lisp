@@ -112,6 +112,7 @@
 (export '(make-realm with-realm evaluate evaluate-module run-jobs module-loader
           global-object realm-hook
           js-condition js-condition-value js-condition-message js-condition-stack
+          exception-location
           throw-js-error throw-js-value catching-js-exceptions
           js-string lisp-string js-number
           value-to-string value-to-number value-to-boolean value-to-object type-of-value

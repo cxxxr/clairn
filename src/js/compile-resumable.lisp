@@ -717,7 +717,8 @@ coroutine suspends or ends.  Two values: :suspend and the value given out;
          (depth (vm-depth vm)))
     (when (>= depth (vm-max-depth vm)) (throw-stack-overflow))
     (setf (vm-depth vm) (1+ depth))
-    (setf (svref (vm-stack vm) (1+ depth)) (co-object co))
+    (setf (svref (vm-stack vm) (1+ depth)) (co-object co)
+          (svref (vm-positions vm) (1+ depth)) nil)
     (setf (vm-coroutine vm) co
           (co-state co) :running)
     (loop

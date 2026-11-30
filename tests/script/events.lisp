@@ -33,7 +33,12 @@
     "var ac = new AbortController(); log = []; inner.addEventListener('s', () => log.push('s'), {signal: ac.signal}); inner.dispatchEvent(new Event('s')); ac.abort(); inner.dispatchEvent(new Event('s')); log.join() + ac.signal.aborted" "strue"
     "var et = new EventTarget(); log = []; et.addEventListener('z', e => log.push(e.target === et)); et.dispatchEvent(new Event('z')); log.join()" "true"
     "log = []; window.onerror = (m) => { log.push('onerror'); return true }; setTimeout(() => { throw new Error('boom') }, 0); 'ok'" "ok"
-    "log.join()" "onerror"))
+    "log.join()" "onerror"
+    ;; as Chrome: lineno and colno are where it was thrown
+    "log = []; window.onerror = (m, s, l, c) => { log.push(l + ':' + c); return true }; function deep() {
+    null.x }
+setTimeout(() => deep(), 0); window.addEventListener('error', e => log.push(e.lineno + '/' + e.colno)); 'ok'" "ok"
+    "log.join()" "2:5,2/5"))
 
 (deftest default-actions
   (js-all *event-page*

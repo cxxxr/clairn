@@ -675,7 +675,15 @@ the function."
               (lambda (env) (declare (ignore env)) :undefined))
              ((eq kind :field-init)
               (compile-named-expr (second (first body)) (or (code-data code) "")))
-             (t (compile-expr (second (first body))))))
+             (t (let ((f (compile-expr (second (first body))))
+                      (position (statement-position (first body))))
+                  (declare (function f))
+                  (if position
+                      (lambda (env)
+                        (let ((vm *vm*))
+                          (setf (svref (vm-positions vm) (vm-depth vm)) position))
+                        (funcall f env))
+                      f)))))
       (t
        (let ((stmts (compile-statements body)))
          (lambda (env)
@@ -702,7 +710,8 @@ the function."
                           ,@stores
                           (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
                           (setf (vm-depth vm) (1+ d))
-                          (setf (svref (vm-stack vm) (1+ d)) fn)
+                          (setf (svref (vm-stack vm) (1+ d)) fn
+                                (svref (vm-positions vm) (1+ d)) nil)
                           ,@(when with-prologue
                               '((funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)))
                           (let ((result (funcall body env)))

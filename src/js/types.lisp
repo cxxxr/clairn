@@ -160,11 +160,18 @@
 
 (defvar *realm* nil "The current realm.")
 
-(defstruct (source (:constructor make-source (text name &optional (realm *realm*))))
+(defstruct (source (:constructor make-source (text name &optional (realm *realm*)))
+                   (:constructor %make-source-with-offsets (text name offsets &optional (realm *realm*))))
   (text "")
   (name "")
-  (line-starts nil)
+  (line-starts nil)             ; a vector of the offsets where the lines start, once needed
+  (offsets nil)                 ; EQ hash table: statement node -> its offset (see *PS-OFFSETS*)
   (realm nil))                  ; the realm whose code this is
+
+(defun make-source-with-offsets (text name &optional (offsets (make-hash-table :test 'eq)))
+  "A source whose parse records the offsets of its statements (bind
+*PS-OFFSETS* to its SOURCE-OFFSETS around the parse)."
+  (%make-source-with-offsets text name offsets))
 
 (defstruct (js-closure (:include js-function) (:conc-name clo-))
   (code nil)
@@ -387,6 +394,11 @@
   (depth 0)                             ; the number of active calls of JavaScript functions
   (max-depth +max-depth-default+)
   (stack (make-array 8192 :initial-element nil) :type simple-vector) ; the active functions, by depth
+  ;; by depth: the position (SOURCE . offset) of the statement that runs in
+  ;; that call, or NIL before its first statement
+  (positions (make-array 8192 :initial-element nil) :type simple-vector)
+  (throw-value nil)                     ; the value of the last throw
+  (throw-position nil)                  ; and the position where it was thrown
   (budget 536870911)                    ; steps left before the interrupt hook runs
   (exception nil)                       ; the value being thrown (see JS-THROW)
   (new-target :undefined)               ; from a construct to the entry of the function
@@ -401,6 +413,7 @@
 (define-symbol-macro *depth* (vm-depth *vm*))
 (define-symbol-macro *max-depth* (vm-max-depth *vm*))
 (define-symbol-macro *call-stack* (vm-stack *vm*))
+(define-symbol-macro *positions* (vm-positions *vm*))
 (define-symbol-macro *budget* (vm-budget *vm*))
 (define-symbol-macro *exception* (vm-exception *vm*))
 (define-symbol-macro *new-target* (vm-new-target *vm*))

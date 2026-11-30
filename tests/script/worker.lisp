@@ -82,7 +82,9 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
     "log = []; var w = mk('1;\\n  a b'); w.onerror = e => log.push([e.message.slice(0, 20), e.lineno, e.error].join('|')); var w2 = mk(\"onerror = (m, s, l, c, err) => { postMessage('inside ' + String(err)) }; throw new Error('x')\"); w2.onmessage = e => log.push(e.data); w2.onerror = e => log.push('outside ' + e.message + ' ' + e.error); 'x'" "x"
     "log.join()" "Uncaught SyntaxError|2|,inside Error: x,outside Uncaught Error: x null"
     "log = []; var w3 = mk(\"Promise.reject(new Error('rej2'))\"); w3.onerror = e => log.push('w3 error'); var w4 = mk(\"Promise.reject(new Error('rej')); self.onunhandledrejection = e => postMessage('worker saw ' + e.reason.message)\"); w4.onerror = e => log.push('w4 error'); w4.onmessage = e => log.push(e.data); 'x'" "x"
-    "log.join()" "worker saw rej"))
+    "log.join()" "worker saw rej"
+    "log = []; var w5 = mk(\"var a = 1;\\n  throw new Error('x')\"); w5.onerror = e => log.push(e.lineno + ':' + e.colno); 'x'" "x"
+    "log.join()" "2:3"))
 
 (deftest worker-in-a-srcdoc-frame
   ;; as Chrome: a frame from srcdoc (or about:blank) resolves relative URLs

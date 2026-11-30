@@ -46,6 +46,9 @@
 (defvar *ps-labels* '() "The labels in scope: (name . loop-p).")
 (defvar *ps-in-loop* nil)
 (defvar *ps-in-switch* nil)
+(defvar *ps-offsets* nil
+  "NIL, or an EQ hash table that receives the offset where each statement
+starts (and the expression body of each arrow function): see SOURCE-OFFSETS.")
 (defvar *ps-yield-pos* nil "Offset of a yield expression in what may be arrow parameters.")
 (defvar *ps-await-pos* nil "Offset of an await expression, likewise.")
 (defvar *ps-await-ident-pos* nil "Offset of the identifier await, likewise.")
