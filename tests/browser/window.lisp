@@ -3037,6 +3037,16 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
           #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))))
 
 #-clysm
+(deftest functions-of-the-page-find-its-names-when-a-frame-calls-them
+  ;; as Chrome (#190): a function of the page that a frame calls, or that
+  ;; is the handler of an event of the frame, finds the named properties
+  ;; of the page's window (the element f).  A script's scrollTo in a frame
+  ;; goes as far as its document and fires scroll there
+  (let ((browser (open-test-browser
+                  "<iframe id=f srcdoc=\"<!doctype html><body style='height:1000px'><script>onload = () => parent.report()</script>\"></iframe><script>log = []; function report() { log.push('r' + f.id) }; onload = () => { f.contentWindow.onscroll = () => log.push('s' + f.id + f.contentWindow.scrollY); f.contentWindow.scrollTo(0, 5000) }</script>")))
+    (is-equal "rf,sf866" (browser-js browser "log.sort().join()"))))
+
+#-clysm
 (deftest elements-and-locations-of-another-window-act-in-it
   ;; as Chrome (#148): a script of the page that clicks a link in a frame
   ;; navigates the frame, and the page stays; the location of a frame of a

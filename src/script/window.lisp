@@ -664,7 +664,10 @@ WORKER: the global of a worker, which has no window, frames or opener."
                                           :configurable (not (string= name "window"))))
     (unless worker
       (define-property global "opener" :null :enumerable t)
-      (setf (realm-hook (window-realm window) :global-missing) #'window-named-property))))
+      ;; (a function of this window called while another is current, as
+      ;; by an event of a frame, finds the names of this one)
+      (setf (realm-hook (window-realm window) :global-missing)
+            (lambda (name) (with-window (window) (window-named-property name)))))))
 
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
                                parent worker)

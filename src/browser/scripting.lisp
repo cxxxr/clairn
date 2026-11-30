@@ -940,9 +940,31 @@ content box; NIL when the frame has no document of its own."
             (page-hooks page) (list :redraw (lambda ()
                                               (setf (page-paint-dirty parent) t)
                                               (request-redraw parent))
+                                    :scroll-to (lambda (x y) (scroll-frame-page page x y))
                                     :history-length (lambda () (page-history-length parent))))
       (setf (getf (clairn.dom:node-plist element) :frame-page) page)
       (make-page-host page))))
+
+(defun scroll-frame-page (page x y)
+  "Scroll the page of a frame to X, Y as far as its document goes, and fire
+scroll at it (as the top-level page does: SET-SCROLL).  True when it moved."
+  (unless (page-boxes page) (page-flush page))
+  (let* ((boxes (page-boxes page))
+         (old-x (page-scroll-x page)) (old-y (page-scroll-y page))
+         (nx (max 0d0 (if boxes
+                          (min (coerce x 'double-float)
+                               (- (clairn.layout:box-scroll-width boxes) (page-width page)))
+                          (coerce x 'double-float))))
+         (ny (max 0d0 (if boxes
+                          (min (coerce y 'double-float)
+                               (- (clairn.layout:box-scroll-height boxes) (page-height page)))
+                          (coerce y 'double-float)))))
+    (unless (and (= nx old-x) (= ny old-y))
+      (setf (page-scroll-x page) nx (page-scroll-y page) ny)
+      (request-redraw page)
+      (when (page-window page)
+        (clairn.script:notify-scroll (page-window page)))
+      t)))
 
 (defun root-page (page)
   "The top-level page that PAGE (perhaps the page of a frame) is in."
