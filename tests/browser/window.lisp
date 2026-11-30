@@ -3822,3 +3822,13 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
             (clairn.browser::browser-run-loop browser))
           (is-equal nil (clairn.browser::browser-user-scrolls browser)))
       (is-equal 3000 (round (clairn.browser:browser-scroll-y browser))))))
+
+#-clysm
+(deftest computed-relative-offset-percentages
+  ;; top and bottom in % of a relative box: the height of the containing
+  ;; block in 1/64px (down); the auto opposite side is the other negated,
+  ;; not rounded; sticky ones are of the viewport (563.906px high here), as Chrome
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>#w{width:100.1px;height:100.3px} #a{position:relative;top:10.01%;left:10.01%} #b{position:relative;bottom:10.5%} #c{position:relative;top:-2.5px} #e{position:sticky;top:10%}</style><div id=w><div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=e>e</div></div>")))
+    (is-equal "10.0312px -10.0397px 10.0156px|-10.5312px 10.5156px 0px|-2.5px 2.5px 0px|56.3906px auto auto"
+              (browser-js browser "[...'abce'].map(i => { const s = getComputedStyle(document.getElementById(i)); return [s.top, s.bottom, s.left].join(' ') }).join('|')"))))

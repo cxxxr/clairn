@@ -429,12 +429,19 @@ as Chrome does (1234.56px, 26.6641px)."
                                                 :initial-element #\0))))))
             (concat sign body))))))
 
-(defun parse-px (string)
-  (let ((n (handler-case
-               (clairn.util:parse-decimal string :end (or (search "px" string)
-                                                          (length string)))
-             (error () nil))))
-    (if (realp n) n 0)))
+(defun single-token (string)
+  "The one token of STRING, or NIL."
+  (let ((tokens (handler-case (clairn.css::tokenize string) (error () nil))))
+    (and tokens (= (length tokens) 1) (svref tokens 0))))
+
+(defun px-value (string)
+  "The number of the length STRING in px (\"-1.5px\", \"0\"), or NIL."
+  (let ((token (single-token string)))
+    (cond ((clairn.css::token-dimension-p token)
+           (and (string= (ascii-downcase (cddr token)) "px") (cadr token)))
+          ((clairn.css::token-number-p token)
+           (and (zerop (cdr token)) 0))
+          (t nil))))
 
 (defparameter *used-size-properties*
   '(("width" . :width) ("height" . :height)
@@ -445,11 +452,9 @@ as Chrome does (1234.56px, 26.6641px)."
   "The properties whose resolved value is the used value in px when the element has a box.")
 
 (defun percentage-value (string)
-  "The number of the percentage STRING (\"50%\"), or NIL."
-  (let ((n (length string)))
-    (and (> n 1) (char= (char string (1- n)) #\%)
-         (let ((v (handler-case (clairn.util:parse-decimal string :end (1- n)) (error () nil))))
-           (and (realp v) v)))))
+  "The number of the percentage STRING (\"50%\", \"10.5%\"), or NIL."
+  (let ((token (single-token string)))
+    (and (clairn.css::token-percentage-p token) (cdr token))))
 
 (defun computed-longhand (sd style name)
   "The resolved value of the longhand NAME, as getComputedStyle gives it."
@@ -479,41 +484,57 @@ as Chrome does (1234.56px, 26.6641px)."
                                                      :test #'string=)))))
                value)))
         ((member name '("top" "bottom" "left" "right") :test #'string=)
-         (let ((percent (percentage-value value))
-               (box (and (percentage-value value) (used-box))))
-           (cond
-             ((consp box)
-              (px-string (* (/ percent 100)
-                            (getf box (if (member name '("top" "bottom") :test #'string=)
-                                          :cb-height :cb-width)))))
-             ((and (string= value "auto")
-                   (member (svref style clairn.css:+position+) '(:absolute :fixed))
-                   (consp (used-box))
-                   (getf (used-box) :offset-top))
-              ;; out of flow: where the box is in its containing block
-              (px-string (getf (used-box)
-                               (cdr (assoc name '(("top" . :offset-top) ("left" . :offset-left)
-                                                  ("right" . :offset-right)
-                                                  ("bottom" . :offset-bottom))
-                                           :test #'string=)))))
-             ((and (string= value "auto")
-                   (eq (svref style clairn.css:+position+) :relative)
-                   (element-box element))
-              ;; relative positioning: auto is the opposite side negated, or 0
-              (let* ((other (cdr (assoc name '(("top" . "bottom") ("bottom" . "top")
-                                               ("left" . "right") ("right" . "left"))
-                                        :test #'string=)))
-                     (raw (or (handler-case
-                                  (clairn.css:property-value-string style other nil)
-                                (error () nil))
-                              "auto"))
-                     (opposite (if (string= raw "auto")
-                                   "auto"
-                                   (computed-longhand sd style other))))
-                (if (and (search "px" opposite) (not (zerop (parse-px opposite))))
-                    (px-string (- (parse-px opposite)))
-                    "0px")))
-             (t value))))
+         (let ((position (svref style clairn.css:+position+)))
+           (labels ((base (side)
+                      ;; what a percentage of SIDE is of: the containing
+                      ;; block, or for sticky the viewport (its scrollport)
+                      (let ((vertical (member side '("top" "bottom") :test #'string=)))
+                        (if (eq position :sticky)
+                            (multiple-value-bind (w h) (viewport-size)
+                              (and (realp w) (if vertical h w)))
+                            (let ((box (used-box)))
+                              (and (consp box)
+                                   (getf box (if vertical :cb-height :cb-width)))))))
+                    (side-px (side text)
+                      ;; the length TEXT of SIDE in px (unrounded), or NIL
+                      (let ((percent (percentage-value text)))
+                        (if percent
+                            (let ((base (base side)))
+                              (and (realp base) (* (/ percent 100) base)))
+                            (px-value text)))))
+             (let ((percent (percentage-value value)))
+               (cond
+                 ((and percent (side-px name value))
+                  ;; (as Chrome: the used value in LayoutUnit, 1/64px down)
+                  (px-string (/ (floor (* (side-px name value) 64)) 64)))
+                 ((and (string= value "auto")
+                       (member position '(:absolute :fixed))
+                       (consp (used-box))
+                       (getf (used-box) :offset-top))
+                  ;; out of flow: where the box is in its containing block
+                  (px-string (getf (used-box)
+                                   (cdr (assoc name '(("top" . :offset-top)
+                                                      ("left" . :offset-left)
+                                                      ("right" . :offset-right)
+                                                      ("bottom" . :offset-bottom))
+                                               :test #'string=)))))
+                 ((and (string= value "auto")
+                       (eq position :relative)
+                       (element-box element))
+                  ;; relative positioning: auto is the opposite side negated
+                  ;; (not rounded to 1/64px, as Chrome), or 0
+                  (let* ((other (cdr (assoc name '(("top" . "bottom") ("bottom" . "top")
+                                                   ("left" . "right") ("right" . "left"))
+                                            :test #'string=)))
+                         (raw (or (handler-case
+                                      (clairn.css:property-value-string style other nil)
+                                    (error () nil))
+                                  "auto"))
+                         (opposite (and (string/= raw "auto") (side-px other raw))))
+                    (if (and opposite (not (zerop opposite)))
+                        (px-string (- opposite))
+                        "0px")))
+                 (t value))))))
         ((and (member name '("transform-origin" "perspective-origin") :test #'string=)
               (consp (used-box)))
          ;; the used value: the percentages of the border box in px
