@@ -1046,6 +1046,9 @@ text) response is parsed as HTML; anything else shows nothing."
   (when (in-main-document-p element)
     (let ((srcdoc (get-attribute element "srcdoc"))
           (src (get-attribute element "src")))
+      ;; (a deferred load of a lazy frame gives way to this one)
+      (remf (node-plist element) :lazy-deferred)
+      (remf (node-plist element) :lazy-frame-load)
       (cond (srcdoc
              (incf (getf (node-plist element) :frame-generation 0))
              (queue-task
@@ -1054,12 +1057,29 @@ text) response is parsed as HTML; anything else shows nothing."
                   (load-frame-document element srcdoc
                                        (clairn.url:parse-url "about:srcdoc"))))))
             ((and src (plusp (length (strip-ascii-whitespace src))))
-             (let ((url (resolve-url src (node-owner element))))
-               ;; (a src that is not a URL loads about:blank later)
-               (load-frame-url element (or url "about:blank") (and url initial)
-                               ;; (as Chrome: a src set later is a new entry)
-                               (and url (not initial) :push))))
+             (let* ((url (resolve-url src (node-owner element)))
+                    (load (list (or url "about:blank") (and url initial)
+                                ;; (as Chrome: a src set later is a new entry)
+                                (and url (not initial) :push))))
+               (if (and url (string/= url "about:blank") (lazy-loading-p element))
+                   ;; (HTML: a lazy frame navigates when it comes near the
+                   ;; viewport; it shows its about:blank until then)
+                   (progn
+                     (setf (getf (node-plist element) :lazy-frame-load) load)
+                     (incf (getf (node-plist element) :frame-generation 0))
+                     (defer-lazy-image element *window*))
+                   ;; (a src that is not a URL loads about:blank later)
+                   (apply #'load-frame-url element load))))
             (t (load-frame-url element "about:blank" initial))))))
+
+(defun release-lazy-frame (element)
+  "The lazy iframe ELEMENT came near the viewport (or is no longer lazy): it
+loads what its src asked for."
+  (let ((load (getf (node-plist element) :lazy-frame-load)))
+    (remf (node-plist element) :lazy-deferred)
+    (remf (node-plist element) :lazy-frame-load)
+    (when (and load (in-main-document-p element))
+      (apply #'load-frame-url element load))))
 
 (defun traverse-frame (element url state key)
   "The user went back or forward to the entry URL, STATE of the iframe

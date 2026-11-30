@@ -1455,6 +1455,9 @@ one that waited), whose promises of decode() still wait."
 (defparameter *lazy-image-margin-y* 1250)
 (defparameter *lazy-image-margin-x* 625)
 
+;;; As Chrome: those of a lazy iframe (measured, both ways).
+(defparameter *lazy-frame-margin* 2500)
+
 (defun lazy-loading-p (element)
   (ascii-equal (or (get-attribute element "loading") "") "lazy"))
 
@@ -1468,9 +1471,13 @@ not in the document never does, as in Chrome.)"
     (schedule-lazy-image-check window)))
 
 (defun release-lazy-image (element)
-  "The lazy img ELEMENT came near the viewport (or is no longer lazy): it loads."
-  (setf (getf (node-plist element) :lazy-released) t)
-  (update-image-data element :keep-decodes t))
+  "The lazy img ELEMENT came near the viewport (or is no longer lazy): it
+loads.  (A lazy iframe waits in the same list: RELEASE-LAZY-FRAME.)"
+  (if (string= (element-local-name element) "iframe")
+      (release-lazy-frame element)
+      (progn
+        (setf (getf (node-plist element) :lazy-released) t)
+        (update-image-data element :keep-decodes t))))
 
 (defun schedule-lazy-image-check (window)
   "After layout or scrolling: the lazy images that wait are looked at in a task."
@@ -1491,16 +1498,17 @@ not in the document never does, as in Chrome.)"
                (setf (wdata :lazy-images) (remove element (wdata :lazy-images))))
               ((not (lazy-loading-p element))
                (release-lazy-image element))
-              ((lazy-image-near-viewport-p element)
+              ((if (string= (element-local-name element) "iframe")
+                   (lazy-image-near-viewport-p element *lazy-frame-margin* *lazy-frame-margin*)
+                   (lazy-image-near-viewport-p element))
                (release-lazy-image element)))))))
 
-(defun lazy-image-near-viewport-p (element)
-  "True when ELEMENT has a box within the margins of the viewport and of the
-scroll containers it is in (as an intersection observer, edges included)."
+(defun lazy-image-near-viewport-p (element &optional (mx *lazy-image-margin-x*)
+                                                     (my *lazy-image-margin-y*))
+  "True when ELEMENT has a box within the margins MX, MY of the viewport and
+of the scroll containers it is in (as an intersection observer, edges included)."
   (when (element-box element)
-    (let ((host (window-host *window*))
-           (mx *lazy-image-margin-x*)
-           (my *lazy-image-margin-y*))
+    (let ((host (window-host *window*)))
       (multiple-value-bind (x y w h) (funcall (host-element-rect host) element)
         (let ((x0 x) (y0 y) (x1 (+ x w)) (y1 (+ y h)))
           (flet ((clip (cx cy cw ch)

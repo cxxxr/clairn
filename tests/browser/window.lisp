@@ -1245,6 +1245,23 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "a,b,c 20" (browser-js browser "log.join() + ' ' + c.getBoundingClientRect().width"))))
 
 #-clysm
+(deftest lazy-frames-wait-to-come-near-the-viewport
+  ;; as Chrome: an iframe with loading=lazy loads when it comes within
+  ;; 2500px of the viewport (it loaded at once); until then its window
+  ;; shows about:blank and the window's load does not wait for it; one
+  ;; with display:none does not load; one made eager loads
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;height:20000px'><script>var log = []; function L(s) { log.push(s) }</script><iframe id=a loading=lazy src='data:text/html,a' onload=\"L('a')\"></iframe><iframe id=n loading=lazy src='data:text/html,n' style='display:none' onload=\"L('n')\"></iframe><iframe id=b loading=lazy src='data:text/html,b' style='position:absolute;top:6000px' onload=\"L('b')\"></iframe><iframe id=c loading=lazy src='data:text/html,c' style='position:absolute;top:15000px' onload=\"L('c')\"></iframe><script>L('len' + frames.length + ':' + b.contentWindow.location.href); addEventListener('load', () => L('load'))</script></body>")))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "len4:about:blank,a|true" (browser-js browser "log.filter(s => s != 'load').join() + '|' + log.includes('load')"))
+    (clairn.browser:browser-event browser '(:wheel 0 4000))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "len4:about:blank,a,b" (browser-js browser "log.filter(s => s != 'load').join()"))
+    (browser-js browser "c.loading = 'eager'; 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "len4:about:blank,a,b,c|b" (browser-js browser "log.filter(s => s != 'load').join() + '|' + b.contentDocument.body.textContent"))))
+
+#-clysm
 (deftest text-and-images-are-shown-as-chrome-shows-them
   ;; as Chrome: a text response is shown in a <pre>, as it is (its tags
   ;; were parsed as HTML), and an image alone in the middle of the
