@@ -1,6 +1,16 @@
 ;;;; Bitmaps, coverage masks, the polygon rasterizer and compositing.
 
-(in-package :clairn.canvas)
+(defpackage :clairn/canvas/raster
+  (:use :cl :clairn.util)
+  (:import-from :clairn.css)
+  (:import-from :clairn.platform)
+  (:export #:bitmap #:make-bitmap #:bitmap-p #:bitmap-width #:bitmap-height #:bitmap-generation
+           #:bitmap-on-change #:resize-bitmap #:bitmap-empty-p #:bitmap-tile-count #:div255
+           #:bitmap-rgba #:bitmap-pixels #:put-rgba #:image-premultiplied #:color-paint
+           #:bitmap-image #:mask #:make-mask #:mask-x #:mask-y #:mask-width #:mask-height
+           #:mask-data #:polygon-mask #:point-in-polygons-p #:intersect-clip #:blur-mask
+           #:*unbounded-operations* #:composite))
+(in-package :clairn/canvas/raster)
 
 ;;; ---- bitmaps: premultiplied RGBA, four octets a pixel
 ;;;

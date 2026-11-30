@@ -3,7 +3,13 @@
 ;;;; on the bitmap (with the shadow, the global alpha, the operation and
 ;;;; the clip).  The color filters work in sRGB, as Chrome's do.
 
-(in-package :clairn.canvas)
+(defpackage :clairn/canvas/filter
+  (:use :cl :clairn.util)
+  (:import-from :clairn/canvas/raster #:div255 #:color-paint #:mask #:make-mask #:mask-x #:mask-y
+                #:mask-width #:mask-height #:mask-data #:blur-mask)
+  (:import-from :clairn.css)
+  (:export #:parse-canvas-filter #:filtered-mask))
+(in-package :clairn/canvas/filter)
 
 ;;; ---- parsing
 

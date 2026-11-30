@@ -55,3 +55,17 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | util、url、json | `clairn/util`、`clairn/url`、`clairn/json`(nickname `clairn.util` など) | 1 ファイルの部品なので、ファイルがそのまま入口。`clairn/util` の従来のシステムは消した(`register-system-packages` は残す)。`clairn/core` は `clairn/url` と `clairn/json` に依存する |
 | net | `clairn/net`(nickname `clairn.net`) | `clairn/core` の `:components` から外した。`clairn/core-tests`、`clairn/script`、`clairn` が `"clairn/net"` に依存する。`gen-public-suffixes` が `defpackage` を出す。`src/browser/loader.lisp` が `clairn.net::as-url` を使うので、入口は `as-url` を export せずに import している(browser を移すときに `clairn/net/fetch::as-url` に直して消す) |
 | html | `clairn/html`(nickname `clairn.html`) | 従来のシステム `clairn/html` は消した(package-inferred の入口がその名前になる)。`clairn.dom` と `clairn.stages` は `"clairn/core"` に登録。`gen-html-entities.py` が `defpackage` を出す |
+| canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
+
+## 次の部品(css)の注意
+
+- ファイルの間に循環がある。先に読むファイルが後のファイルの関数を呼んでいるので、そのままではファイルごとのパッケージにできない。
+  - `container.lisp` が `cascade.lisp` の `substitute-vars`、`substitute-var-text`、`style-custom-property`、
+    `style-custom-property-source-text` を使い、`cascade.lisp` は `container.lisp` の `parse-container-prelude` などを使う。
+  - `cascade.lisp` が `animation.lisp` の `animated-element-p`、`animate-element-style`、`element-anims`、
+    `anim-kind`、`anim-pseudo`、`cancel-anim` を使い、`animation.lisp` は `cascade.lisp` を使う。
+  - 先にコードを動かすコミットで循環を切る(例: カスタムプロパティの置き換えを先に読むファイルへ出す)。
+- 部品の外が `clairn.css::` で中の名前を使っている(script に約 30、canvas に約 30、tests に約 10、browser に 1)。
+  script、canvas、tests は定義しているファイルのパッケージの名前に直す。browser は触らないので、入口が import して残す(net の `as-url` と同じ)。
+- `export` の形が各ファイルに散らばっている(`container.lisp`、`media.lisp`、`ua.lisp`、`values.lisp`、`selector.lisp`、`animation.lisp`)。
+- ほかの担当がよく変える部品なので、短い時間で移して push する。

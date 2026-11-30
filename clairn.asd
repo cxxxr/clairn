@@ -14,6 +14,7 @@
 
 (register-system-packages "clairn/util" '(:clairn.util))
 (register-system-packages "clairn/core" '(:clairn.platform :clairn.dom :clairn.stages))
+(register-system-packages "clairn/css" '(:clairn.css))
 
 (defsystem "clairn/core"
   :description "The platform layer, the DOM and the event loop"
@@ -218,19 +219,7 @@
   :serial t
   :components ((:file "paint") (:file "gradient-color")))
 
-;;; ---- the 2D context of <canvas>
-
-(defsystem "clairn/canvas"
-  :description "Bitmaps and the 2D context of <canvas>: paths, strokes, text, images"
-  :depends-on ("clairn/core" "clairn/css")
-  :pathname "src/canvas/"
-  :serial t
-  :components ((:file "package")
-               (:file "raster")
-               (:file "path")
-               (:file "filter")
-               (:file "context")
-               (:file "png")))
+;;; ---- the 2D context of <canvas> (package-inferred: src/canvas.lisp)
 
 ;;; ---- scripting: the DOM and the Web APIs for JavaScript
 

@@ -1,7 +1,13 @@
 ;;;; Transforms, paths (flattened as they are made, in the bitmap's pixels),
 ;;;; strokes (made of convex polygons filled together) and dashes.
 
-(in-package :clairn.canvas)
+(defpackage :clairn/canvas/path
+  (:use :cl :clairn.util)
+  (:export #:identity-transform #:multiply-transform #:invert-transform #:apply-transform
+           #:transform-scale #:transform-polygon #:path #:make-path #:path-current
+           #:path-last-point #:path-move-to #:path-line-to #:path-close #:flatten-cubic
+           #:arc-segments #:arc-sweep #:path-polygons #:stroke-polygons))
+(in-package :clairn/canvas/path)
 
 ;;; ---- transforms: #(a b c d e f), the point x y going to
 ;;; a x + c y + e, b x + d y + f

@@ -442,7 +442,7 @@ RangeError) when they are wrong."
 
 ;;; ---- CanvasGradient, CanvasPattern
 
-(definterface "CanvasGradient" (:type clairn.canvas::canvas-gradient)
+(definterface "CanvasGradient" (:type clairn/canvas/context::canvas-gradient)
   (:method "addColorStop" :void (g offset (color :str))
     (let ((offset (finite offset)))
       (case (and offset (clairn.canvas:gradient-add-stop g offset color))
@@ -451,7 +451,7 @@ RangeError) when they are wrong."
            (dom-throw "IndexSizeError" "The offset is outside 0..1")))
         (:syntax (dom-throw "SyntaxError" "~S is not a color" color))))))
 
-(definterface "CanvasPattern" (:type clairn.canvas::canvas-pattern)
+(definterface "CanvasPattern" (:type clairn/canvas/context::canvas-pattern)
   (:method "setTransform" :void (p &optional matrix)
     (apply #'clairn.canvas:pattern-set-transform p (matrix-values matrix))))
 

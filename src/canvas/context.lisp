@@ -1,7 +1,37 @@
 ;;;; The 2D context: its state, its styles (colors, gradients, patterns),
 ;;;; and what it draws (paths, rectangles, text, images, image data).
 
-(in-package :clairn.canvas)
+(defpackage :clairn/canvas/context
+  (:use :cl :clairn.util)
+  (:import-from :clairn/canvas/raster #:bitmap #:bitmap-width #:bitmap-height #:div255
+                #:bitmap-rgba #:put-rgba #:color-paint #:mask #:make-mask #:mask-x #:mask-y
+                #:mask-width #:mask-height #:mask-data #:polygon-mask #:point-in-polygons-p
+                #:intersect-clip #:blur-mask #:*unbounded-operations* #:composite)
+  (:import-from :clairn/canvas/path #:identity-transform #:multiply-transform #:invert-transform
+                #:apply-transform #:transform-scale #:transform-polygon #:path #:make-path
+                #:path-current #:path-last-point #:path-move-to #:path-line-to #:path-close
+                #:flatten-cubic #:arc-segments #:arc-sweep #:path-polygons #:stroke-polygons)
+  (:import-from :clairn/canvas/filter #:parse-canvas-filter #:filtered-mask)
+  (:import-from :clairn.css)
+  (:import-from :clairn.platform)
+  (:export #:canvas-gradient-p #:canvas-gradient-js #:make-linear-gradient #:make-radial-gradient
+           #:make-conic-gradient #:gradient-add-stop #:canvas-pattern-p #:canvas-pattern-js
+           #:make-pattern #:pattern-set-transform #:style-string #:context #:make-context
+           #:context-p #:context-bitmap #:context-owner #:reset-context #:set-context-filter
+           #:set-letter-spacing #:set-word-spacing #:set-fill-style #:set-stroke-style
+           #:set-shadow-color #:line-dash #:set-line-dash #:save-state #:restore-state
+           #:set-transform #:transform-by #:translate #:scale-by #:rotate-by #:reset-transform
+           #:begin-path #:swap-path #:close-path #:move-to #:line-to #:quadratic-curve-to
+           #:bezier-curve-to #:ellipse #:arc #:arc-to #:rect #:round-rect #:fill-path
+           #:stroke-path #:clip-path #:point-in-path-p #:point-in-stroke-p #:fill-rect
+           #:stroke-rect #:clear-rect #:draw-image #:draw-rgba-polygon #:get-image-data
+           #:put-image-data #:set-context-font #:fill-text #:stroke-text #:measure-text
+           #:fill-style #:stroke-style #:line-width #:line-cap #:line-join #:miter-limit
+           #:line-dash-offset #:global-alpha #:composite-operation #:context-font #:text-align
+           #:text-baseline #:text-direction #:shadow-blur #:shadow-color #:shadow-offset-x
+           #:shadow-offset-y #:image-smoothing #:context-transform #:context-filter
+           #:letter-spacing #:word-spacing))
+(in-package :clairn/canvas/context)
 
 ;;; ---- styles
 
