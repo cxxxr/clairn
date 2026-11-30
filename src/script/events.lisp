@@ -469,7 +469,13 @@ when the scripts of the window do not run)."
 (defun ensure-attribute-handler (data type)
   "Compile the on* content attribute of the element DATA for TYPE, when it
 has one that is not compiled yet."
-  (let ((element (cond ((element-p data) data)
+  (let ((element (cond ((element-p data)
+                        ;; (onload of body is the window's: not the body's own)
+                        (unless (and (eq (element-namespace data) :html)
+                                     (member (element-local-name data) '("body" "frameset")
+                                             :test #'string=)
+                                     (member type *window-reflecting-handlers* :test #'string=))
+                          data))
                        ((and (window-p data)
                              (member type *window-reflecting-handlers* :test #'string=))
                         (or (shiftf *forwarding-element* nil)

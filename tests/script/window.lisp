@@ -252,6 +252,13 @@
     "var fp = d.createElement('div'); fp.innerHTML = '<i></i>'; document.body.appendChild(fp); (fp.firstChild instanceof h.contentWindow.HTMLElement) + ',' + (h.contentWindow.DOMImplementation.prototype.createHTMLDocument.call(document.implementation, '') instanceof Document)"
     "true,true"))
 
+(deftest body-onload-with-iframe
+  ;; the load event of an iframe passing the body does not make the body's
+  ;; onload a handler of the body: it stays the window's
+  (js-all "<!doctype html><body onload='window.loaded = 1'><iframe></iframe><script>window.a = typeof window.onload</script></body>"
+    "document.body.onload === window.onload" "true"
+    "a + ',' + typeof window.onload" "function,function"))
+
 (deftest post-connection-steps
   (js-all "<!doctype html><body></body>"
     ;; the scripts inserted together run after all the nodes are in, in tree
