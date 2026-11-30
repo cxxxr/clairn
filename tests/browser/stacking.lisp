@@ -660,3 +660,20 @@ div { width: 100px; height: 100px }
     (clairn.browser::apply-pending-hover browser)
     (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
               (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
+
+#-clysm
+(deftest shadow-hover-host
+  ;; the pointer over the shadow tree makes the host :hover (the flat tree),
+  ;; over a slotted child the slot and its ancestors too; ::part():hover::after (#199, #197)
+  (let ((browser (open-test-browser
+                  "<style>#h:hover { color: rgb(0, 128, 0) } #h::part(a):hover::after { content: 'H' }</style>
+<body style='margin:0'><div id=h><span slot=s>light</span></div>
+<script>h.attachShadow({mode: 'open'}).innerHTML = '<div id=a part=a style=\"height:50px\">b</div><div id=b><slot name=s></slot></div>';</script>")))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 clairn.browser::+toolbar-height+)))
+    (clairn.browser::apply-pending-hover browser)
+    (is-equal "true,true,false,rgb(0, 128, 0),\"H\""
+              (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), getComputedStyle(h).color, getComputedStyle(r.getElementById('a'), '::after').content].join()"))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 60 clairn.browser::+toolbar-height+)))
+    (clairn.browser::apply-pending-hover browser)
+    (is-equal "true,false,true,true"
+              (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))

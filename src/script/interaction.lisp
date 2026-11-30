@@ -728,7 +728,7 @@ window gets blur and WINDOW focus."
 
 (defun event-target-element (node)
   (loop while (and node (not (element-p node)))
-        do (setf node (node-parent node)))
+        do (setf node (or (shadow-root-host node) (node-parent node))))
   node)
 
 (defun assigned-slot (root node)
@@ -1002,8 +1002,7 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
 (defun set-active-chain (window target)
   "TARGET and its ancestors are :active while the button is down."
   (clear-active-chain window)
-  (let ((chain (loop for n = target then (node-parent n)
-                     while (element-p n) collect n)))
+  (let ((chain (flat-tree-element-chain target)))
     (dolist (e chain)
       (setf (element-state e) (logior (element-state e) clairn.css:+state-active+)))
     (setf (wdata :active-chain window) chain)
@@ -1195,10 +1194,8 @@ True when the hover state of an element changed."
            (changed nil))
       (when (and old (not (connected-p old))) (setf old nil))
       (unless (eq new old)
-        (let ((old-chain (and old (loop for n = old then (node-parent n)
-                                        while (element-p n) collect n)))
-              (new-chain (and new (loop for n = new then (node-parent n)
-                                        while (element-p n) collect n))))
+        (let ((old-chain (and old (flat-tree-element-chain old)))
+              (new-chain (and new (flat-tree-element-chain new))))
           (dolist (e old-chain)
             (unless (member e new-chain)
               (setf (element-state e) (logandc2 (element-state e) clairn.css:+state-hover+))
