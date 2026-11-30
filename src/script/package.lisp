@@ -74,7 +74,7 @@
    #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
-   #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
+   #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
    #:notify-scroll #:note-element-scroll #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
    #:manual-scroll-restoration-p
    #:set-hover-target #:run-animation-frames #:dispatch-animation-events #:window-time-origin

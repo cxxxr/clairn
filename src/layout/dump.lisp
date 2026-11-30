@@ -576,8 +576,14 @@ index in the text of the node (or in RAW); one more entry for the end."
           (values (+ cx scroll-x) (+ cy scroll-y))
           (values cx cy)))))
 
+(defvar *char-under-point* nil
+  "True: TEXT-POSITION-AT and CONTROL-TEXT-INDEX give the character drawn
+under the point (whether a press is on the selected text), not the place
+between two characters nearest to it.")
+
 (defun frag-offset-at (box frag x fx)
-  "The index in BOX-TEXT nearest to X in the text fragment FRAG (drawn from FX)."
+  "The index in BOX-TEXT nearest to X in the text fragment FRAG (drawn from
+FX); with *CHAR-UNDER-POINT*, that of the character drawn there."
   (let ((text (box-text box)) (font (frag-font frag))
         (start (frag-start frag)) (end (frag-end frag)))
     (cond ((or (null font) (null text) (<= x fx)) start)
@@ -586,7 +592,8 @@ index in the text of the node (or in RAW); one more entry for the end."
            (let ((left fx))
              (loop for i from start below end
                    do (let ((right (+ fx (clairn.platform:text-width font text start (1+ i)))))
-                        (when (< x (/ (+ left right) 2)) (return i))
+                        (when (< x (if *char-under-point* right (/ (+ left right) 2)))
+                          (return i))
                         (setf left right))
                    finally (return end)))))))
 

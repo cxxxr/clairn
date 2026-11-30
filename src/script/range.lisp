@@ -562,7 +562,12 @@ viewport point X, Y, or NIL."
   (:method "caretRangeFromPoint" :any (d (x :num) (y :num))
     (multiple-value-bind (node offset) (caret-from-point x y)
       (if node (range-object (make-live-range node offset)) :null)))
-  (:method "getSelection" :any (d) (selection-object)))
+  (:method "getSelection" :any (d)
+    ;; (the selection of the window of D: also of a frame's document)
+    (let ((w (document-window d)))
+      (if (and w (not (eq w *window*)))
+          (with-window (w) (selection-object))
+          (selection-object)))))
 
 ;;; ---- Selection
 
@@ -571,12 +576,15 @@ viewport point X, Y, or NIL."
   (direction "none")
   ;; the text control the selection is in (as Chrome: the range is where
   ;; the control is, and the text is what is selected in the control)
-  (control nil))
+  (control nil)
+  ;; the window whose selection it is
+  (window nil))
 
 (defun selection-object ()
   (or (wdata :selection)
       (setf (wdata :selection)
-            (make-host-object (wclass "Selection") (make-selection-state)))))
+            (make-host-object (wclass "Selection")
+                              (make-selection-state :window *window*)))))
 
 (defun queue-selectionchange ()
   "The selection changed: selectionchange fires at the document (a task;
@@ -590,8 +598,10 @@ changes before it runs give one event)."
                   window))))
 
 (defun selection-changed (s)
-  (setf (wdata :selection-painted) nil)
-  (when (eq s (unwrap (wdata :selection))) (queue-selectionchange)))
+  (let ((window (or (selection-state-window s) *window*)))
+    (setf (wdata :selection-painted window) nil)
+    (when (eq s (unwrap (wdata :selection window)))
+      (with-window (window) (queue-selectionchange)))))
 
 (defun selection-set (s node offset end-node end-offset &optional (direction "none"))
   (let ((r (make-live-range node offset)))

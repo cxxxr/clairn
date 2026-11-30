@@ -3194,3 +3194,63 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   "key Shift+Tab" "eval st()"))))
     (is-equal '("f,0,80" "f,0,500" "f,40,500" "f,0,0" "f,0,0" "a,0,0")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest dragging-text-into-an-editing-host-and-from-a-text-control
+  ;; as Chrome: a drop into an editing host puts spaces between the text
+  ;; and the words beside it (smart replace), and its input events have
+  ;; the text in dataTransfer; the selected text of a text control can be
+  ;; dragged (and is moved); Escape cancels a drag (dragleave and dragend
+  ;; with dropEffect none, no drop); a press on the selection that moves
+  ;; a little does not collapse it
+  (let* ((html "<body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0'>hello world here</p><textarea id=t style='display:block;margin:0;width:300px;height:60px'>xy</textarea><div id=e contenteditable style='height:40px'>ab cd</div><input id=i style='display:block;margin:0;width:300px' value='one two three'><script>log=[];for (const k of ['dragstart','dragenter','dragleave','drop','dragend','input','mouseup']) document.addEventListener(k, ev => { log.push(k + '@' + (ev.target.id||ev.target.nodeName) + (ev.dataTransfer?('['+ev.dataTransfer.getData('text/plain')+'|'+ev.dataTransfer.dropEffect+']'):'') + (k=='input'?ev.inputType:'')) }, true)</script>")
+         (lines (script-output
+                 (test-data-url html)
+                 '("eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); log.length=0; ''"
+                   "mouse-move 20 46" "mouse-down 20 46" "mouse-move 25 46" "mouse-move 30 140"
+                   "mouse-up 30 140"
+                   "eval JSON.stringify([log.join(' '), e.textContent, getSelection().toString()])"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); log.length=0; ''"
+                   "mouse-move 20 46" "mouse-down 20 46" "mouse-move 25 46" "mouse-move 40 80"
+                   "key Escape" "mouse-move 45 80" "mouse-up 45 80"
+                   "eval JSON.stringify([log.join(' '), t.value])"
+                   "eval log.length=0; i.focus(); i.setSelectionRange(4,7); ''"
+                   "mouse-move 50 172" "mouse-down 50 172" "mouse-move 55 172" "mouse-move 40 80"
+                   "mouse-up 40 80"
+                   "eval JSON.stringify([log.join(' '), t.value, i.value])"
+                   "eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); ''"
+                   "mouse-down 20 46" "mouse-move 21 46" "mouse-up 21 46"
+                   "eval getSelection().toString()"))))
+    (is-equal '("[\"dragstart@#text[hello|none] dragenter@p[|copy] dragenter@e[|copy] dragleave@p[|none] drop@e[hello|copy] input@e[hello|none]insertFromDrop dragend@#text[|copy]\",\"ab c hello d\",\" hello \"]"
+                "[\"dragstart@#text[hello|none] dragenter@p[|copy] dragenter@t[|copy] dragleave@p[|none] dragleave@t[|none] dragend@#text[|none]\",\"xy\"]"
+                "[\"dragstart@i[two|none] dragenter@i[|copy] dragenter@t[|copy] dragleave@i[|none] drop@t[two|move] input@ideleteByDrag input@tinsertFromDrop dragend@i[|move]\",\"xytwo\",\"one  three\"]"
+                "hello")
+              (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest dragging-text-into-and-out-of-a-frame
+  ;; as Chrome (its log): the selected text is dragged from the page into
+  ;; a textarea of a frame, and from the frame to a textarea of the page;
+  ;; the events go to the documents under the pointer
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0'>hello world here</p><textarea id=t style='display:block;margin:0;width:300px;height:60px'>xy</textarea><iframe id=f style='border:0;display:block;width:300px;height:80px' srcdoc='<body style=&#39;margin:0;font:16px/20px sans-serif&#39;><p id=fp style=&#39;margin:0&#39;>frame words here</p><textarea id=ft style=&#39;display:block;margin:0;width:200px;height:40px&#39;>fx</textarea><script>var P=&#39;F.&#39;;var log=parent.log;for (const k of [&#39;dragstart&#39;,&#39;dragenter&#39;,&#39;dragleave&#39;,&#39;drop&#39;,&#39;dragend&#39;,&#39;input&#39;,&#39;mousedown&#39;,&#39;mouseup&#39;]) document.addEventListener(k, ev => { if (k==&#39;dragover&#39; && log.length && log[log.length-1].startsWith(P+k)) return; log.push(P+k + &#39;@&#39; + (ev.target.id||ev.target.nodeName) + (ev.dataTransfer?(&#39;[&#39;+ev.dataTransfer.getData(&#39;text/plain&#39;)+&#39;|&#39;+ev.dataTransfer.dropEffect+&#39;]&#39;):&#39;&#39;) + (k==&#39;input&#39;?ev.inputType:&#39;&#39;)) }, true)</script>'></iframe><script>var log=[];var P='T.';for (const k of ['dragstart','dragenter','dragleave','drop','dragend','input','mousedown','mouseup']) document.addEventListener(k, ev => { if (k=='dragover' && log.length && log[log.length-1].startsWith(P+k)) return; log.push(P+k + '@' + (ev.target.id||ev.target.nodeName) + (ev.dataTransfer?('['+ev.dataTransfer.getData('text/plain')+'|'+ev.dataTransfer.dropEffect+']'):'') + (k=='input'?ev.inputType:'')) }, true)</script>")
+                '("eval getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5); log.length=0; ''"
+                  "mouse-move 20 46"
+                  "mouse-down 20 46"
+                  "mouse-move 25 46"
+                  "mouse-move 40 130"
+                  "mouse-move 40 160"
+                  "mouse-up 40 160"
+                  "eval 'into frame: '+JSON.stringify([log.join(' '), f.contentDocument.getElementById('ft').value])"
+                  "eval var fd=f.contentDocument; fd.getSelection().setBaseAndExtent(fd.getElementById('fp').firstChild,0,fd.getElementById('fp').firstChild,5); log.length=0; ''"
+                  "eval log.length=0; ''"
+                  "mouse-move 20 132"
+                  "mouse-down 20 132"
+                  "mouse-move 25 132"
+                  "mouse-move 40 100"
+                  "mouse-move 42 100"
+                  "mouse-up 42 100"
+                  "eval 'from frame: '+JSON.stringify([log.join(' '), t.value])"))))
+    (is-equal '("into frame: [\"T.mousedown@p T.dragstart@#text[hello|none] T.dragenter@p[|copy] F.dragenter@fp[|copy] T.dragleave@p[|none] F.dragenter@ft[|copy] F.dragleave@fp[|none] F.drop@ft[hello|copy] F.input@ftinsertFromDrop T.dragend@#text[|copy]\",\"fxhello\"]"
+                "from frame: [\"F.mousedown@fp F.dragstart@#text[frame|none] F.dragenter@fp[|copy] T.dragenter@t[|copy] F.dragleave@fp[|none] T.drop@t[frame|copy] T.input@tinsertFromDrop F.dragend@#text[|copy]\",\"xyframe\"]")
+              (remove "" lines :test #'string=))))

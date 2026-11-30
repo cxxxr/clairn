@@ -793,12 +793,12 @@ of the line before it.  NIL when there is no such caret."
 
 ;;; ---- the user's input
 
-(defun edit-host-input (host input-type data function)
+(defun edit-host-input (host input-type data function &optional transfer)
   "The user edits HOST: beforeinput (it can be canceled), FUNCTION does
-the edit, and input."
-  (when (fire-input-event host "beforeinput" input-type data)
+the edit, and input.  TRANSFER: their dataTransfer."
+  (when (fire-input-event host "beforeinput" input-type data transfer)
     (funcall function)
-    (fire-input-event host "input" input-type data))
+    (fire-input-event host "input" input-type data transfer))
   t)
 
 (defun editing-key (host key &key ctrl shift alt meta)

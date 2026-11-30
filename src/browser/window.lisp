@@ -1715,7 +1715,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
            ;; document of the frame that was pressed)
            (let* ((view (view-of-frame browser frame))
                   ;; on the selected text: it may be dragged (BROWSER-DRAG)
-                  (drag (and view (null frame) (not shift) (eql count 1)
+                  (drag (and view (not shift) (eql count 1)
                              (selected-text-at view node x y)))
                   (select (and view (not drag)
                                (start-selection view node x y count shift))))
@@ -1749,9 +1749,13 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                       (browser-window browser))
              (let ((node (pointer-node browser x y)))
                (cond
+                 ((getf press :canceled)
+                  ;; (a drag canceled with Escape: no mouseup or click)
+                  nil)
                  ((getf press :dragging)
                   ;; the dragged text is dropped there (no mouseup or click)
-                  (let* ((view (top-view browser))
+                  (let* ((view (or (and node (view-of-frame browser (pressed-frame browser node)))
+                                   (top-view browser)))
                          (control (and node (form-control-around node)))
                          (index (and control (clairn.script:text-control-p control)
                                      (control-index view control x y))))
@@ -1767,10 +1771,13 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                                                :count (getf press :count)
                                                :ctrl ctrl :shift shift :alt alt :meta meta)
                   (let ((drag (getf press :drag)))
-                    (when drag
+                    (when (and drag (= x (first drag)) (= y (second drag)))
                       ;; a click on the selected text: the selection
-                      ;; collapses there
-                      (clairn.script:user-select-at window (third drag) (fourth drag))
+                      ;; collapses there (as Chrome, only when the pointer
+                      ;; did not move)
+                      (if (clairn.dom:element-p (third drag))
+                          (clairn.script:user-control-select-at window (third drag) (fourth drag))
+                          (clairn.script:user-select-at window (third drag) (fourth drag)))
                       (return-from browser-mouse-up (take-selection-redraw browser))))))))
            nil))
         (:link
@@ -1852,17 +1859,32 @@ that line (TEXT-POSITION-AT)."
 
 (defun selected-text-at (view node x y)
   "When the press at NODE (X, Y in the window) is on the selected text of
-the document of VIEW: the text node and the character offset there, as
-a list."
-  (let ((window (frame-view-window view)))
-    (when (and window node (not (form-control-around node)))
-      (multiple-value-bind (text offset) (page-text-position view x y)
-        (when (and text
-                   (do ((n text (clairn.dom:node-parent n)))
-                       ((null n) nil)
-                     (when (eq n node) (return t)))
-                   (clairn.script:user-point-in-selection-p window text offset))
-          (list text offset))))))
+the document of VIEW (the character drawn there is selected, as Chrome):
+the text node (or the text control) and the place nearest to it (where a
+click collapses the selection), as a list."
+  (let ((window (frame-view-window view))
+        (control (and node (form-control-around node))))
+    (cond
+      ((null window) nil)
+      ((and control (clairn.script:text-control-p control))
+       ;; the selected text of a text control
+       (let ((under (let ((clairn.layout:*char-under-point* t))
+                      (control-index view control x y)))
+             (index (control-index view control x y)))
+         (and under index
+              (clairn.script:user-point-in-control-selection-p window control under)
+              (list control index))))
+      ((and node (not control))
+       (multiple-value-bind (under-text under) (let ((clairn.layout:*char-under-point* t))
+                                                 (page-text-position view x y))
+         (multiple-value-bind (text offset) (page-text-position view x y)
+           (when (and text under-text
+                      (do ((n under-text (clairn.dom:node-parent n)))
+                          ((null n) nil)
+                        (when (eq n node) (return t)))
+                      (clairn.script:user-point-in-selection-p window under-text under))
+             (list text offset)))))
+      (t nil))))
 
 (defun start-selection (view node x y count shift)
   "The main button was pressed at NODE (X, Y in the window) and the page
@@ -2303,6 +2325,18 @@ strip).  Two values: true when EVENT was for them, and the result."
             (setf (browser-url-focus browser) t
                   (browser-url-text browser) (browser-url browser))
             t)
+           ((getf (browser-press browser) :dragging)
+            ;; while text is dragged the keys go to the drag: Escape
+            ;; cancels it (as Chrome), the others do nothing
+            (when (eq name :escape)
+              (let ((press (browser-press browser)))
+                (setf (getf (browser-press browser) :dragging) nil
+                      (getf (browser-press browser) :canceled) t)
+                (clairn.script:user-drag-cancel (getf press :window)
+                                                (if *pointer* (car *pointer*) 0)
+                                                (- (if *pointer* (cdr *pointer*) 0)
+                                                   +toolbar-height+))))
+            nil)
            ((or (and ctrl (eq name :r)) (eq name :f5)) (browser-reload browser) t)
            ((and alt (eq name :left)) (browser-back browser) t)
            ((and alt (eq name :right)) (browser-forward browser) t)
