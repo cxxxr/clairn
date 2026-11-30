@@ -3723,6 +3723,21 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest pointer-over-a-frame-is-over-its-iframe-in-the-page
+  ;; as Chrome (its log): each document has what the pointer is over, in
+  ;; the page the iframe; coming into the frame, the page's events come
+  ;; first, then the frame's; leaving it, the frame's first; the
+  ;; relatedTarget is in the same document (none from another);
+  ;; mouseenter and mouseleave go to the document too
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0'><div style='height:50px'></div><iframe id=f style='border:3px solid;padding:5px;width:200px;height:100px;margin:0;display:block' srcdoc='<body style=&#39;margin:0&#39;><p id=fp style=&#39;margin:5px 0;height:20px&#39;>p</p><div style=&#39;height:300px&#39;></div>'></iframe><textarea id=t></textarea><div style='height:2000px'></div><script>var log=[];function lab(e) { return e.id || e.nodeName; }function add(doc, pre) { for (const k of ['mouseover','mouseout','mouseenter','mouseleave','mousemove']) doc.addEventListener(k, e => log.push(pre+'.'+e.type+'@'+lab(e.target)+'('+e.clientX+','+e.clientY+')'+(e.relatedTarget ? '>'+lab(e.relatedTarget) : '')), true); }add(document, 'T'); f.onload = () => add(f.contentDocument, 'F');</script>")
+                '("mouse-move 600 300" "eval log.length = 0; ''" "mouse-move 20 100" "mouse-move 20 60"
+                  "mouse-move 40 135" "mouse-move 30 210"
+                  "eval log.filter(s => !/mousemove/.test(s)).join(' ')"))))
+    (is-equal '("T.mouseout@DIV(20,64)>f T.mouseleave@DIV(20,64)>f T.mouseover@f(20,64)>DIV T.mouseenter@f(20,64)>DIV F.mouseover@fp(12,6) F.mouseenter@#document(12,6) F.mouseenter@HTML(12,6) F.mouseenter@BODY(12,6) F.mouseenter@fp(12,6) F.mouseout@fp(12,-34) F.mouseleave@fp(12,-34) F.mouseleave@BODY(12,-34) F.mouseleave@HTML(12,-34) F.mouseleave@#document(12,-34) T.mouseout@f(20,24)>DIV T.mouseleave@f(20,24)>DIV T.mouseover@DIV(20,24)>f T.mouseenter@DIV(20,24)>f T.mouseout@DIV(40,99)>f T.mouseleave@DIV(40,99)>f T.mouseover@f(40,99)>DIV T.mouseenter@f(40,99)>DIV F.mouseover@DIV(32,41) F.mouseenter@#document(32,41) F.mouseenter@HTML(32,41) F.mouseenter@BODY(32,41) F.mouseenter@DIV(32,41) F.mouseout@DIV(22,116) F.mouseleave@DIV(22,116) F.mouseleave@BODY(22,116) F.mouseleave@HTML(22,116) F.mouseleave@#document(22,116) T.mouseout@f(30,174)>t T.mouseleave@f(30,174)>t T.mouseover@t(30,174)>f T.mouseenter@t(30,174)>f")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest mouse-events-in-a-frame-have-the-frame-s-coordinates
   ;; as Chrome (its log): clientX and clientY of the mouse events of a
   ;; frame's document are in the frame's viewport (from the content box

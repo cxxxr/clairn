@@ -1254,22 +1254,31 @@ its value (a string).  The list closes.  True when there is such an option."
         (choose-option select option)
         t))))
 
-(defun set-hover-target (window node x y &key ctrl shift alt meta)
-  "The pointer is over NODE now: hover state and the mouse events of
-moving (with the buttons that are held: a drag).  While an element has
-captured the pointer, the events go to it and the hover state stays.
-True when the hover state of an element changed."
+(defun hover-targets (element)
+  "As Chrome, what the pointer is over in each document when it is over
+ELEMENT: (window . element) from the page down to the frame whose document
+ELEMENT is in; in each document above, the iframe (when ELEMENT is NIL:
+none)."
+  (when element
+    (let* ((window (node-frame-window element))
+           (targets (list (cons window element))))
+      (loop for w = window then parent
+            for parent = (wdata :parent-window w)
+            for frame = (wdata :frame-element w)
+            repeat 16
+            while (and parent frame (connected-p frame))
+            do (push (cons parent frame) targets))
+      targets)))
+
+(defun change-hover (window new x y)
+  "The pointer is over NEW (or no element) in the document of WINDOW now:
+its hover state and the mouseout, mouseover, mouseleave and mouseenter
+events of WINDOW (as Chrome, the relatedTarget is in the same document;
+mouseenter and mouseleave go to the document too when the pointer comes
+into it or leaves it).  True when the hover state of an element changed."
   (with-window (window)
-    (fire-pending-capture window)
-    (let* ((buttons (or (wdata :buttons window) 0))
-           ;; (as Chrome, a range field whose thumb is dragged keeps the pointer)
-           (capture (or (pointer-capture-target window)
-                        (and (logtest buttons 1) (first (wdata :range-drag window)))))
-           (new (or capture
-                    (let ((e (event-target-element node)))
-                      (and e (not (inert-p e)) e))))
-           (old (wdata :hover window))
-           (changed nil))
+    (let ((old (wdata :hover window))
+          (changed nil))
       (when (and old (not (connected-p old))) (setf old nil))
       (unless (eq new old)
         (let ((old-chain (and old (flat-tree-element-chain old)))
@@ -1293,28 +1302,78 @@ True when the hover state of an element changed."
                 (when a (invalidate :state a))
                 (when b (invalidate :state b))
                 (unless (or a b) (invalidate :state (or new old))))))
-          (when old
-            (dispatch-mouse-event window "pointerout" old x y :related new)
-            (dispatch-mouse-event window "mouseout" old x y :related new)
-            (dolist (e old-chain)
-              (unless (member e new-chain)
-                (dispatch-mouse-event window "mouseleave" e x y :related new :bubbles nil
-                                                                :cancelable nil))))
-          (when new
-            (dispatch-mouse-event window "pointerover" new x y :related old)
-            (dispatch-mouse-event window "mouseover" new x y :related old)
-            (dolist (e (reverse new-chain))
-              (unless (member e old-chain)
-                (dispatch-mouse-event window "mouseenter" e x y :related old :bubbles nil
-                                                                :cancelable nil))))))
-      (when (and new (type-listened-p (intern-name "pointermove")))
-        (dispatch-mouse-event window "pointermove" new x y :button -1 :buttons buttons
-                                                           :ctrl ctrl :shift shift :alt alt
-                                                           :meta meta))
-      (when (and new (type-listened-p (intern-name "mousemove")))
-        (dispatch-mouse-event window "mousemove" new x y :buttons buttons
-                                                         :ctrl ctrl :shift shift :alt alt
-                                                         :meta meta))
+          (flet ((boundary (type e related bubbles)
+                   (dispatch-mouse-event window type e x y :related related :bubbles bubbles
+                                                           :cancelable bubbles))
+                 (document-boundary (type e related)
+                   ;; (at the document: no element to say where it is)
+                   (let ((document (node-owner e)))
+                     (when (document-p document)
+                       (dispatch-event document
+                                       (make-js-event "MouseEvent" type
+                                                      :composed t
+                                                      :fields (mouse-event-fields
+                                                               e x y :related related)))))))
+            (when old
+              (boundary "pointerout" old new t)
+              (boundary "mouseout" old new t)
+              (dolist (e old-chain)
+                (unless (member e new-chain)
+                  (boundary "mouseleave" e new nil)))
+              (unless new (document-boundary "mouseleave" old new)))
+            (when new
+              (boundary "pointerover" new old t)
+              (boundary "mouseover" new old t)
+              (unless old (document-boundary "mouseenter" new old))
+              (dolist (e (reverse new-chain))
+                (unless (member e old-chain)
+                  (boundary "mouseenter" e old nil)))))))
+      changed)))
+
+(defun tree-listened-p (window type)
+  "True when a listener for TYPE may be in the frame tree of WINDOW (a
+script of a window adds those of the documents of the others too)."
+  (let ((name (intern-name type)))
+    (some (lambda (w) (let ((*window* w)) (type-listened-p name)))
+          (frame-tree-windows window))))
+
+(defun set-hover-target (window node x y &key ctrl shift alt meta)
+  "The pointer is over NODE now (of the document of WINDOW or of a frame
+in it): hover state and the mouse events of moving (with the buttons that
+are held: a drag).  While an element has
+captured the pointer, the events go to it and the hover state stays.  As
+Chrome, each document has what the pointer is over: in those above the
+frame, its iframe; the documents that the pointer leaves have their
+events first, those it comes into after, from the page down.  True when
+the hover state of an element changed."
+  (with-window (window)
+    (fire-pending-capture window)
+    (let* ((buttons (or (wdata :buttons window) 0))
+           ;; (as Chrome, a range field whose thumb is dragged keeps the pointer)
+           (capture (or (pointer-capture-target window)
+                        (and (logtest buttons 1) (first (wdata :range-drag window)))))
+           (new (or capture
+                    (let ((e (event-target-element node)))
+                      (and e (not (inert-p e)) e))))
+           (targets (hover-targets new))
+           (changed nil))
+      ;; (the frames left, the innermost first)
+      (dolist (w (reverse (frame-tree-windows window)))
+        (when (and (wdata :hover w) (not (assoc w targets)))
+          (when (change-hover w nil x y) (setf changed t))))
+      (dolist (target targets)
+        (when (change-hover (car target) (cdr target) x y) (setf changed t)))
+      (when new
+        (let ((w (node-frame-window new)))
+          (with-window (w)
+            (when (tree-listened-p w "pointermove")
+              (dispatch-mouse-event w "pointermove" new x y :button -1 :buttons buttons
+                                                              :ctrl ctrl :shift shift :alt alt
+                                                              :meta meta))
+            (when (tree-listened-p w "mousemove")
+              (dispatch-mouse-event w "mousemove" new x y :buttons buttons
+                                                          :ctrl ctrl :shift shift :alt alt
+                                                          :meta meta)))))
       (when (and (logtest buttons 1) (wdata :range-drag window))
         (range-drag window x))
       changed)))

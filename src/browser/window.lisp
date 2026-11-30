@@ -992,7 +992,12 @@ the button held (BROWSER-PRESS), whose frame has the mouse events."
     (when (and pending window)
       (destructuring-bind (x y &optional ctrl shift alt meta) (rest pending)
         (clairn.script:set-hover-target window (or (pressed-frame-node browser press x y)
-                                                   (node-at browser x y))
+                                                   (node-at browser x y)
+                                                   ;; (as Chrome, where no box is:
+                                                   ;; the root element)
+                                                   (and (>= y (browser-view-top browser))
+                                                        (clairn.dom:document-element
+                                                         (page-document (browser-page browser)))))
                                         x (- y (browser-view-top browser))
                                         :ctrl ctrl :shift shift :alt alt :meta meta)))))
 
