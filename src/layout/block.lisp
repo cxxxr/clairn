@@ -553,11 +553,24 @@ vertically: a one-line text field, a button, a drop-down list."
                                '("checkbox" "radio" "range" "color" "file" "hidden" "image")
                                :test #'string=)))))))
 
+(defun text-field-box-p (box)
+  "True for the box of an input element that is a text field (not a button)."
+  (let ((node (box-node box)))
+    (and (null (box-pseudo box))
+         (html-element-named node "input")
+         (not (member (ascii-downcase (or (get-attribute node "type") "text"))
+                      '("button" "submit" "reset")
+                      :test #'string=)))))
+
 (defun center-control-contents (box height content-height)
   "The contents of a one-line form control are in the middle of its
-content box of HEIGHT (as Chrome's inner editor and button contents)."
+content box of HEIGHT (as Chrome's inner editor and button contents).
+As Chrome, the contents of a button or a drop-down list that overflow
+its content box start at its top (safe centering); a text field's inner
+editor stays in the middle."
   (when (and (/= height content-height) (vertically-centered-control-p box))
-    (shift-cell-contents box (/ (- height content-height) 2))))
+    (let ((dy (/ (- height content-height) 2)))
+      (shift-cell-contents box (if (text-field-box-p box) dy (max 0d0 dy))))))
 
 (defun rendered-legend (box)
   "The rendered legend of the fieldset BOX: the first child that is a

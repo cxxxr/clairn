@@ -653,11 +653,17 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
               (- (+ (box-border-bottom box) (box-padding-bottom box) 4d0))
               0d0)))
       ((and (member (box-kind box) '(:inline-block))
+            ;; (as Chrome: a textarea sits on its bottom margin edge)
+            (not (and (null (box-pseudo box)) (html-element-named (box-node box) "textarea")))
             (or (eq (sref (box-style box) +overflow-x+) :visible)
                 ;; a form control sits on the baseline of its text
                 (html-element-named (box-node box) "input" "button" "select"))
             (last-baseline-of box))
        (+ margin-top (last-baseline-of box)))
+      ((and (eq (box-kind box) :inline-block) (null (box-pseudo box))
+            (html-element-named (box-node box) "button"))
+       ;; as Chrome: a button with no line sits on the bottom of its content box
+       (+ margin-top (- (box-height box) (box-border-bottom box) (box-padding-bottom box))))
       ((and (member (box-kind box) '(:inline-table :inline-flex :inline-grid))
             (box-baseline box))
        (+ margin-top (box-baseline box)))
@@ -669,13 +675,14 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
          (line-baseline (lastcar (box-lines box))))
         (t
          ;; (as Chrome: a flex, grid or table child gives its baseline, a
-         ;; block child that clips its overflow none)
+         ;; block child that clips its overflow its bottom margin edge)
          (dolist (child (reverse (box-children box)) nil)
            (when (in-flow-block-p child)
              (let ((inner (case (box-kind child)
                             (:block
-                             (and (eq (sref (box-style child) +overflow-x+) :visible)
-                                  (last-baseline-of child)))
+                             (if (eq (sref (box-style child) +overflow-x+) :visible)
+                                 (last-baseline-of child)
+                                 (+ (box-height child) (box-margin-bottom child))))
                             ((:flex :grid :table)
                              (or (box-baseline child) (box-first-baseline child))))))
                (when inner (return (+ (box-y child) inner)))))))))

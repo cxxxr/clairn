@@ -1,0 +1,14 @@
+<!doctype html><meta charset=utf-8><title>the baselines of buttons, drop-down lists and textareas</title>
+<style>body{margin:0;font:16px sans-serif} div{margin:6px 0}</style>
+<!-- an empty button sits on the bottom of its content box -->
+<div>x <button></button> <button style="width:40px;height:40px"></button> <button style="width:40px;height:40px;padding:5px;border-width:4px"></button> <span style="display:inline-block;width:40px;height:40px;background:#ccc"></span> y</div>
+<!-- the contents of a button or a select too short for them start at its top -->
+<div>x <button style="height:10px">h10</button> <input type=button style="height:10px" value="h10"> <select style="height:10px"><option>h10</select> <button style="height:10px;font-size:30px">big</button> <button style="height:30px;font-size:30px;padding:0">big</button> y</div>
+<!-- a text field's inner editor stays in the middle -->
+<div>x <input style="height:10px" value="h10"> y</div>
+<!-- a textarea sits on its bottom margin edge -->
+<div>x <textarea></textarea> <textarea rows=4>a</textarea> <textarea style="padding:10px;overflow:visible"></textarea> y</div>
+<div style="font-size:30px">x <textarea style="font-size:10px">a</textarea> y</div>
+<!-- a last block child that clips its overflow gives its bottom margin edge -->
+<div>x <span style="display:inline-block"><div>a</div><div style="overflow:hidden;height:30px">b</div></span> y</div>
+<div>x <span style="display:inline-block;padding-bottom:20px;background:#ccc"><div>a</div><div style="overflow:hidden;height:30px;margin-bottom:7px">b</div><div style="position:absolute">abs</div></span> y</div>

@@ -110,7 +110,7 @@ input:not([type]), input[type=text i], input[type=search i], input[type=email i]
 input[type=url i], input[type=tel i], input[type=password i], input[type=number i] {
   white-space: pre; overflow: hidden }
 textarea { font-family: monospace; white-space: pre-wrap; overflow-wrap: break-word;
-           padding: 2px; border-width: 1px; border-style: solid; vertical-align: text-bottom;
+           padding: 2px; border-width: 1px; border-style: solid;
            overflow: auto }
 select { background-color: buttonface; border: 1px solid light-dark(#767676, #858585);
          white-space: pre;

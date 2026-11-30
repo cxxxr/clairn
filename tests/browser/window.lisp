@@ -1769,3 +1769,20 @@ String(n)"))))
                                (and (eq (svref item 0) :rrect)
                                     (= (clairn.css:color-r (svref item 5)) 120)))
                              items))))))))
+
+#-clysm
+(deftest inline-block-baselines-of-controls
+  ;; as Chrome: an empty button sits on the bottom of its content box; the
+  ;; text of a button too short for it starts at its top (not centered
+  ;; above it); a textarea sits on its bottom margin edge; a last block
+  ;; child that clips its overflow gives its bottom margin edge
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px sans-serif'>
+<div><span id=r1 style='display:inline-block;width:40px;height:40px'></span><button id=b style='width:40px;height:40px;margin:0'></button></div>
+<div><span id=s>x</span><button id=t style='font:inherit;padding:0;border:0;margin:0;height:10px'>x</button></div>
+<div><span id=r2 style='display:inline-block;width:10px;height:10px'></span><textarea id=a style='margin:0'>a</textarea></div>
+<div><span id=r3 style='display:inline-block;width:10px;height:10px'></span><span id=o style='display:inline-block;padding-bottom:20px'><div>a</div><div style='overflow:hidden;height:30px;margin-bottom:7px'>b</div></span></div>")))
+    (is-equal "3 0 0 20"
+              (browser-js browser "function r(id) { return document.getElementById(id).getBoundingClientRect() }
+[r('b').top - r('r1').top, r('t').top - r('s').top, r('a').bottom - r('r2').bottom,
+ r('o').bottom - r('r3').bottom].join(' ')"))))
