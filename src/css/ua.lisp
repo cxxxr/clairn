@@ -385,14 +385,15 @@ ELEMENT."
                   (add "font-size" (ecase value
                                      (1 :x-small) (2 :small) (3 :medium) (4 :large)
                                      (5 :x-large) (6 :xx-large) (7 :xxx-large)))))))))
-      ;; dimensions
+      ;; dimensions (not a canvas's: they are the size of its bitmap, its
+      ;; natural size, and its aspect ratio below)
       (when (is "table" "td" "th" "col" "colgroup" "img" "iframe" "embed" "object" "video"
-                "canvas" "input" "hr" "marquee" "source" "svg")
+                "input" "hr" "marquee" "source" "svg")
         (unless (and (is "td" "th" "col" "colgroup")
                      (equal (attr "width") "0"))
           (dimension "width" "width")))
       (when (is "table" "td" "th" "tr" "thead" "tbody" "tfoot" "img" "iframe" "embed" "object"
-                "video" "canvas" "input" "marquee" "source" "svg")
+                "video" "input" "marquee" "source" "svg")
         (dimension "height" "height"))
       (when (is "img" "video" "canvas")
         ;; width and height give the aspect ratio before the image loads

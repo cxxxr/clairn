@@ -1,0 +1,10 @@
+<!doctype html><meta charset=utf-8><title>canvas without scripting</title>
+<body style="margin:8px;font:16px/20px sans-serif">
+<!-- scripting is disabled (layout-diff runs without it): a canvas shows its fallback content;
+     its width and height attributes give only an aspect ratio -->
+<canvas id=a></canvas>
+<canvas id=b style="display:block"></canvas>
+<canvas id=c width=200 height=50 style="display:block">fallback <b id=t>text</b></canvas>
+<canvas id=d width=200 height=50 style="display:block;width:100px"></canvas>
+<div style="display:flex"><canvas id=e width=40 height=20 style="height:30px"></canvas><canvas id=f>x</canvas></div>
+</body>

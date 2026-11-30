@@ -35,7 +35,11 @@ SCROLL-TEXT-AREA).")
        (member (element-local-name node) names :test #'string=)))
 
 (defun replaced-element-p (element)
-  (or (html-element-named element "img" "video" "canvas" "iframe" "embed" "object" "audio")
+  (or (html-element-named element "img" "video" "iframe" "embed" "object" "audio")
+      ;; (when scripting is disabled a canvas is its fallback content, as
+      ;; Chrome: an ordinary element)
+      (and (html-element-named element "canvas")
+           (or (null *engine*) (clairn.css:engine-scripting *engine*)))
       (and (eq (clairn.dom:element-namespace element) :svg)
            (string= (element-local-name element) "svg"))
       (and (html-element-named element "input")
