@@ -312,6 +312,27 @@
     (is-equal #x0000FF (page-pixel browser 678 32))))
 
 #-clysm
+(deftest preserve-3d-orders-faces-by-depth
+  ;; in a 3D space (preserve-3d) the faces are painted and hit from the
+  ;; back to the front, not in tree order: the front of a cube is over
+  ;; its back; two planes that cross are cut where they meet; a face
+  ;; behind the plane of the box that preserves 3D is under its
+  ;; background (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0}.s{position:absolute;width:160px;height:160px;perspective:600px}.c{position:relative;width:160px;height:160px;transform-style:preserve-3d}.f{position:absolute;left:0;top:0;width:160px;height:160px}.p{position:absolute;left:20px;top:20px;width:120px;height:120px}</style>
+<div class=s style='left:40px;top:40px'><div class=c style='transform:rotateX(-25deg) rotateY(35deg)'><div id=fr class=f style='background:#f00;transform:translateZ(80px)'></div><div id=bk class=f style='background:#00f;transform:rotateY(180deg) translateZ(80px)'></div></div></div>
+<div class=s style='left:300px;top:40px'><div class=c><div id=p1 class=p style='background:#f00;transform:rotateY(40deg)'></div><div id=p2 class=p style='background:#00f;transform:rotateY(-40deg)'></div></div></div>
+<div class=s style='left:40px;top:300px'><div id=bg class=c style='background:#0f0;transform:rotateY(30deg)'><div id=in class=p style='background:#f00;transform:translateZ(-40px)'></div></div></div>")))
+    (is-equal #xFF0000 (page-pixel browser 170 150))
+    (is-equal "fr" (element-at browser 170 150))
+    (is-equal #xFF0000 (page-pixel browser 350 120))
+    (is-equal "p1" (element-at browser 350 120))
+    (is-equal #x0000FF (page-pixel browser 405 120))
+    (is-equal "p2" (element-at browser 405 120))
+    (is-equal #x00FF00 (page-pixel browser 120 380))
+    (is-equal "bg" (element-at browser 120 380))))
+
+#-clysm
 (deftest preserve-3d-flips-a-card
   ;; transform-style: preserve-3d keeps the faces of a card in its 3D
   ;; space: turned with the card (rotateY(180deg)) the front shows its

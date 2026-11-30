@@ -1500,7 +1500,7 @@ relative to the border box of its container: x0 y0 x1 y1."
 context CONTEXT and are not stacking contexts: *LATER-SCROLLBARS*."
   (let ((found '()))
     (dolist (layer layers found)
-      (multiple-value-bind (dx dy clips) (layer-placement layer context)
+      (multiple-value-bind (dx dy clips) (layer-placement (layer-box layer) context)
         (declare (ignore dx dy))
         (dolist (clip clips)
           (let ((clipper (first clip)))
@@ -1512,7 +1512,7 @@ context CONTEXT and are not stacking contexts: *LATER-SCROLLBARS*."
 at X, Y, each inside the boxes that clip it.  After the last layer that a
 box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
   (let ((placements (mapcar (lambda (layer)
-                              (multiple-value-list (layer-placement layer context)))
+                              (multiple-value-list (layer-placement (layer-box layer) context)))
                             layers))
         ;; (scroll container . the placement of the last layer it clips)
         (last '()))
@@ -1530,7 +1530,8 @@ box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
                                      (destructuring-bind (clipper cx cy) clip
                                        (emit-clip clipper (+ x cx) (+ y cy))))
                                    clips)))
-                 (paint-atomic layer (+ x dx) (+ y dy))
+                 (let ((*layer-piece* (and (consp layer) layer)))
+                   (paint-atomic (layer-box layer) (+ x dx) (+ y dy)))
                  (loop for (clipper cx cy) in (reverse clips)
                        for end in (reverse ends)
                        do (when (eq (cdr (assoc clipper last)) placement)
@@ -1548,6 +1549,7 @@ the border box of its container.)"
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
          (translucent nil) (masked nil) (scaled nil) (scrollbar nil) (clip-rect nil)
+         (piece nil)
          (*outlines* '()) (own-outline '())
          (*later-scrollbars* *later-scrollbars*))
     (when (or (and (realp opacity) (<= opacity 0)) (box-backface-hidden-p box))
@@ -1576,8 +1578,13 @@ the border box of its container.)"
       (when cx
         (setf clip-rect t)
         (emit :clip (+ x cx) (+ y cy) cw ch)))
-    (multiple-value-bind (negative others)
-        (if context (stacking-layers box) (values '() '()))
+    ;; a piece of a layer in a 3D space (cut where another crosses it)
+    (multiple-value-bind (px0 py0 px1 py1) (piece-of-box-p box)
+      (when px0
+        (setf piece t)
+        (emit :clip (+ x px0) (+ y py0) (- px1 px0) (- py1 py0))))
+    (multiple-value-bind (negative others behind)
+        (if context (stacking-layers box) (values '() '() '()))
       (when context
         (setf *later-scrollbars* (later-scrollbars others box)))
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
@@ -1597,6 +1604,8 @@ the border box of its container.)"
           ;; the box and everything in it show through the mask
           (setf masked t)
           (emit :layer (+ x mx) (+ y my) mw mh nil 1 mask)))
+      ;; (the layers of its 3D space behind its plane)
+      (paint-layers behind box x y)
       (unless inline                    ; (its fragments have them)
         (paint-box-decorations box x y)
         (paint-control box x y))
@@ -1645,6 +1654,7 @@ the border box of its container.)"
           (emit end)))
       (when masked (emit :unlayer))
       (when translucent (emit :unlayer)))
+    (when piece (emit :unclip))
     (when clip-rect (emit :unclip))
     (when scaled (emit scaled))
     (when fixed (emit :unfixed))))

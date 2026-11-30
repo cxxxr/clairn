@@ -32,7 +32,7 @@
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:box-scroll-limits #:scroll-container-at
-   #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement
+   #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement #:layer-box #:*layer-piece* #:piece-of-box-p
    #:text-position-at #:text-selection-rects #:control-text-index #:*char-under-point*
    #:control-selection-rects #:control-caret-rect #:control-vertical-index #:text-node-rects #:element-rects
    #:control-row-edge-index #:editable-caret-rect #:editable-vertical-place #:editable-row-edge-place
@@ -115,6 +115,11 @@
   ;; of a text or atomic fragment: its bidi embedding level (odd: right to
   ;; left)
   (level 0 :type fixnum))
+
+;; (here: dump.lisp binds it before stacking.lisp, where it is used)
+(defvar *layer-piece* nil
+  "While a piece of a layer in a 3D space (box x0 y0 x1 y1) is painted or
+hit: it (ORDER-3D-LAYERS).")
 
 (defvar *viewport-width* 1280d0)
 (defvar *viewport-left* 0d0
