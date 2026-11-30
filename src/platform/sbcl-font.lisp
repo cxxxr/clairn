@@ -306,6 +306,61 @@
                          (glyph-color glyph) t)))))))))
     glyph))
 
+;;; ---- the outlines of glyphs, stroked (strokeText of <canvas>)
+
+(cffi:defcfun ("FT_Get_Glyph" %ft-get-glyph) :int (slot :pointer) (glyph :pointer))
+(cffi:defcfun ("FT_Done_Glyph" %ft-done-glyph) :void (glyph :pointer))
+(cffi:defcfun ("FT_Glyph_Stroke" %ft-glyph-stroke) :int
+  (pglyph :pointer) (stroker :pointer) (destroy :uchar))
+(cffi:defcfun ("FT_Glyph_To_Bitmap" %ft-glyph-to-bitmap) :int
+  (pglyph :pointer) (mode :int) (origin :pointer) (destroy :uchar))
+(cffi:defcfun ("FT_Stroker_New" %ft-stroker-new) :int (library :pointer) (stroker :pointer))
+(cffi:defcfun ("FT_Stroker_Set" %ft-stroker-set) :void
+  (stroker :pointer) (radius :long) (cap :int) (join :int) (miter-limit :long))
+(cffi:defcfun ("FT_Stroker_Done" %ft-stroker-done) :void (stroker :pointer))
+
+(defun stroked-glyph (sized index line-width join miter-limit)
+  "The outline of glyph INDEX stroked LINE-WIDTH px wide (JOIN: :miter,
+:round, :bevel) as (values coverage width rows left top), or NIL (a
+bitmap face, an error)."
+  (let* ((face (sized-face-face sized)) (pointer (face-pointer face)))
+    (when (face-scalable face)
+      (set-face-size sized)
+      (when (zerop (%ft-load-glyph pointer index +ft-load-no-hinting+))
+        (let ((slot (cffi:mem-ref pointer :pointer 152)))
+          (when (sized-face-oblique sized) (%ft-oblique slot))
+          (when (sized-face-embolden sized) (%ft-embolden slot))
+          (cffi:with-foreign-objects ((pglyph :pointer) (pstroker :pointer))
+            (when (and (zerop (%ft-get-glyph slot pglyph))
+                       (zerop (%ft-stroker-new (ft-library) pstroker)))
+              (let ((stroker (cffi:mem-ref pstroker :pointer)))
+                (unwind-protect
+                     (progn
+                       (%ft-stroker-set stroker (round (* 32 line-width)) 0 ; butt
+                                        (case join (:round 0) (:bevel 1) (t 3)) ; miter: fixed
+                                        (round (* 65536 (max 1 miter-limit))))
+                       (when (and (zerop (%ft-glyph-stroke pglyph stroker 1))
+                                  (zerop (%ft-glyph-to-bitmap pglyph 0 (cffi:null-pointer) 1)))
+                         ;; an FT_BitmapGlyph: left, top and its FT_Bitmap
+                         (let* ((glyph (cffi:mem-ref pglyph :pointer))
+                                (rows (cffi:mem-ref glyph :uint 48))
+                                (width (cffi:mem-ref glyph :uint 52))
+                                (pitch (cffi:mem-ref glyph :int 56))
+                                (buffer (cffi:mem-ref glyph :pointer 64))
+                                (mode (cffi:mem-ref glyph :uint8 74))
+                                (coverage (make-octets (* width rows))))
+                           (unwind-protect
+                                (when (and (= mode 2) (not (cffi:null-pointer-p buffer)))
+                                  (dotimes (y rows)
+                                    (dotimes (x width)
+                                      (setf (aref coverage (+ (* y width) x))
+                                            (cffi:mem-aref buffer :uint8 (+ (* y pitch) x)))))
+                                  (values coverage width rows
+                                          (cffi:mem-ref glyph :int 40)
+                                          (cffi:mem-ref glyph :int 44)))
+                             (%ft-done-glyph glyph)))))
+                  (%ft-stroker-done stroker))))))))))
+
 ;;; ---- fonts
 
 (defstruct font-data

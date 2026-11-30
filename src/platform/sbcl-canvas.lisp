@@ -160,6 +160,39 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
           (incf pen (shaped-advance shaped)))))
     canvas))
 
+(defun canvas-stroke-text (canvas font string x baseline line-width join miter-limit)
+  "Draw the outline of the glyphs of STRING in black, a line LINE-WIDTH
+wide (JOIN: :miter, :round or :bevel); NIL when a glyph cannot be
+stroked (then nothing is drawn)."
+  (let ((pixels (canvas-pixels canvas))
+        (width (canvas-width canvas)) (height (canvas-height canvas))
+        (pen (coerce x 'double-float))
+        (by (round baseline))
+        (glyphs '()))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels))
+    (dolist (shaped (shape-text font string 0 (length string)))
+      (multiple-value-bind (coverage gw gh left top)
+          (stroked-glyph (shaped-sized shaped) (shaped-glyph shaped) line-width join miter-limit)
+        (cond (coverage
+               (push (list coverage gw gh
+                           (+ (round (+ pen (shaped-x-offset shaped))) left)
+                           (- (- by (round (shaped-y-offset shaped))) top))
+                     glyphs))
+              ((let ((glyph (render-glyph (shaped-sized shaped) (shaped-glyph shaped))))
+                 (glyph-coverage glyph))
+               ;; ink that cannot be stroked (a bitmap face)
+               (return-from canvas-stroke-text nil))))
+      (incf pen (shaped-advance shaped)))
+    (loop for (coverage gw gh gx gy) in glyphs
+          do (loop for row from (max 0 (- gy)) below (min gh (- height gy))
+                   do (loop for col from (max 0 (- gx)) below (min gw (- width gx))
+                            do (let ((c (aref coverage (+ (* row gw) col))))
+                                 (when (plusp c)
+                                   (let ((index (+ (* (+ gy row) width) gx col)))
+                                     (setf (aref pixels index)
+                                           (blend-pixel (aref pixels index) 0 0 0 c))))))))
+    t))
+
 (defun draw-color-glyph (canvas glyph sized pen baseline)
   "Draw a color bitmap glyph (BGRA, premultiplied) scaled to the font size."
   (let* ((pixels (canvas-pixels canvas))

@@ -116,6 +116,14 @@
     this.fill(ctx, r, g, b, a);
     ctx.fillText(text, x, Math.round(y));
   },
+  strokeText(ctx, font, text, x, y, width, join, miter) {
+    if (font !== ctx.clairnFont) { ctx.font = font; ctx.clairnFont = font; }
+    ctx.save();
+    ctx.strokeStyle = 'rgb(0,0,0)'; ctx.lineWidth = width;
+    ctx.lineJoin = join; ctx.miterLimit = miter;
+    ctx.strokeText(text, x, Math.round(y));
+    ctx.restore();
+  },
   drawImage(ctx, image, x, y, w, h) {
     const x0 = Math.round(x), y0 = Math.round(y);
     ctx.drawImage(image, x0, y0, Math.max(1, Math.round(x + w) - x0), Math.max(1, Math.round(y + h) - y0));
@@ -475,6 +483,15 @@ code points; NIL: all).  True when the file could be used."
            (if (and (= start 0) (= end (length string))) string (subseq string start end))
            x baseline r g b a)
   canvas)
+
+(defun canvas-stroke-text (canvas font string x baseline line-width join miter-limit)
+  "Draw the outline of the glyphs of STRING in black, a line LINE-WIDTH
+wide (JOIN: :miter, :round or :bevel); true when it is drawn."
+  (js:call (gfx) "strokeText" (canvas-context canvas) (font-data-css (font-data font))
+           string x baseline (coerce line-width 'double-float)
+           (case join (:round "round") (:bevel "bevel") (t "miter"))
+           (coerce miter-limit 'double-float))
+  t)
 
 (defun canvas-draw-image (canvas image x y w h)
   (js:call (gfx) "drawImage" (canvas-context canvas) (image-data image) x y w h)

@@ -3,32 +3,53 @@
 (in-package :clairn.canvas)
 
 ;;; ---- bitmaps: premultiplied RGBA, four octets a pixel
+;;;
+;;; The pixels are kept in tiles of +TILE+ x +TILE+, each made when
+;;; something is first drawn on it: a large canvas costs only what is
+;;; drawn on it.  A missing tile is transparent black.
 
-(defparameter *max-bitmap-pixels* (* 4096 4096)
-  "A canvas larger than this has no bitmap (as a browser that cannot allocate it).")
+(defconstant +tile-shift+ 7)
+(defconstant +tile+ 128)
+(defconstant +tile-octets+ (* 4 128 128))
 
-(defstruct (bitmap (:constructor %make-bitmap (width height data)))
+(defparameter *max-bitmap-side* 32767
+  "The longest side a canvas can have (as Chrome's).")
+(defparameter *max-bitmap-pixels* (* 32768 8192)
+  "A canvas larger than this has no bitmap (as Chrome's).")
+(defparameter *display-pixels* (* 4096 4096)
+  "A canvas larger than this is shown through a smaller image.")
+
+(defstruct (bitmap (:constructor %make-bitmap (width height tiles-x tiles)))
   (width 0 :type fixnum)
   (height 0 :type fixnum)
-  (data (make-octets 0) :type octets)
+  (tiles-x 0 :type fixnum)                 ; tiles in a row
+  (tiles #() :type simple-vector)          ; octets of each tile, or NIL
   (generation 0 :type fixnum)  ; counts the changes (wraps)
   (cached-image nil)           ; the platform image last made of it
   (cached-generation -1)
+  (cached-pixels nil)          ; what BITMAP-PIXELS last gave
+  (pixels-generation -1)
   (on-change nil)              ; called (without arguments) when it changes
   (empty t))                   ; nothing was drawn since it was made or cleared
 
+(defun bitmap-size-allowed-p (width height)
+  (and (<= width *max-bitmap-side*) (<= height *max-bitmap-side*)
+       (<= (* width height) *max-bitmap-pixels*)))
+
 (defun make-bitmap (width height)
   (let ((width (max 0 width)) (height (max 0 height)))
-    (when (> (* width height) *max-bitmap-pixels*)
+    (unless (bitmap-size-allowed-p width height)
       (setf width 0 height 0))
-    (%make-bitmap width height (make-octets (* 4 width height)))))
+    (let ((tx (ceiling width +tile+)) (ty (ceiling height +tile+)))
+      (%make-bitmap width height tx (make-array (* tx ty) :initial-element nil)))))
 
 (defun resize-bitmap (bitmap width height)
   "Give BITMAP a new size: every pixel becomes transparent black."
   (let ((fresh (make-bitmap width height)))
     (setf (bitmap-width bitmap) (bitmap-width fresh)
           (bitmap-height bitmap) (bitmap-height fresh)
-          (bitmap-data bitmap) (bitmap-data fresh)
+          (bitmap-tiles-x bitmap) (bitmap-tiles-x fresh)
+          (bitmap-tiles bitmap) (bitmap-tiles fresh)
           (bitmap-empty bitmap) t)
     (bitmap-changed bitmap)
     bitmap))
@@ -42,44 +63,82 @@
 (defun bitmap-empty-p (bitmap)
   (bitmap-empty bitmap))
 
+(declaim (inline tile-index tile-offset))
+(defun tile-index (bitmap x y)
+  "The index in the tiles of BITMAP of the tile of the pixel X Y."
+  (declare (fixnum x y))
+  (+ (* (ash y (- +tile-shift+)) (bitmap-tiles-x bitmap)) (ash x (- +tile-shift+))))
+
+(defun tile-offset (x y)
+  "Where the pixel X Y is in the octets of its tile."
+  (declare (fixnum x y))
+  (* 4 (+ (* (logand y (1- +tile+)) +tile+) (logand x (1- +tile+)))))
+
+(defun ensure-tile (bitmap index)
+  (or (svref (bitmap-tiles bitmap) index)
+      (setf (svref (bitmap-tiles bitmap) index) (make-octets +tile-octets+))))
+
+(defun bitmap-tile-count (bitmap)
+  "How many tiles of BITMAP have pixels (made since it was cleared)."
+  (count-if-not #'null (bitmap-tiles bitmap)))
+
 (declaim (inline div255))
 (defun div255 (x)
   "X / 255, rounded (X a fixnum, 0 <= X <= 255 * 255 * 255)."
   (declare (fixnum x))
   (floor (+ x 127) 255))
 
+(defun copy-premultiplied (bitmap out x y w h)
+  "Copy the premultiplied pixels of the rectangle X Y W H of BITMAP into
+OUT (W x H, already transparent black)."
+  (let ((bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
+        (tiles (bitmap-tiles bitmap)))
+    (loop for row from (max 0 (- y)) below (min h (- bh y))
+          for sy = (+ y row)
+          do (let ((col (max 0 (- x))) (end (min w (- bw x))))
+               (loop while (< col end)
+                     do (let* ((sx (+ x col))
+                               ;; the run of pixels in this tile
+                               (run (min (- end col) (- +tile+ (logand sx (1- +tile+)))))
+                               (tile (svref tiles (tile-index bitmap sx sy))))
+                          (when tile
+                            (let ((i (tile-offset sx sy)))
+                              (replace out tile :start1 (* 4 (+ (* row w) col))
+                                                :start2 i :end2 (+ i (* 4 run)))))
+                          (incf col run)))))
+    out))
+
+(defun unpremultiply (octets)
+  "OCTETS (premultiplied RGBA) made not premultiplied, in place."
+  (loop for o from 0 below (length octets) by 4
+        do (let ((a (aref octets (+ o 3))))
+             (when (and (plusp a) (< a 255))
+               (dotimes (k 3)
+                 (setf (aref octets (+ o k))
+                       (min 255 (floor (+ (* (aref octets (+ o k)) 255) (floor a 2)) a)))))))
+  octets)
+
 (defun bitmap-rgba (bitmap &optional (x 0) (y 0) (w (bitmap-width bitmap))
                              (h (bitmap-height bitmap)))
   "The pixels of the rectangle X Y W H of BITMAP, not premultiplied (as
 getImageData gives them); outside the bitmap they are transparent black."
-  (let ((out (make-octets (* 4 w h)))
-         (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
-         (data (bitmap-data bitmap)))
-    (loop for row from 0 below h
-          for sy = (+ y row)
-          when (< -1 sy bh)
-            do (loop for col from 0 below w
-                     for sx = (+ x col)
-                     when (< -1 sx bw)
-                       do (let* ((i (* 4 (+ (* sy bw) sx)))
-                                 (o (* 4 (+ (* row w) col)))
-                                 (a (aref data (+ i 3))))
-                            (cond ((= a 255)
-                                   (replace out data :start1 o :start2 i :end2 (+ i 4)))
-                                  ((plusp a)
-                                   (dotimes (k 3)
-                                     (setf (aref out (+ o k))
-                                           (min 255 (floor (+ (* (aref data (+ i k)) 255)
-                                                              (floor a 2))
-                                                           a))))
-                                   (setf (aref out (+ o 3)) a))))))
-    out))
+  (unpremultiply (copy-premultiplied bitmap (make-octets (* 4 w h)) x y w h)))
+
+(defun bitmap-pixels (bitmap)
+  "All the premultiplied pixels of BITMAP as one vector (to draw it as an
+image).  It is kept until BITMAP changes: it must not be changed."
+  (if (and (bitmap-cached-pixels bitmap)
+           (= (bitmap-pixels-generation bitmap) (bitmap-generation bitmap)))
+      (bitmap-cached-pixels bitmap)
+      (let ((w (bitmap-width bitmap)) (h (bitmap-height bitmap)))
+        (setf (bitmap-pixels-generation bitmap) (bitmap-generation bitmap)
+              (bitmap-cached-pixels bitmap)
+              (copy-premultiplied bitmap (make-octets (* 4 w h)) 0 0 w h)))))
 
 (defun put-rgba (bitmap octets w h dx dy &optional (x0 0) (y0 0) (x1 w) (y1 h))
   "Write the pixels OCTETS (W x H, not premultiplied) at DX DY: only the
 part X0..X1 x Y0..Y1 of them.  No compositing: the pixels are replaced."
-  (let ((bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
-        (data (bitmap-data bitmap)))
+  (let ((bw (bitmap-width bitmap)) (bh (bitmap-height bitmap)))
     (loop for row from (max 0 y0) below (min h y1)
           for ty = (+ dy row)
           when (< -1 ty bh)
@@ -87,11 +146,16 @@ part X0..X1 x Y0..Y1 of them.  No compositing: the pixels are replaced."
                      for tx = (+ dx col)
                      when (< -1 tx bw)
                        do (let* ((i (* 4 (+ (* row w) col)))
-                                 (o (* 4 (+ (* ty bw) tx)))
-                                 (a (aref octets (+ i 3))))
-                            (dotimes (k 3)
-                              (setf (aref data (+ o k)) (div255 (* (aref octets (+ i k)) a))))
-                            (setf (aref data (+ o 3)) a))))
+                                 (a (aref octets (+ i 3)))
+                                 (index (tile-index bitmap tx ty))
+                                 (tile (svref (bitmap-tiles bitmap) index)))
+                            (when (or tile (plusp a))
+                              (let ((tile (or tile (ensure-tile bitmap index)))
+                                    (o (tile-offset tx ty)))
+                                (dotimes (k 3)
+                                  (setf (aref tile (+ o k))
+                                        (div255 (* (aref octets (+ i k)) a))))
+                                (setf (aref tile (+ o 3)) a))))))
     (setf (bitmap-empty bitmap) nil)
     (bitmap-changed bitmap)))
 
@@ -108,9 +172,42 @@ part X0..X1 x Y0..Y1 of them.  No compositing: the pixels are replaced."
                      (setf (aref out (+ i 3)) a)))))
     out))
 
+(defun display-factor (bitmap)
+  "By how much the image that shows BITMAP is smaller than it (1: not)."
+  (let ((w (bitmap-width bitmap)) (h (bitmap-height bitmap)))
+    (loop for k from 1
+          when (<= (* (ceiling w k) (ceiling h k)) *display-pixels*)
+            return k)))
+
+(defun bitmap-display-rgba (bitmap k)
+  "The pixels of BITMAP made K times smaller (each the mean of K x K),
+not premultiplied: octets, width and height."
+  (let* ((bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
+         (w (ceiling bw k)) (h (ceiling bh k))
+         (out (make-octets (* 4 w h)))
+         (row-pixels (make-octets (* 4 bw)))
+         (sums (make-array (* 4 w) :initial-element 0)))
+    (dotimes (y h)
+      (fill sums 0)
+      (let ((rows (- (min bh (* (1+ y) k)) (* y k))))
+        (dotimes (r rows)
+          (fill row-pixels 0)
+          (copy-premultiplied bitmap row-pixels 0 (+ (* y k) r) bw 1)
+          (dotimes (sx bw)
+            (let ((o (* 4 (floor sx k))) (i (* 4 sx)))
+              (dotimes (c 4)
+                (incf (svref sums (+ o c)) (aref row-pixels (+ i c)))))))
+        (dotimes (x w)
+          (let ((n (* rows (- (min bw (* (1+ x) k)) (* x k)))))
+            (dotimes (c 4)
+              (setf (aref out (+ (* 4 (+ (* y w) x)) c))
+                    (min 255 (round (svref sums (+ (* 4 x) c)) n))))))))
+    (values (unpremultiply out) w h)))
+
 (defun bitmap-image (bitmap)
   "A platform image of BITMAP (made again only when it changed), or NIL
-when nothing was drawn on it."
+when nothing was drawn on it.  A bitmap larger than *DISPLAY-PIXELS* is
+shown through a smaller image."
   (cond ((or (bitmap-empty bitmap) (zerop (bitmap-width bitmap)) (zerop (bitmap-height bitmap)))
          nil)
         ((and (bitmap-cached-image bitmap)
@@ -120,8 +217,13 @@ when nothing was drawn on it."
          (setf (bitmap-cached-generation bitmap) (bitmap-generation bitmap)
                (bitmap-cached-image bitmap)
                (handler-case
-                (clairn.platform:make-image-from-rgba
-                 (bitmap-width bitmap) (bitmap-height bitmap) (bitmap-rgba bitmap)) (error () nil))))))
+                   (let ((k (display-factor bitmap)))
+                     (if (= k 1)
+                         (clairn.platform:make-image-from-rgba
+                          (bitmap-width bitmap) (bitmap-height bitmap) (bitmap-rgba bitmap))
+                         (multiple-value-bind (rgba w h) (bitmap-display-rgba bitmap k)
+                           (clairn.platform:make-image-from-rgba w h rgba))))
+                 (error () nil))))))
 
 ;;; ---- coverage masks
 
@@ -265,26 +367,40 @@ bitmap: a MASK, or NIL when nothing is covered."
                   (incf winding (if (< y0 y1) 1 -1)))))))))
     (if (eq rule :evenodd) (oddp winding) (/= winding 0))))
 
-;;; ---- masks of whole bitmaps (clips)
 
-(defun mask-to-full (mask width height)
-  "MASK as a WIDTH x HEIGHT vector of coverage (zero outside it)."
-  (let ((full (make-octets (* width height))))
-    (when mask
-      (dotimes (row (mask-height mask))
-        (replace full (mask-data mask)
-                 :start1 (+ (* (+ row (mask-y mask)) width) (mask-x mask))
-                 :start2 (* row (mask-width mask))
-                 :end2 (* (1+ row) (mask-width mask)))))
-    full))
+;;; ---- clips: masks (nothing passes outside them)
 
-(defun intersect-clip (clip full)
-  "The coverage that both CLIP (or NIL: everything) and FULL give."
-  (if (null clip)
-      full
-      (let ((out (make-octets (length full))))
-        (dotimes (i (length full) out)
-          (setf (aref out i) (div255 (* (aref clip i) (aref full i))))))))
+(declaim (inline mask-coverage))
+(defun mask-coverage (mask x y)
+  "The coverage of MASK at the pixel X Y (0 outside it)."
+  (declare (fixnum x y))
+  (let ((mx (- x (mask-x mask))) (my (- y (mask-y mask))))
+    (if (and (< -1 mx (mask-width mask)) (< -1 my (mask-height mask)))
+        (aref (mask-data mask) (+ (* my (mask-width mask)) mx))
+        0)))
+
+(defun empty-mask () (make-mask 0 0 0 0 (make-octets 0)))
+
+(defun intersect-clip (clip mask)
+  "The clip that both CLIP (a mask, or NIL: everything passes) and MASK (or
+NIL: nothing) let through."
+  (cond ((null mask) (empty-mask))
+        ((null clip) mask)
+        (t
+         (let ((x0 (max (mask-x clip) (mask-x mask))) (y0 (max (mask-y clip) (mask-y mask)))
+                (x1 (min (+ (mask-x clip) (mask-width clip)) (+ (mask-x mask) (mask-width mask))))
+                (y1 (min (+ (mask-y clip) (mask-height clip))
+                         (+ (mask-y mask) (mask-height mask)))))
+           (if (or (<= x1 x0) (<= y1 y0))
+               (empty-mask)
+               (let* ((w (- x1 x0)) (h (- y1 y0)) (data (make-octets (* w h))))
+                 (dotimes (row h)
+                   (dotimes (col w)
+                     (let ((px (+ x0 col)) (py (+ y0 row)))
+                       (setf (aref data (+ (* row w) col))
+                             (div255 (* (mask-coverage clip px py)
+                                        (mask-coverage mask px py)))))))
+                 (make-mask x0 y0 w h data)))))))
 
 ;;; ---- blur (shadows)
 
@@ -334,6 +450,12 @@ bitmap: a MASK, or NIL when nothing is covered."
                                         :destination-atop)
   "The operations that change the pixels outside what is drawn.")
 
+(defparameter *blend-operations*
+  '(:multiply :screen :overlay :darken :lighten :color-dodge :color-burn :hard-light
+    :soft-light :difference :exclusion :hue :saturation :color :luminosity)
+  "The blend modes (Compositing and Blending): drawn as source-over, with the
+color mixed with the one under it.")
+
 (declaim (inline porter-duff))
 (defun porter-duff (op sa da)
   "The factors Fa Fb (0..255) of the operation OP for the alphas SA DA."
@@ -352,22 +474,110 @@ bitmap: a MASK, or NIL when nothing is covered."
     (:lighter (values 255 255))
     (t (values 255 (- 255 sa)))))
 
+;;; the blend functions, of colors 0..1 (not premultiplied): CB the
+;;; backdrop, CS the source
+
+(defun blend-channel (op cb cs)
+  (flet ((multiply (b s) (* b s))
+         (screen (b s) (- (+ b s) (* b s))))
+    (flet ((hard-light (b s)
+             (if (<= s 0.5d0) (multiply b (* 2 s)) (screen b (- (* 2 s) 1)))))
+      (case op
+        (:multiply (multiply cb cs))
+        (:screen (screen cb cs))
+        (:overlay (hard-light cs cb))
+        (:darken (min cb cs))
+        (:lighten (max cb cs))
+        (:color-dodge (cond ((<= cb 0) 0d0)
+                            ((>= cs 1) 1d0)
+                            (t (min 1d0 (/ cb (- 1 cs))))))
+        (:color-burn (cond ((>= cb 1) 1d0)
+                           ((<= cs 0) 0d0)
+                           (t (- 1 (min 1d0 (/ (- 1 cb) cs))))))
+        (:hard-light (hard-light cb cs))
+        (:soft-light (if (<= cs 0.5d0)
+                         (- cb (* (- 1 (* 2 cs)) cb (- 1 cb)))
+                         (+ cb (* (- (* 2 cs) 1)
+                                  (- (if (<= cb 0.25d0)
+                                         (* (+ (* (- (* 16 cb) 12) cb) 4) cb)
+                                         (sqrt cb))
+                                     cb)))))
+        (:difference (abs (- cb cs)))
+        (:exclusion (- (+ cb cs) (* 2 cb cs)))
+        (t cs)))))
+
+(defun luminosity (r g b) (+ (* 0.3d0 r) (* 0.59d0 g) (* 0.11d0 b)))
+
+(defun clip-color (r g b)
+  (let ((l (luminosity r g b)) (n (min r g b)) (x (max r g b)))
+    (flet ((fix (c)
+             (when (< n 0) (setf c (+ l (/ (* (- c l) l) (- l n)))))
+             (when (> x 1) (setf c (+ l (/ (* (- c l) (- 1 l)) (- x l)))))
+             c))
+      (values (fix r) (fix g) (fix b)))))
+
+(defun set-luminosity (r g b l)
+  (let ((d (- l (luminosity r g b))))
+    (clip-color (+ r d) (+ g d) (+ b d))))
+
+(defun saturation (r g b) (- (max r g b) (min r g b)))
+
+(defun set-saturation (r g b s)
+  (let ((x (max r g b)) (n (min r g b)))
+    (if (> x n)
+        (flet ((f (c) (/ (* (- c n) s) (- x n))))
+          (values (f r) (f g) (f b)))
+        (values 0d0 0d0 0d0))))
+
+(defun blend-color (op br bg bb sr sg sb)
+  "The color of the blend mode OP for the backdrop BR BG BB and the source
+SR SG SB (0..1)."
+  (case op
+    (:hue (multiple-value-bind (r g b) (set-saturation sr sg sb (saturation br bg bb))
+            (set-luminosity r g b (luminosity br bg bb))))
+    (:saturation (multiple-value-bind (r g b) (set-saturation br bg bb (saturation sr sg sb))
+                   (set-luminosity r g b (luminosity br bg bb))))
+    (:color (set-luminosity sr sg sb (luminosity br bg bb)))
+    (:luminosity (set-luminosity br bg bb (luminosity sr sg sb)))
+    (t (values (blend-channel op br sr) (blend-channel op bg sg) (blend-channel op bb sb)))))
+
+(defun blend-mode-pixel (op sr sg sb sa dr dg db da)
+  "The premultiplied pixel (0..255) that the source SR SG SB SA over the
+backdrop DR DG DB DA gives with the blend mode OP."
+  (if (or (zerop sa) (zerop da))
+      ;; nothing to mix with: source-over
+      (let ((fb (- 255 sa)))
+        (values (+ sr (div255 (* dr fb))) (+ sg (div255 (* dg fb)))
+                (+ sb (div255 (* db fb))) (+ sa (div255 (* da fb)))))
+      (let ((as (/ sa 255d0)) (ab (/ da 255d0)))
+        (multiple-value-bind (r g b)
+            (blend-color op (/ dr (* 1d0 da)) (/ dg (* 1d0 da)) (/ db (* 1d0 da))
+                         (/ sr (* 1d0 sa)) (/ sg (* 1d0 sa)) (/ sb (* 1d0 sa)))
+          (flet ((channel (s d mixed)
+                   (max 0 (min 255 (round (+ (* s (- 1 ab)) (* d (- 1 as))
+                                             (* 255 as ab (max 0d0 (min 1d0 mixed)))))))))
+            (values (channel sr dr r) (channel sg dg g) (channel sb db b)
+                    (min 255 (+ sa (div255 (* da (- 255 sa)))))))))))
+
 (defun composite (bitmap mask paint op alpha clip)
-  "Draw PAINT where MASK covers BITMAP, through CLIP (a vector of coverage
-of the whole bitmap, or NIL), with the opacity ALPHA (0..255) and the
-operation OP.  PAINT: a vector #(r g b a) (premultiplied) or a function of
-a pixel's x y giving r g b a (premultiplied)."
-  (let* ((data (bitmap-data bitmap))
+  "Draw PAINT where MASK covers BITMAP, through CLIP (a mask, or NIL), with
+the opacity ALPHA (0..255) and the operation OP.  PAINT: a vector #(r g b
+a) (premultiplied) or a function of a pixel's x y giving r g b a
+(premultiplied)."
+  (let* ((tiles (bitmap-tiles bitmap))
          (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
          (unbounded (member op *unbounded-operations*))
+         (blend (member op *blend-operations*))
          (solid (and (vectorp paint) paint))
          (sr0 (if solid (svref solid 0) 0)) (sg0 (if solid (svref solid 1) 0))
          (sb0 (if solid (svref solid 2) 0)) (sa0 (if solid (svref solid 3) 0)))
     (when (or (zerop bw) (zerop bh) (and (null mask) (not unbounded)))
       (return-from composite nil))
     (flet ((pixel (px py coverage clip-coverage)
-             (let ((o (* 4 (+ (* py bw) px)))
-                   (m (div255 (* coverage alpha))))
+             (let* ((index (tile-index bitmap px py))
+                    (tile (svref tiles index))
+                    (o (tile-offset px py))
+                    (m (div255 (* coverage alpha))))
                (multiple-value-bind (sr sg sb sa)
                    (cond ((zerop m) (values 0 0 0 0))
                          (solid (values sr0 sg0 sb0 sa0))
@@ -375,33 +585,45 @@ a pixel's x y giving r g b a (premultiplied)."
                  (unless (= m 255)
                    (setf sr (div255 (* sr m)) sg (div255 (* sg m))
                          sb (div255 (* sb m)) sa (div255 (* sa m))))
-                 (let ((dr (aref data o)) (dg (aref data (+ o 1)))
-                       (db (aref data (+ o 2))) (da (aref data (+ o 3))))
-                   (multiple-value-bind (fa fb) (porter-duff op sa da)
-                     (let ((rr (min 255 (div255 (+ (* sr fa) (* dr fb)))))
-                           (rg (min 255 (div255 (+ (* sg fa) (* dg fb)))))
-                           (rb (min 255 (div255 (+ (* sb fa) (* db fb)))))
-                           (ra (min 255 (div255 (+ (* sa fa) (* da fb))))))
-                       (unless (= clip-coverage 255)
-                         (flet ((lerp (from to)
-                                  (+ from (round (* (- to from) clip-coverage) 255))))
-                           (setf rr (lerp dr rr) rg (lerp dg rg) rb (lerp db rb) ra (lerp da ra))))
-                       ;; (a premultiplied color has no channel above its alpha)
-                       (setf (aref data o) (min rr ra) (aref data (+ o 1)) (min rg ra)
-                             (aref data (+ o 2)) (min rb ra) (aref data (+ o 3)) ra))))))))
+                 (let ((dr (if tile (aref tile o) 0)) (dg (if tile (aref tile (+ o 1)) 0))
+                       (db (if tile (aref tile (+ o 2)) 0)) (da (if tile (aref tile (+ o 3)) 0)))
+                   (multiple-value-bind (rr rg rb ra)
+                       (if blend
+                           (blend-mode-pixel op sr sg sb sa dr dg db da)
+                           (multiple-value-bind (fa fb) (porter-duff op sa da)
+                             (values (min 255 (div255 (+ (* sr fa) (* dr fb))))
+                                     (min 255 (div255 (+ (* sg fa) (* dg fb))))
+                                     (min 255 (div255 (+ (* sb fa) (* db fb))))
+                                     (min 255 (div255 (+ (* sa fa) (* da fb)))))))
+                     (unless (= clip-coverage 255)
+                       (flet ((lerp (from to)
+                                (+ from (round (* (- to from) clip-coverage) 255))))
+                         (setf rr (lerp dr rr) rg (lerp dg rg) rb (lerp db rb) ra (lerp da ra))))
+                     ;; (a pixel that stays transparent needs no tile)
+                     (when (or tile (plusp ra))
+                       (let ((tile (or tile (ensure-tile bitmap index))))
+                         ;; (a premultiplied color has no channel above its alpha)
+                         (setf (aref tile o) (min rr ra) (aref tile (+ o 1)) (min rg ra)
+                               (aref tile (+ o 2)) (min rb ra) (aref tile (+ o 3)) ra)))))))))
       (if unbounded
-          (dotimes (py bh)
-            (dotimes (px bw)
-              (let ((clip-coverage (if clip (aref clip (+ (* py bw) px)) 255))
-                     (coverage (if (and mask
-                                        (< -1 (- px (mask-x mask)) (mask-width mask))
-                                        (< -1 (- py (mask-y mask)) (mask-height mask)))
-                                   (aref (mask-data mask)
-                                         (+ (* (- py (mask-y mask)) (mask-width mask))
-                                            (- px (mask-x mask))))
-                                   0)))
-                (when (plusp clip-coverage)
-                  (pixel px py coverage clip-coverage)))))
+          ;; every pixel of the tiles that have any, and those the mask
+          ;; covers (elsewhere a missing tile stays transparent)
+          (let ((tiles-x (bitmap-tiles-x bitmap)))
+            (dotimes (index (length tiles))
+              (let* ((x0 (* (mod index tiles-x) +tile+)) (y0 (* (floor index tiles-x) +tile+))
+                     (x1 (min bw (+ x0 +tile+))) (y1 (min bh (+ y0 +tile+))))
+                (unless (svref tiles index)
+                  (if mask
+                      (setf x0 (max x0 (mask-x mask)) y0 (max y0 (mask-y mask))
+                            x1 (min x1 (+ (mask-x mask) (mask-width mask)))
+                            y1 (min y1 (+ (mask-y mask) (mask-height mask))))
+                      (setf x1 x0)))
+                (loop for py from y0 below y1
+                      do (loop for px from x0 below x1
+                               do (let ((clip-coverage (if clip (mask-coverage clip px py) 255)))
+                                    (when (plusp clip-coverage)
+                                      (pixel px py (if mask (mask-coverage mask px py) 0)
+                                             clip-coverage))))))))
           (let ((mx (mask-x mask)) (my (mask-y mask))
                 (mw (mask-width mask)) (mdata (mask-data mask)))
             (loop for row from (max 0 (- my)) below (min (mask-height mask) (- bh my))
@@ -411,7 +633,7 @@ a pixel's x y giving r g b a (premultiplied)."
                                 (when (plusp coverage)
                                   (when clip
                                     (setf coverage (div255 (* coverage
-                                                              (aref clip (+ (* py bw) px))))))
+                                                              (mask-coverage clip px py)))))
                                   (when (plusp coverage)
                                     (pixel px py coverage 255)))))))))
     (setf (bitmap-empty bitmap) nil)

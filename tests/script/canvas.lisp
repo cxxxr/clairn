@@ -154,6 +154,86 @@ function clear() { x.reset(); }
     "false,true"
     "var m = x.measureText('Hi'); (m.actualBoundingBoxAscent > 10) + ',' + (m.fontBoundingBoxAscent > m.actualBoundingBoxDescent)" "true,true"))
 
+(deftest canvas-blend-modes
+  ;; rgba(30, 160, 220, 0.6) over rgba(200, 100, 50, 0.8); Chrome's pixels,
+  ;; each channel within 1
+  (js-all +canvas-page+
+    "function near(a, b) { a = a.split(':'); b = b.split(':'); return a.every(function (v, i) { return Math.abs(v - b[i]) <= 1; }) ? 'ok' : a.join(':'); }
+     function blend(op) { clear(); x.fillStyle = 'rgba(200, 100, 50, 0.8)'; x.fillRect(0, 0, 20, 20);
+       x.globalCompositeOperation = op; x.fillStyle = 'rgba(30, 160, 220, 0.6)'; x.fillRect(10, 10, 20, 20);
+       return px(15, 15) + '/' + px(25, 25) + '/' + px(5, 5); }
+     function check(op, want) { var got = blend(op).split('/'), want = want.split('/');
+       return got.map(function (g, i) { return near(g, want[i]); }).join('/'); }
+     x.globalCompositeOperation = 'multiply'; x.globalCompositeOperation" "multiply"
+    "check('multiply', '86:88:69:234/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('screen', '181:158:164:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('overlay', '155:120:91:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('darken', '89:107:72:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('lighten', '177:139:161:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('color-dodge', '191:189:179:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('color-burn', '74:60:55:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('hard-light', '98:128:150:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('soft-light', '161:116:95:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('difference', '161:87:135:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('exclusion', '167:126:141:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('hue', '98:133:149:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('saturation', '188:104:62:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('color', '88:138:160:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"
+    "check('luminosity', '179:110:74:235/30:160:220:153/200:100:50:204')" "ok/ok/ok"))
+
+(deftest canvas-filter
+  ;; rgb(200, 100, 50) through the filter; Chrome's pixels
+  (js-all +canvas-page+
+    "function near(a, b, d) { a = a.split(':'); b = b.split(':'); return a.every(function (v, i) { return Math.abs(v - b[i]) <= (d || 1); }) ? 'ok' : a.join(':'); }
+     function filtered(f) { clear(); x.filter = f; x.fillStyle = 'rgb(200, 100, 50)'; x.fillRect(10, 10, 20, 20); return px(15, 15); }
+     x.filter" "none"
+    "x.filter = 'blur(2px)  grayscale(50%)'; x.filter" "blur(2px)  grayscale(50%)"
+    "x.filter = 'bogus(1)'; x.filter = ''; x.filter" "blur(2px)  grayscale(50%)"
+    "x.save(); x.filter = 'none'; x.restore(); x.filter" "blur(2px)  grayscale(50%)"
+    "near(filtered('grayscale(100%)'), '118:118:118:255')" "ok"
+    "near(filtered('sepia(1)'), '165:147:114:255')" "ok"
+    "near(filtered('invert(1)'), '55:155:205:255')" "ok"
+    "near(filtered('brightness(50%)'), '100:50:25:255')" "ok"
+    "near(filtered('contrast(200%)'), '255:72:0:255')" "ok"
+    "near(filtered('saturate(3)'), '255:65:0:255')" "ok"
+    "near(filtered('hue-rotate(90deg)'), '50:146:35:255')" "ok"
+    "near(filtered('opacity(0.5)'), '201:100:50:127', 2)" "ok"
+    "near(filtered('url(#x) invert(1)'), '55:155:205:255')" "ok"
+    ;; blur spreads the edge out
+    "filtered('blur(2px)'); var a = px(10, 20).split(':')[3], b = px(9, 20).split(':')[3]; (a > 100 && a < 200) + ',' + (b > 60 && b < a)" "true,true"
+    ;; drop-shadow: the shape, and the shadow beside it
+    "filtered('drop-shadow(4px 4px 0 blue)'); px(15, 15) + ' ' + px(32, 32) + ' ' + px(9, 20)" "200:100:50:255 0:0:255:255 0:0:0:0"
+    "filtered('drop-shadow(rgba(0,0,255,0.5) 4px 4px)'); near(px(32, 32), '0:0:255:128')" "ok"))
+
+(deftest canvas-large
+  ;; a canvas larger than 4096 x 4096 has pixels; only what is drawn on is kept
+  (js-all "<!doctype html><canvas id=c width=5000 height=5000></canvas>
+<script>var x = c.getContext('2d');
+function px(px, py) { return Array.from(x.getImageData(px, py, 1, 1).data).join(':'); }</script>"
+    "x.fillStyle = 'red'; x.fillRect(4990, 4990, 10, 10); px(4995, 4995) + ' ' + px(10, 10)" "255:0:0:255 0:0:0:0"
+    "x.getImageData(4000, 4000, 1000, 1000).data.length" "4000000"
+    "c.width = 40000; c.height = 10; x.fillRect(0, 0, 1, 1); px(0, 0)" "0:0:0:0")
+  (let ((bitmap (clairn.canvas:make-bitmap 6000 6000))
+        (pixels (make-array 4 :element-type '(unsigned-byte 8) :initial-contents '(0 0 255 255))))
+    (clairn.canvas:put-rgba bitmap pixels 1 1 5999 5999)
+    (is-equal 1 (clairn.canvas:bitmap-tile-count bitmap))
+    ;; (shown smaller; images need the host's canvas on clysm)
+    #-clysm (is (clairn.canvas:bitmap-image bitmap))))
+
+#-clysm
+(deftest canvas-text-spacing-and-stroke
+  (js-all +canvas-page+
+    "x.font = '20px sans-serif'; var w0 = x.measureText('ab c').width; x.letterSpacing" "0px"
+    "x.letterSpacing = '10px'; x.letterSpacing + ' ' + Math.round(x.measureText('ab c').width - w0)" "10px 40"
+    ;; em: the font size when the text is drawn
+    "x.letterSpacing = '1em'; x.font = '10px sans-serif'; var w1 = x.measureText('ab c').width; x.letterSpacing = '0px'; Math.round(w1 - x.measureText('ab c').width)" "40"
+    "x.letterSpacing = '1.50px'; x.letterSpacing = '10%'; x.letterSpacing = ' 3px'; x.letterSpacing = '0'; x.letterSpacing" "1.5px"
+    "x.font = '20px sans-serif'; x.letterSpacing = '0px'; x.wordSpacing = '7px'; x.wordSpacing + ' ' + Math.round(x.measureText('ab c').width - w0)" "7px 7"
+    ;; the letters drawn apart
+    "function inked() { return Array.from(x.getImageData(25, 0, 30, 60).data).some(Boolean); } clear(); x.font = '20px sans-serif'; x.fillText('ii', 0, 30); var before = inked(); clear(); x.font = '20px sans-serif'; x.letterSpacing = '30px'; x.fillText('ii', 0, 30); before + ',' + inked()" "false,true"
+    ;; strokeText: the outline of an O, its inside empty (Chrome: rows 13-19 and 41-47)
+    "clear(); x.font = '40px sans-serif'; x.lineWidth = 4; x.strokeText('O', 10, 45); var cx = 10 + x.measureText('O').width / 2, ys = []; for (var yy = 0; yy < 60; yy++) ys.push(x.getImageData(cx, yy, 1, 1).data[3] > 128 ? 1 : 0); var s = ys.join(''); (s.match(/1+/g) || []).length + ',' + s.slice(25, 35)" "2,0000000000"))
+
 (deftest canvas-png
   ;; the PNG file inflates (chipz) to the filtered rows of the pixels
   (let ((bitmap (clairn.canvas:make-bitmap 3 2)))

@@ -10,8 +10,8 @@
   (:use :cl :clairn.util)
   (:export
    ;; bitmaps
-   #:bitmap #:bitmap-p #:make-bitmap #:bitmap-width #:bitmap-height #:bitmap-data
-   #:bitmap-generation #:bitmap-image #:bitmap-on-change #:bitmap-empty-p
+   #:bitmap #:bitmap-p #:make-bitmap #:bitmap-width #:bitmap-height
+   #:bitmap-pixels #:bitmap-tile-count #:bitmap-generation #:bitmap-image #:bitmap-on-change #:bitmap-empty-p
    #:resize-bitmap #:bitmap-rgba #:put-rgba #:image-premultiplied
    ;; the 2D context
    #:context #:context-p #:make-context #:context-bitmap #:context-owner
@@ -24,6 +24,10 @@
    #:set-line-dash #:global-alpha #:composite-operation #:context-font #:set-context-font
    #:text-align #:text-baseline #:text-direction #:shadow-blur #:shadow-color
    #:set-shadow-color #:shadow-offset-x #:shadow-offset-y #:image-smoothing
+   #:context-filter #:set-context-filter #:letter-spacing #:set-letter-spacing
+   #:word-spacing #:set-word-spacing
+   #:context-filter #:set-context-filter #:letter-spacing #:set-letter-spacing
+   #:word-spacing #:set-word-spacing
    #:save-state #:restore-state #:context-transform #:set-transform #:transform-by
    #:translate #:scale-by #:rotate-by #:reset-transform
    #:begin-path #:close-path #:move-to #:line-to #:quadratic-curve-to #:bezier-curve-to

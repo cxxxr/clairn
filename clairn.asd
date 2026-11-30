@@ -267,6 +267,7 @@
   :components ((:file "package")
                (:file "raster")
                (:file "path")
+               (:file "filter")
                (:file "context")
                (:file "png")))
 
