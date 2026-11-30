@@ -52,14 +52,163 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   owner
   pseudo)
 
+(defparameter *zero-length-properties*
+  '("top" "right" "bottom" "left" "inset" "inset-block" "inset-inline"
+    "inset-block-start" "inset-block-end" "inset-inline-start" "inset-inline-end"
+    "margin" "margin-top" "margin-right" "margin-bottom" "margin-left"
+    "margin-block" "margin-inline" "margin-block-start" "margin-block-end"
+    "margin-inline-start" "margin-inline-end"
+    "padding" "padding-top" "padding-right" "padding-bottom" "padding-left"
+    "padding-block" "padding-inline" "padding-block-start" "padding-block-end"
+    "padding-inline-start" "padding-inline-end"
+    "width" "height" "min-width" "min-height" "max-width" "max-height"
+    "inline-size" "block-size" "min-inline-size" "min-block-size"
+    "max-inline-size" "max-block-size" "flex" "flex-basis"
+    "gap" "row-gap" "column-gap" "grid-gap" "grid-row-gap" "grid-column-gap"
+    "border-width" "border-top-width" "border-right-width" "border-bottom-width"
+    "border-left-width" "border-radius" "border-top-left-radius"
+    "border-top-right-radius" "border-bottom-right-radius" "border-bottom-left-radius"
+    "border-spacing" "outline-width" "outline-offset" "text-indent" "letter-spacing"
+    "word-spacing" "column-width" "column-rule-width" "text-underline-offset"
+    "text-decoration-thickness" "scroll-margin" "scroll-padding" "translate"
+    "perspective" "box-shadow" "text-shadow")
+  "Properties where a 0 is a length, which a declaration then writes as 0px.")
+
+(defparameter *custom-ident-properties*
+  '("font-family" "font" "animation" "animation-name" "grid-area" "grid-row"
+    "grid-column" "grid-row-start" "grid-row-end" "grid-column-start"
+    "grid-column-end" "grid-template" "grid-template-areas" "grid-template-rows"
+    "grid-template-columns" "grid" "counter-reset" "counter-increment" "counter-set"
+    "list-style" "list-style-type" "container" "container-name" "view-transition-name"
+    "view-transition-class" "anchor-name" "position-anchor" "anchor-scope"
+    "scroll-timeline" "scroll-timeline-name" "view-timeline" "view-timeline-name"
+    "animation-timeline" "timeline-scope" "page" "font-palette" "content" "position-try"
+    "position-try-fallbacks")
+  "Properties whose identifiers may be names that keep their case.")
+
+(defparameter *names-keeping-functions*
+  '("counter" "counters" "attr" "local" "format" "env" "var" "url" "symbols")
+  "Functions whose identifiers keep their case.")
+
+(defun six-digit-number (n)
+  "N rounded to 6 significant digits, as Chrome keeps the numbers of a
+declaration (1234.5678 -> 1234.57)."
+  (if (or (integerp n) (= n (ffloor n)) (< (abs n) 1d-6) (> (abs n) 1d15))
+      n
+      (let* ((e (floor (log (abs n) 10d0)))
+             (scale (expt 10d0 (- 5 e))))
+        (/ (fround (* n scale)) scale))))
+
+(defun specified-calc (fn)
+  "calc() of absolute lengths and numbers as one length in px (calc(1px +
+2px) -> calc(3px)), as Chrome simplifies it; else NIL."
+  (let ((tree (clairn.css::parse-calc-function fn)))
+    (and tree
+         (clairn.css::calc-tree-has tree #'clairn.css::dim-p)
+         (not (clairn.css::calc-tree-has
+               tree (lambda (x)
+                      (not (or (realp x)
+                               (and (clairn.css::dim-p x)
+                                    (member (clairn.css::dim-unit x)
+                                            '(:px :cm :mm :q :in :pt :pc))))))))
+         (labels ((simple (x)
+                    (or (atom x)
+                        (and (member (car x) '(:+ :- :* :/))
+                             (every #'simple (rest x))))))
+           (simple tree))
+         (let ((v (clairn.css::eval-calc-tree tree nil)))
+           (and v
+                (list :fn "calc" (list* :dimension (six-digit-number v) "px")))))))
+
+(defun hash-color-values (hash)
+  "The component values of rgb() for the hex color HASH (a :hash token),
+or NIL."
+  (let ((color (handler-case (clairn.css::parse-color hash) (error () nil))))
+    (and (clairn.css::color-p color)
+         (clairn.css::component-values-from-string
+          (clairn.css::color-string color)))))
+
+(defun normalize-specified-values (name values)
+  "The component VALUES of the declaration NAME as Chrome writes them in
+cssText: function and unit names in lowercase (the transform functions
+as translateY), keywords in lowercase, 0 as 0px where it is a length,
+calc() of absolute lengths summed, hex colors as rgb(), numbers with 6
+significant digits and a space after commas.  A value with var() is kept."
+  (if (labels ((has-var (vs)
+                 (some (lambda (v)
+                         (and (consp v) (member (car v) '(:fn :block))
+                              (or (and (eq (car v) :fn)
+                                       (member (ascii-downcase (cadr v)) '("var" "env" "attr")
+                                               :test #'string=))
+                                  (has-var (cddr v)))))
+                       vs)))
+        (has-var values))
+      values
+      (let ((zero-px (member name *zero-length-properties* :test #'string=))
+            (keep-idents (member name *custom-ident-properties* :test #'string=))
+            (transform (member name '("transform" "-webkit-transform") :test #'string=)))
+        (labels ((comma-spaced (vs)
+                   ;; no space before a comma and one after it
+                   (let ((out '()))
+                     (loop for (v . rest) on vs
+                           do (cond ((and (eq v :ws) (eql (first rest) #\,)))
+                                    ((and (eq v :ws) (eq (first out) :ws)))
+                                    (t (push v out)
+                                       (when (and (eql v #\,) rest)
+                                         (push :ws out)))))
+                     (nreverse out)))
+                 (one (v top keep)
+                   (cond
+                     ((atom v) v)
+                     ((eq (car v) :ident)
+                      (if keep v (cons :ident (ascii-downcase (cdr v)))))
+                     ((eq (car v) :number)
+                      (if (and top zero-px (zerop (cdr v)))
+                          (list* :dimension 0 "px")
+                          (cons :number (six-digit-number (cdr v)))))
+                     ((eq (car v) :percentage) (cons :percentage (six-digit-number (cdr v))))
+                     ((eq (car v) :dimension)
+                      (list* :dimension (six-digit-number (cadr v)) (ascii-downcase (cddr v))))
+                     ((member (car v) '(:hash :id))
+                      (or (and (not keep) (first (hash-color-values v))) v))
+                     ((eq (car v) :fn)
+                      (let ((low (ascii-downcase (cadr v))))
+                        (or (and (string= low "calc") (specified-calc v))
+                            (let ((name (or (and transform
+                                                 (find low (mapcar #'cdr clairn.css::*transform-function-names*)
+                                                       :key #'ascii-downcase :test #'string=))
+                                            low))
+                                  (keep (or keep (member low *names-keeping-functions*
+                                                         :test #'string=)))
+                                  ;; (a 0 in the length functions of transform)
+                                  (zero (and transform
+                                             (member low '("translate" "translatex" "translatey"
+                                                           "translatez" "translate3d" "perspective")
+                                                     :test #'string=))))
+                              (list* :fn name
+                                     (comma-spaced
+                                      (mapcar (lambda (x)
+                                                (if (and zero (consp x) (eq (car x) :number)
+                                                         (zerop (cdr x)))
+                                                    (list* :dimension 0 "px")
+                                                    (one x nil keep)))
+                                              (cddr v))))))))
+                     ((eq (car v) :block)
+                      (list* :block (cadr v)
+                             (comma-spaced (mapcar (lambda (x) (one x nil keep)) (cddr v)))))
+                     (t v))))
+          (comma-spaced (mapcar (lambda (v) (one v t keep-idents)) values))))))
+
 (defun declarations-to-entries (declarations)
   "A list of (name value important) from CSS declarations."
   (mapcar (lambda (d)
-            (list (clairn.css:decl-name d)
-                  (strip-ascii-whitespace
-                   (or (clairn.css:decl-text d)
-                       (clairn.css:serialize-component-values (clairn.css:decl-value d))))
-                  (clairn.css:decl-important d)))
+            (let ((name (clairn.css:decl-name d)))
+              (list name
+                    (strip-ascii-whitespace
+                     (or (clairn.css:decl-text d)
+                         (clairn.css:serialize-component-values
+                          (normalize-specified-values name (clairn.css:decl-value d)))))
+                    (clairn.css:decl-important d))))
           declarations))
 
 (defun entries-to-text (entries)

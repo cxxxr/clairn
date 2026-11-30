@@ -230,6 +230,20 @@
       "[a.transition, a.textDecoration, a.listStyle, a.borderRadius, a.gridArea].join('|')" "opacity 0.3s 1s, color 2s|underline dotted rgb(255, 0, 0)|inside none square|10px 20px / 5px|1 / 2 / 3 / 4"
       "[b.borderRadius, b.gridRow, b.gridColumn, b.textDecoration, b.transition, b.animation, b.outline].join('|')" "1px 2px 3px 4px|1 / span 2|auto|none|all|none|rgb(0, 0, 0) none 3px")))
 
+(deftest rule-declarations-are-normalized
+  ;; the values of a rule's declarations as Chrome writes them in cssText
+  ;; and getPropertyValue (also in @keyframes and the style attribute)
+  (js-all "<!doctype html><style>p { transform: translateY(20px) rotateZ(3deg); left: 0; margin: 0 auto; top: calc(1px + 2px); color: RED }
+a { color: #FFF; border: 1PX Solid Blue; width: CALC(10% + 2px); min-width: calc(1in + 1px); font-family: Red,Arial; opacity: 0; flex: 1 1 0; animation-name: Fade; height: 1234.5678px; left: var(--X, 0) }
+b { transform: translatey(0) SCALE(2) matrix(1,0,0,1,0,0); transition: opacity 0S EASE-IN }
+@keyframes k { from { transform: translatey(1px); left: 0 } }</style><body><div style='color: RED; margin: 0; transform: rotatez(1deg)'></div></body>"
+    "var r = document.styleSheets[0].cssRules; r[0].cssText"
+    "p { transform: translateY(20px) rotateZ(3deg); left: 0px; margin: 0px auto; top: calc(3px); color: red; }"
+    "r[1].cssText"
+    "a { color: rgb(255, 255, 255); border: 1px solid blue; width: calc(10% + 2px); min-width: calc(97px); font-family: Red, Arial; opacity: 0; flex: 1 1 0px; animation-name: Fade; height: 1234.57px; left: var(--X, 0); }"
+    "[r[2].style.getPropertyValue('transform'), r[2].style.transition, r[3].cssRules[0].cssText, document.querySelector('div').style.cssText].join('|')"
+    "translateY(0px) scale(2) matrix(1, 0, 0, 1, 0, 0)|opacity 0s ease-in|0% { transform: translateY(1px); left: 0px; }|color: red; margin: 0px; transform: rotateZ(1deg);"))
+
 (deftest computed-style-newer-properties
   ;; values compared with Chrome (without a host the origins are not resolved to px)
   (when (fonts-available-p)
