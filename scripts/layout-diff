@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compare Clairn's layout with Chrome's for a URL or a local HTML file:
-#   scripts/layout-diff URL-OR-FILE [WIDTH HEIGHT] [-v] [--clysm] [--js] [--relative] [--ignore=REGEX]
+#   scripts/layout-diff URL-OR-FILE [WIDTH HEIGHT] [-v] [--clysm|--native] [--js] [--relative] [--ignore=REGEX]
 here=$(cd "$(dirname "$0")" && pwd)
 target=$1; shift
 impl=sbcl; verbose=; nojs=--nojs; relative=; width=1280; height=720; n=0
@@ -8,6 +8,7 @@ for a in "$@"; do
   case "$a" in
     -v) verbose=-v ;;
     --clysm) impl=clysm ;;
+    --native) impl=native ;;
     --js) nojs= ;;
     --relative) relative=--relative ;;
     --ignore=*) ignore=$a ;;

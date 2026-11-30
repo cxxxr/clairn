@@ -19,7 +19,7 @@
   (is-equal '(10 10 20 15) (rounded-extent "M10 10 A5 5 0 0 0 20 10"))
   (is-equal nil (clairn.browser::svg-path-extent "")))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defparameter +svg-geometry-page+
   "<body style='margin:8px'><svg id='a' width='200' height='100' viewBox='0 0 100 50'
  style='border:3px solid;padding:5px'>
@@ -37,7 +37,7 @@
 <svg id='n' x='70' y='2' width='8' height='8' viewBox='0 0 4 4'><rect id='r3' x='1' y='1' width='2' height='2'/></svg>
 </svg>")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-element-boxes
   (let ((browser (clairn.browser.tests::open-test-browser +svg-geometry-page+)))
     (flet ((box (id method)

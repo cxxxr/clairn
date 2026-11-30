@@ -4,13 +4,13 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun element-rect (browser id)
   "The left, top, width and height of the element ID, rounded to whole px."
   (let ((value (browser-js browser (format nil "(() => { const r = document.getElementById('~A').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(' '); })()" id))))
     (read-from-string (concatenate 'string "(" value ")"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest vertical-writing-mode-blocks
   ;; 16px/20px: a fullwidth character is 16px tall, a line 20px wide
   (let ((browser (open-test-browser

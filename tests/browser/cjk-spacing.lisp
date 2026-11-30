@@ -4,7 +4,7 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun span-box (browser id)
   "The left edge and the width of the element ID, rounded to 1/10 px."
   (let ((value (browser-js browser (format nil "(() => { const r = document.getElementById('~A').getBoundingClientRect(); return Math.round(r.left * 10) / 10 + ' ' + Math.round(r.width * 10) / 10; })()" id))))
@@ -12,7 +12,7 @@
       (list (read-from-string value t nil :end space)
             (read-from-string value t nil :start (1+ space))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-spacing-trim-values
   ;; 16px: a fullwidth character is 16px wide, a trimmed one 8px
   (let ((browser (open-test-browser
@@ -35,7 +35,7 @@
     ;; normal: not at the start of a line
     (is-equal '(0 48) (span-box browser "i"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-autospace-values
   ;; 16px: 1/8 em is 2px; a fullwidth character is 16px wide
   (let ((browser (open-test-browser
@@ -60,7 +60,7 @@
     ;; and inside a text it goes where the line breaks
     (is-equal '(0 64) (span-box browser "g"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest font-feature-palt
   ;; bold 16px Noto Sans CJK JP: palt narrows the kana and the punctuation
   (let ((browser (open-test-browser
@@ -77,7 +77,7 @@
     (is-equal '(0 112) (span-box browser "d"))
     (is-equal '(0 112) (span-box browser "e"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-autospace-placement
   ;; 16px: 1/8 em is 2px.  As Chrome, the space between two elements goes
   ;; at the end of the first when the last space was decided there (or
@@ -100,7 +100,7 @@
     ;; and it stays at the start of a line
     (is-equal 0 (first (span-box browser "e")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-autospace-min-content
   ;; 16px: 1/8 em is 2px.  A word that may break anywhere: its widest
   ;; character with the space next to it
@@ -111,7 +111,7 @@
     (is-equal '(0 18) (span-box browser "a"))
     (is-equal '(0 16) (span-box browser "b"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest kerning-in-range-rects
   ;; bold 16px Noto Sans CJK JP kerns す。 by -1.6px.  As Chrome, the
   ;; kerning is in the advance of す, also when 。 is set half-width
@@ -125,7 +125,7 @@
       (is-equal "16" (char-width 2)))
     (is-equal '(0 38.4) (span-box browser "b"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest keep-all-keeps-ideographs-with-letters
   ;; word-break: keep-all: no break between ideographs and digits or
   ;; letters either (#185), but around an emoji and after punctuation
@@ -142,7 +142,7 @@
     (is-equal '(0 32) (span-box browser "e"))
     (is-equal '(0 48) (span-box browser "f"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest hyphen-after-ideograph-breaks-after
   ;; a hyphen after an ideograph: no break before it, a break after it
   ;; before a letter but not before a digit (#200); as Chrome, after any
@@ -157,7 +157,7 @@
     (is-equal "60 40 40 60 40"
               (browser-js browser "[...document.querySelectorAll('div')].map(d => d.offsetHeight).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest line-break-anywhere-starts-next-line-when-nothing-fits
   ;; line-break: anywhere: a long word after あああ in 52px fills the line,
   ;; but when not even its first character fits it starts the next line

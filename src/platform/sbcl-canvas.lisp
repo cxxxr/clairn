@@ -235,8 +235,10 @@ stroked (then nothing is drawn)."
 ;;; ---- images
 
 (cffi:define-foreign-library libsdl2
+  (:darwin (:or "/opt/homebrew/lib/libSDL2-2.0.0.dylib" "/usr/local/lib/libSDL2-2.0.0.dylib" "libSDL2-2.0.0.dylib"))
   (t (:or "libSDL2-2.0.so.0" "libSDL2.so")))
 (cffi:define-foreign-library libsdl2-image
+  (:darwin (:or "/opt/homebrew/lib/libSDL2_image-2.0.0.dylib" "/usr/local/lib/libSDL2_image-2.0.0.dylib" "libSDL2_image-2.0.0.dylib"))
   (t (:or "libSDL2_image-2.0.so.0" "libSDL2_image.so")))
 
 (defvar *sdl-image-loaded* nil
@@ -275,9 +277,9 @@ NIL when it cannot be decoded."
       (handler-case
           ;; (SDL reads the octets where they are, and the rows of pixels are
           ;; copied whole: byte by byte, it took longer than the decoding)
-          (sb-sys:with-pinned-objects (octets)
+          (cffi:with-pointer-to-vector-data (octets-pointer octets)
             (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem"
-                                             :pointer (sb-sys:vector-sap octets)
+                                             :pointer octets-pointer
                                              :int (length octets) :pointer))
                    (surface (if (cffi:null-pointer-p rw)
                                 rw
@@ -294,11 +296,11 @@ NIL when it cannot be decoded."
                            (pitch (cffi:mem-ref converted :int 24))
                            (source (cffi:mem-ref converted :pointer 32))
                            (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
-                      (sb-sys:with-pinned-objects (pixels)
-                        (let ((base (sb-sys:vector-sap pixels)))
+                      (cffi:with-pointer-to-vector-data (base pixels)
+                        (progn
                           (dotimes (y h)
                             (cffi:foreign-funcall "memcpy"
-                                                  :pointer (sb-sys:sap+ base (* 4 y w))
+                                                  :pointer (cffi:inc-pointer base (* 4 y w))
                                                   :pointer (cffi:inc-pointer source (* y pitch))
                                                   :unsigned-long (* 4 w) :pointer))))
                       (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
@@ -328,7 +330,8 @@ NIL when it cannot be decoded."
                            do (let* ((sx0 (floor (* (- px x0) iw) dw))
                                      (sx1 (max (1+ sx0) (min iw (floor (* (1+ (- px x0)) iw) dw))))
                                      (ra 0) (ga 0) (ba 0) (aa 0) (n 0))
-                                (declare (fixnum ra ga ba aa n))
+                                ;; (sums of products of 16 bits: more than 31 bits, clysm's fixnum)
+                                (declare (type (unsigned-byte 62) ra ga ba aa) (fixnum n))
                                 (loop for sy from sy0 below sy1
                                       do (loop for sx from sx0 below sx1
                                                do (let* ((p (aref source (+ (* sy iw) sx)))
@@ -377,7 +380,10 @@ NIL when it cannot be decoded."
                                          (sx2 (min (1- iw) (1+ sx)))
                                          (wx (logand fx 255))
                                          (ra 0) (ga 0) (ba 0) (aa 0))
-                                    (declare (fixnum fx sx sx2 wx ra ga ba aa))
+                                    ;; (RA GA BA reach 65536 * 255 * 255: more than
+                                    ;; 31 bits, clysm's fixnum)
+                                    (declare (fixnum fx sx sx2 wx aa)
+                                             (type (unsigned-byte 32) ra ga ba))
                                     (flet ((add (x y w)
                                              (declare (fixnum x y w))
                                              (when (plusp w)
@@ -411,7 +417,7 @@ NIL when it cannot be decoded."
 
 ;;; ---- PNG
 
-(cffi:define-foreign-library libz (t (:or "libz.so.1" "libz.so")))
+(cffi:define-foreign-library libz (:darwin "/usr/lib/libz.1.dylib") (t (:or "libz.so.1" "libz.so")))
 
 (defun canvas-save-png (canvas path &optional (height (canvas-height canvas)))
   "Write the top HEIGHT rows of CANVAS to PATH as a PNG file."

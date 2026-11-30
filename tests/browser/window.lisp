@@ -63,7 +63,7 @@ than the page when it is a data: URL."
           (error (e) (format nil "error: ~A" e)))
         "-")))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-data-url-keeps-its-query
   ;; the query of a data: URL is part of the document (it was dropped,
   ;; and with it the rest of the page)
@@ -72,7 +72,7 @@ than the page when it is a data: URL."
     (is-equal "<p id=\"x\">a?b</p>" (browser-js browser "x.outerHTML"))
     (is-equal "yes" (browser-js browser "t"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest sticky-stays-when-scripts-change-the-page-on-scroll
   ;; a scroll listener changes the page, which is laid out again: the
   ;; sticky box stays where it sticks (it did go back to the top)
@@ -83,7 +83,7 @@ than the page when it is a data: URL."
     (is-equal "y500 side 0"
               (browser-js browser "mark.textContent + ' ' + document.elementFromPoint(10, 10).id + ' ' + side.getBoundingClientRect().top"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest fixed-box-stays-in-the-viewport-after-a-scroll
   ;; a fixed box is drawn at the same place of the viewport whatever the
   ;; scroll: so are its rectangle and what is hit there (they moved with
@@ -100,7 +100,7 @@ than the page when it is a data: URL."
                (clairn.browser::node-at browser 250 (+ +view-top+ 120))
                "id"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest transformed-fixed-box-stays-in-the-viewport-after-a-scroll
   ;; a fixed box with a transform (the "back to the top" link of Yahoo!
   ;; JAPAN: a translated aside of height 0 with an absolutely positioned
@@ -123,7 +123,7 @@ than the page when it is a data: URL."
                           (and node (clairn.dom:get-attribute node "id"))))
                       '((65 380) (85 75))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest fixed-box-in-a-transformed-box-scrolls-with-the-page
   ;; an ancestor with a transform, a filter, contain: paint, will-change:
   ;; transform or a perspective is the containing block of a fixed box:
@@ -143,7 +143,7 @@ than the page when it is a data: URL."
                "id"))
     (is-equal #xFF0000 (window-pixel browser 30 115))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest fixed-box-in-a-scroll-container-stays-in-the-viewport
   ;; a fixed box inside a scroll container (and in a positioned box in
   ;; it): the container neither scrolls nor clips it.  It moved up with
@@ -165,7 +165,7 @@ than the page when it is a data: URL."
     (is-equal '(#xFF0000 #x0000FF)
               (list (window-pixel browser 440 420) (window-pixel browser 540 470)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest absolute-box-outside-a-scroll-container-does-not-scroll
   ;; an absolute box in a scroll container whose containing block is
   ;; outside it: the container neither scrolls nor clips it (as it is
@@ -178,7 +178,7 @@ than the page when it is a data: URL."
     (is-equal '(#xFF0000 #x0000FF)
               (list (window-pixel browser 320 45) (window-pixel browser 10 20)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest offsets-leave-out-transforms
   ;; offsetLeft, offsetTop, offsetWidth and offsetHeight are where the
   ;; layout puts the box: without its transform and its ancestors' (as in
@@ -188,7 +188,7 @@ than the page when it is a data: URL."
     (is-equal "0 10 50 50 200 20 0 100 50 p"
               (browser-js browser "[a.offsetLeft, a.getBoundingClientRect().left, p.offsetLeft, p.offsetTop, p.offsetWidth, b.offsetLeft, b.offsetTop, b.offsetWidth, b.offsetHeight, b.offsetParent.id].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest computed-transform-is-matrix3d-in-three-dimensions
   ;; getComputedStyle's transform: the transform property alone (not
   ;; translate, rotate, scale nor transform-origin), matrix3d() when it
@@ -198,7 +198,7 @@ than the page when it is a data: URL."
     (is-equal "matrix(0.866025, 0.5, -0.5, 0.866025, 7.41025, 7.16506)|matrix3d(0.5, 0, -0.866025, 0, 0, 1, 0, 0, 0.866025, 0, 0.5, 0, 0, 0, 0, 1)|matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.002, 0, 0, 100, 0.8)|matrix(1, 0, 0, 1, 0, 0)|matrix(2, 0, 0, 2, 0, 0)|matrix(0, 1.23457e+06, -1.23457e+06, 0, 0, 0)|none"
               (browser-js browser "[...'abcdefg'].map(i => getComputedStyle(document.getElementById(i)).transform).join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest page-scrolls-across
   ;; a page wider than the window scrolls across: the wheel, the right
   ;; key and scrollTo; scrollX, the rectangles, what is hit and what is
@@ -239,7 +239,7 @@ than the page when it is a data: URL."
     (clairn.browser:browser-event browser '(:wheel 300 0))
     (is-equal "0 200" (browser-js browser "[scrollX, (scrollTo(200, 0), scrollX)].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest following-a-fragment-link-scrolls-to-its-target
   ;; the id is not ASCII: the URL has it percent-encoded
   (let ((browser (open-test-browser
@@ -253,7 +253,7 @@ than the page when it is a data: URL."
     (clairn.browser::browser-run-loop browser)
     (is-equal "0" (browser-js browser "String(scrollY)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest clicking-a-link-whose-text-ignores-the-pointer
   ;; the text of the link does not take the pointer: the click goes to the
   ;; innermost inline box there that does (the link, not the sup around it)
@@ -270,7 +270,7 @@ than the page when it is a data: URL."
     (clairn.browser::browser-run-loop browser)
     (is-equal "#x" (browser-js browser "location.hash"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest going-back-to-a-fragment-entry-scrolls-to-its-target
   ;; as Chrome: going back or forward to an entry of the same document with
   ;; a fragment scrolls to its target, not to where the page was scrolled
@@ -318,7 +318,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
        (run-test-script url commands :scripting scripting))
      #\Newline)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest history-state-set-while-the-page-loads-is-kept
   ;; replaceState and pushState of the scripts that run while the page
   ;; loads go into its history entries: going back gives their state (as
@@ -337,7 +337,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "document.title + ' ' + location.hash + ' ' + JSON.stringify(history.state)"))
     (is (clairn.util:string-suffix-p "#a" (clairn.browser:browser-url browser)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-by-scripts-while-the-page-loads-is-shown
   ;; window.scrollTo while the page loads: the window shows the page
   ;; scrolled there (it showed the top while scrollY said 1000)
@@ -346,7 +346,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is (= 1000 (clairn.browser:browser-scroll-y browser)))
     (is-equal "1000" (browser-js browser "scrollY"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest history-length-while-the-page-loads
   ;; as Chrome: the scripts of a page that loads see the entries of the
   ;; session before it and its own, also after a pushState (it was 1).
@@ -371,7 +371,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 4 4 4" (browser-js browser lengths))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-replace-state-while-the-page-loads-changes-the-fragment-scrolled-to
   ;; as Chrome: the page is scrolled to the fragment of its URL after the
   ;; scripts that ran while it loaded, not to that of the URL requested
@@ -396,7 +396,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is (= 0 (clairn.browser:browser-scroll-y browser)))
       (is-equal "" (browser-js browser "location.hash")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest reload-leaves-the-old-page
   ;; the old page's scripts stop, and the entries of its document are
   ;; those of the new one: as in Chrome, going back to one is within the
@@ -417,7 +417,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser :max-ms 50)
     (is-equal "pop new " (browser-js browser "document.title + ' ' + marker + ' ' + location.hash"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest popstate-and-hashchange-on-back-within-the-document
   ;; as Chrome (HTML: traverse the history): popstate fires before the
   ;; scroll is restored, hashchange is a task that comes after it
@@ -439,7 +439,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "pop 1000 , micro 1000, hash 0 , timeout 0"
               (browser-js browser "L.join(', ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-modal-dialog-is-in-the-top-layer
   ;; showModal(): the dialog is centered in the viewport and drawn with its
   ;; ::backdrop over everything (whatever the z-index, overflow and opacity
@@ -476,7 +476,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
         (is-equal "false" (browser-js browser "String(d.open)"))
         (is-equal #xFF0000 (color-at 5 5))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-popover-has-a-backdrop
   ;; as Chrome: a showing popover's ::backdrop covers the viewport under it;
   ;; it takes no pointer events (pointer-events: none), so a click goes to
@@ -499,7 +499,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "behind false" (browser-js browser "log.join() + ' ' + p.matches(':popover-open')"))
       (is-equal #xFFFFFF (color-at 5 5)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest computed-style-of-backdrops
   ;; as Chrome: the ::backdrop of an element not in the top layer is
   ;; absolute and block, without the UA background of modal dialogs; in
@@ -529,7 +529,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
 (defun active-id (browser)
   (browser-js browser "document.activeElement.id"))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-fragment-link-focuses-its-target-or-nothing
   ;; as Chrome: the click focuses the link; the navigation to the fragment
   ;; focuses the target when it can be focused, and otherwise takes the
@@ -546,7 +546,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (click-element browser "#l3")
     (is-equal "l3" (active-id browser))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest tab-goes-to-what-the-user-can-reach
   ;; as Chrome (HTML: the sequential navigation order): positive tabindex
   ;; first; not what is not rendered (display: none, visibility: hidden, a
@@ -576,7 +576,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       ;; focus() does nothing to what cannot be focused
       (is-equal "sum" (browser-js browser "dn.focus(), vh.focus(), det.focus(), document.getElementById('in').focus(), document.activeElement.id")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-scroll-container-that-overflows-is-focusable
   ;; as Chrome (keyboard focusable scrollers): focus(), a dialog and Tab
   ;; focus a scroll container whose content overflows it in a direction in
@@ -609,7 +609,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "" (active-id browser))
       (is-equal "ds eb" (browser-js browser "[d, e].map(x => (x.showModal(), document.activeElement.id + (x.close(), ''))).join(' ')")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest focus-scrolls-the-element-into-view-if-needed
   ;; as Chrome: Tab and focus() scroll the scroll container around the
   ;; element and the page so that the element is in the middle, unless it
@@ -636,7 +636,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       ;; scrolls it as far as it goes
       (is-equal "820 300" (browser-js browser "box.scrollTop = 5000; box.scrollTop + ' ' + (box.scrollTop = 300, box.scrollTop)")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest keyboard-focus-shows-a-focus-ring
   ;; as Chrome: Tab, a key, and the focus() of scripts after them show the
   ;; ring (:focus-visible); a click on a button or a check box does not,
@@ -671,7 +671,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
           (press-key browser :a)
           (is-equal "b true" (state)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest key-scroll-steps-are-chrome-s
   ;; as Chrome: an arrow key scrolls 40 px, a page (PageDown, Space) 87.5 %
   ;; of the view (564 px here), in whole pixels
@@ -682,7 +682,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                     collect (progn (press-key browser key :shift shift)
                                    (round (clairn.browser:browser-scroll-y browser)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest arrow-keys-check-the-next-radio-button
   ;; as Chrome: the arrow keys focus and click the next (previous) radio
   ;; button of the group, going round and passing by the disabled and the
@@ -706,7 +706,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (press-key browser :down)
       (is-equal "n1 g3 40 " (state)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest keys-scroll-the-scroll-container-clicked-in
   ;; as Chrome: the keys scroll the scroll container around the focused
   ;; element, or around what was clicked last, by its own page (87.5 % of
@@ -726,7 +726,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
         (press-key browser :page-down)
         (is-equal (format nil "612 ~D" (+ y 493)) (state))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dblclick-on-sends-a-double-click
   ;; run-browser-script's dblclick-on gives the click count with the
   ;; second press (the :mouse-down handler took only x, y and the button)
@@ -735,7 +735,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 '("dblclick-on #b" "print-title"))))
     (is (member "title click1 click2 dbl2" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest enter-submits-a-form-as-chrome-does
   ;; HTML implicit submission, as Chrome does it: the first submit button
   ;; gets a click, and nothing happens when it is disabled; without one,
@@ -765,7 +765,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal " f7/s7" (enter "a7"))
       (is-equal "" (enter "a8")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-textarea-with-wrap-hard-sends-its-lines
   ;; HTML: the textarea wrapping transformation.  As Chrome: where the text
   ;; wraps, the value sent has a line break (CR LF); the value has not
@@ -778,7 +778,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "data:text/html,r?t=aaaa+bbbb+%0D%0Acccc+dddd%0D%0Aee"
               (clairn.browser::browser-url browser))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest going-back-gives-the-form-controls-their-values
   ;; as Chrome: the history entry that is left keeps the values of the form
   ;; controls; going back loads the page again and gives them back after
@@ -797,7 +797,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "JSON.stringify(V()).slice(1, -1)"))
     (is-equal "0" (browser-js browser "E"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest going-back-shows-the-page-from-the-back-forward-cache
   ;; as Chrome: the page left is kept, its scripts frozen; going back shows
   ;; it as it was (the fields, also with autocomplete=off, the focus, the
@@ -821,7 +821,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (clairn.browser:browser-forward browser)
       (is (eq (first other) (clairn.browser:browser-page browser))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-back-forward-cache-keeps-a-few-pages
   ;; the pages that no entry refers to (a navigation from the middle of the
   ;; history, a replacing one) are let go of, and those beyond the limit
@@ -840,7 +840,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (clairn.browser:browser-navigate browser (test-data-url "<p>r</p>") :replace t)
       (is-equal before (length (clairn.browser::browser-cached browser))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest push-state-before-the-page-has-its-entry-acts-on-its-own-entry
   ;; a script that runs while the window shows the new page, before the
   ;; page has its history entry (here a scroll listener, as the window
@@ -858,7 +858,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is (clairn.util:string-suffix-p "#s" (first (aref history 2))))
       (is-equal "3 #s" (browser-js browser "history.length + ' ' + location.hash")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-frame-has-the-length-of-the-session-history
   ;; as Chrome: history.length in a frame is that of the joint session
   ;; history, also while the frame loads (it was 1)
@@ -869,7 +869,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "2 2 2" (browser-js browser "history.length + ' ' + FL + ' ' + f.contentWindow.history.length"))
     (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-classic-script-waits-for-the-style-sheets-before-it
   ;; as Chrome: a parser-inserted classic script runs once the style sheets
   ;; of the links before it are loaded (script-blocking style sheets)
@@ -877,7 +877,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "1,data:tex,rgb(255, 0, 0)" (browser-js browser "seen"))
     (is-equal "2,rgb(0, 0, 255)" (browser-js browser "seen2"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-srcdoc-frame-measures-its-viewport
   ;; as Chrome: a srcdoc document is in no-quirks mode, so its root's
   ;; clientHeight is the frame's viewport, also read from the parent
@@ -886,7 +886,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "CSS1Compat,100,600"
               (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-placeholder-has-the-style-of-placeholder
   ;; the placeholder of a text field is drawn in the style of its
   ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the
@@ -908,7 +908,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (clairn.browser::browser-run-loop browser)
       (is-equal '(0 0 0) (text-color "a")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest closed-details-hide-content-with-a-display
   ;; as Chrome (the ::details-content slot is hidden): the content of a
   ;; closed details is not shown even when the page gives it a display
@@ -923,7 +923,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "true" (browser-js browser "String(d.offsetHeight > s.offsetHeight + c.offsetHeight)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-popover-is-drawn-in-the-top-layer
   ;; as Chrome: a closed popover has no box; a showing one is fixed in the
   ;; middle of the viewport (inset 0, margin auto, fit-content) above the
@@ -941,7 +941,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "225 p" (browser-js browser "p.getBoundingClientRect().y + ' ' + document.elementFromPoint(400, 300).id"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest tab-leaves-the-page-before-going-round-and-stays-in-a-modal-dialog
   ;; as Chrome: after the last element, Tab leaves the page (for the
   ;; browser's own controls: the active element is the body), then goes
@@ -960,7 +960,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "d2 body d1 d2 body d1" (tabs 6))
       (is-equal "body d2 d1 body" (tabs 4 t)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest workers-of-a-frame-end-with-its-window
   ;; the workers that a frame started are terminated when the window of
   ;; the frame goes: the frame is removed, or navigates to another document
@@ -980,7 +980,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
         (is (clairn.script::worker-terminated (first wf)))
         (is (clairn.script::worker-terminated (first wg)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest element-scroll-methods-scroll-the-box
   ;; as Chrome: scrollTo, scroll and scrollBy of a scroll container take
   ;; (x, y) or {left, top}; the element gets a
@@ -1002,7 +1002,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "900 600" (browser-js browser "track.scrollBy({left: 600}), track.scrollWidth + ' ' + track.scrollLeft"))
     (is-equal "0" (browser-js browser "track.scrollBy(-600, 0), String(track.scrollLeft)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest smooth-scroll-of-the-page-takes-frames
   ;; as Chrome: behavior: 'smooth' (or scroll-behavior: smooth on the root
   ;; element) does not scroll at once: the page goes there in the frames
@@ -1037,7 +1037,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "100" (browser-js browser "String(scrollY)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest smooth-scroll-of-a-scroll-container
   ;; as Chrome: a scroll container scrolls smoothly as behavior or its
   ;; scroll-behavior ask; scroll events as it goes, one scrollend at the end
@@ -1057,7 +1057,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "100" (browser-js browser "String(box.scrollTop)"))
     (is-equal "50" (browser-js browser "box.scrollBy({top: -50, behavior: 'instant'}), String(box.scrollTop)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest smooth-scroll-into-view-and-to-a-fragment
   ;; as Chrome: scrollIntoView({behavior: 'smooth'}) scrolls the scroll
   ;; containers and the page smoothly to where an instant one goes; a
@@ -1076,7 +1076,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (clairn.browser::browser-run-loop browser)
       (is-equal "0,3200" (state)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-into-view-aligns-in-scroll-containers
   ;; as Chrome: scrollIntoView() scrolls the scroll containers around the
   ;; element and the page, aligned as block and inline ask (start and
@@ -1100,7 +1100,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (browser-js browser "far.scrollIntoView({block: 'nearest'})")
       (is-equal "520,300,2300,0" (state)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest fragment-scrolls-containers-and-across
   ;; as Chrome: going to a fragment scrolls the scroll container around
   ;; the target, and the page across when the target is not in view
@@ -1111,7 +1111,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (click-element browser "#l1")
     (is-equal "2300" (browser-js browser "String(scrollX)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-margin-and-padding-place-the-target
   ;; as Chrome: scrollIntoView() and fragments show the target's border box
   ;; grown by its scroll-margin (here from a :target rule, which matches
@@ -1132,7 +1132,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "0px 5px 0px 15px 7px"
                 (js "[getComputedStyle(h).scrollMarginTop, getComputedStyle(box).scrollPadding, getComputedStyle(inbox).scrollMargin].join(' ')")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-anchoring-keeps-the-content-in-view
   ;; as Chrome (CSS Scroll Anchoring): when content above the view grows
   ;; or shrinks, the page scrolls by as much; not at the top, not with
@@ -1162,7 +1162,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (clairn.browser::browser-run-loop browser)
       (is-equal 750 (scroll)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-anchoring-on-resize
   ;; as Chrome: when the window is resized, the paragraph at the top of
   ;; the view (its text: the anchor) stays there, though the text above
@@ -1181,7 +1181,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is (> (clairn.browser:browser-scroll-y browser) 3500))
       (is-equal anchor (browser-js browser (format nil "(p => p.id + ' ' + Math.round(p.getBoundingClientRect().top))(document.getElementById('~A'))"
                                                    (subseq anchor 0 (position #\Space anchor))))))))
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-anchoring-in-scroll-containers
   ;; as Chrome: a scroll container scrolled down keeps the content in its
   ;; view when content above it grows or goes (not at the top, not with
@@ -1208,7 +1208,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
 (defparameter *png-20x20*
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest images-report-load-error-and-natural-size
   ;; as Chrome: an image of the HTML fires load or error (they fired
   ;; nothing), the handler of the attribute runs before a listener added
@@ -1232,7 +1232,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "ok,EncodingError" (browser-js browser "r.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest lazy-images-wait-to-come-near-the-viewport
   ;; as Chrome: an image with loading=lazy is fetched when it comes within
   ;; 1250px of the viewport (they were all fetched at once); until then it
@@ -1258,7 +1258,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "a,b,c 20" (browser-js browser "log.join() + ' ' + c.getBoundingClientRect().width"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest lazy-frames-wait-to-come-near-the-viewport
   ;; as Chrome: an iframe with loading=lazy loads when it comes within
   ;; 2500px of the viewport (it loaded at once); until then its window
@@ -1276,7 +1276,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "len4:about:blank,a,b,c" (browser-js browser "log.filter(s => s != 'load').join()"))
     (is-equal "b" (frame-js browser "b" "document.body.textContent"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-and-images-are-shown-as-chrome-shows-them
   ;; as Chrome: a text response is shown in a <pre>, as it is (its tags
   ;; were parsed as HTML), and an image alone in the middle of the
@@ -1294,7 +1294,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "20 390 272"
               (browser-js browser "var i = document.images[0], r = i.getBoundingClientRect(); i.naturalWidth + ' ' + r.left + ' ' + r.top"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frames-are-drawn-also-in-shadow-trees
   ;; the window draws the document of a frame when it has loaded (the page
   ;; was not painted again for it), and that of a frame in a shadow tree
@@ -1305,7 +1305,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal #x00FF00 (window-pixel browser 50 150))
     (is-equal "lime" (browser-js browser "h.shadowRoot.querySelector('iframe').contentDocument.body.style.background"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-click-on-a-range-sets-its-value
   ;; as Chrome: a press on the track of a range field takes the value
   ;; there (the 16 px thumb moves between the ends), with input and
@@ -1326,7 +1326,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "0 " (browser-js browser "r.value + ' ' + log.join()")))))
 ;;; ---- the mouse: press, move, release
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest press-and-release-are-separate
   ;; the press gives pointerdown and mousedown; moving with the button held
   ;; gives pointermove and mousemove with buttons 1; the release gives
@@ -1345,7 +1345,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 "pointerup:b:0 mouseup:b:0 click:p:0")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest drag-command-and-pointer-capture
   ;; drag X1 Y1 X2 Y2; an element that captures the pointer gets the moves
   ;; and the release, and gotpointercapture and lostpointercapture
@@ -1355,7 +1355,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is (member "a moved 0 false gotpointercapture:a a moved 1 true a moved 1 true a moved 1 true a moved 1 true a moved 1 true pointerup:a lostpointercapture:a click:a"
                 lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-the-thumb-of-a-scroll-bar-scrolls
   ;; the thumb of the page's scroll bar follows the pointer, and so does
   ;; the one that a scroll container paints; the page gets no click
@@ -1372,7 +1372,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is (member "0" lines :test #'string=))
     (is (member "400 0 true" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-over-text-selects-it
   ;; as Chrome: a drag selects the text from where it was pressed to where
   ;; the pointer is (getSelection(), its text as rendered, selectionchange,
@@ -1414,7 +1414,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser:browser-event browser (list :mouse-up 200 46 1))
     (is (/= #xFFFFFF (window-pixel browser 60 2)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-a-range-sets-its-value
   ;; as Chrome: the value follows the pointer on the steps (input each
   ;; time), the field keeps the pointer when it leaves it, and change
@@ -1430,7 +1430,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 lines :test #'string=))
     (is (member "pointermove:4 input:6 mouseup:6 change:6 click:6 | 6" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest other-buttons-and-modifier-keys
   ;; as Chrome on Linux: the right button gives contextmenu with the press
   ;; and auxclick with the release; the middle button auxclick, and a link
@@ -1451,7 +1451,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 "#x")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest copy-the-selection-and-select-all
   ;; Ctrl+C copies what was selected with the mouse (as Chrome), Ctrl+V
   ;; pastes it into the focused field; Ctrl+A outside a field selects the page
@@ -1466,7 +1466,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     ;; (Chrome: the p gives two line breaks before the input)
     (is (member "\"hello world\\n\\n\"" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inner-text-puts-the-line-break-of-a-block-in-a-cell-before-the-tab
   ;; as Chrome (note.com's link cards): the line break after a block at
   ;; the end of a table cell comes before the tab between the cells
@@ -1475,7 +1475,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "[\"T\\nu.com\\n\\t\",\"m\\n\\tnafter\"]"
               (browser-js browser "JSON.stringify([a.innerText, c.innerText])"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inner-text-line-breaks-of-p-and-table-rows
   ;; as Chrome (and the spec): a p asks for two line breaks before it too;
   ;; a row that is not the last of its table gives a line feed of its own,
@@ -1485,7 +1485,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "[\"x\\n\\nx\\n\\n\\ty\\t\\nz\\n\\n1\\t\\t3\\nafter\",\"a\\n\\nb\\n\\nc\",\"r1\\nr2\"]"
               (browser-js browser "JSON.stringify([a.innerText, b.innerText, c.innerText])"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest select-all-line-breaks-as-chrome
   ;; the text of a selection has the line breaks of Chrome, not those of
   ;; innerText: a block gives one before it (a p too) and a p two after
@@ -1502,7 +1502,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 "\"z\\n\\nw\"")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest selection-text-keeps-a-space-after-content-at-its-start
   ;; as Chrome: a selection from the space at the start of a text node
   ;; keeps it when content comes before it in its line, not when a space
@@ -1512,7 +1512,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "[\" same\",\"same\",\"same\",\" x\",\"ww same\"]"
               (browser-js browser "var s = getSelection(), out = []; for (var e of [a, b, c]) { s.setBaseAndExtent(e.lastChild, 0, e.lastChild, 5); out.push(s.toString()) } s.setBaseAndExtent(d.lastChild, 0, d.lastChild, 2); out.push(s.toString()); s.setBaseAndExtent(a.childNodes[1].firstChild, 0, a.lastChild, 5); out.push(s.toString()); JSON.stringify(out)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pressing-and-dragging-in-a-text-field
   ;; as Chrome: the caret goes where the field is pressed (not to the
   ;; end), a drag selects (selectionchange at the field), a double click
@@ -1535,7 +1535,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser:browser-event browser '(:mouse-up 70 46 1))
     (is (/= #xFFFFFF (window-pixel browser 30 4)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-text-field-scrolls-to-its-caret
   ;; as Chrome: a value wider than the field scrolls it as little as shows
   ;; the caret (no further than the end of the text), Home goes
@@ -1552,7 +1552,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal '("true,true" "0" "true" "true" "0")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest up-and-down-in-a-textarea-go-by-the-lines-as-drawn
   ;; as Chrome: Up and Down go to the row above or below (a line that
   ;; wraps has several), nearest to the x where the moves began; at the end
@@ -1587,7 +1587,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
         (is (> x (/ x5 2)))
         (is (< y y5))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-textarea-scrolls-to-its-caret
   ;; as Chrome: typing and the arrow keys scroll a textarea as little as
   ;; shows the caret in its padding box (not when it shows it already);
@@ -1605,7 +1605,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal '("82" "82" "68" "38" "8" "8" "22" "50" "50" "0" "22")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest home-and-end-in-a-textarea-go-to-the-ends-of-the-rows-as-drawn
   ;; as Chrome: Home and End go to the start and the end of the row as it
   ;; is drawn (a line that wraps has several); at the end of a row that
@@ -1622,7 +1622,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal '("10" "0" "10" "17" "7" "0,10" "aaaa bbbb Xcccc dd")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-keys-in-contenteditable-go-by-the-lines-as-drawn
   ;; as Chrome: Up and Down go to the line above or below as drawn (the
   ;; x where they began is kept; from the last line to the end), Home and
@@ -1654,7 +1654,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 "aa:10" "aa:0" "aa:17" " g:10" "ii")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest contenteditable-draws-its-caret
   ;; the caret of a focused contenteditable is a line 1px wide in its
   ;; caret-color; at the end of a line that wraps it is drawn there; in an
@@ -1682,7 +1682,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 '("click-on #f" "eval getSelection().anchorNode.id + document.activeElement.id"))))
     (is-equal '("ff") (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-text-field-draws-its-caret
   ;; the caret of a focused text field is a line 1px wide in the color of
   ;; the text (or caret-color), also in an empty field; it is not a "|"
@@ -1719,7 +1719,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                               (declare (ignore w h))
                               (list (if (zerop x) 0 t) (floor y 30)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pressing-and-dragging-in-contenteditable
   ;; as Chrome: a press puts the caret where it is (it went to the end), a
   ;; drag selects in the editing host, and the clipboard keys cut, copy
@@ -1736,7 +1736,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                 "o Xotherworlhelld again")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest css-animation-with-forwards-fill-ends-visible
   ;; an element that fades in with @keyframes and forwards stays visible
   ;; (the keyframes were not used: it stayed at opacity 0); element.animate()
@@ -1749,7 +1749,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "finished rgb(255, 0, 0)" (browser-js browser "document.title"))
     (is-equal "2" (browser-js browser "String(document.getAnimations().length)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest css-transition-fires-its-events
   ;; a transitioned property ends at its new value; transitionrun and
   ;; transitionend fire with the elapsed time
@@ -1758,7 +1758,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-run-loop browser)
     (is-equal "300px|run width,end width 0.1"
               (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest css-animation-cancel-events-follow-chrome
   ;; an animation that a script removes while it runs is cancelled then
   ;; (it ran until its end, then had animationcancel with 0); one removed
@@ -1768,7 +1768,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-wait browser 1300)
     (is-equal "end f,cancel e true" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animation-frame-callbacks-see-the-animations-at-their-time
   ;; getComputedStyle in a requestAnimationFrame callback gives the value
   ;; of an animation at the time of the frame (it gave the value of the
@@ -1783,7 +1783,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                              "eval n + ' ' + (worst < 0.006)")))))
     (is-equal '("ok" "12 true") lines)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest display-transition-with-allow-discrete
   ;; with transition-behavior: allow-discrete, an element going to
   ;; display: none stays shown until its transition ends (it went at once,
@@ -1799,7 +1799,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js (open-test-browser "<div id=b style='transition:display .3s allow-discrete'></div>")
                           "getComputedStyle(b).transition"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animation-pending-and-ready
   ;; a new animation is pending until its first frame: then ready resolves
   ;; (with the animation) and the start time is set; cancel rejects ready;
@@ -1814,7 +1814,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-wait browser 300)
     (is-equal "true,paused,paused-ready,false" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest replaced-animations-are-removed
   ;; a finished, filling animation whose properties a later one all sets is
   ;; removed (a remove event, replaceState "removed"); one with a property
@@ -1830,7 +1830,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "removed,persisted|2 150px"
               (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).marginLeft"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest css-transition-object-outlives-its-end
   ;; the Animation object of a CSS transition that getAnimations() gave
   ;; still works after the transition ends (its finish threw
@@ -1840,7 +1840,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser::browser-wait browser 500)
     (is-equal "fin finished 0,end finished 100 active" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animations-without-markup-or-timeline
   ;; a CSS animation and transition that the style no longer has are as
   ;; those of the scripts once played again (replaced); an animation
@@ -1873,7 +1873,7 @@ n.timeline=document.timeline;log.push('back '+n.pending)})));0")
     (is-equal "1 1 ::before 0,SyntaxError,null null true running 0,css idle,tr forwards,tr idle,fin removed removed active true 0 2,back true"
               (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest transitions-from-the-starting-style
   ;; an element styled for the first time, or shown again, transitions from
   ;; its style with the rules in @starting-style; one styled before without
@@ -1891,7 +1891,7 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e).
     (is-equal "static 1,new 1 opacity 2,shown 1,later 0"
               (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pseudo-elements-transition-from-the-starting-style
   ;; a ::before styled for the first time, or shown again with its element,
   ;; transitions from its style with the rules in @starting-style.  As in Chrome
@@ -1908,7 +1908,7 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e,'
     (is-equal "new 1 true,moved true,shown 1 true,later 1"
               (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest transition-started-in-a-frame-moves
   ;; a transition started in a requestAnimationFrame callback is near its
   ;; start in the next frames (getComputedStyle), as in Chrome
@@ -1919,7 +1919,7 @@ requestAnimationFrame(()=>requestAnimationFrame(()=>log.push(getComputedStyle(q)
     (clairn.browser::browser-wait browser 300)
     (is-equal "0,true" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pending-animation-holds-its-time
   ;; play() of a new animation holds the time 0 until its first frame,
   ;; however long the script runs meanwhile (Chrome)
@@ -1927,7 +1927,7 @@ requestAnimationFrame(()=>requestAnimationFrame(()=>log.push(getComputedStyle(q)
                   "<div id=b>b</div><script>var a=b.animate({opacity:0},1000);var t=performance.now();while(performance.now()-t<30);var r=a.pending+' '+a.currentTime;a.pause();a.play();r+=' '+a.pending+' '+a.currentTime</script>")))
     (is-equal "true 0 true 0" (browser-js browser "r"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animations-in-nested-frames
   ;; a frame inserted into the document of a frame loads (its load event),
   ;; and an animation there runs on its timeline and is replaced by a
@@ -1945,7 +1945,7 @@ a.onremove=()=>log.push('removed '+a.replaceState);})();</script>")))
     (clairn.browser::browser-wait browser 500)
     (is-equal "true,false,true,removed removed" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest logical-properties-are-replaced-in-their-context
   ;; whether a later animation replaces an earlier one is decided with the
   ;; logical properties mapped by the writing-mode and direction of the
@@ -1960,7 +1960,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (clairn.browser::browser-wait browser 400)
     (is-equal "removed,removed" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest commands-without-a-window-do-not-wait-for-endless-iterations
   ;; without a window an animation that repeats forever is not drawn: the
   ;; loop is idle at once, not at the next boundary of its iterations
@@ -1976,7 +1976,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (clairn.browser::browser-wait browser 1200)
     (is (member (browser-js browser "String(n)") '("1" "2" "3") :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animation-composite-adds-to-underlying-value
   ;; composite add puts the keyframe value on top of the value under it
   ;; (lengths are summed, transform lists appended); accumulate combines
@@ -1995,7 +1995,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (is-equal "15px add"
               (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).animationComposition"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest used-values-are-in-layout-units
   ;; the used sizes are in 1/64px (flexed items, fr tracks, lengths and
   ;; percentages), and getComputedStyle writes them with 6 significant
@@ -2027,7 +2027,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (is-equal "3,0,20 50,0,40 110,0,60 0,5,30 60,5,30 120,5,30 0,10,50 50,10,50 100,10,50 0,15,150"
               (browser-js browser "[...'abcdefhjkl'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return [r.x, r.y, r.width].join(',') }).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest css-animation-keyframes-fill-their-ends
   ;; getKeyframes() of a CSS animation: a property that the keyframes at 0
   ;; or 1 do not give takes the value of the element, in the keyframe at
@@ -2044,7 +2044,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (is-equal "none|translateX(10px) skew(57.2958deg, 0deg)|none"
               (browser-js browser "R[2].split('|').map(s=>s.split('transform=')[1].split(' computed')[0]).join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animations-move-in-an-iframe
   ;; the animations of a frame move as those of the page do (they were
   ;; shown as they end): a CSS animation is part way at 400ms, the events
@@ -2062,7 +2062,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (clairn.browser::browser-wait browser 1700)
     (is-equal #x0000FF (window-pixel browser 20 20))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pseudo-element-animations
   ;; CSS animations and transitions of ::before and ::after (their events,
   ;; getAnimations), animate() with pseudoElement, the cancel when the
@@ -2085,7 +2085,7 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
     (clairn.browser::browser-wait browser 100)
     (is-equal "10px,50px,0px" (browser-js browser "log.join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around
@@ -2105,7 +2105,7 @@ var c = document.createRange(); c.setStart(t, 2); c.collapse(true);
 var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top + 5), z = document.caretRangeFromPoint(q.right - 1, q.top + 5);
 [a.offsetNode === t, a.offset, z.startContainer === t, z.startOffset, z.collapsed].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-point-on-the-middle-of-a-character-is-before-it
   ;; as Chrome: the point just on the middle of a character (monospace,
   ;; 8px a character) is before it; caretRangeFromPoint truncates the
@@ -2121,7 +2121,7 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
       (clairn.browser:browser-event browser event))
     (is-equal "ab c hello d efghij" (browser-js browser "e.textContent"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest range-rects-of-white-space-that-is-not-drawn
   ;; as Chrome: a range of only a space where the line wraps has the
   ;; places of the caret at its two ends (the end of the line, the start
@@ -2141,7 +2141,7 @@ var c = rg(a, 2, 3).getClientRects();
               (browser-js browser "function sel(e, a, b) { var s = getSelection(); s.setBaseAndExtent(e.firstChild, a, e.firstChild, b); return s.toString(); }
 JSON.stringify([sel(w, 0, 10), sel(a, 1, 2), sel(a, 2, 3), sel(a, 0, 2), sel(d, 0, 3)])"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-selection-is-in-the-focused-text-control
   ;; as Chrome: when a text field or a textarea has the focus (or its
   ;; selection changes while it has), the selection of the document is
@@ -2164,7 +2164,7 @@ i.blur(); s.selectAllChildren(p); i.select(); out.push(s.toString() + ',' + docu
 i.remove(); out.push(d());
 out.join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-wait-command-fires-later-timers
   ;; `wait MS` lets that time pass for the scripts: a timer due more than
   ;; a second ahead fires (the loop left those, so wait 5000 never saw a
@@ -2178,7 +2178,7 @@ out.join('|')"))))
                           '("wait 200" "eval 'a ' + n" "wait 1600" "eval 'a ' + n" "wait 5000" "eval 'b ' + n"))))
     ;; (the second wait has no timer left: it does not take 5 s)
     (is (< (/ (- (get-internal-real-time) start) internal-time-units-per-second) 4.5))))
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest sticky-header-of-a-table-and-in-a-scroll-container
   ;; the header cells of a long table stick to the top of the viewport
   ;; until the end of the table (they were held in their row), and a
@@ -2202,7 +2202,7 @@ out.join('|')"))))
       (is-equal "200 2" (browser-js browser "w.scrollTop + ' ' + (t.getBoundingClientRect().top - w.getBoundingClientRect().top)"))
       (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest controls-drawn-as-chrome-draws-them
   ;; progress and meter bars, a checkbox in its accent color, the swatch
   ;; of a color input, a range, and a list box whose selected option is
@@ -2233,7 +2233,7 @@ out.join('|')"))))
       (is-equal #xcecece (pixel 30 (+ 131 34 14)))
       (is-equal #xffffff (pixel 30 (+ 131 17 14))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-line-broken-at-a-soft-hyphen-ends-with-a-hyphen
   ;; a line that breaks at a soft hyphen shows a hyphen (it was not
   ;; drawn), outside the inline boxes as in Chrome; with hyphens: none
@@ -2259,7 +2259,7 @@ out.join('|')"))))
                         (setf dark t))))
     (is dark)))
 
-#-clysm   ; (text is measured by the canvas of the Electron shell)
+#-(and clysm (not clysm-native))   ; (text is measured by the canvas of the Electron shell)
 (deftest a-word-split-anywhere-is-cut-at-its-shaped-width
   ;; overflow-wrap: anywhere cuts a word where its shaped width (the font
   ;; kerns "AV") no longer fits, not where the sum of the widths of its
@@ -2296,7 +2296,7 @@ String(n)"))))
 }).join(' / ')"
   "The text of each line of the elements of class t, lines joined by |.")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest overflow-wrap-cuts-a-word-only-without-another-break
   ;; overflow-wrap cuts a word only when its line has no other place to
   ;; break: the word that does not fit after "see " and after "aaaa-"
@@ -2306,7 +2306,7 @@ String(n)"))))
     (is-equal "see|bbbbbbbbbbbb|bbb / aaaa-|bbbbbbbbbbbb|bbb"
               (browser-js browser +line-starts-js+))))
 
-#-clysm   ; (text is measured by the canvas of the Electron shell)
+#-(and clysm (not clysm-native))   ; (text is measured by the canvas of the Electron shell)
 (deftest break-all-counts-the-kerning-between-letters
   ;; word-break: break-all makes every letter a word of its own; the
   ;; kerning between them ("AV") still counts, so a line as wide as the
@@ -2317,7 +2317,7 @@ String(n)"))))
               (browser-js browser (concatenate 'string "d.style.width = (s.getBoundingClientRect().width + 0.005) + 'px';"
                                                +line-starts-js+)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-run-of-flags-breaks-between-pairs
   ;; regional indicators pair into flags: a line may break after every
   ;; second one (and after a lone one at the end), not inside a flag
@@ -2336,7 +2336,7 @@ String(n)"))))
                 (browser-js browser (concatenate 'string "d.style.width = (s.getBoundingClientRect().width * 3.5) + 'px';"
                                                  +line-starts-js+))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest date-and-time-inputs-show-fields-and-an-icon
   ;; as Chrome in Japanese: the fields with separators (placeholders when
   ;; empty), as wide as the fields with room for a six-digit year, and a
@@ -2371,7 +2371,7 @@ String(n)"))))
         (is (< (ldb (byte 8 8) (window-pixel browser x y)) 128))
         (is (> (ldb (byte 8 8) (window-pixel browser (- x 6) (- y 4))) 128))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest date-input-fields-have-padding
   ;; each field of a date or time input is in a box with 1px of padding on
   ;; each side (Chrome's ::-webkit-datetime-edit-*-field): the separator
@@ -2397,7 +2397,7 @@ String(n)"))))
                                                                   (/ (clairn.layout:box-height b) 2) -5))))
              200)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest buttons-drawn-with-a-thin-line
   ;; a button that the page does not decorate is drawn as Chrome draws it:
   ;; a 1px gray line (fainter when disabled) around the fill, not the 2px
@@ -2412,7 +2412,7 @@ String(n)"))))
       (is (<= 233 (ldb (byte 8 0) (pixel 1 45)) 243))
       (is-equal #x0000FF (pixel 1 75)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest an-indeterminate-progress-bar-moves
   ;; the piece of an indeterminate progress bar goes to and fro with the
   ;; time: where it is drawn follows *progress-phase*
@@ -2435,7 +2435,7 @@ String(n)"))))
       (is (< 60 (piece-x 0.5d0) 70)))
     (let ((p (clairn.browser::progress-phase))) (is (<= 0 p 1)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest block-aspect-ratio-and-flex-max-content
   ;; aspect-ratio gives a block its height (or, with a definite height, its
   ;; width); max-width: max-content limits a growing flex item
@@ -2443,7 +2443,7 @@ String(n)"))))
     (is-equal "100 100 100 true"
               (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetWidth, d.offsetWidth < 100].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest aspect-ratio-intrinsic-keyword-width
   ;; with a definite height, the min-content and max-content widths are
   ;; the width that the ratio gives (also with content wider than that)
@@ -2451,7 +2451,7 @@ String(n)"))))
     (is-equal "200 80 200"
               (browser-js browser "[a.offsetWidth, b.offsetWidth, c.parentNode.offsetWidth].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest line-clamp-counts-lines-of-descendant-blocks
   ;; -webkit-line-clamp counts the lines in the blocks inside; the box (and
   ;; the block with the last line shown) ends after that line
@@ -2459,7 +2459,7 @@ String(n)"))))
     (is-equal "54 18 36"
               (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetHeight].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest collapsible-space-before-inline-box-end
   ;; a collapsible space at the end of a line is removed also when the end
   ;; of an inline box follows it, and that end stays on the line
@@ -2467,7 +2467,7 @@ String(n)"))))
     (is-equal "true true 17"
               (browser-js browser "[a.getBoundingClientRect().width == b.getBoundingClientRect().width, c.getBoundingClientRect().height == 17 && c.parentNode.offsetHeight == 17, d.getBoundingClientRect().height].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scrollbar-thumb-over-layers-inside
   ;; the thumb of a scroll container that is not a stacking context is
   ;; painted over the positioned boxes inside it (and only once); with a
@@ -2494,7 +2494,7 @@ String(n)"))))
                                     (= (clairn.css:color-r (svref item 5)) 120)))
                              items))))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inline-block-baselines-of-controls
   ;; as Chrome: an empty button sits on the bottom of its content box; the
   ;; text of a button too short for it starts at its top (not centered
@@ -2516,7 +2516,7 @@ String(n)"))))
   (let ((cell (getf (clairn.browser::page-timings (clairn.browser:browser-page browser)) :layout)))
     (if cell (car cell) 0)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest opacity-and-transform-changes-are-only-painted
   ;; a script that changes the opacity or the transform of an element
   ;; (as a fade-in does each frame) does not make the page laid out again:
@@ -2541,7 +2541,7 @@ String(n)"))))
       (browser-js browser "a.style.transform = 'none'; c.style.transform = 'translateY(5px)'; a.offsetWidth")
       (is (> (page-layout-count browser) before)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest animations-of-opacity-are-only-painted
   ;; a running fade-in (of an element and of a ::before) paints its frames
   ;; without laying the page out each frame
@@ -2555,7 +2555,7 @@ String(n)"))))
       (is (plusp (getf (clairn.browser::page-data (clairn.browser:browser-page browser))
                        :paint-only-restyles 0))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest settled-infinite-animations-do-not-restyle-each-frame
   ;; without a window an animation that repeats forever is not shown: its
   ;; element is not restyled each frame (it was, every 16 ms, and the
@@ -2570,7 +2570,7 @@ String(n)"))))
     (is-equal nil (clairn.browser::page-timings page))
     (is-equal "1 0.6" (browser-js browser "getComputedStyle(e).opacity + ' ' + getComputedStyle(f).opacity"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest style-changes-restyle-only-the-element-despite-has
   ;; with :has() in the sheets, a change of the style attribute (or of an
   ;; animation) computes again only the styles under the element (the
@@ -2589,7 +2589,7 @@ String(n)"))))
     (is-equal nil (getf (clairn.browser::page-timings page) :style))
     (is (getf (clairn.browser::page-timings page) :style-part))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest links-that-are-not-sheets-do-not-restyle-the-document
   ;; a <link> that is no style sheet (preload), put in or taken out, leaves
   ;; the list of sheets as it was: the styles are not all computed again.
@@ -2613,7 +2613,7 @@ String(n)"))))
       (is-equal 1 (full-restyles "var r = h.attachShadow({mode: 'open'}); r.innerHTML = '<style>b{color:rgb(7,8,9)}</style><b id=b>b</b>'; h.offsetWidth"))
       (is-equal "rgb(7, 8, 9)" (browser-js browser "getComputedStyle(h.shadowRoot.getElementById('b')).color")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest form-state-is-matched-by-the-signature-of-the-form
   ;; as Chrome: a control gets the state of the control of the same name and
   ;; type in the form of the same signature (its action without the query,
@@ -2631,7 +2631,7 @@ String(n)"))))
     (is-equal "2||A|B|a|true"
               (browser-js browser "[k, n.value, q.value, q2.value, s0.value, s.options[1].selected].join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frame-push-state-is-in-the-session-history
   ;; as Chrome (the joint session history): pushState in an iframe adds an
   ;; entry; going back and forward gives the frame its entries (popstate in
@@ -2662,7 +2662,7 @@ String(n)"))))
                 (browser-js browser "f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
       (is-equal top (clairn.browser:browser-url browser)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frame-navigation-is-in-the-session-history
   ;; as Chrome: a frame that goes to another document (a src set later, a
   ;; link in it) adds an entry; back loads the frame's document before, and
@@ -2689,7 +2689,7 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "first" (browser-js browser "document.body.textContent"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-first-blank-document-of-a-frame-navigates
   ;; as Chrome (#277): location.href set on the about:blank that a frame
   ;; has before its src loads navigates the frame; a relative URL is
@@ -2703,7 +2703,7 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "sub" (frame-js browser "f" "document.body.textContent.trim()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-frame-navigation-before-its-load-replaces
   ;; as Chrome (#277): a frame that navigates itself before its load event
   ;; and pageshow end (while it is parsed, in onload) replaces its entry;
@@ -2718,7 +2718,7 @@ String(n)"))))
     (is-equal "S 1" (run "onload = () => location.href = 'data:text/html,S'"))
     (is-equal "S 2" (run "onload = () => setTimeout(() => location.href = 'data:text/html,S', 10)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frame-in-a-frame-navigation-is-in-the-session-history
   ;; as Chrome (WPT joint-session-history-only-fully-active): a link
   ;; followed in a frame of a frame, then one in the frame: two entries;
@@ -2732,7 +2732,7 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 x" (frame-js browser "f" "history.length + ' ' + document.body.textContent.slice(0, 1)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frames-of-frames-return-to-their-entries
   ;; as Chrome (#147): the frame of a frame loaded again goes to the entry
   ;; that is traversed to; and so do the frames of a page loaded again
@@ -2821,7 +2821,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                           (pushnew (clairn.platform:image-width value) widths)))))
     (sort widths #'<)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest triple-click-selects-a-paragraph
   ;; as Chrome: a triple click selects the paragraph, to the start of the
   ;; next one (the element after it, or after the line break); dragging
@@ -2855,7 +2855,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 "4 8")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest double-click-right-of-a-line-selects-its-line-break
   ;; as Chrome (#169): a double click to the right of the end of a line
   ;; that a <br> or the end of a block ends selects that line break (from
@@ -2875,7 +2875,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 "\"\\n\" bold/4 d/0" "\"\\n\" trail   /8 e/0" "\"last\" last/0 last/4")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest selecting-in-an-iframe
   ;; a drag, a triple click and Ctrl+A in a frame select in its document
   (let ((lines (script-output
@@ -2893,7 +2893,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 "[\"\",\"inner alpha beta\\n\\ninner second\"]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-dragged-selection-scrolls-at-the-edge
   ;; the pointer near or beyond the edge of the scroll container under the
   ;; pointer at the first move, or of the page: it scrolls each 16 ms by
@@ -2916,7 +2916,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal '("0,255,line 3" "213,line 36")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-dragged-selection-scrolls-a-frame
   ;; a frame is drawn and hit as far as it is scrolled; a selection
   ;; dragged in it scrolls it (the moves go to it, also outside it), and
@@ -2948,7 +2948,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal '("inner 5" "f51 f102 f153,0,inner 14" "f15 f30 f45" "w61 w122 w183,0")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-wheel-scrolls-what-is-under-the-pointer-in-a-frame
   ;; as Chrome (#191): the innermost scroll container under the pointer in
   ;; a frame, then (at its end) the frame's document, then the page
@@ -2964,7 +2964,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 "fs100,fs150,fv300,fv400,top100 150 400 100")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest fixed-boxes-of-a-frame-stay-in-its-viewport
   ;; as Chrome (#181): a fixed box of a frame's document is placed in the
   ;; frame's viewport, however far the frame and the page are scrolled;
@@ -2978,7 +2978,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal "r,b" (browser-js browser "hit"))
     (is-equal "0 115" (browser-js browser "var d = f.contentDocument; [d.getElementById('r').getBoundingClientRect().top, d.getElementById('b').getBoundingClientRect().top].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-geometry-of-a-frame-document-comes-from-its-layout
   ;; as Chrome (#212): the methods of a frame's document and its elements,
   ;; called from the parent, ask the frame's layout and scroll the frame
@@ -2987,7 +2987,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal "b,b BODY HTML,bbb,30,30,20,20,0,10,b"
               (browser-js browser "var d = f.contentDocument, b = d.getElementById('b'); [d.elementFromPoint(10, 40).id, d.elementsFromPoint(10, 40).map(e => e.id || e.nodeName).join(' '), d.caretPositionFromPoint(2, 40).offsetNode.data, b.getClientRects()[0].top, b.offsetTop, (d.documentElement.scrollTop = 20, d.documentElement.scrollTop), f.contentWindow.scrollY, scrollY, b.getBoundingClientRect().top, d.elementFromPoint(10, 15).id].join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-events-of-scripts-come-later-once
   ;; as Chrome (#213): scrollTo and scrollTop = ... fire no event in the
   ;; call; scroll and scrollend come later, once a target however often
@@ -2998,7 +2998,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 (list "wait 100" "eval log.join()"))))
     (is-equal '("sync,s,se,s2,s2e,p30,pe,f1866,fe") (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest form-controls-work-without-scripts
   ;; as Chrome with JavaScript off (#139): the text fields, check boxes,
   ;; radio buttons and lists of a page without scripts can be used, Enter
@@ -3022,7 +3022,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
       ;; (checked: the state of the control, not its attribute)
       (is (search "id=\"c\"" (sixth (remove "" lines :test #'string=)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest files-are-given-to-file-inputs
   ;; as Chrome (#138): the files chosen for a file input (choose-files, as
   ;; a file chooser) or dropped on it are its FileList (one unless it is
@@ -3047,7 +3047,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                     "0::0")
               lines)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frames-are-shown-without-scripts
   ;; as Chrome with JavaScript off (#211): the documents of iframes (srcdoc
   ;; and src, and those in them) are loaded and drawn; their scripts do
@@ -3061,7 +3061,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
               (list (page-pixel browser 10 10) (page-pixel browser 10 70)
                     (page-pixel browser 200 100) (page-pixel browser 400 100)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-the-selected-text
   ;; as Chrome: a press on the selected text and a move drag it
   ;; (dragstart at the text, dragenter, dragleave, dragover, drop and
@@ -3090,7 +3090,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 "[\"\",2]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-timeline-follows-its-scroll-container
   ;; animation-timeline: scroll(): the animation shows how far its scroll
   ;; container is scrolled, and none when it does not overflow (GitHub's
@@ -3111,7 +3111,7 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (browser-js browser "s.scrollTop = 1000")
     (is-equal "1" (browser-js browser "getComputedStyle(p).opacity"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest named-and-view-timelines-follow-the-scrolling
   ;; scroll-timeline and view-timeline name timelines for the element and
   ;; its descendants (timeline-scope: for the elements under it too);
@@ -3152,7 +3152,7 @@ function op() { return [a, b, u, v, e, x, m, r, z].map(i => (+getComputedStyle(i
  g('scroll-timeline: --a x, --b').scrollTimeline, g('animation-timeline: view(inline 10px auto)').animationTimeline,
  g('animation-range: 100px; animation-range-end: cover 50%').animationRange, g('animation-range: normal 10%').animationRange].join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest view-timeline-offsets-take-calc-and-scroll-padding
   ;; offsets of animation-range and view-timeline-inset may be calc() and
   ;; em; an inset auto is the scroll container's scroll-padding (values
@@ -3173,7 +3173,7 @@ function op() { return ['a','b','c'].map(id => getComputedStyle(document.querySe
     (is-equal "entry calc(10% + 32px)|exit 48px|16px calc(5% + 4px)"
               (browser-js browser "var c = getComputedStyle(d); [c.animationRangeStart, c.animationRangeEnd, c.viewTimelineInset].join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest registered-custom-properties-animate-by-their-type
   ;; @property gives a custom property a type, an initial value and
   ;; whether it inherits; @keyframes interpolate one of a type, and var()
@@ -3203,7 +3203,7 @@ function report() { var d = q('d'); return ['--x','--c','--n','--u','--p','--a',
     (is-equal "30px,rgb(179, 0, 77),3,0,15%,27deg,2,15%|30px,rgb(179, 0, 77),0.3|0px,rgb(179, 0, 77)|0px,0px|10px,10px|0px,0px"
               (browser-js browser "report()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest registered-custom-properties-compute-and-validate
   ;; as Chrome: a registered value is computed for its type (2em as px with
   ;; the font size of the element, which the children inherit); one that
@@ -3243,7 +3243,7 @@ function t(f) { try { f(); return 'ok' } catch (e) { return e.name } }</script>"
  t(() => CSS.registerProperty({name:'--s', syntax:'<length>', initialValue:'1px'})),
  t(() => CSS.registerProperty({name:'s', inherits:false}))].join(',')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest registered-custom-properties-transition
   ;; a registered custom property transitions by its type (named in
   ;; transition-property, or with all), and var() of it takes the value
@@ -3313,7 +3313,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
          (clairn.browser:clear-resource-cache)
          (clrhash clairn.browser::*image-cache*)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest urls-in-a-style-sheet-have-the-sheet-as-referrer
   ;; as Chrome: the Referer of a background image and of a font of a style
   ;; sheet is the URL of the sheet; an image of the document has the
@@ -3337,7 +3337,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   (mapcar #'cookie '("https://cdn.test/css/s.css" "https://cdn.test/css/bg.png"
                                      "https://cdn.test/i.png")))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest urls-from-variables-and-cssom-have-the-sheet-as-referrer
   ;; as Chrome (#170): a url() that var() puts into a declaration is of the
   ;; declaration's sheet (its URL resolves it and is the Referer), wherever
@@ -3358,7 +3358,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   (mapcar #'referer '("https://a.test/dir/u.png" "https://a.test/css/x.png"
                                       "https://a.test/css/e.png" "https://a.test/dir/f.png")))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest back-and-reload-send-the-referer-again
   ;; as Chrome: going back to a page, or reloading it, requests it with the
   ;; Referer it had; a page that another site led to has no Strict cookie
@@ -3388,7 +3388,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 (mapcar (lambda (r) (list (request-header r "Referer") (request-header r "Cookie")))
                         (subseq (requests-for log "https://b.test/b.html") 0 2))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest functions-of-the-page-find-its-names-when-a-frame-calls-them
   ;; as Chrome (#190): a function of the page that a frame calls, or that
   ;; is the handler of an event of the frame, finds the named properties
@@ -3398,7 +3398,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   "<iframe id=f srcdoc=\"<!doctype html><body style='height:1000px'><script>onload = () => parent.report()</script>\"></iframe><script>log = []; function report() { log.push('r' + f.id) }; onload = () => { f.contentWindow.onscroll = () => log.push('s' + f.id + f.contentWindow.scrollY); f.contentWindow.scrollTo(0, 5000) }</script>")))
     (is-equal "rf,sf866" (browser-js browser "log.sort().join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest elements-and-locations-of-another-window-act-in-it
   ;; as Chrome (#148): a script of the page that clicks a link in a frame
   ;; navigates the frame, and the page stays; the location of a frame of a
@@ -3420,7 +3420,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal "https://a.test/top.html https://a.test/b.html B"
                 (browser-js browser "[location.href, f.contentWindow.location.href, f.contentDocument.body.textContent].join(' ')")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest json-responses-are-shown-as-chrome
   ;; as Chrome's JSON viewer (#128): the text in a <pre> with no style, and
   ;; the bar of the Pretty-print checkbox (in a closed shadow root) fixed at
@@ -3441,7 +3441,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal "<pre>[1]</pre><div class=\"json-formatter-container\"></div> CSS1Compat application/ld+json"
                 (browser-js browser "var d = f.contentDocument; d.body.innerHTML + ' ' + d.compatMode + ' ' + d.contentType")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-click-in-a-shadow-tree-is-a-click
   ;; as Chrome: pressing and releasing on a check box in a shadow tree
   ;; clicks it, and input (composed) reaches the host, change (not composed)
@@ -3455,7 +3455,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (clairn.browser::browser-run-loop browser)
     (is-equal "click,input true" (browser-js browser "log + ' ' + d.shadowRoot.firstChild.checked"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-json-viewer-pretty-prints
   ;; as Chrome (#182): checking Pretty-print puts the JSON in the <pre>
   ;; with two spaces of indent, the keys in their order, an array of
@@ -3482,7 +3482,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (click)
         (is-equal "[1,]" (text))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-keys-go-to-the-frame-with-the-focus
   ;; as Chrome: a click in a frame gives it the focus (blur and focus of
   ;; the windows, activeElement the iframe, hasFocus); Tab goes into and
@@ -3511,7 +3511,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 "T.blur@win F.focus@win F.focus@c | f c true true [q]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-keys-scroll-the-frame-with-the-focus
   ;; as Chrome: the arrow and page keys scroll the frame with the focus,
   ;; then the page when it is at its end (the space bar does not go on);
@@ -3530,7 +3530,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("f,0,80" "f,0,500" "f,40,500" "f,0,0" "f,0,0" "a,0,0")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-text-into-an-editing-host-and-from-a-text-control
   ;; as Chrome: a drop into an editing host puts spaces between the text
   ;; and the words beside it (smart replace), and its input events have
@@ -3562,7 +3562,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 "hello")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragged-text-is-drawn-with-a-caret-where-it-would-go
   ;; as Chrome: while the selected text is dragged, its picture (only the
   ;; text, translucent) moves with the pointer, and over an editing host a
@@ -3603,7 +3603,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is-equal 0 (count-in 0 120 200 140 #'red))
         (is-equal "ab hello cd" (browser-js browser "e.textContent"))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dropping-text-into-an-editing-host-rebalances-the-spaces
   ;; as Chrome (its innerHTML): where smart replace puts no space, the
   ;; first space after the dropped text is a no-break space, the spaces
@@ -3630,7 +3630,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("[\"ab cd hello&nbsp;ef\",\"ab c hello world d\",\"ab hello&nbsp;  cd\",\"ab hello\",\"<b>ab</b> hello&nbsp;cd\"]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dropped-text-keeps-its-style
   ;; as Chrome (its innerHTML): the dropped text is in a span with the
   ;; style it had where it differs at the drop (the inherited properties,
@@ -3654,7 +3654,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("[\"ab cd<span style=\\\"color: rgb(255, 0, 0); font-family: serif; font-style: italic; letter-spacing: 2px; text-transform: uppercase; word-spacing: 3px; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> hello</span>\",\"xy<span style=\\\"background-color: rgb(0, 255, 0);\\\"> qq</span>\",\"<span style=\\\"color:red\\\">ab</span><span style=\\\"background-color: rgb(0, 255, 0);\\\"> ww</span> same\",\" same\"]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dropped-text-carries-the-inline-elements
   ;; as Chrome (its innerHTML): a dragged range across inline elements
   ;; carries them; each text of the element the range is in goes in a span
@@ -3691,7 +3691,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal (list "[\"xy<span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> a </span><i style=\\\"color: rgb(255, 0, 0); font-weight: 700;\\\">bb</i><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> </span><b style=\\\"color: rgb(255, 0, 0);\\\">c</b><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> </span><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; font-size: 20px;\\\">d<u>e</u></span><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> f</span>\",\"xy<i style=\\\"color: rgb(255, 0, 0);\\\"> bb</i><span style=\\\"color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);\\\"> </span><span class=\\\"k\\\">k</span><span style=\\\"color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);\\\"> f</span>\",\"xy<i style=\\\"color: rgb(255, 0, 0);\\\"> x<b style=\\\"background: lime;\\\">y</b></i><em style=\\\"color: rgb(255, 0, 0);\\\">q</em>\",\"xy<span style=\\\"color: rgb(255, 0, 0);\\\"> b<i>cd</i></span><span style=\\\"color: rgb(255, 0, 0);\\\">e</span>\"]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dropped-blocks-and-line-breaks
   ;; as Chrome (its innerHTML, ReplaceSelectionCommand): a dragged range across
   ;; blocks or line breaks carries them; the line of the first block joins the
@@ -3752,7 +3752,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                     "x ab<h3 style=\"margin: 0px; font-size: 16px;\">cd</h3>y")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dragging-text-into-and-out-of-a-frame
   ;; as Chrome (its log): the selected text is dragged from the page into
   ;; a textarea of a frame, and from the frame to a textarea of the page;
@@ -3780,7 +3780,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 "from frame: [\"F.mousedown@fp F.dragstart@#text[frame|none] F.dragenter@fp[|copy] T.dragenter@t[|copy] F.dragleave@fp[|none] T.drop@t[frame|copy] T.input@tinsertFromDrop F.dragend@#text[|copy]\",\"xyframe\"]")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mouse-events-of-a-press-in-a-frame-go-to-the-frame
   ;; as Chrome (its log): pressed in a frame and released outside it, the
   ;; mouseup (and the moves while the button is held) go to the document
@@ -3794,7 +3794,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("F.mousemove@fp F.mousedown@fp F.mousemove@fp F.mousemove@HTML F.mouseup@HTML F.click@HTML T.mousemove@t")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest pointer-over-a-frame-is-over-its-iframe-in-the-page
   ;; as Chrome (its log): each document has what the pointer is over, in
   ;; the page the iframe; coming into the frame, the page's events come
@@ -3809,7 +3809,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("T.mouseout@DIV(20,64)>f T.mouseleave@DIV(20,64)>f T.mouseover@f(20,64)>DIV T.mouseenter@f(20,64)>DIV F.mouseover@fp(12,6) F.mouseenter@#document(12,6) F.mouseenter@HTML(12,6) F.mouseenter@BODY(12,6) F.mouseenter@fp(12,6) F.mouseout@fp(12,-34) F.mouseleave@fp(12,-34) F.mouseleave@BODY(12,-34) F.mouseleave@HTML(12,-34) F.mouseleave@#document(12,-34) T.mouseout@f(20,24)>DIV T.mouseleave@f(20,24)>DIV T.mouseover@DIV(20,24)>f T.mouseenter@DIV(20,24)>f T.mouseout@DIV(40,99)>f T.mouseleave@DIV(40,99)>f T.mouseover@f(40,99)>DIV T.mouseenter@f(40,99)>DIV F.mouseover@DIV(32,41) F.mouseenter@#document(32,41) F.mouseenter@HTML(32,41) F.mouseenter@BODY(32,41) F.mouseenter@DIV(32,41) F.mouseout@DIV(22,116) F.mouseleave@DIV(22,116) F.mouseleave@BODY(22,116) F.mouseleave@HTML(22,116) F.mouseleave@#document(22,116) T.mouseout@f(30,174)>t T.mouseleave@f(30,174)>t T.mouseover@t(30,174)>f T.mouseenter@t(30,174)>f")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-scroll-moves-the-hover-without-a-move-of-the-pointer
   ;; as Chrome (its log): when a script scrolls a frame or the page under
   ;; the pointer, what is under it now has its mouseover at once (no
@@ -3824,7 +3824,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("F.mouseout@fp(42,11)>DIV F.mouseleave@fp(42,11)>DIV F.mouseover@DIV(42,11)>fp F.mouseenter@DIV(42,11)>fp F.mousemove@DIV(43,11) | T.mouseout@t(50,179)>DIV T.mouseleave@t(50,179)>DIV T.mouseover@DIV(50,179)>t T.mouseenter@DIV(50,179)>t")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mouse-events-in-a-frame-have-the-frame-s-coordinates
   ;; as Chrome (its log): clientX and clientY of the mouse events of a
   ;; frame's document are in the frame's viewport (from the content box
@@ -3843,7 +3843,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("F.mousemove@fp(12,10)10 F.mousedown@fp(12,10)10 F.mousemove@HTML(32,-50)-50 F.mouseup@HTML(34,-48)-48 T.mousemove@P(45,46) F.mousemove@BODY(42,15)45 F.mousemove@r(150,28)28 F.mousedown@r(150,28)28 F.mouseup@r(150,28)28 77")
               (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-selection-dragged-below-the-text-goes-to-the-end-of-its-last-line
   ;; as Chrome (#189): below the content of the document, or below the
   ;; last line of a block (in its padding), the selection goes to the end
@@ -3862,7 +3862,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("more words,10")
               (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>first line</p><div style='padding-bottom:200px'>second line<br>more words</div><p style='margin:0'>third</p>" 186))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inside-disc-marker-gap
   ;; the text after an inside disc marker starts as in Chrome: the bullet,
   ;; then a 1em gap; a text field is as tall as its own font's line, even
@@ -3881,7 +3881,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal 45 (rect "b" "left"))
       (is-equal (rect "c" "height") (rect "d" "height")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-into-view-in-a-frame-scrolls-the-page-around-it
   ;; as Chrome: scrollIntoView() of an element in a frame scrolls the frame,
   ;; then the page around it so that the element is in view there too
@@ -3893,7 +3893,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "30,50"
               (browser-js browser "f.contentDocument.getElementById('b').scrollIntoView({block: 'nearest'}); [f.contentWindow.scrollY, scrollY].join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-events-come-in-the-frame-after-the-timers
   ;; as Chrome (#222): the scroll events come in the rendering update of
   ;; the next frame, after a setTimeout(0) queued after the scroll and
@@ -3907,7 +3907,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 (list "wait 100" "eval start()" "wait 100" "eval log.join()" "eval String(times.length == 2 && times[0] == times[1])"))))
     (is-equal '("sync,t0,p30,pe,raf" "true") (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-page-without-a-window-gets-scroll-and-scrollend
   ;; as Chrome: scrollTo of a page that no window shows (the eval command)
   ;; goes as far as the document does, and scroll then scrollend come at
@@ -3919,7 +3919,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "sew" (clairn.browser:page-eval page "log"))
     (is-equal "2400" (clairn.browser:page-eval page "String(scrollY)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest wheel-and-scroll-into-view-follow-containing-blocks
   ;; as Chrome: the wheel over an absolute box whose containing block is
   ;; outside a scroll container scrolls the page, not the container, and
@@ -3936,7 +3936,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "0,30" (browser-js browser "a2.scrollIntoView(), [s.scrollTop, scrollY].join()"))
     (is-equal "35,20" (browser-js browser "scrollTo(0, 0), b.scrollIntoView(), [s.scrollTop, scrollY].join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-indent-in-shrink-to-fit-widths
   ;; the text-indent (inherited) widens the first line of an absolutely
   ;; positioned box, a float and an inline-block; an absolutely positioned
@@ -3956,7 +3956,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
       (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest rtl-text-indent-on-the-right
   ;; in a right-to-left block the text-indent is on the start side, the
   ;; right, also with text-align:left; an absolutely positioned box on
@@ -3973,7 +3973,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is (< (abs (- (+ (clairn.layout:box-x ab) (clairn.layout:box-width ab)) 270)) 0.01)))
       (is (< (abs (clairn.layout:box-x (box "l"))) 0.01)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest block-form-controls-shrink-to-fit
   ;; as Chrome, a button or a drop-down list with display:block and an
   ;; automatic width is as wide as its contents (auto margins center it);
@@ -3993,7 +3993,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (clairn.layout:box-width (box "s")) 100))
       (is (< (abs (- (clairn.layout:box-width (box "f")) 800)) 0.01)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest legend-align-and-justify-self
   ;; as Chrome, the align attribute of a legend moves the box itself
   ;; (through justify-self), outside a fieldset as on its border; a
@@ -4019,7 +4019,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (let ((f (box "f")))
         (is (< (abs (- (+ (clairn.layout:box-x f) (clairn.layout:box-width f)) 788)) 0.01))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-field-client-area-is-the-inner-editor
   ;; as Chrome, the clientWidth, clientLeft and scrollWidth of a one-line
   ;; text field are of its inner editor (without the left and right
@@ -4033,7 +4033,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "4 2" (browser-js browser "[d.offsetWidth - d.clientWidth, d.clientLeft].join(' ')"))
     (is-equal "153 1" (browser-js browser "[e.clientWidth, e.clientLeft].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest glyph-advances-scaled-as-freetype
   ;; as Chrome (FreeType's 16.16 scale): an ideograph of a font of 1000
   ;; units per em is a little wider than 16px at 16px, so a drop-down
@@ -4047,7 +4047,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is (< 48d0 width 48.001d0))
     (is-equal 71d0 (clairn.layout:box-width box))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest textarea-columns-and-select-lines
   ;; a textarea is as wide as cols average characters of its own font (and
   ;; a scroll bar); a drop-down list of Japanese text sits on the line as one
@@ -4069,7 +4069,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (abs (- (clairn.layout:box-y (box "s")) (clairn.layout:box-y (box "e")))) 0.01))
       (is-equal (clairn.layout:box-width (box "s")) (fround (clairn.layout:box-width (box "s")))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest list-symbol-markers-are-shapes
   ;; disc, circle and square markers are drawn as shapes (as Chrome), not
   ;; as characters, outside and inside
@@ -4098,7 +4098,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                            (find (char (svref item 5) (svref item 6)) '(#\• #\◦ #\▪))))
                     items))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest keys-and-the-wheel-scroll-smoothly
   ;; as Chrome (#120): a key or the wheel does not jump, the page (or the
   ;; scroll container) goes there in the frames after, ease-in-out in 150
@@ -4132,7 +4132,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is-equal "C" (subseq log (1- (length log))))
       (is-equal 1 (count #\C log)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-fragment-without-scripts-scrolls-smoothly
   ;; as Chrome (#119): on a page without scripts whose scroll-behavior is
   ;; smooth, a link to a fragment of it goes there in the frames after
@@ -4152,7 +4152,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
           (is-equal nil (clairn.browser::browser-user-scrolls browser)))
       (is-equal 3000 (round (clairn.browser:browser-scroll-y browser))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest computed-relative-offset-percentages
   ;; top and bottom in % of a relative box: the height of the containing
   ;; block in 1/64px (down); the auto opposite side is the other negated,
@@ -4162,7 +4162,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "10.0312px -10.0397px 10.0156px|-10.5312px 10.5156px 0px|-2.5px 2.5px 0px|56.3906px auto auto"
               (browser-js browser "[...'abce'].map(i => { const s = getComputedStyle(document.getElementById(i)); return [s.top, s.bottom, s.left].join(' ') }).join('|')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest size-containment-of-range-and-file-inputs
   ;; as Chrome: a range and a file input have a natural size; under size
   ;; containment their height is 0 and their width is kept, and a date

@@ -2,7 +2,7 @@
 # M7: TodoMVC (JavaScript ES6 and React) on SBCL and clysm: add two items,
 # complete one, delete one; the list and the counter are printed after each
 # step and compared with what Chrome shows.  Exits non-zero on a mismatch.
-#   scripts/check-m7 [sbcl|clysm]...
+#   scripts/check-m7 [sbcl|clysm|native]...
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/clairn-m7
 mkdir -p "$out"

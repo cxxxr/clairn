@@ -4,6 +4,7 @@
 (in-package :clairn.platform)
 
 (cffi:define-foreign-library libfreetype
+  (:darwin (:or "/opt/homebrew/lib/libfreetype.6.dylib" "/usr/local/lib/libfreetype.6.dylib" "libfreetype.6.dylib"))
   (t (:or "libfreetype.so.6" "libfreetype.so")))
 (cffi:use-foreign-library libfreetype)
 
@@ -39,10 +40,6 @@
 
 ;;; ---- choosing files with fontconfig
 
-(defun run-shell-command (program &rest args)
-  "Run PROGRAM with ARGS; its standard output as a string."
-  (with-output-to-string (out)
-    (sb-ext:run-program program args :search t :output out :error nil)))
 
 (defvar *fc-cache* (make-hash-table :test 'equal))
 
@@ -52,6 +49,7 @@
         (t 210)))
 
 (cffi:define-foreign-library libfontconfig
+  (:darwin (:or "/opt/homebrew/lib/libfontconfig.1.dylib" "/usr/local/lib/libfontconfig.1.dylib" "libfontconfig.1.dylib"))
   (t (:or "libfontconfig.so.1" "libfontconfig.so")))
 
 (defvar *fontconfig* :unknown "True when the fontconfig library could be loaded.")
@@ -754,6 +752,7 @@ variation selectors, the keycap mark, skin tones and tags."
 ;;; their advances (kerning, ligatures), as Chrome's text does.
 
 (cffi:define-foreign-library libharfbuzz
+  (:darwin (:or "/opt/homebrew/lib/libharfbuzz.0.dylib" "/usr/local/lib/libharfbuzz.0.dylib" "libharfbuzz.0.dylib"))
   (t (:or "libharfbuzz.so.0" "libharfbuzz.so")))
 
 (defvar *harfbuzz* :unknown "True when HarfBuzz could be loaded.")

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Build Clairn as a native program with clysm:  scripts/native-build [OUT]
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+out=${1:-$root/build/clairn-native}
+mkdir -p "$(dirname "$out")"
+exec "$CLYSM" build --target native --asd "$root/clairn.asd" --system clairn/app \
+  --eval '(clairn:main)' -o "$out"

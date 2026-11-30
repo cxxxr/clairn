@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run a Clairn command as a native program of clysm (clysm build --target
+# native: SDL2, FreeType, HarfBuzz and OpenSSL as on SBCL, no Node.js):
+#   scripts/clairn-native fetch https://example.com/
+# The program is build/clairn-native; scripts/native-build makes it again.
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+[ -x "$root/build/clairn-native" ] || "$here/native-build" || exit 1
+exec "$root/build/clairn-native" "$@"

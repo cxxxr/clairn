@@ -18,7 +18,7 @@
   (format nil "@font-face{font-family:~A;src:url(data:font/ttf;~Abase64,~A) format('truetype');unicode-range:~A}"
           family tag font range))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest web-fonts-with-a-unicode-range
   ;; a face whose unicode-range leaves out ASCII was never loaded (icon
   ;; fonts in the private use area, the subsets of CJK families); the
@@ -42,7 +42,7 @@
     (is (notany (lambda (key) (search "unused=1" (first key)))
                 clairn.browser::*registered-fonts*))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest emoji-sequences-are-one-glyph
   ;; ZWJ sequences, VS16, keycaps, skin tones, flags and tag sequences are
   ;; shaped by the color emoji font into one glyph, as wide as one emoji,
@@ -76,7 +76,7 @@
         (is-equal "3" lines)
         (is-equal "true" heart)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest web-font-size-adjust
   ;; size-adjust of @font-face scales the glyphs of the face (and not
   ;; font-size: em units stay)
@@ -97,7 +97,7 @@
 (defparameter +font-variable+
   "AAEAAAAMAIAAAwBAT1MvMiD3MTgAAAFIAAAAYGNtYXAADOBTAAABsAAAADRmdmFy7J7eEQAAAvwAAAA4Z2x5Zk0WZIAAAAHsAAAAMGd2YXK5NUtQAAADNAAAAEhoZWFkL2+b1AAAAMwAAAA2aGhlYQUWAS4AAAEEAAAAJGhtdHgB9AAAAAABqAAAAAZsb2NhABgADAAAAeQAAAAGbWF4cAAEAAYAAAEoAAAAIG5hbWVg0/wOAAACHAAAALRwb3N0cH4DYgAAAtAAAAAqAAEAAAABAACf/VkbXw889QADA+gAAAAA5zKsHAAAAADnMqwcAAAAAAH0ArwAAAADAAIAAAAAAAAAAQAAAyD/OAAAAfQAAAAAAfQAAQAAAAAAAAAAAAAAAAAAAAEAAQAAAAIABAABAAAAAAACAAAAAAAAAAAAAAAAAAAAAAADAfQBkAAFAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAA/Pz8/AADgAOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAH0AAAAAAAAAAAAAgAAAAMAAAAUAAMAAQAAABQABAAgAAAABAAEAAEAAOAA//8AAOAA//8gAQABAAAAAAAAAAwAGAAAAAEAAAAAAfQCvAADAAAxESERAfQCvP1EAAEAAAAAAfQCvAADAAAxESERAfQCvP1EAAAACABmAAEAAAAAAAEAAQAAAAEAAAAAAAIABwABAAEAAAAAAQAABgAIAAEAAAAAAQEADAAOAAMAAQQJAAEAAgAaAAMAAQQJAAIADgAcAAMAAQQJAQAADAAqAAMAAQQJAQEAGAA2VlJlZ3VsYXJXZWlnaHRPcHRpY2FsIHNpemUAVgBSAGUAZwB1AGwAYQByAFcAZQBpAGcAaAB0AE8AcAB0AGkAYwBhAGwAIABzAGkAegBlAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIDYm94AAAAAQAAABAAAgACABQAAAAMd2dodABkAAABkAAAA4QAAAAAAQBvcHN6AAoAAAAKAAAAKAAAAAABAQABAAAAAgAAAAAAGgACAAAAAAAaAAAAAAAXgAIAFAAMgABAAAAAAAyAAAAAQAAAgUEB9AH0gEAB9IGHgUH/Bv8GgED/BoGHAA==")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest variable-font-weight-and-optical-size
   ;; the wght axis takes font-weight (within the font-weight of the
   ;; @font-face, any weight without it), the opsz axis the font size
@@ -135,7 +135,7 @@
 (defparameter +font-variable-mvar-hhea+
   "AAEAAAANAIAAAwBQTVZBUhGmJrIAAANYAAAAUE9TLzIk4TPQAAABWAAAAGBjbWFwAAzgUwAAAcAAAAA0ZnZhcroMp9oAAAOoAAAAYGdseWZNFmSAAAAB/AAAADBndmFyMJm7AAAABAgAAACUaGVhZC9vq7YAAADcAAAANmhoZWEFFgEuAAABFAAAACRobXR4AfQAAAAAAbgAAAAGbG9jYQAYAAwAAAH0AAAABm1heHAABAAGAAABOAAAACBuYW1lN7H9LwAAAiwAAAD/cG9zdHB+A2IAAAMsAAAAKgABAAAAAQAA8CUpWl8PPPUAAwPoAAAAAOcytA0AAAAA5zK0DQAAAAAB9AK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAH0AAAAAAH0AAEAAAAAAAAAAAAAAAAAAAABAAEAAAACAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAABAH0AZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAPz8/PwBA4ADgAAMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAB9AAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAADgAP//AADgAP//IAEAAQAAAAAAAAAMABgAAAABAAAAAAH0ArwAAwAAMREhEQH0Arz9RAABAAAAAAH0ArwAAwAAMREhEQH0Arz9RAAAAAwAlgABAAAAAAABAAEAAAABAAAAAAACAAcAAQABAAAAAAEAAAYACAABAAAAAAEBAAwADgABAAAAAAECAAUAGgABAAAAAAEDAAQAHwADAAEECQABAAIAIwADAAEECQACAA4AJQADAAEECQEAAAwAMwADAAEECQEBABgAPwADAAEECQECAAoAVwADAAEECQEDAAgAYVZSZWd1bGFyV2VpZ2h0T3B0aWNhbCBzaXplV2lkdGhUZXN0AFYAUgBlAGcAdQBsAGEAcgBXAGUAaQBnAGgAdABPAHAAdABpAGMAYQBsACAAcwBpAHoAZQBXAGkAZAB0AGgAVABlAHMAdAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAABAgNib3gAAAABAAAAAAAIAAIAHGhhc2MAAAAAaGRzYwAAAAEAAQAAAAwAAQAAACgABAABAABAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAQABAAAAyP+cAAEAAAAQAAIABAAUAAAAFHdnaHQAZAAAAZAAAAOEAAAAAAEAb3BzegAKAAAACgAAACgAAAAAAQF3ZHRoADIAAABkAAAAyAAAAAABAlRFU1QAAAAAAAAAAABkAAAAAAEDAAEAAAAEAAAAAAAaAAIAAAAAABoAAAAAAD2ABQBAAAyAAEAAAAAAAAAAAAyAAAAAQAAAAAAAAAyAAAAAAABAAAAAAAiAAAAAAADAAAAAAAyAAAAAAAAAAEAAAIFBAfQB9IBAAfSBh4FB/wb/BoBA/waBh4FBAPoA+oBAAPqBh4EDg4MAg4GHgUEF3AXcgEAF3IGHAA==")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest variable-font-variations
   ;; font-stretch sets wdth, font-optical-sizing: none leaves opsz at its
   ;; default, font-variation-settings sets any axis (over the others)
@@ -156,7 +156,7 @@
               (clairn.browser.tests::browser-js
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(1)).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest variable-font-stretch-of-font-face
   ;; font-stretch sets wdth within the font-stretch of the @font-face, and
   ;; chooses the face first (at or below 100% the narrower, above it the
@@ -185,7 +185,7 @@
               (clairn.browser.tests::browser-js
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(2)).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest variable-font-mvar-metrics
   ;; the vertical metrics follow the axes (MVAR), of the typo values and
   ;; of hhea

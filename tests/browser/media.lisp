@@ -10,7 +10,7 @@
 (defparameter +red-poster+
   "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22160%22 height=%2290%22%3E%3Crect width=%22160%22 height=%2290%22 fill=%22red%22/%3E%3C/svg%3E")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest video-shows-its-poster-at-its-size
   ;; the poster is the video's natural size and is painted in its box
   (let ((browser (open-test-browser
@@ -21,7 +21,7 @@
     (is-equal #xFF0000 (page-pixel browser 80 45))
     (is-equal #xFFFFFF (page-pixel browser 200 45))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest video-poster-is-contained-and-controls-darken-the-bottom
   ;; object-fit: contain letterboxes the poster; with controls the
   ;; bottom of the frame is shaded and a timeline is drawn
@@ -34,7 +34,7 @@
     ;; the bottom (under the poster) is dark
     (is (< (logand (page-pixel browser 160 236) #xFF) 40))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest video-without-poster-and-audio-controls
   ;; a video with a source but no poster is black (its frames are not
   ;; decoded); audio with controls is Chrome's gray pill, without them
@@ -69,7 +69,7 @@
     (is-equal "100x100 40x40 50x50 300x40"
               (browser-js browser "[a, b, c, e].map((v) => { const r = v.getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')"))
     ;; (the SVG poster is decoded on SBCL)
-    #-clysm
+    #-(and clysm (not clysm-native))
     (is-equal "160x90" (browser-js browser "var rd = d.getBoundingClientRect(); rd.width + 'x' + rd.height"))
     ;; load() forgets the video until its metadata come again
     (is-equal "300x150"
