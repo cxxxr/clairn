@@ -825,6 +825,64 @@ page again.  True when it did."
           (layout-page page)
           t)))))
 
+;;; ---- scroll progress timelines (animation-timeline: scroll())
+
+(defun scroll-container-element-p (element)
+  (let ((style (clairn.dom:element-style element)))
+    (and style
+         (not (member (svref style clairn.css:+overflow-x+) '(:visible :clip)))
+         (not (member (svref style clairn.css:+overflow-y+) '(:visible :clip))))))
+
+(defun scroll-timeline-source (element scroller)
+  "The element whose scrolling the scroll() timeline of ELEMENT follows,
+or :ROOT for the page's."
+  (let ((root (clairn.dom:document-element (clairn.dom:node-document element))))
+    (flet ((parent (node)
+             (let ((p (clairn.dom:node-parent node)))
+               (cond ((clairn.dom:element-p p) p)
+                     ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
+                     (t nil)))))
+      (ecase scroller
+        (:root :root)
+        (:self (if (eq element root) :root element))
+        (:nearest (loop for p = (parent element) then (parent p)
+                        while (and p (not (eq p root)))
+                        when (scroll-container-element-p p) return p
+                        finally (return :root)))))))
+
+(defun scroll-progress (page element scroller axis)
+  "How far the scroll container of the scroll() timeline of ELEMENT (with
+SCROLLER and AXIS) is scrolled, from 0 to 1, or NIL when it is not a
+scroll container or does not overflow (the timeline is inactive).  From
+the last layout."
+  (let ((source (scroll-timeline-source element scroller))
+        (across (member axis '(:inline :x))))
+    (flet ((progress (offset range)
+             (and (>= range 1d0) (max 0d0 (min 1d0 (/ offset range))))))
+      (if (eq source :root)
+          (let ((viewport (page-boxes page)))
+            (and viewport
+                 (if across
+                     (progress (page-scroll-x page)
+                               (- (clairn.layout:box-scroll-width viewport) (page-width page)))
+                     (progress (page-scroll-y page)
+                               (- (clairn.layout:box-scroll-height viewport) (page-height page))))))
+          (let ((box (clairn.dom:element-box source)))
+            (and box (scroll-container-element-p source)
+                 (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
+                 (multiple-value-bind (content-width content-height)
+                     (clairn.layout:box-scroll-extent box)
+                   (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+                     (if across
+                         (progress sx (- content-width
+                                         (- (clairn.layout:box-width box)
+                                            (clairn.layout:box-border-left box)
+                                            (clairn.layout:box-border-right box))))
+                         (progress sy (- content-height
+                                         (- (clairn.layout:box-height box)
+                                            (clairn.layout:box-border-top box)
+                                            (clairn.layout:box-border-bottom box)))))))))))))
+
 (defparameter *container-query-passes* 4
   "How many times a page is laid out again because the sizes of its query
 containers changed the styles of their contents.")
@@ -840,14 +898,19 @@ out again (a few times at most)."
                                                   :width (page-width page)
                                                   :height (page-height page))))
     (loop repeat *container-query-passes*
-          do (let ((changed
-                     (when (plusp (hash-table-count (clairn.css:engine-containers engine)))
-                       ;; (the scroll state of a sticky box is where it sticks)
-                       (setf (getf (page-data page) :boxes) viewport)
-                       (clairn.layout:apply-sticky-positions
-                        viewport (page-scroll-y page) (page-scroll-x page))
-                       (page-container-changes page))))
-               (unless (and changed (clairn.css:restyle-containers engine changed))
+          do (let* ((changed
+                      (when (plusp (hash-table-count (clairn.css:engine-containers engine)))
+                        ;; (the scroll state of a sticky box is where it sticks)
+                        (setf (getf (page-data page) :boxes) viewport)
+                        (clairn.layout:apply-sticky-positions
+                         viewport (page-scroll-y page) (page-scroll-x page))
+                        (page-container-changes page)))
+                    (restyled (and changed (clairn.css:restyle-containers engine changed)))
+                    ;; (animations on scroll() timelines: their scroll
+                    ;; containers have been laid out)
+                    (moved (progn (setf (getf (page-data page) :boxes) viewport)
+                                  (clairn.css:scroll-timeline-changes engine))))
+               (unless (or restyled (and moved (clairn.css:restyle-containers engine moved)))
                  (return))
                (load-images page)
                (setf viewport (clairn.layout:layout-document (page-document page) engine
@@ -1290,7 +1353,10 @@ file; NIL for none (svg-paint.lisp).")
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
-  (when (page-window page) (page-flush page))
+  ;; (a scroll container may have been scrolled: the animations on its
+  ;; scroll() timeline follow)
+  (when (or (note-scroll-timelines page) (page-window page))
+    (page-flush page))
   (unless (page-boxes page) (layout-page page))
   ;; a scroll container may have scrolled: the sticky boxes in it follow
   (clairn.layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))

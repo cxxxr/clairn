@@ -698,6 +698,28 @@ list (x y)."
                                (and (member k keywords) k))))
              values)))
 
+(defun p-animation-timeline (part)
+  "auto | none | scroll( [ <scroller> || <axis> ]? ) as (:scroll SCROLLER
+AXIS) | view(...) as (:view) | a named timeline as its name (a string).
+\(Named timelines and view() are not followed: their animations run on the
+document timeline.)"
+  (let ((v (single part)))
+    (cond ((null v) nil)
+          ((member (value-keyword v) '(:auto :none)) (value-keyword v))
+          ((ident-p v) (and (string-prefix-p "--" (ident-name v)) (ident-name v)))
+          ((and (fn-p v) (string= (ascii-downcase (fn-name v)) "scroll"))
+           (let ((scroller nil) (axis nil))
+             (dolist (a (split-on-ws (fn-args v)) (list :scroll (or scroller :nearest)
+                                                        (or axis :block)))
+               (let ((k (value-keyword a)))
+                 (cond ((and (null scroller) (member k '(:nearest :root :self)))
+                        (setf scroller k))
+                       ((and (null axis) (member k '(:block :inline :x :y)))
+                        (setf axis k))
+                       (t (return nil)))))))
+          ((and (fn-p v) (string= (ascii-downcase (fn-name v)) "view")) (list :view))
+          (t nil))))
+
 (defun p-color-scheme (values)
   "normal, or the names of the schemes (lowercase strings, with \"only\")."
   (let ((words (split-on-ws values)))
@@ -1023,6 +1045,7 @@ list (x y)."
   ("animation-play-state" nil '(:running) (p-keyword-list :running :paused))
   ("animation-timing-function" nil '(:ease) #'p-easing-list)
   ("animation-composition" nil '(:replace) (p-keyword-list :replace :add :accumulate))
+  ("animation-timeline" nil '(:auto) (p-comma-list #'p-animation-timeline))
   ("scroll-behavior" nil :auto (p-kw :auto :smooth))
   ;; (scrollIntoView() and fragments: the target's scroll-margin, the
   ;; scroll container's scroll-padding)
@@ -1714,7 +1737,9 @@ longhands (those an item leaves out take their initial value)."
                    (list (cons "animation-iteration-count" (column 4))
                          (cons "animation-direction" (column 5))
                          (cons "animation-fill-mode" (column 6))
-                         (cons "animation-play-state" (column 7))))))))
+                         (cons "animation-play-state" (column 7))
+                         ;; (reset by the shorthand, which cannot set it)
+                         (cons "animation-timeline" (list :auto))))))))
 
 (defshorthand "transition" ("transition-property" "transition-duration" "transition-delay"
                             "transition-timing-function" "transition-behavior")
@@ -1723,7 +1748,8 @@ longhands (those an item leaves out take their initial value)."
 
 (defshorthand "animation" ("animation-name" "animation-duration" "animation-delay"
                            "animation-timing-function" "animation-iteration-count"
-                           "animation-direction" "animation-fill-mode" "animation-play-state")
+                           "animation-direction" "animation-fill-mode" "animation-play-state"
+                           "animation-timeline")
     (values)
   (expand-time-shorthand "animation" values "animation-name"))
 

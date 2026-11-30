@@ -183,7 +183,8 @@
                             :style
                             kind)
                         node))
-    (:scroll (setf (page-paint-dirty page) t))   ; a scroll container scrolled
+    (:scroll (setf (page-paint-dirty page) t)   ; a scroll container scrolled
+     (note-scroll-timelines page))
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
     (t (setf (page-style-dirty page) t)
      (remf (page-data page) :style-dirty-by-roots)))
@@ -193,6 +194,17 @@
              (clairn.css:engine-animations (page-engine page)))
     (schedule-animation-tick page 16))
   (request-redraw page))
+
+(defun note-scroll-timelines (page)
+  "PAGE or a scroll container in it may have been scrolled: the elements
+animated on scroll() timelines that moved are to be restyled.  Returns
+them."
+  (let ((engine (page-engine page)))
+    (when (and engine (page-boxes page) (clairn.css:engine-animations engine))
+      (let ((targets (clairn.css:scroll-timeline-changes engine)))
+        (dolist (element targets)
+          (page-invalidate page :style element))
+        targets))))
 
 (defun note-time (page name start)
   "Add the time since START (ms) to the counter NAME of PAGE: (count . ms)."
@@ -232,7 +244,10 @@
   (let ((engine (page-engine page)))
     (when (and engine (null (clairn.css:engine-animation-hook engine)))
       (setf (clairn.css:engine-animation-hook engine)
-            (lambda () (schedule-animation-tick page 0))))))
+            (lambda () (schedule-animation-tick page 0))))
+    (when (and engine (null (clairn.css:engine-scroll-progress engine)))
+      (setf (clairn.css:engine-scroll-progress engine)
+            (lambda (element scroller axis) (scroll-progress page element scroller axis))))))
 
 (defun tick-animations (page)
   "Advance the animations of PAGE to now: restyle what they change, fire their events."

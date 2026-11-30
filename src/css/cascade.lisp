@@ -17,7 +17,7 @@
           stylesheet-import-rules font-face-rules keyframes-rules
           style-display style-none-p used-color
           update-container-sizes update-container-scroll-states restyle-containers
-          engine-containers))
+          engine-containers engine-scroll-progress))
 
 ;;; ---- the index of rules
 
@@ -67,6 +67,11 @@
   (animations-live nil)      ; true: shown at the current time (a window); else settled
   (time-origin (clairn.platform:current-time-ms))   ; ms: the zero of the document timeline
   (clock nil)                ; NIL, or a function giving the timeline time (ms) instead
+  ;; NIL, or a function of an element, a scroller (:self :nearest :root) and
+  ;; an axis (:block :inline :x :y): how far the scroll container that they
+  ;; say is scrolled, from 0 to 1, or NIL when there is none or it does not
+  ;; overflow (scroll progress timelines: animation-timeline: scroll())
+  (scroll-progress nil)
   (keyframes-cache (make-hash-table :test 'eq)))
 
 (defvar *ua-sheet* nil)
@@ -1480,6 +1485,19 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
             (member name '("transition-timing-function" "animation-timing-function")
                     :test #'string=))
        (join-strings (mapcar #'easing-string value) ", "))
+      ((and (consp value) (string= name "animation-timeline"))
+       (join-strings (mapcar (lambda (v)
+                               (cond ((stringp v) v)
+                                     ((and (consp v) (eq (car v) :scroll))
+                                      (let ((words (remove nil (list (and (not (eq (second v) :nearest))
+                                                                          (second v))
+                                                                     (and (not (eq (third v) :block))
+                                                                          (third v))))))
+                                        (format nil "scroll(~{~(~A~)~^ ~})" words)))
+                                     ((consp v) "view()")
+                                     (t (string-downcase (symbol-name v)))))
+                             value)
+                     ", "))
       ((and (consp value)
             (member name '("transition-property" "animation-name" "animation-iteration-count"
                            "animation-direction" "animation-fill-mode" "animation-play-state"

@@ -1,0 +1,22 @@
+<!doctype html><html><head>
+<!-- animation-timeline: scroll(): GitHub's tabs show "More" only when they overflow (#65) -->
+<style>
+body{margin:0;font:16px sans-serif}
+@keyframes detect{0%,to{--more:flex}}
+@keyframes grow{from{width:0}to{width:200px}}
+.tabs{--more:none;width:300px;overflow:hidden;white-space:nowrap;display:flex;animation:linear detect;animation-timeline:scroll(self);margin:10px}
+.tabs.x{animation-timeline:scroll(self inline)}
+.tabs.v{flex-wrap:wrap;height:24px}
+.tabs span{flex:none;margin-right:10px}
+.more{display:var(--more,flex);width:40px;height:20px;background:#36c}
+#s{height:100px;overflow:auto;width:300px;margin:10px}
+#bar{height:10px;background:#c63;animation:grow linear both;animation-timeline:scroll(nearest)}
+</style></head><body>
+<div class=tabs><span>Code</span><span>Issues</span><div class=more></div></div>
+<div class=tabs><span>Code</span><span>Issues</span><span>Pull requests</span><span>Actions</span><span>Projects</span><div class=more></div></div>
+<div class="tabs x"><span>Code</span><span>Issues</span><div class=more></div></div>
+<div class="tabs x"><span>Code</span><span>Issues</span><span>Pull requests</span><span>Actions</span><span>Projects</span><div class=more></div></div>
+<div class="tabs v"><span>Code</span><span>Issues</span><div class=more></div></div>
+<div class="tabs v"><span>Code</span><span>Issues</span><span>Pull requests</span><span>Actions</span><span>Projects</span><div class=more></div></div>
+<div id=s><div id=bar></div><div style="height:300px"></div></div>
+</body></html>

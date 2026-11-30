@@ -47,9 +47,11 @@ const height = parseInt(rest[1] || '720', 10);
 const nojs = flags.has('--nojs');
 const liveAnimations = flags.has('--live-animations');
 
-// (paused ones stay where they are, as in Clairn; a backward one ends at its start)
+// (paused ones stay where they are, as in Clairn; a backward one ends at its start;
+// one on a scroll or view timeline stays where the scrolling puts it)
 const settleAnimations = `(() => { for (const a of document.getAnimations()) {
     if (a.playState !== 'running' && a.playState !== 'finished') continue;
+    if (a.timeline && !(a.timeline instanceof DocumentTimeline)) continue;  // scroll-driven
     const end = a.effect ? a.effect.getComputedTiming().endTime : 0;
     if (end === Infinity) { a.cancel(); continue; }
     a.pause(); a.currentTime = a.playbackRate < 0 ? 0 : end; } })();`;

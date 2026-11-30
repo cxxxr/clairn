@@ -154,7 +154,7 @@ shown as they end."
   ;; drawn).  Its rectangle and offsetTop moved with the content.  A box
   ;; whose containing block is inside the container scrolls.
   (let ((browser (open-test-browser
-                  "<body style='margin:0'><div id=cb style='position:relative'><div id=s style='overflow:auto;height:100px;width:200px;margin-top:20px'><div style='height:30px'></div><div id=a style='position:absolute;top:10px;left:300px;width:50px;height:20px;background:red'><div id=c style='height:10px'></div></div><div id=r style='position:relative;height:80px'><div id=b style='position:absolute;top:5px;left:5px;width:20px;height:20px;background:blue'></div></div><div style='height:300px'></div></div></div><script>s.scrollTop = 40</script>")))
+                  "<body style='margin:0'><div id=cb style='position:relative'><div id=s style='overflow:auto;height:100px;width:200px;margin-top:20px'><div style='height:30px'></div><div id=a style='position:absolute;top:10px;left:300px;width:50px;height:20px;background:red'><div id=c style='height:10px'></div></div><div id=r style='position:relative;height:80px'><div id=b style='position:absolute;top:5px;left:5px;width:20px;height:20px;background:blue'></div></div><div style='height:100px'></div></div></div><script>s.scrollTop = 40</script>")))
     (is-equal "30 300 30 15 c b 10 0 5 30"
               (browser-js browser "[a.getBoundingClientRect().top, a.getBoundingClientRect().left, c.getBoundingClientRect().top, b.getBoundingClientRect().top, document.elementFromPoint(320, 35).id, document.elementFromPoint(10, 20).id, a.offsetTop, c.offsetTop, b.offsetTop, r.offsetTop].join(' ')"))
     (is-equal '(#xFF0000 #x0000FF)
@@ -2459,3 +2459,24 @@ String(n)"))))
                 "[\"mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] drop@p[hello|copy] got hello dragend@#text[|copy]\",\"hello world here\"]"
                 "[\"\",2]")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest scroll-timeline-follows-its-scroll-container
+  ;; animation-timeline: scroll(): the animation shows how far its scroll
+  ;; container is scrolled, and none when it does not overflow (GitHub's
+  ;; "More" button of its tabs is shown so only when they overflow: it
+  ;; was never shown, and custom properties of keyframes did not animate);
+  ;; scroll(self) follows the block axis; the animation shorthand resets
+  ;; the timeline
+  (let ((browser (open-test-browser
+                  "<style>@keyframes show{from,to{--more:flex}} @keyframes fade{from{opacity:0}to{opacity:1}} .w{--more:none;width:100px;height:30px;overflow:hidden;animation:linear show;animation-timeline:scroll(self)} .b{display:var(--more,flex)} #s{height:100px;overflow:auto} #p,#q{height:50px} #p{animation:fade linear;animation-timeline:scroll()} #q{animation-timeline:scroll();animation:fade linear}</style><div class=w id=a><span>short</span><i class=b id=ba></i></div><div class=w id=o><span>a text that is much wider than the box</span><i class=b id=bo></i></div><div id=s><div id=p>p</div><div id=q>q</div><div style='height:100px'></div></div>")))
+    (is-equal "none flex"
+              (browser-js browser "getComputedStyle(ba).display + ' ' + getComputedStyle(bo).display"))
+    (is-equal "scroll(self) scroll() auto"
+              (browser-js browser "[a, p, q].map(e => getComputedStyle(e).animationTimeline).join(' ')"))
+    (browser-js browser "s.scrollTop = 50")
+    ;; (#q: on the document timeline, of duration 0: no effect)
+    (is-equal "0.5 1"
+              (browser-js browser "getComputedStyle(p).opacity + ' ' + getComputedStyle(q).opacity"))
+    (browser-js browser "s.scrollTop = 1000")
+    (is-equal "1" (browser-js browser "getComputedStyle(p).opacity"))))

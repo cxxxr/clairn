@@ -39,7 +39,7 @@
           animation-computed-timing animation-relevant-p animation-effect-end
           element-animations document-animations animation-by-id
           animation-keyframes-for-script animation-current-values
-          update-animations interpolate-property))
+          update-animations interpolate-property scroll-timeline-changes))
 
 (defparameter +forever+ 1d100 "An unending time or iteration count.")
 
@@ -158,7 +158,8 @@ BEFORE: the before flag of the step functions."
   offset                     ; 0 to 1
   easing                     ; the easing to the next keyframe, NIL: the default
   decls                      ; (PROP . specified value) entries
-  composite)                 ; :replace :add :accumulate, NIL: that of the animation
+  composite                  ; :replace :add :accumulate, NIL: that of the animation
+  (vars '()))                ; custom properties: (name component-values . text)
 
 (defun keyframes-rule-name (rule)
   (let ((v (first (at-rule-prelude rule))))
@@ -196,31 +197,43 @@ offset and easing are merged (the later declarations win)."
     (when (and sheet body)
       (dolist (r (parse-rule-list sheet (stylesheet-tokens sheet) (car body) (cdr body) rule nil))
         (when (style-rule-p r)
-          (let ((offsets (keyframe-selector-offsets sheet r)) (easing nil) (decls '()))
+          (let ((offsets (keyframe-selector-offsets sheet r)) (easing nil) (decls '())
+                (vars '()))
             (dolist (d (style-rule-declarations r))
               (cond ((decl-important d))
                     ((string= (decl-name d) "animation-timing-function")
                      (setf easing (parse-easing (single (split-on-ws (decl-value d))))))
-                    ((or (string-prefix-p "animation" (decl-name d))
-                         (string-prefix-p "--" (decl-name d))))
+                    ((string-prefix-p "--" (decl-name d))
+                     (setf vars (cons (list* (decl-name d) (decl-value d) (decl-text d))
+                                      (remove (decl-name d) vars :key #'car :test #'string=))))
+                    ((string-prefix-p "animation" (decl-name d)))
                     (t (let ((*base-url* (stylesheet-url sheet)))
                          (dolist (pair (expand-declaration d))
                            (setf decls (cons pair (remove (car pair) decls :key #'car))))))))
             (dolist (o offsets)
-              (push (make-keyframe o easing (reverse decls)) frames))))))
+              (let ((kf (make-keyframe o easing (reverse decls))))
+                (setf (keyframe-vars kf) (reverse vars))
+                (push kf frames)))))))
     (let ((merged '()))
       (dolist (f (stable-sort (nreverse frames) #'< :key #'keyframe-offset) (nreverse merged))
         (let ((same (find-if (lambda (m) (and (= (keyframe-offset m) (keyframe-offset f))
                                               (equal (keyframe-easing m) (keyframe-easing f))))
                              merged)))
           (if same
-              (dolist (pair (keyframe-decls f))
-                (setf (keyframe-decls same)
-                      (append (remove (car pair) (keyframe-decls same) :key #'car)
-                              (list pair))))
-              (push (make-keyframe (keyframe-offset f) (keyframe-easing f)
-                                   (copy-list (keyframe-decls f)))
-                    merged)))))))
+              (progn
+                (dolist (pair (keyframe-decls f))
+                  (setf (keyframe-decls same)
+                        (append (remove (car pair) (keyframe-decls same) :key #'car)
+                                (list pair))))
+                (dolist (entry (keyframe-vars f))
+                  (setf (keyframe-vars same)
+                        (append (remove (car entry) (keyframe-vars same)
+                                        :key #'car :test #'string=)
+                                (list entry)))))
+              (let ((kf (make-keyframe (keyframe-offset f) (keyframe-easing f)
+                                       (copy-list (keyframe-decls f)))))
+                (setf (keyframe-vars kf) (copy-list (keyframe-vars f)))
+                (push kf merged))))))))
 
 (defun keyframes-of (engine rule)
   (let ((cache (engine-keyframes-cache engine)))
@@ -579,6 +592,10 @@ nearer one)."
   (start-time nil) (hold-time nil) (rate 1d0) (paused nil)
   (pending nil)              ; :play or :pause until the next frame (play() and pause())
   (composite :replace)       ; :replace :add :accumulate
+  ;; NIL: the document timeline; :none (no timeline); (:scroll SCROLLER AXIS),
+  ;; a scroll progress timeline (animation-timeline: scroll()), whose time
+  ;; goes from 0 to 100 (%) as its scroll container is scrolled
+  (timeline nil)
   (replace-state :active)    ; :active :removed :persisted
   ;; bookkeeping
   (cache nil)                ; (base-style . keyframe values)
@@ -590,6 +607,17 @@ nearer one)."
   (if (engine-clock engine)
       (dfloat (funcall (engine-clock engine)))
       (dfloat (- (clairn.platform:current-time-ms) (engine-time-origin engine)))))
+
+(defun anim-timeline-time (a)
+  "The current time of the scroll progress timeline of A, from 0 to 100,
+or NIL when the timeline is inactive (no scroll container, or one that does
+not overflow) or A has none.  The engine's SCROLL-PROGRESS function, given
+by the browser, says how far a scroll container is scrolled."
+  (let ((timeline (anim-timeline a))
+        (fn (engine-scroll-progress (anim-engine a))))
+    (and (consp timeline) fn (anim-target a)
+         (let ((p (funcall fn (anim-target a) (second timeline) (third timeline))))
+           (and p (* 100d0 (max 0d0 (min 1d0 (dfloat p)))))))))
 
 (defun animation-by-id (engine id)
   (gethash id (engine-animation-ids engine)))
@@ -613,8 +641,11 @@ nearer one)."
     (if (forever-p ad) +forever+ (max 0d0 (+ (anim-delay a) ad (anim-end-delay a))))))
 
 (defun animation-current-time (a &optional (now (timeline-time (anim-engine a))))
-  "The current time of A (ms), or NIL when it is idle."
-  (cond ((anim-hold-time a))
+  "The current time of A (ms), or NIL when it is idle.  (With a scroll
+progress timeline, its progress in %.)"
+  (cond ((anim-timeline a)
+         (and (or (anim-start-time a) (anim-hold-time a)) (anim-timeline-time a)))
+        ((anim-hold-time a))
         ((anim-start-time a)
          (let ((raw (* (- now (anim-start-time a)) (anim-rate a)))
                (end (animation-effect-end a)))
@@ -650,7 +681,10 @@ transformed progress (NIL when the effect does not apply)."
              (backwards (minusp (anim-rate a)))
              (phase (cond ((or (< local before-active) (and backwards (= local before-active)))
                            :before)
-                          ((or (> local active-after) (and (not backwards) (= local active-after)))
+                          ;; (a scroll progress timeline at its end is still active)
+                          ((or (> local active-after)
+                               (and (not backwards) (= local active-after)
+                                    (not (consp (anim-timeline a)))))
                            :after)
                           (t :active)))
              (fill (anim-fill a))
@@ -693,7 +727,8 @@ transformed progress (NIL when the effect does not apply)."
   "The local time at which A is shown: its current time when the engine is
 live, else the end (:SKIP for an animation that repeats forever)."
   (let ((current (animation-current-time a now)))
-    (cond ((or (null current) (engine-animations-live (anim-engine a)) (anim-paused a)
+    (cond ((or (null current) (anim-timeline a)
+               (engine-animations-live (anim-engine a)) (anim-paused a)
                (null (anim-start-time a)) (zerop (anim-rate a)))
            current)
           ((forever-p (anim-active-duration a)) :skip)
@@ -862,7 +897,38 @@ easing value) sorted by offset."
                                                                 (eq composite :accumulate))
                                                (cdr pair))))))
         (setf (svref style i)
-              (sample-property i frames progress under (anim-keyframe-easing a)))))))
+              (sample-property i frames progress under (anim-keyframe-easing a)))))
+    (apply-keyframe-vars a style progress)))
+
+(defun apply-keyframe-vars (a style progress)
+  "Sets the custom properties of the keyframes of A at PROGRESS on STYLE.
+They are not registered (@property), so they change at the middle of each
+interval (discretely); an end without the property takes the underlying
+value."
+  (let ((names '()))
+    (dolist (kf (anim-frames a))
+      (dolist (entry (keyframe-vars kf))
+        (pushnew (car entry) names :test #'string=)))
+    (when names
+      (let ((chosen '()))
+        (dolist (name (nreverse names))
+          (let* ((frames (loop for kf in (anim-frames a)
+                               for entry = (assoc name (keyframe-vars kf) :test #'string=)
+                               when entry collect (cons (keyframe-offset kf) entry)))
+                 (frames (append (and (> (car (first frames)) 0d0) (list (cons 0d0 nil)))
+                                 frames
+                                 (and (< (car (lastcar frames)) 1d0) (list (cons 1d0 nil)))))
+                 (from (or (find-if (lambda (f) (<= (car f) progress)) frames :from-end t)
+                           (first frames)))
+                 (to (or (find-if (lambda (f) (> (car f) progress)) frames)
+                         (lastcar frames)))
+                 (span (- (car to) (car from)))
+                 (local (if (zerop span) 1d0 (/ (- progress (car from)) span)))
+                 (entry (cdr (if (< local 0.5d0) from to))))
+            (when entry (push entry chosen))))
+        (when chosen
+          (setf (svref style +custom-properties+)
+                (make-element-vars (nreverse chosen) (svref style +custom-properties+))))))))
 
 (defun apply-anim (a style engine element parent-style entries base now)
   (let ((time (anim-sample-time a now)))
@@ -1026,6 +1092,16 @@ values without animations)."
             (anim-fill a) (pick +animation-fill-mode+ :none)
             (anim-keyframe-easing a) (pick +animation-timing-function+ :ease)
             (anim-position a) position))
+    (let ((timeline (pick +animation-timeline+ :auto)))
+      (setf (anim-timeline a) (and (or (eq timeline :none)
+                                       (and (consp timeline) (eq (car timeline) :scroll)))
+                                   timeline))
+      (when (consp (anim-timeline a))
+        ;; the iterations share the timeline (delays in time are not kept)
+        (setf (anim-delay a) 0d0
+              (anim-duration a) (if (forever-p (anim-iterations a))
+                                    0d0
+                                    (/ 100d0 (max (anim-iterations a) 1d-6))))))
     (let ((composite (pick +animation-composition+ :replace)))
       (unless (eq composite (anim-composite a))
         (setf (anim-composite a) composite (anim-cache a) nil)))
@@ -1503,6 +1579,10 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
   (let ((state (animation-play-state a now)))
     (when (anim-pending a)
       (return-from anim-next-delay 1d0))
+    ;; (a scroll progress timeline moves when its scroll container is
+    ;; scrolled, not with the time: the browser looks at it then)
+    (when (anim-timeline a)
+      (return-from anim-next-delay nil))
     (when (and (member state '(:running :finished)) (not (zerop (anim-rate a))))
       (let* ((current (animation-current-time a now))
              (rate (anim-rate a))
@@ -1532,6 +1612,16 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
                                     (t (max next b))))))
                (and next (not (forever-p next))
                     (max 1d0 (min 1000000d0 (/ (abs (- next current)) (abs rate)))))))))))))
+
+(defun scroll-timeline-changes (engine)
+  "The targets of the animations of ENGINE on scroll progress timelines
+whose styles were computed for another progress than the timelines have
+now (after a layout, or a scroll)."
+  (let ((targets '()) (now (timeline-time engine)))
+    (dolist (a (engine-animations engine) targets)
+      (when (and (consp (anim-timeline a)) (anim-target a)
+                 (not (equalp (anim-sample-key a now) (anim-last-sample a))))
+        (pushnew (anim-target a) targets)))))
 
 (defun element-shown-p (element document)
   "True when ELEMENT is in DOCUMENT (through the hosts of shadow trees) and has a style."

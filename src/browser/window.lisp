@@ -220,10 +220,12 @@ position changed."
           (setf (page-scroll-y page) new
                 (page-scroll-x page) new-x)
           ;; boxes with position: sticky follow the scrolling
-          (when (and (page-boxes page)
-                     (or (clairn.layout:apply-sticky-positions (page-boxes page) new new-x)
-                         ;; (or what scroll-state() says changes)
-                         (refresh-scroll-states page)))
+          (when (or (and (page-boxes page)
+                         (or (clairn.layout:apply-sticky-positions (page-boxes page) new new-x)
+                             ;; (or what scroll-state() says changes)
+                             (refresh-scroll-states page)))
+                    ;; (animations on the scroll() timeline of the page)
+                    (note-scroll-timelines page))
             (paint-page page))
           (when (page-window page)
             (clairn.script:notify-scroll (page-window page)))))
