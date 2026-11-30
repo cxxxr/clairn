@@ -1553,6 +1553,76 @@ the element has none, e.g. inside display:none."
   (let ((value (svref style index)))
     (if (color-p value) value (svref style +color+))))
 
+(defun filter-string (values current-color)
+  "The computed filter VALUES (component values) as Chrome prints them:
+drop-shadow() as color x y blur; the other functions as written."
+  (join-strings
+   (mapcar (lambda (v)
+             (if (and (fn-p v) (string= (ascii-downcase (fn-name v)) "drop-shadow"))
+                 (let ((color nil) (lengths '()))
+                   (dolist (a (split-on-ws (fn-args v)))
+                     (let ((c (and (null color) (parse-color a))))
+                       (if c
+                           (setf color c)
+                           (push (let ((l (parse-length a)))
+                                   (if l (serialize-value l) (raw-string (list a))))
+                                 lengths))))
+                   (setf lengths (nreverse lengths))
+                   (format nil "drop-shadow(~A ~{~A~^ ~})"
+                           (color-string (if (color-p color) color current-color))
+                           (append lengths (and (= (length lengths) 2) (list "0px")))))
+                 (let ((args (split-on-ws (fn-args v))))
+                   (if (and (fn-p v)
+                            (member (ascii-downcase (fn-name v))
+                                    '("brightness" "contrast" "grayscale" "invert" "opacity"
+                                      "saturate" "sepia")
+                                    :test #'string=)
+                            (consp (first args)) (eq (car (first args)) :percentage)
+                            (null (rest args)))
+                       ;; a percentage is printed as a number
+                       (format nil "~A(~A)" (ascii-downcase (fn-name v))
+                               (format-px (/ (cdr (first args)) 100d0)))
+                       (raw-string (list v))))))
+           (split-on-ws values))
+   " "))
+
+(defun track-string (track)
+  "The CSS text of a TRACK of a computed grid-template-columns ... value."
+  (cond ((keywordp track) (string-downcase (symbol-name track)))
+        ((and (consp track) (eq (car track) :fr)) (concat (format-px (second track)) "fr"))
+        ((and (consp track) (eq (car track) :minmax))
+         (format nil "minmax(~A, ~A)" (track-string (second track)) (track-string (third track))))
+        ((and (consp track) (eq (car track) :fit-content))
+         (format nil "fit-content(~A)" (serialize-value (second track))))
+        ((and (consp track) (eq (car track) :names)) (format nil "[~{~A~^ ~}]" (rest track)))
+        ((and (consp track) (eq (car track) :repeat))
+         (format nil "repeat(~(~A~), ~{~A~^ ~})" (second track)
+                 (mapcar #'track-string (cddr track))))
+        (t (serialize-value track))))
+
+(defun feature-settings-string (values)
+  "The computed font-feature-settings VALUES (component values): the
+features by tag, each with its value unless it is 1."
+  (let ((features '()))
+    (dolist (part (split-on-comma values))
+      (let* ((tokens (split-on-ws part))
+             (tag (first tokens)) (setting (second tokens)))
+        (unless (and (consp tag) (eq (car tag) :string) (null (cddr tokens)))
+          (return-from feature-settings-string (raw-string values)))
+        (push (cons (cdr tag)
+                    (cond ((null setting) 1)
+                          ((ident-is setting "on") 1)
+                          ((ident-is setting "off") 0)
+                          ((token-number-p setting) (cdr setting))
+                          (t (return-from feature-settings-string (raw-string values)))))
+              features)))
+    (join-strings (mapcar (lambda (f)
+                            (if (eql (cdr f) 1)
+                                (format nil "\"~A\"" (car f))
+                                (format nil "\"~A\" ~A" (car f) (cdr f))))
+                          (stable-sort (nreverse features) #'string< :key #'car))
+                  ", ")))
+
 (defun computed-value-string (style prop &optional parent-style)
   "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints
 it.  PARENT-STYLE decides what an automatic minimum size resolves to."
@@ -1642,7 +1712,26 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
       ((and (string= name "scrollbar-gutter") (eq value :both-edges)) "stable both-edges")
       ((string= name "text-decoration-line")
        (if (eq value :none) "none" (format nil "~{~(~A~)~^ ~}" value)))
-      ((and (string= name "opacity") (realp value)) (format-px value))
+      ((and (member name '("opacity" "zoom") :test #'string=) (realp value)) (format-px value))
+      ((and (string= name "aspect-ratio") (consp value))
+       (let ((auto (eq (first value) :auto)))
+         (format nil "~:[~;auto ~]~A / ~A" auto
+                 (format-px (if auto (second value) (first value)))
+                 (format-px (if auto (third value) (second value))))))
+      ((and (eq value :auto) (string= name "caret-color")) (color-string (svref style +color+)))
+      ((and (consp value) (not (eq (car value) :raw))
+            (member name '("grid-template-columns" "grid-template-rows" "grid-auto-columns"
+                           "grid-auto-rows")
+                    :test #'string=))
+       (join-strings (mapcar #'track-string value) " "))
+      ((and (null value) (member name '("transform-origin" "perspective-origin")
+                                 :test #'string=))
+       "50% 50%")
+      ((and (consp value) (eq (car value) :raw)
+            (member name '("filter" "backdrop-filter") :test #'string=))
+       (filter-string (cdr value) (svref style +color+)))
+      ((and (consp value) (eq (car value) :raw) (string= name "font-feature-settings"))
+       (feature-settings-string (cdr value)))
       ((member name '("flex-grow" "flex-shrink" "order" "z-index") :test #'string=)
        (if (realp value) (format-px value) (serialize-value value)))
       ((and (color-p value)) (color-string value))
@@ -1683,6 +1772,7 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
        (format nil "~{~A~^ ~}" (loop for (counter . n) in value
                                      collect (format nil "~A ~D" counter n))))
       ((and (consp value) (member name '("background-image" "background-attachment" "mask-image"
+                                         "background-blend-mode"
                                          "background-origin" "background-clip" "mask-origin"
                                          "mask-clip" "mask-composite" "mask-mode")
                                   :test #'string=))

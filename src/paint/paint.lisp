@@ -752,11 +752,17 @@ colors are those that Chrome's pixels show over black and over white)."
 
 (defun gray (level) (make-color level level level 1d0))
 
+(defun dark-controls-p (style)
+  "True when the form controls of STYLE are drawn in the dark scheme."
+  (color-scheme-dark-p (sref style +color-scheme+)))
+
 (defun accent-color (style)
-  "The accent-color of STYLE, or Chrome's blue for auto."
+  "The accent-color of STYLE, or Chrome's blue for auto (light blue in the
+dark scheme)."
   (let ((accent (sref style +accent-color+)))
     (cond ((color-p accent) accent)
           ((eq accent :currentcolor) (sref style +color+))
+          ((dark-controls-p style) (make-color 153 200 255 1d0))
           (t (make-color 0 117 255 1d0)))))
 
 (defun circle (x y d color)
@@ -947,29 +953,35 @@ of a color input, the bars of progress and meter."
     (when (and element style (visible-p style) (native-appearance-p style))
       (cond
         ((html-named element "input")
-         (let ((type (control-input-type element))
-               (disabled (clairn.dom:has-attribute element "disabled")))
+         (let* ((type (control-input-type element))
+                (disabled (clairn.dom:has-attribute element "disabled"))
+                (dark (dark-controls-p style))
+                ;; the colors of Chrome's light and dark controls
+                (face (if dark (gray 59) (if disabled (gray 248) (gray 255))))
+                (edge (cond ((and dark disabled) (gray 98)) (dark (gray 133))
+                            (disabled (gray 209)) (t (gray 118))))
+                (checked-face (if disabled
+                                  (if dark (gray 117) (gray 209))
+                                  (accent-color style))))
            (cond
              ((string= type "checkbox")
               (cond ((control-checked-p element)
-                     (emit :rrect x y w h (if disabled (gray 209) (accent-color style))
-                           (list 2d0 2d0 2d0 2d0))
-                     (paint-check-mark x y w h (if disabled (gray 248) (gray 255))))
+                     (emit :rrect x y w h checked-face (list 2d0 2d0 2d0 2d0))
+                     (paint-check-mark x y w h face))
                     (t
-                     (emit :rrect x y w h (if disabled (gray 209) (gray 118))
-                           (list 2d0 2d0 2d0 2d0))
-                     (emit :rrect (+ x 1) (+ y 1) (- w 2) (- h 2)
-                           (if disabled (gray 248) (gray 255)) (list 1d0 1d0 1d0 1d0)))))
+                     (emit :rrect x y w h edge (list 2d0 2d0 2d0 2d0))
+                     (emit :rrect (+ x 1) (+ y 1) (- w 2) (- h 2) face
+                           (list 1d0 1d0 1d0 1d0)))))
              ((string= type "radio")
               (let ((d (min w h)))
                 (if (control-checked-p element)
-                    (let ((accent (if disabled (gray 209) (accent-color style))))
-                      (circle x y d accent)
-                      (circle (+ x 1.3d0) (+ y 1.3d0) (- d 2.6d0) (gray 255))
-                      (circle (+ x 2.8d0) (+ y 2.8d0) (- d 5.6d0) accent))
                     (progn
-                      (circle x y d (if disabled (gray 209) (gray 118)))
-                      (circle (+ x 1) (+ y 1) (- d 2) (if disabled (gray 248) (gray 255)))))))
+                      (circle x y d checked-face)
+                      (circle (+ x 1.3d0) (+ y 1.3d0) (- d 2.6d0) (if dark face (gray 255)))
+                      (circle (+ x 2.8d0) (+ y 2.8d0) (- d 5.6d0) checked-face))
+                    (progn
+                      (circle x y d edge)
+                      (circle (+ x 1) (+ y 1) (- d 2) face)))))
              ((string= type "range")
               (paint-range element style x y w h disabled))
              ((member type '("date" "time" "datetime-local" "month" "week") :test #'string=)

@@ -329,6 +329,32 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
                     (px-string (- (parse-px opposite)))
                     "0px")))
              (t value))))
+        ((and (member name '("transform-origin" "perspective-origin") :test #'string=)
+              (consp (used-box)))
+         ;; the used value: the percentages of the border box in px
+         (let* ((box (used-box))
+                (origin (svref style (if (string= name "transform-origin")
+                                         clairn.css:+transform-origin+
+                                         clairn.css:+perspective-origin+)))
+                (x (if origin (car origin) (clairn.css:make-pct 50)))
+                (y (if origin (cdr origin) (clairn.css:make-pct 50))))
+           (flet ((resolve (v size)
+                    (cond ((clairn.css:pct-p v)
+                           (px-string (* (/ (clairn.css:pct-value v) 100) size)))
+                          ((realp v) (px-string v))
+                          (t (clairn.css:serialize-value v)))))
+             (concat (resolve x (getf box :border-width)) " "
+                     (resolve y (getf box :border-height))))))
+        ((and (member name '("grid-template-columns" "grid-template-rows") :test #'string=)
+              (member (svref style clairn.css:+display+) '(:grid :inline-grid))
+              (consp (used-box))
+              (getf (used-box) :grid-tracks))
+         ;; the used sizes of the tracks
+         (let* ((tracks (getf (used-box) :grid-tracks))
+                (sizes (if (string= name "grid-template-columns") (car tracks) (cdr tracks))))
+           (if sizes
+               (join-strings (mapcar #'px-string sizes) " ")
+               "none")))
         ((string= name "transform")
          (let ((matrix (and (element-box element)
                             (funcall (host-element-metric host) element
@@ -417,7 +443,8 @@ that have their initial values, as Chrome does."
 
 (defun computed-special-shorthand (name value)
   "The shorthands that are not simply their longhands in order; NIL for the others.
-VALUE: a function from a property name to its resolved value."
+VALUE: a function from a property name to its resolved value (of the
+longhand, for the longhands of NAME)."
   (flet ((v (property) (funcall value property))
          (plain-p (string &rest defaults) (member string defaults :test #'string=)))
     (cond
@@ -471,6 +498,39 @@ VALUE: a function from a property name to its resolved value."
                             (unless (plain-p mode "match-source" "") (push mode out))
                             (join-strings (nreverse out) " "))))
           ", ")))
+      ((string= name "font-variant")
+       ;; the values that are not normal, or none
+       (let ((ligatures (v "font-variant-ligatures"))
+             (others (remove-if (lambda (p) (plain-p p "normal" ""))
+                                (list (v "font-variant-caps") (v "font-variant-numeric")))))
+         (cond ((and (plain-p ligatures "none") (null others)) "none")
+               ((plain-p ligatures "none") "")
+               (t (let ((parts (if (plain-p ligatures "normal" "")
+                                   others
+                                   (cons ligatures others))))
+                    (if parts (join-strings parts " ") "normal"))))))
+      ((string= name "columns")
+       (let ((width (v "column-width")) (count (v "column-count")))
+         (cond ((and (plain-p width "auto") (plain-p count "auto")) "auto")
+               ((plain-p width "auto") count)
+               ((plain-p count "auto") width)
+               (t (concat width " " count)))))
+      ((string= name "white-space")
+       ;; from white-space (the collapsing of spaces) and text-wrap-mode, as
+       ;; Chrome names the pairs
+       (let ((collapse (v "white-space")) (wrap (v "text-wrap-mode")))
+         (cond ((plain-p collapse "nowrap" "pre") collapse)
+               ((plain-p wrap "wrap") collapse)
+               ((plain-p collapse "normal") "nowrap")
+               ((plain-p collapse "pre-wrap") "pre")
+               ((plain-p collapse "pre-line") "preserve-breaks nowrap")
+               (t (concat collapse " " wrap)))))
+      ((string= name "white-space-collapse")
+       (let ((white-space (v "white-space")))
+         (cond ((plain-p white-space "normal" "nowrap") "collapse")
+               ((plain-p white-space "pre" "pre-wrap") "preserve")
+               ((plain-p white-space "pre-line") "preserve-breaks")
+               (t white-space))))
       ((string= name "list-style")
        (format nil "~A ~A ~A" (v "list-style-position") (v "list-style-image")
                (v "list-style-type")))
@@ -514,7 +574,10 @@ VALUE: a function from a property name to its resolved value."
     (let ((n (length longhands))
           (special (handler-case
                        (computed-special-shorthand
-                        name (lambda (property) (computed-value sd property)))
+                        name (lambda (property)
+                               (if (member property longhands :test #'string=)
+                                   (computed-longhand sd style property)
+                                   (computed-value sd property))))
                      (error () nil))))
       (cond
         (special special)

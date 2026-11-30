@@ -782,6 +782,9 @@ result are those of LAYOUT-FLEX-CONTENTS."
       (position-grid-tracks rows row-gap (- container-height
                                             (tracks-total rows row-gap))
                             (content-distribution align-content))
+      ;; the sizes of the tracks (for getComputedStyle)
+      (setf (getf (box-plist box) :grid-tracks)
+            (cons (map 'list #'gt-base cols) (map 'list #'gt-base rows)))
       ;; the items
       (dolist (gi items)
         (let ((child (gi-box gi)) (child-style (gi-style gi)))
@@ -799,7 +802,7 @@ result are those of LAYOUT-FLEX-CONTENTS."
                      (mt-auto (auto-margin-p child-style +margin-top+))
                      (mb-auto (auto-margin-p child-style +margin-bottom+))
                      (edges (vertical-edges child))
-                     (ratio (sref child-style +aspect-ratio+))
+                     (ratio (aspect-ratio-number (sref child-style +aspect-ratio+)))
                      (stretch (and (eq align :stretch) (not mt-auto) (not mb-auto)
                                    (not (replaced-box-p child))
                                    (not (realp ratio))

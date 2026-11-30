@@ -492,6 +492,8 @@ border, padding and content are the boxes."
     (and v (if (eq (value-keyword v) :normal) :normal (parse-length-percentage v nil)))))
 
 (defun p-aspect-ratio (values)
+  "auto, or the ratio as a list (W H), or (:auto W H) for auto && ratio
+\(W and H double floats).  ASPECT-RATIO-NUMBER gives the number."
   (let ((values (remove #\/ values)) (auto nil))
     (when (eq (value-keyword (first values)) :auto) (setf auto t) (pop values))
     (when (eq (value-keyword (lastcar values)) :auto)
@@ -500,10 +502,18 @@ border, padding and content are the boxes."
           ((and (<= 1 (length values) 2) (every #'token-number-p values))
            (let ((w (cdr (first values)))
                  (h (if (second values) (cdr (second values)) 1)))
-             (if (or (<= w 0) (<= h 0))
-                 :auto
-                 (/ (coerce w 'double-float) h))))
+             (cond ((or (<= w 0) (<= h 0)) :auto)
+                   (auto (list :auto (coerce w 'double-float) (coerce h 'double-float)))
+                   (t (list (coerce w 'double-float) (coerce h 'double-float))))))
           (t nil))))
+
+(defun aspect-ratio-number (value)
+  "The width / height of the computed aspect-ratio VALUE, or :AUTO."
+  (if (consp value)
+      (let ((ratio (if (eq (first value) :auto) (rest value) value)))
+        (/ (first ratio) (second ratio)))
+      :auto))
+(export 'aspect-ratio-number)
 
 (defun p-alignment (&rest allowed)
   "justify-content, align-items ...: one keyword, with optional safe/unsafe
@@ -762,6 +772,64 @@ document timeline.)"
 (defun p-raw (values)
   "Keep the component values as they are (for properties not interpreted yet)."
   (and values (cons :raw values)))
+
+(defun p-none-or-raw (values)
+  "none, or the component values as they are."
+  (if (eq (value-keyword (single values)) :none) :none (p-raw values)))
+
+(defun p-kw-words (&rest keywords)
+  "One or more different keywords of KEYWORDS: the keyword, or a list of them."
+  (lambda (values)
+    (let ((keys (mapcar #'value-keyword values)))
+      (and keys
+           (every (lambda (k) (and k (member k keywords))) keys)
+           (= (length keys) (length (remove-duplicates keys)))
+           (if (cdr keys) keys (car keys))))))
+
+(defun p-scrollbar-color (values)
+  "auto, or the colors of the thumb and the track: a list of two colors."
+  (cond ((eq (value-keyword (single values)) :auto) :auto)
+        ((= (length values) 2)
+         (let ((thumb (parse-color (first values))) (track (parse-color (second values))))
+           (and thumb track (list thumb track))))
+        (t nil)))
+
+(defun p-zoom (values)
+  "normal, a number or a percentage: the factor (a number)."
+  (let ((v (single values)))
+    (cond ((null v) nil)
+          ((eq (value-keyword v) :normal) 1)
+          ((and (token-number-p v) (>= (cdr v) 0)) (cdr v))
+          ((and (consp v) (eq (car v) :percentage) (>= (cdr v) 0)) (/ (cdr v) 100d0))
+          (t nil))))
+
+(defun p-font-palette (values)
+  (let ((v (single values)))
+    (cond ((member (value-keyword v) '(:normal :light :dark)) (value-keyword v))
+          ((and (ident-p v) (string-prefix-p "--" (ident-name v))) (cons :raw values))
+          (t nil))))
+
+(defparameter *ligature-keywords*
+  '(:common-ligatures :no-common-ligatures :discretionary-ligatures
+    :no-discretionary-ligatures :historical-ligatures :no-historical-ligatures
+    :contextual :no-contextual))
+
+(defparameter *numeric-keywords*
+  '(:lining-nums :oldstyle-nums :proportional-nums :tabular-nums :diagonal-fractions
+    :stacked-fractions :ordinal :slashed-zero))
+
+(defparameter *caps-keywords*
+  '(:small-caps :all-small-caps :petite-caps :all-petite-caps :unicase :titling-caps))
+
+(defparameter *other-variant-keywords*
+  '(:jis78 :jis83 :jis90 :jis04 :simplified :traditional :full-width :proportional-width
+    :ruby :sub :super :historical-forms)
+  "The values of font-variant for longhands that are not kept (east-asian,
+position, alternates).")
+
+(defparameter *blend-modes*
+  '(:normal :multiply :screen :overlay :darken :lighten :color-dodge :color-burn
+    :hard-light :soft-light :difference :exclusion :hue :saturation :color :luminosity))
 
 ;;; clip: rect(top, right, bottom, left) (commas or spaces), each a
 ;;; length or auto: (:rect top right bottom left)
@@ -1110,6 +1178,43 @@ document timeline.)"
   ("stroke-linejoin" t :miter (p-kw :miter :round :bevel :arcs :miter-clip))
   ;; internal: bit 1 / 2 set when margin-top / margin-bottom is a default of
   ;; the user-agent style sheet (for the margin quirks of quirks mode)
+  ;; kept for getComputedStyle (not used by the layout or the painting)
+  ("backdrop-filter" nil :none #'p-none-or-raw)
+  ("scrollbar-color" t :auto #'p-scrollbar-color)
+  ("touch-action" nil :auto (p-any (p-kw :auto :none :manipulation)
+                                   (p-kw-words :pan-x :pan-left :pan-right :pan-y :pan-up
+                                               :pan-down :pinch-zoom)))
+  ("rotate" nil :none #'p-none-or-raw)
+  ("scale" nil :none #'p-none-or-raw)
+  ("offset-path" nil :none #'p-none-or-raw)
+  ("paint-order" t :normal (p-any (p-kw :normal) (p-kw-words :fill :stroke :markers)))
+  ("overscroll-behavior-x" nil :auto (p-kw :auto :contain :none))
+  ("overscroll-behavior-y" nil :auto (p-kw :auto :contain :none))
+  ("scroll-snap-type" nil :none (p-any (p-kw :none)
+                                       (p-kw-words :x :y :block :inline :both :mandatory
+                                                   :proximity)))
+  ("scroll-snap-align" nil :none (p-kw-words :none :start :end :center))
+  ("shape-outside" nil :none #'p-none-or-raw)
+  ("background-blend-mode" nil '(:normal) (p-comma-list (apply #'p-kw *blend-modes*)))
+  ("text-emphasis-style" t :none (p-any (p-kw :none)
+                                        (p-kw-words :filled :open :dot :circle :double-circle
+                                                    :triangle :sesame)
+                                        #'p-string))
+  ("text-emphasis-color" t :currentcolor #'p-color)
+  ("text-emphasis-position" t :over (p-kw-words :over :under :left :right))
+  ("font-kerning" t :auto (p-kw :auto :normal :none))
+  ("font-variant-ligatures" t :normal (p-any (p-kw :normal :none)
+                                             (apply #'p-kw-words *ligature-keywords*)))
+  ("font-variant-numeric" t :normal (p-any (p-kw :normal) (apply #'p-kw-words *numeric-keywords*)))
+  ("font-optical-sizing" t :auto (p-kw :auto :none))
+  ("text-rendering" t :auto (p-kw :auto :optimizespeed :optimizelegibility :geometricprecision))
+  ("hyphenate-character" t :auto (p-any (p-kw :auto) #'p-string))
+  ("font-palette" t :normal #'p-font-palette)
+  ("forced-color-adjust" t :auto (p-kw :auto :none :preserve-parent-color))
+  ("print-color-adjust" t :economy (p-kw :economy :exact))
+  ("image-rendering" t :auto (p-kw :auto :smooth :high-quality :pixelated :crisp-edges
+                                   :-webkit-optimize-contrast))
+  ("zoom" nil 1 #'p-zoom)
   ("-clairn-quirky-margins" nil 0 (constantly nil))
   ;; internal: 1 when a style sheet other than the user agent's (or the
   ;; style attribute) sets a border or a background of an element with an
@@ -1190,7 +1295,8 @@ document timeline.)"
         "-webkit-text-decoration" "text-decoration"
         "-webkit-hyphens" "hyphens" "-ms-hyphens" "hyphens" "-moz-hyphens" "hyphens"
         "-moz-tab-size" "tab-size" "-webkit-text-size-adjust" "text-size-adjust"
-        "font-variant" "font-variant-caps" "page-break-inside" "break-inside")
+        "-webkit-print-color-adjust" "print-color-adjust"
+        "page-break-inside" "break-inside")
       by #'cddr
       do (setf (gethash alias *aliases*) target))
 
@@ -1686,6 +1792,66 @@ they are (the ones mask-composite has no name for are kept).")
                  (cons "text-wrap-mode" (if (member v '(:nowrap :pre :-webkit-nowrap))
                                             :nowrap
                                             :wrap))))))
+
+(defshorthand "white-space-collapse" ("white-space") (values)
+  ;; white-space keeps how the spaces collapse and text-wrap-mode whether
+  ;; the lines wrap (white-space: pre-wrap wraps only when text-wrap-mode
+  ;; does)
+  (let ((v (case (value-keyword (single values))
+             (:collapse :normal)
+             (:preserve :pre-wrap)
+             (:preserve-breaks :pre-line)
+             (:break-spaces :break-spaces)
+             (t nil))))
+    (and v (list (cons "white-space" v)))))
+
+(defshorthand "font-variant" ("font-variant-ligatures" "font-variant-caps"
+                              "font-variant-numeric")
+    (values)
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond
+      ((member nil keys) nil)
+      ((equal keys '(:normal))
+       (list (cons "font-variant-ligatures" :normal) (cons "font-variant-caps" :normal)
+             (cons "font-variant-numeric" :normal)))
+      ((equal keys '(:none))
+       (list (cons "font-variant-ligatures" :none) (cons "font-variant-caps" :normal)
+             (cons "font-variant-numeric" :normal)))
+      (t
+       (let ((ligatures '()) (caps nil) (numeric '()))
+         (dolist (k keys)
+           (cond ((member k *ligature-keywords*) (push k ligatures))
+                 ((member k *numeric-keywords*) (push k numeric))
+                 ((and (null caps) (member k *caps-keywords*)) (setf caps k))
+                 ((member k *other-variant-keywords*))
+                 (t (return-from fail nil))))
+         (flet ((words (list longhand)
+                  (if list
+                      (funcall (prop-parser (find-prop longhand)) (mapcar (lambda (k)
+                                                                            (cons :ident (string-downcase (symbol-name k))))
+                                                                          (reverse list)))
+                      :normal)))
+           (let ((l (words ligatures "font-variant-ligatures"))
+                 (n (words numeric "font-variant-numeric")))
+             (and l n
+                  (list (cons "font-variant-ligatures" l)
+                        (cons "font-variant-caps" (or caps :normal))
+                        (cons "font-variant-numeric" n))))))))))
+
+(defshorthand "overscroll-behavior" ("overscroll-behavior-x" "overscroll-behavior-y") (values)
+  (let ((x (parse-longhand "overscroll-behavior-x" (list (first values))))
+        (y (parse-longhand "overscroll-behavior-y" (list (or (second values) (first values))))))
+    (and x y (<= (length values) 2)
+         (list (cons "overscroll-behavior-x" x) (cons "overscroll-behavior-y" y)))))
+
+(defshorthand "text-emphasis" ("text-emphasis-style" "text-emphasis-color") (values)
+  (let ((color nil) (style '()))
+    (dolist (v values)
+      (let ((c (and (null color) (parse-color v))))
+        (if c (setf color c) (push v style))))
+    (let ((s (if style (parse-longhand "text-emphasis-style" (nreverse style)) :none)))
+      (and s (list (cons "text-emphasis-style" s)
+                   (cons "text-emphasis-color" (or color :currentcolor)))))))
 
 (defshorthand "text-wrap" ("text-wrap-mode") (values)
   (let ((keys (mapcar #'value-keyword values)))

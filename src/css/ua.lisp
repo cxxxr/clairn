@@ -394,7 +394,7 @@ ELEMENT."
         (let ((w (and (attr "width") (hint-pixels (attr "width"))))
               (h (and (attr "height") (hint-pixels (attr "height")))))
           (when (and w h (plusp w) (plusp h))
-            (add "aspect-ratio" (/ w h)))))
+            (add "aspect-ratio" (list :auto (float w 1d0) (float h 1d0))))))
       ;; alignment
       (let ((align (attr "align")))
         (when align

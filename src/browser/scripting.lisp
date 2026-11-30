@@ -447,7 +447,10 @@ styles are then to be computed again)."
   (let ((border-box (let ((style (clairn.layout:box-style box)))
                       (and style (eq (svref style clairn.css:+box-sizing+) :border-box)))))
       ;; width and height are of the box that box-sizing names
-      (list :width (if border-box
+      (list :border-width (clairn.layout:box-width box)
+            :border-height (clairn.layout:box-height box)
+            :grid-tracks (getf (clairn.layout:box-plist box) :grid-tracks)
+            :width (if border-box
                        (clairn.layout:box-width box)
                        (clairn.layout:box-content-width box))
             :height (if border-box

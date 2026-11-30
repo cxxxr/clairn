@@ -541,7 +541,7 @@
               (cv d "a" "box-shadow"))
     (is-equal "rgb(255, 0, 0) 1px 1px 2px" (cv d "a" "text-shadow"))
     (is-equal "\"a b\" \"c d\"" (cv d "a" "grid-template-areas"))
-    (is-equal "\"liga\" 0, \"kern\"" (cv d "a" "font-feature-settings"))
+    (is-equal "\"kern\", \"liga\" 0" (cv d "a" "font-feature-settings"))
     (is-equal "foo 2 bar 0" (cv d "a" "counter-reset"))
     (is-equal "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))" (cv d "a" "mask-image"))
     (is-equal "no-repeat" (cv d "a" "mask-repeat"))

@@ -133,7 +133,7 @@ non-replaced BOX, or NIL."
   (let ((style (box-style box)))
     (and style
          (not (member (box-kind box) '(:replaced :inline-replaced)))
-         (let ((ratio (sref style +aspect-ratio+)))
+         (let ((ratio (aspect-ratio-number (sref style +aspect-ratio+))))
            (and (realp ratio) (plusp ratio) ratio)))))
 
 (defun ratio-content-height (box content-width ratio)

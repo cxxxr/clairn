@@ -229,3 +229,19 @@
       "a.background" "rgb(255, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box"
       "[a.transition, a.textDecoration, a.listStyle, a.borderRadius, a.gridArea].join('|')" "opacity 0.3s 1s, color 2s|underline dotted rgb(255, 0, 0)|inside none square|10px 20px / 5px|1 / 2 / 3 / 4"
       "[b.borderRadius, b.gridRow, b.gridColumn, b.textDecoration, b.transition, b.animation, b.outline].join('|')" "1px 2px 3px 4px|1 / span 2|auto|none|all|none|rgb(0, 0, 0) none 3px")))
+
+(deftest computed-style-newer-properties
+  ;; values compared with Chrome (without a host the origins are not resolved to px)
+  (when (fonts-available-p)
+    (js-all "<!doctype html><style>#a { aspect-ratio: 16 / 9; filter: drop-shadow(red 0 0 2px) brightness(50%); font-feature-settings: \"kern\" 1; font-variant: none; columns: 2; zoom: 150%; white-space-collapse: preserve }
+#b { aspect-ratio: auto 2 / 1; font-feature-settings: \"liga\" on, \"smcp\" off, \"ss01\" 2; font-variant: common-ligatures tabular-nums small-caps; columns: 100px 3; overscroll-behavior: auto contain; text-emphasis: dot red; white-space: nowrap }
+#g { display: grid; grid-template-columns: repeat(3, 50px); width: 300px; height: 40px; transform-origin: left bottom } #n { display: none; grid-template-columns: 1fr 2fr; transform-origin: 10% 20% }</style><body><div id=a>A</div><div id=b>B</div><div id=g><i>1</i></div><div id=n></div></body>"
+      "var s = id => getComputedStyle(document.getElementById(id)), a = s('a'), b = s('b'); [a.aspectRatio, a.filter, a.fontFeatureSettings, a.fontVariant, a.columns, a.zoom, a.whiteSpace, a.whiteSpaceCollapse].join('|')"
+      "16 / 9|drop-shadow(rgb(255, 0, 0) 0px 0px 2px) brightness(0.5)|\"kern\"|none|2|1.5|pre-wrap|preserve"
+      "[b.aspectRatio, b.fontFeatureSettings, b.fontVariant, b.columns, b.overscrollBehavior, b.textEmphasis, b.whiteSpace, b.textWrapMode].join('|')"
+      "auto 2 / 1|\"liga\", \"smcp\" 0, \"ss01\" 2|common-ligatures small-caps tabular-nums|100px 3|auto contain|dot rgb(255, 0, 0)|nowrap|nowrap"
+      "[a.touchAction, a.rotate, a.scale, a.printColorAdjust, a.textEmphasisPosition, a.scrollSnapType, a.backgroundBlendMode].join('|')"
+      "auto|none|none|economy|over|none|normal"
+      "var g = s('g'), n = s('n'); [g.gridTemplateColumns, g.transformOrigin, n.gridTemplateColumns, n.transformOrigin, n.perspectiveOrigin].join('|')"
+      "50px 50px 50px|0% 100%|1fr 2fr|10% 20%|50% 50%"
+      "[CSS.supports('touch-action', 'pan-x pan-y'), CSS.supports('touch-action', 'banana'), CSS.supports('scale', '2')].join()" "true,false,true")))

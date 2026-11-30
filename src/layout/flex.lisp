@@ -66,7 +66,7 @@ percentage height."
 (defun replaced-ratio (box)
   "The aspect ratio (width / height) of the replaced BOX, or NIL."
   (or (nth-value 2 (replaced-natural-size box))
-      (let ((ratio (sref (box-style box) +aspect-ratio+)))
+      (let ((ratio (aspect-ratio-number (sref (box-style box) +aspect-ratio+))))
         (and (realp ratio) (plusp ratio) ratio))))
 
 (defun replaced-box-p (box)
@@ -104,7 +104,7 @@ box.  AUTO-HEIGHT: the height of the box is automatic."
                              cb-height nil 0d0 0d0)))
         (t
          (resolve-edges box cb-width)
-         (let ((ratio (sref style +aspect-ratio+)))
+         (let ((ratio (aspect-ratio-number (sref style +aspect-ratio+))))
            (flet ((run (h)
                     (let ((*imposed-height* (imposed h)))
                       (case (box-kind box)
@@ -420,7 +420,7 @@ container."
                    (and (member v '(:min-content :max-content :fit-content :stretch))
                         (intrinsic-keyword-width box v content-width))
                    ;; content
-                   (let ((ratio (sref style +aspect-ratio+)))
+                   (let ((ratio (aspect-ratio-number (sref style +aspect-ratio+))))
                      (and (realp ratio) (not (replaced-box-p box))
                           (let ((h (specified-height box definite-height)))
                             (and h (* h ratio)))))
@@ -445,7 +445,7 @@ container."
          (edges (horizontal-edges box))
          (width-value (sref style +width+))
          (available (max 0d0 (- content-width edges (fi-ml fi) (fi-mr fi))))
-         (ratio (sref style +aspect-ratio+))
+         (ratio (aspect-ratio-number (sref style +aspect-ratio+)))
          (width
            (cond ((eq width-value :auto)
                   (cond (stretch available)
