@@ -9,7 +9,33 @@
 ;;;; the run (the leading whitespace, say), advance TOKEN-START and ask for
 ;;;; the rest to be reprocessed.
 
-(in-package :clairn.html)
+(defpackage :clairn/html/tree
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom #:node #:node-parent #:node-first-child #:node-last-child
+                #:node-previous-sibling #:node-document #:node-plist #:document #:document-p
+                #:make-document #:document-mode #:document-encoding #:make-doctype #:element
+                #:element-p #:make-element #:element-local-name #:element-namespace
+                #:element-attributes #:element-template-content #:element-flags #:text-p
+                #:make-text #:text-data #:comment #:make-comment #:make-document-fragment
+                #:document-fragment-host #:intern-name #:attr #:attr-name #:attr-value
+                #:attr-namespace #:attr-prefix #:attr-local-name #:get-attribute #:set-attribute
+                #:find-attr #:copy-attr #:append-child #:insert-before #:remove-node
+                #:remove-all-children #:clone-node #:do-children #:do-descendants
+                #:first-element-child)
+  (:import-from :clairn/html/parser #:to-chars #:sbuf-str #:sbuf-len #:sbuf-clear #:sbuf-append
+                #:sbuf-string #:token #:token-type #:token-name #:token-attributes
+                #:token-self-closing #:token-data #:token-start #:token-end #:token-public-id
+                #:token-system-id #:token-force-quirks #:parser #:%make-parser #:parser-state
+                #:parser-stopped #:parser-document #:parser-scripting #:parser-shadow-roots
+                #:parser-script-hook #:parser-mode #:parser-original-mode #:parser-template-modes
+                #:parser-open #:parser-formatting #:parser-head #:parser-form #:parser-context
+                #:parser-frameset-ok #:parser-foster-parenting #:parser-ignore-lf
+                #:parser-table-text #:parser-text-node #:parser-text-buf #:parser-text-loaded
+                #:preprocess-input #:parser-line-column)
+  (:import-from :clairn/html/tokenizer #:st #:*replacement-string* #:run-tokenizer)
+  (:import-from :clairn.stages)
+  (:export #:make-parser #:make-fragment-parser #:run-parser #:parse-html #:parse-html-fragment))
+(in-package :clairn/html/tree)
 
 ;;; ---- names
 

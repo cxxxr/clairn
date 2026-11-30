@@ -4,7 +4,26 @@
 ;;;; and hands each token to PARSER-HANDLER (the tree builder, or a function
 ;;;; of the caller when the tokenizer runs alone).
 
-(in-package :clairn.html)
+(defpackage :clairn/html/parser
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom #:document)
+  (:export #:chars #:to-chars #:sbuf #:sbuf-str #:sbuf-len #:sbuf-push #:sbuf-clear #:sbuf-append
+           #:sbuf-equal
+           #:sbuf-string #:token #:token-type #:token-name #:token-attributes #:token-self-closing
+           #:token-data #:token-start #:token-end #:token-public-id #:token-system-id
+           #:token-force-quirks #:token-text #:parser #:%make-parser #:parser-input #:parser-pos
+           #:parser-end #:parser-state #:parser-handler #:parser-token #:parser-last-start-tag
+           #:parser-name-buf #:parser-value-buf #:parser-temp-buf #:parser-ref1 #:parser-ref2
+           #:parser-tag-end-p #:parser-tag-name #:parser-tag-attributes #:parser-tag-self-closing
+           #:parser-attr-pending #:parser-doctype-named #:parser-doctype-public
+           #:parser-doctype-system #:parser-doctype-quirks #:parser-stopped #:parser-document
+           #:parser-scripting #:parser-shadow-roots #:parser-script-hook #:parser-mode
+           #:parser-original-mode #:parser-template-modes #:parser-open #:parser-formatting
+           #:parser-head #:parser-form #:parser-context #:parser-frameset-ok
+           #:parser-foster-parenting #:parser-ignore-lf #:parser-table-text #:parser-text-node
+           #:parser-text-buf #:parser-text-loaded #:preprocess-input #:insert-input
+           #:parser-line-column))
+(in-package :clairn/html/parser)
 
 (deftype chars () '(simple-array character (*)))
 

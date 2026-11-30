@@ -10,7 +10,17 @@
 ;;;; document.  The parsing is a loop over an explicit stack of open
 ;;;; elements (no recursion).
 
-(in-package :clairn.html)
+(defpackage :clairn/html/xml
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom #:node #:node-first-child #:node-last-child #:node-plist #:document
+                #:make-document #:document-content-type #:document-element #:make-doctype
+                #:element #:make-element #:element-local-name #:element-namespace #:element-prefix
+                #:element-template-content #:text #:text-p #:make-text #:text-data
+                #:make-comment #:cdata-section-p #:make-processing-instruction #:make-attr
+                #:append-child #:insert-before #:remove-node)
+  (:import-from :clairn/html/tokenizer #:lookup-entity)
+  (:export #:parse-xml #:xml-error-messages #:insert-xml-error-report #:xml-declared-encoding))
+(in-package :clairn/html/xml)
 
 (defparameter *xml-namespaces*
   '(("http://www.w3.org/1999/xhtml" . :html) ("http://www.w3.org/2000/svg" . :svg)

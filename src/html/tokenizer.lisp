@@ -6,7 +6,24 @@
 ;;;; references and the end tags of RCDATA, RAWTEXT and script data are
 ;;;; recognized by looking ahead instead of by states of their own.
 
-(in-package :clairn.html)
+(defpackage :clairn/html/tokenizer
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom #:node #:doctype #:element-namespace #:intern-name #:make-attr
+                #:attr-name)
+  (:import-from :clairn/html/entities #:*entity-data* #:*legacy-entity-data*)
+  (:import-from :clairn/html/parser #:chars #:to-chars #:sbuf #:sbuf-push #:sbuf-clear #:sbuf-equal
+                #:sbuf-append #:sbuf-string #:token-type #:token-name #:token-attributes
+                #:token-self-closing #:token-data #:token-start #:token-end #:token-public-id
+                #:token-system-id #:token-force-quirks #:parser #:%make-parser #:parser-input
+                #:parser-pos #:parser-end #:parser-state #:parser-handler #:parser-token
+                #:parser-last-start-tag #:parser-name-buf #:parser-value-buf #:parser-temp-buf
+                #:parser-ref1 #:parser-ref2 #:parser-tag-end-p #:parser-tag-name
+                #:parser-tag-attributes #:parser-tag-self-closing #:parser-attr-pending
+                #:parser-doctype-named #:parser-doctype-public #:parser-doctype-system
+                #:parser-doctype-quirks #:parser-open #:parser-context #:preprocess-input)
+  (:export #:lookup-entity #:st #:tokenizer-state #:*replacement-string* #:run-tokenizer
+           #:make-tokenizer))
+(in-package :clairn/html/tokenizer)
 
 ;;; ---- named character references
 

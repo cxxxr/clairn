@@ -13,7 +13,7 @@
 ;;; ever; register-system-packages names the system of their packages.
 
 (register-system-packages "clairn/util" '(:clairn.util))
-(register-system-packages "clairn/core" '(:clairn.platform))
+(register-system-packages "clairn/core" '(:clairn.platform :clairn.dom :clairn.stages))
 
 (defsystem "clairn/core"
   :description "The platform layer, the DOM and the event loop"
@@ -56,19 +56,7 @@
                (:file "stages")
                (:file "octets")))
 
-;;; ---- HTML parser
-
-(defsystem "clairn/html"
-  :description "The HTML tokenizer and tree construction"
-  :depends-on ("clairn/core")
-  :pathname "src/html/"
-  :serial t
-  :components ((:file "package")
-               (:file "entities")
-               (:file "parser")
-               (:file "tokenizer")
-               (:file "tree")
-               (:file "xml")))
+;;; ---- HTML parser (package-inferred: src/html.lisp)
 
 (defsystem "clairn/html-tests"
   :depends-on ("clairn/html")
