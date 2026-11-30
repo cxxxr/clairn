@@ -201,35 +201,22 @@ significant digits and a space after commas.  A value with var() is kept."
 
 ;;; ---- the declarations as Chrome keeps them (cssText)
 ;;;
-;;; Chrome keeps one declaration of each property (the last; an earlier
-;;; !important one wins over a later normal one), splits the shorthands of
-;;; *FOLD-GROUPS* into their longhands and writes such a shorthand again
-;;; where the first of its longhands is when they are all there.  It writes
-;;; the values of the other shorthands in the shortest form, without the
-;;; parts that have their initial values (transition) or with all of them
-;;; (animation), in its own order (the color last in background, first in
-;;; box-shadow).
-
-(defparameter *fold-groups*
-  '(("margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
-    ("padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
-    ("border-width" "border-top-width" "border-right-width" "border-bottom-width"
-     "border-left-width")
-    ("border-style" "border-top-style" "border-right-style" "border-bottom-style"
-     "border-left-style")
-    ("border-color" "border-top-color" "border-right-color" "border-bottom-color"
-     "border-left-color")
-    ("inset" "top" "right" "bottom" "left")
-    ("scroll-margin" "scroll-margin-top" "scroll-margin-right" "scroll-margin-bottom"
-     "scroll-margin-left")
-    ("scroll-padding" "scroll-padding-top" "scroll-padding-right" "scroll-padding-bottom"
-     "scroll-padding-left")
-    ("border-radius" "border-top-left-radius" "border-top-right-radius"
-     "border-bottom-right-radius" "border-bottom-left-radius")
-    ("gap" "row-gap" "column-gap")
-    ("overflow" "overflow-x" "overflow-y"))
-  "The shorthands (of four sides or two values) that cssText splits into
-their longhands and writes again from them.")
+;;; Chrome keeps one declaration of each longhand (the last; an earlier
+;;; !important one wins over a later normal one).  A shorthand is split into
+;;; its longhands (the parts it does not give are implicit initial values),
+;;; and cssText writes a shorthand again where the first of its longhands
+;;; is when they are all there and it can write them (*SHORTHAND-MODELS*),
+;;; in its own order, without the implicit parts.  A shorthand with var()
+;;; gives its longhands a pending value: it is written again when they all
+;;; still have it, and each of them is empty otherwise.  The values of the
+;;; other shorthands are written in the shortest form (box-shadow with the
+;;; color first).
+;;;
+;;; An entry is (name value important), or (name value important implicit
+;;; pending) for a longhand that came from a shorthand: IMPLICIT is true
+;;; when the shorthand did not give it (VALUE is its initial value, and it
+;;; is written as initial by itself), PENDING is the text of the shorthand
+;;; when it has var() (VALUE is then "").
 
 (defparameter *pair-shorthands*
   '("margin-inline" "margin-block" "padding-inline" "padding-block" "inset-inline"
@@ -260,41 +247,20 @@ their longhands and writes again from them.")
 (defun join-words (words)
   (join-strings (remove nil words) " "))
 
-(defun expand-fold-value (longhands value)
-  "The values of LONGHANDS of a shorthand of *FOLD-GROUPS* whose value is
-VALUE, or NIL when it is not split."
-  (let ((parts (split-ascii-whitespace value)))
-    (and (notany (lambda (c) (find c value)) "(/!")
-         (if (= (length longhands) 4)
-             (and (<= 1 (length parts) 4)
-                  (list (first parts)
-                        (or (second parts) (first parts))
-                        (or (third parts) (first parts))
-                        (or (fourth parts) (second parts) (first parts))))
-             (and (<= 1 (length parts) 2)
-                  (list (first parts) (or (second parts) (first parts))))))))
-
-(defun fold-value (values)
-  (cond ((= (length values) 4) (compress-sides values))
-        ((string= (first values) (second values)) (first values))
-        (t (join-words values))))
-
-(defun foldable-values-p (values)
-  (and (notany (lambda (v) (find-if (lambda (c) (member c '(#\Space #\( #\/))) v)) values)
-       (or (notany (lambda (v) (member v *css-wide-keywords* :test #'string=)) values)
-           (every (lambda (v) (string= v (first values))) values))))
+(defun word-member (word list)
+  (member word list :test #'string=))
 
 (defun time-word-p (word)
   (let ((token (single-token word)))
     (and (clairn.css::token-dimension-p token)
-         (member (ascii-downcase (cddr token)) '("s" "ms") :test #'string=))))
+         (word-member (ascii-downcase (cddr token)) '("s" "ms")))))
 
 (defun zero-time-p (word)
   (and (time-word-p word) (zerop (cadr (single-token word)))))
 
 (defun timing-word-p (word)
-  (or (member word '("ease" "linear" "ease-in" "ease-out" "ease-in-out" "step-start" "step-end")
-              :test #'string=)
+  (or (word-member word '("ease" "linear" "ease-in" "ease-out" "ease-in-out" "step-start"
+                          "step-end"))
       (some (lambda (f) (string-prefix-p f word)) '("cubic-bezier(" "steps(" "linear("))))
 
 (defun number-word-p (word)
@@ -306,6 +272,16 @@ VALUE, or NIL when it is not split."
         (clairn.css::token-dimension-p token)
         (string-prefix-p "calc(" word))))
 
+(defun length-or-percentage-word-p (word)
+  (or (length-word-p word)
+      (let ((token (single-token word)))
+        (and (consp token) (eq (car token) :percentage)))
+      (some (lambda (f) (string-prefix-p f word)) '("min(" "max(" "clamp("))))
+
+(defun ident-word-p (word)
+  (let ((token (single-token word)))
+    (and (consp token) (eq (car token) :ident))))
+
 (defun color-word-p (word)
   (or (some (lambda (f) (string-prefix-p f word))
             '("rgb(" "rgba(" "hsl(" "hsla(" "hwb(" "lab(" "lch(" "oklab(" "oklch(" "color("
@@ -315,46 +291,78 @@ VALUE, or NIL when it is not split."
              (handler-case (clairn.css::parse-color token) (error () nil))
              t))))
 
+(defun image-word-p (word)
+  (some (lambda (f) (string-prefix-p f word))
+        '("url(" "linear-gradient(" "radial-gradient(" "conic-gradient("
+          "repeating-linear-gradient(" "repeating-radial-gradient("
+          "repeating-conic-gradient(" "image-set(" "-webkit-image-set(" "image(" "cross-fade("
+          "-webkit-linear-gradient(" "-webkit-radial-gradient(" "-webkit-gradient(")))
+
+(defun zero-px (word)
+  "WORD, with a 0 written as 0px."
+  (if (equal (single-token word) '(:number . 0)) "0px" word))
+
 (defun map-list-items (fn value)
   "VALUE with FN applied to the words of each of its comma-separated items."
   (join-strings (mapcar (lambda (item) (funcall fn (split-words item)))
                         (split-list-value value))
                 ", "))
 
-(defun canonical-transition (words)
+(defparameter *transition-parts*
+  '(("transition-property" "all") ("transition-duration" "0s") ("transition-delay" "0s")
+    ("transition-timing-function" "ease") ("transition-behavior" "normal"))
+  "The longhands of transition and their initial values.")
+
+(defun classify-transition (words)
+  "The values of an item of transition, in the order of *TRANSITION-PARTS*
+(NIL for those it does not give)."
   (let (property duration timing delay behavior)
     (dolist (w words)
       (cond ((time-word-p w) (if duration (setf delay w) (setf duration w)))
             ((and (not timing) (timing-word-p w)) (setf timing w))
-            ((member w '("normal" "allow-discrete") :test #'string=) (setf behavior w))
+            ((word-member w '("normal" "allow-discrete")) (setf behavior w))
             (t (setf property w))))
-    (let* ((delay (and delay (not (zero-time-p delay)) delay))
-           (text (join-words (list (and property (string/= property "all") property)
-                                   (and duration (or delay (not (zero-time-p duration)))
-                                        duration)
-                                   (and timing (string/= timing "ease") timing)
-                                   delay
-                                   (and behavior (string/= behavior "normal") behavior)))))
-      ;; (an item with only initial values is `all')
-      (if (string= text "") "all" text))))
+    (list property duration delay timing behavior)))
 
-(defun canonical-animation (words)
+(defun transition-item-text (property duration delay timing behavior)
+  ;; (as Chrome: without the parts that have their initial values)
+  (let* ((delay (and delay (not (zero-time-p delay)) delay))
+         (text (join-words (list (and property (string/= property "all") property)
+                                 (and duration (or delay (not (zero-time-p duration)))
+                                      duration)
+                                 (and timing (string/= timing "ease") timing)
+                                 delay
+                                 (and behavior (string/= behavior "normal") behavior)))))
+    ;; (an item with only initial values is `all')
+    (if (and (string= text "") property) "all" text)))
+
+(defparameter *animation-parts*
+  '(("animation-name" "none") ("animation-duration" "auto") ("animation-delay" "0s")
+    ("animation-timing-function" "ease") ("animation-iteration-count" "1")
+    ("animation-direction" "normal") ("animation-fill-mode" "none")
+    ("animation-play-state" "running") ("animation-timeline" "auto"))
+  "The longhands of animation and their initial values.")
+
+(defun classify-animation (words)
+  "The values of an item of animation, in the order of *ANIMATION-PARTS*
+(NIL for those it does not give)."
   (let (duration timing delay count direction fill play name)
     (dolist (w words)
       (cond ((time-word-p w) (if duration (setf delay w) (setf duration w)))
             ((and (not timing) (timing-word-p w)) (setf timing w))
             ((and (not count) (or (number-word-p w) (string= w "infinite"))) (setf count w))
             ((and (not direction)
-                  (member w '("normal" "reverse" "alternate" "alternate-reverse")
-                          :test #'string=))
+                  (word-member w '("normal" "reverse" "alternate" "alternate-reverse")))
              (setf direction w))
-            ((and (not fill) (member w '("none" "forwards" "backwards" "both") :test #'string=))
+            ((and (not fill) (word-member w '("none" "forwards" "backwards" "both")))
              (setf fill w))
-            ((and (not play) (member w '("running" "paused") :test #'string=)) (setf play w))
+            ((and (not play) (word-member w '("running" "paused"))) (setf play w))
             (t (setf name w))))
-    (join-words (list (or duration "auto") (or timing "ease") (or delay "0s") (or count "1")
-                      (or direction "normal") (or fill "none") (or play "running")
-                      (or name "none")))))
+    (list name duration delay timing count direction fill play nil)))
+
+(defun animation-item-text (name duration delay timing count direction fill play)
+  ;; (as Chrome: every part, the name last)
+  (join-words (list duration timing delay count direction fill play name)))
 
 (defun canonical-box-shadow (words)
   (let ((color (find-if #'color-word-p words))
@@ -363,55 +371,526 @@ VALUE, or NIL when it is not split."
                         (remove-if (lambda (w) (or (eq w color) (eq w inset))) words)
                         (list inset)))))
 
-(defun canonical-outline (words)
-  (let (color style width)
-    (dolist (w words)
-      (cond ((member w '("none" "hidden" "dotted" "dashed" "solid" "double" "groove" "ridge"
-                         "inset" "outset" "auto")
-                     :test #'string=)
-             (setf style w))
-            ((or (member w '("thin" "medium" "thick") :test #'string=) (length-word-p w))
-             (setf width w))
-            (t (setf color w))))
-    (join-words (list color style width))))
+(defun background-position-text (words)
+  "The position WORDS of a background layer as Chrome writes them: two
+values at least (center for the one not given), 0 as 0px."
+  (let ((words (mapcar #'zero-px words)))
+    (if (= (length words) 1)
+        (let ((w (first words)))
+          (if (word-member w '("top" "bottom"))
+              (concat "center " w)
+              (concat w " center")))
+        (join-words words))))
 
-(defun canonical-flex (words)
-  (cond ((equal words '("none")) "0 0 auto")
-        ((equal words '("auto")) "1 1 auto")
-        (t
-         (let ((numbers (remove-if-not #'number-word-p words))
-               (basis (find-if-not #'number-word-p words)))
-           (join-words (list (or (first numbers) "1") (or (second numbers) "1")
-                             (or basis "0%")))))))
+(defun background-size-text (words)
+  (let ((words (mapcar #'zero-px words)))
+    (if (and (= (length words) 1) (not (word-member (first words) '("auto" "cover" "contain"))))
+        (concat (first words) " auto")
+        (join-words words))))
 
 (defun canonical-value (name value)
-  "VALUE of the declaration NAME as Chrome writes it in cssText."
-  (if (or (search "var(" value) (search "env(" value) (search "attr(" value)
-          (member value *css-wide-keywords* :test #'string=))
+  "VALUE of the declaration NAME (not one of *SHORTHAND-MODELS*) as Chrome
+writes it in cssText."
+  (if (or (var-value-p value) (word-member value *css-wide-keywords*))
       value
       (let ((words (split-words value)))
         (cond
           ((null words) value)
-          ((string= name "transition") (map-list-items #'canonical-transition value))
-          ((string= name "animation") (map-list-items #'canonical-animation value))
           ((string= name "box-shadow")
            (if (string= value "none") value (map-list-items #'canonical-box-shadow value)))
-          ((and (string= name "background") (null (rest (split-list-value value))))
-           (let ((color (find-if #'color-word-p words)))
-             (if (and color (rest words))
-                 (join-words (append (remove color words :test #'eq) (list color)))
-                 value)))
-          ((string= name "outline") (canonical-outline words))
-          ((string= name "flex") (canonical-flex words))
+          ((string= name "background-position")
+           (map-list-items #'background-position-text value))
           ((string= name "flex-flow")
-           (let ((rest (remove-if (lambda (w) (member w '("row" "nowrap") :test #'string=))
-                                  words)))
+           (let ((rest (remove-if (lambda (w) (word-member w '("row" "nowrap"))) words)))
              (if rest (join-words rest) "row")))
-          ((member name *pair-shorthands* :test #'string=)
+          ((word-member name *pair-shorthands*)
            (if (and (= (length words) 2) (string= (first words) (second words)))
                (first words)
                value))
           (t value)))))
+
+;;; The shorthands that cssText splits and writes again.  SPLIT gives the
+;;; parts of a value, a (text . implicit) for each longhand, or NIL when it
+;;; cannot; JOIN gives the value of the parts, or NIL when the shorthand
+;;; cannot be written.
+
+(defstruct (shorthand-model (:constructor make-shorthand-model (name longhands split join)))
+  name longhands split join)
+
+(defun explicit-parts (texts)
+  (mapcar (lambda (text) (cons text nil)) texts))
+
+(defun given (part)
+  "The text of PART, or NIL when it is implicit."
+  (and (not (cdr part)) (car part)))
+
+(defun join-given (parts)
+  (join-words (mapcar #'given parts)))
+
+(defun sides-split (count)
+  (lambda (value)
+    (let ((parts (split-words value)))
+      (and (notany (lambda (c) (find c value)) "/!,")
+           (explicit-parts
+            (if (= count 4)
+                (and (<= 1 (length parts) 4)
+                     (list (first parts)
+                           (or (second parts) (first parts))
+                           (or (third parts) (first parts))
+                           (or (fourth parts) (second parts) (first parts))))
+                (and (<= 1 (length parts) 2)
+                     (list (first parts) (or (second parts) (first parts))))))))))
+
+(defun sides-join (parts)
+  (let ((values (mapcar #'car parts)))
+    (and (notany (lambda (v) (find-if (lambda (c) (member c '(#\Space #\/))) v)) values)
+         (cond ((= (length values) 4) (compress-sides values))
+               ((string= (first values) (second values)) (first values))
+               (t (join-words values))))))
+
+(defun sides-model (name &rest longhands)
+  (make-shorthand-model name longhands (sides-split (length longhands)) #'sides-join))
+
+(defparameter *line-styles*
+  '("none" "hidden" "dotted" "dashed" "solid" "double" "groove" "ridge" "inset" "outset"))
+
+(defun line-parts (value styles)
+  "The (width style color) parts of VALUE of border-top or outline, or NIL."
+  (let (width style color)
+    (dolist (w (split-words value))
+      (cond ((and (not style) (word-member w styles)) (setf style w))
+            ((and (not width) (or (word-member w '("thin" "medium" "thick")) (length-word-p w)))
+             (setf width (zero-px w)))
+            ((and (not color) (color-word-p w)) (setf color w))
+            (t (return-from line-parts nil))))
+    (list (if width (cons width nil) (cons "medium" t))
+          (if style (cons style nil) (cons "none" t))
+          (if color (cons color nil) (cons "currentcolor" t)))))
+
+(defun border-side-model (side)
+  (make-shorthand-model
+   (concat "border-" side)
+   (mapcar (lambda (p) (concat "border-" side "-" p)) '("width" "style" "color"))
+   (lambda (value) (line-parts value *line-styles*))
+   #'join-given))
+
+(defun border-model ()
+  (make-shorthand-model
+   "border"
+   (append (loop for side in '("top" "right" "bottom" "left")
+                 append (mapcar (lambda (p) (concat "border-" side "-" p))
+                                '("width" "style" "color")))
+           '("border-image"))
+   (lambda (value)
+     (let ((side (line-parts value *line-styles*)))
+       ;; (as Chrome, border-image is not implicit)
+       (and side (append side side side side (list (cons "none" nil))))))
+   (lambda (parts)
+     (let ((top (subseq parts 0 3)))
+       ;; (the four sides the same, and no border-image)
+       (and (loop for i from 3 below 12 by 3
+                  always (equal (mapcar #'car (subseq parts i (+ i 3))) (mapcar #'car top)))
+            (string= (car (nth 12 parts)) "none")
+            (join-given top))))))
+
+(defun outline-model ()
+  (make-shorthand-model
+   "outline" '("outline-width" "outline-style" "outline-color")
+   (lambda (value) (line-parts value (cons "auto" *line-styles*)))
+   (lambda (parts) (join-given (reverse parts)))))
+
+(defun list-style-model ()
+  (make-shorthand-model
+   "list-style" '("list-style-position" "list-style-image" "list-style-type")
+   (lambda (value)
+     (let (position image type (nones 0))
+       (dolist (w (split-words value))
+         (cond ((string= w "none") (incf nones))
+               ((and (not position) (word-member w '("inside" "outside"))) (setf position w))
+               ((and (not image) (image-word-p w)) (setf image w))
+               ((and (not type) (or (ident-word-p w) (string-prefix-p "symbols(" w)
+                                    (string-prefix-p "\"" w) (string-prefix-p "'" w)))
+                (setf type w))
+               (t (return-from nil nil))))
+       ;; a none is the image or the type that is not given (the type first)
+       (when (and (plusp nones) (not type) (or image (= nones 1)))
+         (setf type "none")
+         (decf nones))
+       (when (and (plusp nones) (not image))
+         (setf image "none")
+         (decf nones))
+       (when (and (plusp nones) (not type))
+         (setf type "none")
+         (decf nones))
+       (and (zerop nones)
+            (list (if position (cons position nil) (cons "outside" t))
+                  (if image (cons image nil) (cons "none" t))
+                  (if type (cons type nil) (cons "disc" t))))))
+   #'join-given))
+
+(defun text-decoration-model ()
+  (make-shorthand-model
+   "text-decoration"
+   '("text-decoration-line" "text-decoration-thickness" "text-decoration-style"
+     "text-decoration-color")
+   (lambda (value)
+     (let (line thickness style color)
+       (dolist (w (split-words value))
+         (cond ((word-member w '("none" "underline" "overline" "line-through" "blink"
+                                 "spelling-error" "grammar-error"))
+                (setf line (if line (concat line " " w) w)))
+               ((and (not style) (word-member w '("solid" "double" "dotted" "dashed" "wavy")))
+                (setf style w))
+               ((and (not thickness) (or (word-member w '("auto" "from-font"))
+                                         (length-or-percentage-word-p w)))
+                (setf thickness (zero-px w)))
+               ((and (not color) (color-word-p w)) (setf color w))
+               (t (return-from nil nil))))
+       (list (if line (cons line nil) (cons "none" t))
+             (if thickness (cons thickness nil) (cons "auto" t))
+             (if style (cons style nil) (cons "solid" t))
+             (if color (cons color nil) (cons "currentcolor" t)))))
+   #'join-given))
+
+(defun flex-model ()
+  (make-shorthand-model
+   "flex" '("flex-grow" "flex-shrink" "flex-basis")
+   (lambda (value)
+     (let ((words (split-words value)))
+       (cond ((equal words '("none")) (explicit-parts '("0" "0" "auto")))
+             ((equal words '("auto")) (explicit-parts '("1" "1" "auto")))
+             ((<= 1 (length words) 3)
+              (let ((numbers (remove-if-not #'number-word-p words))
+                    (basis (remove-if #'number-word-p words)))
+                (and (<= (length numbers) 2) (<= (length basis) 1)
+                     (explicit-parts (list (or (first numbers) "1") (or (second numbers) "1")
+                                           (if basis (zero-px (first basis)) "0%")))))))))
+   (lambda (parts) (join-words (mapcar #'car parts)))))
+
+(defun columns-model ()
+  (make-shorthand-model
+   "columns" '("column-width" "column-count")
+   (lambda (value)
+     (let (width count)
+       (dolist (w (split-words value))
+         (cond ((and (not count) (number-word-p w)) (setf count w))
+               ((and (not width) (or (string= w "auto") (length-word-p w)))
+                (setf width (zero-px w)))
+               ((and (not count) (string= w "auto")) (setf count w))
+               (t (return-from nil nil))))
+       (list (if width (cons width nil) (cons "auto" t))
+             (if count (cons count nil) (cons "auto" t)))))
+   #'join-given))
+
+(defun place-model (name align justify)
+  (make-shorthand-model
+   name (list align justify)
+   (lambda (value)
+     (let ((words (split-words value)))
+       (and (<= 1 (length words) 2)
+            (notany (lambda (w)
+                      (word-member w '("baseline" "first" "last" "safe" "unsafe" "legacy")))
+                    words)
+            (explicit-parts (list (first words) (or (second words) (first words)))))))
+   (lambda (parts)
+     (if (string= (car (first parts)) (car (second parts)))
+         (car (first parts))
+         (join-words (mapcar #'car parts))))))
+
+(defun grid-line-ident-p (text)
+  (and (ident-word-p text) (not (word-member text '("auto" "span")))))
+
+(defun grid-omittable-p (start end)
+  "True when the grid line END can be left out after START."
+  (if (grid-line-ident-p start) (string= end start) (string= end "auto")))
+
+(defun grid-slash-parts (value count)
+  (let ((parts (mapcar #'strip-ascii-whitespace (split-string value #\/))))
+    (and (<= 1 (length parts) count)
+         (every (lambda (p) (plusp (length p))) parts)
+         parts)))
+
+(defun grid-default-line (start)
+  "The grid line that is not given after START."
+  (if (grid-line-ident-p start) start "auto"))
+
+(defun grid-line-model (name start end)
+  (make-shorthand-model
+   name (list start end)
+   (lambda (value)
+     (let ((parts (grid-slash-parts value 2)))
+       (and parts
+            (list (cons (first parts) nil)
+                  (if (second parts)
+                      (cons (second parts) nil)
+                      (cons (grid-default-line (first parts)) nil))))))
+   (lambda (parts)
+     (destructuring-bind (s e) (mapcar #'car parts)
+       (if (grid-omittable-p s e) s (concat s " / " e))))))
+
+(defun grid-area-model ()
+  (make-shorthand-model
+   "grid-area" '("grid-row-start" "grid-column-start" "grid-row-end" "grid-column-end")
+   (lambda (value)
+     (let ((parts (grid-slash-parts value 4)))
+       (and parts
+            (let* ((row-start (first parts))
+                   (column-start (or (second parts) (grid-default-line row-start)))
+                   (row-end (or (third parts) (grid-default-line row-start)))
+                   (column-end (or (fourth parts) (grid-default-line column-start))))
+              ;; (as Chrome, the lines not given are not implicit)
+              (explicit-parts (list row-start column-start row-end column-end))))))
+   (lambda (parts)
+     (destructuring-bind (rs cs re ce) (mapcar #'car parts)
+       (let* ((omit-ce (grid-omittable-p cs ce))
+              (omit-re (and omit-ce (grid-omittable-p rs re)))
+              (omit-cs (and omit-re (grid-omittable-p rs cs))))
+         (join-strings (append (list rs)
+                               (unless omit-cs (list cs))
+                               (unless omit-re (list re))
+                               (unless omit-ce (list ce)))
+                       " / "))))))
+
+(defparameter *font-stretches*
+  '("ultra-condensed" "extra-condensed" "condensed" "semi-condensed" "semi-expanded"
+    "expanded" "extra-expanded" "ultra-expanded"))
+
+(defun font-size-word-p (word)
+  (or (word-member word '("xx-small" "x-small" "small" "medium" "large" "x-large" "xx-large"
+                          "xxx-large" "larger" "smaller"))
+      (length-or-percentage-word-p word)))
+
+(defun split-font (value)
+  "The parts of VALUE of font, or NIL (a system font)."
+  (let ((words (split-words value)) style variant weight stretch size line-height)
+    ;; the keywords before the size, the size and the line height
+    (loop
+      (let* ((w (pop words))
+             (slash (and w (position #\/ w)))
+             (head (if slash (subseq w 0 slash) w)))
+        (cond ((null w) (return-from split-font nil))
+              ((font-size-word-p head)
+               (setf size (zero-px head))
+               (cond ((and slash (< (1+ slash) (length w)))
+                      (setf line-height (subseq w (1+ slash))))
+                     ((or slash (equal (first words) "/"))
+                      (unless slash (pop words))
+                      (setf line-height (pop words)))
+                     ((and (first words) (string-prefix-p "/" (first words)))
+                      (setf line-height (subseq (pop words) 1))))
+               (return))
+              ((string= w "normal"))
+              ((and (not style) (word-member w '("italic" "oblique"))) (setf style w))
+              ((and (not variant) (string= w "small-caps")) (setf variant w))
+              ((and (not weight) (or (word-member w '("bold" "bolder" "lighter"))
+                                     (number-word-p w)))
+               (setf weight w))
+              ((and (not stretch) (word-member w *font-stretches*)) (setf stretch w))
+              (t (return-from split-font nil)))))
+    (and words (or (null line-height) (plusp (length line-height)))
+         (list (if style (cons style nil) (cons "normal" t))
+               (if variant (cons variant nil) (cons "normal" t))
+               (if weight (cons weight nil) (cons "normal" t))
+               (if stretch (cons stretch nil) (cons "normal" t))
+               (cons size nil)
+               (if line-height (cons (zero-px line-height) nil) (cons "normal" t))
+               (cons (join-words words) nil)))))
+
+(defun font-model ()
+  (make-shorthand-model
+   "font" '("font-style" "font-variant-caps" "font-weight" "font-stretch" "font-size"
+            "line-height" "font-family")
+   #'split-font
+   (lambda (parts)
+     (destructuring-bind (style variant weight stretch size line-height family)
+         (mapcar #'car parts)
+       ;; (as Chrome: without the normal values)
+       (and (word-member variant '("normal" "small-caps"))
+            (or (string= stretch "normal") (word-member stretch *font-stretches*))
+            (join-words (append (mapcar (lambda (v) (and (string/= v "normal") v))
+                                        (list style variant weight stretch))
+                                (list size)
+                                (and (string/= line-height "normal") (list "/" line-height))
+                                (list family))))))))
+
+(defparameter *background-position-words* '("left" "right" "top" "bottom" "center"))
+
+(defun split-background (value)
+  "The parts of VALUE of background (one layer), or NIL."
+  (let ((words (split-words value)) image position size repeat attachment boxes color)
+    (flet ((position-word-p (w)
+             (or (word-member w *background-position-words*) (length-or-percentage-word-p w)))
+           (size-word-p (w)
+             (or (word-member w '("auto" "cover" "contain")) (length-or-percentage-word-p w))))
+      (loop while words
+            do (let ((w (pop words)))
+                 (cond ((and (not image) (or (string= w "none") (image-word-p w)))
+                        (setf image w))
+                       ((and (not repeat) (word-member w '("repeat-x" "repeat-y")))
+                        (setf repeat (list w)))
+                       ((and (word-member w '("repeat" "no-repeat" "space" "round"))
+                             (< (length repeat) 2)
+                             (not (word-member (first repeat) '("repeat-x" "repeat-y"))))
+                        (setf repeat (append repeat (list w))))
+                       ((and (not attachment) (word-member w '("scroll" "fixed" "local")))
+                        (setf attachment w))
+                       ((and (< (length boxes) 2)
+                             (word-member w '("border-box" "padding-box" "content-box" "text")))
+                        (setf boxes (append boxes (list w))))
+                       ((and (not color) (color-word-p w)) (setf color w))
+                       ((and (not position) (position-word-p w))
+                        ;; the position, and the size after a /
+                        (setf position (list w))
+                        (loop while (and words (position-word-p (first words)))
+                              do (push (pop words) position))
+                        (setf position (nreverse position))
+                        (when (equal (first words) "/")
+                          (pop words)
+                          (loop while (and words (size-word-p (first words)))
+                                do (push (pop words) size))
+                          (unless size (return-from split-background nil))
+                          (setf size (nreverse size))))
+                       (t (return-from split-background nil))))))
+    (flet ((part (text initial) (if text (cons text nil) (cons initial t))))
+      (list (part image "none")
+            (part (and position (background-position-text position)) "0% 0%")
+            (part (and size (background-size-text size)) "auto")
+            (part (and repeat (join-words repeat)) "repeat")
+            (part attachment "scroll")
+            (part (first boxes) "padding-box")
+            (part (or (second boxes) (first boxes)) "border-box")
+            (part color "transparent")))))
+
+(defun background-model ()
+  (make-shorthand-model
+   "background"
+   '("background-image" "background-position" "background-size" "background-repeat"
+     "background-attachment" "background-origin" "background-clip" "background-color")
+   (lambda (value) (and (not (rest (split-list-value value))) (split-background value)))
+   (lambda (parts)
+     (destructuring-bind (image position size repeat attachment origin clip color) parts
+       (and (notany (lambda (p) (rest (split-list-value (car p)))) parts)
+            (let ((words (list (if (and (cdr image) (cdr position) (given size))
+                                   ""   ; (as Chrome: an empty image before the size)
+                                   (given image))
+                               (and (or (given position) (given size)) (car position))
+                               (and (given size) (concat "/ " (car size)))
+                               (given repeat) (given attachment) (given origin) (given clip)
+                               (given color))))
+              (if (every #'null words) "none" (join-words words))))))))
+
+(defun list-model (name parts classify item-text)
+  "The model of a shorthand of comma-separated items (transition, animation):
+the longhands are lists, and an item is written with the values that are
+there (ITEM-TEXT)."
+  (make-shorthand-model
+   name (mapcar #'first parts)
+   (lambda (value)
+     (let ((items (mapcar (lambda (item) (funcall classify (split-words item)))
+                          (split-list-value value))))
+       (and items
+            (loop for (nil initial) in parts
+                  for i from 0
+                  collect (cons (join-strings (mapcar (lambda (item) (or (nth i item) initial))
+                                                      items)
+                                              ", ")
+                                nil)))))
+   (lambda (parts)
+     (let* ((lists (mapcar (lambda (p) (split-list-value (car p))) parts))
+            (count (reduce #'max lists :key #'length))
+            (items (loop for i below count
+                         collect (apply item-text (mapcar (lambda (l) (nth i l)) lists)))))
+       (and (every #'identity items) (join-strings items ", "))))))
+
+(defun transition-model ()
+  (list-model "transition" *transition-parts* #'classify-transition #'transition-item-text))
+
+(defun animation-model ()
+  (list-model "animation" *animation-parts* #'classify-animation
+              (lambda (name duration delay timing count direction fill play timeline)
+                (and (or (null timeline) (string= timeline "auto"))
+                     (animation-item-text name duration delay timing count direction fill
+                                          play)))))
+
+(defparameter *shorthand-models*
+  (list (border-model)
+        (sides-model "border-width" "border-top-width" "border-right-width" "border-bottom-width"
+                     "border-left-width")
+        (sides-model "border-style" "border-top-style" "border-right-style" "border-bottom-style"
+                     "border-left-style")
+        (sides-model "border-color" "border-top-color" "border-right-color" "border-bottom-color"
+                     "border-left-color")
+        (border-side-model "top") (border-side-model "right") (border-side-model "bottom")
+        (border-side-model "left")
+        (sides-model "margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
+        (sides-model "padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
+        (sides-model "inset" "top" "right" "bottom" "left")
+        (sides-model "scroll-margin" "scroll-margin-top" "scroll-margin-right"
+                     "scroll-margin-bottom" "scroll-margin-left")
+        (sides-model "scroll-padding" "scroll-padding-top" "scroll-padding-right"
+                     "scroll-padding-bottom" "scroll-padding-left")
+        (sides-model "border-radius" "border-top-left-radius" "border-top-right-radius"
+                     "border-bottom-right-radius" "border-bottom-left-radius")
+        (sides-model "gap" "row-gap" "column-gap")
+        (sides-model "overflow" "overflow-x" "overflow-y")
+        (background-model) (outline-model) (list-style-model) (text-decoration-model)
+        (flex-model) (columns-model)
+        (place-model "place-items" "align-items" "justify-items")
+        (place-model "place-content" "align-content" "justify-content")
+        (place-model "place-self" "align-self" "justify-self")
+        (grid-area-model)
+        (grid-line-model "grid-row" "grid-row-start" "grid-row-end")
+        (grid-line-model "grid-column" "grid-column-start" "grid-column-end")
+        (font-model) (transition-model) (animation-model))
+  "The shorthands that cssText splits into their longhands and writes again,
+in the order Chrome tries them for a longhand.")
+
+(defun shorthand-model (name)
+  (find name *shorthand-models* :key #'shorthand-model-name :test #'string=))
+
+(defun longhand-models (name)
+  "The models of the shorthands that have the longhand NAME."
+  (remove-if-not (lambda (m) (word-member name (shorthand-model-longhands m)))
+                 *shorthand-models*))
+
+(defun covered-longhands (name)
+  "The longhands the declaration NAME sets."
+  (let ((model (shorthand-model name)))
+    (union (clairn.css:shorthand-longhands name)
+           (and model (shorthand-model-longhands model))
+           :test #'string=)))
+
+(defun model-parts (model value)
+  "The parts of VALUE of the shorthand MODEL (a CSS-wide keyword sets all of them)."
+  (if (word-member value *css-wide-keywords*)
+      (mapcar (lambda (l) (declare (ignore l)) (cons value nil)) (shorthand-model-longhands model))
+      (funcall (shorthand-model-split model) value)))
+
+(defun model-text (model parts)
+  "The value of the shorthand MODEL with PARTS, or NIL when it cannot be written."
+  (let ((wide (find-if (lambda (p) (word-member (car p) *css-wide-keywords*)) parts)))
+    (if wide
+        (and (every (lambda (p) (string= (car p) (car wide))) parts)
+             (car wide))
+        (funcall (shorthand-model-join model) parts))))
+
+(defun var-value-p (value)
+  (or (search "var(" value) (search "env(" value) (search "attr(" value)))
+
+(defun split-entry (e)
+  "The entries of the longhands of the entry E of a shorthand, or (E)."
+  (destructuring-bind (name value important &rest more) e
+    (let ((model (and (null more) (shorthand-model name))))
+      (cond ((null model) (list e))
+            ((var-value-p value)
+             (mapcar (lambda (l) (list l "" important nil value))
+                     (shorthand-model-longhands model)))
+            (t
+             (let ((parts (model-parts model value)))
+               (if parts
+                   (mapcar (lambda (l p) (list l (car p) important (cdr p) nil))
+                           (shorthand-model-longhands model) parts)
+                   (list e))))))))
 
 (defun canonical-entries (entries)
   "ENTRIES (name value important) as Chrome keeps the declarations (see above)."
@@ -419,66 +898,99 @@ VALUE, or NIL when it is not split."
     (flet ((add (e)
              (let* ((name (first e))
                     (important (third e))
-                    (covers (cons name (clairn.css:shorthand-longhands name))))
+                    (covers (cons name (covered-longhands name))))
                ;; (an earlier !important declaration wins over a later normal one)
                (unless (and (not important)
                             (some (lambda (old)
                                     (and (third old)
                                          (or (string= (first old) name)
-                                             (member name (clairn.css:shorthand-longhands
-                                                           (first old))
-                                                     :test #'string=))))
+                                             (word-member name (covered-longhands (first old))))))
                                   items))
                  (setf items (remove-if (lambda (old)
-                                          (and (member (first old) covers :test #'string=)
+                                          (and (word-member (first old) covers)
                                                (or important (not (third old)))))
                                         items))
                  (push e items)))))
       (dolist (e entries)
-        (let* ((name (first e))
-               (custom (string-prefix-p "--" name))
-               (value (if custom (second e) (canonical-value name (second e))))
-               (group (and (not custom) (find name *fold-groups* :key #'first :test #'string=)))
-               (values (and group (expand-fold-value (rest group) value))))
-          (if values
-              (loop for longhand in (rest group)
-                    for v in values
-                    do (add (list longhand v (third e))))
-              (add (list name value (third e))))))
-      (fold-entries (reverse items)))))
+        (let ((name (first e)))
+          (if (or (cdddr e) (string-prefix-p "--" name))
+              (add e)
+              (dolist (part (split-entry e))
+                (add (if (eq part e)
+                         (list name (canonical-value name (second e)) (third e))
+                         part))))))
+      (join-entries (reverse items)))))
 
-(defun fold-entries (entries)
-  "ENTRIES with the longhands of each group of *FOLD-GROUPS* that are all
-there (with the same priority) put together as the shorthand, where the
-first of them is."
-  (let ((out entries))
-    (dolist (group *fold-groups* out)
-      (let ((found (mapcar (lambda (l) (find l out :key #'first :test #'string=))
-                           (rest group))))
-        (when (and (every #'identity found)
-                   (every (lambda (f) (eq (third f) (third (first found)))) found)
-                   (foldable-values-p (mapcar #'second found)))
-          (let ((head (find-if (lambda (e) (member e found :test #'eq)) out)))
-            (setf out (mapcan (lambda (e)
-                                (cond ((eq e head)
-                                       (list (list (first group)
-                                                   (fold-value (mapcar #'second found))
-                                                   (third e))))
-                                      ((member e found :test #'eq) nil)
-                                      (t (list e))))
-                              out))))))))
+(defun entry-text (e)
+  "The value of the entry E written by itself: initial when it is implicit."
+  (if (fourth e) "initial" (second e)))
+
+(defun joinable-entry-p (e)
+  (let ((value (second e)))
+    (and (plusp (length value)) (not (var-value-p value)))))
+
+(defun join-entries (items)
+  "ITEMS with the longhands of a shorthand of *SHORTHAND-MODELS* that are
+all there (with the same priority) written as the shorthand where the
+first of them is, when it can be written.  As Chrome, when the longhands
+of border are all there but it cannot be written, they are written next
+as border-width, border-style, border-color and border-image."
+  (let ((done '()) (out '()) (queue items) (reordered nil))
+    (loop while queue
+          do (let ((e (pop queue)))
+               (unless (member e done :test #'eq)
+                 (let ((joined
+                         (dolist (model (longhand-models (first e)))
+                           (let ((found (mapcar (lambda (l)
+                                                  (find l items :key #'first :test #'string=))
+                                                (shorthand-model-longhands model))))
+                             (when (and (every #'identity found)
+                                        (notany (lambda (f) (member f done :test #'eq)) found)
+                                        (every (lambda (f) (eq (third f) (third e))) found))
+                               (let* ((pending (fifth e))
+                                      (text
+                                        (cond ((and pending
+                                                    (every (lambda (f) (eq (fifth f) pending))
+                                                           found))
+                                               pending)
+                                              ((or (some #'fifth found)
+                                                   (notevery #'joinable-entry-p found))
+                                               nil)
+                                              (t (model-text model
+                                                             (mapcar (lambda (f)
+                                                                       (cons (second f) (fourth f)))
+                                                                     found))))))
+                                 (cond (text
+                                        (setf done (append found done))
+                                        (return (list (shorthand-model-name model) text
+                                                      (third e))))
+                                       ((and (string= (shorthand-model-name model) "border")
+                                             (not reordered))
+                                        ;; (the longhands in the order of border-width ...)
+                                        (setf reordered t
+                                              queue
+                                              (append (loop for i below 3
+                                                            append (loop for j from i below 12 by 3
+                                                                         collect (nth j found)))
+                                                      (last found)
+                                                      queue))
+                                        (return :again)))))))))
+                   (cond ((eq joined :again))
+                         (joined (push joined out))
+                         (t (push (list (first e) (entry-text e) (third e)) out)
+                            (push e done)))))))
+    (nreverse out)))
 
 (defun split-folded-entry (entries name)
-  "ENTRIES with the shorthand of *FOLD-GROUPS* that has the longhand NAME
-written as its longhands (to change or remove one of them)."
-  (mapcan (lambda (e)
-            (let* ((group (find (first e) *fold-groups* :key #'first :test #'string=))
-                   (values (and group (member name (rest group) :test #'string=)
-                                (expand-fold-value (rest group) (second e)))))
-              (if values
-                  (mapcar (lambda (l v) (list l v (third e))) (rest group) values)
-                  (list e))))
-          entries))
+  "ENTRIES with the shorthands of *SHORTHAND-MODELS* that set a longhand
+of NAME written as their longhands (to change or remove one of them)."
+  (let ((covers (cons name (covered-longhands name))))
+    (mapcan (lambda (e)
+              (if (and (shorthand-model (first e))
+                       (intersection covers (covered-longhands (first e)) :test #'string=))
+                  (copy-list (split-entry e))
+                  (list e)))
+            entries)))
 
 (defun declarations-to-entries (declarations)
   "A list of (name value important) from CSS declarations, as Chrome keeps them."
@@ -502,7 +1014,6 @@ written as its longhands (to change or remove one of them)."
 
 (defun parse-entries (text)
   (declarations-to-entries (clairn.css:parse-declaration-list text)))
-
 (defun style-entries (sd)
   (ecase (style-decl-kind sd)
     (:inline
@@ -519,8 +1030,12 @@ written as its longhands (to change or remove one of them)."
      (declarations-to-entries (clairn.css:style-rule-declarations (style-decl-owner sd))))
     (:computed '())))
 
+(defvar *entries-canonical* nil
+  "True when the entries given to (SETF STYLE-ENTRIES) are already as
+Chrome keeps them (CANONICAL-ENTRIES).")
+
 (defun (setf style-entries) (entries sd)
-  (unless (eq (style-decl-kind sd) :computed)
+  (unless (or (eq (style-decl-kind sd) :computed) *entries-canonical*)
     (setf entries (canonical-entries entries)))
   (ecase (style-decl-kind sd)
     (:inline
@@ -542,28 +1057,28 @@ written as its longhands (to change or remove one of them)."
   entries)
 
 (defun entry-value (entries name)
+  "The value of NAME in ENTRIES (as Chrome keeps them): of its declaration,
+of a longhand of a shorthand that is there, or of a shorthand whose
+longhands are there (NIL when it cannot be written)."
   (let ((e (find name entries :key #'first :test #'string= :from-end t)))
-    (cond (e (second e))
-          (t
-           ;; a longhand of a shorthand that is there, or a shorthand whose longhands are
-           (or (loop for (shorthand . longhands) in *fold-groups*
-                     do (let ((pos (position name longhands :test #'string=)))
-                          (when pos
-                            (let ((s (find shorthand entries :key #'first :test #'string=
-                                                             :from-end t)))
-                              (when s
-                                (return (nth pos (expand-fold-value longhands (second s)))))))
-                          (when (string= name shorthand)
-                            (let ((values (mapcar (lambda (l) (entry-value-1 entries l))
-                                                  longhands)))
-                              (when (and (every #'identity values)
-                                         (every (lambda (v) (string= v (first values))) values))
-                                (return (first values)))))))
-               "")))))
-
-(defun entry-value-1 (entries name)
-  (let ((e (find name entries :key #'first :test #'string= :from-end t)))
-    (and e (second e))))
+    (if e
+        (second e)
+        (let* ((items (mapcan (lambda (e) (copy-list (split-entry e))) entries))
+               (item (find name items :key #'first :test #'string= :from-end t))
+               (model (shorthand-model name)))
+          (cond (item (entry-text item))
+                (model
+                 (let ((found (mapcar (lambda (l) (find l items :key #'first :test #'string=
+                                                               :from-end t))
+                                      (shorthand-model-longhands model))))
+                   (when (and (every #'identity found)
+                              (every (lambda (f) (eq (third f) (third (first found)))) found))
+                     (let ((pending (fifth (first found))))
+                       (cond ((and pending (every (lambda (f) (eq (fifth f) pending)) found))
+                              pending)
+                             ((some #'fifth found) nil)
+                             (t (model-text model (mapcar (lambda (f) (cons (second f) (fourth f)))
+                                                          found)))))))))))))
 
 (defun valid-declaration-p (name value)
   (or (string-prefix-p "--" name)
@@ -594,7 +1109,7 @@ written as its longhands (to change or remove one of them)."
                                   (list (list name value important)))))))))))
 
 (defun remove-covered-longhands (entries shorthand)
-  (let ((longhands (clairn.css:shorthand-longhands shorthand)))
+  (let ((longhands (covered-longhands shorthand)))
     (if longhands
         (remove-if (lambda (e) (member (first e) longhands :test #'string=)) entries)
         entries)))
@@ -602,7 +1117,7 @@ written as its longhands (to change or remove one of them)."
 (defun style-remove-property (sd name)
   (let* ((old (entry-value (style-entries sd) name))
          (entries (split-folded-entry (style-entries sd) name))
-         (longhands (clairn.css:shorthand-longhands name))
+         (longhands (covered-longhands name))
          (new (remove-if (lambda (e)
                            (or (string= (first e) name)
                                (member (first e) longhands :test #'string=)))
@@ -1190,7 +1705,9 @@ longhand, for the longhands of NAME)."
                   (css-property-known-p (css-property-name (lisp-string key)))))))
   (:get "cssText" :str (sd)
     (if (eq (style-decl-kind sd) :computed) "" (entries-to-text (style-entries sd))))
-  (:set "cssText" (sd (v :str)) (setf (style-entries sd) (parse-entries v)))
+  (:set "cssText" (sd (v :str))
+   (let ((*entries-canonical* t))
+     (setf (style-entries sd) (parse-entries v))))
   (:get "length" :num (sd) (length (style-names sd)))
   (:get "parentRule" :any (sd)
     (if (eq (style-decl-kind sd) :rule) (rule-wrapper (style-decl-owner sd)) :null))
