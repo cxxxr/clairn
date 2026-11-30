@@ -860,9 +860,11 @@ size (w h) of the viewport in user units (for percentages of gradients)."
                                                   :paint (paint style)
                                                   :stroke-paint (paint style t))))))))))))
 
-(defun draw-svg-text (image svg &key (fill clairn.css:+black+) (color clairn.css:+black+))
+(defun draw-svg-text (image svg &key (fill clairn.css:+black+) (color clairn.css:+black+)
+                                     select)
   "Draw the <text> elements of the <svg> element SVG over IMAGE, its
-picture.  FILL and COLOR are the root's inherited fill and color.  The
+picture (only those for which the function SELECT is true, when given).
+FILL and COLOR are the root's inherited fill and color.  The
 text of an element with a filter is drawn on a layer that is filtered
 (svg-filter.lisp) when the platform does not apply filters."
   (let* ((view-box (svg-numbers (or (clairn.dom:get-attribute svg "viewBox") "")))
@@ -915,7 +917,8 @@ text of an element with a filter is drawn on a layer that is filtered
                                                                      (svg-ts-size style))
                                                          0d0)))))
                          (if (string= name "text")
-                             (svg-draw-text-element image element style viewport)
+                             (when (or (null select) (funcall select element))
+                               (svg-draw-text-element image element style viewport))
                              (when (member name '("svg" "g" "a" "switch") :test #'string=)
                                (clairn.dom:do-children (child element)
                                  (when (clairn.dom:element-p child)

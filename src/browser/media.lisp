@@ -208,11 +208,20 @@ content of such a viewport is clipped to it by a clip-path.
 For a rasterizer without clip paths the picture is cut into segments in
 painting order: the shapes outside every clipping viewport, and the shapes
 of each viewport, in turn.  The second value is a vector of the segments,
-each a list (CLIP SHAPES FILTER): CLIP is the box (x0 y0 x1 y1) in px of
-the picture to clip to (NIL: none), SHAPES the number of shapes, and
-FILTER NIL or (FILTER-ELEMENT MATRIX) when the shapes are those of an
+each a list (CLIP SHAPES FILTER OVERLAYS): CLIP is the box (x0 y0 x1 y1)
+in px of the picture to clip to (NIL: none), SHAPES the number of shapes,
+and FILTER NIL or (FILTER-ELEMENT MATRIX) when the shapes are those of an
 element with a filter that the rasterizer does not draw (svg-filter.lisp),
-MATRIX mapping its user space to px.  With a
+MATRIX mapping its user space to px.  For a clip-path or a mask the
+rasterizer does not apply, FILTER is (:CLIP-SOURCE ID) or (:MASK-SOURCE
+ID) for the segments of the content of the <clipPath> or <mask> (not
+drawn: they make the mask), and (:CLIP ID), (:MASK ID) or (:ALPHA-MASK ID)
+for those of the element it applies to.  OVERLAYS lists, in reverse order, what the
+rasterizer does not draw and is drawn over the segment's shapes: (:IMAGE
+ELEMENT MATRIX OPACITY) for an <image> (MATRIX maps the user space of
+its parent to px, OPACITY is that of its ancestors), and (:TEXT ELEMENT
+MATRIX OPACITY) for a <text> when the picture has images or the text is
+clipped or masked (else the text is drawn over the picture).  With a
 SEGMENT number, only the shapes of that segment are written."
   (let ((document (clairn.dom:node-document element))
         (viewport-width (or width 300)) (viewport-height (or height 150))
@@ -222,14 +231,22 @@ SEGMENT number, only the shapes of that segment are written."
         (context nil)
         (matrix +svg-identity+)
         (segments (make-array 1 :adjustable t :fill-pointer 1
-                                :initial-element (list nil 0 nil)))
+                                :initial-element (list nil 0 nil nil)))
         (current 0)
         (filters (not (clairn.platform:svg-filter-supported-p)))
         (filter nil)                    ; the (FILTER-ELEMENT MATRIX) around
+        (clips (not (clairn.platform:svg-clip-supported-p)))
+        (images (not (clairn.platform:svg-image-supported-p)))
+        (texts (and (not (clairn.platform:svg-text-supported-p))
+                    (not (clairn.platform:svg-image-supported-p))
+                    (svg-has-image-p element)))
+        (split nil)                     ; the next shape starts a segment
+        (opacity 1d0)                   ; of the ancestors
         (clip-count 0)
         (hidden 0))                     ; > 0 inside a resource such as <defs>
     (values
-     (with-output-to-string (out)
+     (with-output-to-string (stream)
+      (let ((out stream))          ; (a sink while nothing is written)
        (labels ((attributes (node &optional skip)
                   ;; the transform as a matrix (it may come from CSS, which
                   ;; rasterizers do not read)
@@ -265,21 +282,74 @@ SEGMENT number, only the shapes of that segment are written."
                           ((string= v "context-stroke") (second context))
                           (t value))))
                 (markers (node depth)
-                  ;; the markers of the shape NODE, as groups beside it
+                  ;; the markers of the shape NODE, as groups beside it,
+                  ;; their content clipped to the marker's viewport
                   (dolist (placement (svg-marker-placements node))
-                    (destructuring-bind (marker matrix) placement
-                      (let ((saved context))
-                        (setf context (svg-context-paint node))
-                        (write-svg-marker-group marker matrix out)
-                        (clairn.dom:do-children (child marker) (emit child (1+ depth)))
+                    (destructuring-bind (marker local view) placement
+                      (let ((saved context) (saved-matrix matrix))
+                        (setf context (svg-context-paint node)
+                              matrix (svg-multiply matrix local))
+                        (write-svg-marker-group marker local out)
+                        (flet ((content ()
+                                 (clairn.dom:do-children (child marker)
+                                   (emit child (1+ depth)))))
+                          (if view
+                              (destructuring-bind (x y w h) view
+                                (clipped marker x y w h #'content))
+                              (content)))
                         (write-string "</g>" out)
-                        (setf context saved)))))
+                        (setf context saved matrix saved-matrix)))))
                 (number (node name)
                   (let ((v (clairn.dom:get-attribute node name)))
                     (and v (svg-viewport-length v 0))))
                 (new-segment (clip)
-                  (vector-push-extend (list clip 0 filter) segments)
-                  (setf current (1- (fill-pointer segments))))
+                  (vector-push-extend (list clip 0 filter nil) segments)
+                  (setf current (1- (fill-pointer segments))
+                        split nil))
+                (overlay-kind (name)
+                  ;; :IMAGE or :TEXT when the element NAME is drawn over the
+                  ;; segment
+                  (cond ((plusp hidden) nil)
+                        ((and images (string= name "image")) :image)
+                        ((and (string= name "text")
+                              (not (clairn.platform:svg-text-supported-p))
+                              (if (and filter (not (keywordp (first filter))))
+                                  nil   ; (draw-svg-text filters it)
+                                  (or texts filter)))
+                         :text)))
+                (effect (node)
+                  ;; (:CLIP, :MASK or :ALPHA-MASK, the <clipPath> or <mask>)
+                  ;; of NODE
+                  (let ((clip (svg-url-target document (svg-property node "clip-path")))
+                        (mask (svg-url-target document (svg-property node "mask"))))
+                    (cond ((and clip (string= (clairn.dom:element-local-name clip) "clipPath"))
+                           (list :clip clip))
+                          ((and mask (string= (clairn.dom:element-local-name mask) "mask"))
+                           (list (if (equal (svg-property mask "mask-type") "alpha")
+                                     :alpha-mask
+                                     :mask)
+                                 mask)))))
+                (effect-space (node source)
+                  ;; the matrix from the content of SOURCE (the <clipPath> or
+                  ;; <mask> of NODE) to the user space of NODE's parent
+                  (let* ((viewport (list viewport-width viewport-height))
+                         (clip-path (string= (clairn.dom:element-local-name source) "clipPath"))
+                         (units (clairn.dom:get-attribute
+                                 source (if clip-path "clipPathUnits" "maskContentUnits")))
+                         (box (and (equal units "objectBoundingBox")
+                                   (handler-case
+                                       (svg-bbox node viewport (make-svg-text-style
+                                                                :viewport viewport))
+                                     (error () nil)))))
+                    (svg-multiply
+                     (or (svg-element-transform node viewport) +svg-identity+)
+                     (svg-multiply
+                      (if box
+                          (destructuring-bind (x0 y0 x1 y1) box
+                            (list (- x1 x0) 0d0 0d0 (- y1 y0) x0 y0))
+                          +svg-identity+)
+                      (or (and clip-path (svg-element-transform source viewport))
+                          +svg-identity+)))))
                 (clipped (node x y w h thunk)
                   ;; THUNK writes the content of the viewport X, Y, W, H (in the
                   ;; current user space) of NODE, clipped to it unless NODE says
@@ -347,7 +417,8 @@ SEGMENT number, only the shapes of that segment are written."
                             (x (or (number node "x") 0)) (y (or (number node "y") 0))
                             (target-name (clairn.dom:element-local-name target))
                             (symbol (string= target-name "symbol"))
-                            (saved matrix))
+                            (saved matrix) (saved-opacity opacity))
+                       (setf opacity (* opacity (svg-own-opacity node)))
                        ;; its transform, then its x and y
                        (let ((local (svg-multiply
                                      (or (svg-element-transform
@@ -377,7 +448,7 @@ SEGMENT number, only the shapes of that segment are written."
                              (symbol
                               (clairn.dom:do-children (child target) (emit child (1+ depth))))
                              (t (emit target (1+ depth))))
-                       (setf matrix saved)
+                       (setf matrix saved opacity saved-opacity)
                        (write-string "</g>" out)))
                     ((and width (> depth 0) (string= (clairn.dom:element-local-name node) "svg"))
                      ;; a nested <svg>: a group, clipped to its viewport
@@ -387,14 +458,17 @@ SEGMENT number, only the shapes of that segment are written."
                      (write-char #\> out)
                      (let ((x (or (number node "x") 0d0)) (y (or (number node "y") 0d0))
                            (w (size node "width" viewport-width))
-                           (h (size node "height" viewport-height)))
+                           (h (size node "height" viewport-height))
+                           (saved-opacity opacity))
+                       (setf opacity (* opacity (svg-own-opacity node)))
                        (transformed
                         node
                         (lambda ()
                           (clipped node x y w h
                                    (lambda ()
                                      (viewport node node x y w h (1+ depth)
-                                               (children node)))))))
+                                               (children node))))))
+                       (setf opacity saved-opacity))
                      (write-string "</g>" out))
                     ((and width (= depth 0))
                      ;; the root at its size
@@ -420,31 +494,82 @@ SEGMENT number, only the shapes of that segment are written."
                        (emit node depth)
                        (setf filter nil)
                        (new-segment outer)))
+                    ((and clips (null filter) (zerop hidden) (< depth 8) (effect node))
+                     ;; a clip-path or mask: the content of the <clipPath> or
+                     ;; <mask> in segments of its own (written only for them),
+                     ;; then NODE in segments that it masks
+                     (destructuring-bind (kind source) (effect node)
+                       (let ((outer (first (aref segments current)))
+                             (id (incf clip-count))
+                             (local (effect-space node source))
+                             (saved-matrix matrix) (saved-out out))
+                         (setf filter (list (if (eq kind :clip) :clip-source :mask-source) id))
+                         (new-segment outer)
+                         (unless (integerp segment)
+                           (setf out (make-broadcast-stream)))
+                         (format out "<g transform=\"matrix(~{~,6F~^ ~})\"~A>"
+                                 (mapcar (lambda (x) (coerce x 'double-float)) local)
+                                 (if (eq kind :clip)
+                                     (format nil " fill=\"#fff\" stroke=\"none\" fill-rule=\"~A\""
+                                             (if (equal (svg-property source "clip-rule")
+                                                        "evenodd")
+                                                 "evenodd" "nonzero"))
+                                     ""))
+                         (setf matrix (svg-multiply matrix local))
+                         (clairn.dom:do-children (child source) (emit child (1+ depth)))
+                         (setf matrix saved-matrix)
+                         (write-string "</g>" out)
+                         (setf out saved-out
+                               filter (list kind id))
+                         (new-segment outer)
+                         (emit node depth)
+                         (setf filter nil)
+                         (new-segment outer))))
                     (t
                      (let* ((name (clairn.dom:element-local-name node))
                             (resource (member name +svg-hidden-elements+ :test #'string=))
                             (container (member name +svg-container-elements+ :test #'string=))
-                            (shape (and (zerop hidden) (not resource) (not container))))
+                            (overlay (and (< depth 8) (overlay-kind name)))
+                            (shape (and (zerop hidden) (not resource) (not container)
+                                        (not overlay))))
+                       (when (and shape split)
+                         (new-segment (first (aref segments current))))
                        (when shape
                          (incf (second (aref segments current))))
+                       (when overlay
+                         ;; drawn over the shapes so far; the next shape is
+                         ;; drawn over it
+                         (push (list overlay node matrix opacity)
+                               (fourth (aref segments current)))
+                         (setf split t))
                        (when (or (not shape) (eq segment t) (eql segment current))
+                         ;; the rasterizer draws the content of a <clipPath>,
+                         ;; <mask>, <marker>... where it is: it is written as
+                         ;; <defs> (whose gradients it still reads)
+                         (when (and resource
+                                    (not (member name '("linearGradient" "radialGradient")
+                                                 :test #'string=)))
+                           (setf name "defs"))
                          (write-char #\< out)
                          (write-string name out)
                          (attributes node)
                          (write-char #\> out)
                          (when resource (incf hidden))
                          (if container
-                             (transformed node
-                                          (lambda ()
-                                            (clairn.dom:do-children (child node)
-                                              (emit child depth))))
+                             (let ((saved-opacity opacity))
+                               (setf opacity (* opacity (svg-own-opacity node)))
+                               (transformed node
+                                            (lambda ()
+                                              (clairn.dom:do-children (child node)
+                                                (emit child depth))))
+                               (setf opacity saved-opacity))
                              (clairn.dom:do-children (child node) (emit child depth)))
                          (when resource (decf hidden))
                          (format out "</~A>" name))
                        (when (and expand-markers shape (< depth 8))
                          ;; (their shapes are counted in the segment of NODE)
                          (markers node depth)))))))
-         (emit element 0)))
+         (emit element 0))))
      segments)))
 
 (defun composite-pixels-clipped (destination source clip)
@@ -482,24 +607,64 @@ for all of it)."
                                                (ash (channel 8) 8) (channel 0))))))))))
       destination)))
 
-(defun svg-segments-image (segments width height rasterize)
+(defun svg-mask-layer (layer mask luminance)
+  "LAYER with the alpha of each pixel multiplied by that of the same
+pixel of the image MASK (NIL: transparent), and by its luminance when
+LUMINANCE is true (a <mask>; else a clip path)."
+  (let ((data (clairn.platform:image-data layer))
+        (source (and mask (clairn.platform:image-data mask))))
+    (dotimes (i (length data) layer)
+      (let* ((p (aref data i))
+             (m (if (and source (< i (length source))) (aref source i) 0))
+             (factor (if luminance
+                         ;; sRGB luminance (as color-interpolation: sRGB)
+                         (* (/ (ldb (byte 8 24) m) 255d0)
+                            (/ (+ (* 0.2125d0 (ldb (byte 8 16) m))
+                                  (* 0.7154d0 (ldb (byte 8 8) m))
+                                  (* 0.0721d0 (ldb (byte 8 0) m)))
+                               255d0))
+                         (/ (ldb (byte 8 24) m) 255d0))))
+        (setf (aref data i)
+              (dpb (min 255 (round (* (ldb (byte 8 24) p) factor))) (byte 8 24) p))))))
+
+(defun svg-blank-image (width height)
+  (clairn.platform:make-image
+   :width (max 1 (round width)) :height (max 1 (round height))
+   :data (make-array (* (max 1 (round width)) (max 1 (round height)))
+                     :element-type '(unsigned-byte 32) :initial-element 0)))
+
+(defun svg-segments-image (segments width height rasterize &optional overlay)
   "The picture of WIDTH x HEIGHT px made of the SEGMENTS of SVG-MARKUP:
 each segment with shapes rasterized by the function RASTERIZE (called with
-its number) and drawn over the others, clipped to its box."
-  (let ((image (clairn.platform:make-image
-                :width (max 1 (round width)) :height (max 1 (round height))
-                :data (make-array (* (max 1 (round width)) (max 1 (round height)))
-                                  :element-type '(unsigned-byte 32) :initial-element 0))))
+its number), its overlays drawn over it by the function OVERLAY (called
+with the layer, the overlays in order and the segment's box) when given,
+and drawn over the others, clipped to its box (or kept as the mask of the
+segments of a clip-path or mask)."
+  (let ((image (svg-blank-image width height))
+        (masks '()))                    ; (id . image)
     (dotimes (i (length segments) image)
-      (destructuring-bind (clip shapes &optional filter) (aref segments i)
-        (when (and (plusp shapes)
-                   (or (null clip)
-                       (and (< (first clip) (third clip)) (< (second clip) (fourth clip)))))
-          (let ((layer (funcall rasterize i)))
+      (destructuring-bind (clip shapes &optional filter overlays) (aref segments i)
+        (when (or (null clip)
+                  (and (< (first clip) (third clip)) (< (second clip) (fourth clip))))
+          (let ((layer (and (plusp shapes) (funcall rasterize i)))
+                (kind (and filter (keywordp (first filter)) (first filter))))
+            (when (and overlay overlays)
+              (unless layer (setf layer (svg-blank-image width height)))
+              (funcall overlay layer (reverse overlays) clip))
             (when layer
-              (when filter
-                (setf layer (svg-apply-filter layer (first filter) (second filter))))
-              (composite-pixels-clipped image layer clip))))))))
+              (case kind
+                ((:clip-source :mask-source)
+                 (let ((mask (cdr (assoc (second filter) masks))))
+                   (if mask
+                       (composite-pixels-clipped mask layer clip)
+                       (push (cons (second filter) layer) masks))))
+                (t
+                 (cond ((member kind '(:clip :mask :alpha-mask))
+                        (svg-mask-layer layer (cdr (assoc (second filter) masks))
+                                        (eq kind :mask)))
+                       (filter
+                        (setf layer (svg-apply-filter layer (first filter) (second filter)))))
+                 (composite-pixels-clipped image layer clip))))))))))
 
 (defun svg-symbol-view-box (element)
   "When the only content of the <svg> ELEMENT is a <use> of a <symbol>

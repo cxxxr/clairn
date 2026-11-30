@@ -16,7 +16,7 @@
     "stop-opacity" "flood-color" "flood-opacity" "font-family" "font-size" "font-weight"
     "font-style" "text-anchor" "filter" "clip-path" "clip-rule" "mask"
     "color-interpolation-filters" "transform" "transform-origin" "transform-box"
-    "paint-order")
+    "paint-order" "marker" "marker-start" "marker-mid" "marker-end" "mask-type")
   "The properties of SVG elements that are taken from style sheets.")
 
 (defun svg-css-resolved (engine element name value)

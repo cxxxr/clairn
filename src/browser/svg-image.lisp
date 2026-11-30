@@ -145,7 +145,9 @@ element or NIL."
 
 (defun svg-marker-matrix (marker x y angle stroke-width)
   "The matrix that puts the content of the <marker> MARKER at X, Y,
-turned by ANGLE (degrees), for a stroke STROKE-WIDTH wide."
+turned by ANGLE (degrees), for a stroke STROKE-WIDTH wide.  The second
+value is the marker's viewport (x y w h) in the user space of its
+content (it clips the content), or NIL."
   (flet ((attribute (name default)
            (let ((v (svg-length (clairn.dom:get-attribute marker name) 16d0)))
              (if v (coerce v 'double-float) default))))
@@ -163,13 +165,19 @@ turned by ANGLE (degrees), for a stroke STROKE-WIDTH wide."
            (rx (+ (* (first view) ref-x) (* (third view) ref-y) (fifth view)))
            (ry (+ (* (second view) ref-x) (* (fourth view) ref-y) (sixth view)))
            (radians (* angle (/ pi 180))))
-      (svg-multiply (list 1d0 0d0 0d0 1d0 x y)
-                    (svg-multiply (list (cos radians) (sin radians) (- (sin radians))
-                                        (cos radians) 0d0 0d0)
-                                  (svg-multiply (list scale 0d0 0d0 scale 0d0 0d0)
-                                                (svg-multiply (list 1d0 0d0 0d0 1d0
-                                                                    (- rx) (- ry))
-                                                              view)))))))
+      (values
+       (svg-multiply (list 1d0 0d0 0d0 1d0 x y)
+                     (svg-multiply (list (cos radians) (sin radians) (- (sin radians))
+                                         (cos radians) 0d0 0d0)
+                                   (svg-multiply (list scale 0d0 0d0 scale 0d0 0d0)
+                                                 (svg-multiply (list 1d0 0d0 0d0 1d0
+                                                                     (- rx) (- ry))
+                                                               view))))
+       ;; (a viewBox only scales and moves)
+       (let ((sx (first view)) (sy (fourth view)))
+         (unless (or (zerop sx) (zerop sy))
+           (list (/ (- (fifth view)) sx) (/ (- (sixth view)) sy)
+                 (/ width sx) (/ height sy))))))))
 
 (defun svg-marker-angle (marker vertex role)
   "The angle (degrees) of MARKER at VERTEX (x y in out), the ROLE (:start,
@@ -189,8 +197,9 @@ turned by ANGLE (degrees), for a stroke STROKE-WIDTH wide."
                      (t n)))))))
 
 (defun svg-marker-placements (element)
-  "The markers to draw for the shape ELEMENT: a list of (marker matrix),
-the matrices in the user space of ELEMENT's parent."
+  "The markers to draw for the shape ELEMENT: a list of (marker matrix
+viewport), the matrices in the user space of ELEMENT's parent, each
+VIEWPORT (x y w h) in the user space of the marker's content, or NIL."
   (when (member (clairn.dom:element-local-name element) '("path" "line" "polyline" "polygon")
                 :test #'string=)
     (destructuring-bind (start mid end) (svg-shape-markers element)
@@ -209,13 +218,12 @@ the matrices in the user space of ELEMENT's parent."
                                        (t '(:mid))))
                      (let ((marker (ecase role (:start start) (:mid mid) (:end end))))
                        (when marker
-                         (push (list marker
-                                     (svg-multiply
-                                      transform
-                                      (svg-marker-matrix marker (first vertex) (second vertex)
-                                                         (svg-marker-angle marker vertex role)
-                                                         stroke-width)))
-                               placements)))))
+                         (multiple-value-bind (matrix viewport)
+                             (svg-marker-matrix marker (first vertex) (second vertex)
+                                                (svg-marker-angle marker vertex role)
+                                                stroke-width)
+                           (push (list marker (svg-multiply transform matrix) viewport)
+                                 placements))))))
           (nreverse placements))))))
 
 (defparameter +svg-marker-geometry-attributes+
@@ -224,19 +232,24 @@ the matrices in the user space of ELEMENT's parent."
 
 (defun write-svg-marker-group (marker matrix out)
   "Write the start tag of the group that holds the content of MARKER:
-its MATRIX, and the paint the content inherits from MARKER and its
-ancestors (not from the shape, as a group beside the shape would)."
+its MATRIX, and the properties the content inherits from MARKER and its
+ancestors (not from the shape, as a group beside the shape would): those
+with a default are always written, the others when set."
   (format out "<g transform=\"matrix(~{~,6F~^ ~})\""
           (mapcar (lambda (x) (coerce x 'double-float)) matrix))
   (loop for (name default) in '(("fill" "black") ("stroke" "none") ("stroke-width" "1")
                                 ("fill-opacity" "1") ("stroke-opacity" "1")
                                 ("stroke-linecap" "butt") ("stroke-linejoin" "miter")
-                                ("stroke-dasharray" "none"))
-        do (unless (clairn.dom:get-attribute marker name)
-             (format out " ~A=\"" name)
-             (clairn.dom:escape-html-text (or (svg-inherited-property marker name) default)
-                                          out t)
-             (write-char #\" out)))
+                                ("stroke-dasharray" "none") ("stroke-dashoffset" "0")
+                                ("stroke-miterlimit" "4") ("fill-rule" "nonzero")
+                                ("clip-rule" "nonzero") ("visibility" "visible")
+                                ("paint-order" "normal") ("font-family" nil) ("font-size" nil)
+                                ("font-weight" nil) ("font-style" nil) ("text-anchor" nil))
+        do (let ((value (or (svg-inherited-property marker name) default)))
+             (when (and value (not (clairn.dom:get-attribute marker name)))
+               (format out " ~A=\"" name)
+               (clairn.dom:escape-html-text value out t)
+               (write-char #\" out))))
   (dolist (a (clairn.dom:element-attributes marker))
     (unless (member (clairn.dom:attr-name a) +svg-marker-geometry-attributes+
                     :test #'string=)
@@ -286,47 +299,78 @@ image, which loads nothing) only a data: URL."
 (defparameter +svg-painted-elements+
   '("path" "rect" "circle" "ellipse" "line" "polyline" "polygon" "text" "use"))
 
+(defun svg-image-placement (element matrix opacity document)
+  "Where the <image> ELEMENT is drawn, MATRIX mapping its user space
+(its transform applied) to the picture's pixels: (picture matrix opacity
+clip), MATRIX now mapping the image's pixels, CLIP (u0 v0 u1 v1) the part
+of the image shown; NIL when nothing is drawn."
+  (let* ((url (svg-image-url element document))
+         (picture (and url (fetch-image
+                            url :referrer (and document (clairn.dom:document-url document))
+                                :site-for-cookies (and document
+                                                       (document-site-for-cookies document))))))
+    (when (and picture (vectorp (clairn.platform:image-data picture)))
+      (let* ((iw (clairn.platform:image-width picture))
+             (ih (clairn.platform:image-height picture))
+             (x (or (svg-length (clairn.dom:get-attribute element "x") 16d0) 0d0))
+             (y (or (svg-length (clairn.dom:get-attribute element "y") 16d0) 0d0))
+             (w (svg-length (clairn.dom:get-attribute element "width") 16d0))
+             (h (svg-length (clairn.dom:get-attribute element "height") 16d0))
+             (w (cond (w) (h (if (plusp ih) (/ (* h iw) ih) 0)) (t iw)))
+             (h (cond (h) ((plusp iw) (/ (* w ih) iw)) (t ih))))
+        (when (and (plusp iw) (plusp ih) (plusp w) (plusp h))
+          (let* ((view (svg-viewport-matrix
+                        (format nil "0 0 ~D ~D" iw ih)
+                        (clairn.dom:get-attribute element "preserveAspectRatio")
+                        w h))
+                 ;; the box in the image's pixels (slice crops it)
+                 (u0 (/ (- (fifth view)) (first view)))
+                 (v0 (/ (- (sixth view)) (fourth view)))
+                 (u1 (+ u0 (/ w (first view))))
+                 (v1 (+ v0 (/ h (fourth view)))))
+            (list picture
+                  (svg-multiply matrix (svg-multiply (list 1d0 0d0 0d0 1d0 x y) view))
+                  opacity
+                  (list (max 0d0 u0) (max 0d0 v0) (min iw u1) (min ih v1)))))))))
+
+(defun svg-own-opacity (element)
+  "The opacity property of ELEMENT, 0 to 1."
+  (let* ((v (svg-property element "opacity"))
+         (n (and v (svg-scan-number v 0))))
+    (cond ((null n) 1d0)
+          ((search "%" v) (max 0d0 (min 1d0 (/ n 100d0))))
+          (t (max 0d0 (min 1d0 (coerce n 'double-float)))))))
+
+(defun draw-svg-image-element (target element matrix opacity document &optional clip)
+  "Draw the <image> ELEMENT over the image TARGET, MATRIX mapping the
+user space of its parent to TARGET's pixels and OPACITY that of its
+ancestors; only inside the box CLIP (x0 y0 x1 y1) when given."
+  (unless (or (member (ascii-downcase (or (svg-inherited-property element "visibility") ""))
+                      '("hidden" "collapse") :test #'string=)
+              (equal (svg-property element "display") "none"))
+    (let ((placement (svg-image-placement
+                      element
+                      (svg-multiply matrix (or (svg-element-transform element) +svg-identity+))
+                      (* opacity (svg-own-opacity element))
+                      document)))
+      (when placement
+        (destructuring-bind (picture matrix opacity part) placement
+          (svg-draw-image target picture matrix opacity part clip))))))
+
 (defun svg-image-placements (svg width height document)
   "The images to draw for the <svg> element SVG pictured at WIDTH x
-HEIGHT px: a list of (image matrix opacity clip below), where MATRIX maps
-the image's pixels to the picture's, CLIP (u0 v0 u1 v1) is the part of
-the image shown, and BELOW is true when no shape is painted before it."
+HEIGHT px: a list of (image matrix opacity clip below element), where
+MATRIX maps the image's pixels to the picture's, CLIP (u0 v0 u1 v1) is
+the part of the image shown, and BELOW is true when no shape is painted
+before it."
   (let ((root (make-svg-text-style :matrix (svg-view-box-matrix svg width height)))
         (painted nil) (placements '()))
     (labels ((image (element style)
-               (let* ((url (svg-image-url element document))
-                      (picture (and url (fetch-image
-                                         url :referrer (and document (clairn.dom:document-url document))
-                                             :site-for-cookies (and document
-                                                                    (document-site-for-cookies document))))))
-                 (when (and picture (svg-ts-visible style)
-                            (vectorp (clairn.platform:image-data picture)))
-                   (let* ((iw (clairn.platform:image-width picture))
-                          (ih (clairn.platform:image-height picture))
-                          (x (or (svg-length (clairn.dom:get-attribute element "x") 16d0) 0d0))
-                          (y (or (svg-length (clairn.dom:get-attribute element "y") 16d0) 0d0))
-                          (w (svg-length (clairn.dom:get-attribute element "width") 16d0))
-                          (h (svg-length (clairn.dom:get-attribute element "height") 16d0))
-                          (w (cond (w) (h (if (plusp ih) (/ (* h iw) ih) 0)) (t iw)))
-                          (h (cond (h) ((plusp iw) (/ (* w ih) iw)) (t ih))))
-                     (when (and (plusp iw) (plusp ih) (plusp w) (plusp h))
-                       (let* ((view (svg-viewport-matrix
-                                     (format nil "0 0 ~D ~D" iw ih)
-                                     (clairn.dom:get-attribute element "preserveAspectRatio")
-                                     w h))
-                              ;; the box in the image's pixels (slice crops it)
-                              (u0 (/ (- (fifth view)) (first view)))
-                              (v0 (/ (- (sixth view)) (fourth view)))
-                              (u1 (+ u0 (/ w (first view))))
-                              (v1 (+ v0 (/ h (fourth view)))))
-                         (push (list picture
-                                     (svg-multiply (svg-ts-matrix style)
-                                                   (svg-multiply (list 1d0 0d0 0d0 1d0 x y)
-                                                                 view))
-                                     (svg-ts-opacity style)
-                                     (list (max 0d0 u0) (max 0d0 v0) (min iw u1) (min ih v1))
-                                     (not painted))
-                               placements)))))))
+               (let ((placement (and (svg-ts-visible style)
+                                     (svg-image-placement element (svg-ts-matrix style)
+                                                          (svg-ts-opacity style) document))))
+                 (when placement
+                   (push (append placement (list (not painted) element)) placements))))
              (walk (element style depth)
                (let ((name (clairn.dom:element-local-name element)))
                  (unless (or (member name +svg-hidden-elements+ :test #'string=)
@@ -378,9 +422,10 @@ the image shown, and BELOW is true when no shape is painted before it."
                       (ash (mix g (ldb (byte 8 8) dst)) 8)
                       (mix b (ldb (byte 8 0) dst))))))))
 
-(defun svg-draw-image (target picture matrix opacity clip)
+(defun svg-draw-image (target picture matrix opacity clip &optional bounds)
   "Paint the part CLIP (u0 v0 u1 v1) of the image PICTURE over the image
-TARGET through MATRIX (from PICTURE's pixels to TARGET's), with OPACITY.
+TARGET through MATRIX (from PICTURE's pixels to TARGET's), with OPACITY,
+inside the box BOUNDS (x0 y0 x1 y1) of TARGET when given.
 Both hold #xAARRGGBB pixels (not premultiplied); PICTURE is sampled
 bilinearly (and several times per pixel when it is made smaller)."
   (let ((inverse (svg-invert matrix))
@@ -398,10 +443,14 @@ bilinearly (and several times per pixel when it is made smaller)."
                                           (+ (* (second matrix) u) (* (fourth matrix) v)
                                              (sixth matrix)))))
                                 (list (list u0 v0) (list u1 v0) (list u0 v1) (list u1 v1))))
-               (x0 (max 0 (floor (reduce #'min (mapcar #'first corners)))))
-               (x1 (min tw (ceiling (reduce #'max (mapcar #'first corners)))))
-               (y0 (max 0 (floor (reduce #'min (mapcar #'second corners)))))
-               (y1 (min th (ceiling (reduce #'max (mapcar #'second corners)))))
+               (x0 (max 0 (floor (reduce #'min (mapcar #'first corners)))
+                        (if bounds (round (first bounds)) 0)))
+               (x1 (min tw (ceiling (reduce #'max (mapcar #'first corners)))
+                        (if bounds (round (third bounds)) tw)))
+               (y0 (max 0 (floor (reduce #'min (mapcar #'second corners)))
+                        (if bounds (round (second bounds)) 0)))
+               (y1 (min th (ceiling (reduce #'max (mapcar #'second corners)))
+                        (if bounds (round (fourth bounds)) th)))
                ;; samples per pixel on each axis: more when the image is smaller
                (samples (max 1 (min 4 (ceiling (sqrt (abs (- (* (first inverse)
                                                                   (fourth inverse))
@@ -444,14 +493,16 @@ bilinearly (and several times per pixel when it is made smaller)."
                                                (min 255 (round sb sa)))))))))))))
   target)
 
-(defun draw-svg-images (image svg &optional document)
+(defun draw-svg-images (image svg &optional document skip)
   "Draw the <image> elements of the <svg> element SVG on IMAGE, its
 picture: under the picture those that come before every shape, over it
-the others.  DOCUMENT resolves their URLs (NIL: only data: URLs)."
+the others.  DOCUMENT resolves their URLs (NIL: only data: URLs).  The
+elements in the list SKIP are left out (they are drawn already)."
   (when (and image (vectorp (clairn.platform:image-data image)))
-    (let ((placements (svg-image-placements svg (clairn.platform:image-width image)
-                                            (clairn.platform:image-height image)
-                                            document)))
+    (let ((placements (remove-if (lambda (p) (member (sixth p) skip))
+                                 (svg-image-placements svg (clairn.platform:image-width image)
+                                                       (clairn.platform:image-height image)
+                                                       document))))
       (when (some #'fifth placements)
         ;; the picture goes over the images below it
         (let* ((data (clairn.platform:image-data image))
