@@ -1038,6 +1038,13 @@ line (or NIL when it is empty)."
           (incf width (seg-width s))
           (return width)))))
 
+(defun box-edges-only-p (segment)
+  "True when the word SEGMENT holds only starts and ends of inline boxes."
+  (and (eq (seg-kind segment) :word)
+       (seg-parts segment)
+       (every (lambda (part) (member (part-kind part) '(:open :close)))
+              (seg-parts segment))))
+
 (defun trailing-autospace (segment)
   "The space that text-autospace adds at the end of the word SEGMENT."
   (let ((last (find :text (seg-parts segment) :key #'part-kind :from-end t)))
@@ -1349,10 +1356,31 @@ Returns the lines; their coordinates are relative to the content box."
                         (setf (part-width (first (seg-parts segment))) (seg-width segment))))
                     (add segment))))
             (:word
-             (when (line-empty-p)
+             ;; the ends of inline boxes after a space stay on the line,
+             ;; before the break: `<a>x </a><a>y` (the space hangs)
+             (let ((closes (and (pl-segments current)
+                                (if (box-edges-only-p segment)
+                                    ;; (an empty inline box too)
+                                    (seg-parts segment)
+                                    (loop for part in (seg-parts segment)
+                                          while (eq (part-kind part) :close)
+                                          collect part)))))
+               (when closes
+                 (let ((head (copy-segment segment))
+                       (rest (nthcdr (length closes) (seg-parts segment))))
+                   (setf (seg-parts head) closes
+                         (seg-width head) (reduce #'+ closes :key #'part-width)
+                         (seg-wrap head) nil)
+                   (add head)
+                   (cond ((null rest) (setf segment nil))
+                         (t (setf segment (copy-segment segment))
+                            (setf (seg-parts segment) rest)
+                            (decf (seg-width segment) (seg-width head)))))))
+             (when (and segment (line-empty-p))
                (setf segment (trim-line-start segment (not (or first-line after-forced)))))
              (let ((available (available-width)))
                (cond
+                 ((null segment))
                  ((or nowrap
                       ;; (the space of text-autospace at its end may hang
                       ;; at the end of the line)
@@ -1626,9 +1654,16 @@ CONTAINER): positions the fragments and aligns them."
     (let* ((reversed (reverse segments))
            ;; also those before a forced break
            (break (and reversed (eq (seg-kind (first reversed)) :break) (pop reversed))))
-      (loop while (and reversed (eq (seg-kind (first reversed)) :space)
-                       (not (seg-preserve (first reversed))))
-            do (pop reversed))
+      ;; (also before the ends of inline boxes: `<a>x </a>`)
+      (let ((edges '()))
+        (loop
+          (cond ((and reversed (eq (seg-kind (first reversed)) :space)
+                      (not (seg-preserve (first reversed))))
+                 (pop reversed))
+                ((and reversed (box-edges-only-p (first reversed)))
+                 (push (pop reversed) edges))
+                (t (return))))
+        (setf reversed (revappend edges reversed)))
       ;; the space of text-autospace inside a text goes where the line
       ;; breaks after it
       (let* ((last (first reversed))
@@ -2072,8 +2107,15 @@ depend on them."
                    (dolist (c (box-children b)) (fix c)))))
         (dolist (child (box-children box)) (fix child)))
       ;; -webkit-line-clamp: only the first lines, the last one ending in "…"
-      (let ((clamp (sref (box-style box) +-webkit-line-clamp+)))
-        (when (and (integerp clamp) (plusp clamp) (> (length lines) clamp))
+      (let* ((state *line-clamp*)
+             (clamp (and state (first state))))
+        (when (and clamp (plusp clamp) lines (<= (length lines) clamp))
+          ;; the lines left to show are in later boxes
+          (decf (first state) (length lines))
+          (when (zerop (first state))
+            (let ((last (lastcar lines)))
+              (setf (second state) (+ cy (- (+ (line-y last) (line-height last)) content-y))))))
+        (when (and clamp (plusp clamp) (> (length lines) clamp))
           ;; (the text of the last line shown and of the lines left out is
           ;; kept, for the `shown` command)
           (setf (getf (box-plist box) :clamped-text)
@@ -2090,7 +2132,9 @@ depend on them."
           (setf lines (subseq lines 0 clamp))
           (let ((last (lastcar lines)))
             (ellipsize-line last (+ (box-content-x box) content-width) t)
-            (setf height (- (+ (line-y last) (line-height last)) content-y)))))
+            (setf height (- (+ (line-y last) (line-height last)) content-y))
+            (setf (first state) 0
+                  (second state) (+ cy height)))))
       ;; text-overflow: ellipsis on lines that are cut off
       (when (and (eq (sref (box-style box) +text-overflow+) :ellipsis)
                  (not (eq (sref (box-style box) +overflow-x+) :visible)))
@@ -2179,9 +2223,10 @@ under edge.  Returns the content height."
                       ;; may break anywhere: the widest character counts
                       (setf run (min run (widest-char-width segment)))))
                    (t (incf run min-width)))
-             (setf run-trailing 0d0)
              (incf line width)
-             (setf trailing 0d0)))
+             ;; (a space before the end of an inline box still hangs)
+             (unless (box-edges-only-p segment)
+               (setf run-trailing 0d0 trailing 0d0))))
           (:float
            (let ((w (outer-intrinsic-width (seg-box segment) :max)))
              (setf min (max min (outer-intrinsic-width (seg-box segment) :min)))

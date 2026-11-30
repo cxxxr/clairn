@@ -740,17 +740,33 @@ below the legend; the border is drawn through its middle, around it)."
         (place-outside-marker box)))
     shift))
 
+(defvar *line-clamp* nil
+  "While the lines of a box with -webkit-line-clamp are laid out (also in
+its descendant blocks in the same block formatting context): a list of the
+number of lines left to show and, once they are all placed, the bottom of
+the last one in the coordinates of the floats.")
+
 (defun layout-block-contents (box content-width definite-height fctx cx cy)
   "Lay out the children of the block container BOX, whose content box is
 CONTENT-WIDTH wide and starts at CX, CY in the coordinates of FCTX.
 Returns the height of the content."
   (setf (box-lines box) '())
-  (cond
-    ((null (box-children box)) 0d0)
-    ((has-inline-content-p box)
-     (layout-inline-content box content-width definite-height fctx cx cy))
-    (t
-     (layout-block-children box content-width definite-height fctx cx cy))))
+  (let* ((clamp (sref (box-style box) +-webkit-line-clamp+))
+         (state (and (integerp clamp) (plusp clamp) (list clamp nil)))
+         (*line-clamp* (cond (state)
+                             ((establishes-bfc-p box) nil)
+                             (t *line-clamp*)))
+         (height (cond
+                   ((null (box-children box)) 0d0)
+                   ((has-inline-content-p box)
+                    (layout-inline-content box content-width definite-height fctx cx cy))
+                   (t
+                    (layout-block-children box content-width definite-height fctx cx cy)))))
+    ;; -webkit-line-clamp: the box ends after the last line shown, also when
+    ;; that line is in a descendant block (what follows is cut off)
+    (if (and state (second state))
+        (max 0d0 (- (second state) cy))
+        height)))
 
 (defun layout-block-children (box content-width definite-height fctx cx cy)
   (let* ((y 0d0)

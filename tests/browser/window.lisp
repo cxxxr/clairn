@@ -2420,6 +2420,22 @@ String(n)"))))
               (browser-js browser "[a.offsetWidth, b.offsetWidth, c.parentNode.offsetWidth].join(' ')"))))
 
 #-clysm
+(deftest line-clamp-counts-lines-of-descendant-blocks
+  ;; -webkit-line-clamp counts the lines in the blocks inside; the box (and
+  ;; the block with the last line shown) ends after that line
+  (let ((browser (open-test-browser "<body style='margin:0;font:12px/18px sans-serif'><div id=a style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;width:300px'><p id=b style='margin:0'>one two</p><p id=c style='margin:0 0 5px'>three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twenty-one twenty-two twenty-three</p><p style='margin:0'>after</p></div>")))
+    (is-equal "54 18 36"
+              (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetHeight].join(' ')"))))
+
+#-clysm
+(deftest collapsible-space-before-inline-box-end
+  ;; a collapsible space at the end of a line is removed also when the end
+  ;; of an inline box follows it, and that end stays on the line
+  (let ((browser (open-test-browser "<body style='margin:0;font:12px sans-serif'><div><span id=a>abc </span></div><div><span id=b>abc</span></div><div style='float:left'><span id=c style='padding-right:4px'>abc </span></div><div style='clear:left;width:60px'><a id=d>aaa bbb </a><a>ccc ddd </a>eee</div>")))
+    (is-equal "true true 17"
+              (browser-js browser "[a.getBoundingClientRect().width == b.getBoundingClientRect().width, c.getBoundingClientRect().height == 17 && c.parentNode.offsetHeight == 17, d.getBoundingClientRect().height].join(' ')"))))
+
+#-clysm
 (deftest scrollbar-thumb-over-layers-inside
   ;; the thumb of a scroll container that is not a stacking context is
   ;; painted over the positioned boxes inside it (and only once); with a
