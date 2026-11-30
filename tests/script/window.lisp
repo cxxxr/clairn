@@ -125,6 +125,22 @@
                             (js w "document.body.insertAdjacentHTML('beforeend', '<script>window.inner = 1</scr' + 'ipt>')")
                             (js w "typeof inner")))))
 
+(deftest document-write-in-a-loop
+  ;; as Chrome: the writes of one script go in in the order they were made,
+  ;; in the top document and in a srcdoc iframe
+  (let ((w (make-test-window "<!doctype html><body><script>for (let i = 0; i < 4; i++) document.write('<p>' + i + '</p>')</script><b>after</b><iframe id=f srcdoc=\"<script>for (let i = 0; i < 3; i++) document.write('<p>' + i + '</p>')</script>\"></iframe>")))
+    (is-equal "0,1,2,3,after"
+              (js w "[...document.querySelectorAll('p, b')].map(p => p.textContent).join()"))
+    (is-equal "0,1,2"
+              (js w "[...f.contentDocument.querySelectorAll('p')].map(p => p.textContent).join()"))))
+
+(deftest a-srcdoc-document-is-in-no-quirks-mode
+  ;; the document of an iframe srcdoc is never in quirks mode, whatever its
+  ;; doctype (Chrome: CSS1Compat)
+  (let ((w (make-test-window "<!doctype html><iframe id=f srcdoc=\"<p>x\"></iframe><iframe id=g srcdoc=\"<!DOCTYPE html PUBLIC '-//W3C//DTD HTML 4.01 Transitional//EN'><p>x\"></iframe>")))
+    (is-equal "CSS1Compat,CSS1Compat"
+              (js w "f.contentDocument.compatMode + ',' + g.contentDocument.compatMode"))))
+
 (deftest frames
   (js-all "<!doctype html><body><iframe id=f></iframe><div id=d></div></body>"
     "var f = document.getElementById('f'), w = f.contentWindow; (w !== window) + ',' + (w.parent === window) + ',' + (w.top === window) + ',' + (w.frameElement === f) + ',' + (f.contentDocument === w.document) + ',' + (w.document.defaultView === w)"

@@ -846,6 +846,15 @@ shown as they end."
     (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
 
 #-clysm
+(deftest a-srcdoc-frame-measures-its-viewport
+  ;; as Chrome: a srcdoc document is in no-quirks mode, so its root's
+  ;; clientHeight is the frame's viewport, also read from the parent
+  (let ((browser (open-test-browser "<!doctype html><iframe id=f style='height:100px' srcdoc=\"<body style='margin:0'><p style='margin:0;height:600px'>x</p>\"></iframe>")))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "CSS1Compat,100,600"
+              (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
+
+#-clysm
 (deftest a-placeholder-has-the-style-of-placeholder
   ;; the placeholder of a text field is drawn in the style of its
   ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the

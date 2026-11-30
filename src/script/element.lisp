@@ -91,7 +91,9 @@ line.  NIL when it has no box."
   (call-helper "makeRect" (jnum x) (jnum y) (jnum w) (jnum h)))
 
 (defun metric (element kind)
-  (let ((host (window-host *window*)))
+  ;; (by the host of the window that shows the element: that of a frame
+  ;; for an element of the frame's document read from its parent)
+  (let ((host (window-host (or (document-window (node-owner element)) *window*))))
     (funcall (host-flush-layout host))
     (funcall (host-element-metric host) element kind)))
 

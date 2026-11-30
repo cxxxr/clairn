@@ -838,8 +838,10 @@ not text/html (a JSON response)."
          (old-key (getf (node-plist element) :frame-key))
          (document (make-document :url url :content-type (or content-type "text/html")))
          (window (progn
-                   ;; (a JSON document is in no-quirks mode, as Chrome's)
-                   (when content-type
+                   ;; (a JSON document is in no-quirks mode, as Chrome's; so is
+                   ;; an iframe srcdoc document, whatever its doctype)
+                   (when (or content-type
+                             (string= (clairn.url:url-string url) "about:srcdoc"))
                      (setf (getf (node-plist document) :parser-cannot-change-mode) t))
                    ;; relative URLs of about:srcdoc go by the base URL of the parent
                    (setf (getf (node-plist document) :fallback-base)
