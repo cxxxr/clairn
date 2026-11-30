@@ -344,13 +344,14 @@ NIL for one that is not given."
     (when (and ny (nan-p ny)) (setf ny 0))
     (values nx ny)))
 
-(defun window-scroll-to (x y relative)
-  "scrollTo(x, y) or scrollTo({left, top, behavior}); RELATIVE: scrollBy."
-  (multiple-value-bind (sx sy) (scroll-position)
+(defun window-scroll-to (x y relative &optional (window *window*))
+  "scrollTo(x, y) or scrollTo({left, top, behavior}) of WINDOW; RELATIVE: scrollBy."
+  (multiple-value-bind (sx sy) (funcall (host-scroll-position (window-host window)))
     (multiple-value-bind (nx ny) (scroll-arguments x y)
       (scroll-viewport (if nx (if relative (+ sx nx) nx) sx)
                        (if ny (if relative (+ sy ny) ny) sy)
-                       (scroll-behavior-option x)))))
+                       (scroll-behavior-option x)
+                       window))))
 
 ;;; ---- Window
 

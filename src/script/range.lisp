@@ -362,8 +362,8 @@ length of the new part; else all of OLD)."
 getClientRects() gives them (CSSOM View): the border boxes of the
 elements it contains whose parents it does not contain, and the parts of
 the text nodes it has, in tree order."
-  (flush-layout)
-  (let* ((host (window-host *window*))
+  (flush-layout (dom-range-start-node r))
+  (let* ((host (node-host (dom-range-start-node r)))
          (sn (dom-range-start-node r)) (so (dom-range-start-offset r))
          (en (dom-range-end-node r)) (eo (dom-range-end-offset r))
          (common (range-common-ancestor sn en))
@@ -395,7 +395,7 @@ the text nodes it has, in tree order."
                                           rects)))))
                     (setf node (next-in-tree node common))))
          (when (text-p en) (text en 0 eo)))))
-    (viewport-rects (nreverse rects))))
+    (viewport-rects (nreverse rects) host)))
 
 (defun range-bounding-rect (r)
   "x y w h of the union of the rectangles of the range R that have a width
@@ -531,14 +531,14 @@ and a height (none has: the first one; no rectangles: zeros)."
 
 (defstruct caret-position node (offset 0))
 
-(defun caret-from-point (x y)
-  "The text node and the offset (UTF-16 units) in it nearest to the
-viewport point X, Y, or NIL."
-  (let ((host (window-host *window*)))
+(defun caret-from-point (document x y)
+  "The text node of DOCUMENT and the offset (UTF-16 units) in it nearest to
+the point X, Y of its viewport, or NIL."
+  (let ((host (node-host document)))
     (funcall (host-flush-layout host))
     (when (and (realp x) (realp y))
       (multiple-value-bind (node offset) (funcall (host-caret-position host) x y)
-        (when (and node (eq (node-document node) (window-document *window*)))
+        (when (and node (eq (node-document node) document))
           (values node (char-offset-units node offset)))))))
 
 (definterface "CaretPosition" (:type caret-position)
@@ -554,13 +554,13 @@ viewport point X, Y, or NIL."
 (definterface "Document" ()
   (:method "createRange" :any (d) (range-object (make-live-range d 0)))
   (:method "caretPositionFromPoint" :any (d (x :num) (y :num) &optional options)
-    (multiple-value-bind (node offset) (caret-from-point x y)
+    (multiple-value-bind (node offset) (caret-from-point d x y)
       (if node
           (make-host-object (wclass "CaretPosition")
                             (make-caret-position :node node :offset offset))
           :null)))
   (:method "caretRangeFromPoint" :any (d (x :num) (y :num))
-    (multiple-value-bind (node offset) (caret-from-point x y)
+    (multiple-value-bind (node offset) (caret-from-point d x y)
       (if node (range-object (make-live-range node offset)) :null)))
   (:method "getSelection" :any (d)
     ;; (the selection of the window of D: also of a frame's document)
@@ -839,7 +839,7 @@ collapses away): start and end in characters, or NIL when nothing is."
   "What is rendered in ROOT, in tree order: a vector of (KIND . NODE), KIND
 :text (a text that shows something), :atom (a replaced element), :br,
 :enter and :exit (a block starts and ends)."
-  (flush-layout)
+  (flush-layout root)
   (let ((items (make-array 32 :adjustable t :fill-pointer 0))
         (n (node-first-child root)))
     (flet ((add (kind node) (vector-push-extend (cons kind node) items)))

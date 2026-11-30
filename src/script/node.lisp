@@ -167,6 +167,15 @@ for each parent (see observers.lisp).")
           ;; a frame further away in the tree (a grandchild, a sibling)
           (t (find document (frame-tree-windows window) :key #'window-document)))))
 
+(defun node-window (node)
+  "The window that shows the document of NODE (that of a frame for a node
+of the frame's document read from its parent), or else the current one."
+  (or (document-window (node-owner node)) *window*))
+
+(defun node-host (node)
+  "The host of NODE-WINDOW: the layout that the geometry of NODE comes from."
+  (window-host (node-window node)))
+
 (defun frame-tree-windows (window)
   "The windows of the frame tree that WINDOW is in: its top-level window
 and every frame below it, breadth first (no recursion)."
@@ -1151,8 +1160,8 @@ for the live ranges (range.lisp).")
 the root element where no box is hit (the canvas)."
   (unless (and (finite x) (finite y))
     (js-type-error "elementFromPoint: the coordinate is non-finite"))
-  (let ((host (window-host *window*)))
-    (multiple-value-bind (width height) (viewport-size)
+  (let ((host (node-host document)))
+    (multiple-value-bind (width height) (funcall (host-viewport-size host))
       (unless (or (minusp x) (minusp y) (>= x width) (>= y height))
         (funcall (host-flush-layout host))
         (let ((node (funcall (host-hit-test host) x y)))

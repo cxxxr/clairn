@@ -601,7 +601,7 @@ space at its start too."
 
 (defun offset-values (element)
   "offsetLeft, offsetTop, offsetWidth, offsetHeight and the offsetParent."
-  (let ((host (window-host *window*)))
+  (let ((host (node-host element)))
     (funcall (host-flush-layout host))
     (multiple-value-bind (x y w h) (funcall (host-element-rect host) element)
       (let ((parent (funcall (host-element-metric host) element :offset-parent)))
@@ -730,7 +730,7 @@ space at its start too."
 (define-event-handlers "SVGElement" *global-event-handlers*)
 (definterface "SVGGraphicsElement" (:parent "SVGElement" :type element)
   (:method "getBBox" :any (e)
-    (let ((host (window-host *window*)))
+    (let ((host (node-host e)))
       (funcall (host-flush-layout host))
       (destructuring-bind (x y w h) (or (funcall (host-svg-bbox host) e) '(0 0 0 0))
         (make-dom-rect x y w h))))
@@ -860,8 +860,8 @@ space at its start too."
   (let* ((s (get-attribute element name))
          (n (and s (parse-integer s :junk-allowed t))))
     (or n
-        (round-px (nth-value index (progn (flush-layout)
-                                          (funcall (host-element-rect (window-host *window*))
+        (round-px (nth-value index (progn (flush-layout element)
+                                          (funcall (host-element-rect (node-host element))
                                                    element)))))))
 
 (definterface "HTMLImageElement" (:parent "HTMLElement" :type element)

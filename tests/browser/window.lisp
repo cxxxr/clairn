@@ -2764,6 +2764,15 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal "0 115" (browser-js browser "var d = f.contentDocument; [d.getElementById('r').getBoundingClientRect().top, d.getElementById('b').getBoundingClientRect().top].join(' ')"))))
 
 #-clysm
+(deftest the-geometry-of-a-frame-document-comes-from-its-layout
+  ;; as Chrome (#212): the methods of a frame's document and its elements,
+  ;; called from the parent, ask the frame's layout and scroll the frame
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;height:2000px'><div style='height:50px'>top</div><iframe id=f style='border:0;width:300px;height:200px;display:block' srcdoc=\"<body style='margin:0;height:1000px'><div id=a style='height:30px'>aaa</div><div id=b style='height:30px'>bbb</div>\"></iframe>")))
+    (is-equal "b,b BODY HTML,bbb,30,30,20,20,0,10,b"
+              (browser-js browser "var d = f.contentDocument, b = d.getElementById('b'); [d.elementFromPoint(10, 40).id, d.elementsFromPoint(10, 40).map(e => e.id || e.nodeName).join(' '), d.caretPositionFromPoint(2, 40).offsetNode.data, b.getClientRects()[0].top, b.offsetTop, (d.documentElement.scrollTop = 20, d.documentElement.scrollTop), f.contentWindow.scrollY, scrollY, b.getBoundingClientRect().top, d.elementFromPoint(10, 15).id].join()"))))
+
+#-clysm
 (deftest dragging-the-selected-text
   ;; as Chrome: a press on the selected text and a move drag it
   ;; (dragstart at the text, dragenter, dragleave, dragover, drop and

@@ -56,20 +56,22 @@
 
 ;;; ---- geometry
 
-(defun flush-layout ()
-  (funcall (host-flush-layout (window-host *window*))))
+(defun flush-layout (&optional node)
+  "Bring the layout up to date: that of the window that shows NODE (NODE-HOST)."
+  (funcall (host-flush-layout (if node (node-host node) (window-host *window*)))))
 
 (defun element-client-rect (element)
   "x y width height of ELEMENT's border box relative to the viewport."
-  (let ((host (window-host *window*)))
+  (let ((host (node-host element)))
     (funcall (host-flush-layout host))
     (multiple-value-bind (x y w h) (funcall (host-element-rect host) element)
       (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
         (values (- x sx) (- y sy) w h)))))
 
-(defun viewport-rects (page-rects)
-  "PAGE-RECTS, a list of (x y w h) in page coordinates, relative to the viewport."
-  (multiple-value-bind (sx sy) (funcall (host-scroll-position (window-host *window*)))
+(defun viewport-rects (page-rects &optional (host (window-host *window*)))
+  "PAGE-RECTS, a list of (x y w h) in page coordinates, relative to the
+viewport (that of HOST)."
+  (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
     (mapcar (lambda (r) (list (- (first r) sx) (- (second r) sy) (third r) (fourth r)))
             page-rects)))
 
@@ -77,11 +79,11 @@
   "The rectangles (x y w h) relative to the viewport of ELEMENT's border
 boxes, as getClientRects() gives them: an inline box has one for each
 line.  NIL when it has no box."
-  (let ((host (window-host *window*)))
+  (let ((host (node-host element)))
     (funcall (host-flush-layout host))
     (let ((rects (funcall (host-element-rects host) element)))
       (if rects
-          (viewport-rects rects)
+          (viewport-rects rects host)
           (multiple-value-bind (x y w h) (element-client-rect element)
             (if (and (zerop w) (zerop h) (null (element-box element)))
                 '()
@@ -93,7 +95,7 @@ line.  NIL when it has no box."
 (defun metric (element kind)
   ;; (by the host of the window that shows the element: that of a frame
   ;; for an element of the frame's document read from its parent)
-  (let ((host (window-host (or (document-window (node-owner element)) *window*))))
+  (let ((host (node-host element)))
     (funcall (host-flush-layout host))
     (funcall (host-element-metric host) element kind)))
 
@@ -105,7 +107,7 @@ keeps it there, and the user's scrolling changes it)."
 (defun element-scroll-limits (element)
   "How far the content of the scroll container ELEMENT goes: the largest
 scrollLeft and scrollTop; NIL for an element whose overflow is visible."
-  (flush-layout)
+  (flush-layout element)
   (let ((style (element-style element)))
     (when (and style
                (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
@@ -178,7 +180,7 @@ scroll-behavior (FLUSH: the styles are brought up to date first)."
   (case behavior
     (:smooth t)
     (:instant nil)
-    (t (when flush (flush-layout))
+    (t (when flush (flush-layout element))
        (let ((style (and element (element-style element))))
          (and style (eq (svref style clairn.css:+scroll-behavior+) :smooth))))))
 
@@ -289,22 +291,22 @@ X, Y (as far as it goes)."
   "Scroll the scroll container ELEMENT to X, Y, smoothly as BEHAVIOR and its
 scroll-behavior ask."
   (if (smooth-behavior-p behavior element)
-      (smooth-scroll-to *window* element x y)
-      (progn (cancel-smooth-scroll element)
+      (smooth-scroll-to (node-window element) element x y)
+      (progn (cancel-smooth-scroll element (node-window element))
              (set-element-scroll element x y))))
 
-(defun scroll-viewport (x y behavior)
-  "Scroll the page to X, Y, smoothly as BEHAVIOR and the scroll-behavior of
-the root element ask."
-  (if (smooth-behavior-p behavior (document-element (window-document *window*)))
-      (smooth-scroll-to *window* :viewport x y)
-      (progn (cancel-smooth-scroll :viewport)
-             (funcall (host-scroll-to (window-host *window*)) x y))))
+(defun scroll-viewport (x y behavior &optional (window *window*))
+  "Scroll the page of WINDOW to X, Y, smoothly as BEHAVIOR and the
+scroll-behavior of the root element ask."
+  (if (smooth-behavior-p behavior (document-element (window-document window)))
+      (smooth-scroll-to window :viewport x y)
+      (progn (cancel-smooth-scroll :viewport window)
+             (funcall (host-scroll-to (window-host window)) x y))))
 
 (defun element-scroll-to (element x y relative)
   "element.scrollTo(x, y) or scrollTo({left, top, behavior}); RELATIVE: scrollBy."
   (if (eq element (document-element (node-owner element)))
-      (window-scroll-to x y relative)
+      (window-scroll-to x y relative (node-window element))
       (multiple-value-bind (nx ny) (scroll-arguments x y)
         (let ((old (element-scroll element)))
           (scroll-element element
@@ -501,7 +503,7 @@ the root element ask."
   (:method "getClientRects" :any (e)
     (js-list (mapcar (lambda (r) (apply #'make-dom-rect r)) (element-client-rects e))))
   (:method "checkVisibility" :bool (e)
-    (flush-layout)
+    (flush-layout e)
     (element-box e))
   (:method "scrollIntoView" :void (e &optional arg)
     ;; (true or {block: "start", inline: "nearest"} by default; false: the end)
@@ -511,31 +513,31 @@ the root element ask."
                        (scroll-alignment (property arg "inline") :nearest)))
               ((or (eq arg :undefined) (value-to-boolean arg)) (values :start :nearest))
               (t (values :end :nearest)))
-      (funcall (host-reveal (window-host *window*)) e block inline (scroll-behavior-option arg))))
+      (funcall (host-reveal (node-host e)) e block inline (scroll-behavior-option arg))))
   (:method "scrollIntoViewIfNeeded" :void (e)
-    (funcall (host-reveal (window-host *window*)) e :if-needed :if-needed))
+    (funcall (host-reveal (node-host e)) e :if-needed :if-needed))
   (:method "scroll" :void (e &optional x y) (element-scroll-to e x y nil))
   (:method "scrollTo" :void (e &optional x y) (element-scroll-to e x y nil))
   (:method "scrollBy" :void (e &optional x y) (element-scroll-to e x y t))
   (:get "scrollTop" :num (e)
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (round-px (nth-value 1 (funcall (host-scroll-position (window-host *window*)))))
+        (round-px (nth-value 1 (funcall (host-scroll-position (node-host e)))))
         ;; (a layout may scroll it: scroll anchoring)
-        (progn (flush-layout) (round-px (cdr (element-scroll e))))))
+        (progn (flush-layout e) (round-px (cdr (element-scroll e))))))
   (:set "scrollTop" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (scroll-viewport (nth-value 0 (funcall (host-scroll-position (window-host *window*)))) v
-                         :auto)
+        (scroll-viewport (nth-value 0 (funcall (host-scroll-position (node-host e)))) v
+                         :auto (node-window e))
         (scroll-element e (car (element-scroll e)) v :auto)))
   (:get "scrollLeft" :num (e)
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (round-px (nth-value 0 (funcall (host-scroll-position (window-host *window*)))))
+        (round-px (nth-value 0 (funcall (host-scroll-position (node-host e)))))
         ;; (a layout may scroll it: scroll anchoring)
-        (progn (flush-layout) (round-px (car (element-scroll e))))))
+        (progn (flush-layout e) (round-px (car (element-scroll e))))))
   (:set "scrollLeft" (e (v :num))
     (if (or (eq e (document-element (node-owner e))) (eq e (document-body (node-owner e))))
-        (scroll-viewport v (nth-value 1 (funcall (host-scroll-position (window-host *window*))))
-                         :auto)
+        (scroll-viewport v (nth-value 1 (funcall (host-scroll-position (node-host e))))
+                         :auto (node-window e))
         (scroll-element e v (cdr (element-scroll e)) :auto)))
   (:get "scrollWidth" :num (e) (round-px (metric e :scroll-width)))
   (:get "scrollHeight" :num (e) (round-px (metric e :scroll-height)))
