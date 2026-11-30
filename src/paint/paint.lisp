@@ -71,10 +71,10 @@ px: the picture rasterized again at that size when it is made of vectors
 (an SVG file), else NIL.")
 
 (defun sharp-image (image w h)
-  "IMAGE, to be drawn at W x H px: when the page is zoomed, the picture of
-an SVG file rasterized again at the zoomed size (else it would be blurred)."
+  "IMAGE, to be drawn at W x H px: the picture of an SVG file rasterized
+again at that size in device px, as Chrome (scaled, it would be blurred)."
   (let ((ratio *device-pixel-ratio*))
-    (or (and image *image-at-scale* (/= ratio 1) (plusp w) (plusp h)
+    (or (and image *image-at-scale* (plusp w) (plusp h)
              (funcall *image-at-scale* image (* w ratio) (* h ratio)))
         image)))
 

@@ -535,6 +535,21 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
       (is-equal #x00FF00 (page-pixel browser 50 70)))))
 
 #-clysm
+(deftest svg-backgrounds-are-rasterized-at-the-drawn-size
+  ;; an SVG of 2 x 2 px drawn at 100 x 100 was scaled up and blurred
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<style>
+div { width: 100px; height: 100px }
+#a { background: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect x='1' width='1' height='2' fill='red'/></svg>\") 0 0 / 100px 100px }
+#b { background: #00f; mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='2' height='2'><rect x='1' width='1' height='2'/></svg>\") 0 0 / 100px 100px }
+</style><div id=a></div><div id=b></div>")))
+    (is-equal #xFFFFFF (page-pixel browser 40 50))
+    (is-equal #xFF0000 (page-pixel browser 60 50))
+    (is-equal #xFFFFFF (page-pixel browser 40 150))
+    (is-equal #x0000FF (page-pixel browser 60 150))))
+
+#-clysm
 (deftest gradient-backgrounds-are-tiled-by-background-size
   ;; a gradient filled the whole box whatever its background-size
   (let ((browser (open-test-browser

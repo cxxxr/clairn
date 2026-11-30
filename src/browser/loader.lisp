@@ -1293,7 +1293,7 @@ fetch-resource."
 
 (defun svg-image-at-scale (image width height)
   "The SVG file that IMAGE was decoded from rasterized at WIDTH x HEIGHT
-px (cached), for a zoomed page; NIL when IMAGE is not of an SVG file, is
+px (cached), as it is drawn; NIL when IMAGE is not of an SVG file, is
 of that size already, or the file is drawn piece by piece
 (SVG-FILE-VIEWPORTS-IMAGE)."
   (let ((octets (gethash image *svg-sources*))
