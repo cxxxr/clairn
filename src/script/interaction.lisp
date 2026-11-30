@@ -2695,52 +2695,97 @@ in), when it is a range of the document of the editing HOST; or NIL."
 (defun dragged-fragment-style (fragment) (first fragment))
 (defun dragged-fragment-items (fragment) (second fragment))
 
+(defun drop-inline-node-p (node)
+  "True for a node a drop carries in the line: a text, a line break, or an
+inline element with no block inside."
+  (or (text-p node)
+      (and (element-p node)
+           (or (html-named-p node "br")
+               (and (let ((style (element-style node)))
+                      (and style (eq (svref style clairn.css:+display+) :inline)))
+                    (do-descendants (d node t)
+                      (when (block-element-p d) (return nil))))))))
+
+(defun drop-block-node-p (node)
+  "True for an element a drop carries as a block (a p, a div, a list...)."
+  (and (element-p node)
+       (not (member (element-local-name node) '("li" "dt" "dd" "tr" "td" "th" "tbody" "thead"
+                                                "tfoot" "caption" "summary" "figcaption")
+                    :test #'string=))
+       (let ((style (element-style node)))
+         (and style (member (svref style clairn.css:+display+) '(:block :table :flex :grid))))))
+
+(defun drop-mergeable-block-p (node)
+  "True for a block whose line joins the line of the drop at the edge of
+the dropped range (as Chrome's ReplaceSelectionCommand merges the first
+and the last paragraph): one with only text and inline content, not a
+heading."
+  (and (eq (svref (element-style node) clairn.css:+display+) :block)
+       (not (member (element-local-name node) '("hr" "pre" "h1" "h2" "h3" "h4" "h5" "h6")
+                    :test #'string=))
+       (do-descendants (d node t)
+         (when (and (element-p d) (or (block-element-p d) (not (drop-inline-node-p d))))
+           (return nil)))))
+
+(defun range-children (node sn so en eo)
+  "The children of NODE that the range (SN SO EN EO) has in part or whole."
+  (remove-if-not (lambda (c) (or (partially-contained-p c sn en) (contained-p c sn so en eo)))
+                 (children node)))
+
+(defun dragged-items (originals copies sn so en eo)
+  "The items of a dragged fragment (dragged-fragment) for the nodes
+ORIGINALS of the range (SN SO EN EO) and their COPIES; :fail when one is
+not carried."
+  (if (/= (length originals) (length copies))
+      :fail
+      (let ((items '()))
+        (loop for original in originals
+              for copy in copies
+              do (cond
+                   ((text-p original) (push (text-data copy) items))
+                   ((not (element-p original)) (return-from dragged-items :fail))
+                   (t
+                    (let ((values (mapcar (lambda (name) (computed-property original name))
+                                          *editing-style-properties*))
+                          (own (get-attribute original "style")))
+                      (cond
+                        ((drop-inline-node-p original)
+                         (push (list :inline copy values own) items))
+                        ((drop-block-node-p original)
+                         (let ((lines (and (drop-mergeable-block-p original)
+                                           (dragged-items (range-children original sn so en eo)
+                                                          (children copy) sn so en eo))))
+                           (push (list :block copy values own
+                                       (and lines (not (eq lines :fail))
+                                            (list (editing-style original) lines)))
+                                 items)))
+                        (t (return-from dragged-items :fail)))))))
+        (nreverse items))))
+
 (defun dragged-fragment (host range)
   "As Chrome (its StyledMarkupSerializer), what a drop of the dragged
-RANGE carries when it crosses inline elements of the document of the
-editing HOST (an <i>, an <a href>...): the style of its text
-(editing-style of the element the range is in) and, for each node of
-the range in that element, a string for a text and, for an element, a
-list of its copy (with the part of its contents in the range), the
-values of *editing-style-properties* it had and its style attribute.
-NIL for a range in one text, or one with a block or a line break, which
-go as text."
+RANGE carries when it crosses elements of the document of the editing
+HOST (an <i>, an <a href>, a <p>...): the style of its text (editing-style
+of the element the range is in) and, for each node of the range in that
+element, a string for a text, (:inline COPY VALUES OWN) for an inline
+element or a line break (its copy, with the part of its contents in the
+range, the values of *editing-style-properties* it had and its style
+attribute) and (:block COPY VALUES OWN LINES) for a block, where LINES,
+for a block of text and inline elements whose line can join the line of
+the drop, is the style of its text and its items.  NIL for a range in one
+text, which goes as text."
   (when (and range (not (listp range)))
     (let* ((sn (dom-range-start-node range)) (so (dom-range-start-offset range))
            (en (dom-range-end-node range)) (eo (dom-range-end-offset range))
            (common (range-common-ancestor sn en)))
       (when (and (element-p common) (connected-p common) (element-style common)
                  (eq (node-document common) (node-document host)))
-        (let ((originals (remove-if-not (lambda (c)
-                                          (or (partially-contained-p c sn en)
-                                              (contained-p c sn so en eo)))
-                                        (children common))))
-          (when (and (some #'element-p originals)
-                     (every (lambda (o)
-                              (or (text-p o)
-                                  (and (element-p o) (not (html-named-p o "br"))
-                                       (let ((style (element-style o)))
-                                         (and style (eq (svref style clairn.css:+display+)
-                                                        :inline)))
-                                       ;; (no block or line break inside)
-                                       (do-descendants (d o t)
-                                         (when (and (element-p d)
-                                                    (or (html-named-p d "br")
-                                                        (block-element-p d)))
-                                           (return nil))))))
-                            originals))
-            (let ((copies (children (range-contents sn so en eo :clone))))
-              (when (= (length originals) (length copies))
-                (make-dragged-fragment
-                 (editing-style common)
-                 (mapcar (lambda (original copy)
-                           (if (text-p original)
-                               (text-data copy)
-                               (list copy
-                                     (mapcar (lambda (name) (computed-property original name))
-                                             *editing-style-properties*)
-                                     (get-attribute original "style"))))
-                         originals copies))))))))))
+        (let ((originals (range-children common sn so en eo)))
+          (when (some #'element-p originals)
+            (let ((items (dragged-items originals (children (range-contents sn so en eo :clone))
+                                        sn so en eo)))
+              (unless (eq items :fail)
+                (make-dragged-fragment (editing-style common) items)))))))))
 
 (defun bold-weight-p (value)
   "True when the font-weight VALUE (a string) is bold (600 or more)."
@@ -2844,46 +2889,181 @@ writes it); NIL when there is nothing."
             (unless from-end (return))))
         found)))
 
+(defun insert-dropped-element (parent before copy values own)
+  "Insert the dropped element COPY (with VALUES and OWN: dragged-fragment)
+into PARENT before BEFORE, with the properties it had that it does not
+have there put before its own style attribute."
+  (insert-before parent copy before)
+  ;; (the markup Chrome makes writes the style attributes again)
+  (do-descendants (d copy)
+    (when (and (element-p d) (get-attribute d "style"))
+      (element-set-attribute d "style" (entries-to-text (parse-entries (get-attribute d "style"))))))
+  (let ((style (dropped-element-style copy values own)))
+    (when style (element-set-attribute copy "style" style)))
+  copy)
+
+(defun insert-dropped-line (parent before items style)
+  "Insert the ITEMS of a dragged fragment that go in a line into PARENT
+before BEFORE: each text in a span with the declarations of STYLE (the
+style of the text where it was) that differ there, each element as
+insert-dropped-element.  Returns the inserted nodes."
+  (let ((document (node-document parent))
+        (declarations (and (element-p parent) (style-differences style parent)))
+        (inserted '()))
+    (dolist (item items)
+      (if (stringp item)
+          (let ((text (make-text document item)))
+            (if declarations
+                (let ((span (create-element document "span")))
+                  (element-set-attribute span "style" declarations)
+                  (insert-before span text nil)
+                  (insert-before parent span before)
+                  (push span inserted))
+                (progn (insert-before parent text before)
+                       (push text inserted))))
+          (destructuring-bind (copy values own &rest lines) (rest item)
+            (declare (ignore lines))
+            (push (insert-dropped-element parent before copy values own) inserted))))
+    (nreverse inserted)))
+
+(defun dropped-groups (fragment)
+  "The items of the dragged FRAGMENT in groups: (:line STYLE ITEMS) for
+those that go in a line, (:merge STYLE ITEMS BLOCK) for a block whose
+line can join the line beside it, (:block ITEM) for another block."
+  (let ((groups '()) (line '()))
+    (flet ((end-line ()
+             (when line
+               (push (list :line (dragged-fragment-style fragment) (reverse line)) groups)
+               (setf line '()))))
+      (dolist (item (dragged-fragment-items fragment))
+        (if (and (consp item) (eq (first item) :block))
+            (progn (end-line)
+                   (push (let ((lines (fifth item)))
+                           (if lines
+                               (list :merge (first lines) (second lines) item)
+                               (list :block item)))
+                         groups))
+            (push item line)))
+      (end-line))
+    (nreverse groups)))
+
+(defun move-children-from (node into)
+  "Move NODE and the siblings after it to the end of INTO."
+  (loop for n = node then next
+        for next = (and n (node-next-sibling n))
+        while n do (insert-before into n nil)))
+
+(defun split-to-container (host parent before)
+  "Split the inline elements from the place (PARENT, BEFORE) up to the
+block that holds it in HOST (or HOST).  Returns that block and the node
+of it to insert before."
+  (loop until (or (eq parent host) (block-element-p parent) (not (element-p (node-parent parent))))
+        do (let ((up (node-parent parent)))
+             (cond ((null before) (setf before (node-next-sibling parent)))
+                   ((eq before (node-first-child parent)) (setf before parent))
+                   (t (let ((clone (clone-node parent nil)))
+                        (move-children-from before clone)
+                        (insert-before up clone (node-next-sibling parent))
+                        (setf before clone))))
+             (setf parent up)))
+  (values parent before))
+
+(defun line-content-after-p (node)
+  "True when NODE or a node after it shows something before the next block
+or line break."
+  (loop for n = node then (node-next-sibling n)
+        while (and n (not (block-element-p n)) (not (html-named-p n "br")))
+        thereis (not (and (text-p n) (every #'ascii-whitespace-p (cd-units n))))))
+
+(defun insert-dropped-paragraphs (host parent before groups)
+  "Insert the GROUPS (dropped-groups) of a dragged fragment with blocks at
+(PARENT, BEFORE) in HOST, as Chrome's ReplaceSelectionCommand: the line of
+the first goes on the line of the drop; the line of the last, when the
+line of the drop goes on after the place, goes before the rest of it; the
+others are blocks between.  The block that holds the place is split in
+two there.  Returns the inserted nodes of each group, and whether the
+first and the last went in a line."
+  (multiple-value-bind (container before) (split-to-container host parent before)
+    (let* ((tail (and (not (eq container host))
+                      (let ((clone (clone-node container nil)))
+                        (move-children-from before clone)
+                        (insert-before (node-parent container) clone (node-next-sibling container))
+                        clone)))
+           (content-after (line-content-after-p (if tail (node-first-child tail) before)))
+           (count (length groups))
+           (previous-in-line nil)
+           (results '())
+           (first-in-line nil)
+           (last-in-line nil))
+      (loop for group in groups
+            for i from 0
+            do (let* ((first (zerop i))
+                      (last (and (= i (1- count)) (not first)))
+                      (in-line (case (first group)
+                                 (:line t)
+                                 (:merge (or first (and last content-after)))
+                                 (t nil)))
+                      (place-parent (cond ((not tail) container)
+                                          ((and in-line first) container)
+                                          ((and in-line last) tail)
+                                          (t (node-parent container))))
+                      (place-before (cond ((not tail) before)
+                                          ((and in-line first) nil)
+                                          ((and in-line last) (node-first-child tail))
+                                          (t tail))))
+                 ;; (two lines one after the other in the same block: a
+                 ;; line break at the end of the first, as Chrome puts it)
+                 (when (and in-line previous-in-line (not tail))
+                   (let* ((end (car (last previous-in-line)))
+                          (text (first-text-in end t))
+                          (br (create-element (node-document host) "br")))
+                     (if (and text (not (eq text end)))
+                         (insert-before (node-parent text) br (node-next-sibling text))
+                         (insert-before place-parent br place-before))))
+                 (let ((nodes (if in-line
+                                  (insert-dropped-line place-parent place-before
+                                                       (third group) (second group))
+                                  (destructuring-bind (copy values own &rest lines)
+                                      (rest (if (eq (first group) :merge)
+                                                (fourth group)
+                                                (second group)))
+                                    (declare (ignore lines))
+                                    (list (insert-dropped-element place-parent place-before
+                                                                  copy values own))))))
+                   (push nodes results)
+                   (setf previous-in-line (and in-line nodes))
+                   (when first (setf first-in-line in-line))
+                   (when (= i (1- count)) (setf last-in-line in-line)))))
+      (when (and tail (null (node-first-child tail))) (remove-node tail))
+      (when (and tail (null (node-first-child container))) (remove-node container))
+      (values (nreverse results) first-in-line last-in-line))))
+
 (defun drop-fragment (host fragment lead trail)
   "Insert the dragged FRAGMENT (dragged-fragment) at the caret of HOST, as
 Chrome (ReplaceSelectionCommand): each text in a span with the style of
-the dragged text where it differs there (as drop-styled-text), each
-element with the properties it had that it does not have there put
-before its own style attribute.  LEAD, TRAIL: a space goes before or
-after it (smart replace), into its first or last text.  Returns the
-start of what is inserted (a node and an offset); the caret goes to its
-end."
+the dragged text where it differs there, each element with the
+properties it had that it does not have there put before its own style
+attribute; blocks as insert-dropped-paragraphs.  LEAD, TRAIL: a space
+goes before or after it (smart replace), into its first or last text,
+where that goes in the line of the drop.  Returns the start of what is
+inserted (a node and an offset); the caret goes to its end."
   (multiple-value-bind (parent before split moved node offset) (drop-place host)
     (declare (ignore moved))
     (setf before (open-drop-place node offset before split))
-    (let ((document (node-document host))
-          (declarations (and (element-p parent)
-                             (style-differences (dragged-fragment-style fragment) parent)))
+    (let ((groups (dropped-groups fragment))
           (inserted '()))
-      (dolist (item (dragged-fragment-items fragment))
-        (if (stringp item)
-            (let ((text (make-text document item)))
-              (if declarations
-                  (let ((span (create-element document "span")))
-                    (element-set-attribute span "style" declarations)
-                    (insert-before span text nil)
-                    (insert-before parent span before)
-                    (push span inserted))
-                  (progn (insert-before parent text before)
-                         (push text inserted))))
-            (destructuring-bind (copy values own) item
-              (insert-before parent copy before)
-              (push copy inserted)
-              ;; (the markup Chrome makes writes the style attributes again)
-              (do-descendants (d copy)
-                (when (and (element-p d) (get-attribute d "style"))
-                  (element-set-attribute d "style"
-                                         (entries-to-text
-                                          (parse-entries (get-attribute d "style"))))))
-              (let ((style (dropped-element-style copy values own)))
-                (when style (element-set-attribute copy "style" style))))))
-      (setf inserted (nreverse inserted))
-      (let ((start-text (some (lambda (n) (first-text-in n nil)) inserted))
+      ;; (one block alone joins the line as its text)
+      (when (and (= (length groups) 1) (eq (first (first groups)) :merge))
+        (setf groups (list (list :line (second (first groups)) (third (first groups))))))
+      (if (every (lambda (g) (eq (first g) :line)) groups)
+          (setf inserted (insert-dropped-line parent before (third (first groups))
+                                              (second (first groups))))
+          (multiple-value-bind (results first-in-line last-in-line)
+              (insert-dropped-paragraphs host parent before groups)
+            (setf inserted (reduce #'append results))
+            (unless first-in-line (setf lead nil))
+            (unless last-in-line (setf trail nil))))
+      (let ((start-text (and lead (some (lambda (n) (first-text-in n nil)) inserted)))
             (end-text (some (lambda (n) (first-text-in n t)) (reverse inserted))))
         ;; (not beside a space it has: the place is after or before it)
         (when (and lead start-text
@@ -2895,12 +3075,14 @@ end."
                              (collapsible-space-p (char (text-data end-text)
                                                         (1- (length (text-data end-text))))))))
           (cd-replace end-text (length (cd-units end-text)) 0 " "))
-        (if end-text
-            (set-edit-selection end-text (length (cd-units end-text)))
-            (set-edit-selection parent (1+ (node-index (car (last inserted))))))
-        (if start-text
-            (list start-text 0)
-            (list parent (node-index (first inserted))))))))
+        (let ((end (car (last inserted))))
+          (if end-text
+              (set-edit-selection end-text (length (cd-units end-text)))
+              (set-edit-selection (node-parent end) (1+ (node-index end)))))
+        (let ((start-text (some (lambda (n) (first-text-in n nil)) inserted)))
+          (if start-text
+              (list start-text 0)
+              (list (node-parent (first inserted)) (node-index (first inserted)))))))))
 
 (defun collapsible-space-p (char)
   (member char '(#\Space #\Tab #\Newline #\Return)))

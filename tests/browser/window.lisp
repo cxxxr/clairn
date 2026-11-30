@@ -3715,6 +3715,67 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest dropped-blocks-and-line-breaks
+  ;; as Chrome (its innerHTML, ReplaceSelectionCommand): a dragged range across
+  ;; blocks or line breaks carries them; the line of the first block joins the
+  ;; line of the drop, that of the last the rest of the line after it (a line
+  ;; break before it, or the block there is split), the others are blocks; a
+  ;; heading or the last block at the end of the line stays a block
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0;font:16px/20px monospace'><div id=s1 style='height:40px'><p style='margin:0'>one <b>two</b></p><p style='margin:0'>three</p></div><div id=e1 contenteditable style='height:40px'>xy</div><div id=s2 style='height:40px'>one<br>two</div><div id=e2 contenteditable style='height:40px'>xy</div><div id=s3 style='height:40px'><p style='margin:0'>one</p><p style='margin:0'>two</p></div><div id=e3 contenteditable style='height:40px'><p style='margin:0'>xy</p></div><div id=s4 style='height:60px'><p style='margin:0'>aa</p><p style='margin:0'>bb</p>cc</div><div id=e4 contenteditable style='height:40px'>xy</div><div id=s5 style='height:40px'>ab<div>cd</div></div><div id=e5 contenteditable style='height:40px'><div>xy</div></div><div id=s6 style='height:40px;color:red'><p style='margin:0'>one</p><p style='margin:0;color:blue'>two <i>ii</i></p></div><div id=e6 contenteditable style='height:40px'>xy</div><div id=s7 style='height:40px'><p style='margin:0'>ab</p><h3 style='margin:0;font-size:16px'>cd</h3></div><div id=e7 contenteditable style='height:40px'>xy</div>")
+                '("eval getSelection().setBaseAndExtent(s1.firstChild.firstChild,1,s1.lastChild.firstChild,3); ''"
+                   "mouse-move 20 46"
+                   "mouse-down 20 46"
+                   "mouse-move 25 46"
+                   "mouse-move 10 86"
+                   "mouse-up 10 86"
+                   "eval getSelection().setBaseAndExtent(s2.firstChild,1,s2.lastChild,2); ''"
+                   "mouse-move 20 126"
+                   "mouse-down 20 126"
+                   "mouse-move 25 126"
+                   "mouse-move 10 166"
+                   "mouse-up 10 166"
+                   "eval getSelection().setBaseAndExtent(s3.firstChild.firstChild,0,s3.lastChild.firstChild,3); ''"
+                   "mouse-move 5 206"
+                   "mouse-down 5 206"
+                   "mouse-move 10 206"
+                   "mouse-move 10 246"
+                   "mouse-up 10 246"
+                   "eval getSelection().setBaseAndExtent(s4.firstChild.firstChild,0,s4.lastChild,2); ''"
+                   "mouse-move 5 286"
+                   "mouse-down 5 286"
+                   "mouse-move 10 286"
+                   "mouse-move 10 346"
+                   "mouse-up 10 346"
+                   "eval getSelection().setBaseAndExtent(s5.firstChild,0,s5.lastChild.firstChild,2); ''"
+                   "mouse-move 5 386"
+                   "mouse-down 5 386"
+                   "mouse-move 10 386"
+                   "mouse-move 10 426"
+                   "mouse-up 10 426"
+                   "eval getSelection().setBaseAndExtent(s6.firstChild.firstChild,0,s6.lastChild.lastChild.firstChild,1); ''"
+                   "mouse-move 5 466"
+                   "mouse-down 5 466"
+                   "mouse-move 10 466"
+                   "mouse-move 100 506"
+                   "mouse-up 100 506"
+                   "eval getSelection().setBaseAndExtent(s7.firstChild.firstChild,0,s7.lastChild.firstChild,2); ''"
+                   "mouse-move 5 546"
+                   "mouse-down 5 546"
+                   "mouse-move 10 546"
+                   "mouse-move 10 586"
+                   "mouse-up 10 586"
+                   "eval [e1,e2,e3,e4,e5,e6,e7].map(e => e.innerHTML).join('\\n')"))))
+    (is-equal (list "x ne <b>two<br></b>thr y"
+                    "x ne<br>tw y"
+                    "<p style=\"margin:0\">x one</p><p style=\"margin:0\">two y</p>"
+                    "x aa<p style=\"margin: 0px;\">bb</p>cc y"
+                    "<div>x ab</div><div>cd y</div>"
+                    "xy<span style=\"color: rgb(255, 0, 0);\"> one</span><p style=\"margin: 0px; color: blue;\">two <i>i</i></p>"
+                    "x ab<h3 style=\"margin: 0px; font-size: 16px;\">cd</h3>y")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest dragging-text-into-and-out-of-a-frame
   ;; as Chrome (its log): the selected text is dragged from the page into
   ;; a textarea of a frame, and from the frame to a textarea of the page;
