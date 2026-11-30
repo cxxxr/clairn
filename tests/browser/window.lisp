@@ -1470,3 +1470,11 @@ String(n)"))))
       (is (< 120 (piece-x 1) 130))       ; 0.8 of 160 px
       (is (< 60 (piece-x 0.5d0) 70)))
     (let ((p (clairn.browser::progress-phase))) (is (<= 0 p 1)))))
+
+#-clysm
+(deftest block-aspect-ratio-and-flex-max-content
+  ;; aspect-ratio gives a block its height (or, with a definite height, its
+  ;; width); max-width: max-content limits a growing flex item
+  (let ((browser (open-test-browser "<body style='margin:0'><div id=a style='width:400px;aspect-ratio:4/1'></div><div id=b style='width:400px;aspect-ratio:4/1;padding:10px;box-sizing:border-box'></div><div id=c style='height:50px;aspect-ratio:2;float:left'></div><div style='display:flex;width:600px;clear:both'><span id=d style='flex:1;max-width:max-content'>abc</span><span id=e style='flex:1'>x</span></div>")))
+    (is-equal "100 100 100 true"
+              (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetWidth, d.offsetWidth < 100].join(' ')"))))

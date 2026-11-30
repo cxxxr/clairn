@@ -881,7 +881,7 @@ below the important ones (the values of a keyframe of an animation)."
       ;; reset the scratch vectors
       (dolist (i touched)
         (setf (svref cascaded i) nil (svref cascaded-ua i) nil))
-      (fix-up-style style parent root pseudo)
+      (fix-up-style style parent root pseudo element)
       ;; tables reset the -webkit- alignments (from <center> and align) to
       ;; start, as Chrome's StyleAdjuster does: they center the table, not its cells
       (when (and (not pseudo)
@@ -928,7 +928,24 @@ colors: it allows dark and not light (the preferred scheme is light)."
     (:inline-grid :grid)
     (t display)))
 
-(defun fix-up-style (style parent root pseudo)
+(defun layout-parent-display (element parent pseudo)
+  "The display of the box that contains the box of ELEMENT (of its
+pseudo-element when PSEUDO), PARENT being the style it inherits from: that
+of the nearest ancestor that is not display: contents."
+  (let ((display (svref parent +display+)))
+    (when (eq display :contents)
+      (let ((node (if pseudo element (clairn.dom:node-parent element))))
+        ;; (not for the child of a host, whose parent style is its slot's)
+        (when (and (clairn.dom:element-p node) (eq (clairn.dom:element-style node) parent))
+          (loop
+            (setf node (flat-tree-parent node))
+            (let ((style (and node (clairn.dom:element-style node))))
+              (unless style (return))
+              (setf display (svref style +display+))
+              (unless (eq display :contents) (return)))))))
+    display))
+
+(defun fix-up-style (style parent root pseudo &optional element)
   "Adjustments that depend on several properties."
   (declare (simple-vector style) (ignorable pseudo))
   ;; border and outline widths are 0 when the style is none or hidden
@@ -950,7 +967,12 @@ colors: it allows dark and not light (the preferred scheme is light)."
                 (member position '(:absolute :fixed))
                 (not (eq (svref style +float+) :none))
                 (and parent
-                     (member (svref parent +display+) '(:flex :inline-flex :grid :inline-grid))))
+                     ;; (the children of a display: contents child of a flex
+                     ;; or grid container are its items)
+                     (member (if element
+                                 (layout-parent-display element parent pseudo)
+                                 (svref parent +display+))
+                             '(:flex :inline-flex :grid :inline-grid))))
         (setf (svref style +display+) (blockify display)))))
   ;; display: -webkit-box with -webkit-line-clamp is a block whose lines are clamped
   (when (and (integerp (svref style +-webkit-line-clamp+))

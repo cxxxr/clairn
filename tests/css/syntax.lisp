@@ -345,3 +345,21 @@
     (is-equal "none" (cv d "b" "box-shadow"))
     (is-equal "rgba(0, 0, 0, 0)" (cv d "c" "background-color"))
     (is-equal "0px" (cv d "c" "border-top-width"))))
+
+(deftest align-attribute-hints
+  (let ((d (styled "<!doctype html><blockquote id=a align=center>x</blockquote><li id=b align=middle>x</li>
+<section id=c align=right>x</section><x-y id=d align=bogus>x</x-y><div id=e align=center>x</div>
+<h2 id=f align=center>x</h2><button id=g align=right>x</button>")))
+    (is-equal "center" (cv d "a" "text-align"))
+    (is-equal "center" (cv d "b" "text-align"))
+    (is-equal "right" (cv d "c" "text-align"))
+    (is-equal "start" (cv d "d" "text-align"))
+    (is-equal "-webkit-center" (cv d "e" "text-align"))
+    (is-equal "center" (cv d "f" "text-align"))
+    (is-equal "center" (cv d "g" "text-align"))))
+
+(deftest contents-children-blockified
+  (let ((d (styled "<!doctype html><div style='display:flex'><div style='display:contents'><div style='display:contents'><span id=a>x</span></div></div><span id=b>y</span></div><div style='display:contents'><span id=c>z</span></div>")))
+    (is-equal "block" (cv d "a" "display"))
+    (is-equal "block" (cv d "b" "display"))
+    (is-equal "inline" (cv d "c" "display"))))

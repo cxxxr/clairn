@@ -391,9 +391,25 @@ ELEMENT."
                           (add "vertical-align" :baseline))))
                   ((is "caption")
                    (when (string= lower "bottom") (add "caption-side" :bottom)))
-                  ((is "div" "p" "h1" "h2" "h3" "h4" "h5" "h6" "td" "th" "tr" "thead" "tbody"
+                  ;; (h1-h6 are as other elements in Chrome: center, not -webkit-center)
+                  ((is "div" "p" "td" "th" "tr" "thead" "tbody"
                        "tfoot" "col" "colgroup" "center" "legend")
-                   (add "text-align" (align-hint align)))))))
+                   (add "text-align" (align-hint align)))
+                  ;; (the form controls and marquee do not take it)
+                  ((is "button" "select" "textarea" "marquee"))
+                  (t
+                   ;; any other element (blockquote, section, li, span ...): the
+                   ;; value is a text-align keyword, "middle" is center (as Chrome
+                   ;; does; note.com's embedded tweets: <blockquote align=center>)
+                   (add "text-align"
+                        (if (string= lower "middle")
+                            :center
+                            (let ((k (find (strip-ascii-whitespace lower)
+                                           '("start" "end" "left" "right" "center" "justify"
+                                             "match-parent" "-webkit-center" "-webkit-left"
+                                             "-webkit-right" "-webkit-match-parent")
+                                           :test #'string=)))
+                              (and k (keyword-of k))))))))))
       (when (is "td" "th" "tr" "thead" "tbody" "tfoot" "col" "colgroup")
         (let ((valign (attr "valign")))
           (when valign

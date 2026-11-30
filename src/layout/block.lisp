@@ -74,16 +74,73 @@ is not a definite length."
     (when (< width min) (setf width min))
     width))
 
+(defun height-limits (box cb-height)
+  "The content heights that min-height and max-height of BOX give (NIL
+when not definite)."
+  (let ((style (box-style box))
+        (extra (vertical-edges box)))
+    (values (let ((v (sref style +min-height+)))
+              (and (not (keywordp v)) (content-size v cb-height extra style)))
+            (let ((v (sref style +max-height+)))
+              (and (not (keywordp v)) (content-size v cb-height extra style))))))
+
 (defun clamp-height (box height cb-height)
-  (let* ((style (box-style box))
-         (extra (vertical-edges box))
-         (max (let ((v (sref style +max-height+)))
-                (and (not (keywordp v)) (content-size v cb-height extra style))))
-         (min (let ((v (sref style +min-height+)))
-                (or (and (not (keywordp v)) (content-size v cb-height extra style)) 0d0))))
+  (multiple-value-bind (min max) (height-limits box cb-height)
     (when (and max (> height max)) (setf height max))
-    (when (< height min) (setf height min))
+    (let ((min (or min 0d0)))
+      (when (< height min) (setf height min)))
     height))
+
+;;; ---- aspect-ratio of boxes that are not replaced
+
+(defun box-aspect-ratio (box)
+  "The ratio (width / height) that the aspect-ratio property gives the
+non-replaced BOX, or NIL."
+  (let ((style (box-style box)))
+    (and style
+         (not (member (box-kind box) '(:replaced :inline-replaced)))
+         (let ((ratio (sref style +aspect-ratio+)))
+           (and (realp ratio) (plusp ratio) ratio)))))
+
+(defun ratio-content-height (box content-width ratio)
+  "The content height that RATIO gives BOX for CONTENT-WIDTH (the ratio
+is of the border box with box-sizing: border-box)."
+  (if (border-box-p (box-style box))
+      (max 0d0 (- (/ (+ content-width (horizontal-edges box)) ratio) (vertical-edges box)))
+      (/ content-width ratio)))
+
+(defun ratio-content-width (box content-height ratio)
+  "The content width that RATIO gives BOX for CONTENT-HEIGHT."
+  (if (border-box-p (box-style box))
+      (max 0d0 (- (* (+ content-height (vertical-edges box)) ratio) (horizontal-edges box)))
+      (* content-height ratio)))
+
+(defun ratio-width (box cb-height)
+  "For BOX with aspect-ratio and an automatic width: the content width
+that its definite height gives, or NIL."
+  (let ((ratio (box-aspect-ratio box)))
+    (when ratio
+      (let ((height (specified-height box cb-height)))
+        (and height (ratio-content-width box (clamp-height box height cb-height) ratio))))))
+
+(defun ratio-height (box)
+  "For BOX with aspect-ratio and an automatic height (its width is set):
+the content height that the ratio gives, or NIL.  (Not when a flex or
+grid container sets the height.)"
+  (let ((ratio (box-aspect-ratio box)))
+    (and ratio
+         (not (and *imposed-height* (eq (car *imposed-height*) box)))
+         (ratio-content-height box (max 0d0 (box-content-width box)) ratio))))
+
+(defun ratio-final-height (box ratio-height content-height)
+  "The height of a box whose height comes from its aspect-ratio: it grows
+to its content unless it is a scroll container or has a min-height."
+  (let ((style (box-style box)))
+    (if (and (> content-height ratio-height)
+             (member (sref style +overflow-y+) '(:visible :clip))
+             (eq (sref style +min-height+) :auto))
+        content-height
+        ratio-height)))
 
 (defvar *imposed-height* nil
   "(box . height): the content height of that box is set by its flex or
@@ -366,7 +423,7 @@ container, where a default margin counts as 0."
 (defun block-auto-width-p (box)
   (eq (sref (box-style box) +width+) :auto))
 
-(defun layout-block-width (box cb-width)
+(defun layout-block-width (box cb-width &optional cb-height)
   "Set the width and horizontal margins of the block-level BOX in normal
 flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
   (let* ((style (box-style box))
@@ -375,15 +432,18 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
          (margin-left-auto (eq (sref style +margin-left+) :auto))
          (margin-right-auto (eq (sref style +margin-right+) :auto))
          (width (cond ((eq width-value :auto)
-                       ;; (a text field does not fill its container)
-                       (and (getf (box-plist box) :field-size) (text-field-width box)))
+                       ;; (a text field does not fill its container; aspect-ratio
+                       ;; with a definite height gives the width)
+                       (if (getf (box-plist box) :field-size)
+                           (text-field-width box)
+                           (ratio-width box cb-height)))
                       ((keywordp width-value)
                        (intrinsic-keyword-width box width-value cb-width))
                       (t (content-size width-value cb-width edges style)))))
     (cond
       ((null width)
        (setf width (max 0d0 (- cb-width edges (box-margin-left box) (box-margin-right box))))
-       (let ((clamped (clamp-width box width cb-width)))
+       (let ((clamped (clamp-width box (ratio-limited-width box width cb-height) cb-width)))
          (unless (= clamped width)
            (setf width clamped)
            (distribute-auto-margins box width cb-width margin-left-auto margin-right-auto))))
@@ -392,6 +452,17 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
        (distribute-auto-margins box width cb-width margin-left-auto margin-right-auto)))
     (setf (box-width box) (+ width edges))
     box))
+
+(defun ratio-limited-width (box width cb-height)
+  "WIDTH (content box) of BOX with aspect-ratio and an automatic height,
+limited by what its min-height and max-height give through the ratio."
+  (let ((ratio (box-aspect-ratio box)))
+    (if (and ratio (null (specified-height box cb-height)))
+        (multiple-value-bind (min max) (height-limits box cb-height)
+          (when max (setf width (min width (ratio-content-width box max ratio))))
+          (when min (setf width (max width (ratio-content-width box min ratio))))
+          width)
+        width)))
 
 (defun distribute-auto-margins (box width cb-width left-auto right-auto)
   (let ((free (- cb-width width (horizontal-edges box)
@@ -520,7 +591,7 @@ below the legend; the border is drawn through its middle, around it)."
          (new-bfc (establishes-bfc-p box))
          (shift 0d0))
     (resolve-edges box cb-width)
-    (layout-block-width box cb-width)
+    (layout-block-width box cb-width cb-height)
     (place-rendered-legend box)
     (setf (getf (box-plist box) :float-shift) nil)
     (when (and new-bfc fctx)
@@ -530,6 +601,7 @@ below the legend; the border is drawn through its middle, around it)."
     (let* ((own-fctx (if (or new-bfc (null fctx)) (make-float-context) fctx))
            (content-width (box-content-width box))
            (height (specified-height box cb-height))
+           (ratio-height (and (null height) (ratio-height box)))
            ;; BFC coordinates of this box's content box
            (cx (if new-bfc
                    (box-content-x box)
@@ -539,15 +611,18 @@ below the legend; the border is drawn through its middle, around it)."
                    (+ bfc-y shift (box-content-y box))))
            (content-height
              (layout-block-contents box content-width
-                                    (and height (clamp-height box height cb-height))
+                                    (let ((h (or height ratio-height)))
+                                      (and h (clamp-height box h cb-height)))
                                     own-fctx cx cy)))
       (when new-bfc
         ;; a BFC root grows to contain its floats
         (setf content-height (max content-height (- (floats-bottom own-fctx)
                                                     (box-content-y box)))))
-      (let ((final (clamp-height box (or height (if (size-contained-p box t)
-                                                     0d0
-                                                     content-height))
+      (let ((final (clamp-height box (cond (height)
+                                           (ratio-height
+                                            (ratio-final-height box ratio-height content-height))
+                                           ((size-contained-p box t) 0d0)
+                                           (t content-height))
                                  cb-height)))
         (setf (box-height box) (+ final (vertical-edges box))
               (box-scroll-height box) (max content-height final))
@@ -687,9 +762,10 @@ shrinks to fit when auto.  Sets its size and margins; not its position."
          (let* ((edges (horizontal-edges box))
                 (width-value (sref style +width+))
                 (width (cond ((eq width-value :auto)
-                              (shrink-to-fit-width
-                               box (max 0d0 (- available edges (box-margin-left box)
-                                               (box-margin-right box)))))
+                              (or (ratio-width box cb-height)
+                                  (shrink-to-fit-width
+                                   box (max 0d0 (- available edges (box-margin-left box)
+                                                   (box-margin-right box))))))
                              ((keywordp width-value)
                               (intrinsic-keyword-width box width-value available))
                              (t (or (content-size width-value cb-width edges style)
@@ -715,14 +791,18 @@ its height."
   (place-rendered-legend box)
   (let* ((fctx (make-float-context))
          (height (specified-height box cb-height))
+         (ratio-height (and (null height) (ratio-height box)))
          (content-height
            (layout-block-contents box content-width
-                                  (and height (clamp-height box height cb-height))
+                                  (let ((h (or height ratio-height)))
+                                    (and h (clamp-height box h cb-height)))
                                   fctx (box-content-x box) (box-content-y box))))
     (setf content-height (max content-height (- (floats-bottom fctx) (box-content-y box))))
-    (let ((final (clamp-height box (or height (if (size-contained-p box t)
-                                                   0d0
-                                                   content-height))
+    (let ((final (clamp-height box (cond (height)
+                                         (ratio-height
+                                          (ratio-final-height box ratio-height content-height))
+                                         ((size-contained-p box t) 0d0)
+                                         (t content-height))
                                cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))
             (box-scroll-height box) (max content-height final))
