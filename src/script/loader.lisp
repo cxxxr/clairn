@@ -177,10 +177,27 @@
            ((null src)
             (let ((text (text-content element)))
               (when (plusp (length text))
+                (await-script-blocking-sheets)
                 (run-classic-script element text (inline-script-name element)))))
            ((has-attribute element "async") (push element (wdata :async-scripts)))
            ((has-attribute element "defer") (push element (wdata :deferred-scripts)))
-           (t (run-external-script element))))))))
+           (t (await-script-blocking-sheets)
+              (run-external-script element))))))))
+
+(defun await-script-blocking-sheets ()
+  "A parser-inserted classic script is about to run: as Chrome, the style
+sheets of the <link>s inserted before it (SHEET-OWNER-CONNECTED keeps them
+in (WDATA :SHEET-LINKS)) that are not loaded yet, script-blocking style
+sheets, are loaded first, so that the script sees them (document.styleSheets,
+getComputedStyle)."
+  (let ((links (wdata :sheet-links)))
+    (when links
+      (setf (wdata :sheet-links) '())
+      (when (some (lambda (link)
+                    (and (connected-p link) (sheet-owner-p link)
+                         (not (getf (node-plist link) :sheet-cache))))
+                  links)
+        (funcall (host-load-style-sheets (window-host *window*)))))))
 
 (defun run-pending-script (element)
   (when (connected-p element)

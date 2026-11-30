@@ -321,6 +321,26 @@ return true; else NIL (the page is to be laid out again)."
         (clairn.script:notify-layout-done (page-window page)))
       t)))
 
+(defun page-load-sheets (page)
+  "When the style sheets of PAGE changed, fetch and parse them again (the
+styles are then to be computed again)."
+  (when (and (page-engine page) (page-sheets-dirty page))
+    (let ((document (page-document page))
+          (start (clairn.platform:current-time-ms)))
+      (setf (page-sheets-dirty page) nil)
+      (clairn.css:engine-set-author-sheets
+       (page-engine page)
+       (append (collect-stylesheets document)
+               (and (page-window page)
+                    (clairn.script:with-window ((page-window page))
+                      (clairn.script:document-adopted-stylesheets document)))))
+      (remf (page-data page) :selector-attributes)
+      (remf (page-data page) :sheet-features)
+      ;; (all the styles are computed again, not only those of some roots)
+      (remf (page-data page) :style-dirty-by-roots)
+      (note-time page :sheets start)
+      (setf (page-style-dirty page) t))))
+
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
   (ensure-animation-hook page)
@@ -337,19 +357,7 @@ return true; else NIL (the page is to be laid out again)."
     (unwind-protect
          (let ((document (page-document page))
                (sheets-dirty (page-sheets-dirty page)))
-           (when (page-sheets-dirty page)
-             (setf (page-sheets-dirty page) nil)
-             (let ((start (clairn.platform:current-time-ms)))
-               (clairn.css:engine-set-author-sheets
-                (page-engine page)
-                (append (collect-stylesheets document)
-                        (and (page-window page)
-                             (clairn.script:with-window ((page-window page))
-                               (clairn.script:document-adopted-stylesheets document)))))
-               (remf (page-data page) :selector-attributes)
-               (remf (page-data page) :sheet-features)
-               (note-time page :sheets start))
-             (setf (page-style-dirty page) t))
+           (page-load-sheets page)
            (cond
              ((page-style-dirty page)
               ;; (when only the styles of elements were to be computed
@@ -745,6 +753,7 @@ scrolls smoothly is put back and goes there in the next frames
                          (clairn.layout:apply-sticky-positions
                           (page-boxes page) (page-scroll-y page) (page-scroll-x page)))))
      :invalidate (lambda (kind node &optional detail) (page-invalidate page kind node detail))
+     :load-style-sheets (lambda () (unless (page-flushing page) (page-load-sheets page)))
      :element-rect (lambda (element)
                      ;; (the style sheets, for the elements of an inline <svg>)
                      (let ((*svg-css-engine* (page-engine page)))

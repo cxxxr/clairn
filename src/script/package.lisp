@@ -96,6 +96,9 @@
 nothing, so that a window works without a browser."
   ;; layout must be up to date now (called before a layout-dependent answer)
   (flush-layout (lambda ()))
+  ;; (): the style sheets of the document that are to be loaded are loaded
+  ;; now (a parser-inserted classic script waits for them)
+  (load-style-sheets (lambda ()))
   ;; (kind node &optional detail): the page changed.  KIND: :tree :style :text
   ;; :sheets :state :control :viewport :scroll, and :attribute (DETAIL: its name)
   (invalidate (lambda (kind node &optional detail) (declare (ignore kind node detail))))

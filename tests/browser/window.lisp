@@ -846,6 +846,14 @@ shown as they end."
     (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
 
 #-clysm
+(deftest a-classic-script-waits-for-the-style-sheets-before-it
+  ;; as Chrome: a parser-inserted classic script runs once the style sheets
+  ;; of the links before it are loaded (script-blocking style sheets)
+  (let ((browser (open-test-browser "<!doctype html><link rel=stylesheet href='data:text/css,p{color:red}'><p id=p>x</p><script>window.seen = document.styleSheets.length + ',' + document.styleSheets[0].href.slice(0, 8) + ',' + getComputedStyle(p).color</script><link rel=stylesheet href='data:text/css,p{color:blue}'><script>window.seen2 = document.styleSheets.length + ',' + getComputedStyle(p).color</script>")))
+    (is-equal "1,data:tex,rgb(255, 0, 0)" (browser-js browser "seen"))
+    (is-equal "2,rgb(0, 0, 255)" (browser-js browser "seen2"))))
+
+#-clysm
 (deftest a-srcdoc-frame-measures-its-viewport
   ;; as Chrome: a srcdoc document is in no-quirks mode, so its root's
   ;; clientHeight is the frame's viewport, also read from the parent

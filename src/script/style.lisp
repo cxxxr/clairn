@@ -713,6 +713,10 @@ the element under :SHEET-CACHE as (key . sheet)."
 
 (defun sheet-owner-connected (element)
   (invalidate :sheets element)
+  ;; (a link whose sheet a parser-inserted script waits for)
+  (when (and (string= (element-local-name element) "link") (window-parser *window*)
+             (eq (node-owner element) (window-document *window*)))
+    (push element (wdata :sheet-links)))
   (when (and (string= (element-local-name element) "link") (link-loads-p element)
              (or (not (window-parser *window*)) (has-attribute element "onload")))
     (let ((href (get-attribute element "href")))
