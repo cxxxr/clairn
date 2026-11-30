@@ -668,9 +668,16 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
   (cond ((box-lines box)
          (line-baseline (lastcar (box-lines box))))
         (t
+         ;; (as Chrome: a flex, grid or table child gives its baseline, a
+         ;; block child that clips its overflow none)
          (dolist (child (reverse (box-children box)) nil)
-           (when (and (in-flow-block-p child) (member (box-kind child) '(:block)))
-             (let ((inner (last-baseline-of child)))
+           (when (in-flow-block-p child)
+             (let ((inner (case (box-kind child)
+                            (:block
+                             (and (eq (sref (box-style child) +overflow-x+) :visible)
+                                  (last-baseline-of child)))
+                            ((:flex :grid :table)
+                             (or (box-baseline child) (box-first-baseline child))))))
                (when inner (return (+ (box-y child) inner)))))))))
 
 ;;; ---- ruby
