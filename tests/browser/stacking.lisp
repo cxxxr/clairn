@@ -204,3 +204,29 @@
     ;; author background: the inset border (not the thin line) around it
     (is-equal #xFFFF00 (page-pixel browser 5 85))
     (is (/= #xFFFFFF (page-pixel browser 1 81)))))
+
+#-clysm
+(deftest z-index-and-opacity-of-inline-boxes
+  ;; an inline box that is positioned or makes a stacking context is a
+  ;; layer: its z-index takes it over a later positioned box, a negative
+  ;; one under the blocks of its stacking context, and its opacity is
+  ;; that of its fragments
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font-size:20px;line-height:20px'>
+<p style='margin:0'><span id=over style='position:relative;z-index:2;background:#f00;color:#f00'>XXXX</span></p>
+<div id=later style='position:relative;z-index:1;margin-top:-10px;height:50px;background:#00f'></div>
+<div id=green style='background:#0f0;height:40px'><span id=under style='position:relative;z-index:-1;background:#f00;color:#f00'>XXXX</span></div>
+<div style='height:40px'><span id=half style='opacity:0.5;background:#000;color:#000'>XXXX</span> <span id=gone style='opacity:0;background:#f00;color:#f00'>XXXX</span></div>")))
+    ;; the span over the later box (y 10..60)
+    (is-equal "over" (element-at browser 5 15))
+    (is-equal #xFF0000 (page-pixel browser 5 15))
+    (is-equal "later" (element-at browser 5 40))
+    ;; the green box is at y 60..100: over the span with z-index -1
+    (is-equal "green" (element-at browser 5 70))
+    (is-equal #x00FF00 (page-pixel browser 5 70))
+    ;; y 100..140: half transparent black on white, and nothing
+    (is-equal "half" (element-at browser 5 110))
+    (let ((red (ash (page-pixel browser 5 110) -16)))
+      (is (<= #x70 red #x90)))
+    (is-equal "gone" (element-at browser 80 110))
+    (is-equal #xFFFFFF (page-pixel browser 80 110))))

@@ -306,13 +306,15 @@ and the box itself (see STACKING-LAYERS)."
                (and (box-style box)
                     (not (member (box-kind box) '(:text :br :marker :inline)))
                     (not (eq (sref (box-style box) +float+) :none))))
-             (hit-lines (box cx cy)
-               ;; the text and the inline boxes of BOX's own lines
+             (hit-lines (box cx cy &optional layer)
+               ;; the text and the inline boxes of BOX's own lines (those
+               ;; that the inline box LAYER paints, when it is given)
                (dolist (line (reverse (box-lines box)) nil)
                  (let ((found
                          (or (dolist (frag (reverse (line-fragments line)) nil)
                                (let ((fbox (frag-box frag)))
-                                 (case (frag-kind frag)
+                                 (case (and (eq (fragment-layer frag) layer)
+                                            (frag-kind frag))
                                    (:atomic
                                     (unless (layered-box-p fbox)
                                       (let ((found (hit-box fbox (+ cx (box-x fbox))
@@ -334,6 +336,7 @@ and the box itself (see STACKING-LAYERS)."
                                (dolist (frag (reverse (line-fragments line)))
                                  (let ((fbox (frag-box frag)))
                                    (when (and (eq (frag-kind frag) :inline)
+                                              (eq (fragment-layer frag) layer)
                                               (inside (+ cx (frag-x frag)) (+ cy (frag-y frag))
                                                       (frag-width frag) (frag-height frag))
                                               (hittable fbox)
@@ -354,11 +357,11 @@ and the box itself (see STACKING-LAYERS)."
                   (let ((found
                           (cond
                             ((member (box-kind child) '(:text :br :marker)) nil)
+                            ((layered-box-p child) nil) ; a layer of the stacking context
                             ((eq (box-kind child) :inline)
                              ;; (the boxes inside an inline box are placed
                              ;; relative to the same container)
                              (hit-phase child cx cy which))
-                            ((layered-box-p child) nil) ; a layer of the stacking context
                             ((floating child)
                              (and (eq which :float)
                                   (hit-box child (+ cx (box-x child)) (+ cy (box-y child)))))
@@ -409,12 +412,21 @@ and the box itself (see STACKING-LAYERS)."
                  ;; (nothing outside the clip property's rectangle is hit)
                  (when (and cx (not (inside (+ bx cx) (+ by cy) cw ch)))
                    (return-from hit-untransformed-box nil)))
-               (let ((in (inside bx by (box-width box) (box-height box)))
-                     (context (stacking-context-p box)))
+               (let* ((inline (eq (box-kind box) :inline))
+                      ;; (an inline box layer: BX, BY is its container's
+                      ;; border box; its fragments are hit with its lines)
+                      (in (and (not inline)
+                               (inside bx by (box-width box) (box-height box))))
+                      (context (stacking-context-p box)))
                  (multiple-value-bind (negative others)
                      (if context (stacking-layers box) (values '() '()))
                    (or (hit-layers others box bx by)
-                       (unless (and (box-clips-p box) (not in))
+                       (and inline (box-container box)
+                            (or (hit-lines (box-container box) bx by box)
+                                (hit-phase box bx by :inline)
+                                (hit-phase box bx by :float)
+                                (hit-phase box bx by :block)))
+                       (unless (or inline (and (box-clips-p box) (not in)))
                          (or (and in *frame-hit-test*
                                   (member (box-kind box) '(:replaced :inline-replaced))
                                   (element-p (box-node box))

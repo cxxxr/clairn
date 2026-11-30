@@ -32,7 +32,7 @@
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:scroll-container-at
-   #:box-scrollable-p #:stacking-context-p #:layered-box-p #:box-paint-children #:stacking-layers #:layer-placement
+   #:box-scrollable-p #:stacking-context-p #:layered-box-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement
    #:text-position-at #:text-selection-rects #:control-text-index
    #:control-selection-rects #:text-node-rects #:element-rects
    #:control-input-type #:control-checked-p #:control-value-string #:listbox-rows

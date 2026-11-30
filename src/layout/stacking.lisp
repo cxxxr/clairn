@@ -61,8 +61,19 @@ order, but for a flex or grid container order-modified document order
       ;; (the boxes of the top layer: modal dialogs and their ::backdrop)
       ((getf (box-plist box) :top-layer) t)
       ((or (null style) (null (box-node box))
-           (member (box-kind box) '(:text :marker :br :inline)))
+           (member (box-kind box) '(:text :marker :br)))
        nil)
+      ((eq (box-kind box) :inline)
+       ;; (transform, contain, clip-path and mask do not apply to an
+       ;; inline box, or are not painted on one)
+       (let ((z (sref style +z-index+)))
+         (or (and (integerp z) (not (eq (sref style +position+) :static)))
+             (member (sref style +position+) '(:fixed :sticky))
+             (let ((opacity (sref style +opacity+)))
+               (and (realp opacity) (< opacity 1)))
+             (eq (sref style +isolation+) :isolate)
+             (not (member (sref style +mix-blend-mode+) '(:normal nil)))
+             (raw-mentions-p (sref style +will-change+) '(:opacity :z-index :isolation)))))
       (t
        (let ((position (sref style +position+))
              (z (sref style +z-index+))
@@ -84,13 +95,24 @@ order, but for a flex or grid container order-modified document order
 
 (defun layered-box-p (box)
   "True when BOX is painted with the layers of a stacking context: it is
-positioned or makes a stacking context itself.  (Inline boxes are painted
-with their lines.)"
+positioned or makes a stacking context itself.  (A layer that is an
+inline box is painted from the fragments of its container's lines that
+are its own: FRAGMENT-LAYER.)"
   (let ((style (box-style box)))
     (and style (box-node box)
-         (not (member (box-kind box) '(:text :marker :br :viewport :inline)))
+         (not (member (box-kind box) '(:text :marker :br :viewport)))
          (or (not (eq (sref style +position+) :static))
              (stacking-context-p box)))))
+
+(defun fragment-layer (frag)
+  "The inline box that is a layer (LAYERED-BOX-P) and paints the fragment
+FRAG of a line: the innermost such box around it, up to the container of
+the line; NIL when the container paints it with its lines.  (An atomic
+inline that is a layer itself is painted by its own.)"
+  (let ((box (frag-box frag)))
+    (do ((b (if (eq (frag-kind frag) :inline) box (box-parent box)) (box-parent b)))
+        ((or (null b) (not (eq (box-kind b) :inline))) nil)
+      (when (layered-box-p b) (return b)))))
 
 (defun box-layer-z (box)
   "The z-index that orders the layer BOX in its stacking context."
@@ -162,4 +184,8 @@ viewport, or a transformed box ...: FIXED-CONTAINING-BLOCK-P)."
             (push (list c x y) clips)
             (multiple-value-bind (sx sy) (box-scroll-offset c)
               (decf x sx) (decf y sy)))))
-      (values (+ x (box-x box)) (+ y (box-y box)) (nreverse clips)))))
+      ;; (an inline box: the origin of its container, which its fragments
+      ;; are placed in)
+      (if (eq (box-kind box) :inline)
+          (values x y (nreverse clips))
+          (values (+ x (box-x box)) (+ y (box-y box)) (nreverse clips))))))

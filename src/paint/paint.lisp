@@ -917,6 +917,36 @@ room; what a clipping box clips is left out.)"
                               (push (list child cx cy) stack)))))))))))
     (values x0 y0 x1 y1)))
 
+(defun inline-ink-extent (box)
+  "The rectangle that what is painted of the inline box BOX can cover,
+relative to the border box of its container: x0 y0 x1 y1."
+  (let ((x0 nil) (y0 0d0) (x1 0d0) (y1 0d0)
+        (stack (list box))
+        ;; (glyphs that reach out of their fragment)
+        (margin 8d0))
+    (flet ((note (x y w h)
+             (if x0
+                 (setf x0 (min x0 x) y0 (min y0 y) x1 (max x1 (+ x w)) y1 (max y1 (+ y h)))
+                 (setf x0 x y0 y x1 (+ x w) y1 (+ y h)))))
+      (loop while stack
+            do (let ((b (pop stack)))
+                 (case (box-kind b)
+                   ((:inline :text)
+                    (dolist (f (box-fragments b))
+                      (note (frag-x f) (frag-y f) (frag-width f) (frag-height f)))
+                    (when (eq (box-kind b) :inline)
+                      (dolist (child (box-children b)) (push child stack))))
+                   ((:br :marker))
+                   (t
+                    (if (box-paint-transform b)
+                        (note (box-x b) (box-y b) (box-width b) (box-height b))
+                        (multiple-value-bind (cx0 cy0 cx1 cy1) (ink-extent b)
+                          (note (+ (box-x b) cx0) (+ (box-y b) cy0)
+                                (- cx1 cx0) (- cy1 cy0))))))))
+      (if x0
+          (values (- x0 margin) (- y0 margin) (+ x1 margin) (+ y1 margin))
+          (values 0d0 0d0 0d0 0d0)))))
+
 (defun paint-layers (layers context x y)
   "Paint the LAYERS of the stacking context CONTEXT, whose border box is
 at X, Y, each inside the boxes that clip it."
@@ -931,8 +961,10 @@ at X, Y, each inside the boxes that clip it."
 
 (defun paint-atomic (box x y)
   "Paint BOX and everything in it; its border box is at X, Y.  When it
-makes a stacking context, its layers too."
+makes a stacking context, its layers too.  (For an inline box, X, Y is
+the border box of its container.)"
   (let* ((style (box-style box))
+         (inline (eq (box-kind box) :inline))
          (context (stacking-context-p box))
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
@@ -961,21 +993,23 @@ makes a stacking context, its layers too."
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
         ;; the box and everything in it are drawn with the opacity
         (setf translucent t)
-        (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+        (multiple-value-bind (x0 y0 x1 y1)
+            (if inline (inline-ink-extent box) (ink-extent box))
           (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
                 nil opacity)))
-      (when (and style (gradient-mask-p style))
+      (when (and style (not inline) (gradient-mask-p style))
         ;; the box and everything in it show through the gradient's alpha,
         ;; inside the border box (mask-clip: border-box)
         (setf masked t)
         (emit :layer x y (box-width box) (box-height box) nil 1
               (first (sref style +mask-image+))))
-      (paint-box-decorations box x y)
-      (paint-control box x y)
+      (unless inline                    ; (its fragments have them)
+        (paint-box-decorations box x y)
+        (paint-control box x y))
       ;; the box's own outline is outside its clip: painted at the end
       (setf own-outline *outlines* *outlines* '())
       (paint-layers negative box x y)
-      (let ((clip (and style (clips-p style) (not (eq (box-kind box) :viewport))
+      (let ((clip (and style (not inline) (clips-p style) (not (eq (box-kind box) :viewport))
                        (not (getf (box-plist box) :no-clip)))))
         (let ((end (and clip (emit-clip box x y))))
           ;; the content of a scroll container is shifted by its scroll position
@@ -983,6 +1017,14 @@ makes a stacking context, its layers too."
             (let ((x (- x sx)) (y (- y sy)))
               (cond ((member (box-kind box) '(:replaced :inline-replaced))
                      (paint-replaced box x y))
+                    (inline
+                     ;; what is inside it that is not inline: in its
+                     ;; container's coordinates too; then its fragments
+                     (paint-contents box x y :backgrounds)
+                     (paint-contents box x y :floats)
+                     (let ((container (box-container box)))
+                       (when container (paint-lines container x y box)))
+                     (paint-contents box x y :inline))
                     (t
                      (paint-contents box x y :backgrounds)
                      (when (getf (box-plist box) :collapsed-borders)
@@ -1063,14 +1105,16 @@ is taller than it."
        (when (and (eq phase :backgrounds) (getf (box-plist child) :collapsed-borders))
          (paint-collapsed-borders child cx cy))))))
 
-(defun paint-lines (box x y)
+(defun paint-lines (box x y &optional layer)
+  "Paint the lines of BOX (border box at X, Y): the fragments that the
+inline box LAYER paints, or with LAYER NIL those that BOX paints."
   (dolist (line (box-lines box))
     ;; backgrounds and borders of inline boxes first, then text and atomics
     (dolist (frag (line-fragments line))
-      (when (eq (frag-kind frag) :inline)
+      (when (and (eq (frag-kind frag) :inline) (eq (fragment-layer frag) layer))
         (paint-inline-fragment frag x y)))
     (dolist (frag (line-fragments line))
-      (case (frag-kind frag)
+      (case (and (eq (fragment-layer frag) layer) (frag-kind frag))
         (:text (if (eq (box-kind (frag-box frag)) :marker)
                    (paint-text-fragment frag x y)
                    (paint-text-fragment frag x y)))
