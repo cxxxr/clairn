@@ -109,6 +109,8 @@
 (defun engine-invalidate (engine)
   "Forget the rule index (after sheets or the viewport changed)."
   (setf (engine-index engine) nil)
+  ;; (the scripts may have changed the keyframes of a @keyframes rule)
+  (clrhash (engine-keyframes-cache engine))
   (incf (engine-generation engine)))
 
 (defun engine-set-author-sheets (engine sheets)

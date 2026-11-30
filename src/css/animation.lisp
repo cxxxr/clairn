@@ -39,6 +39,9 @@
           animation-computed-timing animation-relevant-p animation-effect-end
           element-animations document-animations animation-by-id
           animation-keyframes-for-script animation-current-values
+          keyframes-rule-p keyframe-rule-p keyframe-rules keyframes-rule-name
+          keyframe-rule-percentages keyframe-rule-key-text set-keyframe-rule-key
+          keyframe-key-percentages parse-keyframe-rule
           update-animations interpolate-property scroll-timeline-changes))
 
 (defparameter +forever+ 1d100 "An unending time or iteration count.")
@@ -176,28 +179,91 @@ then in the document), or NIL."
     (or (and *shadow-scope-index* (find-in *shadow-scope-index*))
         (find-in (ensure-index engine)))))
 
-(defun keyframe-selector-offsets (sheet rule)
-  "The offsets (0 to 1) of the keyframe selector of RULE, or NIL when it is invalid."
-  (let* ((range (style-rule-selector-tokens rule))
-         (values (and (consp range)
-                      (parse-component-values (stylesheet-tokens sheet) (car range) (cdr range))))
-         (offsets '()))
-    (dolist (part (split-on-comma values) (nreverse offsets))
+(defun keyframe-key-percentages (values)
+  "The percentages (0 to 100) of the keyframe selector of the component
+VALUES (\"from, 50%\"), or NIL when it is invalid."
+  (let ((result '()))
+    (dolist (part (split-on-comma values) (nreverse result))
       (let ((v (single (split-on-ws part))))
-        (cond ((ident-is v "from") (push 0d0 offsets))
-              ((ident-is v "to") (push 1d0 offsets))
-              ((and (token-percentage-p v) (<= 0 (cdr v) 100))
-               (push (/ (dfloat (cdr v)) 100d0) offsets))
+        (cond ((ident-is v "from") (push 0 result))
+              ((ident-is v "to") (push 100 result))
+              ((and (token-percentage-p v) (<= 0 (cdr v) 100)) (push (cdr v) result))
               (t (return nil)))))))
+
+(defun keyframe-rule-percentages (rule)
+  "The percentages of the keyframe RULE (a style rule in @keyframes; they are
+kept in its selector slot), or NIL when its selector is invalid."
+  (let ((cached (style-rule-selectors rule)))
+    (if (eq cached :unparsed)
+        (setf (style-rule-selectors rule)
+              (let ((range (style-rule-selector-tokens rule)))
+                (and (consp range)
+                     (keyframe-key-percentages
+                      (parse-component-values (stylesheet-tokens (rule-sheet rule))
+                                              (car range) (cdr range))))))
+        cached)))
+
+(defun keyframe-rule-key-text (rule)
+  "keyText: the percentages of the keyframe RULE (\"0%, 100%\")."
+  (format nil "~{~A%~^, ~}" (mapcar #'format-px (keyframe-rule-percentages rule))))
+
+(defun set-keyframe-rule-key (rule text)
+  "Give the keyframe RULE the selector TEXT; NIL when it is invalid."
+  (let ((percentages (keyframe-key-percentages (component-values-from-string text))))
+    (and percentages (setf (style-rule-selectors rule) percentages))))
+
+(defun keyframes-rule-p (rule)
+  (and (at-rule-p rule)
+       (member (at-rule-name rule) '("keyframes" "-webkit-keyframes") :test #'string=)))
+
+(defun keyframe-rule-p (rule)
+  "True when RULE is a keyframe (a rule in @keyframes)."
+  (and (style-rule-p rule) (rule-parent rule) (keyframes-rule-p (rule-parent rule))))
+
+(defun valid-keyframe-rule-p (rule)
+  (and (style-rule-p rule) (keyframe-rule-percentages rule) t))
+
+(defun drop-important-declarations (rule)
+  ;; (a keyframe ignores the declarations with !important)
+  (setf (style-rule-%declarations rule)
+        (remove-if #'decl-important (style-rule-declarations rule))))
+
+(defun keyframe-rules (rule)
+  "The keyframe rules of the @keyframes RULE (parsed on first use; those
+with an invalid selector are dropped, as Chrome does)."
+  (let ((sheet (rule-sheet rule)) (body (at-rule-body rule)))
+    (when (and sheet body)
+      (setf (at-rule-body rule) nil
+            (at-rule-rules rule)
+            (let ((rules (remove-if-not
+                          #'valid-keyframe-rule-p
+                          (parse-rule-list sheet (stylesheet-tokens sheet) (car body) (cdr body)
+                                           rule nil))))
+              (mapc #'drop-important-declarations rules)
+              rules)))
+    (at-rule-rules rule)))
+
+(defun parse-keyframe-rule (text parent)
+  "The keyframe rule of the CSS TEXT (\"50% { opacity: 0 }\") to be put in the
+@keyframes rule PARENT, or NIL when it is not one."
+  (let* ((sheet (rule-sheet parent))
+         (parsed (parse-stylesheet text :url (and sheet (stylesheet-url sheet))))
+         (rules (stylesheet-rules parsed)))
+    (when (and rules (null (rest rules)) (valid-keyframe-rule-p (first rules)))
+      (setf (rule-parent (first rules)) parent)
+      (drop-important-declarations (first rules))
+      (first rules))))
 
 (defun parse-keyframes-rule (rule)
   "The keyframes of the @keyframes RULE, sorted by offset; those of the same
 offset and easing are merged (the later declarations win)."
-  (let ((sheet (rule-sheet rule)) (body (at-rule-body rule)) (frames '()))
-    (when (and sheet body)
-      (dolist (r (parse-rule-list sheet (stylesheet-tokens sheet) (car body) (cdr body) rule nil))
+  (let ((sheet (rule-sheet rule)) (frames '()))
+    (when sheet
+      (dolist (r (keyframe-rules rule))
         (when (style-rule-p r)
-          (let ((offsets (keyframe-selector-offsets sheet r)) (easing nil) (decls '())
+          (let ((offsets (mapcar (lambda (p) (/ (dfloat p) 100d0))
+                                 (keyframe-rule-percentages r)))
+                (easing nil) (decls '())
                 (vars '()))
             (dolist (d (style-rule-declarations r))
               (cond ((decl-important d))
@@ -582,6 +648,7 @@ nearer one)."
   (name "")                  ; animation-name, the transitioned property, or the id
   (position 0)               ; CSS animations: the index in animation-name
   (rule nil)                 ; CSS animations: the @keyframes rule
+  (rule-frames nil)          ; CSS animations: the keyframes the rule gave
   (frames '())               ; KEYFRAMEs
   (keyframe-easing nil)      ; the easing of the keyframes that give none
   ;; transitions
@@ -1134,16 +1201,23 @@ there: its element is display: none, or a ::before or ::after has no content."
                                                       (not (member x claimed))))
                                      existing)))
                      (cond
-                       (a (unless (eq (anim-rule a) rule)
-                            (setf (anim-rule a) rule
-                                  (anim-frames a) (keyframes-of engine rule)
-                                  (anim-cache a) nil))
+                       (a (let ((frames (keyframes-of engine rule)))
+                            ;; another rule, or the scripts changed its keyframes
+                            ;; (and not those of the animation: setKeyframes())
+                            (when (or (not (eq (anim-rule a) rule))
+                                      (and (not (eq frames (anim-rule-frames a)))
+                                           (eq (anim-frames a) (anim-rule-frames a))))
+                              (setf (anim-rule a) rule
+                                    (anim-frames a) frames
+                                    (anim-rule-frames a) frames
+                                    (anim-cache a) nil)))
                           (set-css-animation-timing a base position now))
                        (t
                         (setf a (new-anim engine :css-animation element :pseudo pseudo
                                                  :name name :rule rule
                                                  :frames (keyframes-of engine rule)
                                                  :start-time now))
+                        (setf (anim-rule-frames a) (anim-frames a))
                         (set-css-animation-timing a base position now)
                         (register-anim a)))
                      (push a claimed))))))

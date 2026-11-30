@@ -999,7 +999,7 @@ rejected (EncodingError) when it is broken or has no source."
 
 (defun rule-interface (rule)
   (if (clairn.css:style-rule-p rule)
-      "CSSStyleRule"
+      (if (clairn.css:keyframe-rule-p rule) "CSSKeyframeRule" "CSSStyleRule")
       (let ((name (clairn.css:at-rule-name rule)))
         (cond ((string= name "media") "CSSMediaRule")
               ((string= name "supports") "CSSSupportsRule")
@@ -1046,7 +1046,8 @@ are dropped from the sheet)."
 
 (defun rule-child-rules (rule)
   "The child rules of RULE as cssRules has them (see SHEET-RULES)."
-  (cond ((clairn.css:style-rule-p rule)
+  (cond ((clairn.css:keyframes-rule-p rule) (clairn.css:keyframe-rules rule))
+        ((clairn.css:style-rule-p rule)
          (let* ((rules (clairn.css:style-rule-children rule))
                 (kept (without-invalid-rules rules)))
            (unless (eq kept rules) (setf (clairn.css::style-rule-%children rule) kept))
@@ -1057,26 +1058,33 @@ are dropped from the sheet)."
            (unless (eq kept rules) (setf (clairn.css:at-rule-rules rule) kept))
            kept))))
 
-(defun indent-lines (text)
-  "TEXT with each of its lines indented by two spaces."
-  (with-output-to-string (out)
-    (write-string "  " out)
-    (loop for c across text
-          do (write-char c out)
-             (when (char= c #\Newline) (write-string "  " out)))))
+(defun keyframes-name-text (rule)
+  "The name of the @keyframes RULE as cssText has it (an identifier)."
+  (let ((name (or (clairn.css:keyframes-rule-name rule) "")))
+    (with-output-to-string (out) (clairn.css::css-escape-ident name out))))
 
 (defun rule-css-text (rule)
   (cond
+    ((clairn.css:keyframe-rule-p rule)
+     (let ((declarations (entries-to-text (declarations-to-entries
+                                           (clairn.css:style-rule-declarations rule)))))
+       (format nil "~A { ~@[~A ~]}" (clairn.css:keyframe-rule-key-text rule)
+               (and (plusp (length declarations)) declarations))))
+    ((clairn.css:keyframes-rule-p rule)
+     ;; (as Chrome: a space after the {, and each keyframe on a line)
+     (format nil "@~A ~A { ~%~{  ~A~%~}}" (clairn.css:at-rule-name rule)
+             (keyframes-name-text rule)
+             (mapcar #'rule-css-text (clairn.css:keyframe-rules rule))))
     ((clairn.css:style-rule-p rule)
      (let ((declarations (entries-to-text (declarations-to-entries
                                            (clairn.css:style-rule-declarations rule))))
            (children (rule-child-rules rule)))
        (cond (children
               ;; (as Chrome: the declarations and the nested rules on lines of their own)
-              (format nil "~A {~%~:[~;  ~:*~A~%~]~{~A~%~}}" (rule-selector-text rule)
+              ;; (the lines of a nested rule are not indented further)
+              (format nil "~A {~%~:[~;  ~:*~A~%~]~{  ~A~%~}}" (rule-selector-text rule)
                       (and (plusp (length declarations)) declarations)
-                      (mapcar (lambda (child) (indent-lines (rule-css-text child)))
-                              children)))
+                      (mapcar #'rule-css-text children)))
              ((zerop (length declarations)) (format nil "~A { }" (rule-selector-text rule)))
              (t (format nil "~A { ~A }" (rule-selector-text rule) declarations)))))
     (t
@@ -1086,9 +1094,8 @@ are dropped from the sheet)."
        (cond ((not (clairn.css:at-rule-has-block rule))
               (format nil "@~A ~A;" name prelude))
              ((rule-child-rules rule)
-              (format nil "@~A ~A {~%~{~A~%~}}" name prelude
-                      (mapcar (lambda (child) (indent-lines (rule-css-text child)))
-                              (rule-child-rules rule))))
+              (format nil "@~A ~A {~%~{  ~A~%~}}" name prelude
+                      (mapcar #'rule-css-text (rule-child-rules rule))))
              (t
               (format nil "@~A ~A { ~A }" name prelude
                       (entries-to-text (declarations-to-entries
@@ -1225,6 +1232,7 @@ are dropped from the sheet)."
             ((string= iface "CSSMediaRule") 4)
             ((string= iface "CSSFontFaceRule") 5)
             ((string= iface "CSSKeyframesRule") 7)
+            ((string= iface "CSSKeyframeRule") 8)
             ((string= iface "CSSSupportsRule") 12)
             (t 0))))
   (:get "cssText" :str (r) (rule-css-text r))
@@ -1270,7 +1278,61 @@ are dropped from the sheet)."
 (define-grouping-rule "CSSSupportsRule")
 (define-grouping-rule "CSSLayerBlockRule")
 (define-grouping-rule "CSSContainerRule")
-(define-grouping-rule "CSSKeyframesRule")
+
+(defun keyframe-rule-matching (rule key)
+  "The last keyframe of the @keyframes RULE whose selector is KEY, or NIL."
+  (let ((percentages (clairn.css:keyframe-key-percentages
+                      (clairn.css:component-values-from-string key))))
+    (and percentages
+         (find-if (lambda (r) (equal (mapcar #'float (clairn.css:keyframe-rule-percentages r))
+                                     (mapcar #'float percentages)))
+                  (clairn.css:keyframe-rules rule) :from-end t))))
+
+(definterface "CSSKeyframesRule"
+    (:parent "CSSRule" :type clairn.css:rule
+     :get (lambda (object key)
+            (if (integerp key)
+                (let ((rule (and (>= key 0)
+                                 (nth key (clairn.css:keyframe-rules (host-object-data object))))))
+                  (if rule (rule-wrapper rule) :absent))
+                :absent)))
+  (:get "cssRules" :any (r) (rule-list-object (lambda () (clairn.css:keyframe-rules r))))
+  (:get "length" :num (r) (length (clairn.css:keyframe-rules r)))
+  (:get "name" :str (r) (or (clairn.css:keyframes-rule-name r) ""))
+  (:set "name" (r (v :str))
+    (let ((value (clairn.css::single (clairn.css:component-values-from-string v))))
+      ;; an identifier when the name is one, else a string
+      (setf (clairn.css:at-rule-prelude r)
+            (list (if (and (clairn.css:ident-p value) (string= (clairn.css:ident-name value) v))
+                      value
+                      (cons :string v)))))
+    (rule-changed r))
+  (:method "appendRule" :void (r (text :str))
+    (let ((rule (clairn.css:parse-keyframe-rule text r)))
+      (when rule
+        (setf (gethash rule (rule-owner-table)) (rule-top-sheet r))
+        (setf (clairn.css:at-rule-rules r) (append (clairn.css:keyframe-rules r) (list rule)))
+        (rule-changed r))))
+  (:method "deleteRule" :void (r (key :str))
+    (let ((rule (keyframe-rule-matching r key)))
+      (when rule
+        (setf (clairn.css:at-rule-rules r) (remove rule (clairn.css:keyframe-rules r)))
+        (rule-changed r))))
+  (:method "findRule" :any (r (key :str))
+    (let ((rule (keyframe-rule-matching r key)))
+      (if rule (rule-wrapper rule) :null))))
+
+(definterface "CSSKeyframeRule" (:parent "CSSRule" :type clairn.css:rule)
+  (:get "keyText" :str (r) (clairn.css:keyframe-rule-key-text r))
+  (:set "keyText" (r (v :str))
+    (unless (clairn.css:set-keyframe-rule-key r v)
+      (dom-throw "SyntaxError" "The key '~A' is invalid" v))
+    (rule-changed r))
+  (:get "style" :any (r)
+    (or (getf (wdata :rule-styles) r)
+        (setf (getf (wdata :rule-styles) r)
+              (make-host-object (wclass "CSSStyleDeclaration")
+                                (make-style-decl :kind :rule :owner r))))))
 
 (definterface "CSSStyleRule" (:parent "CSSRule" :type clairn.css:rule)
   (:get "selectorText" :str (r) (rule-selector-text r))

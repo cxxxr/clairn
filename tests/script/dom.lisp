@@ -106,6 +106,26 @@
     "sheet.insertRule('a {}', 1); sheet.cssRules[1].cssText" "a { }"
     "try { sheet.insertRule('div::bogus {}', 0); 'no' } catch (e) { e.name }" "SyntaxError"))
 
+(defparameter *keyframes-page*
+  "<!doctype html><style>
+@keyframes fade { from {opacity:0; transform:translate(20px)} to {opacity:1; transform:none} }
+@keyframes \"q x\" { 0%, 50% { color: red } bogus { color: blue } 120% { color: green }
+100% { color: lime !important; top: 1px } }
+</style><div id=d style='animation: fade 1s paused'>x</div>")
+
+(deftest css-keyframes-rules
+  (js-all *keyframes-page*
+    "var k = document.styleSheets[0].cssRules[0]; k.cssText.split('\\n').join('|')" "@keyframes fade { |  0% { opacity: 0; transform: translate(20px); }|  100% { opacity: 1; transform: none; }|}"
+    "k.cssRules.length + ',' + k.length + ',' + k.name + ',' + k.type + ',' + k.cssRules[0].type + ',' + k.cssRules[1].keyText + ',' + (k.cssRules[0].parentRule === k) + ',' + k[1].keyText" "2,2,fade,7,8,100%,true,100%"
+    "k.cssRules[0].constructor.name + ',' + k.cssRules[0].style.opacity" "CSSKeyframeRule,0"
+    "var q = document.styleSheets[0].cssRules[1]; q.name + '|' + q.cssText.split('\\n').join('|')" "q x|@keyframes q\\ x { |  0%, 50% { color: red; }|  100% { top: 1px; }|}"
+    "k.appendRule('50% { opacity: 0.5 }'); k.appendRule('bogus { }'); k.cssRules.length + ',' + k.cssRules[2].keyText" "3,50%"
+    "k.findRule('from').keyText + ',' + k.findRule('50%').keyText + ',' + k.findRule('nope') + ',' + (q.findRule('0%, 50%') === q.cssRules[0]) + ',' + q.findRule('50%, 0%')" "0%,50%,null,true,null"
+    "k.deleteRule('to'); k.cssRules.length + ',' + k.cssRules[1].keyText" "2,50%"
+    "k.cssRules[0].keyText = '10%, to'; k.cssRules[0].keyText" "10%, 100%"
+    "try { k.cssRules[0].keyText = 'nope'; 'no' } catch (e) { e.name }" "SyntaxError"
+    "k.name = 'fade2'; k.cssText.slice(0, 18)" "@keyframes fade2 {"))
+
 (defun fonts-available-p ()
   "False where text cannot be measured (clysm on Node.js, without a canvas)."
   (handler-case (clairn.platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))
@@ -119,6 +139,16 @@
       "sheet.deleteRule(2); getComputedStyle(a).display" "none"
       "var s = document.createElement('style'); s.textContent = '.box { display: flex !important }'; document.head.appendChild(s); getComputedStyle(a).display" "flex"
       "s.remove(); getComputedStyle(a).display" "none")))
+
+(deftest css-keyframes-rules-animate
+  ;; the animations follow the changes of the keyframes
+  (when (fonts-available-p)
+    (js-all *keyframes-page*
+      "var d = document.getElementById('d'); var k = document.styleSheets[0].cssRules[0]; getComputedStyle(d).opacity" "0"
+      "k.cssRules[0].style.opacity = '0.5'; getComputedStyle(d).opacity" "0.5"
+      "k.deleteRule('0%'); k.appendRule('0% { opacity: 0.25 }'); getComputedStyle(d).opacity" "0.25"
+      "k.cssRules[1].keyText = '50%'; getComputedStyle(d).opacity" "1"
+      "k.name = 'other'; getComputedStyle(d).opacity + ',' + d.getAnimations().length" "1,0")))
 
 (deftest form-controls
   (js-all *page*
