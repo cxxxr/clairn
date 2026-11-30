@@ -26,7 +26,8 @@
   csel
   rule
   (conditions '())           ; the CONTAINER-QUERYs of the @container rules around it
-  (origin 0 :type fixnum)    ; 0 user agent, 1 user, 2 presentational hints, 3 author
+  (origin 0 :type fixnum)    ; 0 user agent, 1 user, 2 presentational hints, 3 author,
+                             ; 4 author from outside the shadow tree (::part())
   (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
   (position 0 :type fixnum)) ; order of appearance
 
@@ -333,6 +334,28 @@ is assigned to, or NIL."
                       (string= (clairn.dom:element-local-name d) "slot")
                       (string= (or (clairn.dom:get-attribute d "name") "") name))
              (return (clairn.dom:element-style d)))))))
+
+(defun part-entries (engine element)
+  "The ::part() entries of the host of ELEMENT's shadow tree that match
+ELEMENT, as entries of origin 4: the rules of the outer tree win over those
+of the shadow tree (and lose to them when important)."
+  (let ((host *shadow-host*)
+        (attribute (clairn.dom:get-attribute element "part")))
+    (and host attribute
+         (let ((parts (split-ascii-whitespace attribute)) (result '()))
+           (dolist (entry (getf (clairn.dom:node-plist host) :pseudo-entries))
+             (let ((csel (entry-csel entry)))
+               (when (and (eq (csel-pseudo-element csel) :part)
+                          (every (lambda (name) (member name parts :test #'string=))
+                                 (csel-part-names csel))
+                          (or (null (entry-conditions entry))
+                              (container-conditions-hold-p
+                               engine (entry-conditions entry) host t)))
+                 (let ((copy (copy-entry entry)))
+                   (setf (entry-origin copy) 4
+                         (entry-conditions copy) '())
+                   (push copy result)))))
+           result))))
 
 (defun font-face-rules (engine) (index-font-faces (ensure-index engine)))
 (defun keyframes-rules (engine) (index-keyframes (ensure-index engine)))
@@ -775,7 +798,7 @@ below the important ones (the values of a keyframe of an animation)."
         ;; important declarations
         (when any-important
           (dolist (entry (sort (copy-list entries) #'entry-important<))
-            (when (= (entry-origin entry) 3)
+            (when (>= (entry-origin entry) 3)
               (apply-declarations (style-rule-declarations (entry-rule entry)) t nil
                                   (rule-base-url (entry-rule entry))
                                   (rule-url-referrer (entry-rule entry)))))
@@ -1190,6 +1213,8 @@ True when a style changed."
           (when (or (null (entry-conditions entry))
                     (container-conditions-hold-p engine (entry-conditions entry) element nil))
             (push entry own))))
+    (when (and *shadow-host* (not (eq element *shadow-host*)))
+      (setf own (nconc (part-entries engine element) own)))
     (let* ((sorted (sort own #'entry<))
            (style (cascade-and-compute engine element parent-style sorted nil)))
       (setf (svref style +-clairn-generation+) (engine-generation engine))

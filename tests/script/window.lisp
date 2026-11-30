@@ -194,6 +194,14 @@
       "var host = document.getElementById('host'), root = host.attachShadow({mode: 'open'}); root.innerHTML = '<style>:host { display: block; border: 2px solid blue } :host(.big) p { font-weight: bold } p { color: rgb(0, 0, 255) } ::slotted(b) { text-decoration: underline } :host > h2 { font-size: 10px }</style><h2>h <slot name=t></slot></h2><p class=t>shadow</p>'; var g = (e, p) => getComputedStyle(e)[p], sp = root.querySelector('p'); [g(sp, 'color'), g(sp, 'fontWeight'), g(sp, 'fontSize'), g(host, 'display'), g(host, 'borderTopWidth'), g(root.querySelector('h2'), 'fontSize'), g(host.firstChild, 'textDecorationLine'), g(host.firstChild, 'fontSize'), g(document.getElementById('out'), 'color')].join('|')"
       "rgb(0, 0, 255)|700|16px|block|2px|10px|underline|10px|rgb(255, 0, 0)")))
 
+(deftest shadow-part-selector
+  ;; ::part() rules of the outer tree apply to the elements of the shadow
+  ;; tree with that part name; they win over the shadow tree's own rules
+  ;; unless those are important
+  (js-all "<!doctype html><style>.x::part(btn) { color: rgb(0, 128, 0); font-weight: 700 } div::part(btn lbl) { letter-spacing: 2px } ::part(lbl) { word-spacing: 3px !important } div::part(btn):hover { color: red } ::part(nope) { color: red }</style><body><div id=h class=x></div><div id=h2></div></body>"
+    "['h', 'h2'].forEach(id => { document.getElementById(id).attachShadow({mode: 'open'}).innerHTML = '<style>b { color: rgb(0, 0, 255); font-weight: 100; word-spacing: 9px !important }</style><b part=\"btn lbl\">b</b><b part=lbl>c</b>'; }); ['h', 'h2'].map(id => [...document.getElementById(id).shadowRoot.querySelectorAll('b')].map(b => { var s = getComputedStyle(b); return [s.color, s.fontWeight, s.letterSpacing, s.wordSpacing].join(); }).join(';')).join(' | ')"
+    "rgb(0, 128, 0),700,2px,9px;rgb(0, 0, 255),100,normal,9px | rgb(0, 0, 255),100,2px,9px;rgb(0, 0, 255),100,normal,9px"))
+
 (deftest send-beacon
   ;; the beacon goes through the fetch of the host, as a POST
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))

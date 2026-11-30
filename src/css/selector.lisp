@@ -7,7 +7,7 @@
 (in-package :clairn.css)
 
 (export '(element-directionality parse-selector-list selector-list-from-string complex csel-p
-          csel-compounds csel-specificity csel-pseudo-element
+          csel-compounds csel-specificity csel-pseudo-element csel-part-names
           compound compound-tag compound-id compound-classes compound-tests
           compound-combinator
           matches-csel-p matches-selector-list-p rule-selectors
@@ -74,7 +74,8 @@ has none."
 (defstruct csel
   (compounds '())            ; subject first
   (specificity 0 :type fixnum)
-  (pseudo-element nil))      ; keyword such as :before, or NIL
+  (pseudo-element nil)       ; keyword such as :before, or NIL
+  (part-names '()))          ; ::part(): the part names (strings)
 
 (declaim (inline make-specificity))
 (defun make-specificity (a b c)
@@ -284,7 +285,8 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
       (setf best (max best (csel-specificity s))))))
 
 (defstruct (selector-parse (:conc-name sp-))
-  (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil))
+  (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil)
+  (part-names '()))
 
 (defun parse-pseudo-class (name args argsp state)
   "The test for the pseudo-class NAME; adds to the specificity in STATE.
@@ -548,6 +550,18 @@ Returns the compound and the remaining values; NIL when malformed."
                                        (eq (clairn.dom:node-parent e) *shadow-host*)
                                        (let ((*shadow-host* nil))
                                          (matches-selector-list-p list e)))))))
+                   ((and double fn (string= name "part"))
+                    ;; ::part(ident+): an element of the shadow tree of the
+                    ;; host that the selector before it matches
+                    (let ((names (strip-ws (fn-args item))) (parts '()))
+                      (loop while names
+                            do (unless (ident-p (first names)) (fail))
+                               (push (ident-name (pop names)) parts)
+                               (setf names (strip-ws names)))
+                      (when (or (null parts) (sp-pseudo-element state)) (fail))
+                      (setf (sp-pseudo-element state) :part
+                            (sp-part-names state) (nreverse parts))
+                      (incf (sp-c state))))
                    ((or double
                         (and (not fn)
                              (member name '("before" "after" "first-line" "first-letter")
@@ -622,7 +636,8 @@ then tells how it relates to the anchor)."
       (let ((complex (make-csel :compounds (nreverse result)
                                    :specificity (make-specificity (sp-a state) (sp-b state)
                                                                   (sp-c state))
-                                   :pseudo-element (sp-pseudo-element state))))
+                                   :pseudo-element (sp-pseudo-element state)
+                                   :part-names (sp-part-names state))))
         (values complex right-combinator (sp-uses-nest state))))))
 
 (defun parse-selector-list (values &key forgiving parent nested)
