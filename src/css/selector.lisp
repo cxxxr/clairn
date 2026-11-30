@@ -278,11 +278,137 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
       (when (strip-ws values) (return-from parse-attribute-selector nil)))
     (make-attribute-test name operator value flag)))
 
+(defparameter *structural-pseudo-classes*
+  '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
+    "first-of-type" "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type"
+    "empty" "root" "has" "host" "host-context" "scope")
+  "The pseudo-classes that may not follow ::part() (they depend on the tree).")
+
 (defparameter *pseudo-elements*
   '("before" "after" "first-line" "first-letter" "marker" "placeholder" "selection"
     "backdrop" "file-selector-button" "cue" "target-text" "spelling-error"
-    "grammar-error" "highlight" "part" "slotted" "view-transition" "details-content"
-    "scroll-marker" "scroll-marker-group" "checkmark" "picker-icon"))
+    "grammar-error" "view-transition" "details-content" "search-text" "column"
+    "scroll-marker" "scroll-marker-group" "checkmark" "picker-icon")
+  "The pseudo-elements without arguments.")
+
+(defparameter *functional-pseudo-elements*
+  '("highlight" "part" "slotted" "cue" "picker" "scroll-button" "view-transition-group"
+    "view-transition-image-pair" "view-transition-old" "view-transition-new"
+    "view-transition-group-children")
+  "The pseudo-elements that take arguments.")
+
+(defun view-transition-name-arg-p (args)
+  "True when ARGS is a <pt-name-selector> of ::view-transition-group() and
+the like: * or a name, then .class ..., or only .class ...  (as Chrome)."
+  (let ((values (strip-ws args)) (head nil))
+    (flet ((name-p (v)
+             (and (ident-p v)
+                  (not (member (ascii-downcase (ident-name v))
+                               '("initial" "inherit" "unset" "revert" "revert-layer"
+                                 "default")
+                               :test #'string=)))))
+      (cond ((eql (first values) #\*) (pop values) (setf head t))
+            ((name-p (first values))
+             (pop values) (setf head t)
+             (loop while (eq (first values) :ws) do (pop values))))
+      (when (and (null values) head) (return-from view-transition-name-arg-p t))
+      (unless values (return-from view-transition-name-arg-p nil))
+      (loop while values
+            do (unless (and (eql (first values) #\.) (ident-p (second values)))
+                 (return-from view-transition-name-arg-p nil))
+               (setf values (cddr values)))
+      t)))
+
+(defun pseudo-element-args-valid-p (name args)
+  "True when ARGS are valid for the functional pseudo-element NAME (other
+than ::part() and ::slotted())."
+  (let ((values (strip-ws args)))
+    (cond ((string= name "highlight")
+           (and (ident-p (first values)) (null (rest values))))
+          ((string= name "picker")
+           (and (ident-is (first values) "select") (null (rest values))))
+          ((string= name "scroll-button")
+           (and (null (rest values))
+                (or (eql (first values) #\*)
+                    (and (ident-p (first values))
+                         (member (ascii-downcase (ident-name (first values)))
+                                 '("up" "down" "left" "right" "block-start" "block-end"
+                                   "inline-start" "inline-end")
+                                 :test #'string=)))))
+          ((string-prefix-p "view-transition-" name) (view-transition-name-arg-p values))
+          (t t))))
+
+(defparameter *element-backed-pseudo-elements* '("part" "details-content" "picker")
+  "The pseudo-elements that are elements of their own (as Chrome: any
+pseudo-element but ::part() may follow them, and the pseudo-classes that do
+not depend on the tree).")
+
+(defparameter *scrollbar-pseudo-elements*
+  '("-webkit-scrollbar" "-webkit-scrollbar-button" "-webkit-scrollbar-thumb"
+    "-webkit-scrollbar-track" "-webkit-scrollbar-track-piece" "-webkit-scrollbar-corner"
+    "-webkit-resizer"))
+
+(defparameter *scrollbar-pseudo-classes*
+  '("horizontal" "vertical" "decrement" "increment" "start" "end" "double-button"
+    "single-button" "no-button" "corner-present" "window-inactive")
+  "The pseudo-classes of the parts of a scroll bar (they never match for us).")
+
+(defun pseudo-element-may-follow-p (previous name)
+  "True when the pseudo-element NAME may follow the pseudo-element PREVIOUS
+(both names), as Chrome: ::before::marker, ::column::scroll-marker, and any
+but ::part() and ::slotted() after an element-backed one."
+  (cond ((member previous *element-backed-pseudo-elements* :test #'string=)
+         (not (member name '("part" "slotted") :test #'string=)))
+        ((member previous '("before" "after") :test #'string=)
+         (string= name "marker"))
+        ((string= previous "column") (string= name "scroll-marker"))
+        (t nil)))
+
+(defun pseudo-class-may-follow-p (previous name args argsp)
+  "True when the pseudo-class NAME (with ARGS when ARGSP) may follow the
+pseudo-element PREVIOUS, as Chrome."
+  (flet ((in (&rest names) (member name names :test #'string=)))
+    (cond
+      ((and argsp (in "not" "is" "where"))
+       ;; each argument a compound of pseudo-classes that may follow
+       (every (lambda (part)
+                (and part
+                     (loop while part
+                           always (and (eql (first part) #\:)
+                                       (let ((v (second part)))
+                                         (cond ((ident-p v)
+                                                (pseudo-class-may-follow-p
+                                                 previous (ascii-downcase (ident-name v))
+                                                 nil nil))
+                                               ((fn-p v)
+                                                (pseudo-class-may-follow-p
+                                                 previous (fn-name v) (fn-args v) t))
+                                               (t nil))))
+                           do (setf part (cddr part)))))
+              (split-on-comma args)))
+      (argsp (and (member previous *element-backed-pseudo-elements* :test #'string=)
+                  (not (in "current" "past" "future"))
+                  (not (member name *structural-pseudo-classes* :test #'string=))))
+      ((member previous *element-backed-pseudo-elements* :test #'string=)
+       (not (or (in "current" "past" "future")
+                (member name *structural-pseudo-classes* :test #'string=)
+                (and (not (in "window-inactive"))
+                     (member name *scrollbar-pseudo-classes* :test #'string=)))))
+      ((member previous *scrollbar-pseudo-elements* :test #'string=)
+       (or (in "hover" "active" "enabled" "disabled")
+           (member name *scrollbar-pseudo-classes* :test #'string=)))
+      ((or (string= previous "file-selector-button")
+           (and (string-prefix-p "-webkit-" previous)))
+       (in "hover" "active" "focus" "focus-visible" "focus-within"))
+      ((string= previous "scroll-marker")
+       (in "hover" "active" "focus" "focus-visible" "focus-within" "target-current"))
+      ((string= previous "scroll-button")
+       (in "hover" "active" "focus" "focus-visible" "focus-within" "enabled" "disabled"))
+      ((string= previous "scroll-marker-group") (in "hover" "focus-within"))
+      ((string= previous "selection") (in "window-inactive"))
+      ((string= previous "search-text") (in "current"))
+      ((string-prefix-p "view-transition-" previous) (in "only-child"))
+      (t nil))))
 
 (defun max-specificity (selectors)
   (let ((best 0))
@@ -293,13 +419,8 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
   (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil)
   (part-names '()) (part-tests '())
   (slotted nil)              ; true after ::slotted(): only a pseudo-element may follow
-  (after-part nil))          ; the pseudo-element after ::part() (:before ...), or NIL
-
-(defparameter *structural-pseudo-classes*
-  '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
-    "first-of-type" "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type"
-    "empty" "root" "has" "host" "host-context" "scope")
-  "The pseudo-classes that may not follow ::part() (they depend on the tree).")
+  (after-part nil)           ; the pseudo-element after ::part() (:before ...), or NIL
+  (last-pseudo nil))         ; the name of the last pseudo-element, or NIL
 
 (defun parse-pseudo-class (name args argsp state)
   "The test for the pseudo-class NAME; adds to the specificity in STATE.
@@ -390,7 +511,7 @@ NIL when it is not known or malformed."
                                     ((string= n "rtl") :rtl)
                                     (t nil)))))))
             (simple (lambda (e) (eq (element-directionality e) dir)))))
-         ((member name '("host-context" "state" "current" "nth-col" "nth-last-col")
+         ((member name '("host-context" "state" "nth-col" "nth-last-col")
                   :test #'string=)
           (simple (constantly nil)))
          (t nil)))
@@ -467,9 +588,11 @@ NIL when it is not known or malformed."
                       "playing" "paused" "target-within" "host" "past" "future"
                       "current" "local-link" "blank" "closed" "muted" "seeking"
                       "buffering" "stalled" "volume-locked" "active-view-transition"
-                      "has-slotted")
+                      "has-slotted" "target-current")
                :test #'string=)
        (simple (if (string= name "valid") (constantly t) (constantly nil))))
+      ((member name *scrollbar-pseudo-classes* :test #'string=)
+       (simple (constantly nil)))
       (t nil))))
 
 (defun parse-compound (values state)
@@ -572,13 +695,18 @@ Returns the compound and the remaining values; NIL when malformed."
                       (when (or (null parts) (sp-pseudo-element state) (sp-slotted state))
                         (fail))
                       (setf (sp-pseudo-element state) :part
+                            (sp-last-pseudo state) "part"
                             (sp-part-names state) (nreverse parts))
                       (incf (sp-c state))))
                    ((or double
                         (and (not fn)
                              (member name '("before" "after" "first-line" "first-letter")
                                      :test #'string=)))
-                    (unless (or (member name *pseudo-elements* :test #'string=)
+                    (unless (or (if fn
+                                    (and (member name *functional-pseudo-elements*
+                                                 :test #'string=)
+                                         (pseudo-element-args-valid-p name (fn-args item)))
+                                    (member name *pseudo-elements* :test #'string=))
                                 (string-prefix-p "-webkit-" name)
                                 (string-prefix-p "-moz-" name)
                                 (string-prefix-p "-ms-" name))
@@ -589,42 +717,43 @@ Returns the compound and the remaining values; NIL when malformed."
                            ;; element of the shadow tree
                            (when (member name '("part" "slotted") :test #'string=) (fail))
                            (setf (sp-after-part state) (intern (string-upcase name) :keyword)))
-                          ((sp-pseudo-element state) (fail))
+                          ((or (sp-pseudo-element state)
+                               (and (sp-slotted state) (sp-last-pseudo state)))
+                           ;; ::before::marker and the like: valid, but they
+                           ;; never match for us
+                           (unless (pseudo-element-may-follow-p (sp-last-pseudo state) name)
+                             (fail))
+                           (add-test (constantly nil)))
                           ((and (sp-slotted state)
                                 (member name '("part" "slotted") :test #'string=))
                            (fail))
                           (t (setf (sp-pseudo-element state)
                                    (intern (string-upcase name) :keyword))))
+                    (setf (sp-last-pseudo state) name)
                     (incf (sp-c state)))
                    ((and (eq (sp-pseudo-element state) :part) (not (sp-after-part state)))
                     ;; ::part(...):hover: the pseudo-class applies to the
                     ;; element of the shadow tree; the structural ones are
                     ;; invalid there
-                    (when (member name *structural-pseudo-classes* :test #'string=)
+                    (unless (pseudo-class-may-follow-p "part" name (and fn (fn-args item)) fn)
                       (fail))
                     (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
                       (unless test (fail))
                       (push test (sp-part-tests state))))
                    (t
-                    ;; (as Chrome: pseudo-classes follow only ::-webkit-...,
-                    ;; ::file-selector-button and ::details-content, and
-                    ;; nothing but a pseudo-element follows ::slotted())
-                    (when (or (sp-slotted state)
-                              (and (sp-pseudo-element state)
-                                   (not (and (or (member (sp-pseudo-element state)
-                                                         '(:file-selector-button
-                                                           :details-content))
-                                                 (string-prefix-p
-                                                  "-WEBKIT-"
-                                                  (symbol-name (sp-pseudo-element state))))
-                                             (member name '("hover" "active" "focus"
-                                                            "focus-visible" "focus-within")
-                                                     :test #'string=)))))
+                    ;; (as Chrome: after a pseudo-element only some
+                    ;; pseudo-classes, and nothing but a pseudo-element
+                    ;; after ::slotted())
+                    (when (or (and (sp-slotted state) (not (sp-pseudo-element state)))
+                              (and (sp-last-pseudo state)
+                                   (not (pseudo-class-may-follow-p
+                                         (sp-last-pseudo state) name
+                                         (and fn (fn-args item)) fn))))
                       (fail))
                     (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
                       (unless test (fail))
-                      (if (sp-pseudo-element state)
-                          ;; e.g. ::before:hover : never matches for us
+                      (if (sp-last-pseudo state)
+                          ;; e.g. ::-webkit-scrollbar:hover : never matches for us
                           (add-test (constantly nil))
                           (add-test test)))))))
              (setf seen t))

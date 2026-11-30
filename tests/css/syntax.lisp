@@ -100,6 +100,37 @@
     (is (not (valid "::slotted(b)::part(a)")))
     (is (not (valid "::slotted(b) span")))))
 
+(deftest selectors-chained-pseudo-elements
+  ;; (Chrome's rules: ::before::marker, ::column::scroll-marker, the
+  ;; pseudo-classes of the scroll bar, ::view-transition-*(), ...)
+  (flet ((valid (s) (not (eq (selector-list-from-string s) :invalid))))
+    (dolist (s '("::before::marker" "div::after::marker" "::column::scroll-marker"
+                 "::details-content::after" "::picker(select)::before"
+                 "::part(x)::before::marker" "::slotted(p)::before::marker"
+                 "::view-transition-group(a)" "::view-transition-old(a):only-child"
+                 "::view-transition-new(*)" "::view-transition-group(a.b.c)"
+                 "::view-transition-group(.b)" "::view-transition-group-children(a)"
+                 "::search-text" "::search-text:current" "::search-text:not(:current)"
+                 "::-webkit-scrollbar-thumb:horizontal" "::-webkit-scrollbar:not(:hover)"
+                 "::-webkit-scrollbar-button:decrement:window-inactive"
+                 "::selection:window-inactive" ":window-inactive" "div:horizontal"
+                 "::scroll-button(*)" "::scroll-button(inline-end):disabled"
+                 "::scroll-marker:target-current" ":target-current"
+                 "::details-content:popover-open" "::picker(select):checked"))
+      (is-equal (list s t) (list s (valid s))))
+    (dolist (s '("::marker::before" "::before::before" "::before::marker::marker"
+                 "::column::before" "::view-transition-group(a)::marker"
+                 "::view-transition:only-child" "::view-transition-old(a):hover"
+                 "::view-transition-group(*.*)" "::view-transition-group(a.1)"
+                 "::view-transition-group(initial)" "::view-transition-group()"
+                 "::search-text:past" "::search-text:hover"
+                 "::-webkit-scrollbar:focus" "::-webkit-scrollbar:not(:focus)"
+                 "::selection:hover" "::scroll-button(prev)" "::picker(foo)"
+                 "::picker(select)::part(a)" "::details-content:only-child"
+                 "::part(x):horizontal" "::scroll-marker:checked" ":current(p)"
+                 "::before(x)" "::highlight"))
+      (is-equal (list s nil) (list s (valid s))))))
+
 ;;; ---- the cascade
 
 (defun styled (html &key (css "") (width 1280))
