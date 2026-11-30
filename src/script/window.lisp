@@ -762,15 +762,19 @@ WORKER: the global of a worker, which has no window, frames or opener."
             (lambda (name) (with-window (window) (window-named-property name)))))))
 
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
-                               parent worker)
+                               parent worker (scripts t))
   "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
 PARENT: the window of which this one is a frame.  WORKER: the window is the
-global of a worker (worker.lisp) on LOOP, which belongs to its page."
+global of a worker (worker.lisp) on LOOP, which belongs to its page.
+SCRIPTS: when NIL, the scripts of the document do not run (as JavaScript
+turned off): its script elements, event handler attributes and javascript:
+URLs; what the user does goes through the window all the same."
   (let* ((realm (make-realm))
          (window (%make-window :realm realm :document document :loop loop :host host
                                :url (or url (document-url document))
                                :start-time (now-ms))))
     (setf (window-js window) (global-object realm))
+    (unless scripts (setf (wdata :scripts-off window) t))
     (with-window (window)
       (install-interfaces window)
       (install-global window worker)

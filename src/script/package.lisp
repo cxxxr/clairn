@@ -66,6 +66,7 @@
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
+   #:restore-form-state
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none

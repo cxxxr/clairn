@@ -282,11 +282,11 @@ shown as they end."
       (is-equal "#t1" (browser-js browser "location.hash"))
       (is-equal "0" (top "t2")))))
 
-(defun run-test-script (url commands)
+(defun run-test-script (url commands &key (scripting t))
   "Go to URL in a browser 800 x 600 and run COMMANDS in it, as the `open`
 command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
-                                              :scripting t)))
+                                              :scripting scripting)))
     (clairn.browser:browser-navigate browser url)
     (clairn.browser:browser-run-loop browser :max-ms 8000)
     (dolist (command commands)
@@ -297,11 +297,11 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
          browser :max-ms (if (eq page-before (clairn.browser:browser-page browser)) 3000 8000))))
     browser))
 
-(defun script-output (url commands)
+(defun script-output (url commands &key (scripting t))
   (let ((clairn.script:*console-to-stderr* nil))
     (clairn.util:split-string
      (with-output-to-string (*standard-output*)
-       (run-test-script url commands))
+       (run-test-script url commands :scripting scripting))
      #\Newline)))
 
 #-clysm
@@ -2882,6 +2882,30 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                 (test-data-url "<!doctype html><body style='height:3000px'><iframe id=f srcdoc=\"<body style='height:2000px'>\"></iframe><div id=s style='overflow:auto;height:50px'><div style='height:500px'></div></div><div id=s2 style='overflow:auto;height:50px'><div style='height:500px'></div></div><script>log = []; onload = () => { var fw = f.contentWindow; fw.onscroll = () => log.push('f' + fw.scrollY); fw.onscrollend = () => log.push('fe'); onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); s.onscroll = () => log.push('s'); s.onscrollend = () => log.push('se'); s2.onscroll = () => log.push('s2'); s2.onscrollend = () => log.push('s2e'); fw.scrollTo(0, 10); fw.scrollTo(0, 5000); s.scrollTop = 20; s2.scrollTop = 5; s.scrollTop = 30; scrollTo(0, 10); scrollTo(0, 30); log.push('sync') }</script>")
                 (list "wait 100" "eval log.join()"))))
     (is-equal '("sync,s,se,s2,s2e,p30,pe,f1866,fe") (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest form-controls-work-without-scripts
+  ;; as Chrome with JavaScript off (#139): the text fields, check boxes,
+  ;; radio buttons and lists of a page without scripts can be used, Enter
+  ;; submits the form; the handler attributes and javascript: URLs do not
+  ;; run; going back gives the controls their values again (also when the
+  ;; page is loaded again)
+  (dolist (cache '(t nil))
+    (let* ((clairn.browser::*cache-left-page* cache)
+           (lines (script-output
+                   (test-data-url "<title>t</title><body style='margin:0'><form action='about:blank' style='margin:0'><input id=t name=t style='position:absolute;left:0;top:0;width:200px;height:30px'><input id=c name=c type=checkbox style='position:absolute;left:0;top:50px;width:20px;height:20px;margin:0'><input name=r value=a type=radio checked style='position:absolute;left:0;top:80px;width:20px;height:20px;margin:0'><input name=r value=b type=radio style='position:absolute;left:40px;top:80px;width:20px;height:20px;margin:0'><select id=s name=s style='position:absolute;left:0;top:120px'><option>one<option>two</select><textarea id=ta name=ta style='position:absolute;left:0;top:160px;width:200px;height:50px' onfocus=\"this.value='js'\"></textarea></form><a id=j href=\"javascript:document.title='js'\" style='position:absolute;left:300px;top:0'>j</a>")
+                   '("click 10 51" "type hello" "click 10 96" "click 50 126"
+                     "select-option #s two" "click 10 216" "type abc" "click 305 45"
+                     "print-title" "print-value #ta"
+                     "click 10 51" "key Return" "print-url" "back"
+                     "print-value #t" "print-value #ta" "print-html #c")
+                   :scripting nil)))
+      (is-equal (list "title t" "value abc"
+                      "url about:blank?t=hello&c=on&r=b&s=two&ta=abc"
+                      "value hello" "value abc")
+                (subseq (remove "" lines :test #'string=) 0 5))
+      ;; (checked: the state of the control, not its attribute)
+      (is (search "id=\"c\"" (sixth (remove "" lines :test #'string=)))))))
 
 #-clysm
 (deftest frames-are-shown-without-scripts

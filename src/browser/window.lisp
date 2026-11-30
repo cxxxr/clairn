@@ -772,6 +772,28 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
   (let ((page (browser-page browser)))
     (and page (page-window page))))
 
+(defun ensure-input-window (browser)
+  "The page shown, when it has no scripts, gets a window whose scripts do
+not run as the user first acts on it (ATTACH-SCRIPTLESS-WINDOW): its form
+controls, selection and links then work as on a page with scripts.  The
+window of the page, or NIL."
+  (let ((page (browser-page browser)))
+    (when (and page (null (page-window page)) (not (page-scripting page))
+               (page-document page))
+      (attach-scriptless-window page)
+      (install-page-hooks browser page)
+      (install-history-hooks browser page))
+    (browser-window browser)))
+
+(defun static-frame-node-p (browser node)
+  "True when NODE is in the document of a frame of a page without scripts
+(a frame without a window: its links are followed as without scripts)."
+  (let ((page (browser-page browser))
+        (document (and node (clairn.dom:node-document node))))
+    (and page document (not (page-scripting page))
+         (not (eq document (page-document page)))
+         (not (pressed-frame browser node)))))
+
 (defun node-at (browser x y)
   "The DOM node at the window position X, Y, or NIL."
   (let ((page (browser-page browser)))
@@ -1602,6 +1624,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
        nil)
       ((= button 4) (browser-back browser) t)       ; the "back" mouse button
       ((= button 5) (browser-forward browser) t)
+      ((progn (ensure-input-window browser) nil))
       ((and (= button 1) (browser-window browser) (select-list-click browser x y))
        (setf (browser-press browser) nil)
        t)
@@ -1611,7 +1634,8 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
              (list* :button button
                     (or (page-thumb-at browser x y) (container-thumb-at browser x y))))
        nil)
-      ((browser-window browser)
+      ((and (browser-window browser)
+            (not (static-frame-node-p browser (pointer-node browser x y))))
        ;; the scripts get the press; the rest comes with the release
        (apply-pending-hover browser)
        (browser-settle browser)
@@ -2402,7 +2426,7 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
       (:mouse-down (apply #'browser-mouse-down browser (rest event)))
       (:mouse-up (apply #'browser-mouse-up browser (rest event)))
       (:text
-       (when (browser-window browser)
+       (when (ensure-input-window browser)
          (clairn.script:user-type-text (key-window browser) (second event))))
       (:key
        ;; (:key name ctrl alt shift), NAME a keyword
@@ -2421,7 +2445,7 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
                                                    (browser-view-top browser))))
               ;; (and its picture goes)
               t))
-           ((and (browser-window browser)
+           ((and (ensure-input-window browser)
                  (clairn.script:user-key (key-window browser) name
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
@@ -2642,7 +2666,7 @@ draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
              (format t "no element ~A~%" rest))))
       ((string= name "focus-on")
        (let ((element (selected-element browser rest)))
-         (if (and element (browser-window browser))
+         (if (and element (ensure-input-window browser))
              (clairn.script:focus-element (browser-window browser) element)
              (format t "no element ~A~%" rest))))
       ((string= name "eval")
@@ -2666,7 +2690,7 @@ draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
        ;; select-option SELECTOR VALUE: choose the option as the user does in the list
        (let* ((space (position #\Space rest :from-end t))
               (element (and space (selected-element browser (subseq rest 0 space)))))
-         (unless (and element (browser-window browser)
+         (unless (and element (ensure-input-window browser)
                       (clairn.script:choose-select-option
                        (browser-window browser) element (subseq rest (1+ space))))
            (format t "no option ~A~%" rest))))

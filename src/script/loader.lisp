@@ -79,6 +79,7 @@
       (setf (window-current-script window) previous))))
 
 (defun run-script-element (element source name)
+  (when (wdata :scripts-off) (return-from run-script-element nil))
   (ecase (script-kind element)
     (:classic (run-classic-script element source name))
     (:module
@@ -380,7 +381,9 @@ it; the report of its first error goes in the document)."
                (insert-before body (fragment-from-markup body text) nil)))))))
 
 (defun run-javascript-url (url)
-  "Run the script of the javascript: URL (a string) in the current window."
+  "Run the script of the javascript: URL (a string) in the current window
+(not when its scripts do not run)."
+  (when (wdata :scripts-off) (return-from run-javascript-url :undefined))
   (let* ((colon (position #\: url))
          (source (clairn.url:percent-decode-to-string (subseq url (1+ colon)))))
     (js-entry (evaluate source :name "javascript:"))))

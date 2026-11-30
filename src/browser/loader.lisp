@@ -833,7 +833,9 @@ NIL for a URL that the user gave."
         (finish-page page)
         ;; (the scripts do not run, but the documents of the iframes are
         ;; loaded and shown, as Chrome does with JavaScript off)
-        (load-static-frames page)))))
+        (load-static-frames page)
+        (restore-scriptless-form-state page)
+        page))))
 
 (defun load-xml-page (response document errors encoding width height)
   "The PAGE that shows the XML DOCUMENT itself (its scripts do not run)."

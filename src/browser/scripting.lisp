@@ -1244,6 +1244,27 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
         (page-flush page)
         page))))
 
+(defun attach-scriptless-window (page)
+  "The window of PAGE.  A page without scripts gets one whose scripts do
+not run, so that what the user does (form controls, selection, editing,
+links) goes through it as with scripts: Chrome with JavaScript off."
+  (or (page-window page)
+      (let* ((loop (clairn.loop:make-event-loop))
+             (window (clairn.script:make-window (page-document page)
+                                                :host (make-page-host page) :loop loop
+                                                :url (page-url page) :scripts nil)))
+        (setf (page-loop page) loop
+              (page-window page) window)
+        (ensure-animation-hook page)
+        window)))
+
+(defun restore-scriptless-form-state (page)
+  "The values of the form controls of PAGE, a page without scripts, as
+they were when its history entry was left (*RESTORE-FORM-STATE*)."
+  (when *restore-form-state*
+    (clairn.script:restore-form-state (attach-scriptless-window page) *restore-form-state*)
+    (page-flush page)))
+
 (defun run-page-loop (page &key (max-ms 5000))
   "Drive the event loop of PAGE until it has nothing to do (at most
 MAX-MS), then bring the page up to date."

@@ -455,9 +455,11 @@ being read or set (its content attribute is the one to compile).")
             (remove type (getf (node-plist data) :attr-handlers) :key #'car)))))
 
 (defun compile-handler-attribute (source)
-  "The function of the body of an event handler attribute, or NIL."
-  (let ((f (js-entry (call-helper "compileHandler" (js-string source)))))
-    (and (callable-p f) f)))
+  "The function of the body of an event handler attribute, or NIL (also
+when the scripts of the window do not run)."
+  (unless (wdata :scripts-off)
+    (let ((f (js-entry (call-helper "compileHandler" (js-string source)))))
+      (and (callable-p f) f))))
 
 (defparameter *window-reflecting-handlers*
   '("load" "resize" "scroll" "hashchange" "popstate" "beforeunload" "unload" "error"
