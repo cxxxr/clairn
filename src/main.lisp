@@ -2,7 +2,7 @@
 
 (defpackage :clairn
   (:use :cl :clairn.util)
-  (:export #:main #:run-command))
+  (:export #:main #:run-command #:define-command #:*scripting*))
 
 (in-package :clairn)
 
@@ -158,14 +158,6 @@
       (format *error-output* "~&; ~A: ~D x ~D, ~D display items, page height ~D~%"
               file width canvas-height (length items)
               (round (clairn.layout:box-scroll-height viewport))))))
-
-(define-command "open" (url &rest script)
-  "open URL: show the page in a window.  open URL COMMAND...: drive the
-browser without a window (click X Y, scroll DY, back, forward, screenshot FILE,
-print-url ...; see RUN-BROWSER-SCRIPT)"
-  (if script
-      (clairn.browser:run-browser-script url script :scripting *scripting*)
-      (clairn.browser:run-browser url :scripting *scripting*)))
 
 (define-command "eval" (url &rest sources)
   "eval URL JS...: load the page with its scripts, then print the value of each script JS"

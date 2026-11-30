@@ -22,7 +22,7 @@ Clairn は「ブラウザのコアエンジン」と「アプリケーション�
   パスから付け、`app/` を根に `clairn-app/` を頭に付ける(`src/` の推論の名前 `clairn/...` とぶつからない)。
   1 つのファイルが 1 つのパッケージ、`:use` は `:cl` と `:clairn.util` だけ。
 - 実行ファイル(`clairn:main`)はアプリまで含めて作る。`scripts/clairn-sbcl`、`scripts/clysm-build`、`scripts/native-build` は
-  `clairn/app` を読む(段階 (b) で切り替える)。
+  `clairn/app` を読む。
 
 ## コアの公開の入口
 
@@ -105,10 +105,16 @@ F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイ
 ## 進み具合
 
 - [x] 設計(この文書)
-- [x] (a) 境界の型と入口(`src/browser/embedder.lisp`)。残り: `browser-run-loop` と `browser-event` はまだ `tab-list` を
-  見てほかのタブも動かす。(b) でアプリの側に「全部のタブを回す」関数を作り、コアの側は自分だけを回す形にする。
-  `*default-embedder*` は今はタブの実装(`*tab-embedder*`)。(b) でアプリがタブを作るときに `:embedder` を渡し、既定は NIL にする。
-  `view-top` の既定は今は `+toolbar-height+`。(b) で既定を 0 にし、アプリが与える。
-- [ ] (b) アプリを `app/` へ移す
+- [x] (a) 境界の型と入口(`src/browser/embedder.lisp`)。
+- [x] (b) アプリを `app/` へ移す(`zoom.lisp`、`tabs.lisp`、`toolbar.lisp`、`window.lisp`、`script.lisp`、`commands.lisp`)。
+  コアの `browser-run-loop` は `related-contexts`(embedder の `contexts-fn`)で関わる文脈を回し、`tab-list` を見ない。
+  `*default-embedder*` の既定は NIL、`view-top` の既定は 0(アプリの `make-tab-in` が `+toolbar-height+` を渡す)。
+  embedder に `zoom-fn`(Ctrl+ホイールなどの倍率の変更)、`key-fn`(ページが取らなかったキー)、`contexts-fn` を足した。
+  コアの入口に `browser-script-command`(`open` の台本の 1 行。`:event-fn` と `:draw-fn` でアプリの処理を通す)、
+  `browser-pending-p`、`browser-run-ready`、`browser-navigate-soon`、`browser-name`、`browser-closed-p`、
+  `browser-can-go-p`、`browser-dragging-p`、`browser-cancel-press`、`browser-record-frames` を足した。
+  コアには 1 つの文脈だけの便利な形(`browser-event` = `browser-page-event` + 落ち着くまで回す、`browser-draw`)を残す。
+  タブ、倍率、ダウンロード、`open` の台本のテストは (b) で `tests/app/window.lisp`(`clairn/app-tests`)へ移した。
+  `scripts/test-sbcl` と `scripts/test-clysm` の既定は `clairn/app-tests`(コアのテストも含む)。
 - [ ] (c) テストを分ける
 - [ ] (d) lint と CLAUDE.md

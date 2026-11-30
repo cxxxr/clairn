@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run tests on SBCL:  scripts/test-sbcl [SYSTEM]   (default: clairn/tests)
+# Run tests on SBCL:  scripts/test-sbcl [SYSTEM]   (default: clairn/app-tests, every test)
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$here")" || exit 1
-system=${1:-clairn/tests}
+system=${1:-clairn/app-tests}
 exec sbcl --noinform --non-interactive --no-userinit \
   --eval '(setf sb-impl::*default-external-format* :utf-8)' \
   --load "$here/sbcl-load.lisp" \

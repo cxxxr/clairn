@@ -159,20 +159,6 @@
     (is-equal #x0000ff (page-pixel browser 5 55))
     (is-equal #xffffff (page-pixel browser 15 55))))
 
-#-clysm
-(deftest svg-images-in-segments-on-zoomed-pages
-  ;; at 200 %, the images between the shapes and the clips are scaled too
-  (clairn.browser.tests::with-fresh-zooms
-    (let ((browser (open-svg (format nil "<clipPath id=c><rect width=10 height=10 /></clipPath><rect width=30 height=30 fill='#0000ff' /><image x=10 y=10 width=40 height=20 href=\"~A\" /><rect x=40 y=0 width=20 height=40 fill='#ffff00' /><image width=40 height=20 clip-path='url(#c)' transform='translate(100 50)' href=\"~A\" />"
-                                     +square+ +square+))))
-      (dotimes (k 5) (clairn.browser.tests::press-key browser :+ :ctrl t))
-      (is-equal #x0000ff (page-pixel browser 10 10))
-      (is-equal #xff0000 (page-pixel browser 40 30))
-      (is-equal #xffff00 (page-pixel browser 90 30))
-      (is-equal #xff0000 (page-pixel browser 210 110))
-      (is-equal #xffffff (page-pixel browser 230 110))
-      (clairn.browser.tests::press-key browser :|0| :ctrl t))))
-
 ;;; ---- layers, clips and texts of the segments
 
 (defun pixels-in (browser x0 y0 x1 y1 predicate)

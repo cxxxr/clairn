@@ -1,17 +1,21 @@
-;;;; The browser window: a toolbar, the page, scrolling, links and history.
+;;;; A browsing context: the page, scrolling, links and history
+;;;; (docs/architecture.md).
 ;;;;
-;;;; This file knows nothing of the platform: BROWSER-EVENT takes events
-;;;; (lists such as (:wheel dx dy) or (:mouse-down x y button)) and
-;;;; BROWSER-DRAW draws on a canvas.  CLAIRN.PLATFORM:RUN-WINDOW feeds it.
+;;;; This file knows nothing of the platform nor of the application:
+;;;; BROWSER-PAGE-EVENT takes events (lists such as (:wheel dx dy) or
+;;;; (:mouse-down x y button)) and BROWSER-DRAW-PAGE draws the page area of
+;;;; a canvas.  The application (app/) feeds it the events of its window.
 
 (in-package :clairn.browser)
 
 (export '(browser make-browser browser-page browser-navigate browser-back browser-forward
-          browser-reload browser-event browser-draw browser-scroll-x browser-scroll-y browser-url
-          browser-width browser-height run-browser run-browser-script browser-title
-          browser-zoom browser-set-zoom browser-zoom-step))
-
-(defconstant +toolbar-height+ 36)
+          browser-reload browser-event browser-page-event browser-draw browser-draw-page
+          browser-scroll-x browser-scroll-y browser-url
+          browser-width browser-height browser-title browser-error browser-hover
+          browser-scripting browser-live-animations browser-resize browser-settle
+          browser-run-loop browser-wait browser-can-go-p browser-dragging-p browser-cancel-press
+          browser-script-context browser-name browser-closed-p browser-discard browser-script-command browser-record-frames
+          browser-navigate-soon browser-pending-p browser-run-ready browser-zoom browser-set-zoom))
 
 (defstruct browser
   (page nil)
@@ -24,15 +28,11 @@
   (zoom 1d0)                 ; the zoom of the page (Ctrl+plus): window px per CSS px
   (width 1280)               ; the size of the canvas (window px)
   (height 800)
-  (view-top +toolbar-height+) ; where the page area starts on the canvas (window px)
+  (view-top 0)               ; where the page area starts on the canvas (window px)
   (embedder *default-embedder*) ; what the application is asked (EMBEDDER), or NIL
-  (url-text "")
-  (url-focus nil)
-  (status nil)               ; text shown in the toolbar while something happens
   (hover nil)                ; URL of the link under the pointer
   (error nil)
   (scripting nil)            ; true: the pages run their scripts
-  (downloads '())            ; the paths of the files saved, newest first
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
   (select-frame nil)         ; the page of the frame pressed last (its selection is drawn), or NIL
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
@@ -40,15 +40,7 @@
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
   (user-scrolls '())         ; the smooth scrolls of the user going on (USER-SCROLL)
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
-  ;; -- tabs: a browser is one tab
-  (tabs nil)                 ; the TAB-SET it is in, or NIL: the only tab
-  (context nil)              ; its clairn.script browsing context (window.open, window.name)
-  (opener-tab nil))          ; the tab that opened it, or NIL
-
-(defstruct tab-set
-  (tabs '())                 ; the tabs in the order they are shown
-  (current nil)              ; the tab that is shown
-  (quit nil))                ; true: the last tab was closed (the window closes)
+  (context nil))             ; its clairn.script browsing context (window.open, window.name)
 
 (defparameter *page-cache-limit* 3
   "How many pages that were left the back/forward cache keeps (Chrome: 6).")
@@ -80,8 +72,8 @@ no entry to come back to.")
   (max 1 (round (page-area-height browser) (browser-zoom browser))))
 
 ;;; Positions in the window are window px.  The code below works with view
-;;; positions: those of the window, except that below the toolbar a px is
-;;; a CSS px of the page (x / zoom, toolbar + (y - toolbar) / zoom).
+;;; positions: those of the window, except that in the page area (below
+;;; BROWSER-VIEW-TOP) a px is a CSS px of the page (x / zoom, top + (y - top) / zoom).
 
 (defun view-point (browser x y)
   "The view position of the window position X, Y."
@@ -105,58 +97,17 @@ the window's CANVAS."
     (multiple-value-bind (wx wy) (window-point browser x y t)
       (clairn.platform:canvas-fill-rect canvas wx wy (* w zoom) (* h zoom) r g b a))))
 
-;;; ---- the zoom of the page (Chrome: Ctrl+plus, Ctrl+minus, Ctrl+0)
+;;; ---- the zoom of the page
 ;;;
 ;;; As Chrome: a zoom is the device px per CSS px.  The viewport is the page
 ;;; area divided by it (innerWidth, the width media feature), devicePixelRatio
-;;; and the resolution media feature are it.  Each host keeps its zoom, and
-;;; the profile keeps them between runs.
+;;; and the resolution media feature are it.  The application keeps the zoom
+;;; of each site and gives it for a page that is shown (EMBEDDER-ZOOM-FN).
 
-(defparameter *zoom-levels*
-  (list 0.25d0 (/ 1d0 3) 0.5d0 (/ 2d0 3) 0.75d0 0.8d0 0.9d0 1d0 1.1d0 1.25d0 1.5d0
-        1.75d0 2d0 2.5d0 3d0 4d0 5d0)
-  "The zooms that Ctrl+plus and Ctrl+minus go through (Chrome's).")
-
-(defvar *host-zooms* nil
-  "host -> its zoom when it is not 1 (an EQUAL hash table), or NIL before
-it is loaded from the profile.")
-
-(defparameter *zoom-header* "clairn zoom 1")
-
-(defun nearest-zoom-level (zoom)
-  (let ((best 1d0))
-    (dolist (level *zoom-levels* best)
-      (when (< (abs (- level zoom)) (abs (- best zoom)))
-        (setf best level)))))
-
-(defun host-zooms ()
-  (or *host-zooms*
-      (let ((table (make-hash-table :test 'equal))
-            (dir (clairn.net:profile-directory)))
-        (when dir
-          ;; records: host, zoom in thousandths
-          (dolist (record (clairn.net:read-records (concat dir "zoom") *zoom-header*))
-            (let ((n (and (second record) (parse-integer (second record) :junk-allowed t))))
-              (when (and n (plusp n))
-                (setf (gethash (first record) table) (nearest-zoom-level (/ n 1000d0)))))))
-        (setf *host-zooms* table))))
-
-(defun save-zooms (dir)
-  (let ((records '()))
-    (maphash (lambda (host zoom)
-               (push (list host (princ-to-string (round (* zoom 1000)))) records))
-             (host-zooms))
-    (clairn.net:write-records (concat dir "zoom") *zoom-header*
-                              (sort records #'string< :key #'first))))
-
-(clairn.net:register-profile-part "zoom" 'save-zooms)
-
-(defun zoom-key (url)
-  "What the zoom of the page at URL is kept under: its host (\"\" for none)."
-  (or (and url (clairn.url:url-host url)) ""))
-
-(defun url-zoom (url)
-  (gethash (zoom-key url) (host-zooms) 1d0))
+(defun page-zoom (browser url)
+  "The zoom to show the page at URL with: the application's, else the zoom
+that BROWSER has."
+  (or (request-zoom browser url) (browser-zoom browser)))
 
 (defun use-zoom (browser zoom)
   "Show the pages at ZOOM from now on."
@@ -164,38 +115,12 @@ it is loaded from the profile.")
         clairn.css:*device-pixel-ratio* zoom))
 
 (defun browser-set-zoom (browser zoom)
-  "Zoom the page that is shown, and the other pages of its host, to ZOOM.  True."
-  (let ((zoom (coerce zoom 'double-float))
-        (page (browser-page browser)))
-    (when page
-      (let ((key (zoom-key (page-url page))))
-        (unless (= zoom (gethash key (host-zooms) 1d0))
-          (if (= zoom 1)
-              (remhash key (host-zooms))
-              (setf (gethash key (host-zooms)) zoom))
-          (clairn.net:profile-changed "zoom"))))
+  "Zoom the page that is shown to ZOOM.  True."
+  (let ((zoom (coerce zoom 'double-float)))
     (unless (= zoom (browser-zoom browser))
       (use-zoom browser zoom)
       (fit-page-to-window browser))
     t))
-
-(defun browser-zoom-step (browser direction)
-  "Zoom in (DIRECTION 1) or out (-1) to the next of *ZOOM-LEVELS*.  True."
-  (let* ((zoom (browser-zoom browser))
-         (next (if (plusp direction)
-                   (find-if (lambda (level) (> level (+ zoom 1d-6))) *zoom-levels*)
-                   (find-if (lambda (level) (< level (- zoom 1d-6))) *zoom-levels*
-                            :from-end t))))
-    (browser-set-zoom browser (or next zoom))))
-
-(defun zoom-key-command (browser name ctrl alt)
-  "Ctrl+plus (or Ctrl+=), Ctrl+minus, Ctrl+0: zoom.  True when NAME was one."
-  (when (and ctrl (not alt))
-    (case name
-      ((:|=| :|+|) (browser-zoom-step browser 1))
-      (:|-| (browser-zoom-step browser -1))
-      (:|0| (browser-set-zoom browser 1d0))
-      (t nil))))
 
 (defun content-height (browser)
   (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
@@ -540,7 +465,7 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
           (browser-index browser) index
           (browser-error browser) nil
           (browser-hover browser) nil)
-    (use-zoom browser (url-zoom (page-url page)))
+    (use-zoom browser (page-zoom browser (page-url page)))
     (unless (and (= (page-width page) (view-width browser))
                  (= (page-height page) (view-height browser))
                  (eql (getf (page-data page) :zoom) (browser-zoom browser)))
@@ -590,9 +515,9 @@ of the page that navigates)."
            (let* ((old-zoom (browser-zoom browser))
                   (page (handler-case
                             (let ((*page-context* (and (browser-scripting browser)
-                                                       (tab-context browser))))
+                                                       (browser-script-context browser))))
                               ;; (the scripts of the page see its zoom while it loads)
-                              (use-zoom browser (url-zoom url))
+                              (use-zoom browser (page-zoom browser url))
                               (apply #'load-page url :width (view-width browser)
                                                      :height (view-height browser)
                                                      :scripting (browser-scripting browser)
@@ -739,8 +664,18 @@ of the page that navigates)."
 was let go (FORGET-PAGE)."
   (or (page-navigation-referrer (fourth entry)) (nth 7 entry)))
 
+(defun browser-navigate-soon (browser url-string &rest request)
+  "Go to URL-STRING (BROWSER-NAVIGATE with REQUEST) when BROWSER next
+settles (BROWSER-SETTLE), as a navigation that a script asked for."
+  (setf (browser-pending browser) (list* :navigate url-string request))
+  (clairn.platform:schedule-tick 0))
+
 (defun browser-back (browser) (browser-go browser -1))
 (defun browser-forward (browser) (browser-go browser 1))
+
+(defun browser-can-go-p (browser delta)
+  "True when the session history has an entry DELTA entries from the current one."
+  (<= 0 (+ (browser-index browser) delta) (1- (length (browser-history browser)))))
 
 (defun browser-reload (browser)
   (let ((old (browser-page browser)))
@@ -785,101 +720,37 @@ was let go (FORGET-PAGE)."
       (clairn.script:notify-resize (page-window (browser-page browser)))))
   t)
 
-;;; ---- tabs
+;;; ---- the browsing context of the scripts
 
-(defun active-tab (browser)
-  "The tab that is shown, of the tabs BROWSER is in."
-  (let ((set (browser-tabs browser)))
-    (if set (tab-set-current set) browser)))
-
-(defun tab-list (browser)
-  "The tabs BROWSER is in, in their order."
-  (let ((set (browser-tabs browser)))
-    (if set (tab-set-tabs set) (list browser))))
-
-(defun ensure-tab-set (browser)
-  (or (browser-tabs browser)
-      (setf (browser-tabs browser) (make-tab-set :tabs (list browser) :current browser))))
-
-(defun tab-context (browser)
-  "The browsing context of the tab BROWSER, which the windows of its pages get."
+(defun browser-script-context (browser)
+  "The clairn.script browsing context of BROWSER, which the windows of its pages get."
   (or (browser-context browser)
       (setf (browser-context browser)
             (clairn.script:make-browsing-context
              :current (lambda () (browser-window browser))
              :open-fn (lambda (url &rest keys)
                         (let ((opened (apply #'request-open browser url keys)))
-                          (and opened (tab-context opened))))
+                          (and opened (browser-script-context opened))))
              :find-fn (lambda (name)
                         (let ((found (request-find browser name)))
-                          (and found (tab-context found))))
+                          (and found (browser-script-context found))))
              :close-fn (lambda ()
                          (setf (browser-pending browser) (list :close))
                          (clairn.platform:schedule-tick 0))
              :focus-fn (lambda () (request-focus browser))))))
 
-(defun tab-name (browser)
+(defun browser-name (browser)
+  "The window.name of BROWSER (\"\" when its scripts never ran)."
   (let ((context (browser-context browser)))
     (if context (clairn.script:context-name context) "")))
 
-(defun find-tab-named (browser name)
-  "The open tab whose window.name is NAME, of those BROWSER is in, or NIL."
-  (and (plusp (length name))
-       (find-if (lambda (tab)
-                  (and (string= (tab-name tab) name)
-                       (not (and (browser-context tab)
-                                 (clairn.script:context-closed (browser-context tab))))))
-                (tab-list browser))))
-
-(defun show-tab (tab)
-  "Show TAB (window.focus(), a link to a named tab, the tab strip)."
-  (let ((set (browser-tabs tab)))
-    (when (and set (member tab (tab-set-tabs set)))
-      (setf (tab-set-current set) tab)
-      (clairn.platform:schedule-tick 0))))
-
-(defun open-tab (browser &key background (opener-tab browser))
-  "A new empty tab next to BROWSER (after those it opened before, as
-Chrome); it is shown unless BACKGROUND."
-  (let* ((set (ensure-tab-set browser))
-         (tab (make-browser :width (browser-width browser) :height (browser-height browser)
-                            :scripting (browser-scripting browser)
-                            :live-animations (browser-live-animations browser)
-                            :tabs set :opener-tab opener-tab))
-         (tabs (tab-set-tabs set))
-         (at (1+ (or (position browser tabs) (1- (length tabs))))))
-    (loop while (and (< at (length tabs)) (eq (browser-opener-tab (nth at tabs)) browser))
-          do (incf at))
-    (setf (tab-set-tabs set) (append (subseq tabs 0 at) (list tab) (nthcdr at tabs)))
-    (unless background (setf (tab-set-current set) tab))
-    tab))
-
-(defun open-tab-for-page (browser url &rest request
-                          &key (name "") opener background referrer &allow-other-keys)
-  "A page of BROWSER opens URL in a new tab (a link, a form, window.open).
-NAME: its window.name; OPENER: the clairn.script window that opened it
-(NIL: noopener); REQUEST: the method, body and content type of a form.
-As Chrome, the tab first has an empty document (about:blank, which a
-script that opened it may use at once), then goes to URL."
-  (let* ((tab (open-tab browser :background background))
-         (context (tab-context tab))
-         (request (loop for (k v) on request by #'cddr
-                        unless (member k '(:name :opener :background :referrer))
-                          append (list k v))))
-    (setf (clairn.script:context-name context) name
-          (clairn.script:context-opener context) opener)
-    (cond ((not (browser-scripting tab))
-           (apply #'browser-navigate tab url :referrer referrer request))
-          (t
-           (browser-navigate tab "about:blank")
-           (unless (string= url "about:blank")
-             (setf (browser-pending tab)
-                   (list* :navigate url :replace t :referrer referrer request))
-             (clairn.platform:schedule-tick 0))))
-    tab))
+(defun browser-closed-p (browser)
+  "True when BROWSER was closed (BROWSER-DISCARD)."
+  (let ((context (browser-context browser)))
+    (and context (clairn.script:context-closed context) t)))
 
 (defun browser-forget-pages (browser)
-  "The tab BROWSER is closed: the scripts of its pages stop."
+  "The scripts of the pages of BROWSER stop."
   (let ((page (browser-page browser)))
     (when (and page (page-window page))
       (clairn.script:destroy-window (page-window page))))
@@ -888,57 +759,11 @@ script that opened it may use at once), then goes to URL."
       (clairn.script:destroy-window (page-window page))))
   (setf (browser-cached browser) '()))
 
-(defun close-tab (tab)
-  "Close TAB; the tab that opened it is shown, else the one to its right, else
-the one to its left.  Closing the last tab closes the window (:QUIT)."
-  (let* ((set (ensure-tab-set tab))
-         (tabs (tab-set-tabs set))
-         (at (position tab tabs)))
-    (cond
-      ((null at) nil)
-      ((null (rest tabs))
-       (setf (tab-set-quit set) t)
-       :quit)
-      (t
-       (when (browser-context tab)
-         (setf (clairn.script:context-closed (browser-context tab)) t))
-       (browser-forget-pages tab)
-       (setf (tab-set-tabs set) (remove tab tabs))
-       (when (eq (tab-set-current set) tab)
-         (setf (tab-set-current set)
-               (let ((opener (browser-opener-tab tab)))
-                 (if (and opener (member opener (tab-set-tabs set)))
-                     opener
-                     (or (nth at (tab-set-tabs set)) (nth (1- at) (tab-set-tabs set)))))))
-       (setf (browser-opener-tab tab) nil)
-       t))))
-
-(defun switch-tab (browser delta)
-  "Show the tab DELTA places from the one that is shown (wrapping around)."
-  (let* ((tabs (tab-list browser))
-         (at (position (active-tab browser) tabs)))
-    (when (and at (rest tabs))
-      (show-tab (nth (mod (+ at delta) (length tabs)) tabs))
-      t)))
-
-(defun new-tab (browser)
-  "Ctrl+T: an empty tab at the end, its URL field ready for typing."
-  (let ((tab (open-tab (car (last (tab-list browser))) :opener-tab nil)))
-    (browser-navigate tab "about:blank")
-    (setf (browser-url-focus tab) t (browser-url-text tab) "")
-    tab))
-
-(defparameter *tab-embedder*
-  (make-embedder :open-fn #'open-tab-for-page
-                 :find-fn #'find-tab-named
-                 :focus-fn #'show-tab
-                 :close-fn #'close-tab
-                 :download-fn (lambda (browser path) (push path (browser-downloads browser)))
-                 :url-changed-fn (lambda (browser)
-                                   (setf (browser-url-text browser) (browser-url browser))))
-  "The tabs of the window answer what the pages ask (EMBEDDER).")
-
-(setf *default-embedder* *tab-embedder*)
+(defun browser-discard (browser)
+  "BROWSER is closed (its tab): window.closed is true, the scripts of its pages stop."
+  (when (browser-context browser)
+    (setf (clairn.script:context-closed (browser-context browser)) t))
+  (browser-forget-pages browser))
 
 ;;; ---- scripts
 
@@ -1086,14 +911,15 @@ anchoring), the window follows.  True when it did."
 
 (defun browser-run-loop (browser &key (max-ms 3000))
   "Without a window: let the scripts of the page run until they are idle;
-those of the other tabs too (a tab that a script opened loads)."
+those of the browsing contexts that run with it too (EMBEDDER-CONTEXTS-FN:
+a tab that a script opened loads)."
   (apply-pending-hover browser)
   (finish-user-scrolls browser)
   (loop repeat 3
-        do (dolist (tab (cons browser (remove browser (tab-list browser))))
-             (when (member tab (tab-list browser))
+        do (dolist (tab (cons browser (remove browser (related-contexts browser))))
+             (when (member tab (related-contexts browser))
                (tab-run-loop tab max-ms)))
-           (unless (some #'browser-pending (tab-list browser)) (return)))
+           (unless (some #'browser-pending (related-contexts browser)) (return)))
   browser)
 
 (defun tab-run-loop (browser max-ms)
@@ -1166,92 +992,6 @@ download attribute and the element."
 (defun ui-font ()
   (or *ui-font*
       (setf *ui-font* (clairn.platform:open-font '(:sans-serif) 14 400 nil))))
-
-(defun tab-strip-geometry (browser)
-  "Where the tabs are drawn, at the right of the toolbar when there are two
-or more: a list of (tab x width)."
-  (let ((tabs (tab-list browser)))
-    (when (rest tabs)
-      (let* ((width (browser-width browser))
-             (total (min (* 180 (length tabs)) (floor (* width 11) 20)))
-             (each (floor total (length tabs)))
-             (start (- width 4 (* each (length tabs)))))
-        (loop for tab in tabs
-              for i from 0
-              collect (list tab (+ start (* i each)) each))))))
-
-(defun url-field-end (browser)
-  "The right end of the URL field (the tabs are after it)."
-  (let ((geometry (tab-strip-geometry browser)))
-    (if geometry
-        (- (second (first geometry)) 8)
-        (- (browser-width browser) 8))))
-
-(defun tab-strip-hit (browser x)
-  "The tab at X in the toolbar: (tab . :tab), or (tab . :close) on its ×; or NIL."
-  (loop for (tab tx tw) in (tab-strip-geometry browser)
-        when (and (<= tx x) (< x (+ tx tw)))
-          return (cons tab (if (>= x (+ tx tw -22)) :close :tab))))
-
-(defun draw-tab-strip (browser canvas font baseline)
-  (let ((shown (active-tab browser)))
-    (loop for (tab x w) in (tab-strip-geometry browser)
-          do (let ((current (eq tab shown))
-                   (title (let ((title (browser-title tab)))
-                            (if (plusp (length title)) title "新しいタブ"))))
-               (if current
-                   (clairn.platform:canvas-fill-rect canvas x 4 (- w 2) 28 255 255 255)
-                   (clairn.platform:canvas-fill-rect canvas x 4 (- w 2) 28 222 222 226))
-               (clairn.platform:canvas-push-clip canvas (+ x 6) 4 (max 1 (- w 32)) 28)
-               (let ((shade (if current 20 90)))
-                 (clairn.platform:canvas-draw-text canvas font title 0 (length title)
-                                                   (+ x 8d0) baseline shade shade shade))
-               (clairn.platform:canvas-pop-clip canvas)
-               (clairn.platform:canvas-draw-text canvas font "×" 0 1 (+ x w -18d0) baseline
-                                                 110 110 110)))))
-
-(defun draw-toolbar (browser canvas)
-  (let* ((width (browser-width browser))
-         (font (ui-font))
-         (baseline (+ 10d0 (clairn.platform:font-ascent font)))
-         (can-back (> (browser-index browser) 0))
-         (can-forward (< (browser-index browser) (1- (length (browser-history browser))))))
-    (clairn.platform:canvas-fill-rect canvas 0 0 width +toolbar-height+ 240 240 242)
-    (clairn.platform:canvas-fill-rect canvas 0 (1- +toolbar-height+) width 1 200 200 204)
-    (flet ((button (x label enabled)
-             (let ((shade (if enabled 40 170)))
-               (clairn.platform:canvas-draw-text canvas font label 0 (length label)
-                                                 (+ x 8d0) baseline shade shade shade))))
-      (button 4 "◀" can-back)
-      (button 36 "▶" can-forward)
-      (button 68 "↻" t))
-    (draw-tab-strip browser canvas font baseline)
-    ;; the URL field (and at its right end the zoom, when it is not 100%)
-    (let* ((zoom (browser-zoom browser))
-           (label (and (/= zoom 1) (format nil "~D%" (round (* zoom 100)))))
-           (label-width (if label (+ 16 (clairn.platform:text-width font label)) 0))
-           (x 104) (w (max 50 (- (url-field-end browser) 104 label-width))))
-      (when label
-        (clairn.platform:canvas-draw-text canvas font label 0 (length label)
-                                          (+ x w 8d0) baseline 60 60 60))
-      (clairn.platform:canvas-fill-rect canvas x 5 w 26 255 255 255)
-      (if (browser-url-focus browser)
-          (clairn.platform:canvas-fill-rect canvas x 30 w 2 60 120 220)
-          (clairn.platform:canvas-fill-rect canvas x 30 w 1 200 200 204))
-      (clairn.platform:canvas-push-clip canvas (+ x 4) 5 (- w 8) 26)
-      (let ((text (cond ((browser-url-focus browser) (browser-url-text browser))
-                         ((browser-status browser))
-                         ((browser-hover browser))
-                         (t (browser-url-text browser))))
-             (shade (if (or (browser-url-focus browser)
-                            (not (or (browser-status browser) (browser-hover browser))))
-                        20 110)))
-        (clairn.platform:canvas-draw-text canvas font text 0 (length text)
-                                          (+ x 8d0) baseline shade shade shade)
-        (when (browser-url-focus browser)
-          (let ((caret (+ x 8d0 (clairn.platform:text-width font text))))
-            (clairn.platform:canvas-fill-rect canvas caret 9 1 18 20 20 20))))
-      (clairn.platform:canvas-pop-clip canvas))))
 
 (defun scrollbar-thumb (browser axis)
   "Where the thumb of the page's scroll bar AXIS (:y at the right edge, :x
@@ -1725,10 +1465,18 @@ of its text.  Red, green and blue."
         (values 0 0 0))))
 
 (defun browser-draw (browser canvas)
-  "Draw the window's contents on CANVAS."
+  "Draw BROWSER on CANVAS, which has nothing else."
+  (clairn.platform:canvas-clear canvas 255 255 255)
+  (browser-draw-page browser canvas))
+
+(defun browser-draw-page (browser canvas)
+  "Draw the page area of CANVAS (from BROWSER-VIEW-TOP down): the page, the
+selection and caret, the scroll bars, the list of a select element.  The
+application draws the rest of the canvas after."
   (let ((width (browser-width browser)) (height (browser-height browser))
         (page (browser-page browser)))
-    (clairn.platform:canvas-clear canvas 255 255 255)
+    (clairn.platform:canvas-fill-rect canvas 0 (browser-view-top browser)
+                                      width (page-area-height browser) 255 255 255)
     (clairn.platform:canvas-push-clip canvas 0 (browser-view-top browser) width (page-area-height browser))
     (cond ((browser-error browser)
            (let ((font (ui-font)) (text (concat "読み込めませんでした: " (browser-error browser))))
@@ -1747,18 +1495,9 @@ of its text.  Red, green and blue."
     (clairn.platform:canvas-pop-clip canvas)
     (draw-select-list browser canvas)
     (draw-scrollbar browser canvas)
-    (draw-toolbar browser canvas)
     (values width height)))
 
 ;;; ---- events
-
-(defun go-to-typed-url (browser)
-  (let* ((text (strip-ascii-whitespace (browser-url-text browser)))
-         (url (cond ((search "://" text) text)
-                    ((string-prefix-p "about:" text) text)
-                    (t (concat "https://" text)))))
-    (setf (browser-url-focus browser) nil)
-    (browser-navigate browser url)))
 
 (defvar *pointer* nil "The last known position of the pointer in the window: (x . y).")
 
@@ -1858,14 +1597,9 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
   (let ((count (or count (if (= button 1) (click-count x y) 1))))
     (cond
       ((< y (browser-view-top browser))
+       ;; (above the page area: the application's)
        (setf (browser-press browser) nil)
-       (cond ((/= button 1) nil)
-             ((< x 34) (setf (browser-url-focus browser) nil) (browser-back browser) t)
-             ((< x 66) (setf (browser-url-focus browser) nil) (browser-forward browser) t)
-             ((< x 100) (setf (browser-url-focus browser) nil) (browser-reload browser) t)
-             (t (setf (browser-url-focus browser) t
-                      (browser-url-text browser) (browser-url browser))
-                t)))
+       nil)
       ((= button 4) (browser-back browser) t)       ; the "back" mouse button
       ((= button 5) (browser-forward browser) t)
       ((and (= button 1) (browser-window browser) (select-list-click browser x y))
@@ -1881,12 +1615,10 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
        ;; the scripts get the press; the rest comes with the release
        (apply-pending-hover browser)
        (browser-settle browser)
-       (let* ((was-focused (browser-url-focus browser))
-              (node (pointer-node browser x y))
+       (let* ((node (pointer-node browser x y))
               (window (if node (click-window browser node) (browser-window browser)))
               (frame (pressed-frame browser node)))
-         (setf (browser-url-focus browser) nil
-               (browser-press browser) (list :kind :page :button button :count count
+         (setf (browser-press browser) (list :kind :page :button button :count count
                                              :window window :page (browser-page browser)
                                              :frame frame))
          (when (= button 1)
@@ -1910,16 +1642,14 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                (setf (getf (browser-press browser) :drag) (list* x y drag)))
              (when select
                (setf (getf (browser-press browser) :select) select))))
-         (or was-focused (take-selection-redraw browser))))
+         (take-selection-redraw browser)))
       (t
        ;; without scripts: a link is followed when the button is released on it
-       (let ((was-focused (browser-url-focus browser)))
-         (multiple-value-bind (link download element) (link-at browser x y)
-           (setf (browser-url-focus browser) nil
-                 (browser-press browser) (list :kind :link :button button
-                                               :link link :download download
-                                               :element element)))
-         was-focused)))))
+       (multiple-value-bind (link download element) (link-at browser x y)
+         (setf (browser-press browser) (list :kind :link :button button
+                                             :link link :download download
+                                             :element element)))
+       nil))))
 
 (defun browser-mouse-up (browser x y &optional (button 1) ctrl shift alt meta)
   "(:mouse-up x y button ctrl shift alt meta): a button is released."
@@ -2581,65 +2311,37 @@ be drawn again."
               t))))))
 
 (defun browser-event (browser event)
-  "Handle EVENT in the tab that is shown, of those BROWSER is in.  Returns
-true when the window has to be drawn again, and :QUIT when the window is
-to be closed."
-  (let* ((tab (active-tab browser))
-         (result (multiple-value-bind (handled result) (tab-strip-event tab event)
-                   (if handled result (browser-event-1 tab event)))))
-    (case (first event)
-      ;; the scripts of the other tabs run too; they all have the window's size
-      (:tick (dolist (other (tab-list browser))
-               (let ((page (browser-page other)))
-                 (when (and (not (eq other tab)) page (page-loop page))
-                   (clairn.loop:run-ready (page-loop page))))))
-      (:resize (dolist (other (tab-list browser))
-                 (unless (eq other tab)
-                   (browser-resize other (second event) (third event))))))
-    (if (eq result :quit)
-        :quit
-        (let ((changed (browser-settle tab)))
-          ;; what the scripts of the other tabs asked for (a tab that a
-          ;; script opened goes to its URL; window.close())
-          (dolist (other (tab-list browser))
-            (when (and (not (eq other tab)) (browser-pending other))
-              (browser-settle other)))
-          (cond ((and (browser-tabs browser) (tab-set-quit (browser-tabs browser))) :quit)
-                ((not (eq tab (active-tab browser)))
-                 (let ((shown (active-tab browser)))
-                   (setf (browser-press shown) nil)
-                   (browser-settle shown))
-                 t)
-                (t (or changed result)))))))
+  "Handle EVENT in BROWSER (BROWSER-PAGE-EVENT), then do what its scripts
+asked for (BROWSER-SETTLE).  True when it has to be drawn again."
+  (let ((result (browser-page-event browser event)))
+    (or (browser-settle browser) result)))
 
-(defun tab-strip-event (browser event)
-  "The keys and the clicks for the tabs (Ctrl+T, Ctrl+W, Ctrl+Tab, the tab
-strip).  Two values: true when EVENT was for them, and the result."
-  (case (first event)
-    (:key
-     (destructuring-bind (name &optional ctrl alt shift) (rest event)
-       (cond ((not (and ctrl (not alt))) nil)
-             ((eq name :t) (new-tab browser) (values t t))
-             ((eq name :w) (values t (or (eq (close-tab browser) :quit) t)))
-             ((and (eq name :tab) (not shift)) (switch-tab browser 1) (values t t))
-             ((eq name :tab) (switch-tab browser -1) (values t t))
-             ((eq name :page-down) (values t (switch-tab browser 1)))
-             ((eq name :page-up) (values t (switch-tab browser -1)))
-             (t nil))))
-    (:mouse-down
-     (destructuring-bind (x y &optional (button 1) &rest more) (rest event)
-       (declare (ignore more))
-       (let ((hit (and (< y +toolbar-height+) (tab-strip-hit browser x))))
-         (when hit
-           (setf (browser-press browser) nil)
-           (destructuring-bind (tab . part) hit
-             (cond ((or (eq part :close) (= button 2))
-                    (values t (or (eq (close-tab tab) :quit) t)))
-                   ((= button 1) (show-tab tab) (values t t))
-                   (t (values t nil))))))))
-    (t nil)))
+(defun browser-pending-p (browser)
+  "True when the scripts of BROWSER asked for something that BROWSER-SETTLE does
+(a navigation, window.close())."
+  (and (browser-pending browser) t))
 
-(defun browser-event-1 (browser event)
+(defun browser-run-ready (browser)
+  "Run the tasks of the page of BROWSER that are due (a context that is not
+shown: its timers and its loads go on)."
+  (let ((page (browser-page browser)))
+    (when (and page (page-loop page))
+      (clairn.loop:run-ready (page-loop page)))))
+
+(defun browser-dragging-p (browser)
+  "True while text is dragged in BROWSER (the keys go to the drag)."
+  (and (getf (browser-press browser) :dragging) t))
+
+(defun browser-cancel-press (browser)
+  "Forget the press of a button that is held (the application took the
+pointer: its tab strip, another tab shown)."
+  (setf (browser-press browser) nil))
+
+(defun browser-page-event (browser event)
+  "Handle EVENT, of the window of the application, in BROWSER: what the
+page and its default actions do with it.  Positions are those of the
+canvas (BROWSER-VIEW-TOP is the top of the page area).  True when BROWSER
+has to be drawn again.  The application calls BROWSER-SETTLE after."
   ;; as Chrome: an arrow key scrolls 40 px (of the window: fewer CSS px
   ;; when the page is zoomed in), a page 87.5 % of the view
   (let ((line (/ 40d0 (browser-zoom browser)))
@@ -2649,7 +2351,6 @@ strip).  Two values: true when EVENT was for them, and the result."
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
         (setf event (list* (first event) x y (nthcdr 3 event)))))
     (case (first event)
-      (:quit :quit)
       (:init t)
       (:tick
        (when (selection-autoscroll browser)
@@ -2673,12 +2374,11 @@ strip).  Two values: true when EVENT was for them, and the result."
       (:wheel
        ;; (:wheel dx dy ctrl): positive dy scrolls down, in window px.  A
        ;; scroll container under the pointer scrolls first; when it is at its
-       ;; end, the page does.  With Ctrl the wheel zooms (as Chrome).
+       ;; end, the page does.  (With Ctrl the application zooms.)
        (destructuring-bind (dx dy &optional ctrl) (rest event)
-         (if ctrl
-             (and (/= dy 0) (browser-zoom-step browser (if (minusp dy) 1 -1)))
-             (let ((dx (/ dx (browser-zoom browser))) (dy (/ dy (browser-zoom browser))))
-               (wheel-scroll browser dx dy)))))
+         (unless ctrl
+           (let ((dx (/ dx (browser-zoom browser))) (dy (/ dy (browser-zoom browser))))
+             (wheel-scroll browser dx dy)))))
       (:mouse-move
        ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
@@ -2702,21 +2402,12 @@ strip).  Two values: true when EVENT was for them, and the result."
       (:mouse-down (apply #'browser-mouse-down browser (rest event)))
       (:mouse-up (apply #'browser-mouse-up browser (rest event)))
       (:text
-       (cond ((browser-url-focus browser)
-              (setf (browser-url-text browser)
-                    (concat (browser-url-text browser) (second event)))
-              t)
-             ((browser-window browser)
-              (clairn.script:user-type-text (key-window browser) (second event)))))
+       (when (browser-window browser)
+         (clairn.script:user-type-text (key-window browser) (second event))))
       (:key
        ;; (:key name ctrl alt shift), NAME a keyword
        (destructuring-bind (name &optional ctrl alt shift) (rest event)
          (cond
-           ((and ctrl (eq name :q)) :quit)
-           ((and ctrl (eq name :l))
-            (setf (browser-url-focus browser) t
-                  (browser-url-text browser) (browser-url browser))
-            t)
            ((getf (browser-press browser) :dragging)
             ;; while text is dragged the keys go to the drag: Escape
             ;; cancels it (as Chrome), the others do nothing
@@ -2730,30 +2421,13 @@ strip).  Two values: true when EVENT was for them, and the result."
                                                    (browser-view-top browser))))
               ;; (and its picture goes)
               t))
-           ((or (and ctrl (eq name :r)) (eq name :f5)) (browser-reload browser) t)
-           ((and alt (eq name :left)) (browser-back browser) t)
-           ((and alt (eq name :right)) (browser-forward browser) t)
-           ((and (browser-url-focus browser) (zoom-key-command browser name ctrl alt)))
-           ((browser-url-focus browser)
-            (case name
-              (:return (go-to-typed-url browser) t)
-              (:escape (setf (browser-url-focus browser) nil
-                             (browser-url-text browser) (browser-url browser))
-               t)
-              (:backspace
-               (let ((text (browser-url-text browser)))
-                 (when (plusp (length text))
-                   (setf (browser-url-text browser) (subseq text 0 (1- (length text)))))
-                 t))
-              (t (when (and ctrl (eq name :a))
-                   (setf (browser-url-text browser) "")
-                   t))))
            ((and (browser-window browser)
                  (clairn.script:user-key (key-window browser) name
                                          :ctrl ctrl :alt alt :shift shift))
             ;; the page took the key
             nil)
-           ((zoom-key-command browser name ctrl alt))
+           ;; (the application's shortcuts: Ctrl+plus zooms)
+           ((request-key browser name ctrl alt shift))
            ((and ctrl (not alt) (member name '(:c :x :v :a)) (browser-window browser))
             ;; the clipboard, and select all
             (clairn.script:user-clipboard-key (key-window browser) name)
@@ -2776,37 +2450,6 @@ strip).  Two values: true when EVENT was for them, and the result."
       (t nil))))
 
 ;;; ---- running
-
-(defun run-browser (url &key (width 1280) (height 800) (scripting t))
-  "Open a window showing URL and handle its events until it is closed."
-  ;; (the window keeps cookies and localStorage, in CLAIRN_PROFILE or else
-  ;; in the default profile)
-  (unless (clairn.net:profile-directory)
-    (setf clairn.net:*profile-directory* (clairn.net:default-profile-directory)))
-  (let ((browser (make-browser :width width :height height :scripting scripting
-                               :live-animations t))
-        (saved (clairn.platform:current-time-ms)))
-    (clairn.platform:run-window
-     (lambda (event canvas)
-       (let ((result (if (eq (first event) :init)
-                         (progn (browser-navigate browser url) t)
-                         (browser-event browser event))))
-         ;; what changed is saved every few seconds, and when the window closes
-         (let ((now (clairn.platform:current-time-ms)))
-           (when (or (eq result :quit) (> (- now saved) 2000))
-             (setf saved now)
-             (clairn.net:save-profile)))
-         (cond ((eq result :quit) :quit)
-               (result
-                (when canvas
-                  (let ((tab (active-tab browser)))
-                    (browser-draw tab canvas)
-                    (clairn.platform:set-window-title (concat (browser-title tab)
-                                                              " — Clairn"))))
-                t)
-               (t nil))))
-     :title "Clairn" :width width :height height)
-    (clairn.net:save-profile)))
 
 (defun selected-element (browser selector)
   (let ((page (browser-page browser)))
@@ -2897,7 +2540,7 @@ elements are inserted before it)."
                               x y w h)))
                   (cdr frame))))
 
-(defun record-frames (browser step &key (ms 1500))
+(defun browser-record-frames (browser step &key (ms 1500))
   "After an input: run the page as the window does (what is ready, then
 bring the page up to date: one picture each time), for MS ms, and print
 each picture that differs from the one before (\"frame STEP N SCROLL-Y
@@ -2923,223 +2566,178 @@ without input is a flicker."
                  (snap)
                  (sleep 0.016))))))
 
-(defun run-browser-script (url commands &key (width 1280) (height 800) (scripting t))
-  "Drive a browser without a window: go to URL, then run COMMANDS, a list
-of strings:
+(defun browser-script-command (browser command &key (event-fn #'browser-event)
+                                                    (draw-fn #'browser-draw))
+  "Run COMMAND, a string, in BROWSER as a user would (the commands of the
+`open` command that are for one browsing context):
   click X Y | scroll DY | hscroll DX | key NAME | back | forward | reload | goto URL
   mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
   mouse-up X Y [BUTTON] [MODIFIERS] | mouse-move X Y [MODIFIERS] | drag X1 Y1 X2 Y2
   type TEXT | resize W H | screenshot FILE | print-url | print-title
   print-scroll | print-link X Y | print-error
-  record-frames on|off: after each command, print the pictures the window
-  would show while the scripts run (see RECORD-FRAMES)
   live-animations on|off: show the animations moving, as a window does
 and, for pages with scripts:
   click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
   eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
   print-count SELECTOR | print-html SELECTOR | print-errors | dump-dom
-the tabs (the commands act on the tab that is shown):
-  print-tabs | switch-tab N (from 1) | close-tab
-Returns the first tab."
-  (let ((start-tab (make-browser :width width :height height :scripting scripting))
-        (frames nil)
-        (step 0)
-        (printed 0))                    ; the downloads printed
-    (browser-navigate start-tab url)
-    (browser-run-loop start-tab :max-ms 8000)
-    (setf printed (print-new-downloads start-tab printed))
-    (dolist (command commands)
-      (incf step)
-      (let* ((browser (active-tab start-tab))
-             (page-before (browser-page browser))
-             (space (position #\Space command))
-             (name (if space (subseq command 0 space) command))
-             (rest (if space (strip-ascii-whitespace (subseq command space)) ""))
-             (numbers (mapcar (lambda (s) (parse-integer s :junk-allowed t))
-                              (split-ascii-whitespace rest))))
-        (cond
-          ((string= name "click")
-           (browser-event browser (list :mouse-down (first numbers) (second numbers) 1 1))
-           (browser-event browser (list :mouse-up (first numbers) (second numbers) 1)))
-          ((member name '("mouse-down" "mouse-up" "mouse-move") :test #'string=)
-           ;; mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
-           (let* ((words (split-ascii-whitespace rest))
-                  (x (first numbers)) (y (second numbers))
-                  (button (cond ((member "middle" words :test #'string=) 2)
-                                ((member "right" words :test #'string=) 3)
-                                (t 1)))
-                  (count (let ((w (find-if (lambda (w) (string-prefix-p "count=" w)) words)))
-                           (if w (or (parse-integer w :start 6 :junk-allowed t) 1) 1)))
-                  (mods (mapcar (lambda (m) (and (member m words :test #'string=) t))
-                                '("ctrl" "shift" "alt" "meta"))))
-             (cond ((not (and x y)) (format t "bad command ~A~%" command))
-                   ((string= name "mouse-down")
-                    (browser-event browser (list* :mouse-down x y button count mods)))
-                   ((string= name "mouse-up")
-                    (browser-event browser (list* :mouse-up x y button mods)))
-                   (t (browser-event browser (list* :mouse-move x y mods))
-                      (apply-pending-hover browser)
-                      (browser-settle browser)))))
-          ((string= name "drag")
-           ;; drag X1 Y1 X2 Y2: press at the first point, move to the second
-           ;; in steps, release there
-           (destructuring-bind (&optional x1 y1 x2 y2) numbers
-             (if (and x1 y1 x2 y2)
-                 (progn
-                   (browser-event browser (list :mouse-move x1 y1))
-                   (apply-pending-hover browser)
-                   (browser-event browser (list :mouse-down x1 y1 1 1))
-                   (loop for i from 1 to 5
-                         do (browser-event browser (list :mouse-move
-                                                         (round (+ x1 (* (- x2 x1) (/ i 5))))
-                                                         (round (+ y1 (* (- y2 y1) (/ i 5))))))
-                            (browser-run-loop browser :max-ms 100))
-                   (browser-event browser (list :mouse-up x2 y2 1)))
-                 (format t "bad command ~A~%" command))))
-          ((member name '("click-on" "dblclick-on" "hover-on") :test #'string=)
-           (let ((element (or (shown-element browser rest) (selected-element browser rest))))
-             (if (and element (clairn.dom:element-box element))
-                 (multiple-value-bind (x y) (element-center browser element)
-                   (browser-event browser (list :mouse-move x y))
-                   (unless (string= name "hover-on")
-                     (browser-event browser (list :mouse-down x y 1 1))
-                     (browser-event browser (list :mouse-up x y 1)))
-                   (when (string= name "dblclick-on")
-                     (browser-event browser (list :mouse-down x y 1 2))
-                     (browser-event browser (list :mouse-up x y 1))))
-                 (format t "no element ~A~%" rest))))
-          ((string= name "focus-on")
-           (let ((element (selected-element browser rest)))
-             (if (and element (browser-window browser))
-                 (clairn.script:focus-element (browser-window browser) element)
-                 (format t "no element ~A~%" rest))))
-          ((string= name "eval")
-           (format t "~A~%" (if (browser-page browser)
-                                (page-eval (browser-page browser) rest)
-                                "error: no page")))
-          ((string= name "print-memory")
-           ;; the size of the heap in use after a full collection (SBCL only)
-           #+sbcl (progn (sb-ext:gc :full t)
-                         (format t "memory ~D MB~%" (round (sb-kernel:dynamic-usage) 1048576)))
-           #-sbcl (format t "memory unknown~%"))
-          ((string= name "wait")
-           (browser-wait browser (or (first numbers) 100)))
-          ((string= name "print-text")
-           (let ((element (selected-element browser rest)))
-             (format t "text ~A~%"
-                     (if element
-                         (collapse-ascii-whitespace (clairn.dom:text-content element))
-                         "(no element)"))))
-          ((string= name "select-option")
-           ;; select-option SELECTOR VALUE: choose the option as the user does in the list
-           (let* ((space (position #\Space rest :from-end t))
-                  (element (and space (selected-element browser (subseq rest 0 space)))))
-             (unless (and element (browser-window browser)
-                          (clairn.script:choose-select-option
-                           (browser-window browser) element (subseq rest (1+ space))))
-               (format t "no option ~A~%" rest))))
-          ((string= name "print-value")
-           (let ((element (selected-element browser rest)))
-             (format t "value ~A~%"
-                     (if element (clairn.script:control-value element) "(no element)"))))
-          ((string= name "print-count")
-           (format t "count ~D~%"
-                   (let ((page (browser-page browser)))
-                     (if page
-                         (length (handler-case
-                                  (clairn.css:query-selector-all (page-document page) rest) (error () nil)))
-                         0))))
-          ((string= name "print-html")
-           (let ((element (selected-element browser rest)))
-             (format t "html ~A~%" (if element (clairn.dom:outer-html element) "(no element)"))))
-          ((string= name "print-timings")
-           ;; what keeping the page up to date has cost: count and total ms
-           (format t "timings~{ ~(~A~) ~{~D x, ~D ms~}~}~%"
-                   (loop for (key cell) on (and (browser-page browser)
-                                                (page-timings (browser-page browser)))
-                         by #'cddr
-                         append (list key (list (car cell) (round (cdr cell)))))))
-          ((string= name "print-errors")
-           (dolist (e (and (browser-page browser) (page-errors (browser-page browser))))
-             (format t "script error: ~A~%" e)))
-          ((string= name "dump-dom")
-           (when (browser-page browser)
-             (clairn.dom:dump-tree (page-document (browser-page browser)))))
-          ((string= name "scroll") (browser-event browser (list :wheel 0 (first numbers))))
-          ((string= name "hscroll") (browser-event browser (list :wheel (first numbers) 0)))
-          ((string= name "key")
-           (let* ((parts (split-string rest #\+))
-                  ;; ("Ctrl++": the last part is empty)
-                  (key (intern (if (string= (lastcar parts) "") "+" (string-upcase (lastcar parts)))
-                               :keyword)))
-             (browser-event browser
-                            (list :key key
-                                  (and (member "Ctrl" parts :test #'string=) t)
-                                  (and (member "Alt" parts :test #'string=) t)
-                                  (and (member "Shift" parts :test #'string=) t)))))
-          ((string= name "back") (browser-back browser))
-          ((string= name "forward") (browser-forward browser))
-          ((string= name "reload") (browser-reload browser))
-          ((string= name "goto") (browser-navigate browser rest))
-          ((string= name "type") (browser-event browser (list :text rest)))
-          ((string= name "resize")
-           (browser-event browser (list :resize (first numbers) (second numbers))))
-          ((string= name "screenshot")
-           (let ((canvas (clairn.platform:make-canvas (browser-width browser)
-                                                      (browser-height browser))))
-             (browser-draw browser canvas)
-             (clairn.platform:canvas-save-png canvas rest)
-             (format t "screenshot ~A~%" rest)))
-          ((string= name "print-url") (format t "url ~A~%" (browser-url browser)))
-          ((string= name "print-title") (format t "title ~A~%" (browser-title browser)))
-          ((string= name "print-scroll")
-           (format t "scroll ~D of ~D~%" (round (browser-scroll-y browser))
-                   (round (max-scroll browser))))
-          ((string= name "print-link")
-           (format t "link ~A~%" (multiple-value-call #'link-at browser
-                                   (view-point browser (first numbers) (second numbers)))))
-          ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
-          ((string= name "print-tabs")
-           ;; tabs N, then a line for each: * for the one shown, its URL
-           (let ((tabs (tab-list start-tab)))
-             (format t "tabs ~D~%" (length tabs))
-             (loop for tab in tabs
-                   for i from 1
-                   do (format t "tab ~D~A ~A~%" i (if (eq tab browser) " *" "")
-                              (browser-url tab)))))
-          ((string= name "switch-tab")
-           (let ((tab (and (first numbers) (nth (1- (first numbers)) (tab-list start-tab)))))
-             (if tab (show-tab tab) (format t "no tab ~A~%" rest))))
-          ((string= name "close-tab") (close-tab browser))
-          ((string= name "record-frames") (setf frames (string= rest "on")))
-          ((string= name "live-animations")
-           ;; on: the animations are shown moving, as in a window (else as they end)
-           (setf (browser-live-animations browser) (string= rest "on"))
-           (let ((page (browser-page browser)))
-             (when (and page (page-engine page))
-               (setf (clairn.css:engine-animations-live (page-engine page))
-                     (browser-live-animations browser))
-               (setf (page-style-dirty page) t))))
-          (t (format t "unknown command ~A~%" command)))
-        (when (and frames
-                   (member name '("click" "click-on" "dblclick-on" "hover-on" "scroll" "hscroll"
-                                  "key" "back" "forward" "type")
-                           :test #'string=))
-          (record-frames browser step))
-        ;; (then until the scripts are idle, as long as for the first page
-        ;; when the command loaded another: the next command sees the page
-        ;; when it is built, as the frames did not wait for what is in flight)
-        (browser-run-loop (active-tab start-tab)
-                          :max-ms (if (eq page-before (browser-page (active-tab start-tab)))
-                                      3000
-                                      8000))
-        (when (eq browser (active-tab start-tab))
-          (setf printed (print-new-downloads browser printed)))))
-    start-tab))
-
-(defun print-new-downloads (browser printed)
-  "Print the paths of the files BROWSER saved after the first PRINTED; how many it saved."
-  (let ((downloads (browser-downloads browser)))
-    (dolist (path (reverse (subseq downloads 0 (- (length downloads) printed))))
-      (format t "downloaded ~A~%" path))
-    (length downloads)))
+EVENT-FN (browser event) handles an event of the window (the
+application's: its keys and its toolbar first); DRAW-FN (browser canvas)
+draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
+  (let* ((space (position #\Space command))
+         (name (if space (subseq command 0 space) command))
+         (rest (if space (strip-ascii-whitespace (subseq command space)) ""))
+         (numbers (mapcar (lambda (s) (parse-integer s :junk-allowed t))
+                          (split-ascii-whitespace rest))))
+    (cond
+      ((string= name "click")
+       (funcall event-fn browser (list :mouse-down (first numbers) (second numbers) 1 1))
+       (funcall event-fn browser (list :mouse-up (first numbers) (second numbers) 1)))
+      ((member name '("mouse-down" "mouse-up" "mouse-move") :test #'string=)
+       ;; mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
+       (let* ((words (split-ascii-whitespace rest))
+              (x (first numbers)) (y (second numbers))
+              (button (cond ((member "middle" words :test #'string=) 2)
+                            ((member "right" words :test #'string=) 3)
+                            (t 1)))
+              (count (let ((w (find-if (lambda (w) (string-prefix-p "count=" w)) words)))
+                       (if w (or (parse-integer w :start 6 :junk-allowed t) 1) 1)))
+              (mods (mapcar (lambda (m) (and (member m words :test #'string=) t))
+                            '("ctrl" "shift" "alt" "meta"))))
+         (cond ((not (and x y)) (format t "bad command ~A~%" command))
+               ((string= name "mouse-down")
+                (funcall event-fn browser (list* :mouse-down x y button count mods)))
+               ((string= name "mouse-up")
+                (funcall event-fn browser (list* :mouse-up x y button mods)))
+               (t (funcall event-fn browser (list* :mouse-move x y mods))
+                  (apply-pending-hover browser)
+                  (browser-settle browser)))))
+      ((string= name "drag")
+       ;; drag X1 Y1 X2 Y2: press at the first point, move to the second
+       ;; in steps, release there
+       (destructuring-bind (&optional x1 y1 x2 y2) numbers
+         (if (and x1 y1 x2 y2)
+             (progn
+               (funcall event-fn browser (list :mouse-move x1 y1))
+               (apply-pending-hover browser)
+               (funcall event-fn browser (list :mouse-down x1 y1 1 1))
+               (loop for i from 1 to 5
+                     do (funcall event-fn browser
+                                 (list :mouse-move
+                                       (round (+ x1 (* (- x2 x1) (/ i 5))))
+                                       (round (+ y1 (* (- y2 y1) (/ i 5))))))
+                        (browser-run-loop browser :max-ms 100))
+               (funcall event-fn browser (list :mouse-up x2 y2 1)))
+             (format t "bad command ~A~%" command))))
+      ((member name '("click-on" "dblclick-on" "hover-on") :test #'string=)
+       (let ((element (or (shown-element browser rest) (selected-element browser rest))))
+         (if (and element (clairn.dom:element-box element))
+             (multiple-value-bind (x y) (element-center browser element)
+               (funcall event-fn browser (list :mouse-move x y))
+               (unless (string= name "hover-on")
+                 (funcall event-fn browser (list :mouse-down x y 1 1))
+                 (funcall event-fn browser (list :mouse-up x y 1)))
+               (when (string= name "dblclick-on")
+                 (funcall event-fn browser (list :mouse-down x y 1 2))
+                 (funcall event-fn browser (list :mouse-up x y 1))))
+             (format t "no element ~A~%" rest))))
+      ((string= name "focus-on")
+       (let ((element (selected-element browser rest)))
+         (if (and element (browser-window browser))
+             (clairn.script:focus-element (browser-window browser) element)
+             (format t "no element ~A~%" rest))))
+      ((string= name "eval")
+       (format t "~A~%" (if (browser-page browser)
+                            (page-eval (browser-page browser) rest)
+                            "error: no page")))
+      ((string= name "print-memory")
+       ;; the size of the heap in use after a full collection (SBCL only)
+       #+sbcl (progn (sb-ext:gc :full t)
+                     (format t "memory ~D MB~%" (round (sb-kernel:dynamic-usage) 1048576)))
+       #-sbcl (format t "memory unknown~%"))
+      ((string= name "wait")
+       (browser-wait browser (or (first numbers) 100)))
+      ((string= name "print-text")
+       (let ((element (selected-element browser rest)))
+         (format t "text ~A~%"
+                 (if element
+                     (collapse-ascii-whitespace (clairn.dom:text-content element))
+                     "(no element)"))))
+      ((string= name "select-option")
+       ;; select-option SELECTOR VALUE: choose the option as the user does in the list
+       (let* ((space (position #\Space rest :from-end t))
+              (element (and space (selected-element browser (subseq rest 0 space)))))
+         (unless (and element (browser-window browser)
+                      (clairn.script:choose-select-option
+                       (browser-window browser) element (subseq rest (1+ space))))
+           (format t "no option ~A~%" rest))))
+      ((string= name "print-value")
+       (let ((element (selected-element browser rest)))
+         (format t "value ~A~%"
+                 (if element (clairn.script:control-value element) "(no element)"))))
+      ((string= name "print-count")
+       (format t "count ~D~%"
+               (let ((page (browser-page browser)))
+                 (if page
+                     (length (handler-case
+                              (clairn.css:query-selector-all (page-document page) rest) (error () nil)))
+                     0))))
+      ((string= name "print-html")
+       (let ((element (selected-element browser rest)))
+         (format t "html ~A~%" (if element (clairn.dom:outer-html element) "(no element)"))))
+      ((string= name "print-timings")
+       ;; what keeping the page up to date has cost: count and total ms
+       (format t "timings~{ ~(~A~) ~{~D x, ~D ms~}~}~%"
+               (loop for (key cell) on (and (browser-page browser)
+                                            (page-timings (browser-page browser)))
+                     by #'cddr
+                     append (list key (list (car cell) (round (cdr cell)))))))
+      ((string= name "print-errors")
+       (dolist (e (and (browser-page browser) (page-errors (browser-page browser))))
+         (format t "script error: ~A~%" e)))
+      ((string= name "dump-dom")
+       (when (browser-page browser)
+         (clairn.dom:dump-tree (page-document (browser-page browser)))))
+      ((string= name "scroll") (funcall event-fn browser (list :wheel 0 (first numbers))))
+      ((string= name "hscroll") (funcall event-fn browser (list :wheel (first numbers) 0)))
+      ((string= name "key")
+       (let* ((parts (split-string rest #\+))
+              ;; ("Ctrl++": the last part is empty)
+              (key (intern (if (string= (lastcar parts) "") "+" (string-upcase (lastcar parts)))
+                           :keyword)))
+         (funcall event-fn browser
+                  (list :key key
+                        (and (member "Ctrl" parts :test #'string=) t)
+                        (and (member "Alt" parts :test #'string=) t)
+                        (and (member "Shift" parts :test #'string=) t)))))
+      ((string= name "back") (browser-back browser))
+      ((string= name "forward") (browser-forward browser))
+      ((string= name "reload") (browser-reload browser))
+      ((string= name "goto") (browser-navigate browser rest))
+      ((string= name "type") (funcall event-fn browser (list :text rest)))
+      ((string= name "resize")
+       (funcall event-fn browser (list :resize (first numbers) (second numbers))))
+      ((string= name "screenshot")
+       (let ((canvas (clairn.platform:make-canvas (browser-width browser)
+                                                  (browser-height browser))))
+         (funcall draw-fn browser canvas)
+         (clairn.platform:canvas-save-png canvas rest)
+         (format t "screenshot ~A~%" rest)))
+      ((string= name "print-url") (format t "url ~A~%" (browser-url browser)))
+      ((string= name "print-title") (format t "title ~A~%" (browser-title browser)))
+      ((string= name "print-scroll")
+       (format t "scroll ~D of ~D~%" (round (browser-scroll-y browser))
+               (round (max-scroll browser))))
+      ((string= name "print-link")
+       (format t "link ~A~%" (multiple-value-call #'link-at browser
+                               (view-point browser (first numbers) (second numbers)))))
+      ((string= name "print-error") (format t "error ~A~%" (browser-error browser)))
+      ((string= name "live-animations")
+       ;; on: the animations are shown moving, as in a window (else as they end)
+       (setf (browser-live-animations browser) (string= rest "on"))
+       (let ((page (browser-page browser)))
+         (when (and page (page-engine page))
+           (setf (clairn.css:engine-animations-live (page-engine page))
+                 (browser-live-animations browser))
+           (setf (page-style-dirty page) t))))
+      (t (return-from browser-script-command nil))))
+  t)

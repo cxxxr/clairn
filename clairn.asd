@@ -346,3 +346,23 @@
                (:file "borders")
                (:file "small-caps")
                (:file "image-alt")))
+
+;;; The application (docs/architecture.md): the window with its tabs and
+;;; toolbar, on the core above.  Nothing of the core refers to it.
+
+(defsystem "clairn/app"
+  :depends-on ("clairn")
+  :pathname "app/"
+  :serial t
+  :components ((:file "zoom")
+               (:file "tabs")
+               (:file "toolbar")
+               (:file "window")
+               (:file "script")
+               (:file "commands")))
+
+(defsystem "clairn/app-tests"
+  :depends-on ("clairn/app" "clairn/tests")
+  :pathname "tests/app/"
+  :serial t
+  :components ((:file "window")))

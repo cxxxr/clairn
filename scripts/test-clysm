@@ -1,10 +1,10 @@
 #!/bin/sh
-# Run tests on clysm:  scripts/test-clysm [SYSTEM]   (default: clairn/tests)
+# Run tests on clysm:  scripts/test-clysm [SYSTEM]   (default: clairn/app-tests, every test)
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 cd "$root" || exit 1
 CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
-system=${1:-clairn/tests}
+system=${1:-clairn/app-tests}
 out=build/$(echo "$system" | tr / -).wasm
 mkdir -p build
 # Remove the old build: the status of the pipe below is grep's, so a failed

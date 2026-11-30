@@ -5,5 +5,5 @@ root=$(dirname "$here")
 CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
 out=${1:-$root/build/clairn.wasm}
 mkdir -p "$(dirname "$out")"
-exec "$CLYSM" build --asd "$root/clairn.asd" --system clairn \
+exec "$CLYSM" build --asd "$root/clairn.asd" --system clairn/app \
   --eval '(clairn:main)' -o "$out"

@@ -12,7 +12,7 @@
     (clairn.browser::browser-draw browser canvas)
     (logand #xFFFFFF
             (aref (clairn.platform:canvas-pixels canvas)
-                  (+ (* (+ y clairn.browser::+toolbar-height+)
+                  (+ (* (+ y +view-top+)
                         (clairn.platform:canvas-width canvas))
                      x)))))
 
@@ -387,7 +387,7 @@
                (loop for y from y0 below y1
                      do (loop for x from 0 below 420
                               do (when (< (ldb (byte 8 8)
-                                               (aref pixels (+ (* (+ y clairn.browser::+toolbar-height+)
+                                               (aref pixels (+ (* (+ y +view-top+)
                                                                   width)
                                                                x)))
                                           64)
@@ -765,7 +765,7 @@ div { width: 100px; height: 100px }
                   "<style>#h::part(b):hover { color: rgb(0, 128, 0) }</style>
 <body style='margin:0'><div id=h></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div part=b style=\"height:50px\">b</div><div part=b style=\"height:50px\">c</div>';</script>")))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 clairn.browser::+toolbar-height+)))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
     (clairn.browser::apply-pending-hover browser)
     (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
               (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
@@ -778,11 +778,11 @@ div { width: 100px; height: 100px }
                   "<style>#h:hover { color: rgb(0, 128, 0) } #h::part(a):hover::after { content: 'H' }</style>
 <body style='margin:0'><div id=h><span slot=s>light</span></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div id=a part=a style=\"height:50px\">b</div><div id=b><slot name=s></slot></div>';</script>")))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 clairn.browser::+toolbar-height+)))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
     (clairn.browser::apply-pending-hover browser)
     (is-equal "true,true,false,rgb(0, 128, 0),\"H\""
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), getComputedStyle(h).color, getComputedStyle(r.getElementById('a'), '::after').content].join()"))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 60 clairn.browser::+toolbar-height+)))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 60 +view-top+)))
     (clairn.browser::apply-pending-hover browser)
     (is-equal "true,false,true,true"
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))

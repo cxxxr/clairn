@@ -57,7 +57,7 @@ python3 scripts/explore.py URL --out DIR --steps FILE   # 操作を自分で決�
 
 ## 3. 再現して原因を突き止める
 
-- まず、レポートに付いている `scripts/clairn-sbcl open URL 操作... "screenshot out.png"` を実行する。`print-url`、`print-scroll`、`eval JS` を挟んで状態を見る(コマンドは `src/browser/window.lisp` の `run-browser-script`)。
+- まず、レポートに付いている `scripts/clairn-sbcl open URL 操作... "screenshot out.png"` を実行する。`print-url`、`print-scroll`、`eval JS` を挟んで状態を見る(コマンドは `src/browser/window.lisp` の `browser-script-command` と `app/script.lisp` の `run-browser-script`)。
 - ウィンドウの描画そのもの(ちらつきなど)は `record-frames on` を最初に入れると、入力ごとにウィンドウが描く絵が `frame STEP N SCROLL [[index,label,x,y,w,h],...]` として出る。`index` はそのステップの絵の中で要素ごとに決まった番号(文書順ではない: 前に要素が入っても変わらない)。本物のウィンドウでは `CLAIRN_WINDOW_TEST="wait 3000;wheel 5;wait 500;shot a.png" scripts/clairn-sbcl open URL`(`src/platform/sbcl-window.lisp`)。
 - Chrome 側の同じ操作: `node scripts/chrome-ref.mjs scenario URL STEPS.json 1280 764`(JSON の文字列の配列。`eval JS` と `screenshot FILE` も使える。高さは Clairn のウィンドウ 800 からツールバーの 36 を引いた 764)。`click-on` は要素を(`scroll-behavior: smooth` でも)すぐに見える位置へスクロールし、要素が動かなくなってからクリックする。
 - `data:` URL の小さいページで同じことが起きるか確かめる。起きれば、それがテストになる。

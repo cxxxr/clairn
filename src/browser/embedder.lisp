@@ -24,7 +24,16 @@
   ;; (browser path): the page saved a file at PATH
   (download-fn nil)
   ;; (browser): the URL that is shown changed (navigation, history)
-  (url-changed-fn nil))
+  (url-changed-fn nil)
+  ;; (browser url) -> the zoom to show the page at URL with, or NIL (the
+  ;; zoom BROWSER has): the zoom kept for its site
+  (zoom-fn nil)
+  ;; (browser name ctrl alt shift) -> true when the application took the
+  ;; key: a key that the page did not take (its shortcuts, as Ctrl+plus)
+  (key-fn nil)
+  ;; (browser) -> the browsing contexts whose scripts run with those of
+  ;; BROWSER without a window (BROWSER-RUN-LOOP), BROWSER among them
+  (contexts-fn nil))
 
 (defvar *default-embedder* nil
   "The embedder of the browsers made without one.")
@@ -60,3 +69,19 @@
   (let* ((embedder (browser-embedder browser))
          (fn (and embedder (embedder-url-changed-fn embedder))))
     (when fn (funcall fn browser))))
+
+(defun request-zoom (browser url)
+  (let* ((embedder (browser-embedder browser))
+         (fn (and embedder (embedder-zoom-fn embedder))))
+    (and fn (funcall fn browser url))))
+
+(defun request-key (browser name ctrl alt shift)
+  (let* ((embedder (browser-embedder browser))
+         (fn (and embedder (embedder-key-fn embedder))))
+    (and fn (funcall fn browser name ctrl alt shift))))
+
+(defun related-contexts (browser)
+  "BROWSER and the browsing contexts whose scripts run with its own."
+  (let* ((embedder (browser-embedder browser))
+         (fn (and embedder (embedder-contexts-fn embedder))))
+    (or (and fn (funcall fn browser)) (list browser))))
