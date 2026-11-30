@@ -3594,6 +3594,43 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest dropped-text-carries-the-inline-elements
+  ;; as Chrome (its innerHTML): a dragged range across inline elements
+  ;; carries them; each text of the element the range is in goes in a span
+  ;; with its style, each element gets the inherited properties it had and
+  ;; does not have at the drop before its own style (not the background);
+  ;; the elements inside them are as they were
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><style>.k{color:green;font-style:italic}</style><body style='margin:0;font:16px/20px monospace'><p id=p1 style='margin:0;color:red;font-weight:bold;background:yellow;text-decoration:underline'> a <i>bb</i> <b>c</b> <span style='font-size:20px'>d<u>e</u></span> f</p><div id=e1 contenteditable>xy</div><p id=p2 style='margin:0;color:red;background:yellow'> a <i>bbbb</i> <span class=k>k</span> f</p><div id=e2 contenteditable>xy</div><p id=p3 style='margin:0;color:red'><i>x<b style='background:lime'>y</b></i><em>q</em></p><div id=e3 contenteditable>xy</div><p id=p4 style='margin:0;color:red'><span>ab<i>cd</i></span>ef</p><div id=e4 contenteditable>xy</div>")
+                '("eval getSelection().setBaseAndExtent(p1.firstChild,0,p1.lastChild,2); ''"
+                   "mouse-move 5 46"
+                   "mouse-down 5 46"
+                   "mouse-move 10 46"
+                   "mouse-move 100 66"
+                   "mouse-up 100 66"
+                   "eval getSelection().setBaseAndExtent(p2.querySelector('i').firstChild,2,p2.lastChild,2); ''"
+                   "mouse-move 60 86"
+                   "mouse-down 60 86"
+                   "mouse-move 65 86"
+                   "mouse-move 100 106"
+                   "mouse-up 100 106"
+                   "eval getSelection().setBaseAndExtent(p3,0,p3,2); ''"
+                   "mouse-move 5 126"
+                   "mouse-down 5 126"
+                   "mouse-move 10 126"
+                   "mouse-move 100 146"
+                   "mouse-up 100 146"
+                   "eval getSelection().setBaseAndExtent(p4.firstChild.firstChild,1,p4.lastChild,1); ''"
+                   "mouse-move 15 166"
+                   "mouse-down 15 166"
+                   "mouse-move 20 166"
+                   "mouse-move 100 186"
+                   "mouse-up 100 186"
+                   "eval JSON.stringify([e1.innerHTML, e2.innerHTML, e3.innerHTML, e4.innerHTML])"))))
+    (is-equal (list "[\"xy<span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> a </span><i style=\\\"color: rgb(255, 0, 0); font-weight: 700;\\\">bb</i><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> </span><b style=\\\"color: rgb(255, 0, 0);\\\">c</b><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> </span><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; font-size: 20px;\\\">d<u>e</u></span><span style=\\\"color: rgb(255, 0, 0); font-weight: 700; background-color: rgb(255, 255, 0); text-decoration: underline;\\\"> f</span>\",\"xy<i style=\\\"color: rgb(255, 0, 0);\\\"> bb</i><span style=\\\"color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);\\\"> </span><span class=\\\"k\\\">k</span><span style=\\\"color: rgb(255, 0, 0); background-color: rgb(255, 255, 0);\\\"> f</span>\",\"xy<i style=\\\"color: rgb(255, 0, 0);\\\"> x<b style=\\\"background: lime;\\\">y</b></i><em style=\\\"color: rgb(255, 0, 0);\\\">q</em>\",\"xy<span style=\\\"color: rgb(255, 0, 0);\\\"> b<i>cd</i></span><span style=\\\"color: rgb(255, 0, 0);\\\">e</span>\"]")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest dragging-text-into-and-out-of-a-frame
   ;; as Chrome (its log): the selected text is dragged from the page into
   ;; a textarea of a frame, and from the frame to a textarea of the page;

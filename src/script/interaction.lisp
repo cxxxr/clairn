@@ -2539,7 +2539,8 @@ from (the dragged RANGE)."
                    (<= (point-compare text units (dom-range-end-node range)
                                       (dom-range-end-offset range))
                        0))
-        (let ((style (dragged-text-style host range)))
+        (let ((style (dragged-text-style host range))
+              (fragment (dragged-fragment host range)))
         (when source (delete-dragged source range))
         (let ((s (unwrap (selection-object)))
               (node (dom-range-start-node point))
@@ -2556,7 +2557,12 @@ from (the dragged RANGE)."
               (drag-state transfer "ro" "uninitialized" "none")
               (edit-host-input host "insertFromDrop" nil
                                (lambda ()
-                                 (setf start (drop-text-at-caret host smart lead trail style)))
+                                 (setf start (drop-text-at-caret
+                                              host smart lead trail style
+                                              ;; (the spaces smart replace put)
+                                              (and fragment
+                                                   (list fragment (and (text-p node) lead)
+                                                         (and (text-p node) trail))))))
                                transfer)
               (multiple-value-bind (end-node end-offset) (edit-selection host)
                 (when (and start (connected-p (first start)) end-node)
@@ -2615,6 +2621,58 @@ in), when it is a range of the document of the editing HOST; or NIL."
            (eq (node-document element) (node-document host))
            (editing-style element)))))
 
+;;; (a list, not a structure: the copy is in it)
+(defun make-dragged-fragment (style items) (list style items))
+(defun dragged-fragment-style (fragment) (first fragment))
+(defun dragged-fragment-items (fragment) (second fragment))
+
+(defun dragged-fragment (host range)
+  "As Chrome (its StyledMarkupSerializer), what a drop of the dragged
+RANGE carries when it crosses inline elements of the document of the
+editing HOST (an <i>, an <a href>...): the style of its text
+(editing-style of the element the range is in) and, for each node of
+the range in that element, a string for a text and, for an element, a
+list of its copy (with the part of its contents in the range), the
+values of *editing-style-properties* it had and its style attribute.
+NIL for a range in one text, or one with a block or a line break, which
+go as text."
+  (when (and range (not (listp range)))
+    (let* ((sn (dom-range-start-node range)) (so (dom-range-start-offset range))
+           (en (dom-range-end-node range)) (eo (dom-range-end-offset range))
+           (common (range-common-ancestor sn en)))
+      (when (and (element-p common) (connected-p common) (element-style common)
+                 (eq (node-document common) (node-document host)))
+        (let ((originals (remove-if-not (lambda (c)
+                                          (or (partially-contained-p c sn en)
+                                              (contained-p c sn so en eo)))
+                                        (children common))))
+          (when (and (some #'element-p originals)
+                     (every (lambda (o)
+                              (or (text-p o)
+                                  (and (element-p o) (not (html-named-p o "br"))
+                                       (let ((style (element-style o)))
+                                         (and style (eq (svref style clairn.css:+display+)
+                                                        :inline)))
+                                       ;; (no block or line break inside)
+                                       (do-descendants (d o t)
+                                         (when (and (element-p d)
+                                                    (or (html-named-p d "br")
+                                                        (block-element-p d)))
+                                           (return nil))))))
+                            originals))
+            (let ((copies (children (range-contents sn so en eo :clone))))
+              (when (= (length originals) (length copies))
+                (make-dragged-fragment
+                 (editing-style common)
+                 (mapcar (lambda (original copy)
+                           (if (text-p original)
+                               (text-data copy)
+                               (list copy
+                                     (mapcar (lambda (name) (computed-property original name))
+                                             *editing-style-properties*)
+                                     (get-attribute original "style"))))
+                         originals copies))))))))))
+
 (defun bold-weight-p (value)
   "True when the font-weight VALUE (a string) is bold (600 or more)."
   (let ((n (and value (parse-integer value :junk-allowed t))))
@@ -2642,6 +2700,27 @@ STYLE that differ there.  As Chrome, a drop at the end of an inline
 element goes after it.  Returns the start of the text (a node and an
 offset), or NIL when it is to go at the caret as it is (nothing is
 inserted)."
+  (multiple-value-bind (parent before split moved node offset) (drop-place host)
+      (let ((declarations (and (element-p parent) (style-differences style parent))))
+        (when (or declarations moved)
+          (setf before (open-drop-place node offset before split))
+          (let* ((document (node-document host))
+                 (text (make-text document string)))
+            (if declarations
+                (let ((span (create-element document "span")))
+                  (element-set-attribute span "style" declarations)
+                  (insert-before span text nil)
+                  (insert-before parent span before))
+                (insert-before parent text before))
+            (set-edit-selection text (length (cd-units text)))
+            (list text 0))))))
+
+(defun drop-place (host)
+  "Where a drop at the caret of HOST inserts nodes: the parent, the node
+to insert before, whether the text at the caret is to be split (the
+caret is inside it) and whether the place moved out of the end of an
+inline element (as Chrome, a drop there goes after it); fifth and sixth
+values: the caret."
   (multiple-value-bind (node offset) (edit-selection host)
     (let (parent before split moved)
       (cond ((not (text-p node))
@@ -2653,23 +2732,106 @@ inserted)."
       (loop while (and (null before) (not split) (element-p parent) (not (eq parent host))
                        (contains-p host parent) (not (block-element-p parent)))
             do (setf before (node-next-sibling parent) parent (node-parent parent) moved t))
-      (let ((declarations (and (element-p parent) (style-differences style parent))))
-        (when (or declarations moved)
-          (when split (setf before (split-text node offset)))
-          (when (and before (html-named-p before "br") (placeholder-br-p before))
-            (let ((next (node-next-sibling before)))
-              (remove-node before)
-              (setf before next)))
-          (let* ((document (node-document host))
-                 (text (make-text document string)))
-            (if declarations
-                (let ((span (create-element document "span")))
-                  (element-set-attribute span "style" declarations)
-                  (insert-before span text nil)
-                  (insert-before parent span before))
-                (insert-before parent text before))
-            (set-edit-selection text (length (cd-units text)))
-            (list text 0)))))))
+      (values parent before split moved node offset))))
+
+(defun open-drop-place (node offset before split)
+  "Make the place of drop-place ready for the insertion: split the text
+NODE at OFFSET (SPLIT) and take away a placeholder <br> there.  Returns
+the node to insert before."
+  (when split (setf before (split-text node offset)))
+  (when (and before (html-named-p before "br") (placeholder-br-p before))
+    (let ((next (node-next-sibling before)))
+      (remove-node before)
+      (setf before next)))
+  before)
+
+(defun dropped-element-style (copy values own)
+  "The style attribute of the dropped element COPY (in its place): the
+properties of VALUES (what it had, of *editing-style-properties*) it does
+not have there, then its own style attribute OWN (written as Chrome
+writes it); NIL when there is nothing."
+  (let ((parts '()))
+    (loop for name in *editing-style-properties*
+          for value in values
+          do (let ((there (computed-property copy name)))
+               (when (if (string= name "font-weight")
+                         (not (eq (bold-weight-p value) (bold-weight-p there)))
+                         (not (equal value there)))
+                 (push (format nil "~A: ~A;" name value) parts))))
+    (let ((own (and own (entries-to-text (parse-entries own)))))
+      (when (or parts (plusp (length own)))
+        (format nil "~{~A~^ ~}~:[~; ~]~@[~A~]" (nreverse parts)
+                (and parts (plusp (length own)))
+                (and (plusp (length own)) own))))))
+
+(defun first-text-in (node from-end)
+  "NODE when it is a text, or its first (FROM-END: last) descendant text."
+  (if (text-p node)
+      node
+      (let ((found nil))
+        (do-descendants (d node)
+          (when (text-p d)
+            (setf found d)
+            (unless from-end (return))))
+        found)))
+
+(defun drop-fragment (host fragment lead trail)
+  "Insert the dragged FRAGMENT (dragged-fragment) at the caret of HOST, as
+Chrome (ReplaceSelectionCommand): each text in a span with the style of
+the dragged text where it differs there (as drop-styled-text), each
+element with the properties it had that it does not have there put
+before its own style attribute.  LEAD, TRAIL: a space goes before or
+after it (smart replace), into its first or last text.  Returns the
+start of what is inserted (a node and an offset); the caret goes to its
+end."
+  (multiple-value-bind (parent before split moved node offset) (drop-place host)
+    (declare (ignore moved))
+    (setf before (open-drop-place node offset before split))
+    (let ((document (node-document host))
+          (declarations (and (element-p parent)
+                             (style-differences (dragged-fragment-style fragment) parent)))
+          (inserted '()))
+      (dolist (item (dragged-fragment-items fragment))
+        (if (stringp item)
+            (let ((text (make-text document item)))
+              (if declarations
+                  (let ((span (create-element document "span")))
+                    (element-set-attribute span "style" declarations)
+                    (insert-before span text nil)
+                    (insert-before parent span before)
+                    (push span inserted))
+                  (progn (insert-before parent text before)
+                         (push text inserted))))
+            (destructuring-bind (copy values own) item
+              (insert-before parent copy before)
+              (push copy inserted)
+              ;; (the markup Chrome makes writes the style attributes again)
+              (do-descendants (d copy)
+                (when (and (element-p d) (get-attribute d "style"))
+                  (element-set-attribute d "style"
+                                         (entries-to-text
+                                          (parse-entries (get-attribute d "style"))))))
+              (let ((style (dropped-element-style copy values own)))
+                (when style (element-set-attribute copy "style" style))))))
+      (setf inserted (nreverse inserted))
+      (let ((start-text (some (lambda (n) (first-text-in n nil)) inserted))
+            (end-text (some (lambda (n) (first-text-in n t)) (reverse inserted))))
+        ;; (not beside a space it has: the place is after or before it)
+        (when (and lead start-text
+                   (not (and (plusp (length (text-data start-text)))
+                             (collapsible-space-p (char (text-data start-text) 0)))))
+          (cd-replace start-text 0 0 " "))
+        (when (and trail end-text
+                   (not (and (plusp (length (text-data end-text)))
+                             (collapsible-space-p (char (text-data end-text)
+                                                        (1- (length (text-data end-text))))))))
+          (cd-replace end-text (length (cd-units end-text)) 0 " "))
+        (if end-text
+            (set-edit-selection end-text (length (cd-units end-text)))
+            (set-edit-selection parent (1+ (node-index (car (last inserted))))))
+        (if start-text
+            (list start-text 0)
+            (list parent (node-index (first inserted))))))))
 
 (defun collapsible-space-p (char)
   (member char '(#\Space #\Tab #\Newline #\Return)))
@@ -2721,14 +2883,16 @@ spaces there that collapse away."
             do (incf units)))
     (values text units)))
 
-(defun drop-text-at-caret (host string lead trail &optional style)
+(defun drop-text-at-caret (host string lead trail &optional style fragment)
   "Insert the dropped STRING at the caret of HOST; LEAD, TRAIL: it starts
 or ends with a space put for smart replace.  As Chrome, where it has not
 one, the spaces beside it in the text node are rebalanced: those before
 it are one space (none at the start of the line), the first of those
 after it is a no-break space (none at the end of the line).  Returns
 the start of the inserted text (a node and an offset).  STYLE: the style
-of the dragged text (editing-style), which it keeps where it differs."
+of the dragged text (editing-style), which it keeps where it differs.
+FRAGMENT: the elements it crosses (dragged-fragment), which it carries,
+and whether smart replace put a space before and after it."
   (multiple-value-bind (node offset) (edit-selection host)
     (when (and (text-p node) (collapses-spaces-p node))
       (let* ((data (cd-units node))
@@ -2747,7 +2911,8 @@ of the dragged text (editing-style), which it keeps where it differs."
               (progn (cd-replace node 0 offset "") (setf offset 0))
               (progn (cd-replace node start (- offset start) " ") (setf offset (1+ start))))))
       (set-edit-selection node offset))
-    (or (and style (drop-styled-text host string style))
+    (or (and fragment (apply #'drop-fragment host fragment))
+        (and style (drop-styled-text host string style))
         (multiple-value-bind (node offset) (edit-selection host)
           (insert-text-at-caret host string :raw t)
           (list node offset)))))
