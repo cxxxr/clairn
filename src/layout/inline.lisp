@@ -566,6 +566,14 @@ white space as its white-space property says."
       (end-part))
     (setf (box-text box) (coerce out 'simple-string))))
 
+(defun inside-symbol-marker-width (font)
+  "The advance of an inside disc, circle or square marker in FONT, as
+Chrome: the bullet is (ascent * 2/3 + 1) / 2 + 2 wide (in whole pixels),
+with a margin of -1px before it and 1em after it."
+  (let ((ascent (round (clairn.platform:font-ascent font))))
+    (+ -1 (+ (floor (+ (floor (* ascent 2) 3) 1) 2) 2)
+       (clairn.platform:font-size font))))
+
 (defun collect-inline (box cb-width)
   "Collect the segments of the inline-level BOX and its descendants."
   (ecase (box-kind box)
@@ -579,7 +587,9 @@ white space as its white-space property says."
      ;; an inside marker is text at the start of the line
      (when (getf (box-plist box) :inside)
        (let* ((font (style-font (box-style box)))
-              (width (clairn.platform:text-width font (box-text box))))
+              (width (if (getf (box-plist box) :symbol)
+                         (inside-symbol-marker-width font)
+                         (clairn.platform:text-width font (box-text box)))))
          (setf (box-font box) font)
          (push (make-part :text box 0 (length (box-text box)) width) *word-parts*)
          (setf *word-has-text* t *last-char* #\Space *last-autospace* nil
@@ -979,7 +989,10 @@ line (or NIL when it is empty)."
 
 (defstruct (pending-line (:conc-name pl-))
   (segments '())             ; newest first
-  (width 0d0 :type double-float))
+  (width 0d0 :type double-float)
+  ;; the absolutely positioned boxes met on the line, with the width of
+  ;; the line before them: (box . width), newest first
+  (positioned '()))
 
 (defun trailing-space-width (segments)
   "Width of the collapsible spaces at the end of SEGMENTS (newest first)."
@@ -1183,6 +1196,17 @@ hyphen part to show after it at the end of a line, or NIL."
                     (part-level part) (part-level text))
               part)))))))
 
+(defun place-static-positions (line positioned rtl)
+  "Set the static positions of the absolutely positioned boxes POSITIONED,
+met on LINE ((box . width of the line before it)), now that LINE is
+aligned: in a right-to-left line, the start (the right edge of the box)
+is that far left of the line's right end."
+  (loop for (box . before) in positioned
+        do (setf (getf (box-plist box) :static-x)
+                 (if rtl
+                     (- (+ (line-x line) (line-width line)) before)
+                     (+ (line-x line) (min before (line-width line)))))))
+
 (defun build-lines (box segments content-width fctx definite-height cx cy
                     &key nowrap ruby)
   "Put SEGMENTS on lines for the block container BOX, whose content box
@@ -1200,7 +1224,8 @@ Returns the lines; their coordinates are relative to the content box."
          (after-forced nil)       ; the previous line ended at a forced break
          (queue segments)
          (content-x (box-content-x box))
-         (content-y (box-content-y box)))
+         (content-y (box-content-y box))
+         (rtl (eq (sref style +direction+) :rtl)))
     (labels ((available-edges ()
                ;; left and right edge of the line at Y, relative to the content box
                (if fctx
@@ -1223,6 +1248,7 @@ Returns the lines; their coordinates are relative to the content box."
                               y (- right left (if first-line text-indent 0d0))
                               strut-font strut-height
                               (and (not forced) (not (null queue))))))
+                   (place-static-positions line (pl-positioned current) rtl)
                    (make-room-for-annotations
                     line (first lines) content-y
                     (fround (* 0.12d0 (clairn.platform:font-size strut-font))))
@@ -1361,11 +1387,15 @@ Returns the lines; their coordinates are relative to the content box."
                                  cx (+ cx content-width)
                                  (- cx content-x) (- cy content-y)))))))
             (:positioned
+             ;; (where the line ends up, LINE-STATIC-POSITIONS moves it to)
              (multiple-value-bind (left right) (available-edges)
-               (declare (ignore right))
+               (push (cons (seg-box segment) (pl-width current)) (pl-positioned current))
                (note-positioned (seg-box segment)
-                                (+ content-x left (pl-width current))
-                                (+ content-y y))))
+                                (if rtl
+                                    (- (+ content-x right) (pl-width current))
+                                    (+ content-x left (pl-width current)))
+                                (+ content-y y))
+               (setf (getf (box-plist (seg-box segment)) :static-right) rtl)))
             (:block
              ;; a block-level box inside inline content takes its own lines
              (unless (line-empty-p) (finish-line t))

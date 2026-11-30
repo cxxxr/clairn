@@ -596,6 +596,22 @@ vertically: a one-line text field, a button, a drop-down list."
                       '("button" "submit" "reset")
                       :test #'string=)))))
 
+(defun one-line-control-height (box content-height)
+  "The automatic content height of BOX: for a one-line text field or a
+drop-down list, the line height of its first available font (as Chrome:
+glyphs of fallback fonts do not make the field taller), else
+CONTENT-HEIGHT."
+  (let ((node (box-node box)))
+    (if (and (null (box-pseudo box))
+             (or (and (html-element-named node "select") (not (listbox-rows node)))
+                 (and (html-element-named node "input")
+                      (member (ascii-downcase (or (get-attribute node "type") "text"))
+                              '("text" "search" "email" "url" "tel" "password" "number" "")
+                              :test #'string=))))
+        (let ((style (box-style box)))
+          (font-line-height style (style-font style)))
+        content-height)))
+
 (defun center-control-contents (box height content-height)
   "The contents of a one-line form control are in the middle of its
 content box of HEIGHT (as Chrome's inner editor and button contents).
@@ -669,7 +685,7 @@ below the legend; the border is drawn through its middle, around it)."
                                            (ratio-height
                                             (ratio-final-height box ratio-height content-height))
                                            ((size-contained-p box t) 0d0)
-                                           (t content-height))
+                                           (t (one-line-control-height box content-height)))
                                  cb-height)))
         (setf (box-height box) (+ final (vertical-edges box))
               (box-scroll-height box) (max content-height final))
@@ -849,7 +865,7 @@ its height."
                                          (ratio-height
                                           (ratio-final-height box ratio-height content-height))
                                          ((size-contained-p box t) 0d0)
-                                         (t content-height))
+                                         (t (one-line-control-height box content-height)))
                                cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))
             (box-scroll-height box) (max content-height final))
@@ -909,7 +925,8 @@ positions: a list of (box static-x static-y), newest first.")
   "Remember the out-of-flow BOX; STATIC-X, STATIC-Y is where it would be
 in its container's coordinates."
   (setf (getf (box-plist box) :static-x) static-x
-        (getf (box-plist box) :static-y) static-y)
+        (getf (box-plist box) :static-y) static-y
+        (getf (box-plist box) :static-right) nil)
   (push box *positioned*))
 
 (defun raw-keywords (value)
@@ -1049,6 +1066,11 @@ positioned BOX."
         (let ((x (cond (left (+ cb-left left (box-margin-left box)))
                        (right (- (+ cb-left cb-width)
                                  right (box-margin-right box) (box-width box)))
+                       ((getf (box-plist box) :static-right)
+                        ;; (the static position of the right edge, in a
+                        ;; right-to-left line)
+                        (- (+ ox (getf (box-plist box) :static-x 0d0))
+                           (box-margin-right box) (box-width box)))
                        (t (+ ox (getf (box-plist box) :static-x 0d0)
                              (static-alignment-offset box t)
                              (box-margin-left box)))))

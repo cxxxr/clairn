@@ -676,6 +676,8 @@ to PARENT."
                      (setf (box-text marker) text)
                      (setf (getf (box-plist marker) :inside)
                            (eq (sref style +list-style-position+) :inside))
+                     (when (member (sref style +list-style-type+) '(:disc :circle :square))
+                       (setf (getf (box-plist marker) :symbol) t))
                      (add-child box marker)))))
              ;; a one-line text field is as wide as SIZE characters
              (when (and (html-element-named element "input")

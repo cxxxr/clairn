@@ -75,3 +75,23 @@
     (is-equal "690" (left-of browser "d"))
     (is (< (parse-integer (left-of browser "f")) (parse-integer (left-of browser "e"))))
     (is (< (parse-integer (left-of browser "h")) (parse-integer (left-of browser "g"))))))
+
+#-clysm
+(deftest absolute-box-in-right-to-left-line-starts-on-the-right
+  ;; the static position of an absolutely positioned box in a right-to-left
+  ;; line is where its right edge goes: at the right end of an empty line,
+  ;; and left of the text before it
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<div dir=rtl style='width:300px;position:relative'><span id=a style='position:absolute;top:0'>A2</span>text</div>
+<p dir=rtl style='width:300px;position:relative'>שלום <span id=b style='position:absolute'>ABS</span> עולם</p>
+<div style='width:300px;position:relative;text-align:right'>abc<span id=c style='position:absolute'>R</span></div>")))
+    (flet ((edge (id side)
+             (parse-integer
+              (browser-js browser
+                          (format nil "String(Math.round(document.getElementById('~A').getBoundingClientRect().~A))"
+                                  id side)))))
+      (is-equal 300 (edge "a" "right"))
+      (is (< 230 (edge "b" "right") 290))
+      ;; (an aligned line moves the static position with it)
+      (is-equal 300 (edge "c" "left")))))

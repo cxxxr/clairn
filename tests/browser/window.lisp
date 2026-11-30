@@ -3464,3 +3464,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
               (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif;padding-bottom:200px'><p style='margin:0'>first line</p><p style='margin:0'>second line</p>" 300))
     (is-equal '("more words,10")
               (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>first line</p><div style='padding-bottom:200px'>second line<br>more words</div><p style='margin:0'>third</p>" 186))))
+
+#-clysm
+(deftest inside-disc-marker-gap
+  ;; the text after an inside disc marker starts as in Chrome: the bullet,
+  ;; then a 1em gap; a text field is as tall as its own font's line, even
+  ;; when its value falls back to another font
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<ul style='list-style-position:inside;padding:0;margin:0'><li><span id=a>disc</span></li></ul>
+<ul style='list-style-position:inside;padding:0;margin:0;font-size:32px'><li><span id=b>disc</span></li></ul>
+<input id=c><input id=d value='日本語'>")))
+    (flet ((rect (id side)
+             (parse-integer
+              (browser-js browser
+                          (format nil "String(Math.round(document.getElementById('~A').getBoundingClientRect().~A))"
+                                  id side)))))
+      (is-equal 23 (rect "a" "left"))
+      (is-equal 45 (rect "b" "left"))
+      (is-equal (rect "c" "height") (rect "d" "height")))))
