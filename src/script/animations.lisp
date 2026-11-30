@@ -47,6 +47,15 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
           (setf (getf keys :direction)
                 (timing-keyword v '("normal" "reverse" "alternate" "alternate-reverse")
                                 :normal))))
+      (let ((v (dict-get timing "pseudo")))
+        (unless (eq v :undefined)
+          (setf (getf keys :pseudo)
+                ;; (:other: one that is never styled)
+                (and (stringp v)
+                     (or (cdr (assoc v '(("::before" . :before) ("::after" . :after)
+                                         ("::marker" . :marker))
+                                     :test #'string=))
+                         :other)))))
       (let ((v (dict-get timing "fill")))
         (unless (eq v :undefined)
           (setf (getf keys :fill)
@@ -239,7 +248,14 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                  (js-string (string-downcase (symbol-name (clairn.css:anim-kind a))))
                  (js-string (clairn.css:anim-name a))
                  (let ((target (clairn.css:anim-target a)))
-                   (if target (wrap target) :null)))))
+                   (if target (wrap target) :null))
+                 (js-pseudo (clairn.css:anim-pseudo a)))))
+
+(defun js-pseudo (pseudo)
+  "The pseudoElement of the keyword PSEUDO: \"::before\", ... or null."
+  (if pseudo
+      (js-string (concat "::" (string-downcase (symbol-name pseudo))))
+      :null))
 
 (defnative "animList" (target &optional subtree)
   ;; the relevant animations of TARGET (null: of the document): [[id, kind, name], ...]
@@ -272,4 +288,5 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                        :fields (list (if (eq kind :css-transition) "propertyName" "animationName")
                                      (js-string name)
                                      "elapsedTime" (js-number (clairn.css::dfloat elapsed))
-                                     "pseudoElement" (js-string "")))))))))
+                                     "pseudoElement" (let ((p (clairn.css:anim-pseudo a)))
+                                                       (if p (js-pseudo p) (js-string "")))))))))))

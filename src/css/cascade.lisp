@@ -1154,7 +1154,21 @@ True when a style changed."
             (setf (getf (clairn.dom:node-plist element) :pseudo-entries) nil)))
       (when (getf (clairn.dom:node-plist element) :pseudo-styles)
         (setf (getf (clairn.dom:node-plist element) :pseudo-styles) nil))
+      (when (getf (clairn.dom:node-plist element) :pseudo-animated)
+        (drop-unstyled-pseudo-animations element pseudo-entries))
       style)))
+
+(defun drop-unstyled-pseudo-animations (element pseudo-entries)
+  "Cancel the CSS animations and transitions of the pseudo-elements of
+ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
+  (let ((plist (clairn.dom:node-plist element)))
+    (dolist (cell (getf plist :pseudo-animated))
+      (let ((pseudo (car cell)))
+        (unless (find pseudo pseudo-entries :key (lambda (e) (csel-pseudo-element (entry-csel e))))
+          (dolist (a (element-anims element pseudo))
+            (unless (eq (anim-kind a) :script) (cancel-anim a)))
+          (setf (getf (clairn.dom:node-plist element) :pseudo-animated)
+                (remove cell (getf (clairn.dom:node-plist element) :pseudo-animated))))))))
 
 (defun pseudo-style (engine element pseudo)
   "The computed style of the pseudo-element PSEUDO (:before, :after,
@@ -1165,11 +1179,18 @@ True when a style changed."
         (let* ((entries (remove-if-not
                          (lambda (entry) (eq (csel-pseudo-element (entry-csel entry)) pseudo))
                          (getf (clairn.dom:node-plist element) :pseudo-entries)))
+               (sorted (sort (copy-list entries) #'entry<))
                (style (and entries
                            (clairn.dom:element-style element)
                            (cascade-and-compute engine element
                                                 (clairn.dom:element-style element)
-                                                (sort (copy-list entries) #'entry<) t))))
+                                                sorted t))))
+          ;; the animations and transitions of ::before, ::after and ::marker
+          (when (and style (member pseudo '(:before :after :marker)))
+            (setf (svref style +-clairn-generation+) (engine-generation engine))
+            (when (animated-element-p element style)
+              (setf style (animate-element-style engine element (clairn.dom:element-style element)
+                                                 sorted style pseudo))))
           (push (cons pseudo style) (getf (clairn.dom:node-plist element) :pseudo-styles))
           style))))
 
@@ -1256,7 +1277,10 @@ True when a style (or the set of rules for a pseudo-element) changed."
                           (style (compute-element-style engine node (parent-style-of node))))
                      (unless (and (equalp old style)
                                   (equal old-pseudo
-                                         (getf (clairn.dom:node-plist node) :pseudo-entries)))
+                                         (getf (clairn.dom:node-plist node) :pseudo-entries))
+                                  ;; (an animation of a pseudo-element of it may move it)
+                                  (notany #'anim-pseudo
+                                          (getf (clairn.dom:node-plist node) :animations)))
                        (setf changed t))
                      (cond ((eq (svref style +display+) :none)
                             (setf skip t)

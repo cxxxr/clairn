@@ -2886,7 +2886,23 @@ const c = String(v);
 if (c === \"replace\" || c === \"add\" || c === \"accumulate\" || (auto && c === \"auto\")) return c;
 throw new TypeError(\"The provided value '\" + c + \"' is not a valid enum value of type CompositeOperation\");
 };
-const lispTiming = (t, composite) => ({ composite: composite || \"replace\", delay: toMs(Number(t.delay)), endDelay: toMs(Number(t.endDelay)), duration: t.duration === \"auto\" ? 0 : toMs(Number(t.duration)), iterations: toMs(Number(t.iterations)), iterationStart: Number(t.iterationStart), direction: String(t.direction), fill: String(t.fill), easing: String(t.easing) });
+const pseudoOf = (v) => {
+if (v === null || v === undefined) return null;
+const p = String(v);
+const lower = (x) => x.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
+let m = /^(::?)([a-zA-Z-]+)$/.exec(p);
+if (m) {
+const name = lower(m[2]);
+if (m[1] === \":\" ? [\"before\", \"after\", \"first-line\", \"first-letter\"].includes(name)
+: [\"before\", \"after\", \"marker\", \"placeholder\", \"selection\", \"first-line\", \"first-letter\", \"backdrop\", \"file-selector-button\", \"grammar-error\", \"spelling-error\", \"target-text\", \"cue\", \"details-content\", \"view-transition\", \"checkmark\", \"picker-icon\", \"scroll-marker\", \"scroll-marker-group\", \"column\"].includes(name))
+return \"::\" + name;
+}
+m = /^::([a-zA-Z-]+)\\(([^()]*)\\)$/.exec(p);
+if (m && [\"highlight\", \"view-transition-group\", \"view-transition-image-pair\", \"view-transition-old\", \"view-transition-new\", \"part\", \"slotted\", \"picker\", \"cue\"].includes(lower(m[1])))
+return \"::\" + lower(m[1]) + \"(\" + m[2] + \")\";
+throw new DOMException(\"'\" + p + \"' is not a valid pseudo-element\", \"SyntaxError\");
+};
+const lispTiming = (t, composite, pseudo) => ({ pseudo: pseudo || null, composite: composite || \"replace\", delay: toMs(Number(t.delay)), endDelay: toMs(Number(t.endDelay)), duration: t.duration === \"auto\" ? 0 : toMs(Number(t.duration)), iterations: toMs(Number(t.iterations)), iterationStart: Number(t.iterationStart), direction: String(t.direction), fill: String(t.fill), easing: String(t.easing) });
 const normalizeKeyframes = (input) => {
 if (input === null || input === undefined) return [];
 let frames = [];
@@ -2969,7 +2985,7 @@ updateTiming(changes) {
 if (this._cssId) return;
 const t = timingOf(Object.assign({}, this._timing, changes || {}));
 this._timing = t;
-if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t, this._composite));
+if (this._animation) $host.animSetTiming(this._animation._id, lispTiming(t, this._composite, this._pseudo));
 }
 }
 class KeyframeEffect extends AnimationEffect {
@@ -2981,7 +2997,7 @@ this._target = source.target; this._frames = normalizeKeyframes(source.getKeyfra
 } else {
 this._target = target === undefined ? null : target; this._frames = normalizeKeyframes(keyframes); this._timing = timingOf(options);
 }
-this.pseudoElement = options && typeof options === \"object\" && options.pseudoElement ? String(options.pseudoElement) : null;
+this._pseudo = target instanceof KeyframeEffect ? target.pseudoElement : pseudoOf(options && typeof options === \"object\" ? options.pseudoElement : null);
 this._composite = target instanceof KeyframeEffect ? target.composite : options && typeof options === \"object\" && options.composite !== undefined ? compositeOf(options.composite) : \"replace\";
 this.iterationComposite = \"replace\";
 this._animation = null;
@@ -2990,12 +3006,14 @@ get target() { return this._target; }
 set target(t) { this._target = t; this._sync(); }
 get composite() { return this._composite; }
 set composite(v) { this._composite = compositeOf(v); this._sync(); }
+get pseudoElement() { return this._pseudo === undefined ? null : this._pseudo; }
+set pseudoElement(v) { this._pseudo = pseudoOf(v); this._sync(); }
 getKeyframes() {
 if (this._cssId) return $host.animKeyframes(this._cssId);
 return this._frames.map((f) => Object.assign({ offset: f.offset, computedOffset: f.computedOffset, easing: f.easing, composite: f.composite }, f.props));
 }
 setKeyframes(k) { if (this._cssId) return; this._frames = normalizeKeyframes(k); this._sync(); }
-_sync() { if (this._animation) $host.animSetEffect(this._animation._id, this._target, lispFrames(this._frames), lispTiming(this._timing, this._composite)); }
+_sync() { if (this._animation && !this._cssId) $host.animSetEffect(this._animation._id, this._target, lispFrames(this._frames), lispTiming(this._timing, this._composite, this._pseudo)); }
 }
 def(\"AnimationEffect\", AnimationEffect);
 def(\"KeyframeEffect\", KeyframeEffect);
@@ -3004,7 +3022,7 @@ constructor(effect = null, timeline) {
 super();
 this._effect = effect;
 if (adopting !== null) { this._id = adopting; adopting = null; this._init(); return; }
-this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults, effect && effect._composite));
+this._id = $host.animNew(effect ? effect._target : null, effect ? lispFrames(effect._frames) : [], lispTiming(effect ? effect._timing : timingDefaults, effect && effect._composite, effect && effect._pseudo));
 if (effect) effect._animation = this;
 animObjects.set(this._id, this);
 this._init();
@@ -3095,7 +3113,7 @@ class AnimationPlaybackEvent extends Event {
 constructor(type, init = {}) { super(type, init); this.currentTime = init.currentTime === undefined ? null : init.currentTime; this.timelineTime = init.timelineTime === undefined ? null : init.timelineTime; }
 }
 def(\"AnimationPlaybackEvent\", AnimationPlaybackEvent);
-const animationObject = ([id, kind, name, target]) => {
+const animationObject = ([id, kind, name, target, pseudo]) => {
 let a = animObjects.get(id);
 if (a) return a;
 if (kind === \"script\") return null;
@@ -3103,7 +3121,7 @@ adopting = id;
 a = kind === \"css-transition\" ? new CSSTransition() : new CSSAnimation();
 a._cssName = name;
 const effect = Object.create(KeyframeEffect.prototype);
-effect._cssId = id; effect._target = target; effect._animation = a; effect.pseudoElement = null; effect._composite = \"replace\"; effect.iterationComposite = \"replace\";
+effect._cssId = id; effect._target = target; effect._animation = a; effect._pseudo = pseudo; effect._composite = \"replace\"; effect.iterationComposite = \"replace\";
 a._effect = effect;
 animObjects.set(id, a);
 return a;

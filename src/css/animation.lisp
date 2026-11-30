@@ -33,7 +33,7 @@
           parse-easing easing-string apply-easing +forever+
           make-script-animation set-animation-frames set-animation-timing
           animation-play animation-pause animation-finish animation-cancel
-          animation-make-pending animation-persist anim-pending anim-replace-state
+          animation-make-pending animation-persist anim-pending anim-replace-state anim-pseudo
           animation-reverse animation-set-rate animation-set-current-time
           animation-set-start-time animation-current-time animation-play-state
           animation-computed-timing animation-relevant-p animation-effect-end
@@ -564,6 +564,7 @@ nearer one)."
   (kind :script)             ; :css-animation :css-transition :script
   engine
   target                     ; the element, or NIL
+  (pseudo nil)               ; :before, :after or :marker: of that pseudo-element of the target
   (name "")                  ; animation-name, the transitioned property, or the id
   (position 0)               ; CSS animations: the index in animation-name
   (rule nil)                 ; CSS animations: the @keyframes rule
@@ -709,8 +710,16 @@ live, else the end (:SKIP for an animation that repeats forever)."
 
 ;;; ---- the animations of elements
 
-(defun element-anims (element)
+(defun all-element-anims (element)
+  "The animations of ELEMENT and of its pseudo-elements."
   (getf (clairn.dom:node-plist element) :animations))
+
+(defun element-anims (element &optional pseudo)
+  "The animations of ELEMENT (with PSEUDO, of that pseudo-element of it)."
+  (let ((all (all-element-anims element)))
+    (if (every (lambda (a) (eq (anim-pseudo a) pseudo)) all)
+        all
+        (remove pseudo all :key #'anim-pseudo :test-not #'eq))))
 
 (defun register-anim (a)
   (unless (anim-registered a)
@@ -720,7 +729,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
     (let ((target (anim-target a)))
       (when target
         (setf (getf (clairn.dom:node-plist target) :animations)
-              (append (element-anims target) (list a))))))
+              (append (all-element-anims target) (list a))))))
   (let ((hook (engine-animation-hook (anim-engine a))))
     (when hook (funcall hook))))
 
@@ -731,7 +740,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
       (setf (engine-animations engine) (remove a (engine-animations engine))))
     (let ((target (anim-target a)))
       (when target
-        (let ((rest (remove a (element-anims target))))
+        (let ((rest (remove a (all-element-anims target))))
           (if rest
               (setf (getf (clairn.dom:node-plist target) :animations) rest)
               (remf (clairn.dom:node-plist target) :animations)))))))
@@ -784,7 +793,8 @@ the values computed for ELEMENT (cached while its style is the same)."
         (let ((values
                 (mapcar (lambda (kf)
                           (let ((style (cascade-and-compute engine element parent-style entries
-                                                            nil (keyframe-decls kf))))
+                                                            (and (anim-pseudo a) t)
+                                                            (keyframe-decls kf))))
                             (list (keyframe-offset kf) (keyframe-easing kf)
                                   (let ((seen '()))
                                     (dolist (pair (keyframe-decls kf) (nreverse seen))
@@ -924,9 +934,9 @@ others), or NIL when it transitions none."
                        (dolist (j indices) (setf (svref table j) params)))))))
     table))
 
-(defun transition-of (element index)
+(defun transition-of (element index &optional pseudo)
   (find-if (lambda (a) (and (eq (anim-kind a) :css-transition) (eql (anim-property a) index)))
-           (element-anims element)))
+           (element-anims element pseudo)))
 
 (defun anim-shown-value (a now)
   "The value that the transition A shows now."
@@ -938,7 +948,7 @@ others), or NIL when it transitions none."
               (values (interpolate-property (anim-property a) (anim-from a) (anim-to a) progress))
               (anim-to a))))))
 
-(defun start-transition (engine element index from to params now &optional old)
+(defun start-transition (engine element index from to params now &optional old pseudo)
   (destructuring-bind (duration delay easing &optional allow-discrete) params
     (declare (ignore allow-discrete))
     (let ((reversing-start from) (shortening 1d0))
@@ -951,7 +961,7 @@ others), or NIL when it transitions none."
                 reversing-start (anim-to old))
           (when (minusp delay) (setf delay (* delay shortening)))
           (setf duration (* duration shortening))))
-      (let ((a (new-anim engine :css-transition element
+      (let ((a (new-anim engine :css-transition element :pseudo pseudo
                          :name (prop-name (svref *props* index)) :property index
                          :from from :to to :reversing-start reversing-start
                          :shortening shortening :duration duration :delay delay
@@ -959,11 +969,13 @@ others), or NIL when it transitions none."
         (register-anim a)
         a))))
 
-(defun update-transitions (engine element old base now)
-  "Start, replace and cancel the transitions of ELEMENT, whose style
-changes from OLD to BASE (computed values without animations)."
+(defun update-transitions (engine element old base now &optional pseudo)
+  "Start, replace and cancel the transitions of ELEMENT (of its
+pseudo-element PSEUDO), whose style changes from OLD to BASE (computed
+values without animations)."
   (let ((table (transition-parameters base))
-        (running (remove :css-transition (element-anims element) :key #'anim-kind :test-not #'eq))
+        (running (remove :css-transition (element-anims element pseudo) :key #'anim-kind
+                                                                         :test-not #'eq))
         (same-generation (eql (svref old +-clairn-generation+) (engine-generation engine))))
     ;; transitions of properties that are no longer transitioned
     (dolist (a running)
@@ -975,7 +987,7 @@ changes from OLD to BASE (computed values without animations)."
             when params
               do (let ((a (resolve-current-color i (svref old i) old))
                        (b (resolve-current-color i (svref base i) base))
-                       (tr (transition-of element i)))
+                       (tr (transition-of element i pseudo)))
                    (cond
                      ((and (null tr) (or (eq a b) (equalp a b))))
                      ((and tr (equalp (anim-to tr) b)))
@@ -988,7 +1000,7 @@ changes from OLD to BASE (computed values without animations)."
                                    ;; (discrete values with allow-discrete)
                                    (or (fourth params)
                                        (nth-value 1 (interpolate-property i from b 0.5d0))))
-                          (start-transition engine element i from b params now tr))))))))))
+                          (start-transition engine element i from b params now tr pseudo))))))))))
 
 ;;; ---- CSS animations
 
@@ -1017,12 +1029,21 @@ changes from OLD to BASE (computed values without animations)."
       (cond ((and paused (not (anim-paused a))) (animation-pause a now))
             ((and (not paused) (anim-paused a)) (resume-anim a now))))))
 
-(defun update-css-animations (engine element base now)
+(defun pseudo-element-absent-p (element pseudo base)
+  "True when the pseudo-element PSEUDO of ELEMENT, of style BASE, is not
+there: its element is display: none, or a ::before or ::after has no content."
+  (let ((own (clairn.dom:element-style element)))
+    (or (null own) (eq (svref own +display+) :none)
+        (and (member pseudo '(:before :after))
+             (not (consp (svref base +content+)))))))
+
+(defun update-css-animations (engine element base now &optional pseudo)
   (let ((names (svref base +animation-name+))
-        (existing (remove :css-animation (element-anims element) :key #'anim-kind
-                                                                  :test-not #'eq))
+        (existing (remove :css-animation (element-anims element pseudo) :key #'anim-kind
+                                                                         :test-not #'eq))
         (claimed '()))
-    (unless (or (eq (svref base +display+) :none) (hidden-by-ancestor-p element))
+    (unless (or (eq (svref base +display+) :none) (hidden-by-ancestor-p element)
+                (and pseudo (pseudo-element-absent-p element pseudo base)))
       (loop for name in (if (consp names) names '())
             for position from 0
             do (let ((rule (and (stringp name) (string/= name "none")
@@ -1038,7 +1059,8 @@ changes from OLD to BASE (computed values without animations)."
                                   (anim-cache a) nil))
                           (set-css-animation-timing a base position now))
                        (t
-                        (setf a (new-anim engine :css-animation element :name name :rule rule
+                        (setf a (new-anim engine :css-animation element :pseudo pseudo
+                                                 :name name :rule rule
                                                  :frames (keyframes-of engine rule)
                                                  :start-time now))
                         (set-css-animation-timing a base position now)
@@ -1064,10 +1086,35 @@ changes from OLD to BASE (computed values without animations)."
       (not (animation-name-none-p (svref style +animation-name+)))
       (transitions-possible-p style)))
 
-(defun animate-element-style (engine element parent-style entries base)
-  "BASE is the computed style of ELEMENT (from the matched ENTRIES):
-start and stop its CSS animations and transitions, and return its style
-with the animated values."
+(defun animate-element-style (engine element parent-style entries base &optional pseudo)
+  "BASE is the computed style of ELEMENT (from the matched ENTRIES), or with
+PSEUDO, of that pseudo-element of it: start and stop its CSS animations and
+transitions, and return its style with the animated values."
+  (if pseudo
+      ;; (the styles of a pseudo-element are not kept: its last base and
+      ;; animated styles are, for its transitions)
+      (let* ((cell (assoc pseudo (getf (clairn.dom:node-plist element) :pseudo-animated)))
+             (old (cadr cell))
+             (previous (cddr cell))
+             (now (timeline-time engine)))
+        (when (and old (not (eq old base)) (not (eq (svref previous +display+) :none)))
+          (update-transitions engine element old base now pseudo))
+        (update-css-animations engine element base now pseudo)
+        (let ((style base))
+          (let ((anims (element-anims element pseudo)))
+            (when anims
+              (setf style (copy-seq base))
+              (dolist (a (composite-order anims))
+                (unless (eq (anim-replace-state a) :removed)
+                  (apply-anim a style engine element parent-style entries base now)))))
+          (if cell
+              (setf (cdr cell) (cons base style))
+              (push (cons pseudo (cons base style))
+                    (getf (clairn.dom:node-plist element) :pseudo-animated)))
+          style))
+      (animate-own-style engine element parent-style entries base)))
+
+(defun animate-own-style (engine element parent-style entries base)
   (let* ((plist-base (getf (clairn.dom:node-plist element) :base-style))
          (previous (clairn.dom:element-style element))
          (old (and previous (or plist-base previous)))
@@ -1266,7 +1313,7 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
                                  (duration nil duration-p) (iterations nil iterations-p)
                                  (iteration-start nil start-p) (direction nil direction-p)
                                  (fill nil fill-p) (easing nil easing-p) (name nil name-p)
-                                 (composite nil composite-p))
+                                 (composite nil composite-p) (pseudo nil pseudo-p))
   (when delay-p (setf (anim-delay a) (dfloat delay)))
   (when end-p (setf (anim-end-delay a) (dfloat end-delay)))
   (when duration-p (setf (anim-duration a) (min +forever+ (max 0d0 (dfloat duration)))))
@@ -1277,7 +1324,18 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
   (when easing-p (setf (anim-easing a) easing))
   (when name-p (setf (anim-name a) name))
   (when composite-p (setf (anim-composite a) composite (anim-cache a) nil))
+  (when (and pseudo-p (not (eq pseudo (anim-pseudo a))))
+    (setf (anim-pseudo a) pseudo (anim-cache a) nil))
   a)
+
+(defun anim-target-style (a)
+  "The computed style of what A animates (its element or pseudo-element)."
+  (let ((target (anim-target a)))
+    (and target
+         (or (and (anim-pseudo a)
+                  (clairn.dom:element-style target)
+                  (pseudo-style (anim-engine a) target (anim-pseudo a)))
+             (clairn.dom:element-style target)))))
 
 (defun animation-keyframes-for-script (a)
   "The keyframes of A for getKeyframes(): a list of (offset easing ((name . text) ...))."
@@ -1294,7 +1352,7 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
                                       (cons (prop-name (car pair))
                                             (if (and value target)
                                                 (computed-value-string
-                                                 (let ((s (copy-seq (or (clairn.dom:element-style target)
+                                                 (let ((s (copy-seq (or (anim-target-style a)
                                                                         (initial-style)))))
                                                    (setf (svref s index) value)
                                                    s)
@@ -1305,8 +1363,8 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
 (defun animation-current-values (a)
   "The animated values that A gives its target now: ((name . text) ...)."
   (let ((target (anim-target a)))
-    (and target (clairn.dom:element-style target)
-         (let ((style (clairn.dom:element-style target))
+    (and target (anim-target-style a)
+         (let ((style (anim-target-style a))
                (names '()))
            (dolist (kf (anim-frames a))
              (dolist (pair (keyframe-decls kf))
@@ -1321,7 +1379,7 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
   (flet ((rank (a) (ecase (anim-kind a) (:css-transition 0) (:css-animation 1) (:script 2))))
     (let ((rx (rank x)) (ry (rank y)))
       (cond ((/= rx ry) (< rx ry))
-            ((and (= rx 1) (eq (anim-target x) (anim-target y)))
+            ((and (= rx 1) (eq (anim-target x) (anim-target y)) (eq (anim-pseudo x) (anim-pseudo y)))
              (< (anim-position x) (anim-position y)))
             (t (< (anim-id x) (anim-id y)))))))
 
@@ -1330,12 +1388,25 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
   (let ((result '()))
     (if subtree
         (progn
-          (dolist (a (element-anims element)) (push a result))
+          (dolist (a (all-element-anims element)) (push a result))
           (clairn.dom:do-descendants (d element)
             (when (clairn.dom:element-p d)
-              (dolist (a (element-anims d)) (push a result)))))
+              (dolist (a (all-element-anims d)) (push a result)))))
         (setf result (copy-list (element-anims element))))
-    (sort-animations (remove-if-not #'animation-relevant-p result) element)))
+    (sort-animations (remove-if-not (lambda (a)
+                                      (and (animation-relevant-p a)
+                                           ;; (of a pseudo-element that is there)
+                                           (or (null (anim-pseudo a)) (pseudo-element-present-p a))))
+                                    result)
+                     element)))
+
+(defun pseudo-element-present-p (a)
+  "True when the pseudo-element that A animates is there."
+  (let* ((target (anim-target a))
+         (style (and target (clairn.dom:element-style target)
+                     (member (anim-pseudo a) '(:before :after :marker))
+                     (pseudo-style (anim-engine a) target (anim-pseudo a)))))
+    (and style (not (pseudo-element-absent-p target (anim-pseudo a) style)))))
 
 (defun sort-animations (anims root)
   "ANIMS sorted as getAnimations does (CSS animations in tree order of
@@ -1345,12 +1416,17 @@ their targets under ROOT)."
       (setf (gethash root order) 0)
       (clairn.dom:do-descendants (d root)
         (setf (gethash d order) (incf n))))
-    (stable-sort (copy-list anims)
-                 (lambda (x y)
-                   (if (and (eq (anim-kind x) :css-animation) (eq (anim-kind y) :css-animation)
-                            (not (eq (anim-target x) (anim-target y))))
-                       (< (gethash (anim-target x) order 0) (gethash (anim-target y) order 0))
-                       (anim-order< x y))))))
+    (flet ((key (a)
+             ;; (an element, then its ::marker, ::before and ::after)
+             (+ (* 4 (gethash (anim-target a) order 0))
+                (case (anim-pseudo a) (:marker 1) (:before 2) (:after 3) (t 0)))))
+      (stable-sort (copy-list anims)
+                   (lambda (x y)
+                     (if (and (eq (anim-kind x) :css-animation) (eq (anim-kind y) :css-animation)
+                              (not (and (eq (anim-target x) (anim-target y))
+                                        (eq (anim-pseudo x) (anim-pseudo y)))))
+                         (< (key x) (key y))
+                         (anim-order< x y)))))))
 
 (defun document-animations (engine)
   "The relevant animations of the document of ENGINE."
@@ -1566,6 +1642,7 @@ a later replaceable animation of the same element sets."
       (dolist (a candidates)
         (when (eq (anim-replace-state a) :active)
           (let ((later (remove-if-not (lambda (b) (and (eq (anim-target b) (anim-target a))
+                                                       (eq (anim-pseudo b) (anim-pseudo a))
                                                        (> (anim-id b) (anim-id a))))
                                       candidates))
                 (properties (anim-properties a)))

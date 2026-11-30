@@ -1424,6 +1424,29 @@ shown as they end."
     (is-equal #x0000FF (window-pixel browser 20 20))))
 
 #-clysm
+(deftest pseudo-element-animations
+  ;; CSS animations and transitions of ::before and ::after (their events,
+  ;; getAnimations), animate() with pseudoElement, the cancel when the
+  ;; pseudo-element goes away, and a target and pseudoElement set later.
+  ;; As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<style>@keyframes k{from{margin-left:0px}to{margin-left:100px}}#b::before{content:'x';animation:k 4s linear}#b::after{content:'y';transition:color 2s linear;color:red}#b.on::after{color:blue}</style><div id=b>b</div><script>var log=[];b.addEventListener('animationstart',e=>log.push(e.type+' '+e.animationName+' '+e.pseudoElement));b.addEventListener('transitionstart',e=>log.push(e.type+' '+e.propertyName+' '+e.pseudoElement));requestAnimationFrame(()=>requestAnimationFrame(()=>{getComputedStyle(b,'::after').color;b.classList.add('on');getComputedStyle(b,'::after').color}));setTimeout(()=>{var m=parseFloat(getComputedStyle(b,'::before').marginLeft);log.push(m>2&&m<40,getComputedStyle(b,'::after').color!='rgb(0, 0, 255)');var as=document.getAnimations();log.push(as.length,as.map(a=>a.constructor.name+':'+a.effect.pseudoElement+':'+(a.effect.target===b)).join(' '),b.getAnimations().length,b.getAnimations({subtree:true}).length)},500)</script>")))
+    (clairn.browser::browser-wait browser 800)
+    (is-equal "animationstart k ::before,transitionstart color ::after,true,true,2,CSSTransition:::after:true CSSAnimation:::before:true,0,2" (browser-js browser "log.join()")))
+  (let ((browser (open-live-test-browser
+                  "<style>#b::before{content:'x'}</style><div id=b>b</div><script>var log=[];var a=b.animate([{marginLeft:'0px'},{marginLeft:'100px'}],{duration:4000,pseudoElement:'::before'});log.push(a.effect.pseudoElement);var c=b.animate({opacity:[0,1]},{duration:4000,pseudoElement:':after'});log.push(c.effect.pseudoElement);try{b.animate({opacity:[0,1]},{duration:10,pseudoElement:'before'})}catch(e){log.push(e.name)}setTimeout(()=>{var m=parseFloat(getComputedStyle(b,'::before').marginLeft);log.push(m>2&&m<40,getComputedStyle(b).marginLeft,b.getAnimations().length,b.getAnimations({subtree:true}).length,document.getAnimations().length)},500)</script>")))
+    (clairn.browser::browser-wait browser 800)
+    (is-equal "::before,::after,SyntaxError,true,0px,0,1,2" (browser-js browser "log.join()")))
+  (let ((browser (open-live-test-browser
+                  "<style>@keyframes k{from{margin-left:0px}to{margin-left:100px}}#b::before{content:'x';animation:k 4s linear}#b.no::before{content:none}</style><div id=b>b</div><script>var log=[];b.addEventListener('animationcancel',e=>log.push('cancel '+e.pseudoElement));setTimeout(()=>{log.push(document.getAnimations().length);b.className='no';getComputedStyle(b,'::before').marginLeft;},300);setTimeout(()=>log.push(document.getAnimations().length),600)</script>")))
+    (clairn.browser::browser-wait browser 900)
+    (is-equal "1,cancel ::before,0" (browser-js browser "log.join()")))
+  (let ((browser (open-live-test-browser
+                  "<style>.before::before{content:'foo';display:inline-block}.pseudoa::before{margin-left:10px}</style><body><script>var log=[];var d=document.createElement('div');document.body.appendChild(d);d.classList.add('pseudoa');d.classList.add('before');var effect=new KeyframeEffect(null,{marginLeft:['0px','100px']},100000);var anim=new Animation(effect,document.timeline);anim.play();anim.currentTime=50000;log.push(getComputedStyle(d,'::before').marginLeft);effect.target=d;effect.pseudoElement='::before';log.push(getComputedStyle(d,'::before').marginLeft,getComputedStyle(d).marginLeft)</script>")))
+    (clairn.browser::browser-wait browser 100)
+    (is-equal "10px,50px,0px" (browser-js browser "log.join()"))))
+
+#-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around
