@@ -133,22 +133,14 @@ element whose overflow is visible."
   "ELEMENT (a scroll container, or the document of WINDOW for its viewport)
 was scrolled: as Chrome, a scroll event and then a scrollend event go to
 it later, once however many times it was scrolled before that (those at
-the document bubble to the window).  One task fires them for all the
-windows of the frame tree, the page first, then its frames in tree order
-(as the rendering step of HTML), each in the order they were scrolled."
+the document bubble to the window).  As Chrome, the next frame fires
+them (the scroll steps of UPDATE-THE-RENDERING): the page's first, then
+those of its frames in tree order, each in the order they were scrolled."
   (when window
     (schedule-lazy-image-check window)
     (unless (member element (wdata :scrolled-elements window))
       (push element (wdata :scrolled-elements window))
-      (let ((top (first (frame-tree-windows window))))
-        (unless (wdata :scroll-events-queued top)
-          (setf (wdata :scroll-events-queued top) t)
-          (queue-task (lambda ()
-                        (setf (wdata :scroll-events-queued top) nil)
-                        (dolist (w (frame-tree-windows top))
-                          (unless (window-closed w)
-                            (fire-scroll-events w))))
-                      top))))))
+      (request-rendering-update window))))
 
 (defun fire-scroll-events (window)
   "The scroll and scrollend events of the targets scrolled in WINDOW (NOTE-ELEMENT-SCROLL)."

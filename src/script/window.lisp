@@ -39,6 +39,72 @@
 (defun set-window-timer (function delay &optional interval (window *window*))
   (clairn.loop:set-timer (window-loop window) (window-task window function) delay interval))
 
+;;; ---- updating the rendering
+;;;
+;;; As the event loop of HTML: between the tasks, a frame (every 16 ms, as
+;;; the display of Chrome) updates the rendering of the documents of a
+;;; frame tree that have something for it, in this order: the resize steps,
+;;; the scroll steps, the media queries, the animations and their events,
+;;; and the requestAnimationFrame callbacks; each step for the top-level
+;;; document first, then its frames in tree order.  A timer due before the
+;;; frame (setTimeout(f, 0) after a scroll) runs before it.
+
+(defun top-window (window)
+  (loop while (wdata :parent-window window)
+        do (setf window (wdata :parent-window window)))
+  window)
+
+(defun request-rendering-update (&optional (window *window*))
+  "WINDOW has something for the next frame (UPDATE-THE-RENDERING): one is
+scheduled for its frame tree, at the next 16 ms from its time origin."
+  (let ((top (top-window window)))
+    (unless (or (wdata :rendering-update-queued top) (null (window-loop top)))
+      (setf (wdata :rendering-update-queued top) t)
+      (let* ((elapsed (- (now-ms) (window-start-time top)))
+             (delay (max 1 (ceiling (- 16 (mod elapsed 16))))))
+        (set-window-timer (lambda () (update-the-rendering top)) delay nil top)))))
+
+(defun update-the-rendering (top)
+  "A frame for the frame tree of the window TOP (REQUEST-RENDERING-UPDATE)."
+  (setf (wdata :rendering-update-queued top) nil)
+  (let ((windows (frame-tree-windows top))
+        (resized '())
+        (now (now-ms)))
+    (flet ((each (function)
+             (dolist (w windows)
+               (unless (window-closed w)
+                 (funcall (window-task w (lambda () (funcall function w))))))))
+      ;; resize
+      (each (lambda (w)
+              (when (wdata :resize-pending w)
+                (setf (wdata :resize-pending w) nil)
+                (push w resized)
+                (fire-event w "resize")
+                (reselect-images w)
+                (js-entry (call-helper "layoutChanged")))))
+      ;; scroll (NOTE-ELEMENT-SCROLL)
+      (each #'fire-scroll-events)
+      ;; the media queries (matchMedia: change), of the viewports that
+      ;; changed (what they depend on changes with them)
+      (each (lambda (w)
+              (when (member w resized)
+                (js-entry (call-helper "viewportChanged")))))
+      ;; the animations, so that the callbacks see them at this frame
+      (each (lambda (w) (funcall (host-animation-frame (window-host w)))))
+      ;; requestAnimationFrame (those that they ask for: at the next frame)
+      (each (lambda (w)
+              (let ((callbacks (reverse (wdata :animation-frame-callbacks w))))
+                (when callbacks
+                  (setf (wdata :animation-frame-callbacks w) nil
+                        (wdata :running-animation-frame-callbacks w) callbacks)
+                  (let ((time (js-number (- now (window-start-time w)))))
+                    (unwind-protect
+                         (dolist (cell callbacks)
+                           ;; (not one cancelled by a callback before it)
+                           (when (cdr cell)
+                             (call-reporting (cdr cell) :undefined time)))
+                      (setf (wdata :running-animation-frame-callbacks w) nil))))))))))
+
 ;;; ---- timers
 
 (defun timer-callback (handler args)
@@ -433,13 +499,20 @@ NIL for one that is not given."
     (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
   (:method "requestAnimationFrame" :num (w (callback :fn))
     (unless callback (js-type-error "requestAnimationFrame: the callback is not a function"))
-    (set-window-timer (lambda ()
-                        (funcall (host-animation-frame (window-host w)))
-                        (call-reporting callback :undefined
-                                        (js-number (- (now-ms) (window-start-time w)))))
-                      16 nil w))
+    (let ((id (incf (gethash :animation-frame-id (window-data w) 0))))
+      (push (cons id callback) (wdata :animation-frame-callbacks w))
+      (request-rendering-update w)
+      id))
   (:method "cancelAnimationFrame" :void (w &optional id)
-    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+    (unless (nullish id)
+      (let* ((id (int id))
+             (cell (or (assoc id (wdata :animation-frame-callbacks w))
+                       ;; (one of the frame that runs now)
+                       (assoc id (wdata :running-animation-frame-callbacks w)))))
+        (when cell
+          (setf (cdr cell) nil
+                (wdata :animation-frame-callbacks w)
+                (delete cell (wdata :animation-frame-callbacks w)))))))
   (:method "getComputedStyle" :any (w (element :node!) &optional (pseudo :str?))
     (unless (element-p element) (js-type-error "getComputedStyle: the argument is not an Element"))
     (computed-style-object element pseudo))

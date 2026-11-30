@@ -3495,3 +3495,15 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     ;; (block: 'nearest' when it is in view: neither moves)
     (is-equal "30,50"
               (browser-js browser "f.contentDocument.getElementById('b').scrollIntoView({block: 'nearest'}); [f.contentWindow.scrollY, scrollY].join()"))))
+
+#-clysm
+(deftest scroll-events-come-in-the-frame-after-the-timers
+  ;; as Chrome (#222): the scroll events come in the rendering update of
+  ;; the next frame, after a setTimeout(0) queued after the scroll and
+  ;; just before the requestAnimationFrame callbacks; the callbacks of a
+  ;; frame get the same time, one cancelled by a callback before it does
+  ;; not run, and resize comes in the frame too
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='height:3000px'><script>log = []; onload = () => { onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); scrollTo(0, 30); log.push('sync'); setTimeout(() => log.push('t0'), 0); requestAnimationFrame(() => log.push('raf')) }; var times = [], id2; requestAnimationFrame(t => { times.push(t); cancelAnimationFrame(id2) }); id2 = requestAnimationFrame(() => times.push('no')); requestAnimationFrame(t => times.push(t))</script>")
+                (list "wait 100" "eval log.join()" "eval String(times.length == 2 && times[0] == times[1])"))))
+    (is-equal '("sync,t0,p30,pe,raf" "true") (remove "" lines :test #'string=))))

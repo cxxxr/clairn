@@ -2064,11 +2064,11 @@ with those of its scroll containers (NOTE-ELEMENT-SCROLL)."
   (note-element-scroll (window-document window) window))
 
 (defun notify-resize (window)
-  (with-window (window)
-    (fire-event window "resize")
-    (reselect-images window)
-    (js-entry (call-helper "viewportChanged"))
-    (js-entry (call-helper "layoutChanged"))))
+  "The viewport of WINDOW changed its size: as Chrome, resize fires at the
+next frame (the resize steps of UPDATE-THE-RENDERING), the media queries
+are looked at then."
+  (setf (wdata :resize-pending window) t)
+  (request-rendering-update window))
 
 (defun notify-layout-done (window)
   "Layout was done again: the observers of sizes and intersections look."
