@@ -158,6 +158,18 @@
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
 
+(deftest frame-browsing-context-names
+  ;; window.name of a frame: its name attribute, kept when the frame
+  ;; navigates (a safeframe of ads reads its creative from window.name)
+  (js-all "<!doctype html><body><iframe id=f name=kid srcdoc=\"<script>parent.seen = window.name</script>\"></iframe></body>"
+    "var f = document.getElementById('f'); seen + ',' + f.contentWindow.name" "kid,kid"
+    "f.name = 'other'; f.contentWindow.name" "other"
+    "f.contentWindow.name = 'set'; f.getAttribute('name') + ',' + f.contentWindow.name" "other,set"
+    "f.removeAttribute('srcdoc'); f.src = 'data:text/html,<script>parent.seen = window.name</script>'; 'x'" "x"
+    "seen" "set"
+    "var g = document.createElement('iframe'); g.name = '1-0-45;5;hello{}'; g.src = 'data:text/html,<script>parent.got = window.name; window.name = \"\"</script>'; document.body.appendChild(g); 'x'" "x"
+    "got + ',' + g.contentWindow.name.length" "1-0-45;5;hello{},0"))
+
 (deftest frame-ranges-and-realms
   (js-all "<!doctype html><body></body>"
     ;; an iframe inserted without src has loaded about:blank when appendChild returns

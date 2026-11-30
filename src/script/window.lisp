@@ -724,6 +724,11 @@ replaces the window that the frame had."
     (let ((window (make-window document :host host :loop (window-loop parent)
                                         :url (document-url document) :parent parent)))
       (setf (wdata :frame-element window) element)
+      ;; the name of the browsing context: the name attribute of the iframe,
+      ;; and it stays when the frame navigates (a safeframe of ads reads
+      ;; its creative from window.name)
+      (setf (wdata :name window)
+            (if old (or (wdata :name old) "") (or (get-attribute element "name") "")))
       (setf (getf (node-plist element) :content-window) window)
       (funcall (host-window-created host) window)
       (sync-frame-properties parent)
