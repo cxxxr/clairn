@@ -464,6 +464,29 @@ shown as they end."
         (is-equal "false" (browser-js browser "String(d.open)"))
         (is-equal #xFF0000 (color-at 5 5))))))
 
+#-clysm
+(deftest a-popover-has-a-backdrop
+  ;; as Chrome: a showing popover's ::backdrop covers the viewport under it;
+  ;; it takes no pointer events (pointer-events: none), so a click goes to
+  ;; the button behind (and closes the popover)
+  (let ((browser (open-test-browser
+                  "<style>body { margin: 0 } #p { width: 200px; height: 100px; padding: 0; border: 0; background: lime } #p::backdrop { background: blue }</style><button id=behind style='margin: 100px'>behind</button><div id=p popover></div><script>var log = []; behind.onclick = () => log.push('behind')</script>"))
+        (canvas (clairn.platform:make-canvas 800 600)))
+    (flet ((color-at (x y)
+             (clairn.browser:browser-draw browser canvas)
+             (logand #xFFFFFF (aref (clairn.platform:canvas-pixels canvas)
+                                    (+ (* (+ y clairn.browser::+toolbar-height+) 800) x)))))
+      (is-equal #xFFFFFF (color-at 5 5))
+      (browser-js browser "p.showPopover()")
+      (clairn.browser::browser-run-loop browser)
+      (let ((height (- 600 clairn.browser::+toolbar-height+)))
+        (is-equal #x00FF00 (color-at 400 (round height 2))))
+      (is-equal #x0000FF (color-at 5 5))
+      (is-equal "behind" (browser-js browser "document.elementFromPoint(110, 110).id"))
+      (click-element browser "#behind")
+      (is-equal "behind false" (browser-js browser "log.join() + ' ' + p.matches(':popover-open')"))
+      (is-equal #xFFFFFF (color-at 5 5)))))
+
 ;;; ---- focus and the keyboard
 
 (defun click-element (browser selector)

@@ -320,6 +320,56 @@
     "p2.showPopover(); var pp = p2; pp.remove(); document.body.append(pp); [pp.matches(':popover-open'), pp.popover].join()"
     "false,manual"))
 
+(defparameter *popover-nesting-page*
+  "<!doctype html><body><button id=out>out</button><div popover id=A>A <div popover=hint id=H>H <div popover id=A2>A2 <div popover=hint id=H3>H3</div></div><div popover id=A3>A3</div><div popover=hint id=H2>H2</div><dialog id=DN>in</dialog></div></div><div popover id=B>B</div><div popover=hint id=HB>HB</div><dialog popover id=D>dialog</dialog><dialog id=DO>dialog</dialog><script>function st() { return ['A', 'H', 'A2', 'A3', 'H2', 'H3', 'B', 'HB'].filter(i => document.getElementById(i).matches(':popover-open')).join() } function reset() { for (const e of document.querySelectorAll('[popover]')) if (e.matches(':popover-open')) e.hidePopover(); for (const d of document.querySelectorAll('dialog')) d.close() }</script>")
+
+(deftest popover-hint-nesting
+  ;; as Chrome: a hint popover in an auto popover closes with it; a popover
+  ;; in a hint popover goes in the hint stack (an unrelated hint closes it,
+  ;; an auto popover beside it does not); an unrelated hint stays when an
+  ;; auto popover closes
+  (js-all *popover-nesting-page*
+    "var r = []; function t(f) { reset(); f(); r.push(st()) }
+     t(() => { A.showPopover(); H.showPopover(); A.hidePopover() });
+     t(() => { A.showPopover(); H.showPopover(); B.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); HB.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); H.hidePopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); HB.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); A3.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); H2.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); H3.showPopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); H3.showPopover(); A2.hidePopover() });
+     t(() => { A.showPopover(); H.showPopover(); A2.showPopover(); H3.showPopover(); A.hidePopover() });
+     t(() => { A.showPopover(); HB.showPopover(); A.hidePopover() });
+     t(() => { H.showPopover(); A2.showPopover() });
+     t(() => { HB.showPopover({source: out}); A.showPopover() });
+     t(() => { A.showPopover(); HB.showPopover({source: A}); B.showPopover() });
+     r.join(' | ')"
+    " | B | A,HB | A,H,A2 | A | A,HB | A,H,A3 | A,H,H2 | A,H,A2,H3 | A,H |  | HB | H,A2 | A | B"
+    ;; a popover nested in the hint stack is removed with it
+    "reset(); A.showPopover(); H.showPopover(); A2.showPopover(); var a = A; a.remove(); document.body.append(a); st()"
+    ""))
+
+(deftest dialog-popover
+  ;; as Chrome: a <dialog popover> shows as a popover; only a modal dialog
+  ;; cannot be shown as a popover; showModal() refuses a showing popover;
+  ;; show() and showModal() hide the popovers the dialog is not in; removing
+  ;; the popover attribute hides the popover
+  (js-all *popover-nesting-page*
+    "var r = []; function s() { return [D.open, D.matches(':popover-open'), D.matches(':modal')].join('/') }
+     function tr(f) { try { f(); r.push(s()) } catch (e) { r.push(e.name + ' ' + s()) } }
+     tr(() => D.show()); tr(() => D.showPopover()); tr(() => D.close()); tr(() => D.hidePopover());
+     tr(() => D.showPopover()); tr(() => D.showModal()); tr(() => D.show()); tr(() => D.close());
+     tr(() => D.showModal()); tr(() => D.showPopover()); tr(() => D.close());
+     tr(() => D.showPopover()); tr(() => D.removeAttribute('popover'));
+     r.join(' ')"
+    "true/false/false true/true/false false/true/false false/false/false false/true/false InvalidStateError false/true/false true/false/false false/false/false true/false/true InvalidStateError true/false/true false/false/false false/true/false false/false/false"
+    "D.setAttribute('popover', ''); reset(); var q = []; A.showPopover(); H.showPopover(); DN.show(); q.push(st()); DO.show(); q.push(st()); reset(); A.showPopover(); DN.showModal(); q.push(st()); q.join(' | ')"
+    "A,H |  | A"
+    "getComputedStyle(D).position + ' ' + getComputedStyle(D).padding"
+    "fixed 4px"))
+
 (deftest popover-buttons-and-light-dismiss
   ;; as Chrome: popovertarget buttons show, hide and toggle (not a submit
   ;; button of a form); Escape and a click outside hide the auto popovers
