@@ -1281,14 +1281,19 @@ fetch-resource."
 
 (defun element-image-url (document element)
   "The URL string of the image that ELEMENT (img, input type=image, the
-poster of a video) shows."
-  (let* ((src (if (and (eq (clairn.dom:element-namespace element) :html)
-                       (string= (clairn.dom:element-local-name element) "video"))
-                  ;; the video itself is not decoded: its poster frame is shown
-                  (clairn.dom:get-attribute element "poster")
-                  (element-image-source element))) ; (media.lisp: srcset, <picture>)
-         (url (and src (plusp (length (strip-ascii-whitespace src)))
-                   (resolve-url document src))))
+poster of a video) shows, and its density (image px per CSS px: a srcset
+candidate's)."
+  (multiple-value-bind (src density)
+      (if (and (eq (clairn.dom:element-namespace element) :html)
+               (string= (clairn.dom:element-local-name element) "video"))
+          ;; the video itself is not decoded: its poster frame is shown
+          (values (clairn.dom:get-attribute element "poster") 1d0)
+          (element-image-source element)) ; (media.lisp: srcset, <picture>)
+    (values (element-src-url document src) density)))
+
+(defun element-src-url (document src)
+  (let ((url (and src (plusp (length (strip-ascii-whitespace src)))
+                  (resolve-url document src))))
     (when (and url (string= (clairn.url:url-scheme url) "http")
                (clairn.dom:document-url document)
                (string= (clairn.url:url-scheme (clairn.dom:document-url document)) "https"))
@@ -1363,12 +1368,13 @@ layout knows their sizes."
     page))
 
 (defun page-image (page element)
-  "The decoded image of ELEMENT, when it is loaded."
-  (let ((url (and (not (getf (clairn.dom:node-plist element) :lazy-deferred))
-                  (element-image-url (page-document page) element))))
-    (and url
-         (let ((image (gethash url *image-cache*)))
-           (and image (not (eq image :failed)) image)))))
+  "The decoded image of ELEMENT, when it is loaded, and its density (image
+px per CSS px)."
+  (multiple-value-bind (url density)
+      (and (not (getf (clairn.dom:node-plist element) :lazy-deferred))
+           (element-image-url (page-document page) element))
+    (let ((image (and url (gethash url *image-cache*))))
+      (and image (not (eq image :failed)) (values image density)))))
 
 (defun cached-image (url-string)
   (let ((image (gethash url-string *image-cache*)))

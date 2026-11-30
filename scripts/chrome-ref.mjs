@@ -18,6 +18,7 @@
 //         drag X1 Y1 X2 Y2 (X Y in Clairn's window, as click)
 //         select-option SELECTOR VALUE | reload | goto URL
 //         resize W H (Clairn's window: the page area is H less the toolbar)
+//         zoom Z (as Clairn's Ctrl+plus: see --zoom)
 //         print-url | print-title | print-scroll | print-value SELECTOR
 //         print-text SELECTOR | print-count SELECTOR
 //       WIDTH HEIGHT is the page area (Clairn's window less its toolbar).
@@ -26,6 +27,10 @@
 // without a window do (clairn.css:anim-sample-time): one that ends at its end,
 // one that repeats forever not at all (cancelled), so that the result does not
 // depend on when it is taken.  --live-animations leaves them running.
+//
+// --zoom=Z shows the page as Clairn zoomed to Z (Ctrl+plus): WIDTH HEIGHT
+// stay the page area in device px, the viewport is that over Z in CSS px
+// and devicePixelRatio is Z (a screenshot is in device px).
 //
 // Chrome is started headless and driven through the DevTools protocol.
 import { spawn } from 'node:child_process';
@@ -46,6 +51,11 @@ const width = parseInt(rest[0] || '1280', 10);
 const height = parseInt(rest[1] || '720', 10);
 const nojs = flags.has('--nojs');
 const liveAnimations = flags.has('--live-animations');
+const zoomFlag = argv.find((a) => a.startsWith('--zoom='));
+let zoom = zoomFlag ? parseFloat(zoomFlag.slice(7)) : 1;
+// the viewport in CSS px for a page area of W x H device px
+const metrics = (w, h) => ({ width: Math.round(w / zoom), height: Math.round(h / zoom),
+                             deviceScaleFactor: zoom, mobile: false });
 
 // (paused ones stay where they are, as in Clairn; a backward one ends at its start;
 // one on a scroll or view timeline stays where the scrolling puts it)
@@ -151,7 +161,7 @@ try {
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
   await send('Page.enable', {}, sessionId);
-  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await send('Emulation.setDeviceMetricsOverride', metrics(width, height), sessionId);
   if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
   // requests in flight, for pages that scripts build
   // (requestId -> when it started)
@@ -268,7 +278,7 @@ try {
     const held = new Set();
     const heldButtons = () => (held.has('left') ? 1 : 0) | (held.has('right') ? 2 : 0) |
                               (held.has('middle') ? 4 : 0);
-    let pageHeight = height;
+    let pageHeight = height, pageWidth = width;
     for (const step of steps) {
       const space = step.indexOf(' ');
       const name = space < 0 ? step : step.slice(0, space);
@@ -381,9 +391,11 @@ try {
         await navigation(() => { send('Page.navigate', { url: arg }, sessionId).catch(() => {}); });
       } else if (name === 'resize') {
         const [w, h] = arg.split(/\s+/).map(Number);
-        pageHeight = h - 36;
-        await send('Emulation.setDeviceMetricsOverride',
-                   { width: w, height: pageHeight, deviceScaleFactor: 1, mobile: false }, sessionId);
+        pageHeight = h - 36; pageWidth = w;
+        await send('Emulation.setDeviceMetricsOverride', metrics(w, pageHeight), sessionId);
+      } else if (name === 'zoom') {
+        zoom = parseFloat(arg);
+        await send('Emulation.setDeviceMetricsOverride', metrics(pageWidth, pageHeight), sessionId);
       } else {
         input = false;
         if (name === 'wait') await sleep(parseInt(arg, 10) || 100);

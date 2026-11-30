@@ -1868,6 +1868,7 @@ True when the page took the key (the window should not use it)."
 (defun notify-resize (window)
   (with-window (window)
     (fire-event window "resize")
+    (reselect-images window)
     (js-entry (call-helper "viewportChanged"))
     (js-entry (call-helper "layoutChanged"))))
 

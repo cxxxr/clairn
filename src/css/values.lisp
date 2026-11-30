@@ -25,6 +25,7 @@
           light-dark light-dark-p make-light-dark light-dark-light light-dark-dark
           resolve-scheme light-color
           css-url css-url-p css-url-string css-url-referrer make-css-url *url-referrer*
+          css-url-resolution *device-pixel-ratio*
           gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
           gradient-interpolation
           parse-length parse-length-percentage parse-number-value parse-integer-value
@@ -53,9 +54,34 @@
   "The URL string of the style sheet whose url()s are being read, when it
 was fetched (the Referer of their requests), or NIL (the document's).")
 
-(defstruct (css-url (:constructor make-css-url (string &optional (referrer *url-referrer*))))
-  (string "" :type string)
-  (referrer nil))            ; the URL string of the style sheet it is from, or NIL
+(defvar *device-pixel-ratio* 1d0
+  "Device pixels per CSS px: the zoom of the page (Ctrl+plus), for the
+resolution media features, devicePixelRatio and image-set().")
+
+(defstruct (css-url (:constructor make-css-url (url &optional (referrer *url-referrer*))))
+  (url "" :type string)
+  (referrer nil)             ; the URL string of the style sheet it is from, or NIL
+  ;; of an image-set(): its candidates, (URL-string . resolution in dppx)
+  ;; sorted by resolution
+  (set nil))
+
+(defun css-url-candidate (url)
+  "The candidate of an image-set() URL for *DEVICE-PIXEL-RATIO*, as Chrome
+chooses: the lowest resolution that is enough, else the highest."
+  (let ((set (css-url-set url)))
+    (or (find-if (lambda (c) (>= (cdr c) *device-pixel-ratio*)) set)
+        (lastcar set))))
+
+(defun css-url-string (url)
+  "The URL string of URL (of an image-set(): of its candidate for the
+devicePixelRatio)."
+  (let ((candidate (css-url-candidate url)))
+    (if candidate (car candidate) (css-url-url url))))
+
+(defun css-url-resolution (url)
+  "Image px per CSS px of the image of URL (an image-set()'s x)."
+  (let ((candidate (css-url-candidate url)))
+    (if candidate (cdr candidate) 1d0)))
 
 (defstruct gradient
   (kind :linear)             ; :linear :radial :conic
@@ -993,6 +1019,52 @@ one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS); a conic one:
            (t 180d0)))
     (t nil)))
 
+(defun image-set-resolution (values)
+  "The resolution (dppx) that VALUES (what follows an image-set() candidate's
+image) give: 1 when they give none; NIL for a type() that is not supported
+or a value that is not a resolution."
+  (let ((resolution 1d0))
+    (dolist (v values resolution)
+      (cond ((eq v :ws))
+            ((token-dimension-p v)
+             (let ((unit (ascii-downcase (cddr v))) (n (coerce (cadr v) 'double-float)))
+               (setf resolution
+                     (cond ((or (string= unit "x") (string= unit "dppx")) n)
+                           ((string= unit "dpi") (/ n 96d0))
+                           ((string= unit "dpcm") (/ n (/ 96d0 2.54d0)))
+                           (t (return nil))))))
+            ((and (fn-p v) (string= (fn-name v) "type"))
+             (let ((arg (first (strip-ws (fn-args v)))))
+               (unless (and (consp arg) (eq (car arg) :string)
+                            (member (ascii-downcase (cdr arg))
+                                    '("image/png" "image/jpeg" "image/gif" "image/webp"
+                                      "image/svg+xml" "image/avif")
+                                    :test #'string=))
+                 (return nil))))
+            (t (return nil))))))
+
+(defun parse-image-set (args)
+  "An image-set() with ARGS: a CSS-URL with its candidates (CSS-URL-SET), a
+gradient (its first candidate when that is one), or NIL."
+  (let ((candidates '()))
+    (dolist (entry (split-on-comma args))
+      (let* ((entry (strip-ws entry))
+             (head (first entry))
+             (image (or (and head (parse-image head))
+                        (and (consp head) (eq (car head) :string)
+                             (resolve-css-url (cdr head)))))
+             (resolution (and image (image-set-resolution (rest entry)))))
+        (when (and resolution (plusp resolution))
+          (cond ((css-url-p image)
+                 (push (cons (css-url-string image) resolution) candidates))
+                ((and image (null candidates))
+                 ;; (a gradient: no resolution to choose by)
+                 (return-from parse-image-set image))))))
+    (when candidates
+      (let ((url (make-css-url (car (first candidates)))))
+        (setf (css-url-set url) (stable-sort (nreverse candidates) #'< :key #'cdr))
+        url))))
+
 (defun parse-image (value)
   "A CSS-URL or GRADIENT for the component VALUE, :none, or NIL."
   (cond ((ident-is value "none") :none)
@@ -1001,12 +1073,7 @@ one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS); a conic one:
          (let ((name (fn-name value)))
            (cond ((search "gradient" name) (parse-gradient name (fn-args value)))
                  ((member name '("image-set" "-webkit-image-set") :test #'string=)
-                  ;; the first candidate
-                  (let ((first (first (split-on-comma (fn-args value)))))
-                    (and first
-                         (or (parse-image (first first))
-                             (and (consp (first first)) (eq (car (first first)) :string)
-                                  (resolve-css-url (cdr (first first))))))))
+                  (parse-image-set (fn-args value)))
                  (t nil))))
         (t nil)))
 

@@ -415,6 +415,8 @@ counter-increment of the elements before it, in tree order)."
                 (let ((image-box (make-box :inline-replaced element (anonymous-style style)
                                            pseudo)))
                   (setf (getf (box-plist image-box) :content-url) (css-url-string item))
+                  (unless (= (css-url-resolution item) 1)
+                    (setf (getf (box-plist image-box) :image-density) (css-url-resolution item)))
                   (add-child box image-box))))
             (when (plusp (length text))
               (add-child box (make-text-box text (if (eq kind :inline)
@@ -624,7 +626,11 @@ to PARENT."
                                     :replaced)
                                 element style)))
              (when *image-source*
-               (setf (box-image box) (funcall *image-source* element)))
+               (multiple-value-bind (image density) (funcall *image-source* element)
+                 (setf (box-image box) image)
+                 ;; (a srcset candidate's: image px per CSS px)
+                 (when (and image density (/= density 1))
+                   (setf (getf (box-plist box) :image-density) density))))
              (setf (element-box element) box)
              (add-child parent box)))
           (t

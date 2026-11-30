@@ -62,7 +62,7 @@
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
-   #:host-image-for-url #:element-canvas-image
+   #:host-image-for-url #:host-image-url #:element-canvas-image
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
@@ -196,6 +196,10 @@ nothing, so that a window works without a browser."
   ;; call CALLBACK in the main flow with the URL string and the natural
   ;; width and height, NIL and NIL when it could not be fetched or decoded
   (load-image (lambda (element callback) (default-load-image element callback)))
+  ;; (element) -> the URL string of the image that the img ELEMENT would
+  ;; load now (its srcset candidate for the viewport and devicePixelRatio)
+  ;; and its density (image px per CSS px), or NIL when that is not known
+  (image-url (lambda (element) (declare (ignore element)) nil))
   ;; (url-string) -> the decoded image (a clairn.platform:image) of a URL
   ;; that LOAD-IMAGE loaded, or NIL (drawImage needs its pixels)
   (image-for-url (lambda (url) (declare (ignore url)) nil))

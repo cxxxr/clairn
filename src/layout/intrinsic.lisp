@@ -168,8 +168,9 @@ ratio, and a natural size of 0 in the contained axes."
         (image (box-image box)))
     (cond
       (image
-       (let ((w (coerce (clairn.platform:image-width image) 'double-float))
-             (h (coerce (clairn.platform:image-height image) 'double-float)))
+       (let* ((density (getf (box-plist box) :image-density 1d0))
+              (w (/ (coerce (clairn.platform:image-width image) 'double-float) density))
+              (h (/ (coerce (clairn.platform:image-height image) 'double-float) density)))
          (values w h (if (plusp h) (/ w h) nil))))
       ((and (element-p node) (eq (clairn.dom:element-namespace node) :svg))
        (let ((w (attribute-pixels node "width")) (h (attribute-pixels node "height"))

@@ -2464,6 +2464,75 @@ String(n)"))))
       (is-equal "1" (browser-js browser "d.textContent"))
       (press-key browser :|0| :ctrl t))))
 
+;; (the SVG image of a W x H rectangle of COLOR, as a data: URL in the
+;; HTML of TEST-DATA-URL: its escapes are escaped)
+(defun svg-rect-url (color w h)
+  (format nil "data:image/svg+xml,%253Csvg%2520xmlns=%2522http://www.w3.org/2000/svg%2522%2520width=%2522~D%2522%2520height=%2522~D%2522%253E%253Crect%2520width=%2522~D%2522%2520height=%2522~D%2522%2520fill=%2522~A%2522/%253E%253C/svg%253E"
+          w h w h color))
+
+(deftest srcset-candidates-follow-the-device-pixel-ratio
+  ;; as Chrome (#157): the lowest density that is enough, else the highest;
+  ;; a w descriptor's density is its width over sizes; src is the 1x
+  ;; candidate when there is none; a data: URL keeps its comma
+  (let ((clairn.browser::*viewport-for-images* (cons 800d0 600d0)))
+    (flet ((pick (ratio srcset &optional sizes src)
+             (let ((clairn.css:*device-pixel-ratio* ratio))
+               (multiple-value-list
+                (clairn.browser::best-srcset-candidate srcset sizes src)))))
+      (is-equal '("a" 1d0) (pick 1d0 "a 1x, b 1.5x, c 2x"))
+      (is-equal '("b" 1.5d0) (pick 1.1d0 "a 1x, b 1.5x, c 2x"))
+      (is-equal '("c" 2d0) (pick 1.75d0 "c 2x, a, b 1.5x"))
+      (is-equal '("c" 2d0) (pick 3d0 "a 1x, b 1.5x, c 2x"))
+      (is-equal '("s" 1d0) (pick 1d0 "c 2x" nil "s"))
+      (is-equal '("c" 2d0) (pick 1.1d0 "c 2x" nil "s"))
+      (is-equal '("c" 3d0) (pick 1d0 "c 3x"))
+      (is-equal '("b" 1.5d0) (pick 1.25d0 "a 100w, b 150w, c 200w" "100px" "s"))
+      (is-equal '("a" 2d0) (pick 1.5d0 "a 100w, c 200w" "(min-width: 900px) 100px, 50px"))
+      (is-equal '("data:x,y" 2d0) (pick 2d0 "data:x,y 2x,data:z,w"))
+      (is-equal '("data:z,w" 1d0) (pick 1d0 "data:x,y 2x,data:z,w"))
+      (is-equal '("u,v" 1d0) (pick 1d0 "u,v,, x 2x")))))
+
+(deftest image-set-follows-the-device-pixel-ratio
+  ;; image-set(): the candidate for devicePixelRatio, with its resolution
+  (let ((url (clairn.css:parse-image
+              (first (clairn.css:component-values-from-string
+                      "image-set('a.png' 1x, url(b.png) 2x, 'c.png' type('image/x') 3x)")))))
+    (let ((clairn.css:*device-pixel-ratio* 1d0))
+      (is (search "a.png" (clairn.css:css-url-string url)))
+      (is-equal 1d0 (clairn.css:css-url-resolution url)))
+    (let ((clairn.css:*device-pixel-ratio* 1.25d0))
+      (is (search "b.png" (clairn.css:css-url-string url)))
+      (is-equal 2d0 (clairn.css:css-url-resolution url)))
+    (let ((clairn.css:*device-pixel-ratio* 4d0))
+      (is (search "b.png" (clairn.css:css-url-string url))))))
+
+#-clysm
+(deftest zoomed-pages-choose-images-by-device-pixel-ratio
+  ;; at 200 % (#157): the 2x candidate of srcset is loaded (load fires
+  ;; again) and is its natural size over 2; image-set() too
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    (format nil "<body style='margin:0'><img id=i onload='n++' srcset='~A 1x, ~A 2x'
+                                 style='display:block'>
+                                 <div style='width:300px;height:100px;background:no-repeat
+                                  image-set(\"~A\" 1x, \"~A\" 2x)'></div>
+                                 <script>var n = 0</script>"
+                            (svg-rect-url "red" 100 50) (svg-rect-url "blue" 200 100)
+                            (svg-rect-url "red" 100 50) (svg-rect-url "lime" 200 100)))))
+      (flet ((state () (browser-js browser "[n, i.naturalWidth, i.naturalHeight, i.width,
+                                              /blue/.test(i.currentSrc)].join(' ')")))
+        (is-equal "1 100 50 100 false" (state))
+        (dotimes (k 5) (press-key browser :+ :ctrl t))
+        (clairn.browser::browser-run-loop browser)
+        (is-equal "2" (browser-js browser "devicePixelRatio"))
+        (is-equal "2 100 50 100 true" (state))
+        ;; the image fills 200 x 100 window px; the background (lime) too
+        (is-equal #x0000ff (window-pixel browser 190 90))
+        (is-equal #xffffff (window-pixel browser 210 90))
+        (is-equal #x00ff00 (window-pixel browser 190 (+ 100 90)))
+        (is-equal #xffffff (window-pixel browser 210 (+ 100 90)))
+        (press-key browser :|0| :ctrl t)))))
+
 #-clysm
 (deftest triple-click-selects-a-paragraph
   ;; as Chrome: a triple click selects the paragraph, to the start of the

@@ -8,9 +8,6 @@
 (defvar *media-width* 1280d0 "The viewport's width in px, for media queries.")
 (defvar *media-height* 720d0)
 
-(defvar *device-pixel-ratio* 1d0
-  "Device pixels per CSS px: the zoom of the page (Ctrl+plus), for the
-resolution media features and devicePixelRatio.")
 
 (defvar *query-feature* nil
   "When true, a function from a feature name to its value (as

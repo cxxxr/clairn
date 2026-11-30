@@ -571,16 +571,18 @@ the request) and DESTINATION are as for clairn.net:fetch."
 (defun load-element-image (page element callback)
   "The load-image of the host: the image of the img ELEMENT is fetched away
 from the main flow, then decoded (and cached for layout) in the main flow;
-CALLBACK gets its URL and natural size (NIL when it fails)."
-  (let ((url (handler-case (element-image-url (page-document page) element) (error () nil))))
+CALLBACK gets its URL and natural size (NIL when it fails): the image's
+size over its density (of a srcset candidate)."
+  (multiple-value-bind (url density)
+      (handler-case (element-image-url (page-document page) element) (error () nil))
     (flet ((finish (&rest ignore)
              (declare (ignore ignore))
              (let ((image (and url (fetch-image url :referrer (page-url page)
                                                     :site-for-cookies (document-site-for-cookies
                                                                        (page-document page))))))
                (funcall callback url
-                        (and image (clairn.platform:image-width image))
-                        (and image (clairn.platform:image-height image))))))
+                        (and image (/ (clairn.platform:image-width image) (or density 1)))
+                        (and image (/ (clairn.platform:image-height image) (or density 1)))))))
       (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
           (finish)
           (clairn.loop:start-async (page-loop page)
@@ -825,6 +827,9 @@ scrolls smoothly is put back and goes there in the next frames
               (apply #'script-fetch url
                      :site-for-cookies (document-site-for-cookies (page-document page)) keys))
      :load-image (lambda (element callback) (load-element-image page element callback))
+     :image-url (lambda (element)
+                  (handler-case (element-image-url (page-document page) element)
+                    (error () nil)))
      :image-for-url #'cached-image
      :get-cookies (lambda ()
                     (or (handler-case

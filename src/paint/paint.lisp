@@ -262,8 +262,10 @@ as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
                     (plusp (clairn.platform:image-height decoded)))
            (multiple-value-bind (tw th)
                (background-image-size
-                (coerce (clairn.platform:image-width decoded) 'double-float)
-                (coerce (clairn.platform:image-height decoded) 'double-float)
+                (/ (coerce (clairn.platform:image-width decoded) 'double-float)
+                   (css-url-resolution image))
+                (/ (coerce (clairn.platform:image-height decoded) 'double-float)
+                   (css-url-resolution image))
                 size w h)
              (multiple-value-bind (tw th tx ty period-x period-y)
                  (tile-placement repeat size tw th 0d0 0d0 w h position)
@@ -303,8 +305,9 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
             (or icon (null mask)))
        ;; an icon: the background shows through the mask image
        (when (and mask (not (transparent-p color)))
-         (let ((iw (coerce (clairn.platform:image-width mask) 'double-float))
-               (ih (coerce (clairn.platform:image-height mask) 'double-float)))
+         (let* ((resolution (css-url-resolution (first (sref style +mask-image+))))
+                (iw (/ (coerce (clairn.platform:image-width mask) 'double-float) resolution))
+                (ih (/ (coerce (clairn.platform:image-height mask) 'double-float) resolution)))
            (multiple-value-bind (dw dh)
                (background-image-size iw ih (first (sref style +mask-size+)) w h)
              (let ((position (first (sref style +mask-position+))))
@@ -339,12 +342,15 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
                          decoded x y w h bx by bw bh
                          (nth-or-last i (sref style +background-position+))
                          (nth-or-last i (sref style +background-size+))
-                         (nth-or-last i (sref style +background-repeat+)))))))))
+                         (nth-or-last i (sref style +background-repeat+))
+                         (css-url-resolution image))))))))
       (when radii (emit :unlayer)))))
 
-(defun paint-background-image (image x y w h bx by bw bh position size repeat)
-  (let ((iw (coerce (clairn.platform:image-width image) 'double-float))
-        (ih (coerce (clairn.platform:image-height image) 'double-float)))
+(defun paint-background-image (image x y w h bx by bw bh position size repeat
+                               &optional (resolution 1d0))
+  "RESOLUTION: image px per CSS px (of an image-set() candidate)."
+  (let ((iw (/ (coerce (clairn.platform:image-width image) 'double-float) resolution))
+        (ih (/ (coerce (clairn.platform:image-height image) 'double-float) resolution)))
     (when (and (plusp iw) (plusp ih))
       (multiple-value-bind (dw dh) (background-image-size iw ih size bw bh)
         (when (and (>= dw 0.5d0) (>= dh 0.5d0))
@@ -980,8 +986,9 @@ are reversed and mirrored here."
                   (emit :unclip)
                   t))))
         (image
-         (let ((iw (coerce (clairn.platform:image-width image) 'double-float))
-                (ih (coerce (clairn.platform:image-height image) 'double-float))
+         (let* ((density (getf (box-plist box) :image-density 1d0))
+                (iw (/ (coerce (clairn.platform:image-width image) 'double-float) density))
+                (ih (/ (coerce (clairn.platform:image-height image) 'double-float) density))
                 (fit (sref style +object-fit+)))
            (if (or (eq fit :fill) (zerop iw) (zerop ih))
                (emit :image cx cy cw ch image)

@@ -10,21 +10,40 @@
 
 (defun parse-srcset (srcset)
   "The candidates of a srcset attribute: a list of (url kind . number),
-KIND :x (pixel density) or :w (width)."
-  (let ((result '()))
-    (dolist (candidate (split-string srcset #\,) (nreverse result))
-      (let ((parts (split-ascii-whitespace candidate)))
-        (when parts
-          (let* ((descriptor (or (second parts) "1x"))
-                 (kind (cond ((string-suffix-p "w" descriptor) :w)
-                             ((string-suffix-p "x" descriptor) :x)
-                             (t nil)))
-                 (number (handler-case (let ((*read-default-float-format* 'double-float))
-                            (let ((n (read-from-string
-                                      (subseq descriptor 0 (1- (length descriptor))))))
-                              (and (realp n) n))) (error () nil))))
+KIND :x (pixel density) or :w (width).  As the HTML standard: a URL runs to
+whitespace (a data: URL keeps its commas), less the commas that end it."
+  (let ((result '()) (i 0) (n (length srcset)))
+    (loop
+      (loop while (and (< i n) (or (ascii-whitespace-p (char srcset i))
+                                   (char= (char srcset i) #\,)))
+            do (incf i))
+      (when (>= i n) (return (nreverse result)))
+      (let* ((start i)
+             (end (progn (loop while (and (< i n) (not (ascii-whitespace-p (char srcset i))))
+                               do (incf i))
+                         i))
+             (url-end (or (position #\, srcset :start start :end end
+                                                 :from-end t :test-not #'char=)
+                          start))
+             (descriptors
+               (if (< (1+ url-end) end)
+                   '()                  ; (the URL ended with a comma)
+                   (let ((d-start i))
+                     (loop while (and (< i n) (char/= (char srcset i) #\,)) do (incf i))
+                     (split-ascii-whitespace (subseq srcset d-start i)))))
+             (url (subseq srcset start (min end (1+ url-end))))
+             (descriptor (or (first descriptors) "1x")))
+        (when (and (plusp (length url)) (plusp (length descriptor)))
+          (let ((kind (cond ((string-suffix-p "w" descriptor) :w)
+                            ((string-suffix-p "x" descriptor) :x)
+                            (t nil)))
+                (number (handler-case (let ((*read-default-float-format* 'double-float))
+                                        (let ((n (read-from-string
+                                                  (subseq descriptor 0 (1- (length descriptor))))))
+                                          (and (realp n) n)))
+                          (error () nil))))
             (when (and kind number (plusp number))
-              (push (list* (first parts) kind number) result))))))))
+              (push (list* url kind number) result))))))))
 
 (defun sizes-width (sizes)
   "The px that a sizes attribute gives for the current viewport."
@@ -48,20 +67,36 @@ KIND :x (pixel density) or :w (width)."
                      (when (realp px) (return (coerce px 'double-float))))))))
         (car *viewport-for-images*))))
 
-(defun best-srcset-candidate (srcset &optional sizes)
-  "The URL of the candidate of SRCSET to use on a screen of density 1."
-  (let ((candidates (parse-srcset srcset)))
-    (cond
-      ((null candidates) nil)
-      ((eq (cadr (first candidates)) :w)
-       ;; the narrowest image that is wide enough
-       (let* ((wanted (sizes-width sizes))
-              (sorted (sort (remove :x candidates :key #'cadr) #'< :key #'cddr))
-              (enough (find-if (lambda (c) (>= (cddr c) (- wanted 0.5d0))) sorted)))
-         (car (or enough (lastcar sorted)))))
-      (t
-       (let ((sorted (sort (copy-list candidates) #'< :key #'cddr)))
-         (car (or (find-if (lambda (c) (>= (cddr c) 1)) sorted) (lastcar sorted))))))))
+(defun srcset-candidate-densities (srcset sizes src)
+  "The candidates of SRCSET as (url . density), sorted by density, as the
+HTML standard makes the source set: a width descriptor's density is its
+width over the width SIZES gives; SRC (the src attribute of the img, or
+NIL) is the 1x candidate when there is none and no width descriptor."
+  (let* ((candidates (parse-srcset srcset))
+         (widths (find :w candidates :key #'cadr))
+         (wanted (and widths (max 1d-6 (sizes-width sizes))))
+         (result '()))
+    (dolist (c candidates)
+      ;; (as Chrome: with width descriptors, those with x are dropped)
+      (unless (and widths (eq (cadr c) :x))
+        (let ((density (if (eq (cadr c) :w) (/ (cddr c) wanted) (coerce (cddr c) 'double-float))))
+          ;; (a density given twice: the first)
+          (unless (find density result :key #'cdr :test #'=)
+            (push (cons (car c) density) result)))))
+    (when (and src (plusp (length (strip-ascii-whitespace src))) (not widths)
+               (not (find 1d0 result :key #'cdr :test #'=)))
+      (push (cons src 1d0) result))
+    (stable-sort (nreverse result) #'< :key #'cdr)))
+
+(defun best-srcset-candidate (srcset &optional sizes src)
+  "The URL of the candidate of SRCSET for the devicePixelRatio (the zoom of
+the page), and its density (image px per CSS px); NIL when it has none.
+As Chrome: the lowest density that is enough, else the highest."
+  (let* ((candidates (srcset-candidate-densities srcset sizes src))
+         (winner (or (find-if (lambda (c) (>= (cdr c) clairn.css:*device-pixel-ratio*))
+                              candidates)
+                     (lastcar candidates))))
+    (and winner (values (car winner) (cdr winner)))))
 
 (defun picture-source (element)
   "For an img in a <picture>: the srcset and sizes of the first <source>
@@ -90,13 +125,19 @@ that applies, or NIL."
                                 (clairn.dom:get-attribute child "sizes")))))))))))
 
 (defun element-image-source (element)
-  "The URL (as written) of the image that the img ELEMENT shows."
+  "The URL (as written) of the image that the img ELEMENT shows, and its
+density: image px per CSS px (of a srcset candidate)."
   (multiple-value-bind (srcset sizes) (picture-source element)
-    (or (and srcset (best-srcset-candidate srcset sizes))
-        (let ((srcset (clairn.dom:get-attribute element "srcset")))
-          (and srcset
-               (best-srcset-candidate srcset (clairn.dom:get-attribute element "sizes"))))
-        (clairn.dom:get-attribute element "src"))))
+    (multiple-value-bind (url density)
+        (if srcset
+            (best-srcset-candidate srcset sizes)
+            (let ((srcset (clairn.dom:get-attribute element "srcset")))
+              (and srcset
+                   (best-srcset-candidate srcset (clairn.dom:get-attribute element "sizes")
+                                          (clairn.dom:get-attribute element "src")))))
+      (if url
+          (values url density)
+          (values (clairn.dom:get-attribute element "src") 1d0)))))
 
 ;;; ---- inline SVG
 

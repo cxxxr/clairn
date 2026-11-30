@@ -740,6 +740,34 @@ the element under :SHEET-CACHE as (key . sheet)."
 ;;; list (WDATA :LAZY-IMAGES), and it is loading (complete is false, no
 ;;; event).  Once released (:LAZY-RELEASED), it loads as any other image.
 
+(defun natural-px (size)
+  "naturalWidth for an image SIZE px over its density: as Chrome, rounded down."
+  (values (floor (+ size 1/1000000))))
+
+(defun reselect-images (window)
+  "The viewport or the devicePixelRatio of WINDOW changed: as Chrome, an img
+with a srcset (or in a <picture>) whose candidate changed loads it (and
+fires load again)."
+  (let ((image-url (host-image-url (window-host window))))
+    (do-descendants (node (window-document window))
+      (when (and (element-p node) (eq (element-namespace node) :html)
+                 (string= (element-local-name node) "img")
+                 (getf (node-plist node) :image-generation)
+                 (not (eq (image-state node) :loading))
+                 (or (get-attribute node "srcset")
+                     (let ((parent (node-parent node)))
+                       (and (element-p parent) (string= (element-local-name parent) "picture")))))
+        (multiple-value-bind (url density) (funcall image-url node)
+          (when (and url
+                     (or (not (equal url (getf (node-plist node) :current-src)))
+                         ;; the same image at another density (sizes changed)
+                         (let ((image (funcall (host-image-for-url (window-host window)) url)))
+                           (and image density
+                                (not (eql (getf (node-plist node) :natural-width)
+                                          (natural-px (/ (clairn.platform:image-width image)
+                                                         density))))))))
+            (update-image-data node)))))))
+
 (defun image-connected (element)
   "The img ELEMENT was inserted: its image is loaded, once (moving it does not
 load it again; the parser and innerHTML make elements with their attributes)."
@@ -770,8 +798,8 @@ one that waited), whose promises of decode() still wait."
              ;; As Chrome: a broken image rejects the promises of decode() at
              ;; once, and its error event follows in a task of its own.
              (setf (getf (node-plist element) :image-state) (if width :loaded :broken)
-                   (getf (node-plist element) :natural-width) (and width (round width))
-                   (getf (node-plist element) :natural-height) (and height (round height))
+                   (getf (node-plist element) :natural-width) (and width (natural-px width))
+                   (getf (node-plist element) :natural-height) (and height (natural-px height))
                    (getf (node-plist element) :current-src) url)
              (let ((waiters (reverse (getf (node-plist element) :decode-waiters))))
                (remf (node-plist element) :decode-waiters)
