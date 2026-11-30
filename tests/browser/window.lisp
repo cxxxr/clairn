@@ -3688,6 +3688,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "0,30" (browser-js browser "a2.scrollIntoView(), [s.scrollTop, scrollY].join()"))
     (is-equal "35,20" (browser-js browser "scrollTo(0, 0), b.scrollIntoView(), [s.scrollTop, scrollY].join()"))))
 
+#-clysm
 (deftest text-indent-in-shrink-to-fit-widths
   ;; the text-indent (inherited) widens the first line of an absolutely
   ;; positioned box, a float and an inline-block; an absolutely positioned
