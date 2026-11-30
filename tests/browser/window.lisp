@@ -3502,8 +3502,10 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
   ;; the next frame, after a setTimeout(0) queued after the scroll and
   ;; just before the requestAnimationFrame callbacks; the callbacks of a
   ;; frame get the same time, one cancelled by a callback before it does
-  ;; not run, and resize comes in the frame too
+  ;; not run, and resize comes in the frame too.  (The scroll is made
+  ;; when no frame is pending: a frame already due runs before a later
+  ;; timer.)
   (let ((lines (script-output
-                (test-data-url "<!doctype html><body style='height:3000px'><script>log = []; onload = () => { onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); scrollTo(0, 30); log.push('sync'); setTimeout(() => log.push('t0'), 0); requestAnimationFrame(() => log.push('raf')) }; var times = [], id2; requestAnimationFrame(t => { times.push(t); cancelAnimationFrame(id2) }); id2 = requestAnimationFrame(() => times.push('no')); requestAnimationFrame(t => times.push(t))</script>")
-                (list "wait 100" "eval log.join()" "eval String(times.length == 2 && times[0] == times[1])"))))
+                (test-data-url "<!doctype html><body style='height:3000px'><script>log = []; start = () => { onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); scrollTo(0, 30); log.push('sync'); setTimeout(() => log.push('t0'), 0); requestAnimationFrame(() => log.push('raf')); return '' }; var times = [], id2; requestAnimationFrame(t => { times.push(t); cancelAnimationFrame(id2) }); id2 = requestAnimationFrame(() => times.push('no')); requestAnimationFrame(t => times.push(t))</script>")
+                (list "wait 100" "eval start()" "wait 100" "eval log.join()" "eval String(times.length == 2 && times[0] == times[1])"))))
     (is-equal '("sync,t0,p30,pe,raf" "true") (remove "" lines :test #'string=))))
