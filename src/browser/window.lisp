@@ -22,8 +22,10 @@
   (scroll-x 0d0)
   (scroll-y 0d0)
   (zoom 1d0)                 ; the zoom of the page (Ctrl+plus): window px per CSS px
-  (width 1280)
+  (width 1280)               ; the size of the canvas (window px)
   (height 800)
+  (view-top +toolbar-height+) ; where the page area starts on the canvas (window px)
+  (embedder *default-embedder*) ; what the application is asked (EMBEDDER), or NIL
   (url-text "")
   (url-focus nil)
   (status nil)               ; text shown in the toolbar while something happens
@@ -68,7 +70,7 @@ no entry to come back to.")
 
 (defun page-area-height (browser)
   "The height of the page area in window px."
-  (max 1 (- (browser-height browser) +toolbar-height+)))
+  (max 1 (- (browser-height browser) (browser-view-top browser))))
 
 (defun view-width (browser)
   "The width of the viewport in CSS px (the page area at the zoom)."
@@ -84,17 +86,17 @@ no entry to come back to.")
 (defun view-point (browser x y)
   "The view position of the window position X, Y."
   (let ((zoom (browser-zoom browser)))
-    (if (or (= zoom 1) (< y +toolbar-height+))
+    (if (or (= zoom 1) (< y (browser-view-top browser)))
         (values x y)
-        (values (/ x zoom) (+ +toolbar-height+ (/ (- y +toolbar-height+) zoom))))))
+        (values (/ x zoom) (+ (browser-view-top browser) (/ (- y (browser-view-top browser)) zoom))))))
 
 (defun window-point (browser x y &optional page)
   "The window position of the view position X, Y.  PAGE: X, Y is a point of
 the page even when it is above the page area (a box scrolled out)."
   (let ((zoom (browser-zoom browser)))
-    (if (or (= zoom 1) (and (not page) (< y +toolbar-height+)))
+    (if (or (= zoom 1) (and (not page) (< y (browser-view-top browser))))
         (values x y)
-        (values (* x zoom) (+ +toolbar-height+ (* (- y +toolbar-height+) zoom))))))
+        (values (* x zoom) (+ (browser-view-top browser) (* (- y (browser-view-top browser)) zoom))))))
 
 (defun fill-view-rect (browser canvas x y w h r g b &optional (a 1))
   "Fill the rectangle X Y W H of the page in the view (see VIEW-POINT) on
@@ -281,7 +283,7 @@ position changed."
                             (setf (browser-pending browser) (list :go delta))
                             (clairn.platform:schedule-tick 0))
               ;; a frame of the page saved a file
-              :download (lambda (path) (push path (browser-downloads browser)))
+              :download (lambda (path) (note-download browser path))
               :redraw (lambda () (clairn.platform:schedule-tick 0)))))
 
 (defun install-history-hooks (browser page)
@@ -320,7 +322,7 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
                                history)
            (setf (browser-index browser) (1- (length history)))
            (trim-page-cache browser)))
-    (setf (browser-url-text browser) (browser-url browser))))
+    (note-url-changed browser)))
 
 (defun adopt-load-history (browser)
   "The replaceState and pushState of the scripts that ran while the page
@@ -561,7 +563,7 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
               (set-scroll browser (second entry) (or (fifth entry) 0d0)))
             (when from (traverse-frames browser page from index)))))
       (remf (page-data page) :cached-entry))
-    (setf (browser-url-text browser) (browser-url browser))
+    (note-url-changed browser)
     (trim-page-cache browser)
     t))
 
@@ -635,8 +637,8 @@ of the page that navigates)."
           (setf (browser-scroll-y browser) 0d0
                 (browser-scroll-x browser) 0d0))
         (setf (browser-error browser) nil
-              (browser-hover browser) nil
-              (browser-url-text browser) (browser-url browser))
+              (browser-hover browser) nil)
+        (note-url-changed browser)
         (cond (scroll-y (set-scroll browser scroll-y))
               (fragment (scroll-to-fragment browser fragment :smooth same-document)
                         (focus-fragment-target browser fragment))
@@ -649,9 +651,8 @@ of the page that navigates)."
 (defun browser-download (browser condition)
   "The response that BROWSER-LOAD got is a file: save it; the page stays."
   (handler-case
-      (push (save-download (download-response-response condition)
-                           (download-response-filename condition))
-            (browser-downloads browser))
+      (note-download browser (save-download (download-response-response condition)
+                                            (download-response-filename condition)))
     (error (e)
       (setf (browser-error browser) (format nil "download failed: ~A" e))))
   nil)
@@ -704,7 +705,7 @@ of the page that navigates)."
                (let ((parsed (clairn.url:parse-url (first entry))))
                  (when parsed (setf (page-url page) parsed)))
                (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
-               (setf (browser-url-text browser) (browser-url browser))
+               (note-url-changed browser)
                ;; scroll restoration "auto": as Chrome, an entry with a fragment
                ;; whose target is there goes to the target; otherwise to where the
                ;; entry was scrolled when it was left
@@ -807,14 +808,15 @@ was let go (FORGET-PAGE)."
             (clairn.script:make-browsing-context
              :current (lambda () (browser-window browser))
              :open-fn (lambda (url &rest keys)
-                        (tab-context (apply #'open-tab-for-page browser url keys)))
+                        (let ((opened (apply #'request-open browser url keys)))
+                          (and opened (tab-context opened))))
              :find-fn (lambda (name)
-                        (let ((tab (find-tab-named browser name)))
-                          (and tab (tab-context tab))))
+                        (let ((found (request-find browser name)))
+                          (and found (tab-context found))))
              :close-fn (lambda ()
                          (setf (browser-pending browser) (list :close))
                          (clairn.platform:schedule-tick 0))
-             :focus-fn (lambda () (show-tab browser))))))
+             :focus-fn (lambda () (request-focus browser))))))
 
 (defun tab-name (browser)
   (let ((context (browser-context browser)))
@@ -926,6 +928,18 @@ the one to its left.  Closing the last tab closes the window (:QUIT)."
     (setf (browser-url-focus tab) t (browser-url-text tab) "")
     tab))
 
+(defparameter *tab-embedder*
+  (make-embedder :open-fn #'open-tab-for-page
+                 :find-fn #'find-tab-named
+                 :focus-fn #'show-tab
+                 :close-fn #'close-tab
+                 :download-fn (lambda (browser path) (push path (browser-downloads browser)))
+                 :url-changed-fn (lambda (browser)
+                                   (setf (browser-url-text browser) (browser-url browser))))
+  "The tabs of the window answer what the pages ask (EMBEDDER).")
+
+(setf *default-embedder* *tab-embedder*)
+
 ;;; ---- scripts
 
 (defun browser-window (browser)
@@ -936,9 +950,9 @@ the one to its left.  Closing the last tab closes the window (:QUIT)."
 (defun node-at (browser x y)
   "The DOM node at the window position X, Y, or NIL."
   (let ((page (browser-page browser)))
-    (and page (page-boxes page) (>= y +toolbar-height+)
+    (and page (page-boxes page) (>= y (browser-view-top browser))
          (clairn.layout:hit-test (page-boxes page) (+ x (browser-scroll-x browser))
-                                 (+ (- y +toolbar-height+) (browser-scroll-y browser))
+                                 (+ (- y (browser-view-top browser)) (browser-scroll-y browser))
                                  :scroll-x (browser-scroll-x browser)
                                  :scroll-y (browser-scroll-y browser)))))
 
@@ -979,7 +993,7 @@ the button held (BROWSER-PRESS), whose frame has the mouse events."
       (destructuring-bind (x y &optional ctrl shift alt meta) (rest pending)
         (clairn.script:set-hover-target window (or (pressed-frame-node browser press x y)
                                                    (node-at browser x y))
-                                        x (- y +toolbar-height+)
+                                        x (- y (browser-view-top browser))
                                         :ctrl ctrl :shift shift :alt alt :meta meta)))))
 
 (defun pressed-frame-node (browser press x y)
@@ -1019,7 +1033,7 @@ page up to date.  True when the window has to be drawn again."
                  (:navigate (apply #'browser-navigate browser (rest pending)))
                  (:go (browser-go browser (second pending)))
                  ;; window.close()
-                 (:close (close-tab browser) (return)))))
+                 (:close (request-close browser) (return)))))
     (let ((page (browser-page browser)))
       (when (and page (page-window page) (page-dirty-p page))
         (page-flush page)
@@ -1103,9 +1117,9 @@ to meanwhile has the rest of the time."
   "The URL string of the link at the window position X, Y, or NIL; then its
 download attribute and the element."
   (let ((page (browser-page browser)))
-    (when (and page (page-boxes page) (>= y +toolbar-height+))
+    (when (and page (page-boxes page) (>= y (browser-view-top browser)))
       (let ((node (clairn.layout:hit-test (page-boxes page) (+ x (browser-scroll-x browser))
-                                          (+ (- y +toolbar-height+)
+                                          (+ (- y (browser-view-top browser))
                                              (browser-scroll-y browser))
                                           :scroll-x (browser-scroll-x browser)
                                           :scroll-y (browser-scroll-y browser))))
@@ -1226,7 +1240,7 @@ page does not scroll that way."
         (when (> total (+ area 1))
           (let* ((track (page-area-height browser))
                  (thumb (max 24d0 (* track (/ area total)))))
-            (values (+ +toolbar-height+
+            (values (+ (browser-view-top browser)
                        (* (- track thumb) (/ (browser-scroll-y browser) (- total area))))
                     thumb track))))
       (let ((total (content-width browser))
@@ -1286,9 +1300,9 @@ NIL when it has none."
   "When X, Y (in the window) is on the thumb of a scroll container: the
 press that drags it, (:kind :scrollbar :box BOX :grab G)."
   (let ((page (browser-page browser)))
-    (when (and page (page-boxes page) (>= y +toolbar-height+))
+    (when (and page (page-boxes page) (>= y (browser-view-top browser)))
       (let ((px (+ x (browser-scroll-x browser)))
-            (py (+ (- y +toolbar-height+) (browser-scroll-y browser))))
+            (py (+ (- y (browser-view-top browser)) (browser-scroll-y browser))))
         (dolist (box (clairn.layout:scroll-container-at (page-boxes page) px py) nil)
           (multiple-value-bind (left top thumb) (container-thumb box)
             (when (and left (<= (- left 4) px (+ left 7)) (<= top py (+ top thumb)))
@@ -1304,7 +1318,7 @@ X, Y.  True when something scrolled."
          (multiple-value-bind (left top thumb range content-range) (container-thumb box)
            (declare (ignore left thumb))
            (when (and top (plusp range))
-             (let* ((py (+ (- y +toolbar-height+) (browser-scroll-y browser)))
+             (let* ((py (+ (- y (browser-view-top browser)) (browser-scroll-y browser)))
                     (track-top (- top (* range (/ (nth-value 1 (clairn.layout:box-scroll-offset box))
                                                   content-range))))
                     (want (* content-range (/ (max 0d0 (min range (- py grab track-top))) range)))
@@ -1322,7 +1336,7 @@ X, Y.  True when something scrolled."
          (declare (ignore top))
          (when (and thumb (> track thumb))
            (set-scroll browser (* (max-scroll browser)
-                                  (/ (- y grab +toolbar-height+) (- track thumb)))))))
+                                  (/ (- y grab (browser-view-top browser)) (- track thumb)))))))
       (t
        (multiple-value-bind (left thumb track) (scrollbar-thumb browser :x)
          (declare (ignore left))
@@ -1347,7 +1361,7 @@ select, x, y, width, row height, labels; NIL when no list is open."
                                            :key (lambda (l)
                                                   (clairn.platform:text-width font (first l))))))))
           (values select (- x (browser-scroll-x browser))
-                  (+ (- (+ y h) (browser-scroll-y browser)) +toolbar-height+)
+                  (+ (- (+ y h) (browser-scroll-y browser)) (browser-view-top browser))
                   width 22 labels))))))
 
 (defun draw-select-list (browser canvas)
@@ -1400,7 +1414,7 @@ or of a frame in it."
 
 (defun top-view (browser)
   "The view of the page itself."
-  (let ((top (coerce +toolbar-height+ 'double-float)))
+  (let ((top (coerce (browser-view-top browser) 'double-float)))
     (make-frame-view :window (browser-window browser) :page (browser-page browser)
                      :x 0d0 :y top
                      :sx (browser-scroll-x browser) :sy (browser-scroll-y browser)
@@ -1565,7 +1579,7 @@ the text there (or its caret-color)."
           (when (and rect (clairn.dom:element-p element))
             (destructuring-bind (x y w h) rect
               (multiple-value-bind (r g b) (caret-color element)
-                (fill-view-rect browser canvas (- x sx) (+ (- y sy) +toolbar-height+)
+                (fill-view-rect browser canvas (- x sx) (+ (- y sy) (browser-view-top browser))
                                 w h r g b)))))))))
 
 (defun draw-drag (browser canvas)
@@ -1670,7 +1684,7 @@ press."
               (clairn.paint:render-display-list
                items canvas
                :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)
-               :origin-x dx :origin-y (+ (coerce +toolbar-height+ 'double-float) dy)
+               :origin-x dx :origin-y (+ (coerce (browser-view-top browser) 'double-float) dy)
                :zoom zoom)
               (clairn.platform:canvas-pop-clip canvas)))
           (clairn.platform:canvas-pop-layer canvas))))))
@@ -1691,16 +1705,16 @@ of its text.  Red, green and blue."
   (let ((width (browser-width browser)) (height (browser-height browser))
         (page (browser-page browser)))
     (clairn.platform:canvas-clear canvas 255 255 255)
-    (clairn.platform:canvas-push-clip canvas 0 +toolbar-height+ width (page-area-height browser))
+    (clairn.platform:canvas-push-clip canvas 0 (browser-view-top browser) width (page-area-height browser))
     (cond ((browser-error browser)
            (let ((font (ui-font)) (text (concat "読み込めませんでした: " (browser-error browser))))
              (clairn.platform:canvas-draw-text canvas font text 0 (length text) 24d0
-                                               (+ +toolbar-height+ 40d0) 160 30 30)))
+                                               (+ (browser-view-top browser) 40d0) 160 30 30)))
           ((and page (page-display-list page))
            (clairn.paint:render-display-list (page-display-list page) canvas
                                              :scroll-x (browser-scroll-x browser)
                                              :scroll-y (browser-scroll-y browser)
-                                             :origin-y (coerce +toolbar-height+ 'double-float)
+                                             :origin-y (coerce (browser-view-top browser) 'double-float)
                                              :zoom (browser-zoom browser))))
     (draw-selection browser canvas)
     (draw-control-selection browser canvas)
@@ -1808,7 +1822,7 @@ True when one did."
   "The node that a press at X, Y in the page area goes to: what is there,
 or below the content the root element (as in Chrome)."
   (or (node-at browser x y)
-      (and (>= y +toolbar-height+) (browser-page browser)
+      (and (>= y (browser-view-top browser)) (browser-page browser)
            (clairn.dom:document-element (page-document (browser-page browser))))))
 
 (defun browser-mouse-down (browser x y &optional (button 1) count ctrl shift alt meta)
@@ -1819,7 +1833,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
   (setf *pointer* (cons x y))
   (let ((count (or count (if (= button 1) (click-count x y) 1))))
     (cond
-      ((< y +toolbar-height+)
+      ((< y (browser-view-top browser))
        (setf (browser-press browser) nil)
        (cond ((/= button 1) nil)
              ((< x 34) (setf (browser-url-focus browser) nil) (browser-back browser) t)
@@ -1855,7 +1869,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
            (setf (browser-select-frame browser) frame))
          ;; the keys go to the document pressed (as Chrome's focused frame)
          (clairn.script:user-focus-window window)
-         (when (and (clairn.script:user-mouse-down window node x (- y +toolbar-height+)
+         (when (and (clairn.script:user-mouse-down window node x (- y (browser-view-top browser))
                                                    :button (dom-button button) :count count
                                                    :ctrl ctrl :shift shift :alt alt :meta meta)
                     (= button 1)
@@ -1909,7 +1923,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                                      (control-index view control x y))))
                     (multiple-value-bind (text offset)
                         (if control (values nil nil) (page-text-position view x y))
-                      (clairn.script:user-drop window node x (- y +toolbar-height+)
+                      (clairn.script:user-drop window node x (- y (browser-view-top browser))
                                                :index index :text text :offset offset)))
                   ;; (drawn again: the picture of the dragged text goes)
                   (take-selection-redraw browser)
@@ -1920,7 +1934,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                   (apply-pending-hover browser press)
                   (clairn.script:user-mouse-up window (or (pressed-frame-node browser press x y)
                                                           node)
-                                               x (- y +toolbar-height+)
+                                               x (- y (browser-view-top browser))
                                                :button (dom-button button)
                                                :count (getf press :count)
                                                :ctrl ctrl :shift shift :alt alt :meta meta)
@@ -1959,18 +1973,18 @@ of that name or a new one.  NEW-TAB: the user asked for a new tab
       (let ((referrer (and (not noreferrer) referrer)))
         (cond
           (new-tab
-           (open-tab-for-page browser link :background (eq new-tab :background)
-                                           :referrer referrer))
+           (request-open browser link :background (eq new-tab :background)
+                                      :referrer referrer))
           (download (browser-navigate browser link :download download :referrer referrer))
           ((member lower '("" "_self" "_parent" "_top") :test #'string=)
            (browser-navigate browser link :referrer referrer))
-          ((and (string/= lower "_blank") (find-tab-named browser target))
-           (let ((tab (find-tab-named browser target)))
-             (show-tab tab)
-             (browser-navigate tab link :referrer referrer)))
+          ((and (string/= lower "_blank") (request-find browser target))
+           (let ((found (request-find browser target)))
+             (request-focus found)
+             (browser-navigate found link :referrer referrer)))
           (t
-           (open-tab-for-page browser link :name (if (string= lower "_blank") "" target)
-                                           :referrer referrer)))))))
+           (request-open browser link :name (if (string= lower "_blank") "" target)
+                                      :referrer referrer)))))))
 
 (defun user-select-none-p (node)
   "True when NODE is where the user cannot select (user-select: none on it
@@ -2193,9 +2207,9 @@ x0 y0 x1 y1, or NIL when it is not shown."
                  (+ (frame-view-x view) (page-width frame))
                  (+ (frame-view-y view) (page-height frame))))
         ((eq kind :viewport)
-         (values 0d0 (coerce +toolbar-height+ 'double-float)
+         (values 0d0 (coerce (browser-view-top browser) 'double-float)
                  (coerce (view-width browser) 'double-float)
-                 (coerce (+ +toolbar-height+ (view-height browser)) 'double-float)))
+                 (coerce (+ (browser-view-top browser) (view-height browser)) 'double-float)))
         ((eq (clairn.dom:element-box (clairn.layout:box-node box)) box)
          ;; the padding box, in the window
          (multiple-value-bind (bx by bw bh) (clairn.layout:box-absolute-rect box)
@@ -2481,7 +2495,7 @@ itself drags.  True when the window has to be drawn again."
               (setf *pending-hover* (list (clairn.platform:current-time-ms) x y))
               (apply-pending-hover browser)
               (when (clairn.script:user-drag-start (getf press :window) text
-                                                   px (- py +toolbar-height+))
+                                                   px (- py (browser-view-top browser)))
                 (setf (getf (browser-press browser) :dragging) t
                       (getf (browser-press browser) :drag-source) text
                       (getf (browser-press browser) :drag-from) (list px py))
@@ -2503,7 +2517,7 @@ that shows where the text would go is (:drop-caret, see DROP-CARET)."
   (let ((press (browser-press browser))
         (node (pointer-node browser x y)))
     (multiple-value-bind (accept into)
-        (clairn.script:user-drag-over (getf press :window) node x (- y +toolbar-height+))
+        (clairn.script:user-drag-over (getf press :window) node x (- y (browser-view-top browser)))
       (declare (ignore accept))
       (let ((caret (and into node (drop-caret browser node into x y))))
         (when (getf (browser-press browser) :dragging)
@@ -2689,7 +2703,7 @@ strip).  Two values: true when EVENT was for them, and the result."
                 (clairn.script:user-drag-cancel (getf press :window)
                                                 (if *pointer* (car *pointer*) 0)
                                                 (- (if *pointer* (cdr *pointer*) 0)
-                                                   +toolbar-height+)))
+                                                   (browser-view-top browser))))
               ;; (and its picture goes)
               t))
            ((or (and ctrl (eq name :r)) (eq name :f5)) (browser-reload browser) t)
@@ -2811,7 +2825,7 @@ a user could click), scrolled into view."
                                           :scroll-y (browser-scroll-y browser))
     (multiple-value-bind (wx wy)
         (window-point browser (- (+ x (/ w 2)) (browser-scroll-x browser))
-                      (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) +toolbar-height+))
+                      (+ (- (+ y (/ h 2)) (browser-scroll-y browser)) (browser-view-top browser)))
       (values (round wx) (round wy)))))
 
 ;;; ---- frames: what the window would show, one picture after another

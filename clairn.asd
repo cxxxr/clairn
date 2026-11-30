@@ -340,6 +340,7 @@
                 :serial t
                 :components ((:file "loader")
                              (:file "scripting")
+                             (:file "embedder")
                              (:file "window")
                              (:file "fonts")
                              (:file "media")

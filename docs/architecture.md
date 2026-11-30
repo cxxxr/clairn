@@ -105,7 +105,10 @@ F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイ
 ## 進み具合
 
 - [x] 設計(この文書)
-- [ ] (a) 境界の型と入口
+- [x] (a) 境界の型と入口(`src/browser/embedder.lisp`)。残り: `browser-run-loop` と `browser-event` はまだ `tab-list` を
+  見てほかのタブも動かす。(b) でアプリの側に「全部のタブを回す」関数を作り、コアの側は自分だけを回す形にする。
+  `*default-embedder*` は今はタブの実装(`*tab-embedder*`)。(b) でアプリがタブを作るときに `:embedder` を渡し、既定は NIL にする。
+  `view-top` の既定は今は `+toolbar-height+`。(b) で既定を 0 にし、アプリが与える。
 - [ ] (b) アプリを `app/` へ移す
 - [ ] (c) テストを分ける
 - [ ] (d) lint と CLAUDE.md
