@@ -126,6 +126,23 @@
     (is-equal '(0 38.4) (span-box browser "b"))))
 
 #-clysm
+(deftest keep-all-keeps-ideographs-with-letters
+  ;; word-break: keep-all: no break between ideographs and digits or
+  ;; letters either (#185), but around an emoji and after punctuation
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif;text-autospace:no-autospace'>
+<div id=a style='width:min-content;word-break:keep-all'>約2,896円</div>
+<div id=b style='width:max-content'>約2,896円</div>
+<div id=c style='width:min-content;word-break:keep-all'>漢字abc漢字</div>
+<div id=d style='width:max-content'>漢字abc漢字</div>
+<div id=e style='width:min-content;word-break:keep-all'>漢字😀漢字</div>
+<div id=f style='width:min-content;word-break:keep-all'>漢字、漢字</div>")))
+    (is-equal (span-box browser "b") (span-box browser "a"))
+    (is-equal (span-box browser "d") (span-box browser "c"))
+    (is-equal '(0 32) (span-box browser "e"))
+    (is-equal '(0 48) (span-box browser "f"))))
+
+#-clysm
 (deftest line-break-anywhere-starts-next-line-when-nothing-fits
   ;; line-break: anywhere: a long word after あああ in 52px fills the line,
   ;; but when not even its first character fits it starts the next line

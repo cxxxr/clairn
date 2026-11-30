@@ -192,6 +192,38 @@ indicators: it and the next one are one flag.")
   (declare (fixnum code))
   (<= #x1F1E6 code #x1F1FF))
 
+(defun keep-all-letter-p (char)
+  "True when CHAR is a letter or a digit for word-break: keep-all: the
+letters and digits of every script, with the ideographs, kana, bopomofo,
+hangul and their fullwidth and halfwidth forms (not the emoji, nor the
+CJK punctuation and symbols)."
+  (let ((code (char-code char)))
+    (declare (fixnum code))
+    (cond ((< code #x80) (ascii-alphanumeric-p char))
+          ((< code #x1100) (alpha-char-p char))
+          (t (or (<= #x1100 code #x11FF)       ; hangul jamo
+                 (<= #x2E80 code #x2FDF)       ; radicals
+                 (<= #x3005 code #x3007)       ; 々 〆 〇
+                 (<= #x3041 code #x3096)       ; hiragana
+                 (<= #x309D code #x309F)
+                 (<= #x30A1 code #x30FA)       ; katakana
+                 (<= #x30FC code #x30FF)
+                 (<= #x3105 code #x312F)       ; bopomofo
+                 (<= #x3131 code #x318E)       ; hangul compatibility jamo
+                 (<= #x31A0 code #x31BF)
+                 (<= #x31F0 code #x31FF)
+                 (<= #x3400 code #x4DBF)       ; ideographs
+                 (<= #x4E00 code #x9FFF)
+                 (<= #xA960 code #xA97F)
+                 (<= #xAC00 code #xD7FF)       ; hangul
+                 (<= #xF900 code #xFAFF)
+                 (<= #xFF10 code #xFF19)       ; fullwidth digits and letters
+                 (<= #xFF21 code #xFF3A)
+                 (<= #xFF41 code #xFF5A)
+                 (<= #xFF66 code #xFFDC)       ; halfwidth kana and hangul
+                 (<= #x20000 code #x3FFFF)
+                 (and (< code #x2E80) (alpha-char-p char)))))))
+
 (defun break-between-p (previous next word-break &optional strict)
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
@@ -211,7 +243,10 @@ indicators: it and the next one are one flag.")
           ((find previous *no-break-after*) nil)
           ((eq word-break :break-all) t)
           ((or (cjk-char-p p) (cjk-char-p n))
-           (not (and (eq word-break :keep-all) (cjk-char-p p) (cjk-char-p n))))
+           ;; keep-all: as Chrome, ideographs, kana and hangul are letters
+           ;; like the others, and no line breaks between letters or digits
+           (not (and (eq word-break :keep-all)
+                     (keep-all-letter-p previous) (keep-all-letter-p next))))
           ((char= previous #\-)
            ;; after a hyphen inside a word or a number (not a minus sign)
            (and *hyphen-in-word* (ascii-alphanumeric-p next)))

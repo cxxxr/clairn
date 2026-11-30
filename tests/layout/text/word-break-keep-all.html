@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>word-break-keep-all</title>
+<style>
+/* word-break: keep-all: no break between ideographs or kana, nor between
+   them and letters or digits (Chrome treats them all as letters). */
+body { margin: 8px; font: 12px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; width: min-content; word-break: keep-all; }
+</style></head><body>
+<div>約2,896円</div>
+<div>漢字abc漢字</div>
+<div>あいう abc</div>
+<div>漢字(abc)漢字</div>
+<div>漢字「かな」漢字</div>
+<div>漢字、漢字。かな</div>
+<div>abc-漢字</div>
+<div>漢字/abc</div>
+<div>2024年12月</div>
+<div>한국어abc</div>
+<div>漢字éàü漢字</div>
+<div>ＡＢＣ漢字１２３</div>
+<div>漢字!漢字?かな</div>
+<div>漢字%かな$漢字</div>
+<div>漢字&amp;かな</div>
+<div>漢字😀漢字</div>
+<div>カード々〇漢</div>
+<div>漢字！漢字</div>
+<div>カタ・カナ</div>
+<div>ｶﾀｶﾅabc</div>
+<div>漢字〜漢字</div>
+<div>漢字＄漢字</div>
+<div>ㄅㄆabc</div>
+</body></html>
