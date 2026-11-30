@@ -2,7 +2,7 @@
 # Compare Clairn's layout with Chrome's for the test pages under tests/layout:
 #   scripts/check-layout-tests [--clysm] [-j N] [DIR-OR-FILE ...]
 # Prints one line per page (PASS when every element agrees) and a summary.
-# Without arguments all of tests/layout/**/*.html are checked.
+# Without arguments all of tests/layout/**/*.html (and *.xml, *.xhtml) are checked.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 impl=; jobs=4; targets=
@@ -16,7 +16,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$targets" ] || targets="$root/tests/layout"
 out=$(mktemp -d)
-find $targets -name '*.html' | sort > "$out/files"
+find $targets \( -name '*.html' -o -name '*.xml' -o -name '*.xhtml' \) | sort > "$out/files"
 # shellcheck disable=SC2016
 xargs -P "$jobs" -I{} sh -c '
   f=$1; out=$2; here=$3; impl=$4

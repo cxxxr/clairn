@@ -63,3 +63,29 @@
       (is (search "margin: 0px" text)))
     ;; not as its tree
     (is (null (search "style information" (frame-text "text/xml" "<a><b>x</b></a>"))))))
+
+(deftest xml-stylesheet-pseudo-attributes-are-read
+  (is-equal '(("type" . "text/css") ("href" . "a&b.css") ("title" . "x<y"))
+            (clairn.browser::xml-stylesheet-pseudo-attributes
+             " type=\"text/css\"  href='a&amp;b.css' title=\"x&#60;y\""))
+  (is-equal nil (clairn.browser::xml-stylesheet-pseudo-attributes "href=a.css")))
+
+(deftest xml-stylesheet-of-css-styles-the-document
+  ;; (the sheets are data: URLs; an alternate sheet and one for print do
+  ;; not apply)
+  (dolist (scripting '(nil #-clysm t))
+    (let* ((page (xml-test-page
+                  "text/xml"
+                  (clairn.util:concat
+                   "<?xml version=\"1.0\"?>"
+                   "<?xml-stylesheet type=\"text/css\" href=\"data:text/css,r{display:block}b{display:block;height:50px}\"?>"
+                   "<?xml-stylesheet href=\"data:text/css,b{height:7px}\" alternate=\"yes\" title=\"t\"?>"
+                   "<?xml-stylesheet href=\"data:text/css,b{height:9px}\" media=\"print\"?>"
+                   "<?xml-stylesheet type=\"text/plain\" href=\"data:text/css,b{height:11px}\"?>"
+                   "<r><b/><b/></r>")
+                  :scripting scripting))
+           (root (clairn.dom:document-element (clairn.browser:page-document page))))
+      (clairn.browser:layout-page page)
+      (is-equal 50 (round (clairn.layout:box-height
+                           (clairn.dom:element-box (clairn.dom:first-element-child root)))))
+      (is-equal 100 (round (clairn.layout:box-height (clairn.dom:element-box root)))))))

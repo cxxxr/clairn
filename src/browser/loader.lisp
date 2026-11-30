@@ -164,8 +164,105 @@ another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
          (or (null type) (string= type "") (ascii-equal (strip-ascii-whitespace type) "text/css")))))
 
 (defun media-attribute (element)
-  (let ((media (clairn.dom:get-attribute element "media")))
+  (let ((media (if (clairn.dom:processing-instruction-p element)
+                   (xml-stylesheet-attribute element "media")
+                   (clairn.dom:get-attribute element "media"))))
     (and media (clairn.css:component-values-from-string media))))
+
+;;; <?xml-stylesheet?> (Associating Style Sheets with XML documents): a
+;;; processing instruction that is a child of the document, with
+;;; pseudo-attributes as those of a start tag (href, type, media, title,
+;;; alternate, charset).
+
+(defun xml-stylesheet-pseudo-attributes (data)
+  "The pseudo-attributes of the DATA of an xml-stylesheet processing
+instruction, an alist of (NAME . VALUE); NIL when DATA is malformed."
+  (let ((i 0) (n (length data)) (attributes '()))
+    (flet ((skip-space ()
+             (loop while (and (< i n) (member (char data i) '(#\Space #\Tab #\Newline #\Return)))
+                   do (incf i))))
+      (loop
+        (skip-space)
+        (when (>= i n) (return (nreverse attributes)))
+        (let ((start i))
+          (loop while (and (< i n) (not (member (char data i)
+                                                '(#\= #\Space #\Tab #\Newline #\Return))))
+                do (incf i))
+          (let ((name (subseq data start i)))
+            (skip-space)
+            (unless (and (< i n) (char= (char data i) #\=) (plusp (length name)))
+              (return nil))
+            (incf i)
+            (skip-space)
+            (unless (and (< i n) (member (char data i) '(#\" #\')))
+              (return nil))
+            (let* ((quote (char data i))
+                   (end (position quote data :start (1+ i))))
+              (unless end (return nil))
+              (push (cons name (pseudo-attribute-value (subseq data (1+ i) end)))
+                    attributes)
+              (setf i (1+ end)))))))))
+
+(defun pseudo-attribute-value (string)
+  "STRING with its character references and predefined entities (&amp;
+&lt; &gt; &quot; &apos;) replaced."
+  (if (not (find #\& string))
+      string
+      (with-output-to-string (out)
+        (let ((i 0) (n (length string)))
+          (loop while (< i n)
+                do (let* ((semi (and (char= (char string i) #\&) (position #\; string :start i)))
+                          (name (and semi (subseq string (1+ i) semi)))
+                          (char (and name (plusp (length name))
+                                     (if (char= (char name 0) #\#)
+                                         (let* ((hex (and (> (length name) 1)
+                                                          (char= (char name 1) #\x)))
+                                                (code (multiple-value-bind (value end)
+                                                          (parse-integer name :start (if hex 2 1)
+                                                                              :radix (if hex 16 10)
+                                                                              :junk-allowed t)
+                                                        (and (= end (length name)) value))))
+                                           (and code (< 0 code #x110000) (code-char code)))
+                                         (cdr (assoc name '(("amp" . #\&) ("lt" . #\<) ("gt" . #\>)
+                                                            ("quot" . #\") ("apos" . #\'))
+                                                     :test #'string=))))))
+                     (cond (char (write-char char out) (setf i (1+ semi)))
+                           (t (write-char (char string i) out) (incf i)))))))))
+
+(defun xml-stylesheet-attribute (instruction name)
+  (cdr (assoc name (xml-stylesheet-pseudo-attributes (clairn.dom:processing-instruction-data instruction))
+              :test #'string=)))
+
+(defun xml-stylesheet-kind (instruction)
+  "For a processing instruction INSTRUCTION that is a child of its document: :CSS
+when it is a <?xml-stylesheet?> of a CSS style sheet, :XSLT when of an
+XSLT one (as Chrome takes them), else NIL."
+  (when (and (clairn.dom:processing-instruction-p instruction)
+             (string= (clairn.dom:processing-instruction-target instruction) "xml-stylesheet")
+             (clairn.dom:document-p (clairn.dom:node-parent instruction)))
+    (let* ((attributes (xml-stylesheet-pseudo-attributes
+                        (clairn.dom:processing-instruction-data instruction)))
+           (type (cdr (assoc "type" attributes :test #'string=)))
+           (href (cdr (assoc "href" attributes :test #'string=))))
+      (and href
+           ;; (an alternate sheet is not applied)
+           (not (equal (cdr (assoc "alternate" attributes :test #'string=)) "yes"))
+           (cond ((or (null type) (string= type "") (string= type "text/css")) :css)
+                 ((member type '("text/xml" "text/xsl" "application/xml" "application/xhtml+xml"
+                                 "application/rss+xml" "application/atom+xml")
+                          :test #'string=)
+                  :xslt))))))
+
+(defun xml-stylesheet-owners (document)
+  "The <?xml-stylesheet?> processing instructions of CSS style sheets of
+DOCUMENT, before and after its document element."
+  (let ((before '()) (after '()) (seen-root nil))
+    (loop for n = (clairn.dom:node-first-child document) then (clairn.dom:node-next-sibling n)
+          while n
+          do (cond ((clairn.dom:element-p n) (setf seen-root t))
+                   ((eq (xml-stylesheet-kind n) :css)
+                    (if seen-root (push n after) (push n before)))))
+    (values (nreverse before) (nreverse after))))
 
 (defun load-imports (sheet encoding depth document)
   "Fetch the style sheets that SHEET (of DOCUMENT) imports and put their
@@ -205,10 +302,13 @@ rules in the @import rules."
 fetched (several at a time)."
   (let* ((base (document-base-url document))
          (encoding (clairn.dom:document-encoding document))
-         (owners (clairn.dom:find-elements
-                  document
-                  (lambda (e) (or (stylesheet-link-p e) (style-element-p e)))))
-         (links (remove-if-not #'stylesheet-link-p owners))
+         (owners (multiple-value-bind (before after) (xml-stylesheet-owners document)
+                   (append before
+                           (clairn.dom:find-elements
+                            document
+                            (lambda (e) (or (stylesheet-link-p e) (style-element-p e))))
+                           after)))
+         (links (remove-if-not #'linked-sheet-owner-p owners))
          (site (document-site-for-cookies document))
          (responses (make-hash-table :test 'eq)))
     (loop for link in links
@@ -226,7 +326,7 @@ fetched (several at a time)."
       (dolist (owner owners)
         (let ((sheet
                 (cond
-                  ((style-element-p owner)
+                  ((and (clairn.dom:element-p owner) (style-element-p owner))
                    ;; parsed once, as long as the text stays the same: the
                    ;; rules that scripts insert (CSSOM) live in the sheet
                    (let ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
@@ -247,7 +347,9 @@ fetched (several at a time)."
                                  (sheet (clairn.css:parse-stylesheet
                                          (decode-css response
                                                      (or (clairn.encoding:get-encoding
-                                                          (clairn.dom:get-attribute owner "charset"))
+                                                          (if (clairn.dom:processing-instruction-p owner)
+                                                              (xml-stylesheet-attribute owner "charset")
+                                                              (clairn.dom:get-attribute owner "charset")))
                                                          encoding))
                                          :url url :owner owner
                                          :referrer clairn.css:*url-referrer*
@@ -261,8 +363,16 @@ fetched (several at a time)."
             (push sheet sheets))))
       (nreverse sheets))))
 
+(defun linked-sheet-owner-p (owner)
+  "True for a <link> of a style sheet or an <?xml-stylesheet?>."
+  (or (clairn.dom:processing-instruction-p owner) (stylesheet-link-p owner)))
+
 (defun link-url (link base)
-  (clairn.url:parse-url (strip-ascii-whitespace (clairn.dom:get-attribute link "href")) base))
+  (clairn.url:parse-url (strip-ascii-whitespace
+                         (if (clairn.dom:processing-instruction-p link)
+                             (xml-stylesheet-attribute link "href")
+                             (clairn.dom:get-attribute link "href")))
+                        base))
 
 (defun cached-link-sheet (link url)
   "The style sheet already loaded for LINK, when it is still the one for URL."

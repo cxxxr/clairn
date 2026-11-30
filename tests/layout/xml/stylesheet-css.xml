@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/css" href="stylesheet.css"?>
+<?xml-stylesheet type="text/css" href="hide-books.css" alternate="yes" title="alt"?>
+<?xml-stylesheet href="hide-books.css" media="print"?>
+<catalog>
+  <title>Books</title>
+  <book id="b1"><name>Common Lisp</name><price>30</price></book>
+  <book id="b2"><name>Web Browsers</name><price>45</price></book>
+  <note>Prices &amp; names.</note>
+</catalog>
