@@ -12,7 +12,7 @@
           compound-combinator
           matches-csel-p matches-selector-list-p rule-selectors
           query-selector query-selector-all element-closest
-          +state-hover+ +state-active+ +state-focus+ +state-target+
+          +state-hover+ +state-active+ +state-focus+ +state-target+ set-target-element
           +state-focus-visible+ +state-checked+ +state-visited+
           *quirks-mode* *scope-element* make-specificity
           csel-key))
@@ -24,6 +24,22 @@
 (defconstant +state-focus-visible+ 16)
 (defconstant +state-checked+ 32)
 (defconstant +state-visited+ 64)
+
+(defun set-target-element (document element)
+  "ELEMENT (NIL: none) is the target of DOCUMENT, which :target matches
+(HTML: the indicated part of the document, set when the document scrolls
+to a fragment).  The elements whose state changed, for the caller to
+restyle."
+  (let ((old (getf (clairn.dom:node-plist document) :target-element)))
+    (unless (eq old element)
+      (when old
+        (setf (clairn.dom:element-state old)
+              (logandc2 (clairn.dom:element-state old) +state-target+)))
+      (when element
+        (setf (clairn.dom:element-state element)
+              (logior (clairn.dom:element-state element) +state-target+)))
+      (setf (getf (clairn.dom:node-plist document) :target-element) element)
+      (remove nil (list old element)))))
 
 (defvar *quirks-mode* nil
   "True while matching in a quirks-mode document: ids and classes match

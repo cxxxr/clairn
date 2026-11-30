@@ -194,6 +194,30 @@ height; or NIL.  An auto edge is the edge of the border box."
 
 ;;; ---- scroll containers
 
+(defun element-scroll-margins (element)
+  "The scroll-margin of ELEMENT (top right bottom left, px) that
+scrollIntoView() and fragments add around its border box."
+  (let ((style (element-style element)))
+    (if style
+        (values (resolve-lp-or-zero (sref style +scroll-margin-top+) 0d0)
+                (resolve-lp-or-zero (sref style +scroll-margin-right+) 0d0)
+                (resolve-lp-or-zero (sref style +scroll-margin-bottom+) 0d0)
+                (resolve-lp-or-zero (sref style +scroll-margin-left+) 0d0))
+        (values 0d0 0d0 0d0 0d0))))
+
+(defun element-scroll-paddings (element width height)
+  "The scroll-padding of the scroll container ELEMENT (top right bottom
+left, px; auto is 0) whose scrollport is WIDTH x HEIGHT: what
+scrollIntoView() and fragments keep out of its view.  (For the page, the
+root element's.)"
+  (let ((style (and element (element-style element))))
+    (flet ((side (index basis)
+             (max 0d0 (resolve-lp-or-zero (sref style index) basis))))
+      (if style
+          (values (side +scroll-padding-top+ height) (side +scroll-padding-right+ width)
+                  (side +scroll-padding-bottom+ height) (side +scroll-padding-left+ width))
+          (values 0d0 0d0 0d0 0d0)))))
+
 (defun box-scrollable-p (box)
   "True when BOX is a scroll container the user can scroll (overflow auto
 or scroll on an element)."

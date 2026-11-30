@@ -37,7 +37,7 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     "transition-delay" "animation-name" "animation-duration" "animation-timing-function"
     "animation-delay" "animation-iteration-count" "animation-direction"
     "animation-fill-mode" "animation-play-state" "transform-origin" "perspective"
-    "backface-visibility" "object-fit" "object-position" "scroll-margin-top" "zoom"
+    "backface-visibility" "object-fit" "object-position" "zoom"
     "overscroll-behavior" "caret-color" "accent-color" "color-scheme"))
 
 (defun css-property-known-p (name)

@@ -1015,6 +1015,16 @@ list (x y)."
   ("animation-play-state" nil '(:running) (p-keyword-list :running :paused))
   ("animation-timing-function" nil '(:ease) #'p-easing-list)
   ("scroll-behavior" nil :auto (p-kw :auto :smooth))
+  ;; (scrollIntoView() and fragments: the target's scroll-margin, the
+  ;; scroll container's scroll-padding)
+  ("scroll-margin-top" nil 0d0 #'p-length)
+  ("scroll-margin-right" nil 0d0 #'p-length)
+  ("scroll-margin-bottom" nil 0d0 #'p-length)
+  ("scroll-margin-left" nil 0d0 #'p-length)
+  ("scroll-padding-top" nil :auto (p-any (p-kw :auto) #'p-lp-nn))
+  ("scroll-padding-right" nil :auto (p-any (p-kw :auto) #'p-lp-nn))
+  ("scroll-padding-bottom" nil :auto (p-any (p-kw :auto) #'p-lp-nn))
+  ("scroll-padding-left" nil :auto (p-any (p-kw :auto) #'p-lp-nn))
   ("caret-color" t :auto #'p-color-auto)
   ("accent-color" t :auto #'p-color-auto)
   ("color-scheme" t :normal #'p-color-scheme)
@@ -1051,6 +1061,14 @@ list (x y)."
         "padding-block-start" "padding-top" "padding-block-end" "padding-bottom"
         "inset-inline-start" "left" "inset-inline-end" "right"
         "inset-block-start" "top" "inset-block-end" "bottom"
+        "scroll-margin-inline-start" "scroll-margin-left"
+        "scroll-margin-inline-end" "scroll-margin-right"
+        "scroll-margin-block-start" "scroll-margin-top"
+        "scroll-margin-block-end" "scroll-margin-bottom"
+        "scroll-padding-inline-start" "scroll-padding-left"
+        "scroll-padding-inline-end" "scroll-padding-right"
+        "scroll-padding-block-start" "scroll-padding-top"
+        "scroll-padding-block-end" "scroll-padding-bottom"
         "inline-size" "width" "block-size" "height"
         "min-inline-size" "min-width" "min-block-size" "min-height"
         "max-inline-size" "max-width" "max-block-size" "max-height"
@@ -1119,6 +1137,8 @@ list (x y)."
 (dolist (name '("margin-inline-start" "margin-inline-end" "margin-inline"
                 "padding-inline-start" "padding-inline-end" "padding-inline"
                 "inset-inline-start" "inset-inline-end" "inset-inline"
+                "scroll-margin-inline-start" "scroll-margin-inline-end" "scroll-margin-inline"
+                "scroll-padding-inline-start" "scroll-padding-inline-end" "scroll-padding-inline"
                 "border-inline-start-width" "border-inline-end-width" "border-inline-width"
                 "border-inline-start-style" "border-inline-end-style" "border-inline-style"
                 "border-inline-start-color" "border-inline-end-color" "border-inline-color"
@@ -1129,6 +1149,8 @@ list (x y)."
 
 (loop for (a b) on '("margin-left" "margin-right" "padding-left" "padding-right"
                      "left" "right" "border-left-width" "border-right-width"
+                     "scroll-margin-left" "scroll-margin-right"
+                     "scroll-padding-left" "scroll-padding-right"
                      "border-left-style" "border-right-style"
                      "border-left-color" "border-right-color"
                      "border-top-left-radius" "border-top-right-radius"
@@ -1190,6 +1212,10 @@ list (x y)."
 (def-sides-shorthand "margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
 (def-sides-shorthand "padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
 (def-sides-shorthand "inset" "top" "right" "bottom" "left")
+(def-sides-shorthand "scroll-margin" "scroll-margin-top" "scroll-margin-right"
+  "scroll-margin-bottom" "scroll-margin-left")
+(def-sides-shorthand "scroll-padding" "scroll-padding-top" "scroll-padding-right"
+  "scroll-padding-bottom" "scroll-padding-left")
 (def-sides-shorthand "border-width" "border-top-width" "border-right-width"
   "border-bottom-width" "border-left-width")
 (def-sides-shorthand "border-style" "border-top-style" "border-right-style"
@@ -1212,6 +1238,10 @@ list (x y)."
 (def-pair-shorthand "padding-block" "padding-top" "padding-bottom")
 (def-pair-shorthand "inset-inline" "left" "right")
 (def-pair-shorthand "inset-block" "top" "bottom")
+(def-pair-shorthand "scroll-margin-inline" "scroll-margin-left" "scroll-margin-right")
+(def-pair-shorthand "scroll-margin-block" "scroll-margin-top" "scroll-margin-bottom")
+(def-pair-shorthand "scroll-padding-inline" "scroll-padding-left" "scroll-padding-right")
+(def-pair-shorthand "scroll-padding-block" "scroll-padding-top" "scroll-padding-bottom")
 (def-pair-shorthand "overflow" "overflow-x" "overflow-y")
 (def-pair-shorthand "gap" "row-gap" "column-gap")
 (def-pair-shorthand "border-inline-width" "border-left-width" "border-right-width")

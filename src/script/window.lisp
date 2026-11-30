@@ -93,6 +93,10 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
                (and (or (zerop (length decoded)) (string= (ascii-downcase decoded) "top"))
                     :top)))
          (host (window-host *window*)))
+    ;; :target matches it (before the scroll: its scroll-margin may come
+    ;; from a :target rule)
+    (dolist (e (clairn.css:set-target-element document (and (element-p target) target)))
+      (invalidate :state e))
     ;; as scrollIntoView(): the scroll containers around the target too,
     ;; and across when it is not in view (scrolling does not move a fixed
     ;; element into view)

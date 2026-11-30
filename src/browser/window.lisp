@@ -187,6 +187,10 @@ shown loaded, applied now that the page has its history entry."
   "Scroll to the element whose id (or the anchor whose name) is FRAGMENT."
   (let ((target (fragment-target browser fragment))
         (page (browser-page browser)))
+    ;; :target matches it (before the scroll: its scroll-margin may come
+    ;; from a :target rule)
+    (dolist (e (clairn.css:set-target-element (page-document page) target))
+      (page-invalidate page :state e))
     (cond (target
            ;; as scrollIntoView(): the scroll containers around it too, and
            ;; across when it is not in view (not a fixed element)

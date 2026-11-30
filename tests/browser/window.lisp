@@ -917,6 +917,27 @@
     (is-equal "2300" (browser-js browser "String(scrollX)"))))
 
 #-clysm
+(deftest scroll-margin-and-padding-place-the-target
+  ;; as Chrome: scrollIntoView() and fragments show the target's border box
+  ;; grown by its scroll-margin (here from a :target rule, which matches
+  ;; before the scroll), in the view less the scroll container's
+  ;; scroll-padding (the page: the root element's)
+  (let ((browser (open-test-browser
+                  "<html style='scroll-padding-top:20px'><style>:target { scroll-margin-block-start: 98px }</style><body style='margin:0'><a id=l1 href='#h'>h</a><div style='height:1000px'></div><h2 id=h style='margin:0;height:20px'>h</h2><div id=box style='height:100px;overflow:auto;scroll-padding:5px 0 15px'><div style='height:500px'></div><p id=inbox style='margin:0;height:20px;scroll-margin:7px'>in box</p><div style='height:500px'></div></div><div style='height:3000px'></div>")))
+    (flet ((js (source) (browser-js browser source)))
+      (click-element browser "#l1")
+      (is-equal "118 true 98px 98px"
+                (js "[h.getBoundingClientRect().top, h.matches(':target'), getComputedStyle(h).scrollMarginBlockStart, getComputedStyle(h).scrollMarginTop].join(' ')"))
+      ;; without :target, only the scroll-padding of the root
+      (is-equal "0 false" (js "location.hash = '', scrollY + ' ' + h.matches(':target')"))
+      (is-equal "20" (js "h.scrollIntoView(), String(h.getBoundingClientRect().top)"))
+      (is-equal "488" (js "inbox.scrollIntoView(), String(box.scrollTop)"))
+      (is-equal "442" (js "inbox.scrollIntoView(false), String(box.scrollTop)"))
+      (is-equal "442" (js "inbox.scrollIntoView({block: 'nearest'}), String(box.scrollTop)"))
+      (is-equal "0px 5px 0px 15px 7px"
+                (js "[getComputedStyle(h).scrollMarginTop, getComputedStyle(box).scrollPadding, getComputedStyle(inbox).scrollMargin].join(' ')")))))
+
+#-clysm
 (deftest scroll-anchoring-keeps-the-content-in-view
   ;; as Chrome (CSS Scroll Anchoring): when content above the view grows
   ;; or shrinks, the page scrolls by as much; not at the top, not with
