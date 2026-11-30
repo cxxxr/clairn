@@ -2785,6 +2785,20 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (is-equal '("sync,s,se,s2,s2e,p30,pe,f1866,fe") (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest frames-are-shown-without-scripts
+  ;; as Chrome with JavaScript off (#211): the documents of iframes (srcdoc
+  ;; and src, and those in them) are loaded and drawn; their scripts do
+  ;; not run, and their noscript is shown
+  (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting nil)))
+    (clairn.browser:browser-navigate
+     browser
+     (test-data-url "<body style='margin:0'><iframe style='border:0;width:300px;height:150px;display:block' srcdoc=\"<body style='margin:0;background:rgb(0,0,255)'><iframe style='border:0;width:100px;height:60px;display:block' src='data:text/html,<body style=margin:0;background:rgb(255,255,0)>'></iframe><noscript><div style='width:40px;height:40px;background:rgb(0,255,255)'></div></noscript><script>document.body.style.background = 'red'</script>\"></iframe>"))
+    (is-equal nil (clairn.browser::browser-error browser))
+    (is-equal '(#xFFFF00 #x00FFFF #x0000FF #xFFFFFF)
+              (list (page-pixel browser 10 10) (page-pixel browser 10 70)
+                    (page-pixel browser 200 100) (page-pixel browser 400 100)))))
+
+#-clysm
 (deftest dragging-the-selected-text
   ;; as Chrome: a press on the selected text and a move drag it
   ;; (dragstart at the text, dragenter, dragleave, dragover, drop and

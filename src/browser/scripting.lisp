@@ -945,6 +945,105 @@ content box; NIL when the frame has no document of its own."
       (setf (getf (clairn.dom:node-plist element) :frame-page) page)
       (make-page-host page))))
 
+(defparameter *static-frame-depth-limit* 3
+  "How deep LOAD-STATIC-FRAMES goes into frames in frames (as the frames of
+pages with scripts: clairn.script::*frame-depth-limit*).")
+
+(defun static-frame-source (element)
+  "What the iframe ELEMENT shows when no script runs: (:srcdoc HTML),
+(:url URL), or NIL for about:blank (nothing to load)."
+  (let ((srcdoc (clairn.dom:get-attribute element "srcdoc"))
+        (src (clairn.dom:get-attribute element "src")))
+    (cond (srcdoc (list :srcdoc srcdoc))
+          ((and src (plusp (length (strip-ascii-whitespace src))))
+           (let ((url (resolve-url (clairn.dom:node-document element) src)))
+             (and url
+                  (member (clairn.url:url-scheme url) '("http" "https" "file" "data")
+                          :test #'string=)
+                  (list :url url)))))))
+
+(defun make-static-frame-page (parent element document)
+  "The page of DOCUMENT in the iframe ELEMENT of PARENT, which runs no script."
+  (multiple-value-bind (width height) (frame-content-size element)
+    (let ((page (make-page :url (clairn.dom:document-url document) :document document
+                           :encoding "UTF-8" :width width :height height)))
+      (setf (getf (page-data page) :parent-page) parent
+            (getf (clairn.dom:node-plist document) :site-for-cookies)
+            (clairn.net:frame-site-for-cookies
+             (document-site-for-cookies (page-document parent))
+             (clairn.dom:document-url document))
+            (page-hooks page) (list :redraw (lambda ()
+                                              (setf (page-paint-dirty parent) t)
+                                              (request-redraw parent))
+                                    :scroll-to (lambda (x y) (scroll-frame-page page x y))))
+      (setf (getf (clairn.dom:node-plist element) :frame-page) page)
+      (finish-page page))))
+
+(defun load-static-frames (page)
+  "The documents of the iframes of PAGE, which runs no script, and of the
+iframes in them (as deep as *STATIC-FRAME-DEPTH-LIMIT*): as Chrome with
+JavaScript off, they are loaded and shown, and their scripts do not run
+either.  Those at the same depth are fetched together."
+  (let ((pages (list page)))
+    (loop repeat *static-frame-depth-limit*
+          while pages
+          do (let ((frames '()))           ; (parent element source)
+               (dolist (p pages)
+                 (clairn.dom:do-descendants (node (page-document p))
+                   (when (and (clairn.dom:element-p node)
+                              (eq (clairn.dom:element-namespace node) :html)
+                              (string= (clairn.dom:element-local-name node) "iframe"))
+                     (let ((source (static-frame-source node)))
+                       (when source (push (list p node source) frames))))))
+               (setf frames (nreverse frames))
+               (let ((responses
+                       (clairn.platform:pmap
+                        (lambda (frame)
+                          (destructuring-bind (parent element (kind value)) frame
+                            (declare (ignore element))
+                            (and (eq kind :url)
+                                 (fetch-resource value
+                                                 :referrer (page-url parent)
+                                                 :headers '(("Sec-Fetch-Dest" . "iframe")
+                                                            ("Sec-Fetch-Mode" . "navigate"))
+                                                 :site-for-cookies (document-site-for-cookies
+                                                                    (page-document parent))
+                                                 :destination :iframe))))
+                        frames)))
+                 (setf pages '())
+                 (loop for (parent element (kind value)) in frames
+                       for response in responses
+                       do (let ((frame
+                                  (handler-case
+                                      (if (eq kind :srcdoc)
+                                          (let ((document (clairn.html:parse-html
+                                                           value :url (clairn.url:parse-url "about:srcdoc"))))
+                                            ;; (relative URLs go by the parent's base URL)
+                                            (setf (getf (clairn.dom:node-plist document) :fallback-base)
+                                                  (document-base-url (page-document parent))
+                                                  (clairn.dom:document-mode document) :no-quirks)
+                                            (make-static-frame-page parent element document))
+                                          (when response
+                                            (multiple-value-bind (html encoding content-type)
+                                                (response-document-text response :frame t)
+                                              (let* ((url (clairn.net:response-url response))
+                                                     (document (clairn.html:parse-html
+                                                                html :url url :encoding encoding)))
+                                                (setf (clairn.dom:document-url document) url)
+                                                (when content-type
+                                                  (setf (clairn.dom:document-content-type document)
+                                                        content-type
+                                                        (clairn.dom:document-mode document)
+                                                        :no-quirks))
+                                                (make-static-frame-page parent element document)))))
+                                    ;; (a file to save, a document that fails: the frame stays empty)
+                                    (error (e)
+                                      (format *error-output* "~&; error while loading a frame: ~A~%" e)
+                                      nil))))
+                            (when frame (push frame pages))))
+                 (setf pages (nreverse pages)))))
+    page))
+
 (defun scroll-frame-page (page x y)
   "Scroll the page of a frame to X, Y as far as its document goes, and fire
 scroll at it (as the top-level page does: SET-SCROLL).  True when it moved."

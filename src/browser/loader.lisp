@@ -767,7 +767,9 @@ when the name is taken.  The path saved to."
          (page (make-page :url url :document document :width width :height height
                           :scripting scripting :encoding "UTF-8")))
     (setf (clairn.dom:document-url document) url)
-    (finish-page page)))
+    (finish-page page)
+    ;; (without scripts, the documents of the iframes are loaded now)
+    (if scripting page (load-static-frames page))))
 
 (defvar *page-context* nil
   "While BROWSER-LOAD makes the page of a tab: the tab's browsing context
@@ -828,7 +830,10 @@ NIL for a URL that the user gave."
                 (clairn.dom:document-mode document) :no-quirks))
         (when *document-referrer*
           (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
-        (finish-page page)))))
+        (finish-page page)
+        ;; (the scripts do not run, but the documents of the iframes are
+        ;; loaded and shown, as Chrome does with JavaScript off)
+        (load-static-frames page)))))
 
 (defun load-xml-page (response document errors encoding width height)
   "The PAGE that shows the XML DOCUMENT itself (its scripts do not run)."
