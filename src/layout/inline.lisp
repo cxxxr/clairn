@@ -181,7 +181,9 @@ other scripts draw some of it and reach further than FONT; else NIL.
 
 (defvar *hyphen-in-word* nil
   "True when the last character is a hyphen that follows a letter or a
-digit (\"2016-\", \"well-\"): a line may break after it.")
+digit other than an ideograph (\"2016-\", \"well-\"): a line may break
+after it before a digit too, not after a minus sign (\" -1\") or an
+ideograph (\"漢字-1\").")
 
 (defvar *regional-odd* nil
   "True when the last character ends a run of an odd number of regional
@@ -238,18 +240,25 @@ CJK punctuation and symbols)."
                (<= #x1F3FB n #x1F3FF) (<= #xE0020 n #xE007F)
                (and *regional-odd* (regional-indicator-p p) (regional-indicator-p n)))
            nil)
+          ((and (char= previous #\-) (char= next #\%)) t) ; (as Chrome)
           ((find next *no-break-before*) nil)
           ((and strict (find next *no-break-before-strict*)) nil)
           ((find previous *no-break-after*) nil)
           ((eq word-break :break-all) t)
+          ((char= previous #\-)
+           ;; after a hyphen (as Chrome, after any, and before another
+           ;; hyphen too), but not before a currency sign, nor before a
+           ;; digit after a minus sign or an ideograph
+           (cond ((char= next #\$) nil)
+                 ((char<= #\0 next #\9) *hyphen-in-word*)
+                 (t t)))
+          ;; not before a hyphen (UAX #14 LB21), after an ideograph too
+          ((char= next #\-) nil)
           ((or (cjk-char-p p) (cjk-char-p n))
            ;; keep-all: as Chrome, ideographs, kana and hangul are letters
            ;; like the others, and no line breaks between letters or digits
            (not (and (eq word-break :keep-all)
                      (keep-all-letter-p previous) (keep-all-letter-p next))))
-          ((char= previous #\-)
-           ;; after a hyphen inside a word or a number (not a minus sign)
-           (and *hyphen-in-word* (ascii-alphanumeric-p next)))
           ((and (= p #x2010)) t)
           ((or (= p #x2014) (= n #x2014)) t)      ; em dash
           ((= p #xAD) t)                          ; soft hyphen
@@ -544,7 +553,11 @@ white space as its white-space property says."
                      (t (vector-push-extend c out)))
                (setf *last-autospace* class))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
-                                         (ascii-alphanumeric-p *last-char*))
+                                         (let ((last *last-char*))
+                                           (or (ascii-alphanumeric-p last)
+                                               (and (>= (char-code last) #x80)
+                                                    (not (cjk-char-p (char-code last)))
+                                                    (alpha-char-p last)))))
                    *regional-odd* (and (regional-indicator-p code)
                                        (not (and *last-char* *regional-odd*))))
              (setf *last-char* c *after-space* nil

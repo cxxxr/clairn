@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>hyphen-after-ideograph</title>
+<style>
+/* A hyphen after an ideograph or kana: no break before it (UAX #14 LB21),
+   a break after it before a letter (and, as Chrome, after any hyphen
+   before most characters but a digit). */
+body { margin: 8px; font: 12px/1.5 sans-serif; }
+div { margin: 0 0 4px; background: #eee; width: min-content; }
+.k { word-break: keep-all; }
+</style></head><body>
+<div>漢字-abc</div>
+<div class="k">漢字-abc</div>
+<div>かな-abc</div>
+<div>漢字-漢字</div>
+<div>漢字-123</div>
+<div>abc-漢字</div>
+<div>漢字 -abc</div>
+<div>「漢字」-abc</div>
+<div>漢字--abc</div>
+<div class="k">かな-カナ</div>
+<div>漢字-(abc)</div>
+<div>漢字-é</div>
+<div>漢字 -abc</div>
+<div>-abc</div>
+<div>xy--12</div>
+<div>a.-abc</div>
+<div>(-abc)</div>
+<div>ab-%cd</div>
+<div>ab-$12</div>
+<div>ab-.cd</div>
+<div>ab-'cd</div>
+</body></html>
