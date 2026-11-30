@@ -1704,7 +1704,10 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
     (nreverse events)))
 
 (defun anim-next-delay (a now live)
-  "ms until A needs another frame, or NIL."
+  "ms until A needs another frame, or NIL.  The second value is true when
+it is only for the next iteration of an animation that repeats forever and
+is not drawn moving (not LIVE): nothing waits for it (its
+animationiteration fires when the page runs on anyway)."
   (let ((state (animation-play-state a now)))
     (when (anim-pending a)
       (return-from anim-next-delay 1d0))
@@ -1730,17 +1733,18 @@ its last phase to PHASE: a list of (type elapsed-seconds)."
                (let ((k (ffloor (/ (- current delay) (anim-duration a)))))
                  (push (+ delay (* (1+ k) (anim-duration a))) boundaries)
                  (push (+ delay (* k (anim-duration a))) boundaries)))
-             (when (and (plusp (anim-duration a)) (eq phase :active) (forever-p ad))
-               (let ((k (ffloor (/ (- current delay) (anim-duration a)))))
-                 (push (+ delay (* (1+ k) (anim-duration a))) boundaries)))
-             (let ((next nil))
-               (dolist (b boundaries)
-                 (when (if (plusp rate) (> b current) (< b current))
-                   (setf next (cond ((null next) b)
-                                    ((plusp rate) (min next b))
-                                    (t (max next b))))))
+             (let ((next nil) (weak nil))
+               (flet ((consider (b weak-p)
+                        (when (and (if (plusp rate) (> b current) (< b current))
+                                   (or (null next) (if (plusp rate) (< b next) (> b next))))
+                          (setf next b weak weak-p))))
+                 (dolist (b boundaries) (consider b nil))
+                 (when (and (plusp (anim-duration a)) (eq phase :active) (forever-p ad))
+                   (let ((k (ffloor (/ (- current delay) (anim-duration a)))))
+                     (consider (+ delay (* (1+ k) (anim-duration a))) t))))
                (and next (not (forever-p next))
-                    (max 1d0 (min 1000000d0 (/ (abs (- next current)) (abs rate)))))))))))))
+                    (values (max 1d0 (min 1000000d0 (/ (abs (- next current)) (abs rate))))
+                            weak))))))))))
 
 (defun scroll-timeline-changes (engine)
   "The targets of the animations of ENGINE on scroll progress timelines
@@ -1769,11 +1773,14 @@ now (after a layout, or a scroll)."
 values: the events to fire, a list of (kind target type name elapsed-seconds
 anim) where KIND is :css-animation, :css-transition or :script (TYPE then
 :finish, :cancel or :remove); the elements whose animated styles changed;
-and the ms until it should be called again (NIL: when an animation starts)."
+the ms until it should be called again (NIL: when an animation starts);
+and, when sooner, the ms until it may be called again for the next
+iteration of an animation that repeats forever and is not drawn (nothing
+is to wait for that: ANIM-NEXT-DELAY)."
   (let ((now (timeline-time engine))
          (live (engine-animations-live engine))
          (document (engine-document engine))
-         (events '()) (changed '()) (next nil))
+         (events '()) (changed '()) (next nil) (weak-next nil))
     (flet ((event (a type elapsed)
              (push (list (anim-kind a) (anim-target a) type (anim-name a) elapsed a) events)))
       ;; events of animations cancelled meanwhile
@@ -1829,15 +1836,18 @@ and the ms until it should be called again (NIL: when an animation starts)."
                        (not (animation-relevant-p a now)))
                   (unregister-anim a))
                  (t
-                  (let ((d (anim-next-delay a now live)))
-                    (when d (setf next (if next (min next d) d)))))))))))
+                  (multiple-value-bind (d weak) (anim-next-delay a now live)
+                    (cond ((null d))
+                          (weak (setf weak-next (if weak-next (min weak-next d) d)))
+                          (t (setf next (if next (min next d) d))))))))))))
       ;; animations that others have replaced
       (dolist (a (replaced-animations engine now))
         (setf (anim-replace-state a) :removed)
         (unregister-anim a)
         (pushnew (anim-target a) changed)
         (event a :remove 0d0)))
-    (values (nreverse events) changed next)))
+    (values (nreverse events) changed next
+            (and weak-next (or (null next) (< weak-next next)) weak-next))))
 
 (defun anim-properties (a)
   "The indices of the properties that the keyframes of A set."

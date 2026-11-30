@@ -15,8 +15,11 @@
 
 (in-package :clairn.loop)
 
-(defstruct (timer (:constructor make-timer (id due function interval)))
-  id due function interval)
+(defstruct (timer (:constructor make-timer (id due function interval &optional weak)))
+  id due function interval
+  ;; true: RUN-UNTIL-IDLE does not wait for it (it runs when the loop runs
+  ;; anyway: the boundaries of the iterations of an animation not drawn)
+  weak)
 
 (defstruct event-loop
   (timers '())               ; sorted by due time
@@ -31,11 +34,11 @@
 
 (defun now () (clairn.platform:current-time-ms))
 
-(defun set-timer (loop function delay-ms &optional interval)
+(defun set-timer (loop function delay-ms &optional interval weak)
   "Call FUNCTION in DELAY-MS; with INTERVAL (ms), again every INTERVAL.
-Returns the timer's id."
+WEAK: RUN-UNTIL-IDLE does not wait for it.  Returns the timer's id."
   (let* ((id (event-loop-next-id loop))
-         (timer (make-timer id (+ (now) (max 0 delay-ms)) function interval)))
+         (timer (make-timer id (+ (now) (max 0 delay-ms)) function interval weak)))
     (incf (event-loop-next-id loop))
     (setf (event-loop-timers loop)
           (merge 'list (event-loop-timers loop) (list timer) #'< :key #'timer-due))
@@ -110,13 +113,16 @@ timers, for at most about BUDGET-MS.  True when anything ran."
       (when delay (clairn.platform:schedule-tick delay)))
     ran))
 
-(defun next-delay (loop)
+(defun next-delay (loop &optional strong)
   "ms until the loop has something to do, 0 when it has now, NIL when it
-only waits for asynchronous work (or for nothing)."
-  (cond ((event-loop-tasks loop) 0)
-        ((event-loop-timers loop)
-         (max 0 (- (timer-due (first (event-loop-timers loop))) (now))))
-        (t nil)))
+only waits for asynchronous work (or for nothing).  STRONG: of the timers
+that are not weak."
+  (let ((timer (if strong
+                   (find nil (event-loop-timers loop) :key #'timer-weak)
+                   (first (event-loop-timers loop)))))
+    (cond ((event-loop-tasks loop) 0)
+          (timer (max 0 (- (timer-due timer) (now))))
+          (t nil))))
 
 (defun loop-busy-p (loop)
   "True when the loop has tasks, timers or unfinished asynchronous work."
@@ -126,12 +132,12 @@ only waits for asynchronous work (or for nothing)."
 (defun run-until-idle (loop &key (max-ms 5000) (ignore-timers-after 1000))
   "Drive LOOP without a window until it has nothing left to do, for at
 most MAX-MS.  Timers due later than IGNORE-TIMERS-AFTER ms from now (and
-repeating ones, after that time) do not keep it running."
+repeating ones, after that time), and weak ones, do not keep it running."
   (let ((start (now)))
     (loop
       (run-ready loop)
       (let ((elapsed (- (now) start))
-             (delay (next-delay loop))
+             (delay (next-delay loop t))
              (waiting (plusp (event-loop-in-flight loop))))
         (when (>= elapsed max-ms) (return))
         (cond ((and delay (<= (+ elapsed delay) ignore-timers-after))

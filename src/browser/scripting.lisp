@@ -225,20 +225,32 @@ them."
 ;;; page without scripts has no loop: the window's ticks do it (when the
 ;;; window shows the animations moving).
 
-(defun schedule-animation-tick (page delay)
-  "Advance the animations of PAGE in DELAY ms (or sooner)."
+(defun schedule-animation-tick (page delay &optional weak)
+  "Advance the animations of PAGE in DELAY ms (or sooner).  WEAK: only for
+the next iteration of an animation that is not drawn, which commands
+without a window do not wait for (CLAIRN.LOOP:SET-TIMER)."
   (let* ((now (clairn.platform:current-time-ms))
          (due (+ now (max 0 (round delay))))
-         (current (getf (page-data page) :animation-due)))
-    (when (or (null current) (< due current))
-      (setf (getf (page-data page) :animation-due) due)
+         (key (if weak :animation-weak-due :animation-due))
+         (current (getf (page-data page) key))
+         (strong (getf (page-data page) :animation-due)))
+    (when (and (or (null current) (< due current))
+               (or (not weak) (null strong) (< due strong)))
+      (setf (getf (page-data page) key) due)
       (if (page-loop page)
           (clairn.loop:set-timer (page-loop page)
                                  (lambda ()
-                                   (when (eql (getf (page-data page) :animation-due) due)
+                                   (when (eql (getf (page-data page) key) due)
                                      (tick-animations page)))
-                                 (max 0 (- due now)))
+                                 (max 0 (- due now))
+                                 nil weak)
           (clairn.platform:schedule-tick (max 0 (- due now)))))))
+
+(defun animation-due (page)
+  "When (ms) the animations of PAGE are to be advanced next, or NIL."
+  (let ((due (getf (page-data page) :animation-due))
+        (weak (getf (page-data page) :animation-weak-due)))
+    (if (and due weak) (min due weak) (or due weak))))
 
 (defun ensure-animation-hook (page)
   (let ((engine (page-engine page)))
@@ -251,7 +263,8 @@ them."
 
 (defun tick-animations (page)
   "Advance the animations of PAGE to now: restyle what they change, fire their events."
-  (setf (getf (page-data page) :animation-due) nil)
+  (setf (getf (page-data page) :animation-due) nil
+        (getf (page-data page) :animation-weak-due) nil)
   ;; (first the styles that scripts changed meanwhile, as a frame does: an
   ;; animation that a script removed is cancelled before it would go on)
   (page-flush page)
@@ -260,12 +273,13 @@ them."
     (request-redraw page))
   (let ((engine (page-engine page)))
     (when engine
-      (multiple-value-bind (events changed next) (clairn.css:update-animations engine)
+      (multiple-value-bind (events changed next weak-next) (clairn.css:update-animations engine)
         (dolist (element changed)
           (page-invalidate page :style element))
         (when (and events (page-window page))
           (clairn.script:dispatch-animation-events (page-window page) events))
-        (when next (schedule-animation-tick page next))))))
+        (when next (schedule-animation-tick page next))
+        (when weak-next (schedule-animation-tick page weak-next t))))))
 
 (defun tick-animations-for-frame (page)
   "A requestAnimationFrame callback is about to run: when the animations of
@@ -273,13 +287,13 @@ PAGE are to be advanced within this frame, advance them now, so that the
 callback sees their styles at the time of the frame (getComputedStyle), as
 the rendering update does before the callbacks.  (The tick waiting for
 them is then put off: one tick a frame.)"
-  (let ((due (getf (page-data page) :animation-due)))
+  (let ((due (animation-due page)))
     (when (and due (<= due (+ (clairn.platform:current-time-ms) 16)))
       (tick-animations page))))
 
 (defun animation-tick-due-p (page)
   "For a page without a loop: true when its animations are to be advanced."
-  (let ((due (getf (page-data page) :animation-due)))
+  (let ((due (animation-due page)))
     (and due (>= (clairn.platform:current-time-ms) due))))
 
 (defvar *paint-only-restyle* t

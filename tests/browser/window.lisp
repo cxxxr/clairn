@@ -1888,6 +1888,22 @@ shown as they end."
     (is-equal "fin finished 0,end finished 100 active" (browser-js browser "log.join()"))))
 
 #-clysm
+(deftest commands-without-a-window-do-not-wait-for-endless-iterations
+  ;; without a window an animation that repeats forever is not drawn: the
+  ;; loop is idle at once, not at the next boundary of its iterations
+  ;; (a spinner made each screenshot wait about 4 s); its
+  ;; animationiteration still fires when the page runs on
+  (let* ((start (clairn.platform:current-time-ms))
+         (browser (open-test-browser
+                   "<style>@keyframes spin{to{transform:rotate(360deg)}}#s{animation:spin .5s linear infinite}</style><div id=s>s</div><script>var n=0;s.addEventListener('animationiteration',()=>n++)</script>"))
+         (loop (clairn.browser::page-loop (clairn.browser:browser-page browser))))
+    (is (< (- (clairn.platform:current-time-ms) start) 2500))
+    (is-equal nil (clairn.loop:next-delay loop t))
+    (is (clairn.loop:next-delay loop))
+    (clairn.browser::browser-wait browser 1200)
+    (is (member (browser-js browser "String(n)") '("1" "2" "3") :test #'string=))))
+
+#-clysm
 (deftest animation-composite-adds-to-underlying-value
   ;; composite add puts the keyframe value on top of the value under it
   ;; (lengths are summed, transform lists appended); accumulate combines
