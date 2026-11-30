@@ -2533,6 +2533,40 @@ String(n)"))))
         (is-equal #xffffff (window-pixel browser 210 (+ 100 90)))
         (press-key browser :|0| :ctrl t)))))
 
+(defun drawn-image-widths (browser)
+  "The widths in px of the images that the display list of BROWSER's page
+draws (those of :image and :mask items, and of masks of :layer items)."
+  (let ((widths '()))
+    (loop for item across (clairn.browser::page-display-list (clairn.browser::browser-page browser))
+          do (loop for slot across item
+                   do (dolist (value (if (consp slot) slot (list slot)))
+                        (when (clairn.platform:image-p value)
+                          (pushnew (clairn.platform:image-width value) widths)))))
+    (sort widths #'<)))
+
+#-clysm
+(deftest zoomed-pages-rasterize-svg-at-the-zoomed-size
+  ;; at 200 % (#158): inline SVG, an SVG file in an img, a background and
+  ;; a mask are rasterized at 80 window px for their 40 px, as Chrome
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    (format nil "<body style='margin:0'><div style='display:flex'>
+                                 <svg width=40 height=40><rect width=40 height=40 fill=red /></svg>
+                                 <img src='~A'>
+                                 <div style='width:40px;height:40px;background:url(\"~A\")'></div>
+                                 <div style='width:40px;height:40px;background:green;
+                                  mask-image:url(\"~A\")'></div></div>"
+                            (svg-rect-url "blue" 40 40) (svg-rect-url "lime" 40 40)
+                            (svg-rect-url "black" 40 40)))))
+      (clairn.browser:browser-draw browser (clairn.platform:make-canvas 800 600))
+      (is-equal '(40) (drawn-image-widths browser))
+      (dotimes (k 5) (press-key browser :+ :ctrl t))
+      (clairn.browser:browser-draw browser (clairn.platform:make-canvas 800 600))
+      (is-equal '(80) (drawn-image-widths browser))
+      (is-equal #xff0000 (window-pixel browser 79 79))
+      (is-equal #x0000ff (window-pixel browser 159 79))
+      (press-key browser :|0| :ctrl t))))
+
 #-clysm
 (deftest triple-click-selects-a-paragraph
   ;; as Chrome: a triple click selects the paragraph, to the start of the

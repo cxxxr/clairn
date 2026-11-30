@@ -36,6 +36,7 @@
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
            #:*image-for-url* #:*svg-image* #:*frame-items* #:*canvas-image*
+           #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*))
 
 (in-package :clairn.paint)
@@ -63,6 +64,19 @@ moves: the page is to be painted again soon).")
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
 returns the element rasterized to an image, or NIL.")
+
+(defvar *image-at-scale* nil
+  "NIL, or a function of a decoded image and a width and a height in device
+px: the picture rasterized again at that size when it is made of vectors
+(an SVG file), else NIL.")
+
+(defun sharp-image (image w h)
+  "IMAGE, to be drawn at W x H px: when the page is zoomed, the picture of
+an SVG file rasterized again at the zoomed size (else it would be blurred)."
+  (let ((ratio *device-pixel-ratio*))
+    (or (and image *image-at-scale* (/= ratio 1) (plusp w) (plusp h)
+             (funcall *image-at-scale* image (* w ratio) (* h ratio)))
+        image)))
 
 (defmacro sref (style index) `(svref ,style ,index))
 
@@ -271,7 +285,7 @@ as fractions of W and H.  A gradient's (GRADIENT-TILE-SPEC), KIND :image
                  (tile-placement repeat size tw th 0d0 0d0 w h position)
                (list :image (and period-x (/ period-x w)) (and period-y (/ period-y h))
                      (/ tx w) (/ ty h) (/ tw w) (/ th h)
-                     decoded))))))
+                     (sharp-image decoded tw th)))))))
       (t nil))))
 
 (defun canvas-mask (mask x y w h)
@@ -314,7 +328,7 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
                (emit :mask
                      (+ x (resolve-lp (car position) (- w dw) 0d0))
                      (+ y (resolve-lp (cdr position) (- h dh) 0d0))
-                     dw dh mask color)))))
+                     dw dh (sharp-image mask dw dh) color)))))
        (return-from paint-background nil))
       ((transparent-p color))
       (radii (emit :rrect x y w h color radii))
@@ -360,13 +374,14 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
                 (y0 (if period-y (- py (* period-y (fceiling (/ (- py y) period-y)))) py))
                 (x1 (if period-x (+ x w) (+ px dw)))
                 (y1 (if period-y (+ y h) (+ py dh)))
+                (sharp (sharp-image image dw dh))
                 (count 0))
             (emit :clip x y w h)
             (loop for ty = y0 then (+ ty (or period-y dh))
                   while (< ty y1)
                   do (loop for tx = x0 then (+ tx (or period-x dw))
                            while (< tx x1)
-                           do (emit :image tx ty dw dh image)
+                           do (emit :image tx ty dw dh sharp)
                               (incf count)
                               (when (> count 4000) (return)))
                      (when (> count 4000) (return)))
@@ -991,7 +1006,7 @@ are reversed and mirrored here."
                 (ih (/ (coerce (clairn.platform:image-height image) 'double-float) density))
                 (fit (sref style +object-fit+)))
            (if (or (eq fit :fill) (zerop iw) (zerop ih))
-               (emit :image cx cy cw ch image)
+               (emit :image cx cy cw ch (sharp-image image cw ch))
                (let* ((scale (ecase fit
                                (:contain (min (/ cw iw) (/ ch ih)))
                                (:cover (max (/ cw iw) (/ ch ih)))
@@ -1002,7 +1017,7 @@ are reversed and mirrored here."
                       (dx (+ cx (resolve-lp (car position) (- cw dw) 0d0)))
                       (dy (+ cy (resolve-lp (cdr position) (- ch dh) 0d0))))
                  (emit :clip cx cy cw ch)
-                 (emit :image dx dy dw dh image)
+                 (emit :image dx dy dw dh (sharp-image image dw dh))
                  (emit :unclip)))))
         (t
          ;; no image: the alt text

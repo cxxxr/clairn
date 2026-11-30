@@ -1277,7 +1277,47 @@ fetch-resource."
                                    body)
                                   body)) (error () nil)))))
              (setf (gethash url-string *image-cache*) (or image :failed))
+             (when (and image (svg-octets-search "<svg" (clairn.net:response-body response)))
+               (note-svg-source image (clairn.net:response-body response)))
              image)))))
+
+(defvar *svg-sources* (make-hash-table :test 'eq)
+  "Decoded image -> the octets of the SVG file it was rasterized from.")
+
+(defvar *svg-scaled-cache* (make-hash-table :test 'equal)
+  "(image width height) -> that image's SVG file rasterized at the size.")
+
+(defun note-svg-source (image octets)
+  (when (> (hash-table-count *svg-sources*) 2000) (clrhash *svg-sources*))
+  (setf (gethash image *svg-sources*) octets))
+
+(defun svg-image-at-scale (image width height)
+  "The SVG file that IMAGE was decoded from rasterized at WIDTH x HEIGHT
+px (cached), for a zoomed page; NIL when IMAGE is not of an SVG file, is
+of that size already, or the file is drawn piece by piece
+(SVG-FILE-VIEWPORTS-IMAGE)."
+  (let ((octets (gethash image *svg-sources*))
+        (w (max 1 (round width))) (h (max 1 (round height))))
+    (when (and octets
+               (or (> (abs (- w (clairn.platform:image-width image))) 1)
+                   (> (abs (- h (clairn.platform:image-height image))) 1))
+               (<= (* w h) 16000000)
+               (not (svg-file-viewports-p octets)))
+      (let ((key (list image w h)))
+        (multiple-value-bind (cached found) (gethash key *svg-scaled-cache*)
+          (if found
+              cached
+              (progn
+                (when (> (hash-table-count *svg-scaled-cache*) 200)
+                  (clrhash *svg-scaled-cache*))
+                (setf (gethash key *svg-scaled-cache*)
+                      (handler-case
+                          (add-svg-file-text
+                           (add-svg-file-images
+                            (clairn.platform:decode-svg (expand-svg-file octets) w h)
+                            octets)
+                           octets)
+                        (error () nil))))))))))
 
 (defun element-image-url (document element)
   "The URL string of the image that ELEMENT (img, input type=image, the
@@ -1393,8 +1433,12 @@ file; NIL for none (svg-paint.lisp).")
   "SVG text and size -> image.")
 
 (defun svg-element-image (element style width height)
-  "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached)."
-  (let ((color (clairn.css:color-string (svref style clairn.css:+color+)))
+  "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached), or
+at that size in device px when the page is zoomed."
+  (let* ((zoom (let ((ratio clairn.css:*device-pixel-ratio*))
+                 (if (<= (* width height ratio ratio) 16000000) ratio 1)))
+         (zoomed-width (* width zoom)) (zoomed-height (* height zoom))
+         (color (clairn.css:color-string (svref style clairn.css:+color+)))
          (fill (svref style clairn.css:+fill+)))
     (labels ((prepared (text)
                ;; the root needs the namespace; colors come from CSS
@@ -1419,12 +1463,21 @@ file; NIL for none (svg-paint.lisp).")
                          (return))))
                  (get-output-stream-string out)))
              (rasterize (text)
-               (clairn.platform:decode-svg (string-to-utf8 text) width height)))
+               (clairn.platform:decode-svg (string-to-utf8 text) zoomed-width zoomed-height))
+             (zoomed (segment)
+               ;; (a segment of SVG-MARKUP, its boxes in device px)
+               (destructuring-bind (clip shapes &optional filter) segment
+                 (list (and clip (mapcar (lambda (v) (* v zoom)) clip))
+                       shapes
+                       (and filter
+                            (list (first filter)
+                                  (svg-multiply (list zoom 0d0 0d0 zoom 0d0 0d0)
+                                                (second filter))))))))
       ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
       ;; with its viewBox applied)
       (multiple-value-bind (markup segments) (svg-markup element width height)
         (let* ((text (prepared markup))
-               (key (list text (round width) (round height))))
+               (key (list text (round zoomed-width) (round zoomed-height))))
           (multiple-value-bind (cached found) (gethash key *svg-cache*)
             (if found
                 cached
@@ -1439,7 +1492,8 @@ file; NIL for none (svg-paint.lisp).")
                                         ;; the rasterizer does not clip: each
                                         ;; segment on its own, clipped here
                                         (svg-segments-image
-                                         segments width height
+                                         (if (= zoom 1) segments (map 'vector #'zoomed segments))
+                                         zoomed-width zoomed-height
                                          (lambda (i)
                                            (rasterize (prepared (svg-markup element width
                                                                             height i)))))
@@ -1496,6 +1550,7 @@ it is scrolled, across and down, as two more values."
   (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
          (clairn.paint:*image-for-url* #'cached-image)
          (clairn.paint:*svg-image* #'svg-element-image)
+         (clairn.paint:*image-at-scale* #'svg-image-at-scale)
          (*svg-css-engine* (page-engine page))   ; (svg-paint.lisp)
          (clairn.paint:*frame-items* #'frame-display-list)
          (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)

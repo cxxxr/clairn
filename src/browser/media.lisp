@@ -537,18 +537,23 @@ failure."
 (defun svg-octets-search (string octets &key (start 0))
   (search (map '(vector (unsigned-byte 8)) #'char-code string) octets :start2 start))
 
+(defun svg-file-viewports-p (octets)
+  "True when OCTETS may be an SVG file that SVG-FILE-VIEWPORTS-IMAGE draws."
+  (and (not (clairn.platform:svg-clip-supported-p))
+       (or (let ((first (svg-octets-search "<svg" octets)))
+             (and first (svg-octets-search "<svg" octets :start (1+ first))))
+           (svg-octets-search "<style" octets)
+           (and (not (clairn.platform:svg-filter-supported-p))
+                (svg-octets-search "filter" octets)))
+       t))
+
 (defun svg-file-viewports-image (octets)
   "When OCTETS is an SVG file with a nested <svg>, a <style> or a filter
 that the platform's rasterizer does not know: its picture at its size,
 with the content of each nested viewport clipped to it, the properties of
 its style sheets written in style attributes and its filters applied
 (SVG-SEGMENTS-IMAGE); else NIL."
-  (when (and (not (clairn.platform:svg-clip-supported-p))
-             (or (let ((first (svg-octets-search "<svg" octets)))
-                   (and first (svg-octets-search "<svg" octets :start (1+ first))))
-                 (svg-octets-search "<style" octets)
-                 (and (not (clairn.platform:svg-filter-supported-p))
-                      (svg-octets-search "filter" octets))))
+  (when (svg-file-viewports-p octets)
     (handler-case
         (let* ((element (svg-file-element octets))
                (*svg-css-engine* (and element (svg-file-css-engine element))))
