@@ -549,6 +549,9 @@ space at its start too."
                             ((member display '(:table-cell))
                              (walk child)
                              (when (next-element-sibling child)
+                               ;; (the line breaks of a block at the end of
+                               ;; the cell come before the tab)
+                               (flush)
                                (put #\Tab) (setf last-space t)))
                             (t
                              (multiple-value-bind (all start-in end-in has-start)

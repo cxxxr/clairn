@@ -1511,6 +1511,15 @@ shown as they end."
     (is (member "\"hello world\\n\\n\"" lines :test #'string=))))
 
 #-clysm
+(deftest inner-text-puts-the-line-break-of-a-block-in-a-cell-before-the-tab
+  ;; as Chrome (note.com's link cards): the line break after a block at
+  ;; the end of a table cell comes before the tab between the cells
+  (let ((browser (open-test-browser
+                  "<div id=a><div style='display:table'><a style='display:table-cell'><strong style='display:block'>T</strong><em style='display:block'>u.com</em></a><a style='display:table-cell'></a></div></div><div id=c><span style='display:table-cell'><div>m</div></span><span style='display:table-cell'>n</span>after</div>")))
+    (is-equal "[\"T\\nu.com\\n\\t\",\"m\\n\\tnafter\"]"
+              (browser-js browser "JSON.stringify([a.innerText, c.innerText])"))))
+
+#-clysm
 (deftest select-all-line-breaks-as-chrome
   ;; the text of a selection has the line breaks of Chrome, not those of
   ;; innerText: a block gives one before it (a p too) and a p two after
