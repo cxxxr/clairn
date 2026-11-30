@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>subgrid</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.cards { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: auto; gap: 8px 16px; margin-bottom: 20px; }
+.card { display: grid; grid-template-rows: subgrid; grid-row: span 2; border: 2px solid #999; padding: 6px; background: #eef; }
+.card img, .card .pic { display: block; background: #c99; }
+.card p { margin: 0; background: #9c9; }
+.rows { display: grid; grid-template-rows: auto auto; background: #eee; margin-bottom: 20px; }
+.rows > div { display: grid; grid-template-rows: subgrid; grid-row: span 2; }
+.cols { display: grid; grid-template-columns: auto 1fr auto; column-gap: 10px; background: #eee; margin-bottom: 20px; }
+.cols > .line { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; padding: 0 4px; }
+.cols span { background: #fc9; }
+.both { display: grid; grid-template-columns: 80px 1fr 60px; grid-template-rows: 30px auto 40px; gap: 6px; background: #eee; }
+.both > .sub { display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; grid-column: 2 / 4; grid-row: 1 / 4; background: #ddf; }
+.both > .sub > div { background: #9cf; }
+</style></head><body>
+<div class="rows"><div><div class="a">first row</div><div class="b">second row<br>two lines</div></div></div>
+<div class="cards">
+  <div class="card"><div class="pic" style="height:60px"></div><p>Short text.</p></div>
+  <div class="card"><div class="pic" style="height:90px"></div><p>A much longer description that wraps onto several lines in this narrow card.</p></div>
+  <div class="card"><div class="pic" style="height:40px"></div><p>Medium length text here.</p></div>
+  <div class="card"><div class="pic" style="height:50px"></div><p>x</p></div>
+</div>
+<div class="cols">
+  <div class="line"><span>Name</span><span>Alice</span><span>12</span></div>
+  <div class="line"><span>Occupation</span><span>Engineer</span><span>3456</span></div>
+  <div class="line"><span>Id</span><span>Bob</span><span>7</span></div>
+</div>
+<div class="both">
+  <div>left</div>
+  <div class="sub"><div>a</div><div>b</div><div style="grid-row:2">c<br>d<br>e</div><div style="grid-column:2;grid-row:3">f</div></div>
+</div>
+</body></html>

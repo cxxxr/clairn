@@ -20,7 +20,8 @@
   (row nil) (row-span 1)
   (ml 0d0) (mr 0d0) (mt 0d0) (mb 0d0)
   (width 0d0)                ; of the border box, once the columns are sized
-  (area-width 0d0))
+  (area-width 0d0)
+  (extra 0d0))               ; added to its contributions: the edges of its subgrid
 
 (defstruct grid
   (items '())
@@ -242,19 +243,28 @@ OFFSET; the others are implicit and take their sizes from AUTO-SPECS."
 are not sized yet.  CONTENT-WIDTH and DEFINITE-HEIGHT may be NIL.  NOTE:
 the absolutely positioned children are noted for layout."
   (let* ((style (box-style box))
-         (col-gap (gap-px (sref style +column-gap+) content-width))
-         (row-gap (gap-px (sref style +row-gap+) definite-height))
+         (sub-cols (subgrid-info box t))
+         (sub-rows (subgrid-info box nil))
+         ;; a subgrid takes the gaps of its parent unless it has its own
+         (col-gap (if (and sub-cols (keywordp (sref style +column-gap+)))
+                      (third sub-cols)
+                      (gap-px (sref style +column-gap+) content-width)))
+         (row-gap (if (and sub-rows (keywordp (sref style +row-gap+)))
+                      (third sub-rows)
+                      (gap-px (sref style +row-gap+) definite-height)))
          (flow (sref style +grid-auto-flow+))
          (column-flow (member flow '(:column :column-dense)))
          (dense (member flow '(:row-dense :column-dense)))
          (items '()))
     (multiple-value-bind (areas area-rows area-cols) (grid-areas style)
       (multiple-value-bind (col-specs col-names col-fit-start col-fit-end)
-          (grid-expand-template (sref style +grid-template-columns+) content-width col-gap)
+          (grid-template-tracks (sref style +grid-template-columns+) sub-cols
+                                content-width col-gap)
         (multiple-value-bind (row-specs row-names row-fit-start row-fit-end)
-            (grid-expand-template (sref style +grid-template-rows+) definite-height row-gap)
-          (let ((explicit-cols (max (length col-specs) area-cols))
-                (explicit-rows (max (length row-specs) area-rows))
+            (grid-template-tracks (sref style +grid-template-rows+) sub-rows
+                                  definite-height row-gap)
+          (let ((explicit-cols (if sub-cols (length col-specs) (max (length col-specs) area-cols)))
+                (explicit-rows (if sub-rows (length row-specs) (max (length row-specs) area-rows)))
                 (col-offset 0) (row-offset 0))
             ;; the items and what their styles say about their places
             (dolist (child (box-children box))
@@ -275,8 +285,11 @@ the absolutely positioned children are noted for layout."
                        (grid-resolve-line (sref s +grid-row-start+) (sref s +grid-row-end+)
                                           explicit-rows row-names areas nil)
                      (setf (gi-row gi) row (gi-row-span gi) span))
-                   (when (gi-col gi) (setf col-offset (max col-offset (- (gi-col gi)))))
-                   (when (gi-row gi) (setf row-offset (max row-offset (- (gi-row gi)))))
+                   ;; (a subgrid has no implicit tracks in the axes it adopts)
+                   (when (and (gi-col gi) (not sub-cols))
+                     (setf col-offset (max col-offset (- (gi-col gi)))))
+                   (when (and (gi-row gi) (not sub-rows))
+                     (setf row-offset (max row-offset (- (gi-row gi)))))
                    (push gi items)))))
             (setf items (nreverse items))
             (unless (every (lambda (gi) (eql 0 (sref (gi-style gi) +order+))) items)
@@ -295,6 +308,9 @@ the absolutely positioned children are noted for layout."
                      (grid-auto-place items (+ explicit-rows row-offset) dense)
                      (swap))
                     (t (grid-auto-place items (+ explicit-cols col-offset) dense))))
+            (when sub-cols (clamp-subgrid-items items explicit-cols t))
+            (when sub-rows (clamp-subgrid-items items explicit-rows nil))
+            (note-subgrid-items items col-gap row-gap)
             (let ((ncols (+ explicit-cols col-offset))
                   (nrows (+ explicit-rows row-offset)))
               (dolist (gi items)
@@ -323,6 +339,143 @@ the absolutely positioned children are noted for layout."
                   (collapse rows row-fit-start row-fit-end row-offset nil))
                 (make-grid :items items :cols cols :rows rows
                            :col-gap col-gap :row-gap row-gap)))))))))
+
+;;; ---- subgrids
+
+(defun subgrid-template-p (template)
+  (and (consp template) (eq (car template) :subgrid)))
+
+(defun subgrid-info (box column)
+  "What the parent grid gave the subgrid BOX in one axis (COLUMN true: the
+columns): (span sizes gap), SIZES being NIL until the parent has sized
+its tracks; NIL when BOX does not adopt the parent's tracks there."
+  (getf (box-plist box) (if column :subgrid-cols :subgrid-rows)))
+
+(defun grid-template-tracks (template info available gap)
+  "GRID-EXPAND-TEMPLATE, or for a subgrid (INFO from SUBGRID-INFO) the
+tracks of the parent with the line names of TEMPLATE."
+  (cond (info
+         (let ((names '()) (n 0))
+           (when (subgrid-template-p template)
+             (dolist (entry (cdr template))
+               (when (track-names-p entry)
+                 (dolist (name (cdr entry)) (push (cons name n) names))
+                 (incf n))))
+           (values (or (copy-list (second info))
+                       (make-list (first info) :initial-element :auto))
+                   (nreverse names) nil nil)))
+        ;; subgrid outside a grid: none
+        ((subgrid-template-p template) (values '() '() nil nil))
+        (t (grid-expand-template template available gap))))
+
+(defun clamp-subgrid-items (items count column)
+  "Keep the items of a subgrid in its COUNT tracks of one axis."
+  (dolist (gi items)
+    (let* ((start (if column (gi-col gi) (gi-row gi)))
+           (span (if column (gi-col-span gi) (gi-row-span gi)))
+           (s (max 0 (min start (1- count))))
+           (n (max 1 (min span (- count s)))))
+      (if column
+          (setf (gi-col gi) s (gi-col-span gi) n)
+          (setf (gi-row gi) s (gi-row-span gi) n)))))
+
+(defun note-subgrid-items (items col-gap row-gap)
+  "Tell the items that are subgrids how many tracks they span."
+  (dolist (gi items)
+    (let* ((box (gi-box gi)) (style (gi-style gi))
+           (grid-p (member (box-kind box) '(:grid :inline-grid))))
+      (flet ((note (key template span gap)
+               (let ((old (getf (box-plist box) key)))
+                 (cond ((and grid-p (subgrid-template-p template))
+                        (setf (getf (box-plist box) key)
+                              (list span (and old (eql (first old) span) (second old)) gap)))
+                       (old (remf (box-plist box) key))))))
+        (note :subgrid-cols (sref style +grid-template-columns+) (gi-col-span gi) col-gap)
+        (note :subgrid-rows (sref style +grid-template-rows+) (gi-row-span gi) row-gap)))))
+
+(defun subgrid-edges (gi column)
+  "The margin, border and padding of the item GI (its edges resolved) at
+the start and at the end of one axis."
+  (let ((box (gi-box gi)))
+    (if column
+        (values (+ (gi-ml gi) (box-border-left box) (box-padding-left box))
+                (+ (gi-mr gi) (box-border-right box) (box-padding-right box)))
+        (values (+ (gi-mt gi) (box-border-top box) (box-padding-top box))
+                (+ (gi-mb gi) (box-border-bottom box) (box-padding-bottom box))))))
+
+(defun give-subgrid-tracks (items tracks gap column)
+  "Give the items of ITEMS that are subgrids the sizes of the TRACKS of
+the parent that they span in one axis, less their own edges."
+  (dolist (gi items)
+    (let* ((box (gi-box gi))
+           (info (subgrid-info box column)))
+      (when info
+        (let* ((first (if column (gi-col gi) (gi-row gi)))
+               (span (if column (gi-col-span gi) (gi-row-span gi)))
+               (sizes (loop for i from first below (+ first span)
+                            collect (gt-base (svref tracks i))))
+               (old (second info)))
+          (multiple-value-bind (start end) (subgrid-edges gi column)
+            (setf (first sizes) (max 0d0 (- (first sizes) start)))
+            (let ((tail (last sizes)))
+              (setf (car tail) (max 0d0 (- (car tail) end)))))
+          (unless (and (= (length old) (length sizes))
+                       (every #'same-size-p old sizes)
+                       (same-size-p (third info) gap))
+            (setf (getf (box-plist box) (if column :subgrid-cols :subgrid-rows))
+                  (list span sizes gap))
+            ;; the layout that the box holds was for other tracks
+            (let ((ic (getf (box-plist box) :item-cache)))
+              (when ic
+                (setf (ic-valid ic) nil (ic-measures ic) '())))))))))
+
+(defun grid-column-items (grid)
+  "The items that size the columns of GRID: its items, but for the
+subgrids that adopt its columns, their items placed in its columns."
+  (let ((result '()))
+    (dolist (gi (grid-items grid) (nreverse result))
+      (let ((box (gi-box gi)) (style (gi-style gi)))
+        (if (subgrid-info box t)
+            (let ((start (edge-sum style +margin-left+ +border-left-width+ +padding-left+))
+                  (end (edge-sum style +margin-right+ +border-right-width+ +padding-right+))
+                  (last (+ (gi-col gi) (gi-col-span gi))))
+              (dolist (sub (grid-items (build-grid box nil nil nil)))
+                (incf (gi-col sub) (gi-col gi))
+                (when (= (gi-col sub) (gi-col gi)) (incf (gi-extra sub) start))
+                (when (= (+ (gi-col sub) (gi-col-span sub)) last) (incf (gi-extra sub) end))
+                (push sub result)))
+            (push gi result))))))
+
+(defun size-grid-columns (grid style content-width)
+  "Size the columns of GRID, the grid of a container of STYLE whose
+content box is CONTENT-WIDTH wide, and the widths of its items."
+  (let ((cols (grid-cols grid)) (gap (grid-col-gap grid)))
+    (size-grid-tracks cols (grid-column-items grid) #'gi-col #'gi-col-span
+                      #'grid-column-contribution content-width gap :definite
+                      (member (sref style +justify-content+) '(:normal :stretch)))
+    (dolist (gi (grid-items grid))
+      (grid-item-width gi (tracks-span-size cols (gi-col gi) (gi-col-span gi) gap) style))
+    (give-subgrid-tracks (grid-items grid) cols gap t)))
+
+(defun grid-row-items (grid)
+  "The items that size the rows of GRID (its columns sized): its items,
+but for the subgrids that adopt its rows, their items placed in its rows."
+  (let ((result '()))
+    (dolist (gi (grid-items grid) (nreverse result))
+      (let ((box (gi-box gi)))
+        (if (subgrid-info box nil)
+            (let* ((width (max 0d0 (- (gi-width gi) (horizontal-edges box))))
+                   (sub (build-grid box width nil nil))
+                   (last (+ (gi-row gi) (gi-row-span gi))))
+              (size-grid-columns sub (box-style box) width)
+              (multiple-value-bind (start end) (subgrid-edges gi nil)
+                (dolist (item (grid-items sub))
+                  (incf (gi-row item) (gi-row gi))
+                  (when (= (gi-row item) (gi-row gi)) (incf (gi-extra item) start))
+                  (when (= (+ (gi-row item) (gi-row-span item)) last)
+                    (incf (gi-extra item) end))
+                  (push item result))))
+            (push gi result))))))
 
 ;;; ---- track sizing (section 11)
 
@@ -661,6 +814,9 @@ tracks are positioned."
 
 (defun grid-column-contribution (gi kind)
   "The contribution of the item GI to the size of its columns."
+  (+ (gi-extra gi) (grid-column-contribution-1 gi kind)))
+
+(defun grid-column-contribution-1 (gi kind)
   (let* ((box (gi-box gi)) (style (gi-style gi))
          (extra (+ (horizontal-padding-border style) (horizontal-margins style)))
          (width (sref style +width+))
@@ -710,6 +866,9 @@ width of its border box."
 
 (defun grid-row-contribution (gi kind cb-height)
   "The contribution of the item GI to the size of its rows; its width is set."
+  (+ (gi-extra gi) (grid-row-contribution-1 gi kind cb-height)))
+
+(defun grid-row-contribution-1 (gi kind cb-height)
   (let ((box (gi-box gi)) (style (gi-style gi))
         (margins (+ (gi-mt gi) (gi-mb gi))))
     (if (and (member kind '(:minimum :minimum-zero))
@@ -751,30 +910,26 @@ result are those of LAYOUT-FLEX-CONTENTS."
     (setf (box-lines box) '()
           (box-baseline box) nil)
     ;; columns
-    (size-grid-tracks cols items #'gi-col #'gi-col-span #'grid-column-contribution
-                      content-width col-gap :definite
-                      (member justify-content '(:normal :stretch)))
-    (dolist (gi items)
-      (grid-item-width gi (tracks-span-size cols (gi-col gi) (gi-col-span gi) col-gap)
-                       style))
+    (size-grid-columns grid style content-width)
     ;; rows
-    (let ((contribution
+    (let ((row-items (grid-row-items grid))
+          (contribution
             (lambda (gi kind)
               (grid-row-contribution gi kind
                                      (rows-fixed-height rows (gi-row gi) (gi-row-span gi)
                                                         row-gap))))
           (stretch (member align-content '(:normal :stretch))))
       (cond (definite-height
-             (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+             (size-grid-tracks rows row-items #'gi-row #'gi-row-span contribution
                                definite-height row-gap :definite stretch))
             (t
-             (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+             (size-grid-tracks rows row-items #'gi-row #'gi-row-span contribution
                                nil row-gap :max-content nil)
              (let* ((total (tracks-total rows row-gap))
                     (clamped (clamp-range total min-height max-height)))
                (when (and (> (abs (- clamped total)) 0.005d0)
                           (or (> clamped total) (some #'gt-flexible-p rows)))
-                 (size-grid-tracks rows items #'gi-row #'gi-row-span contribution
+                 (size-grid-tracks rows row-items #'gi-row #'gi-row-span contribution
                                    clamped row-gap :definite stretch))))))
     (let* ((total-height (tracks-total rows row-gap))
            (container-height (or definite-height
@@ -788,9 +943,22 @@ result are those of LAYOUT-FLEX-CONTENTS."
       (position-grid-tracks rows row-gap (- container-height
                                             (tracks-total rows row-gap))
                             (content-distribution align-content))
-      ;; the sizes of the tracks (for getComputedStyle)
-      (setf (getf (box-plist box) :grid-tracks)
-            (cons (map 'list #'gt-base cols) (map 'list #'gt-base rows)))
+      (give-subgrid-tracks items rows row-gap nil)
+      ;; the sizes of the tracks (for getComputedStyle); of an axis that a
+      ;; subgrid adopts, (:subgrid names...) with the names of each line
+      (flet ((used (tracks column)
+               (let ((info (subgrid-info box column)))
+                 (if info
+                     (let ((names (remove-if-not
+                                   #'track-names-p
+                                   (cdr (sref style (if column
+                                                        +grid-template-columns+
+                                                        +grid-template-rows+))))))
+                       (cons :subgrid (loop for i from 0 to (first info)
+                                            collect (cdr (nth i names)))))
+                     (map 'list #'gt-base tracks)))))
+        (setf (getf (box-plist box) :grid-tracks)
+              (cons (used cols t) (used rows nil))))
       ;; the items
       (dolist (gi items)
         (let ((child (gi-box gi)) (child-style (gi-style gi)))
@@ -899,7 +1067,7 @@ arguments are those of LAYOUT-FLEX-BOX."
          (cols (grid-cols grid))
          (gap (grid-col-gap grid)))
     (flet ((size (constraint)
-             (size-grid-tracks cols (grid-items grid) #'gi-col #'gi-col-span
+             (size-grid-tracks cols (grid-column-items grid) #'gi-col #'gi-col-span
                                #'grid-column-contribution nil gap constraint nil)
              (tracks-total cols gap)))
       (let ((min (size :min-content))

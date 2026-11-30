@@ -845,9 +845,10 @@ as Chrome does (1234.56px, 26.6641px)."
          ;; the used sizes of the tracks
          (let* ((tracks (getf (used-box) :grid-tracks))
                 (sizes (if (string= name "grid-template-columns") (car tracks) (cdr tracks))))
-           (if sizes
-               (join-strings (mapcar #'px-string sizes) " ")
-               "none")))
+           (cond ((and (consp sizes) (eq (car sizes) :subgrid))
+                  (format nil "subgrid~{ [~{~A~^ ~}]~}" (cdr sizes)))
+                 (sizes (join-strings (mapcar #'px-string sizes) " "))
+                 (t "none"))))
         ((string= name "transform")
          (let ((matrix (and (element-box element)
                             (funcall (host-element-metric host) element

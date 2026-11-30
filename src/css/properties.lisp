@@ -651,11 +651,38 @@ scale property is not none."
            (and lp (list :fit-content lp))))
         (t (parse-length-percentage v nil))))
 
+(defun p-subgrid-names (values)
+  "The line names after subgrid: a list of (:names \"a\" ...), one for
+each line (repeat(n, [a] ...) repeats them); NIL when VALUES are invalid."
+  (let ((result '()))
+    (dolist (v values (cons :subgrid (nreverse result)))
+      (cond ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
+             (push (cons :names (mapcar #'ident-name (remove-if-not #'ident-p (cddr v))))
+                   result))
+            ((and (fn-p v) (string= (fn-name v) "repeat"))
+             (let* ((parts (split-on-comma (fn-args v)))
+                    (count (first (first parts)))
+                    (names (and (second parts) (p-subgrid-names (split-on-ws (second parts))))))
+               (unless (and names (token-number-p count) (integerp (cdr count))
+                            (plusp (cdr count)))
+                 (return nil))
+               (dotimes (i (min (cdr count) 1000))
+                 (dolist (n (cdr names)) (push n result)))))
+            (t (return nil))))))
+
+(defun p-auto-track-list (values)
+  "grid-auto-columns/rows: a list of track sizes."
+  (let ((v (p-track-list values)))
+    (and (consp v) (not (eq (car v) :subgrid)) v)))
+
 (defun p-track-list (values)
   "grid-template-columns/rows: a list of track sizes; line names are
-(:names \"a\" ...); repeat(auto-fill, ...) is (:repeat :auto-fill . tracks)."
-  (if (eq (value-keyword (single values)) :none)
-      :none
+(:names \"a\" ...); repeat(auto-fill, ...) is (:repeat :auto-fill . tracks).
+subgrid is (:subgrid (:names ...) ...)."
+  (cond
+    ((eq (value-keyword (single values)) :none) :none)
+    ((eq (value-keyword (first values)) :subgrid) (p-subgrid-names (rest values)))
+    (t
       (let ((result '()))
         (dolist (v values (nreverse result))
           (cond ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
@@ -667,7 +694,8 @@ scale property is not none."
                         (count (first (first parts)))
                         (tracks (and (second parts)
                                      (p-track-list (split-on-ws (second parts))))))
-                   (unless (and tracks (listp tracks)) (return nil))
+                   (unless (and tracks (listp tracks) (not (eq (car tracks) :subgrid)))
+                     (return nil))
                    (cond ((and (token-number-p count) (integerp (cdr count)) (plusp (cdr count)))
                           (dotimes (i (min (cdr count) 1000))
                             (dolist (tr tracks) (push tr result))))
@@ -677,7 +705,7 @@ scale property is not none."
                 ((member (value-keyword v) '(:subgrid :masonry)) (return nil))
                 (t (let ((size (p-track-size v)))
                      (unless size (return nil))
-                     (push size result))))))))
+                     (push size result)))))))))
 
 (defun p-grid-line (values)
   "grid-row-start ...: :auto, an integer, (:span n), (:name \"x\") or (:span-name \"x\")."
@@ -1153,8 +1181,8 @@ position, alternates).")
   ("grid-template-rows" nil :none #'p-track-list)
   ("grid-template-areas" nil :none #'p-grid-areas)
   ("grid-auto-flow" nil :row #'p-auto-flow)
-  ("grid-auto-columns" nil '(:auto) #'p-track-list)
-  ("grid-auto-rows" nil '(:auto) #'p-track-list)
+  ("grid-auto-columns" nil '(:auto) #'p-auto-track-list)
+  ("grid-auto-rows" nil '(:auto) #'p-auto-track-list)
   ("grid-row-start" nil :auto #'p-grid-line)
   ("grid-row-end" nil :auto #'p-grid-line)
   ("grid-column-start" nil :auto #'p-grid-line)

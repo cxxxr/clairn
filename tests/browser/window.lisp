@@ -1945,6 +1945,17 @@ shown as they end."
     (is-equal "17.7656px 35.5625px|26.6641px 15px|53.328125|20.3594px|10.3px|10.0938px|15.3281px 5.04688px|30.65625|33.3594px|1234.56px"
               (browser-js browser "var e = id => document.getElementById(id), c = id => getComputedStyle(e(id)); [c('g').gridTemplateColumns, c('g').transformOrigin, e('b').getBoundingClientRect().left, c('p').width, c('p').paddingLeft, c('p').height, c('p').transformOrigin, e('p').getBoundingClientRect().width, c('pc').width, c('w').width].join('|')"))))
 
+(deftest subgrid-adopts-the-tracks-of-its-parent
+  ;; grid-template-rows/columns: subgrid.  The items of a subgrid size the
+  ;; tracks of the parent that it spans (with its padding, border and
+  ;; margin at the edges) and are placed in them, as in Chrome
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0} .g{display:grid;grid-template-columns:100px 100px;column-gap:10px;row-gap:4px} .s{display:grid;grid-template-rows:subgrid [a] [b c];grid-row:span 2;padding:3px;border:1px solid} .c{display:grid;grid-template-columns:auto 1fr;width:300px} .l{display:grid;grid-template-columns:subgrid;grid-column:1/-1}</style><div class=g><div class=s><div id=a style='height:20px'></div><div id=b style='height:10px'></div></div><div class=s><div id=c style='height:40px'></div><div id=d style='height:30px'></div></div></div><div class=c><div class=l><div id=e style='width:50px;height:5px'></div><div id=f style='height:5px'></div></div><div class=l><div id=g style='width:80px;height:5px'></div><div id=h style='height:5px'></div></div></div>")))
+    (is-equal "4,4,92,20 4,48,92,10 114,4,92,40 114,48,92,30 0,82,50,5 80,82,220,5 0,87,80,5 80,87,220,5"
+              (browser-js browser "[...'abcdefgh'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(',') }).join(' ')"))
+    (is-equal "subgrid [a] [b c] []|subgrid [] [] []|auto"
+              (browser-js browser "var c = s => getComputedStyle(document.querySelector(s)); [c('.s').gridTemplateRows, c('.l').gridTemplateColumns, c('.s').gridAutoRows].join('|')"))))
+
 #-clysm
 (deftest css-animation-keyframes-fill-their-ends
   ;; getKeyframes() of a CSS animation: a property that the keyframes at 0
