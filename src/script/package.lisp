@@ -205,5 +205,17 @@ nothing, so that a window works without a browser."
 (defmacro wdata (key &optional (window '*window*))
   `(gethash ,key (window-data ,window)))
 
+(defun live-ranges-home (window)
+  "The window that keeps the live ranges of WINDOW: the top of its frames, so
+that a range made by one frame follows the changes another frame makes to
+the same nodes."
+  (loop for parent = (gethash :parent-window (window-data window))
+        while parent do (setf window parent))
+  window)
+
+(defmacro live-ranges (&optional (window '*window*))
+  "The live ranges (range.lisp) that the mutations seen by WINDOW adjust."
+  `(wdata :live-ranges (live-ranges-home ,window)))
+
 (defmethod print-object ((w window) stream)
   (print-unreadable-object (w stream :type t :identity t)))

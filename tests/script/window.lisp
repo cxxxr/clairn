@@ -158,6 +158,18 @@
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
 
+(deftest frame-ranges-and-realms
+  (js-all "<!doctype html><body></body>"
+    ;; an iframe inserted without src has loaded about:blank when appendChild returns
+    "var n = 0, h = document.createElement('iframe'); document.body.appendChild(h); h.onload = () => n++; 'x'" "x"
+    "n" "0"
+    ;; a range that the parent made on nodes of the frame follows the changes of the frame
+    "var d = h.contentDocument, other = document.implementation.createHTMLDocument(''); other.body.innerHTML = '<p>abcdefghij</p>'; var p = other.body.firstChild.cloneNode(true); d.body.appendChild(p); var t = p.firstChild, r = d.createRange(); r.setStart(t, 2); r.setEnd(t, 8); t.deleteData(2, 6); r.startOffset + ',' + r.endOffset"
+    "2,2"
+    ;; a member of the frame's interfaces throws the frame's DOMException
+    "try { d.createElement('a b') } catch (e) { (e instanceof h.contentWindow.DOMException) + ',' + (e instanceof DOMException) }"
+    "true,false"))
+
 (deftest shadow-scoping-and-retargeting
   (js-all "<!doctype html><style>p { color: red }</style><body><div id=host><b>light</b></div><div id=closed></div></body>"
     "var host = document.getElementById('host'), root = host.attachShadow({mode: 'open'}); root.innerHTML = '<style>:host { display: block } p { margin-top: 7px }</style><p id=in>in</p><slot></slot>'; var inner = root.getElementById('in'); var log = []; host.addEventListener('ping', e => log.push('host:' + e.target.id + e.eventPhase + (e.composedPath()[0] === inner))); inner.addEventListener('ping', e => log.push('inner:' + e.target.id + e.eventPhase + (window.event === undefined))); document.addEventListener('ping', e => log.push('doc:' + e.target.id + (window.event === e))); inner.dispatchEvent(new Event('ping', {bubbles: true, composed: true})); log.join()"

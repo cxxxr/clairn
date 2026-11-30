@@ -270,6 +270,22 @@ MEMBERS:
        ,@(mapcar (lambda (m) (expand-member name type m)) members)
        ,name)))
 
+(defvar *method-window* nil
+  "The window whose interface member is running: the realm of the
+DOMExceptions it throws (a frame's Range called by its parent throws the
+frame's DOMException).")
+
+(defun in-realm-of (window function &optional (arity 2))
+  "FUNCTION (a member of an interface of ARITY arguments, NIL: none), run
+with *METHOD-WINDOW* WINDOW."
+  (cond ((null function) nil)
+        ((= arity 1)
+         (lambda (this)
+           (let ((*method-window* window)) (funcall function this))))
+        (t
+         (lambda (this x)
+           (let ((*method-window* window)) (funcall function this x))))))
+
 (defun install-interfaces (window)
   "Make the host classes of all the interfaces in WINDOW's realm."
   (let ((realm (window-realm window))
@@ -291,9 +307,9 @@ MEMBERS:
         (dolist (m (iface-members iface))
           (destructuring-bind (kind mname a b) m
             (ecase kind
-              (:prop (define-accessor proto mname a b))
-              (:method (define-method proto mname b a))
-              (:static (define-method ctor mname b a))
+              (:prop (define-accessor proto mname (in-realm-of window a 1) (in-realm-of window b)))
+              (:method (define-method proto mname b (in-realm-of window a)))
+              (:static (define-method ctor mname b (in-realm-of window a)))
               (:static-get (define-accessor ctor mname a))
               (:const
                (define-property ctor mname a :writable nil :enumerable t :configurable nil)
@@ -413,7 +429,7 @@ the global object, else NIL."
 
 (defun dom-throw (name control &rest args)
   "Throw a DOMException named NAME."
-  (let ((ctor (property (window-js *window*) "DOMException")))
+  (let ((ctor (property (window-js (or *method-window* *window*)) "DOMException")))
     (throw-js-value (construct ctor (js-string (apply #'format nil control args))
                                (js-string name)))))
 

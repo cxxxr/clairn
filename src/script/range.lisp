@@ -51,10 +51,10 @@
   (let ((r (make-dom-range :start-node node :start-offset offset
                            :end-node end-node :end-offset end-offset))
         (window *window*))
-    (push r (wdata :live-ranges window))
+    (push r (live-ranges window))
     ;; the oldest ranges stop following the tree
-    (when (> (length (wdata :live-ranges window)) 4000)
-      (setf (wdata :live-ranges window) (subseq (wdata :live-ranges window) 0 2000)))
+    (when (> (length (live-ranges window)) 4000)
+      (setf (live-ranges window) (subseq (live-ranges window) 0 2000)))
     r))
 
 (defun check-boundary (node offset)
@@ -215,7 +215,7 @@ third value: the boundary point where the range collapses (:EXTRACT)."
       (when parent
         (insert-before parent new (node-next-sibling node))
         (let ((index (node-index node)))
-          (dolist (r (wdata :live-ranges))
+          (dolist (r (live-ranges))
             (when (and (eq (dom-range-start-node r) node) (> (dom-range-start-offset r) offset))
               (setf (dom-range-start-node r) new)
               (decf (dom-range-start-offset r) offset))
@@ -272,7 +272,7 @@ third value: the boundary point where the range collapses (:EXTRACT)."
 
 (defun ranges-node-inserted (parent child)
   (let ((index (node-index child)))
-    (dolist (r (wdata :live-ranges))
+    (dolist (r (live-ranges))
       (when (and (eq (dom-range-start-node r) parent) (> (dom-range-start-offset r) index))
         (incf (dom-range-start-offset r)))
       (when (and (eq (dom-range-end-node r) parent) (> (dom-range-end-offset r) index))
@@ -280,7 +280,7 @@ third value: the boundary point where the range collapses (:EXTRACT)."
 
 (defun ranges-node-removed (parent child previous)
   (let ((index (if previous (1+ (node-index previous)) 0)))
-    (dolist (r (wdata :live-ranges))
+    (dolist (r (live-ranges))
       (cond ((contains-p child (dom-range-start-node r))
              (setf (dom-range-start-node r) parent (dom-range-start-offset r) index))
             ((and (eq (dom-range-start-node r) parent) (> (dom-range-start-offset r) index))
@@ -294,7 +294,7 @@ third value: the boundary point where the range collapses (:EXTRACT)."
   "normalize() appended the data of the text node CURRENT to NODE at LENGTH."
   (let ((parent (node-parent current))
         (index (node-index current)))
-    (dolist (r (wdata :live-ranges))
+    (dolist (r (live-ranges))
       (cond ((eq (dom-range-start-node r) current)
              (setf (dom-range-start-node r) node)
              (incf (dom-range-start-offset r) length))
@@ -316,7 +316,7 @@ length of the new part; else all of OLD)."
              (cond ((<= o offset) o)
                    ((<= o (+ offset count)) offset)
                    (t (+ o (- added count))))))
-      (dolist (r (wdata :live-ranges))
+      (dolist (r (live-ranges))
         (when (eq (dom-range-start-node r) node)
           (setf (dom-range-start-offset r) (adjust (dom-range-start-offset r))))
         (when (eq (dom-range-end-node r) node)

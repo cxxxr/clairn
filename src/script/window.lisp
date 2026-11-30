@@ -768,8 +768,11 @@ replaces the window that the frame had."
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
   "The headers of the request for the document of an iframe.")
 
-(defun load-frame-url (element url-string)
-  "Navigate the iframe ELEMENT of the current window to URL-STRING."
+(defun load-frame-url (element url-string &optional initial)
+  "Navigate the iframe ELEMENT of the current window to URL-STRING.
+INITIAL: the iframe was just inserted; then about:blank fires the load
+event at once, as in Chrome (a script that inserts an iframe and then sets
+onload and src is not told of the about:blank document)."
   (let ((parent *window*)
          (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
          (generation (incf (getf (node-plist element) :frame-generation 0))))
@@ -778,7 +781,9 @@ replaces the window that the frame had."
        (let ((document (build-html-document nil)))
          (setf (document-url document) (clairn.url:parse-url "about:blank"))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
-       (queue-task (lambda () (fire-frame-load element))))
+       (if initial
+           (fire-frame-load element)
+           (queue-task (lambda () (fire-frame-load element)))))
       ((string= (clairn.url:url-scheme url) "javascript")
        (let ((window (frame-window element)))
          (queue-task (lambda ()
@@ -816,8 +821,8 @@ replaces the window that the frame had."
                   (t (frame-window element)
                      (fire-frame-load element))))))))))))
 
-(defun frame-source-changed (element)
-  "The src or srcdoc of the iframe ELEMENT changed, or it was inserted."
+(defun frame-source-changed (element &optional initial)
+  "The src or srcdoc of the iframe ELEMENT changed, or it was inserted (INITIAL)."
   (when (in-main-document-p element)
     (let ((srcdoc (get-attribute element "srcdoc"))
           (src (get-attribute element "src")))
@@ -829,13 +834,15 @@ replaces the window that the frame had."
                   (load-frame-document element srcdoc
                                        (clairn.url:parse-url "about:srcdoc"))))))
             ((and src (plusp (length (strip-ascii-whitespace src))))
-             (load-frame-url element (or (resolve-url src (node-owner element)) "about:blank")))
-            (t (load-frame-url element "about:blank"))))))
+             (let ((url (resolve-url src (node-owner element))))
+               ;; (a src that is not a URL loads about:blank later)
+               (load-frame-url element (or url "about:blank") (and url initial))))
+            (t (load-frame-url element "about:blank" initial))))))
 
 (defun frame-connected (element)
   (unless (getf (node-plist element) :frame-started)
     (setf (getf (node-plist element) :frame-started) t)
-    (frame-source-changed element)))
+    (frame-source-changed element t)))
 
 (defun frame-loaded (window)
   "The load event of WINDOW was fired: when it is a frame, that of its element follows."

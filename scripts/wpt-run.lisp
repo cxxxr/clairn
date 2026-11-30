@@ -13,9 +13,15 @@
 (defvar *verbose* nil)
 (defvar *origin* "http://wpt.test/")
 
+(defvar *long* nil
+  "True while a test with <meta name=timeout content=long> runs: then
+testharness.js does not build the table of the results in the page (they
+are read from __wpt), which takes longer than some of those tests (setup()
+is not called for the others: it changes what some tests see).")
+
 (defparameter *report-script*
   "add_completion_callback(function (tests, status) {
-  var lines = [String(status.status) + '\\t' + (status.message || '')];
+  var lines = [String(status.status) + '\\t' + String(status.message || '').replace(/[\\t\\n\\r]/g, ' ')];
   for (var i = 0; i < tests.length; i++) {
     var t = tests[i];
     lines.push(t.status + '\\t' + String(t.name).replace(/[\\t\\n\\r]/g, ' ') + '\\t' + String(t.message || '').replace(/[\\t\\n\\r]/g, ' '));
@@ -44,7 +50,11 @@
             (path (subseq path 0 (or (position-if (lambda (c) (find c "?#")) path) (length path))))
             (headers (list (cons "content-type" (content-type path)))))
        (cond ((string= path "resources/testharnessreport.js")
-              (values 200 "OK" headers (string-to-utf8 *report-script*) url))
+              (values 200 "OK" headers
+                      (string-to-utf8 (if *long*
+                                          (concat "setup({output: false});" *report-script*)
+                                          *report-script*))
+                      url))
              ((and *generated* (string= path (car *generated*)))
               (values 200 "OK" headers (string-to-utf8 (cdr *generated*)) url))
              (t
@@ -77,7 +87,9 @@ and (status name message) for each subtest; or (:error message)."
          (document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host :fetch #'serve))
          (clairn.script:*console-to-stderr* nil)
-         (clairn.script::*script-time-limit-ms* 8000)
+         ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
+         (*long* (search "name=timeout content=long" html))
+         (clairn.script::*script-time-limit-ms* (if *long* 48000 8000))
          (window (clairn.script:make-window document :host host)))
     (unwind-protect
          (progn
@@ -129,7 +141,7 @@ and (status name message) for each subtest; or (:error message)."
       (let ((pass 0) (total 0) (files 0) (clean 0))
         (dolist (file (files-under path))
           (let ((result (handler-case
-                            (sb-ext:with-timeout 60 (run-file file))
+                            (sb-ext:with-timeout 180 (run-file file))
                           (sb-ext:timeout () (list :error "timeout"))
                           (storage-condition () (list :error "storage exhausted"))
                           (error (e) (list :error (remove #\Newline (format nil "~A" e)))))))
