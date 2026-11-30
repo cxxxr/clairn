@@ -1498,10 +1498,39 @@ gradient line.  LINE-LENGTH: its length in px, for the stops at lengths."
                                do (setf (aref positions k)
                                         (+ from (* (- to from) (/ (- k (1- i)) (- j (1- i)))))))
                          (setf i j)))))))
-    (loop for stop in stops
-          for i from 0
-          collect (let ((c (if (color-p (car stop)) (car stop) style-color)))
-                    (list (aref positions i) (color-r c) (color-g c) (color-b c) (color-a c))))))
+    (premultiplied-stops
+     (loop for stop in stops
+           for i from 0
+           collect (let ((c (if (color-p (car stop)) (car stop) style-color)))
+                     (list (aref positions i) (color-r c) (color-g c) (color-b c) (color-a c)))))))
+
+(defun premultiplied-stops (stops)
+  "STOPS ((position r g b a) ...), the colors of the transparent ones made
+those of their neighbors.  Gradients interpolate premultiplied colors, so
+that toward a transparent stop only the alpha changes (to transparent
+black, white stays white and does not turn gray); a transparent stop
+between two colors becomes two at its position, one of each color."
+  (if (notany (lambda (stop) (zerop (fifth stop))) stops)
+      stops
+      (let ((out '()))
+        (loop for (stop . rest) on stops
+              do (if (zerop (fifth stop))
+                     (let ((before (find-if (lambda (s) (plusp (fifth s))) out))
+                           (after (find-if (lambda (s) (plusp (fifth s))) rest))
+                           (position (first stop)))
+                       (cond ((and before after)
+                              (push (list position (second before) (third before)
+                                          (fourth before) 0)
+                                    out)
+                              (push (list position (second after) (third after)
+                                          (fourth after) 0)
+                                    out))
+                             ((or before after)
+                              (let ((c (or before after)))
+                                (push (list position (second c) (third c) (fourth c) 0) out)))
+                             (t (push stop out))))
+                     (push stop out)))
+        (nreverse out))))
 
 (defun scaled-point (scales x y)
   "The canvas point X, Y as the open :scale items SCALES place it."

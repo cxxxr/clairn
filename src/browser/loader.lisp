@@ -1244,9 +1244,16 @@ layout knows their sizes."
   (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
   (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
                                     (coerce (page-height page) 'double-float)))
-  (let ((document (page-document page))
-         (urls '()))                    ; (URL-string . referrer or NIL)
-    (clairn.dom:do-descendants (node document)
+  (let* ((document (page-document page))
+         (urls '())                    ; (URL-string . referrer or NIL)
+         ;; the document, then the shadow trees found in it (their elements
+         ;; are not its descendants)
+         (roots (list document)))
+   (loop while roots do
+    (clairn.dom:do-descendants (node (pop roots))
+      (let ((shadow (and (clairn.dom:element-p node)
+                         (getf (clairn.dom:node-plist node) :shadow-root))))
+        (when shadow (push shadow roots)))
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
         (when (and (eq (clairn.dom:element-namespace node) :html)
                    (member (clairn.dom:element-local-name node) '("img" "input" "video")
@@ -1269,7 +1276,7 @@ layout knows their sizes."
             (let ((style (clairn.css:pseudo-style (page-engine page) node pseudo)))
               (when style
                 (dolist (url (style-image-urls style))
-                  (pushnew url urls :test #'string= :key #'car))))))))
+                  (pushnew url urls :test #'string= :key #'car)))))))))
     (let ((new (remove-if (lambda (url) (gethash (car url) *image-cache*)) urls)))
       ;; the files are fetched several at a time, then decoded one by one;
       ;; as Chrome, the Referer of an image of a style sheet is the sheet's URL

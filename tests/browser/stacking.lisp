@@ -377,6 +377,35 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFFFFFF (page-pixel browser 75 75))))
 
 #-clysm
+(deftest mask-image-url-in-a-shadow-tree
+  ;; the images that the style sheets of a shadow tree refer to are
+  ;; loaded (MDN's Theme and Filter icons: only the document's were)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=host><template shadowrootmode=open><style>
+.m { width:100px; height:100px; background:#f00;
+mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='5' height='10'/></svg>\") no-repeat 0 0 / 100px 100px }</style><div class=m></div></template></div>")))
+    (is-equal #xFF0000 (page-pixel browser 25 50))
+    (is-equal #xFFFFFF (page-pixel browser 75 50))))
+
+#-clysm
+(deftest gradient-to-transparent-keeps-its-color
+  ;; gradients interpolate premultiplied colors: white to transparent
+  ;; (transparent black) stays white over white (MDN's sidebar header
+  ;; showed a gray band); a transparent stop between two colors fades
+  ;; each of them
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='height:100px;background:linear-gradient(#fff, #0000)'></div>
+<div style='width:200px;height:20px;background:linear-gradient(to right, red, transparent, blue)'></div>")))
+    (is-equal #xFFFFFF (page-pixel browser 10 50))
+    (is-equal #xFFFFFF (page-pixel browser 10 90))
+    (let ((left (page-pixel browser 50 110)) (right (page-pixel browser 150 110)))
+      (is-equal #xFF (ldb (byte 8 16) left))
+      (is (= (ldb (byte 8 8) left) (ldb (byte 8 0) left)))
+      (is-equal #xFF (ldb (byte 8 0) right))
+      (is (= (ldb (byte 8 8) right) (ldb (byte 8 16) right))))))
+
+#-clysm
 (deftest scrollbar-gutter-on-the-root-narrows-the-page
   ;; scrollbar-gutter: stable on the root keeps 15px for the scrollbar
   ;; (Chrome keeps it with hidden scrollbars too: MDN's text wrapped

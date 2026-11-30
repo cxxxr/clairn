@@ -258,7 +258,11 @@ name if it has layer() (\"\" for an anonymous layer)."
         (let ((text (clairn.dom:text-content d))
                (cache (getf (clairn.dom:node-plist d) :sheet-cache)))
           (unless (and cache (stringp (car cache)) (string= (car cache) text))
-            (setf cache (cons text (parse-stylesheet text :owner d))
+            ;; url()s resolve against the document's URL, as in its
+            ;; own <style> elements
+            (setf cache (cons text (let* ((doc (clairn.dom:node-document d))
+                                          (*base-url* (and doc (clairn.dom:document-url doc))))
+                                     (parse-stylesheet text :owner d :url *base-url*)))
                   (getf (clairn.dom:node-plist d) :sheet-cache) cache))
           (push (cdr cache) sheets))))
     (append (nreverse sheets)
