@@ -1435,7 +1435,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; as Chrome on Linux: the right button gives contextmenu with the press
   ;; and auxclick with the release; the middle button auxclick, and a link
   ;; is not followed (the application may open it in a new browsing
-  ;; context: with Ctrl too, tests/app/window.lisp); the modifier keys are
+  ;; context: with Ctrl too, the application's tests); the modifier keys are
   ;; on the events
   (let ((lines (script-output
                 "data:text/html,<body style='margin:0'><a id=a href='%23x' style='display:block;height:50px'>link</a><div id=d style='height:50px'>div</div><script>log = []; for (const t of ['pointerdown', 'mousedown', 'contextmenu', 'pointerup', 'mouseup', 'click', 'auxclick']) addEventListener(t, e => log.push(t + ':' + e.target.id + ':' + e.button + ':' + e.buttons + (e.ctrlKey ? 'C' : '') + (e.shiftKey ? 'S' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : ''))); d.oncontextmenu = e => e.preventDefault()</script>"
