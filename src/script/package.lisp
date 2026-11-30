@@ -58,7 +58,7 @@
    #:host #:make-host #:host-p
    #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric
    #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
-   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:traverse-frame
+   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:host-frame-entry #:traverse-frame #:frame-path #:frame-at-path #:restore-frame-entries
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
@@ -192,6 +192,11 @@ nothing, so that a window works without a browser."
   ;; the frame's entry before (TRAVERSE-FRAME takes them back)
   (frame-history (lambda (element url replace state key old-url old-state old-key)
                    (declare (ignore element url replace state key old-url old-state old-key))))
+  ;; (path) -> (url-string state key) or NIL: the entry of the session
+  ;; history that the frame at PATH (FRAME-PATH) goes to as it is made
+  ;; again, while the page or a frame loads the document of an entry
+  ;; (HTML: the document state of the entry has the frames' entries)
+  (frame-entry (lambda (path) (declare (ignore path)) nil))
   (alert (lambda (message) (declare (ignore message))))
   (confirm (lambda (message) (declare (ignore message)) t))
   (prompt (lambda (message default) (declare (ignore message)) default))

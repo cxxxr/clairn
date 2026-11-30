@@ -878,6 +878,9 @@ replaces the window that the frame had."
                                       (unless (window-closed parent)
                                         (apply (host-frame-history (window-host parent))
                                                arguments)))
+          (host-frame-entry host) (lambda (path)
+                                    (unless (window-closed parent)
+                                      (funcall (host-frame-entry (window-host parent)) path)))
           (host-title-changed host) (lambda ()))
     (let ((window (make-window document :host host :loop (window-loop parent)
                                         :url (document-url document) :parent parent))
@@ -895,7 +898,9 @@ replaces the window that the frame had."
                                (getf (node-plist element) :frame-generation 0)))
              (remf (node-plist element) :frame-traversal)
              (setf (getf (node-plist element) :frame-key) (first traversal)
-                   (wdata :history-state window) (second traversal)))
+                   (wdata :history-state window) (second traversal)
+                   ;; (its frames go to their entries too: FRAME-ENTRY-TO-RESTORE)
+                   (wdata :history-restoring window) t))
             (t (setf (getf (node-plist element) :frame-key) (list :document))))
       (setf (wdata :frame-entry window)
             (list (clairn.url:url-string (document-url document))
@@ -1069,11 +1074,64 @@ text) response is parsed as HTML; anything else shows nothing."
               (string= type "text/plain"))
       (values :document (decode-script body headers nil)))))
 
+(defun frame-elements (document)
+  "The iframe and frame elements of DOCUMENT, in tree order."
+  (find-elements document (lambda (e) (member (element-local-name e) '("iframe" "frame")
+                                              :test #'string=))))
+
+(defun frame-path (element &optional window)
+  "Where the iframe ELEMENT of WINDOW (by default the window it is in) is
+among the frames of the page: the indices of it and of the frames it is in,
+from the top, among the frames of their documents in tree order.  (As the
+unique name of a frame in Chrome, it finds the frame of a history entry in
+the document made again.)"
+  (let ((window (or window (let ((w (getf (node-plist element) :content-window)))
+                             (and w (wdata :parent-window w)))))
+        (path '()))
+    (loop while (and element window)
+          do (let ((i (position element (frame-elements (window-document window)))))
+               (unless i (return-from frame-path nil))
+               (push i path))
+             (setf element (wdata :frame-element window)
+                   window (wdata :parent-window window)))
+    path))
+
+(defun restore-frame-entries (window)
+  "WINDOW loads the document of a history entry: the frames inserted as it
+loads go to their entries of the session history (FRAME-ENTRY-TO-RESTORE)."
+  (setf (wdata :history-restoring window) t))
+
+(defun frame-at-path (window path)
+  "The iframe element at PATH (FRAME-PATH) of the page whose window is WINDOW, or NIL."
+  (let ((element nil))
+    (dolist (i path element)
+      (unless window (return nil))
+      (setf element (nth i (frame-elements (window-document window))))
+      (unless element (return nil))
+      (setf window (getf (node-plist element) :content-window)))))
+
+(defun frame-entry-to-restore (element)
+  "(url state key): the entry of the session history that the iframe
+ELEMENT, just inserted, goes to instead of its src: while the page or frame
+it is in loads the document of an entry (the user went back or forward to
+it, or reloaded it), each frame goes to its entry as it was."
+  (let ((window *window*))
+    (when (wdata :history-restoring window)
+      (funcall (host-frame-entry (window-host window)) (frame-path element window)))))
+
 (defun frame-source-changed (element &optional initial)
   "The src or srcdoc of the iframe ELEMENT changed, or it was inserted (INITIAL)."
   (when (in-main-document-p element)
     (let ((srcdoc (get-attribute element "srcdoc"))
-          (src (get-attribute element "src")))
+          (src (get-attribute element "src"))
+          (restore (and initial (frame-entry-to-restore element))))
+      (when (and restore (string/= (first restore) "about:srcdoc"))
+        (destructuring-bind (url state key) restore
+          ;; (LOAD-FRAME-URL counts the generation up by one)
+          (setf (getf (node-plist element) :frame-traversal)
+                (list key state (1+ (getf (node-plist element) :frame-generation 0))))
+          (load-frame-url element url initial)
+          (return-from frame-source-changed nil)))
       ;; (a deferred load of a lazy frame gives way to this one)
       (remf (node-plist element) :lazy-deferred)
       (remf (node-plist element) :lazy-frame-load)

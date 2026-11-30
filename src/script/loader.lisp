@@ -270,6 +270,8 @@ it; the report of its first error goes in the document)."
       (setf (wdata :load-waiting) t)
       (return-from finish-document-load nil))
     (unless (string= (window-ready-state window) "complete")
+      ;; (the frames inserted from now on load their src: FRAME-ENTRY-TO-RESTORE)
+      (setf (wdata :history-restoring) nil)
       (set-ready-state window "complete")
       (call-helper "setTiming" (js-string "domComplete"))
       (call-helper "setTiming" (js-string "loadEventStart"))

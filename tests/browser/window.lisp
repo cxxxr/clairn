@@ -2651,6 +2651,37 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
 
+(deftest frames-of-frames-return-to-their-entries
+  ;; as Chrome (#147): the frame of a frame loaded again goes to the entry
+  ;; that is traversed to; and so do the frames of a page loaded again
+  ;; (not in the back/forward cache); reload loads the frames' src
+  (let* ((clairn.browser::*cache-left-page* nil)
+         (browser (open-test-browser
+                   "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (top.history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (top.history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
+    (flet ((frames ()
+             (clairn.browser::browser-run-loop browser)
+             (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1) + ' ' + (f.contentDocument.getElementById('g') ? f.contentDocument.getElementById('g').contentDocument.body.firstChild.textContent : '-')")))
+      (is-equal "3 F -" (frames))
+      (clairn.browser:browser-back browser)
+      (is-equal "3 x G2" (frames))
+      (clairn.browser:browser-back browser)
+      (is-equal "3 x y" (frames))
+      (clairn.browser:browser-forward browser)
+      (is-equal "3 x G2" (frames))
+      (clairn.browser:browser-reload browser)
+      (is-equal "3 x y" (frames))
+      (clairn.browser:browser-forward browser)
+      (is-equal "3 F -" (frames))
+      ;; (the page is left and loaded again: entry 1)
+      (clairn.browser:browser-back browser)
+      (frames)
+      (clairn.browser:browser-navigate browser "data:text/html,other")
+      (clairn.browser::browser-run-loop browser)
+      (clairn.browser:browser-back browser)
+      (is-equal "3 x G2" (frames))
+      (clairn.browser:browser-back browser)
+      (is-equal "3 x y" (frames)))))
+
 ;;; ---- the device pixel ratio (srcset, image-set)
 
 ;; (the SVG image of a W x H rectangle of COLOR, as a data: URL in the

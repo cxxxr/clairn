@@ -661,6 +661,10 @@ size over its density (of a srcset candidate)."
   "While a page loads from its history entry: the state of its form
 controls kept there (clairn.script:save-form-state), to be given back.")
 
+(defvar *frame-restore* nil
+  "While a page loads from its history entry: ((path url state key) ...),
+the entries of its frames (CLAIRN.SCRIPT:FRAME-PATH) to go to.")
+
 (defvar *load-history-position* '(1 . 0)
   "While a page loads: (length . index) of the session history as it will
 be when the page has its entry (the browser window binds it).")
@@ -920,10 +924,23 @@ smooth scroll (a page that no window runs scripts in)."
                      (when f (funcall f delta))))
      :history-length (lambda () (page-history-length page))
      :frame-history (lambda (&rest arguments)
-                      ;; (while the page loads it has no history entry: the
-                      ;; frames' entries replace theirs)
                       (let ((f (hook :frame-history)))
-                        (when f (apply f arguments))))
+                        (if f
+                            (apply f arguments)
+                            ;; while the page loads it has no history entry
+                            ;; yet: the window adds these to it (ADOPT-LOAD-HISTORY)
+                            (setf (getf (page-data page) :load-frame-history)
+                                  (append (getf (page-data page) :load-frame-history)
+                                          (list arguments))))))
+     :frame-entry (let ((restore *frame-restore*))
+                    (lambda (path)
+                      ;; each entry is taken once; else (a frame that loads
+                      ;; the document of an entry) the session history now
+                      (let ((entry (assoc path restore :test #'equal))
+                            (f (hook :frame-entry)))
+                        (cond (entry (setf restore (remove entry restore))
+                                     (rest entry))
+                              (f (funcall f path))))))
      :alert (lambda (message)
               (when *script-log* (format *error-output* "~&[alert] ~A~%" message)))
      :confirm (lambda (message)
@@ -1221,6 +1238,8 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        (when *frame-restore*
+          (clairn.script:restore-frame-entries window))
         ;; (a JSON document is in no-quirks mode, as Chrome's)
         (when content-type
           (setf (getf (clairn.dom:node-plist document) :parser-cannot-change-mode) t))
