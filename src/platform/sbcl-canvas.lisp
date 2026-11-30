@@ -277,9 +277,9 @@ NIL when it cannot be decoded."
       (handler-case
           ;; (SDL reads the octets where they are, and the rows of pixels are
           ;; copied whole: byte by byte, it took longer than the decoding)
-          (sb-sys:with-pinned-objects (octets)
+          (cffi:with-pointer-to-vector-data (octets-pointer octets)
             (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem"
-                                             :pointer (sb-sys:vector-sap octets)
+                                             :pointer octets-pointer
                                              :int (length octets) :pointer))
                    (surface (if (cffi:null-pointer-p rw)
                                 rw
@@ -296,11 +296,11 @@ NIL when it cannot be decoded."
                            (pitch (cffi:mem-ref converted :int 24))
                            (source (cffi:mem-ref converted :pointer 32))
                            (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
-                      (sb-sys:with-pinned-objects (pixels)
-                        (let ((base (sb-sys:vector-sap pixels)))
+                      (cffi:with-pointer-to-vector-data (base pixels)
+                        (progn
                           (dotimes (y h)
                             (cffi:foreign-funcall "memcpy"
-                                                  :pointer (sb-sys:sap+ base (* 4 y w))
+                                                  :pointer (cffi:inc-pointer base (* 4 y w))
                                                   :pointer (cffi:inc-pointer source (* y pitch))
                                                   :unsigned-long (* 4 w) :pointer))))
                       (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
