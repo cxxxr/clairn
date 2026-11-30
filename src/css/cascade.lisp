@@ -1118,7 +1118,9 @@ True when a style changed."
          (*quirks-mode* (eq (clairn.dom:document-mode (engine-document engine)) :quirks))
          (parent (clairn.dom:node-parent element))
          (slotted (and (clairn.dom:element-p parent) (element-shadow-root parent)))
-         (parent-style (or (and slotted (assigned-slot-style parent element)) parent-style))
+         (parent-style (or (and slotted (assigned-slot-style parent element))
+                           (details-content-style engine parent element)
+                           parent-style))
          (entries (append (matching-entries index element)
                           ;; :host rules of its own shadow tree, ::slotted() rules
                           ;; of the shadow tree of its parent
@@ -1157,6 +1159,26 @@ True when a style changed."
       (when (getf (clairn.dom:node-plist element) :pseudo-animated)
         (drop-unstyled-pseudo-animations element pseudo-entries))
       style)))
+
+;;; HTML: the children of a details element other than its first summary are
+;;; in its ::details-content slot, and inherit from it.
+(defun details-content-style (engine parent element)
+  "The style of the ::details-content of PARENT when PARENT is a details
+element and ELEMENT is in that slot, or NIL."
+  (and (clairn.dom:element-p parent)
+       (eq (clairn.dom:element-namespace parent) :html)
+       (string= (clairn.dom:element-local-name parent) "details")
+       (clairn.dom:element-style parent)
+       (getf (clairn.dom:node-plist parent) :pseudo-entries)
+       (not (eq element
+                (loop for c = (clairn.dom:node-first-child parent)
+                        then (clairn.dom:node-next-sibling c)
+                      while c
+                      when (and (clairn.dom:element-p c)
+                                (eq (clairn.dom:element-namespace c) :html)
+                                (string= (clairn.dom:element-local-name c) "summary"))
+                        return c)))
+       (pseudo-style engine parent :details-content)))
 
 (defun drop-unstyled-pseudo-animations (element pseudo-entries)
   "Cancel the CSS animations and transitions of the pseudo-elements of

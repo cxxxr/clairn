@@ -377,3 +377,15 @@
     (is-equal "block" (cv d "a" "display"))
     (is-equal "block" (cv d "b" "display"))
     (is-equal "inline" (cv d "c" "display"))))
+
+(deftest cascade-details-content-inheritance
+  (let ((d (styled "<!doctype html><details id=d open><summary id=s>s</summary><p id=p>x</p><summary id=s2>t</summary></details>"
+                   :css "details { color: red; font-size: 10px }
+                         details::details-content { color: blue; font-size: 20px }")))
+    ;; the first summary is not in the slot
+    (is-equal "rgb(255, 0, 0)" (cv d "s" "color"))
+    (is-equal "10px" (cv d "s" "font-size"))
+    ;; the rest inherit from ::details-content
+    (is-equal "rgb(0, 0, 255)" (cv d "p" "color"))
+    (is-equal "20px" (cv d "p" "font-size"))
+    (is-equal "rgb(0, 0, 255)" (cv d "s2" "color"))))
