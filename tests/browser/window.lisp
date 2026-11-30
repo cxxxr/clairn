@@ -2872,3 +2872,25 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
           (dolist (path (clairn.browser::browser-downloads browser))
             (handler-case (delete-file path) (error () nil)))
           #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))))
+
+#-clysm
+(deftest elements-and-locations-of-another-window-act-in-it
+  ;; as Chrome (#148): a script of the page that clicks a link in a frame
+  ;; navigates the frame, and the page stays; the location of a frame of a
+  ;; frame is that frame's; the contentWindow of an iframe in a frame's
+  ;; document is that frame's window
+  (with-fake-sites (log '(("https://a.test/top.html" "text/html"
+                           "<iframe id=f src='https://a.test/f.html'></iframe>")
+                          ("https://a.test/f.html" "text/html"
+                           "<a id=l href='b.html'>x</a><iframe id=g src='g.html'></iframe>")
+                          ("https://a.test/g.html" "text/html" "<p>G")
+                          ("https://a.test/b.html" "text/html" "<p>B")))
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+      (clairn.browser:browser-navigate browser "https://a.test/top.html")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "https://a.test/g.html https://a.test/g.html true G"
+                (browser-js browser "var g = f.contentDocument.getElementById('g'); [f.contentWindow.frames[0].location.href, g.contentWindow.location.href, g.contentWindow === f.contentWindow.frames[0], g.contentDocument.body.textContent].join(' ')"))
+      (browser-js browser "f.contentDocument.getElementById('l').click(); 1")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "https://a.test/top.html https://a.test/b.html B"
+                (browser-js browser "[location.href, f.contentWindow.location.href, f.contentDocument.body.textContent].join(' ')")))))

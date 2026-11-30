@@ -931,12 +931,23 @@ space at its start too."
 (definterface "HTMLAudioElement" (:parent "HTMLMediaElement" :type element))
 
 
+(defun element-frame-window (element)
+  "The window of the iframe ELEMENT when it is in the document of a window
+of the frame tree (that of a frame, when the parent asks: the frame's
+window makes it); else NIL."
+  (if (in-main-document-p element)
+      (frame-window element)
+      (let ((window (document-window (shadow-including-root element))))
+        (and window (with-window (window) (frame-window element))))))
+
 (definterface "HTMLIFrameElement" (:parent "HTMLElement" :type element)
   ;; (shadow-including: an iframe in a shadow tree has its document too)
   (:get "contentWindow" :any (e)
-    (if (in-main-document-p e) (window-js (frame-window e)) :null))
+    (let ((w (element-frame-window e)))
+      (if w (window-js w) :null)))
   (:get "contentDocument" :node (e)
-    (and (in-main-document-p e) (window-document (frame-window e))))
+    (let ((w (element-frame-window e)))
+      (and w (window-document w))))
   (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin"))))
 (define-reflections "HTMLIFrameElement"
   ("src" "src" :url) ("srcdoc") ("name") ("width") ("height") ("allow") ("loading")

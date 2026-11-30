@@ -65,6 +65,8 @@ or its parent); else the current window."
           ((proxy-window global))
           ((let ((opener (gethash :opener (window-data window))))
              (and opener (eq global (window-js opener)) opener)))
+          ;; a frame further away in the tree (frames[0] of a frame)
+          ((find global (frame-tree-windows window) :key #'window-js))
           (t window))))
 
 (defun js-type-error (control &rest args)

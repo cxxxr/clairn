@@ -164,7 +164,22 @@ for each parent (see observers.lisp).")
           ((find document (wdata :frames window) :key #'window-document))
           ((let ((parent (wdata :parent-window window)))
              (and parent (eq document (window-document parent)) parent)))
-          (t nil))))
+          ;; a frame further away in the tree (a grandchild, a sibling)
+          (t (find document (frame-tree-windows window) :key #'window-document)))))
+
+(defun frame-tree-windows (window)
+  "The windows of the frame tree that WINDOW is in: its top-level window
+and every frame below it, breadth first (no recursion)."
+  (let* ((top (loop for w = window then (wdata :parent-window w)
+                    while (wdata :parent-window w)
+                    finally (return w)))
+         (queue (list top))
+         (all '()))
+    (loop while queue
+          do (let ((w (pop queue)))
+               (push w all)
+               (setf queue (append queue (wdata :frames w)))))
+    (nreverse all)))
 
 (defun main-document-p (document)
   (and *window* (eq document (window-document *window*))))
