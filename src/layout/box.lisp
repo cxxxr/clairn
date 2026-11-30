@@ -117,6 +117,9 @@
   (level 0 :type fixnum))
 
 (defvar *viewport-width* 1280d0)
+(defvar *viewport-left* 0d0
+  "Where the initial containing block starts in the viewport: the
+gutter that scrollbar-gutter: stable both-edges keeps on the left.")
 (defvar *viewport-height* 720d0)
 
 (defmacro sref (style index) `(svref ,style ,index))

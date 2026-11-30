@@ -376,6 +376,24 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFFFFFF (page-pixel browser 75 25))
     (is-equal #xFFFFFF (page-pixel browser 75 75))))
 
+#-clysm
+(deftest scrollbar-gutter-on-the-root-narrows-the-page
+  ;; scrollbar-gutter: stable on the root keeps 15px for the scrollbar
+  ;; (Chrome keeps it with hidden scrollbars too: MDN's text wrapped
+  ;; otherwise), on both sides with both-edges, 10px for a thin
+  ;; scrollbar; viewport units stay the window's
+  (flet ((rects (root-style)
+           (browser-js (open-test-browser
+                        (format nil "<html style='~A'><body style='margin:0'>
+<div id=b style='height:10px'></div><div id=v style='width:100vw;height:10px'></div>
+<div id=f style='position:fixed;left:0;right:0;top:0;height:5px'></div>" root-style))
+                       "[b, v, f].map(e => { const r = e.getBoundingClientRect(); return r.left + ':' + r.width }).join(' ') + ' ' + getComputedStyle(document.documentElement).scrollbarGutter")))
+    (is-equal "0:800 0:800 0:800 auto" (rects ""))
+    (is-equal "0:785 0:800 0:785 stable" (rects "scrollbar-gutter: stable"))
+    (is-equal "15:770 15:800 15:770 stable both-edges"
+              (rects "scrollbar-gutter: both-edges stable"))
+    (is-equal "0:790 0:800 0:790 stable" (rects "scrollbar-gutter: stable; scrollbar-width: thin"))))
+
 (deftest radial-gradient-shape-and-geometry
   (flet ((args (text)
            (clairn.css:gradient-args

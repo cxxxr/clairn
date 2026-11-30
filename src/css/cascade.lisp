@@ -1543,6 +1543,7 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
        "0px")
       ((string= name "text-box-edge")
        (if (eq value :auto) "auto" (format nil "~{~(~A~)~^ ~}" value)))
+      ((and (string= name "scrollbar-gutter") (eq value :both-edges)) "stable both-edges")
       ((string= name "text-decoration-line")
        (if (eq value :none) "none" (format nil "~{~(~A~)~^ ~}" value)))
       ((and (string= name "opacity") (realp value)) (format-px value))

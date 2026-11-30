@@ -1007,9 +1007,9 @@ positioned BOX."
           (if (or (null container) (eq container cb))
               (values 0d0 0d0)
               (offset-between container cb))
-        (let ((x (cond (left (+ (if viewport 0d0 (box-border-left cb)) left
+        (let ((x (cond (left (+ (if viewport *viewport-left* (box-border-left cb)) left
                                 (box-margin-left box)))
-                       (right (- (+ (if viewport 0d0 (box-border-left cb)) cb-width)
+                       (right (- (+ (if viewport *viewport-left* (box-border-left cb)) cb-width)
                                  right (box-margin-right box) (box-width box)))
                        (t (+ ox (getf (box-plist box) :static-x 0d0)
                              (static-alignment-offset box t)
@@ -1519,12 +1519,26 @@ True when a box moved."
 
 ;;; ---- the document
 
+(defun scrollbar-gutter (style)
+  "The width of the gutter that scrollbar-gutter: stable in STYLE keeps
+for a vertical scrollbar on each side it is kept: (values LEFT RIGHT).
+Chrome keeps it even when it hides its scrollbars (they are drawn over
+the page), as the reference does: 15px, or 10px for scrollbar-width:
+thin."
+  (let ((gutter (sref style +scrollbar-gutter+))
+        (size (case (sref style +scrollbar-width+) (:none 0d0) (:thin 10d0) (t 15d0))))
+    (case gutter
+      (:stable (values 0d0 size))
+      (:both-edges (values size size))
+      (t (values 0d0 0d0)))))
+
 (defun layout-document (document engine &key (width 1280) (height 720))
   "Build the box tree of the styled DOCUMENT and lay it out for a viewport
 WIDTH x HEIGHT px.  Returns the :viewport box; its height is the height of
 the page."
   (let* ((*viewport-width* (coerce width 'double-float))
          (*viewport-height* (coerce height 'double-float))
+         (*viewport-left* 0d0)
          (*positioned* '())
          (*engine* engine)
          (*anonymous-styles* (make-hash-table :test 'eq))
@@ -1535,11 +1549,18 @@ the page."
          (root (first (box-children viewport))))
     (setf (box-width viewport) *viewport-width*
           (box-height viewport) *viewport-height*)
+    ;; the gutter that the root's scrollbar-gutter keeps narrows the
+    ;; initial containing block (not the viewport units)
+    (when (and root (box-style root))
+      (multiple-value-bind (left right) (scrollbar-gutter (box-style root))
+        (setf *viewport-left* left
+              *viewport-width* (max 0d0 (- *viewport-width* left right)))))
     (when root
       (let ((fctx (make-float-context)))
         (layout-block-level root *viewport-width* *viewport-height* fctx 0d0
                             (margin-value (collapsed-top-margin root *viewport-width*)))
-        (setf (box-y root) (margin-value (collapsed-top-margin root *viewport-width*))))
+        (setf (box-y root) (margin-value (collapsed-top-margin root *viewport-width*)))
+        (incf (box-x root) *viewport-left*))
       ;; the boxes of the top layer (children of the viewport after the root)
       ;; are positioned in the viewport
       (dolist (child (rest (box-children viewport)))
@@ -1570,7 +1591,7 @@ the page."
       (apply-relative-positions viewport)
       (apply-transform-translations viewport)
       (apply-sticky-positions viewport 0d0)
-      (setf (box-scroll-width viewport) *viewport-width*
+      (setf (box-scroll-width viewport) (box-width viewport)
             (box-scroll-height viewport) *viewport-height*)
       ;; overflow of the root element (or else of body) is the viewport's:
       ;; those boxes do not clip, and what overflows them scrolls with the page

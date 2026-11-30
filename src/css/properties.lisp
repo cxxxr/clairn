@@ -271,6 +271,16 @@ without whitespace)."
            (remove :blink keys))
           (t nil))))
 
+(defun p-scrollbar-gutter (values)
+  "auto | stable && both-edges?: :auto, :stable or :both-edges (stable on
+both sides)."
+  (let ((keys (mapcar #'value-keyword values)))
+    (cond ((equal keys '(:auto)) :auto)
+          ((equal keys '(:stable)) :stable)
+          ((or (equal keys '(:stable :both-edges)) (equal keys '(:both-edges :stable)))
+           :both-edges)
+          (t nil))))
+
 (defun p-position-component (values horizontal)
   "One axis of a position: a length-percentage, or a keyword with an
 optional offset.  Returns a specified length-percentage."
@@ -867,6 +877,8 @@ document timeline.)"
   ("overflow-x" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
   ("overflow-y" nil :visible (p-kw :visible :hidden :clip :scroll :auto :overlay))
   ("overflow-anchor" nil :auto (p-kw :auto :none))
+  ("scrollbar-gutter" nil :auto #'p-scrollbar-gutter)
+  ("scrollbar-width" nil :auto (p-kw :auto :thin :none))
   ("visibility" t :visible (p-kw :visible :hidden :collapse))
   ("opacity" nil 1 #'p-opacity)
   ("aspect-ratio" nil :auto #'p-aspect-ratio)
