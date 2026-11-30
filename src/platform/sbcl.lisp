@@ -63,6 +63,15 @@ return every octet the server sends until it closes the connection."
     (error (e)
       (error 'network-error :message (format nil "~A:~D: ~A" host port e)))))
 
+(defun run-shell-command (program &rest args)
+  "Run PROGRAM with ARGS; its standard output as a string."
+  (with-output-to-string (out)
+    (sb-ext:run-program program args :search t :output out :error nil)))
+
+(defun wait-window-event (event timeout-ms)
+  "SDL_WaitEventTimeout: wait at most TIMEOUT-MS for an event of the window."
+  (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int timeout-ms :int))
+
 (defun run-main (function)
   "Call FUNCTION where waiting for the network is allowed."
   (funcall function))

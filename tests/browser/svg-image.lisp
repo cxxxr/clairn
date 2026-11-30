@@ -43,7 +43,7 @@
 (defun pixel (image x y)
   (aref (clairn.platform:image-data image) (+ (* y (clairn.platform:image-width image)) x)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-marker-is-drawn-at-the-end-of-a-line
   (let ((image (file-image +marked-line+)))
     (is image)
@@ -64,7 +64,7 @@
   (format nil "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">
 <image href=\"~A\" ~A/>~A</svg>" +square+ attributes after))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-image-is-drawn
   (let ((image (file-image (image-svg "x=\"0\" y=\"0\" width=\"40\" height=\"20\"" ""))))
     (is image)
@@ -87,14 +87,14 @@
     (is-equal #xFFFF0000 (pixel image 12 25))
     (is-equal 0 (ldb (byte 8 24) (pixel image 12 15)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-shapes-after-an-image-are-drawn-over-it
   (let ((image (file-image (image-svg "width=\"40\" height=\"20\""
                                       "<rect x=\"0\" y=\"0\" width=\"4\" height=\"4\" fill=\"blue\"/>"))))
     (is-equal #xFF0000FF (pixel image 2 2))
     (is-equal #xFFFF0000 (pixel image 6 6))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-image-of-an-svg-file-loads-only-data-urls
   ;; an SVG shown as an image loads nothing else
   (let ((svg (clairn.browser::svg-file-element
@@ -113,7 +113,7 @@
    (format nil "<body style='margin:0'><svg width=200 height=100 style='display:block'>~{~A~^%25~}</svg>"
            (clairn.util:split-string content #\%))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-marker-content-is-clipped-to-its-viewport
   ;; the content is clipped to markerWidth x markerHeight, inherits from
   ;; the marker's ancestors, and marker-end may come from a style sheet
@@ -122,7 +122,7 @@
     (is-equal #xffffff (page-pixel browser 50 23))
     (is-equal #xffffff (page-pixel browser 57 30))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-images-are-drawn-in-painting-order
   ;; an image between shapes is over the one before and under the one
   ;; after; an image after a text is over it
@@ -134,7 +134,7 @@
     (is-equal #xff0000 (page-pixel browser 115 48))
     (is-equal #xff0000 (page-pixel browser 120 45))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-images-in-nested-viewports-and-uses
   ;; the viewBox of a nested <svg> scales the image; a <use> of an
   ;; <image> draws it
@@ -146,7 +146,7 @@
     (is-equal #xff0000 (page-pixel browser 55 5))
     (is-equal #x00ff00 (page-pixel browser 65 5))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-clip-paths-and-masks-of-shapes-and-images
   (let ((browser (open-svg (format nil "<clipPath id=c><rect width=10 height=10 /></clipPath><clipPath id=b clipPathUnits=objectBoundingBox><rect width=0.5 height=1 /></clipPath><mask id=k><rect x=50 width=10 height=10 fill='#fff' /></mask><image width=40 height=20 clip-path='url(#c)' href=\"~A\" /><rect x=50 width=20 height=10 fill='#0000ff' mask='url(#k)' /><rect x=100 y=0 width=40 height=10 fill='#0000ff' clip-path='url(#b)' /><g clip-path='url(#c)' transform='translate(0 50)'><rect width=20 height=20 fill='#0000ff' /></g>"
                                    +square+))))
@@ -183,7 +183,7 @@
 (defun dark-p (color)
   (< (+ (ldb (byte 8 16) color) (ldb (byte 8 8) color) (ldb (byte 8 0) color)) 300))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-group-opacity-applies-to-the-group
   ;; the shapes of a group with opacity are drawn together, then faded:
   ;; where they overlap, only the one on top shows
@@ -191,14 +191,14 @@
     (is (color-near-p (page-pixel browser 30 30) 128 128 255))
     (is (color-near-p (page-pixel browser 10 10) 255 128 128))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-rotated-marker-is-clipped-to-its-rotated-viewport
   (let ((browser (open-svg "<marker id=m markerWidth=20 markerHeight=20 refX=10 refY=10 markerUnits=userSpaceOnUse orient=45><rect x=-10 y=-10 width=40 height=40 fill='#00ff00' /></marker><path d='M10 50 L60 50' stroke='#000' marker-end='url(#m)' />")))
     (is-equal #x00ff00 (page-pixel browser 70 50))
     (is-equal #xffffff (page-pixel browser 69 59))
     (is-equal #xffffff (page-pixel browser 51 41))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-mask-is-clipped-to-its-region
   (let ((browser (open-svg "<mask id=k x=0 y=0 width=0.5 height=1><rect width=200 height=100 fill='#fff' /></mask><rect x=10 y=10 width=100 height=80 fill='#0000ff' mask='url(#k)' /><mask id=u maskUnits=userSpaceOnUse x=150 y=0 width=10 height=100><rect width=200 height=100 fill='#fff' /></mask><rect x=130 y=10 width=60 height=80 fill='#0000ff' mask='url(#u)' />")))
     (is-equal #x0000ff (page-pixel browser 30 50))
@@ -207,14 +207,14 @@
     (is-equal #x0000ff (page-pixel browser 155 50))
     (is-equal #xffffff (page-pixel browser 170 50))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-filter-and-clip-path-of-one-element
   ;; the filter, then the clip-path
   (let ((browser (open-svg "<filter id=f><feFlood flood-color='#ffa500' /><feComposite in2=SourceGraphic operator=in /></filter><clipPath id=c><rect width=50 height=100 /></clipPath><rect x=10 y=10 width=100 height=80 fill='#000' filter='url(#f)' clip-path='url(#c)' />")))
     (is-equal #xffa500 (page-pixel browser 30 50))
     (is-equal #xffffff (page-pixel browser 90 50))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-in-nested-viewports-uses-and-markers
   ;; the viewBox of a nested <svg> moves and scales its text; the text of
   ;; a <use> and of a marker is drawn
@@ -224,7 +224,7 @@
     (is (> (pixels-in browser 108 20 140 45 #'bluish-p) 20))
     (is (> (pixels-in browser 148 70 175 90 #'reddish-p) 20))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-many-segments-keep-their-clips
   ;; more than 64 nested viewports: each still clips its content
   (let ((browser (open-svg (format nil "~{~A~}~A"
@@ -264,7 +264,7 @@
 (defun concat-base64 (prefix octets)
   (concatenate 'string prefix (clairn.canvas:base64-encode octets)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-opacity-attribute-is-the-opacity-of-its-box
   ;; as in Chrome: the opacity attribute of the outer <svg> fades its
   ;; box, the border too, and the picture is not faded again

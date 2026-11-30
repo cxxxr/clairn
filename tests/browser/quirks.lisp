@@ -2,13 +2,13 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun quirks-box-height (element)
   (round (clairn.layout:box-height (clairn.dom:element-box element))))
 
 ;; (text needs the canvas of the Electron shell on clysm: scripts/layout-diff
 ;; --clysm checks tests/layout/block/quirks-fill-*.html there)
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest quirks-html-and-body-fill-the-viewport
   ;; the html element fills the viewport (less its margins) and body fills
   ;; the content box of html (less its own margins)

@@ -10,7 +10,7 @@
 
 (deftest xhtml-document-is-read-as-xml
   ;; (scripts need the canvas of the Electron shell on clysm)
-  (dolist (scripting '(nil #-clysm t))
+  (dolist (scripting '(nil #-(and clysm (not clysm-native)) t))
     (let* ((page (xml-test-page "application/xhtml+xml"
                                 (clairn.util:concat "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>t</title></head>"
                                         "<body><P>upper</P><p>lower</p>"
@@ -72,7 +72,7 @@
 (deftest xml-document-in-a-frame-keeps-its-xml-dom
   ;; the document of the frame is read by the XML parser: names keep their
   ;; case, <title> stays where it is, the content type is the response's
-  (dolist (scripting '(nil #-clysm t))
+  (dolist (scripting '(nil #-(and clysm (not clysm-native)) t))
     (let* ((page (clairn.browser:load-page
                   "data:text/html,<iframe src='data:text/xml,<Note><title>t</title><Text/></Note>'></iframe>"
                   :width 800 :height 600 :scripting scripting))
@@ -124,7 +124,7 @@
 (deftest xml-stylesheet-of-css-styles-the-document
   ;; (the sheets are data: URLs; an alternate sheet and one for print do
   ;; not apply)
-  (dolist (scripting '(nil #-clysm t))
+  (dolist (scripting '(nil #-(and clysm (not clysm-native)) t))
     (let* ((page (xml-test-page
                   "text/xml"
                   (clairn.util:concat

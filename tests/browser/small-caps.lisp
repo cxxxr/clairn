@@ -4,7 +4,7 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest synthesized-small-caps-widths
   ;; a lowercase letter is an uppercase one 0.7 times the size: in a
   ;; monospace font, whose letters are all as wide, "hello" is 0.7 times

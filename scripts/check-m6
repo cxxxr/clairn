@@ -1,7 +1,7 @@
 #!/bin/sh
 # M6: the target sites are readable and laid out as in Chrome (JavaScript off
 # on both sides), on SBCL and clysm.
-#   scripts/check-m6 [sbcl|clysm]...
+#   scripts/check-m6 [sbcl|clysm|native]...
 # For each site: scripts/check-readable.py (text, images and links shown, no
 # overlap) and scripts/layout-diff (border boxes of all elements against
 # Chrome's getBoundingClientRect).  A site passes the layout check when at
@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 [ $# = 0 ] && set -- sbcl clysm
 status=0
 for impl in "$@"; do
-  flag=; [ "$impl" = clysm ] && flag=--clysm
+  flag=; [ "$impl" != sbcl ] && flag=--$impl
   for url in https://gigamonkeys.com/book/ https://www.cliki.net/ \
              https://news.ycombinator.com/ https://www.paulgraham.com/avg.html \
              https://lisp-lang.org/ https://lem-project.github.io/ https://common-lisp.net/ \

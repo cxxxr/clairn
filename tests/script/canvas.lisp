@@ -141,7 +141,7 @@ function clear() { x.reset(); }
     "data:image/png;base64,iVBORw0KGgo,data:image/png;base64,iVBORw0KGgo"
     "var empty = document.createElement('canvas'); empty.width = 0; empty.toDataURL()" "data:,"))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-text
   (js-all +canvas-page+
     "x.font = '20px sans-serif'; var w = x.measureText('Hello').width; w > 30 && w < 70" "true"
@@ -218,9 +218,9 @@ function px(px, py) { return Array.from(x.getImageData(px, py, 1, 1).data).join(
     (clairn.canvas:put-rgba bitmap pixels 1 1 5999 5999)
     (is-equal 1 (clairn.canvas:bitmap-tile-count bitmap))
     ;; (shown smaller; images need the host's canvas on clysm)
-    #-clysm (is (clairn.canvas:bitmap-image bitmap))))
+    #-(and clysm (not clysm-native)) (is (clairn.canvas:bitmap-image bitmap))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-text-spacing-and-stroke
   (js-all +canvas-page+
     "x.font = '20px sans-serif'; var w0 = x.measureText('ab c').width; x.letterSpacing" "0px"

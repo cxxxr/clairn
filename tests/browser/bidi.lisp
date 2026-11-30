@@ -5,12 +5,12 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun computed (browser id property)
   (browser-js browser (format nil "getComputedStyle(document.getElementById('~A')).~A"
                               id property)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest logical-properties-follow-direction
   (let ((browser (open-test-browser
                   "<meta charset=utf-8>
@@ -33,7 +33,7 @@
     (is-equal "40px" (computed browser "u" "paddingRight"))
     (is-equal "0px" (computed browser "u" "paddingLeft"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dir-auto-takes-the-first-strong-character
   (let ((browser (open-test-browser
                   "<meta charset=utf-8>
@@ -53,11 +53,11 @@
     (is-equal "6" (browser-js browser "document.querySelectorAll(':dir(rtl)').length"))
     (is-equal "true" (browser-js browser "f.matches(':dir(rtl)') && b.matches(':dir(ltr)')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun left-of (browser id)
   (browser-js browser (format nil "Math.round(document.getElementById('~A').getBoundingClientRect().left)" id)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest right-to-left-boxes-start-on-the-right
   ;; (the viewport is 800 wide)
   (let ((browser (open-test-browser
@@ -76,7 +76,7 @@
     (is (< (parse-integer (left-of browser "f")) (parse-integer (left-of browser "e"))))
     (is (< (parse-integer (left-of browser "h")) (parse-integer (left-of browser "g"))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest absolute-box-in-right-to-left-line-starts-on-the-right
   ;; the static position of an absolutely positioned box in a right-to-left
   ;; line is where its right edge goes: at the right end of an empty line,

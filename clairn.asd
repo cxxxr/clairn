@@ -18,8 +18,8 @@
 
 (defsystem "clairn/core"
   :description "The platform layer, the DOM and the event loop"
-  :depends-on ((:feature :sbcl "cl+ssl")
-               (:feature :sbcl "cffi")
+  :depends-on ((:feature (:or :sbcl :clysm-native) "cl+ssl")
+               (:feature (:or :sbcl :clysm-native) "cffi")
                (:feature :sbcl "sb-bsd-sockets")
                "clairn/util"
                "clairn/url"
@@ -36,11 +36,12 @@
                 :components ((:file "package")
                              (:file "svg-colors")
                              (:file "sbcl" :if-feature :sbcl)
-                             (:file "sbcl-font" :if-feature :sbcl)
-                             (:file "sbcl-canvas" :if-feature :sbcl)
-                             (:file "sbcl-window" :if-feature :sbcl)
-                             (:file "clysm" :if-feature :clysm)
-                             (:file "clysm-canvas" :if-feature :clysm)))
+                             (:file "native" :if-feature :clysm-native)
+                             (:file "sbcl-font" :if-feature (:or :sbcl :clysm-native))
+                             (:file "sbcl-canvas" :if-feature (:or :sbcl :clysm-native))
+                             (:file "sbcl-window" :if-feature (:or :sbcl :clysm-native))
+                             (:file "clysm" :if-feature (:and :clysm (:not :clysm-native)))
+                             (:file "clysm-canvas" :if-feature (:and :clysm (:not :clysm-native)))))
                (:file "dom")
                (:file "loop")))
 

@@ -75,13 +75,12 @@
              (bytes (* 4 (min w cw)))
              (source (canvas-pixels canvas)))
         (cffi:foreign-funcall "SDL_LockSurface" :pointer surface :int)
-        (sb-sys:with-pinned-objects (source)
-          (let ((base (sb-sys:vector-sap source)))
-            (dotimes (y rows)
-              (cffi:foreign-funcall "memcpy"
-                                    :pointer (cffi:inc-pointer pixels (* y pitch))
-                                    :pointer (sb-sys:sap+ base (* 4 y cw))
-                                    :unsigned-long bytes :pointer))))
+        (cffi:with-pointer-to-vector-data (base source)
+          (dotimes (y rows)
+            (cffi:foreign-funcall "memcpy"
+                                  :pointer (cffi:inc-pointer pixels (* y pitch))
+                                  :pointer (cffi:inc-pointer base (* 4 y cw))
+                                  :unsigned-long bytes :pointer)))
         (cffi:foreign-funcall "SDL_UnlockSurface" :pointer surface :void)
         (cffi:foreign-funcall "SDL_UpdateWindowSurface" :pointer window :int)))))
 
@@ -214,15 +213,14 @@ closes.  Returns when the window is closed."
                          *posted*)
                  (setf *tick-at* nil)
                  (dispatch '(:tick)))
-               (when (plusp (cffi:foreign-funcall
-                             "SDL_WaitEventTimeout" :pointer event
-                             :int (cond (test-steps 1)
-                                        (*tick-at*
-                                         (max 1 (min 100 (floor (* 1000 (- *tick-at*
-                                                                          (get-internal-real-time)))
-                                                                internal-time-units-per-second))))
-                                        (t 100))
-                             :int))
+               (when (plusp (wait-window-event
+                             event
+                             (cond (test-steps 1)
+                                   (*tick-at*
+                                    (max 1 (min 100 (floor (* 1000 (- *tick-at*
+                                                                     (get-internal-real-time)))
+                                                           internal-time-units-per-second))))
+                                   (t 100))))
                  (let ((type (cffi:mem-ref event :uint32 0)))
                    (case type
                      (#x100 (return))                      ; SDL_QUIT

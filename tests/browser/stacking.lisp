@@ -4,7 +4,7 @@
 
 (in-package :clairn.browser.tests)
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun page-pixel (browser x y)
   "The color #xRRGGBB that the window shows at X, Y of the page's viewport."
   (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
@@ -16,11 +16,11 @@
                         (clairn.platform:canvas-width canvas))
                      x)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun element-at (browser x y)
   (browser-js browser (format nil "(document.elementFromPoint(~D, ~D) || {}).id" x y)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest z-index-inside-flex-and-float-boxes
   ;; a positioned box with a z-index inside a flex item or a float belongs
   ;; to the stacking context around them: it goes over a later box with a
@@ -42,7 +42,7 @@
     (is-equal "nav" (element-at browser 150 60))
     (is-equal #x0000FF (page-pixel browser 150 60))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest z-index-order-of-stacking-contexts
   ;; opacity makes a stacking context: the z-index inside it does not
   ;; take its box over a later one; a negative z-index goes under the
@@ -71,7 +71,7 @@
     (is-equal "item" (element-at browser 75 210))
     (is-equal #xFF0000 (page-pixel browser 75 210))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest clipping-of-layers-follows-containing-blocks
   ;; overflow: hidden clips the positioned boxes whose containing block is
   ;; inside it, and not those whose containing block is outside (in
@@ -89,7 +89,7 @@
     (is-equal #xFFFFFF (page-pixel browser 150 30))
     (is-equal "wrap" (element-at browser 150 30))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest rotated-boxes-are-painted-and-hit-turned
   ;; transform: rotate() and skew() are painted (only the translation and
   ;; the scale were), and elementFromPoint and getBoundingClientRect
@@ -114,7 +114,7 @@
     (is-equal #x00FF00 (page-pixel browser 715 60))
     (is-equal #xFFFFFF (page-pixel browser 610 60))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest clip-rect-of-absolute-boxes
   ;; clip: rect() clips an absolutely positioned box (auto: the edge of
   ;; its border box); a box clipped away is not hit either (skip links
@@ -135,7 +135,7 @@
     (is-equal "rect(0px, 50px, auto, auto) auto"
               (browser-js browser "getComputedStyle(document.getElementById('part')).clip + ' ' + getComputedStyle(document.body).clip"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest flex-and-grid-items-painted-in-order-modified-document-order
   ;; the items of a flex or grid container are painted (and hit) in the
   ;; order of the order property, then tree order: in normal flow, as
@@ -160,7 +160,7 @@
     (is-equal "e" (element-at browser 50 125))
     (is-equal #xFF0000 (page-pixel browser 50 125))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-image-linear-gradient-masks-the-box
   ;; a gradient mask fades the box and what is in it by the gradient's
   ;; alpha (it did paint the background solid and the content unmasked)
@@ -180,7 +180,7 @@
       (is (= #xFF (ldb (byte 8 0) middle))))
     (is (> (ldb (byte 8 16) (page-pixel browser 50 199)) 248))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-fields-are-drawn-and-sized-as-in-chrome
   ;; a text field with the user agent's border is drawn as Chrome draws
   ;; it: a 1px gray line with round corners (not the 2px inset border);
@@ -205,7 +205,7 @@
     (is-equal #xFFFF00 (page-pixel browser 5 85))
     (is (/= #xFFFFFF (page-pixel browser 1 81)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest text-fields-in-listed-families-use-the-width-of-zero
   ;; Chrome does not use the average character width of the families in
   ;; its list (Helvetica, Times, ...; the first family named, compared
@@ -219,7 +219,7 @@
     (is-equal "186 215 215"
               (browser-js browser "a.offsetWidth + ' ' + b.offsetWidth + ' ' + c.offsetWidth"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest z-index-and-opacity-of-inline-boxes
   ;; an inline box that is positioned or makes a stacking context is a
   ;; layer: its z-index takes it over a later positioned box, a negative
@@ -245,7 +245,7 @@
     (is-equal "gone" (element-at browser 80 110))
     (is-equal #xFFFFFF (page-pixel browser 80 110))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest transforms-in-three-dimensions
   ;; rotateX/rotateY, rotate3d, matrix3d, translateZ with perspective(),
   ;; and the perspective of the containing block: what is drawn (flattened
@@ -279,7 +279,7 @@
       (is-equal "266 194 188 132" (rect "r3"))
       (is-equal "521 194 218 153" (rect "m")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest rotate-and-scale-properties-transform
   ;; the translate, rotate and scale properties, then transform, move
   ;; what is drawn, hit and getBoundingClientRect (as in Chrome); they
@@ -295,7 +295,7 @@
     (is-equal #xFFFFFF (page-pixel browser 30 175))
     (is-equal "d" (element-at browser 50 175))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest perspective-draws-a-trapezoid
   ;; seen through a perspective a turned box is a trapezoid (as in
   ;; Chrome), drawn and hit so: not the parallelogram of the flattened
@@ -311,7 +311,7 @@
     (is-equal "c" (element-at browser 712 135))
     (is-equal #x0000FF (page-pixel browser 678 32))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest preserve-3d-orders-faces-by-depth
   ;; in a 3D space (preserve-3d) the faces are painted and hit from the
   ;; back to the front, not in tree order: the front of a cube is over
@@ -332,7 +332,7 @@
     (is-equal #x00FF00 (page-pixel browser 120 380))
     (is-equal "bg" (element-at browser 120 380))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest preserve-3d-orders-nested-spaces-together
   ;; the faces in the 3D space of a box that preserves 3D in another's
   ;; are ordered with those of the outer space: a face in front of a
@@ -349,7 +349,7 @@
     (is-equal #x0000FF (page-pixel browser 440 90))
     (is-equal "p2" (element-at browser 440 90))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest preserve-3d-flips-a-card
   ;; transform-style: preserve-3d keeps the faces of a card in its 3D
   ;; space: turned with the card (rotateY(180deg)) the front shows its
@@ -367,7 +367,7 @@
     (is-equal "100px 60px -80px"
               (browser-js browser "getComputedStyle(o).transformOrigin"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest backface-visibility-hides-turned-boxes
   ;; a box turned around (rotateY(180deg)) shows its back, mirrored;
   ;; with backface-visibility: hidden it is neither drawn nor hit
@@ -384,7 +384,7 @@
     ;; a mirror is not a back
     (is-equal #x0000FF (page-pixel browser 100 175))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest rotated-text-stays-sharp
   ;; the SBCL canvas draws a rotated group at twice its size and averages
   ;; four points per pixel: sampled at its own size, rotated text came out
@@ -415,7 +415,7 @@
         ;; (Chrome: about as many; blurred: about half)
         (is (> rotated (* 0.8 straight)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-image-radial-gradient-masks-the-box
   ;; a radial mask keeps the middle of the box and its content, and masks
   ;; away the corners (it was not applied at all)
@@ -434,7 +434,7 @@
     (is-equal #xFFFFFF (page-pixel browser 195 105))
     (is-equal #xFFFFFF (page-pixel browser 10 110))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-size-and-mask-position-place-a-gradient-mask
   ;; a 50 x 50 gradient tile at the right, not repeated: only it shows
   (let ((browser (open-test-browser
@@ -451,7 +451,7 @@
     (is-equal #x0000FF (page-pixel browser 45 150))
     (is-equal #xFFFFFF (page-pixel browser 55 150))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-layers-are-composited
   ;; subtract: the top layer without where the bottom one is; intersect;
   ;; luminance (white: opaque, black: transparent); content-box clip
@@ -471,7 +471,7 @@
     (is-equal #xFFFFFF (page-pixel browser 5 175))
     (is-equal #xFF0000 (page-pixel browser 50 175))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-mask-element-as-a-css-mask
   ;; mask: url(#id) of an SVG <mask>: its content in px from the corner of
   ;; the border box (luminance), in fractions of it (objectBoundingBox),
@@ -492,7 +492,7 @@
     (is-equal #xFFFFFF (page-pixel browser 75 125))
     (is-equal #xFF0000 (page-pixel browser 75 175))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-on-an-inline-box
   ;; the fragments are masked side by side: the second line's is in the
   ;; transparent part of the gradient
@@ -501,7 +501,7 @@
     (is-equal #xFF0000 (page-pixel browser 10 10))
     (is-equal #xFFFFFF (page-pixel browser 10 30))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-image-url-masks-the-content-too
   ;; an image mask keeps the box and its content where the image is
   ;; opaque (it masked only the background)
@@ -514,7 +514,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFFFFFF (page-pixel browser 75 25))
     (is-equal #xFFFFFF (page-pixel browser 75 75))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest mask-image-url-in-a-shadow-tree
   ;; the images that the style sheets of a shadow tree refer to are
   ;; loaded (MDN's Theme and Filter icons: only the document's were)
@@ -525,7 +525,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFF0000 (page-pixel browser 25 50))
     (is-equal #xFFFFFF (page-pixel browser 75 50))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest gradient-to-transparent-keeps-its-color
   ;; gradients interpolate premultiplied colors: white to transparent
   ;; (transparent black) stays white over white (MDN's sidebar header
@@ -543,7 +543,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
       (is-equal #xFF (ldb (byte 8 0) right))
       (is (= (ldb (byte 8 8) right) (ldb (byte 8 16) right))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scrollbar-gutter-on-the-root-narrows-the-page
   ;; scrollbar-gutter: stable on the root keeps 15px for the scrollbar
   ;; (Chrome keeps it with hidden scrollbars too: MDN's text wrapped
@@ -578,7 +578,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal '(100d0 50d0 50d0 25d0)
               (clairn.paint::radial-gradient-geometry (args "25% 25%") 200d0 100d0))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest radial-and-conic-gradient-backgrounds-are-painted
   ;; only linear gradients were painted: a radial one is red in the middle
   ;; and blue at the corners; a conic one turns from the top clockwise
@@ -599,7 +599,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFF0000 (page-pixel browser 150 205))
     (is-equal #xFF0000 (page-pixel browser 5 290))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest repeating-gradients-repeat-their-stops
   ;; the last color went on after the stops of a repeating gradient
   (let ((browser (open-test-browser
@@ -621,7 +621,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #x00FF00 (page-pixel browser 150 350))
     (is-equal #xFFFFFF (page-pixel browser 50 350))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest background-repeat-space-and-round
   ;; space and round were painted as repeat
   (let ((browser (open-test-browser
@@ -647,7 +647,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
     (is-equal #xFF0000 (page-pixel browser 25 70))
     (is-equal #xFFFFFF (page-pixel browser 85 70))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest gradient-color-interpolation
   ;; gradients were mixed in sRGB without premultiplying, and color hints
   ;; and "in <color space>" were not read
@@ -672,7 +672,7 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
       ;; an angle is not a stop position of a linear gradient
       (is-equal #x00FF00 (page-pixel browser 50 70)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-backgrounds-are-rasterized-at-the-drawn-size
   ;; an SVG of 2 x 2 px drawn at 100 x 100 was scaled up and blurred
   (let ((browser (open-test-browser
@@ -687,7 +687,7 @@ div { width: 100px; height: 100px }
     (is-equal #xFFFFFF (page-pixel browser 40 150))
     (is-equal #x0000FF (page-pixel browser 60 150))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-images-are-rasterized-at-the-drawn-size
   ;; as Chrome (#180): an SVG file of 2 x 2 px drawn at 100 x 100 is
   ;; rasterized at that size, not scaled up and blurred: in an img with a
@@ -704,7 +704,7 @@ div { width: 100px; height: 100px }
           do (is-equal #xFFFFFF (page-pixel browser 45 y))
              (is-equal color (page-pixel browser 55 y)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest gradient-backgrounds-are-tiled-by-background-size
   ;; a gradient filled the whole box whatever its background-size
   (let ((browser (open-test-browser
@@ -730,7 +730,7 @@ div { width: 100px; height: 100px }
     (is-equal 90d0 (first (args "from 0.25turn at 10px 20%, ")))
     (is-equal 10 (car (second (args "from 0.25turn at 10px 20%, "))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scrollbar-gutter-on-elements
   ;; on a scroll container the gutter is between the border and the
   ;; padding (#173): a content-box width loses it, a shrink-to-fit width
@@ -748,7 +748,7 @@ div { width: 100px; height: 100px }
     (is-equal "a:195,3,410,216,5px b:180,18,180,216,5px c:210,3,210,216,5px d:60,3,60,81,5px e:195,18,195,216,5px r:18"
               (browser-js browser "[a, b, c, d, e].map(e => e.id + ':' + [e.clientWidth, e.clientLeft, e.scrollWidth, e.offsetWidth, getComputedStyle(e).paddingRight].join(',')).join(' ') + ' r:' + r.getBoundingClientRect().left"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest scroll-extent-of-absolute-children
   ;; the end padding is added to the in-flow content only, not to an
   ;; absolutely positioned box (#194)
@@ -762,7 +762,7 @@ div { width: 100px; height: 100px }
     (is-equal "a:210/70 b:195/70 c:280/105 d:550/105"
               (browser-js browser "[a, b, c, d].map(e => e.id + ':' + e.scrollWidth + '/' + e.scrollHeight).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest computed-size-of-border-box
   ;; getComputedStyle's width and height of a border-box element are of
   ;; its border box (#192)
@@ -775,7 +775,7 @@ div { width: 100px; height: 100px }
     (is-equal "50px,30px 200px,26px 6px,30px 50px,30px"
               (browser-js browser "[e, g, h, c].map(e => getComputedStyle(e).width + ',' + getComputedStyle(e).height).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest part-hover
   ;; ::part(name):hover applies when the pointer is over the part (#193)
   (let ((browser (open-test-browser
@@ -787,7 +787,7 @@ div { width: 100px; height: 100px }
     (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
               (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest shadow-hover-host
   ;; the pointer over the shadow tree makes the host :hover (the flat tree),
   ;; over a slotted child the slot and its ancestors too; ::part():hover::after (#199, #197)
@@ -804,7 +804,7 @@ div { width: 100px; height: 100px }
     (is-equal "true,false,true,true"
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest nested-inline-backgrounds
   ;; the background of an inline box shows over that of the inline box
   ;; around it (the line lists the inner box first)
@@ -814,7 +814,7 @@ div { width: 100px; height: 100px }
           (y (parse-integer (browser-js browser "(function(){var r=document.querySelector('b').getBoundingClientRect();return Math.round(r.top+2)})()"))))
       (is-equal #x0000FF (page-pixel browser x y)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest element-from-point-retargets-shadow-trees
   ;; document.elementFromPoint and elementsFromPoint show a shadow tree
   ;; (open or closed) as its host and go on to the host's ancestors;
@@ -826,7 +826,7 @@ div { width: 100px; height: 100px }
     (is-equal "SPAN SPAN,DIV,BODY,HTML DIV"
               (browser-js browser "const r=o.shadowRoot;[r.elementFromPoint(10,10).tagName, r.elementsFromPoint(10,10).map(e=>e.tagName).join(), r.elementFromPoint(10,30).tagName].join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest opacity-paints-the-layer-as-one-picture
   ;; opacity applies to what the box and its descendants paint together:
   ;; the boxes that overlap in it do not show through each other (white

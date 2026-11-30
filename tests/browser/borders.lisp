@@ -21,7 +21,7 @@
   (is-equal '((0 0 0) (117 117 117)) (three-d 33 33 33))
   (is-equal '((171 0 0) (255 0 0)) (three-d 255 0 0)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inset-and-outset-border-sides
   ;; inset: the top and the left dark; an iframe's border (2px inset in
   ;; currentcolor) is #EEEEEE's: #9A9A9A at the top, #EEEEEE at the bottom
@@ -36,7 +36,7 @@
     (is-equal #x9A9A9A (page-pixel browser 12 57))
     (is-equal #xEEEEEE (page-pixel browser 12 78))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest groove-border-halves-and-mitered-corners
   ;; a groove: the outer half of the top dark and the inner half light;
   ;; the corners are split on the diagonal
@@ -60,7 +60,7 @@
   ;; too short for two dashes: solid
   (is-equal nil (clairn.paint::dash-intervals 10d0 6d0 3d0)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest dotted-dashed-and-double-borders
   (let ((browser (open-test-browser
                   "<!doctype html><body style='margin:0'>

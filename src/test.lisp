@@ -50,7 +50,8 @@
 (defun exit (code)
   (finish-output)
   #+sbcl (sb-ext:exit :code code :abort t)
-  #+clysm (js:call (js:global "process") "exit" code)
+  #+(and clysm (not clysm-native)) (js:call (js:global "process") "exit" code)
+  #+clysm-native (progn (finish-output) (sys::%exit code))
   #-(or sbcl clysm) (error "exit ~D" code))
 
 (defun run-tests-and-exit (&rest args)

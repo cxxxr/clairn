@@ -1,7 +1,7 @@
 #!/bin/sh
 # M5: the target sites are readable (with their images) and can be navigated:
 # links, scrolling, back and forward, on SBCL and clysm.
-#   scripts/check-m5 [sbcl|clysm]...
+#   scripts/check-m5 [sbcl|clysm|native]...
 # The navigation part prints what happened; scripts/check-window does the
 # same through real input events of the window.
 here=$(cd "$(dirname "$0")" && pwd)

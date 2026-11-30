@@ -62,7 +62,7 @@
     (canvas-draw-image canvas image -1 -1 2 2)
     (canvas-fill-mask canvas image -100 -100 300 300 255 0 0)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-clip-outside-the-canvas
   ;; a clip that lies outside the canvas draws nothing; one that lies
   ;; partly outside draws the part inside
@@ -77,7 +77,7 @@
       (canvas-pop-clip canvas)
       (check-painted canvas rect #xFF0000))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-layer-outside-the-canvas
   ;; a semi-transparent layer outside the canvas (it did run past the end
   ;; of the pixels when it lay to the right of the canvas)
@@ -93,7 +93,7 @@
         (unless radii
           (check-painted canvas rect #xFF0000))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-layer-in-a-clip-outside-the-canvas
   ;; a layer inside a clip that lies past an edge
   (dolist (rect +offside-rects+)
@@ -110,7 +110,7 @@
                                           c)
                                         0 0)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-draw-transformed-rotates
   ;; a group turned by 90 degrees about the point 20, 15: the rectangle
   ;; 20..30 x 13..17 lands on 18..22 x 15..25, pixel for pixel; outside it
@@ -134,7 +134,7 @@
             (return-from canvas-draw-transformed-rotates)))))
     (is t)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-draw-transformed-keeps-transparency
   ;; what the group draws with alpha is blended over the canvas, as when
   ;; drawn without the transform (a mirror here)
@@ -149,7 +149,7 @@
     (is-equal (pixel plain 5 5) (pixel mirrored 5 5))
     (is-equal (pixel plain 0 0) (pixel mirrored 0 0))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-layer-with-a-gradient-mask
   ;; what is drawn in a masked layer is kept by the gradient's alpha: all
   ;; of it on the left, none of it on the right
@@ -167,7 +167,7 @@
     (is (> (ldb (byte 8 8) (pixel canvas 39 10)) 245))
     (is (= (ldb (byte 8 16) (pixel canvas 39 10)) 255))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest canvas-layer-with-mask-layers
   ;; two layers: an opaque white one clipped to the left half, under one
   ;; that is opaque everywhere, put on it with subtract (luminance of

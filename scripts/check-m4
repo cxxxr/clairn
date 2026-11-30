@@ -1,7 +1,7 @@
 #!/bin/sh
 # M4: the target pages are shown in a window and are readable (text, images
 # and links all shown, nothing overlapping or cut off), on SBCL and clysm.
-#   scripts/check-m4 [sbcl|clysm]...
+#   scripts/check-m4 [sbcl|clysm|native]...
 here=$(cd "$(dirname "$0")" && pwd)
 [ $# = 0 ] && set -- sbcl clysm
 status=0

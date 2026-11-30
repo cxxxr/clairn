@@ -1,7 +1,7 @@
 #!/bin/sh
 # The window itself, driven by real input events (SDL events on SBCL, DOM
 # events in the Electron shell on clysm): scroll, click a link, go back.
-#   scripts/check-window [sbcl|clysm]...
+#   scripts/check-window [sbcl|clysm|native]...
 # Writes screenshots of the window to $TMPDIR/clairn-window/.
 here=$(cd "$(dirname "$0")" && pwd)
 out=${TMPDIR:-/tmp}/clairn-window
@@ -10,8 +10,8 @@ mkdir -p "$out"
 for impl in "$@"; do
   echo "== $impl"
   steps="shot $out/$impl-1-top.png; wheel 2; shot $out/$impl-2-scrolled.png; click 450 422; shot $out/$impl-3-article.png; key left alt; shot $out/$impl-4-back.png"
-  if [ "$impl" = sbcl ]; then
-    SDL_VIDEODRIVER=dummy CLAIRN_WINDOW_TEST="$steps" "$here/clairn-sbcl" open https://text.npr.org/
+  if [ "$impl" != clysm ]; then
+    SDL_VIDEODRIVER=dummy CLAIRN_WINDOW_TEST="$steps" "$here/clairn-$impl" open https://text.npr.org/
   else
     CLAIRN_WINDOW_TEST="$steps" "$here/clairn-clysm" open https://text.npr.org/
   fi

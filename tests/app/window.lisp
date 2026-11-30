@@ -67,7 +67,7 @@
        (clairn-app/script:run-browser-script url commands :width 800 :height 600))
      #\Newline)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest record-frames-prints-what-the-window-shows
   ;; scripts/explore.py reads these lines: a box with position: sticky is
   ;; at the top of the page area after a scroll, in every picture
@@ -83,7 +83,7 @@
     (dolist (frame frames)
       (is (search "\"nav#side\",0,0,800,50]" frame)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest record-frames-names-an-element-the-same-in-each-picture
   ;; an element inserted before a box does not take the box's index
   ;; (scripts/explore.py matches the boxes of the pictures by it: the
@@ -100,7 +100,7 @@
     ;; the first p.x is pushed down by the new one, and keeps its index
     (is (search (format nil "[~A,\"p.x\",0,20,800,20]" index) (car (last frames))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest record-frames-lets-the-scripts-finish-before-the-next-command
   ;; the pictures are taken for a while; then the page runs until its
   ;; scripts are idle, so that the next command sees the page they built
@@ -109,7 +109,7 @@
                 '("record-frames on" "click-on #b" "print-title"))))
     (is (member "title done" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest downloads-are-saved-and-the-page-stays
   ;; as Chrome: a link with the download attribute, and a response that
   ;; cannot be shown, save the file in the downloads directory; the page
@@ -138,7 +138,7 @@
         (handler-case (delete-file path) (error () nil)))
       #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest frames-show-and-download-responses-as-chrome
   ;; as Chrome: a frame shows text in a <pre> (its tags were parsed as
   ;; HTML) and an image in the image document of a frame (at the top left,
@@ -186,7 +186,7 @@
          (clairn.css:*device-pixel-ratio* 1d0))
      ,@body))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest ctrl-plus-zooms-the-page-as-chrome
   ;; as Chrome: each Ctrl+plus goes to the next zoom (110 %, 125 %), the
   ;; viewport in CSS px shrinks, devicePixelRatio and the media queries
@@ -221,7 +221,7 @@
                                             "[innerWidth, innerHeight, devicePixelRatio].join(' ')"))
         (press-key browser :|0| :ctrl t)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest backspace-and-the-mouse-buttons-go-back-and-forward
   ;; the shortcuts of the application: Backspace (that the page did not
   ;; take) goes back, Shift+Backspace forward; the "back" and "forward"
@@ -242,7 +242,7 @@
       (clairn.browser::browser-run-loop browser)
       (is-equal "two" (text)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-page-that-takes-ctrl-plus-is-not-zoomed
   (with-fresh-zooms
     (let ((browser (open-test-browser
@@ -250,7 +250,7 @@
       (press-key browser :+ :ctrl t)
       (is-equal "1" (browser-js browser "devicePixelRatio")))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest the-zoom-is-kept-for-the-host-and-resize-fires
   ;; the zoom stays with the host (here the "" of data: URLs) for the next
   ;; page; the page gets a resize event
@@ -265,7 +265,7 @@
       (press-key browser :|0| :ctrl t)
       (is-equal 0 (hash-table-count clairn-app/zoom:*host-zooms*)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest clicks-and-drawing-follow-the-zoom
   ;; at 200 % the box at 100,100 (CSS px) is drawn at 200,200 of the page
   ;; area, and a click there hits it
@@ -284,7 +284,7 @@
       (is-equal "1" (browser-js browser "d.textContent"))
       (press-key browser :|0| :ctrl t))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest zoomed-pages-choose-images-by-device-pixel-ratio
   ;; at 200 % (#157): the 2x candidate of srcset is loaded (load fires
   ;; again) and is its natural size over 2; image-set() too
@@ -311,7 +311,7 @@
         (is-equal #xffffff (window-pixel browser 210 (+ 100 90)))
         (press-key browser :|0| :ctrl t)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest zoomed-out-pages-keep-the-loaded-srcset-candidate
   ;; as Chrome (#179): back at 100 %, the 2x candidate that is loaded is
   ;; kept (it is not loaded again, and currentSrc stays)
@@ -334,7 +334,7 @@
         (is-equal #x000080 (window-pixel browser 95 45))
         (is-equal #xffffff (window-pixel browser 105 45))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest zoomed-pages-rasterize-svg-at-the-zoomed-size
   ;; at 200 % (#158): inline SVG, an SVG file in an img, a background and
   ;; a mask are rasterized at 80 window px for their 40 px, as Chrome
@@ -376,7 +376,7 @@
       (app-event browser (list :mouse-up x y button ctrl shift nil nil)))
     (clairn.browser::browser-run-loop browser)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-blank-link-opens-a-new-tab
   ;; target=_blank opens the page in a new tab in front, after the tab of
   ;; the link, which stays; it has no opener (as Chrome: _blank is
@@ -396,7 +396,7 @@
     ;; closing the tab that #c opened goes back to the tab that opened it
     (is (member "tab 1 *" lines :test (lambda (a b) (clairn.util:string-prefix-p a b))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest window-open-from-a-click-opens-a-tab-with-an-opener
   ;; window.open in a click: a tab whose opener is the page; its document
   ;; may be written to (about:blank, same origin); window.close() closes
@@ -417,7 +417,7 @@
     (is (eq browser (active-tab browser)))
     (is-equal "true" (browser-js browser "String(w.closed)"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-link-clicked-with-ctrl-or-the-middle-button-is-not-followed
   ;; as Chrome: the page stays (the link opens in a new tab); a click
   ;; follows it (tests/browser/window.lisp: other-buttons-and-modifier-keys)
@@ -428,7 +428,7 @@
                   "click 10 60" "eval location.hash"))))
     (is-equal '("none" "none" "#x") (remove "" lines :test #'string=))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest ctrl-or-middle-click-opens-a-link-in-a-background-tab
   ;; Ctrl+click and a middle click open the link in a tab behind (the
   ;; page stays); Shift+click opens it in front; a base target applies
@@ -460,7 +460,7 @@
     (mouse-click browser "#s")
     (is-equal '("data:text/html,S*" "data:text/html,A") (tab-urls browser))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest a-form-with-a-target-is-sent-in-a-new-tab
   (let ((browser (open-test-browser
                   "<form id=f action='data:text/html,sent' target=_blank><button id=go>go</button></form>")))
@@ -468,7 +468,7 @@
     (is-equal 2 (length (tab-urls browser)))
     (is (search "data:text/html,sent" (second (tab-urls browser))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest requests-of-a-frame-are-of-the-top-level-site
   ;; SameSite: the requests of a frame of another site are cross-site (the
   ;; site for cookies is the top-level document's), those of a frame of the
@@ -506,7 +506,7 @@
             (handler-case (delete-file path) (error () nil)))
           #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest downloads-are-named-as-chrome
   ;; as Chrome (#128): a name from the URL, the download attribute or
   ;; "download" gets the extension of the type when it has none; one from a
@@ -548,7 +548,7 @@
               (handler-case (delete-file path) (error () nil)))
             #+sbcl (handler-case (sb-ext:delete-directory dir) (error () nil))))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-images-in-segments-on-zoomed-pages
   ;; at 200 %, the images between the shapes and the clips are scaled too
   (flet ((page-pixel (browser x y)

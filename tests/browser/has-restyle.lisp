@@ -12,7 +12,7 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
 :is(.wrap) a:not(:has(i)) > b { color: rgb(1, 2, 3) }
 </style>")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun has-restyle-page (body)
   (let ((page (clairn.browser:load-page
                (test-data-url (clairn.util:concat *has-restyle-sheet* body))
@@ -20,7 +20,7 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
     (clairn.browser::page-flush page)
     page))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun has-restyle-colors (page)
   "The color of every element of PAGE with an id, as (id . color)."
   (let ((colors '()))
@@ -33,7 +33,7 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
               colors)))
     (nreverse colors)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun has-restyle-check (page script)
   "Run SCRIPT in PAGE and flush: whether the restyle was not of the whole
 document, and whether the colors are those of a whole restyle."
@@ -44,7 +44,7 @@ document, and whether the colors are those of a whole restyle."
       (clairn.browser::restyle-page page)
       (values (not full) (equal incremental (has-restyle-colors page)) incremental))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest has-restyle-touches-only-related-changes
   (let ((clairn.script:*console-to-stderr* nil)
         (body "<div class=card id=c><span id=s>x</span></div><div class=other id=o></div>

@@ -8,7 +8,7 @@
 (defparameter *image-rect-js*
   "[...document.images].map(i => { const r = i.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.width) + 'x' + Math.round(r.height); }).join(' ')")
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest broken-image-icon-before-alt-text
   ;; an inline-block 16px wider than the text, on the line of the text;
   ;; its width and height attributes do not count; right to left, the
@@ -29,7 +29,7 @@
     ;; right to left: at the right end of the line
     (is-equal #xA3A3A3 (page-pixel browser 784 40))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest broken-image-keeps-its-size-in-quirks-mode
   ;; in quirks mode a width or a height is kept (one gives the other), in
   ;; a 1px silver frame; smaller than 18px, without the frame and the icon

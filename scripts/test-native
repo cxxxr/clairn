@@ -1,0 +1,12 @@
+#!/bin/sh
+# Run tests as a native program of clysm:  scripts/test-native [SYSTEM]   (default: clairn/tests)
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cd "$root" || exit 1
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+system=${1:-clairn/tests}
+out=$root/build/test-native-$(echo "$system" | tr / -)
+mkdir -p build
+"$CLYSM" build --target native --asd "$root/clairn.asd" --system "$system" \
+  --eval '(clairn.test:run-tests-and-exit)' -o "$out" || exit 1
+exec "$out"

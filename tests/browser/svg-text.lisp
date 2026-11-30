@@ -31,7 +31,7 @@
           (pushnew y rows))))
     (values columns rows)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-in-a-scaled-group
   (let ((image (badge-image)))
     (is image)
@@ -48,7 +48,7 @@
       (is (<= 4 (reduce #'min rows)))
       (is (<= (reduce #'max rows) 15)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest images-without-sdl-image-are-not-decoded
   ;; without SDL2_image an image is not decoded (NIL, a broken image); the
   ;; call failed with the error of the foreign library, and the later
@@ -60,7 +60,7 @@
       (is (null (clairn.platform:decode-image octets)))
       (is (null (clairn.platform:decode-svg octets 100 20))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-attributes
   (let ((style (clairn.browser::make-svg-text-style)))
     (is-equal '(0.1d0 0d0 0d0 0.1d0 0d0 0d0) (clairn.browser::svg-transform "scale(.1)"))
@@ -81,7 +81,7 @@
 (defun svg-js (browser source)
   (clairn.browser.tests::browser-js browser source))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-size-attributes-are-css-lengths
   ;; width="1em" was read as 1 px (react-icons, note.com's icons)
   (let ((browser (open-svg-page
@@ -89,7 +89,7 @@
     (is-equal "24 24 32 24 30 38 100 20"
               (svg-js browser "[a, b, c, d].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.width) + ' ' + Math.round(r.height) }).join(' ')"))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-view-box-keeps-its-aspect-ratio
   ;; the picture was stretched to the box: preserveAspectRatio (xMidYMid
   ;; meet by default) places the viewBox in it
@@ -110,7 +110,7 @@
       (is (black 40 160))
       (is (not (black 60 160))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest nested-svg-and-symbol-viewports
   ;; a nested <svg> and a <symbol> used with a size map their viewBox to
   ;; their viewport (the rasterizer read the nested viewBox as the root's)
@@ -124,7 +124,7 @@
       (is (not (black 75 175)))
       (is (not (black 25 125))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest nested-svg-viewports-clip-their-content
   ;; a nested <svg> and a used <symbol> clip their content to their
   ;; viewport (overflow: hidden), unless overflow is visible; what follows
@@ -148,7 +148,7 @@
       (is (not (black 45 245)))
       (is (not (black 95 295))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest nested-svg-viewports-in-svg-files
   ;; an SVG file with a nested <svg>: the rasterizer read the nested
   ;; viewBox as the root's and drew nothing after it
@@ -166,7 +166,7 @@
         (is-equal 0 (ldb (byte 8 24) (pixel 90 90)))
         (is-equal #xffff0000 (pixel 50 50))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-with-a-percentage-max-width-is-compressible
   ;; jp.mercari.com's logo: the svg is 182 px by its attribute in a link
   ;; of 110 px; with max-width: 100% it contributes no min-content width,
@@ -213,7 +213,7 @@ ones), with how many there are; NIL when there are none."
                       thereis (let ((p (image-pixel image x y)))
                                 (and (> (ldb (byte 8 24) p) 128) (< (ldb (byte 8 8) p) 128))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-position-lists
   ;; x="10 40 70" places each character (the text was not drawn: the list
   ;; was not a length); rotate's last value is for the rest
@@ -234,7 +234,7 @@ ones), with how many there are; NIL when there are none."
     (is (region-inked-p image 88 34 110 52))
     (is (not (region-inked-p image 30 0 48 60)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-rotated-glyphs
   ;; a glyph turned by rotate="90" or by a rotate() transform is drawn
   ;; turned (it was drawn upright)
@@ -250,7 +250,7 @@ ones), with how many there are; NIL when there are none."
         (is (< (first turned) (second turned)))
         (is (< (first transformed) (second transformed)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-length-with-spacing-and-glyphs
   ;; lengthAdjust="spacingAndGlyphs" stretches the glyphs to textLength
   ;; (it was left as it was)
@@ -265,7 +265,7 @@ ones), with how many there are; NIL when there are none."
       ;; the glyphs are wider, not only further apart
       (is (> (fifth stretched) (* 2 (fifth spacing)))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-gradient-fill
   ;; fill="url(#g)" on text paints the gradient over its box (the text was
   ;; not drawn)
@@ -284,7 +284,7 @@ ones), with how many there are; NIL when there are none."
             (is (> (ldb (byte 8 16) left) (ldb (byte 8 0) left)))
             (is (< (ldb (byte 8 16) right) (ldb (byte 8 0) right)))))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-style-elements-style-shapes-and-text
   ;; the rules of a <style> in an SVG file and in an inline <svg> (it was
   ;; ignored: the rasterizer reads attributes only)
@@ -297,7 +297,7 @@ ones), with how many there are; NIL when there are none."
   (let ((browser (open-svg-page "<body style='margin:0'><svg width=100 height=50 style='display:block'><style>.c { fill: #00ff00 }</style><rect class=c width=50 height=50 /></svg>")))
     (is-equal #x00ff00 (logand (svg-pixel browser 25 25) #xffffff))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-filters-on-shapes-and-text
   ;; a filter is applied to the shapes and text of its element (it was
   ;; ignored, and the text under it was not drawn)
@@ -324,7 +324,7 @@ ones), with how many there are; NIL when there are none."
     (is-equal #x00ff00 (logand (svg-pixel browser 53 25) #xffffff))
     (is-equal #xffffff (logand (svg-pixel browser 60 25) #xffffff))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-filter-primitives-and-subregions
   ;; the subregion (x y width height) of a primitive clips its result
   (let ((image (svg-file-image "width='100' height='100'><filter id='f' x='0' y='0' width='1' height='1'><feFlood flood-color='#00ff00' x='20' y='20' width='40' height='30'/><feComposite in2='SourceGraphic'/></filter><rect width='100' height='100' fill='#f00' filter='url(#f)'/></svg>")))
@@ -367,7 +367,7 @@ ones), with how many there are; NIL when there are none."
       (is (< (abs (- (at 12.5d0 17.25d0) (at 12.5d0 57.25d0))) 1d-9))
       (is (> (abs (- (at 12.5d0 17.25d0) (at 22.5d0 17.25d0))) 1d-6)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-stroke
   ;; stroke and stroke-width outline the glyphs (only the fill was drawn)
   (flet ((red-p (p) (and (> (ldb (byte 8 16) p) 200) (< (ldb (byte 8 8) p) 100)))
@@ -390,7 +390,7 @@ ones), with how many there are; NIL when there are none."
         (is (<= 2 (- (first filled) (first stroked)) 4))
         (is (<= 2 (- (third stroked) (third filled)) 4))))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-text-percentage-positions
   ;; x, y, dx and dy in % of the viewport (the text was put at 0)
   (let ((box (inked-box (svg-file-image "width='200' height='100'><text x='50%' y='50%' dx='5%' dy='10%' font-size='20'>I</text></svg>"))))
@@ -399,7 +399,7 @@ ones), with how many there are; NIL when there are none."
       (is (<= 110 (first box) 114))
       (is (<= 55 (fourth box) 61)))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest svg-css-transform-property
   ;; the CSS transform property of shapes and text (only the attribute
   ;; was read); it wins over the attribute
@@ -419,7 +419,7 @@ ones), with how many there are; NIL when there are none."
   (is-equal '(:standard)
             (clairn.browser::svg-ts-families (clairn.browser::make-svg-text-style))))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (defun svg-text-right-edge (family)
   "The rightmost column with a dark pixel of a line of i in FAMILY."
   (let ((browser (open-svg-page
@@ -430,7 +430,7 @@ ones), with how many there are; NIL when there are none."
                      thereis (< (ldb (byte 8 8) (svg-pixel browser x y)) 128))
             return x)))
 
-#-clysm
+#-(and clysm (not clysm-native))
 (deftest inline-svg-text-inherits-the-page-font
   ;; i is as wide as any letter in monospace and narrow in the others
   (is (> (svg-text-right-edge "monospace") (+ 20 (svg-text-right-edge "sans-serif")))))
