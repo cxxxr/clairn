@@ -813,8 +813,13 @@ to PARENT."
                        (add-child box (make-text-box (string (code-char #x200B))
                                                      (anonymous-style style)))))
                 (when (date-input-type element)
-                  (let ((width (date-input-width element (style-font style)
-                                                 (sref style +font-size+))))
+                  (let ((width (if (and (not (eq (sref style +container-type+) :normal))
+                                        (member :width (contained-axes style)))
+                                   ;; (as Chrome, the fields do not count under
+                                   ;; size containment)
+                                   0d0
+                                   (date-input-width element (style-font style)
+                                                     (sref style +font-size+)))))
                     (setf (box-min-content box) width
                           (box-max-content box) width)))
                 (when (html-element-named element "select")

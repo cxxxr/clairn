@@ -126,10 +126,10 @@ input[type=checkbox i], input[type=radio i] {
   width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border: initial;
   background-color: initial; cursor: default; box-sizing: border-box }
 input[type=radio i] { border-radius: 50%; margin: 3px 3px 0 5px }
-input[type=range i] { width: 129px; height: 16px; margin: 2px; padding: 0 }
+input[type=range i] { margin: 2px; padding: 0 }
 input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px solid buttonborder;
                       box-sizing: border-box; background-color: buttonface }
-input[type=file i] { width: 253px; height: 25px; padding: 0; white-space: pre; overflow: hidden }
+input[type=file i] { padding: 0; white-space: pre; overflow: hidden }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i],
 input[type=week i] {
   font-family: monospace; padding: 1px 0 1px 1px; border-width: 2px; white-space: pre;

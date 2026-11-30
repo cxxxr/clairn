@@ -840,10 +840,10 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
       ((eq (box-kind box) :ruby)
        (+ margin-top (or (box-baseline box) (box-height box))))
       ((and (null (box-pseudo box)) (html-element-named (box-node box) "input")
-            (member (control-input-type (box-node box)) '("checkbox" "radio" "color")
+            (member (control-input-type (box-node box)) '("checkbox" "radio" "color" "range")
                     :test #'string=))
-       ;; as Chrome: a checkbox or a radio button sits on the baseline (not
-       ;; its margin), a color input on the bottom of its swatch
+       ;; as Chrome: a checkbox, a radio button or a range sits on the baseline
+       ;; (not its margin), a color input on the bottom of its swatch
        (+ margin-top (box-height box)
           (if (string= (control-input-type (box-node box)) "color")
               (- (+ (box-border-bottom box) (box-padding-bottom box) 4d0))

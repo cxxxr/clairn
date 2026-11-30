@@ -3894,3 +3894,13 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   "<!doctype html><style>#w{width:100.1px;height:100.3px} #a{position:relative;top:10.01%;left:10.01%} #b{position:relative;bottom:10.5%} #c{position:relative;top:-2.5px} #e{position:sticky;top:10%}</style><div id=w><div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=e>e</div></div>")))
     (is-equal "10.0312px -10.0397px 10.0156px|-10.5312px 10.5156px 0px|-2.5px 2.5px 0px|56.3906px auto auto"
               (browser-js browser "[...'abce'].map(i => { const s = getComputedStyle(document.getElementById(i)); return [s.top, s.bottom, s.left].join(' ') }).join('|')"))))
+
+#-clysm
+(deftest size-containment-of-range-and-file-inputs
+  ;; as Chrome: a range and a file input have a natural size; under size
+  ;; containment their height is 0 and their width is kept, and a date
+  ;; input's fields do not count under inline-size containment
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div><input type=range id=r1 style='height:auto;width:auto'></div><div><input type=range id=r2 style='container-type:size'></div><div><input type=file id=f1></div><div><input type=file id=f2 style='container-type:size'></div><div><input type=range id=r3 style='container-type:size;height:16px'></div><div><input type=date id=d1 style='container-type:inline-size'></div>")))
+    (is-equal "129x16 129x0 253x25 253x0 129x16 5x25"
+              (browser-js browser "['r1','r2','f1','f2','r3','d1'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')"))))

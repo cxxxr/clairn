@@ -1,0 +1,16 @@
+<!doctype html><meta charset=utf-8><title>size containment of form controls</title>
+<style>body{font:16px sans-serif} div{margin:6px}</style>
+<!-- as Chrome: a range and a file input have a natural size (129x16, 253x25), not one
+     that the style sheet sets; under size containment their height is 0 and their
+     width is kept.  A date input's fields do not count under inline-size containment. -->
+<div><input type=range id=r1> <input type=range id=r2 style="height:auto;width:auto"> auto</div>
+<div><input type=range id=r3 style="container-type:size"> size</div>
+<div><input type=range id=r4 style="container-type:inline-size"> inline-size</div>
+<div><input type=range id=r5 style="container-type:size;height:16px"> size with a height</div>
+<div style="display:flex"><input type=range id=r6 style="container-type:size"> in flex</div>
+<div><input type=file id=f1> <input type=file id=f2 style="container-type:size"> size</div>
+<div><input type=file id=f3 style="container-type:inline-size"> inline-size</div>
+<div><input type=date id=d1 style="container-type:inline-size"> inline-size
+     <input type=date id=d2 style="container-type:size;padding:0"> size</div>
+<div><input type=checkbox style="container-type:size"> <input type=radio style="container-type:size">
+     <input type=color style="container-type:size"> <input style="container-type:size"></div>

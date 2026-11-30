@@ -95,8 +95,23 @@ its height, and its width under inline-size.)"
                                       :size)))))
          t)))
 
+(defun control-natural-size (box)
+  "The natural width and height of the content box of BOX when it is a
+range or a file input (as Chrome, they are not set by the style sheet: an
+automatic size is this one, and the height is 0 under size containment, the
+width is kept), else NIL."
+  (let ((node (box-node box)))
+    (when (and (null (box-pseudo box)) (html-element-named node "input"))
+      (let ((type (control-input-type node)))
+        (cond ((string= type "range") (values 129d0 16d0))
+              ((string= type "file") (values 253d0 25d0))
+              (t nil))))))
+
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."
+  (let ((natural (control-natural-size box)))
+    (when natural
+      (return-from compute-intrinsic-widths (values natural natural))))
   (when (size-contained-p box)
     ;; inline-size containment: sized as if it were empty
     (return-from compute-intrinsic-widths (values 0d0 0d0)))
