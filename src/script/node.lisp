@@ -187,8 +187,9 @@ and every frame below it, breadth first (no recursion)."
 (defun shadow-including-root (node)
   "The root of NODE, going on from a shadow root to its host."
   (let ((root (node-root node)))
-    (loop while (and (document-fragment-p root) (document-fragment-host root))
-          do (setf root (node-root (document-fragment-host root))))
+    (loop for host = (shadow-root-host root)
+          while host
+          do (setf root (node-root host)))
     root))
 
 (defun in-main-document-p (node)
@@ -305,7 +306,8 @@ and every frame below it, breadth first (no recursion)."
                            (eq name (load-time-value (intern-name "link"))))
                    (sheet-owner-disconnected n)))
                (when (eq n (window-focus window))
-                 (setf (window-focus window) nil))
+                 (setf (window-focus window) nil)
+                 (set-focus-ancestors window nil))
                (let ((frame (getf (node-plist n) :content-window)))
                  ;; the window of a removed frame goes (and its workers)
                  (when (and frame (not (window-closed frame)))

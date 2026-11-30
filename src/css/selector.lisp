@@ -14,7 +14,7 @@
           matches-csel-p matches-selector-list-p rule-selectors
           query-selector query-selector-all element-closest
           +state-hover+ +state-active+ +state-focus+ +state-target+ set-target-element
-          +state-focus-visible+ +state-checked+ +state-visited+
+          +state-focus-visible+ +state-checked+ +state-visited+ +state-focus-within+
           *quirks-mode* *scope-element* make-specificity
           csel-key))
 
@@ -25,6 +25,7 @@
 (defconstant +state-focus-visible+ 16)
 (defconstant +state-checked+ 32)
 (defconstant +state-visited+ 64)
+(defconstant +state-focus-within+ 128)  ; the focused element and its flat-tree ancestors
 
 (defun set-target-element (document element)
   "ELEMENT (NIL: none) is the target of DOCUMENT, which :target matches
@@ -397,13 +398,7 @@ NIL when it is not known or malformed."
       ((string= name "active") (state-test +state-active+))
       ((string= name "focus") (state-test +state-focus+))
       ((string= name "focus-visible") (state-test +state-focus-visible+))
-      ((string= name "focus-within")
-       (simple (lambda (e)
-                 (or (logtest (clairn.dom:element-state e) +state-focus+)
-                     (clairn.dom:do-descendants (d e nil)
-                       (when (and (clairn.dom:element-p d)
-                                  (logtest (clairn.dom:element-state d) +state-focus+))
-                         (return t)))))))
+      ((string= name "focus-within") (state-test +state-focus-within+))
       ((string= name "target") (state-test +state-target+))
       ((or (string= name "link") (string= name "any-link"))
        (simple (lambda (e) (and (link-element-p e) t))))

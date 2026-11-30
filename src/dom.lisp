@@ -43,7 +43,7 @@
    #:do-children #:do-descendants #:do-ancestors #:children #:child-elements
    #:child-count #:next-in-tree #:next-skipping-children #:contains-p
    #:first-element-child #:next-element-sibling #:previous-element-sibling
-   #:last-element-child #:node-root #:node-index #:connected-p
+   #:last-element-child #:node-root #:node-index #:connected-p #:shadow-root-host
    #:text-content #:set-text-content
    #:get-element-by-id #:get-elements-by-tag-name #:get-elements-by-class-name
    #:find-element #:find-elements #:parent-element
@@ -381,8 +381,20 @@
   (loop while (node-parent node) do (setf node (node-parent node)))
   node)
 
+(defun shadow-root-host (node)
+  "The host of NODE when it is a shadow root, or NIL (a template's content
+is a fragment with a host too, but not a shadow root)."
+  (and (document-fragment-p node)
+       (let ((host (document-fragment-host node)))
+         (and host (eq (getf (node-plist host) :shadow-root) node) host))))
+
 (defun connected-p (node)
-  (document-p (node-root node)))
+  "True when NODE is connected (DOM): its shadow-including root is a document."
+  (let ((root (node-root node)))
+    (loop for host = (shadow-root-host root)
+          while host
+          do (setf root (node-root host)))
+    (document-p root)))
 
 (defun contains-p (ancestor node)
   "True when NODE is ANCESTOR or one of its descendants."

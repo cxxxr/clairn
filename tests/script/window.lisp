@@ -227,6 +227,15 @@
     "var r = document.getElementById('h').attachShadow({mode: 'open'}); r.innerHTML = '<button part=btn disabled>a</button><button part=btn>b</button><span part=lbl x>c</span>'; var o = document.getElementById('o').attachShadow({mode: 'open'}); o.innerHTML = '<style>#i::part(in) { text-decoration-line: line-through; color: rgb(9, 9, 9) }</style><div id=i exportparts=\"a : outer-a, b, c:, in\"></div>'; o.getElementById('i').attachShadow({mode: 'open'}).innerHTML = '<style>span { color: rgb(200, 0, 0) }</style><span part=a>a</span><span part=b>b</span><span part=c>c</span><span part=in>in</span>'; var g = e => { var s = getComputedStyle(e); return [s.color, s.letterSpacing, s.wordSpacing, s.textDecorationLine].join(); }; [...r.children].map(g).join(';') + ' | ' + [...o.getElementById('i').shadowRoot.querySelectorAll('span')].map(g).join(';')"
     "rgb(0, 128, 0),normal,0px,none;rgb(0, 0, 0),normal,0px,none;rgb(0, 0, 0),2px,0px,none | rgb(1, 2, 3),normal,0px,none;rgb(200, 0, 0),normal,4px,none;rgb(200, 0, 0),normal,0px,none;rgb(9, 9, 9),normal,0px,underline"))
 
+(deftest shadow-focus-active-element
+  ;; focus() in a shadow tree: the element matches :focus, the hosts too
+  ;; and :focus-within goes up the flat tree (through the slot); the
+  ;; activeElement of the document is the host, of the shadow root the
+  ;; element (#196)
+  (js-all "<!doctype html><body><div id=h></div></body>"
+    "var h = document.getElementById('h'); var r = h.attachShadow({mode: 'open'}); r.innerHTML = '<style>button:focus { font-style: italic } div:focus-within { color: rgb(0, 128, 0) }</style><div id=w><button id=f>b</button></div><div id=sw><slot></slot></div>'; var f = r.getElementById('f'); f.focus(); var a = [r.activeElement && r.activeElement.id, document.activeElement.id, f.matches(':focus'), getComputedStyle(f).fontStyle, h.matches(':focus'), h.matches(':focus-within'), h.matches(':focus-visible'), getComputedStyle(r.getElementById('w')).color, document.body.matches(':focus-within')]; var l = document.createElement('button'); l.id = 'l'; h.appendChild(l); l.focus(); a.push(document.activeElement.id, r.activeElement, h.matches(':focus'), r.getElementById('sw').matches(':focus-within'), getComputedStyle(r.getElementById('w')).color); f.focus(); f.remove(); a.push(document.activeElement.tagName, h.matches(':focus'), h.matches(':focus-within')); a.join()"
+    "f,h,true,italic,true,true,false,rgb(0, 128, 0),true,l,,false,true,rgb(0, 0, 0),BODY,false,false"))
+
 (deftest shadow-part-pseudo-elements
   ;; a pseudo-element after ::part() is the pseudo-element of the part (#197)
   (js-all "<!doctype html><style>#h::part(a)::before { content: 'B'; color: rgb(255, 0, 0) } #h::part(a)::after { content: 'A' } #h::part(a):disabled::after { content: 'D' } #h::part(i)::placeholder { color: rgb(0, 128, 0) } #h::part(a)::part(b)::before { content: 'X' }</style><body><div id=h></div></body>"

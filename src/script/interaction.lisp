@@ -546,6 +546,7 @@ user last focused something with the pointer (and pressed no key since)."
               (logandc2 (element-state old)
                         (logior clairn.css:+state-focus+ clairn.css:+state-focus-visible+)))
         (when (in-main-document-p old) (invalidate :state old))
+        (set-focus-ancestors window nil)
         ;; as Chrome: a text field that loses the focus shows the start of
         ;; its value again
         (when (and (text-control-p old) (string= (element-local-name old) "input"))
@@ -563,6 +564,7 @@ user last focused something with the pointer (and pressed no key since)."
         (setf (element-state element)
               (logior (element-state element) clairn.css:+state-focus+
                       (if visible clairn.css:+state-focus-visible+ 0)))
+        (set-focus-ancestors window element)
         (when (text-control-p element)
           (setf (getf (node-plist element) :committed-value) (control-value element)))
         (when (selection-control-p element)
@@ -574,6 +576,46 @@ user last focused something with the pointer (and pressed no key since)."
                                     :fields (list "relatedTarget" (wrap old)))
         (fire-event element "focusin" :iface "FocusEvent" :bubbles t :composed t
                                       :fields (list "relatedTarget" (wrap old)))))))
+
+(defun shadow-hosts (node)
+  "The hosts of the shadow trees that NODE is in, innermost first."
+  (let ((hosts '()))
+    (loop for host = (shadow-root-host (node-root node))
+          while host
+          do (push host hosts)
+             (setf node host))
+    (nreverse hosts)))
+
+(defun set-focus-ancestors (window element)
+  "The focus is on ELEMENT now (NIL: nowhere): as Chrome (CSS Scoping), the
+hosts of the shadow trees that it is in match :focus, and it and its
+ancestors in the flat tree :focus-within."
+  (let ((old-hosts (wdata :focus-hosts window))
+        (old-chain (wdata :focus-chain window))
+        (hosts (and element (shadow-hosts element)))
+        (chain (and element (flat-tree-element-chain element))))
+    (flet ((change (e bit on)
+             (unless (eq (logtest (element-state e) bit) on)
+               (setf (element-state e) (if on
+                                           (logior (element-state e) bit)
+                                           (logandc2 (element-state e) bit)))
+               (when (in-main-document-p e) (invalidate :state e)))))
+      (dolist (e old-hosts)
+        (unless (member e hosts) (change e clairn.css:+state-focus+ nil)))
+      (dolist (e old-chain)
+        (unless (member e chain) (change e clairn.css:+state-focus-within+ nil)))
+      (dolist (e hosts) (change e clairn.css:+state-focus+ t))
+      (dolist (e chain) (change e clairn.css:+state-focus-within+ t)))
+    (setf (wdata :focus-hosts window) hosts
+          (wdata :focus-chain window) chain)))
+
+(defun retarget-to-root (node root)
+  "NODE retargeted against ROOT (DOM): NODE, or the host of the shadow tree
+that it is in, of the tree of ROOT; NIL when none is."
+  (loop while node
+        do (let ((r (node-root node)))
+             (when (eq r root) (return node))
+             (setf node (shadow-root-host r)))))
 
 (defun set-focus-start (node)
   "The sequential focus navigation starting point is NODE now (HTML): Tab
@@ -658,7 +700,8 @@ a frame shown so (up to the page)."
 (defun window-active-element (window)
   "document.activeElement of the document of WINDOW: its focused element;
 the iframe that the window with the focus is in; or the body."
-  (or (focused-element window)
+  (or (let ((focus (focused-element window)))
+        (and focus (retarget-to-root focus (window-document window))))
       (let ((focused (focused-window window)))
         (and (not (eq focused window)) (window-inside-p focused window)
              (do ((w focused (wdata :parent-window w)))
@@ -687,6 +730,31 @@ window gets blur and WINDOW focus."
   (loop while (and node (not (element-p node)))
         do (setf node (node-parent node)))
   node)
+
+(defun assigned-slot (root node)
+  "The slot of the shadow tree under ROOT that the child NODE of its host is
+assigned to (the first slot of its name), or NIL."
+  (let ((name (or (and (element-p node) (get-attribute node "slot")) "")))
+    (do-descendants (d root nil)
+      (when (and (html-named-p d "slot")
+                 (string= (or (get-attribute d "name") "") name))
+        (return d)))))
+
+(defun flat-tree-parent-element (node)
+  "The parent element of NODE in the flat tree: the slot it is assigned to,
+the host of the shadow root it is in, or its parent element."
+  (let ((parent (node-parent node)))
+    (cond ((null parent) nil)
+          ((shadow-root-host parent))
+          ((not (element-p parent)) nil)
+          ((let ((root (getf (node-plist parent) :shadow-root)))
+             (and root (assigned-slot root node))))
+          (t parent))))
+
+(defun flat-tree-element-chain (element)
+  "ELEMENT and its ancestors in the flat tree (as Chrome's :hover and :active)."
+  (loop for n = element then (flat-tree-parent-element n)
+        while (element-p n) collect n))
 
 (defun dispatch-mouse-event (window type node x y &key (button 0) (buttons 0) (detail 0)
                                                     related (bubbles t) (cancelable t)
