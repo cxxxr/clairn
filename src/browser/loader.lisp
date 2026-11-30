@@ -1328,7 +1328,14 @@ candidate's)."
                (string= (clairn.dom:element-local-name element) "video"))
           ;; the video itself is not decoded: its poster frame is shown
           (values (clairn.dom:get-attribute element "poster") 1d0)
-          (element-image-source element)) ; (media.lisp: srcset, <picture>)
+          ;; (media.lisp: srcset, <picture>; as Chrome, a candidate of a
+          ;; higher density that is loaded is kept)
+          (element-image-source
+           element
+           (lambda (src)
+             (let* ((url (element-src-url document src))
+                    (image (and url (gethash url *image-cache*))))
+               (and image (not (eq image :failed)))))))
     (values (element-src-url document src) density)))
 
 (defun element-src-url (document src)

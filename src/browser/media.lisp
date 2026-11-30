@@ -88,14 +88,21 @@ NIL) is the 1x candidate when there is none and no width descriptor."
       (push (cons src 1d0) result))
     (stable-sort (nreverse result) #'< :key #'cdr)))
 
-(defun best-srcset-candidate (srcset &optional sizes src)
+(defun best-srcset-candidate (srcset &optional sizes src loaded-p)
   "The URL of the candidate of SRCSET for the devicePixelRatio (the zoom of
 the page), and its density (image px per CSS px); NIL when it has none.
-As Chrome: the lowest density that is enough, else the highest."
+As Chrome: the lowest density that is enough, else the highest; but a
+higher density whose image is loaded already (the function LOADED-P of a
+URL as written is true) is kept: the image is not made worse (#179)."
   (let* ((candidates (srcset-candidate-densities srcset sizes src))
          (winner (or (find-if (lambda (c) (>= (cdr c) clairn.css:*device-pixel-ratio*))
                               candidates)
                      (lastcar candidates))))
+    (when (and winner loaded-p)
+      (let ((loaded (find-if (lambda (c)
+                               (and (> (cdr c) (cdr winner)) (funcall loaded-p (car c))))
+                             candidates :from-end t)))
+        (when loaded (setf winner loaded))))
     (and winner (values (car winner) (cdr winner)))))
 
 (defun picture-source (element)
@@ -124,17 +131,19 @@ that applies, or NIL."
                 (return (values (clairn.dom:get-attribute child "srcset")
                                 (clairn.dom:get-attribute child "sizes")))))))))))
 
-(defun element-image-source (element)
+(defun element-image-source (element &optional loaded-p)
   "The URL (as written) of the image that the img ELEMENT shows, and its
-density: image px per CSS px (of a srcset candidate)."
+density: image px per CSS px (of a srcset candidate).  LOADED-P: as for
+BEST-SRCSET-CANDIDATE."
   (multiple-value-bind (srcset sizes) (picture-source element)
     (multiple-value-bind (url density)
         (if srcset
-            (best-srcset-candidate srcset sizes)
+            (best-srcset-candidate srcset sizes nil loaded-p)
             (let ((srcset (clairn.dom:get-attribute element "srcset")))
               (and srcset
                    (best-srcset-candidate srcset (clairn.dom:get-attribute element "sizes")
-                                          (clairn.dom:get-attribute element "src")))))
+                                          (clairn.dom:get-attribute element "src")
+                                          loaded-p))))
       (if url
           (values url density)
           (values (clairn.dom:get-attribute element "src") 1d0)))))

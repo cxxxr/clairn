@@ -2550,6 +2550,29 @@ String(n)"))))
         (is-equal #xffffff (window-pixel browser 210 (+ 100 90)))
         (press-key browser :|0| :ctrl t)))))
 
+#-clysm
+(deftest zoomed-out-pages-keep-the-loaded-srcset-candidate
+  ;; as Chrome (#179): back at 100 %, the 2x candidate that is loaded is
+  ;; kept (it is not loaded again, and currentSrc stays)
+  (with-fresh-zooms
+    (let ((browser (open-test-browser
+                    (format nil "<body style='margin:0'><img id=i onload='n++' srcset='~A 1x, ~A 2x'>
+                                 <script>var n = 0</script>"
+                            (svg-rect-url "maroon" 100 50) (svg-rect-url "navy" 200 100)))))
+      (flet ((state () (browser-js browser "[n, i.naturalWidth, i.width,
+                                              /navy/.test(i.currentSrc)].join(' ')")))
+        (is-equal "1 100 100 false" (state))
+        (dotimes (k 5) (press-key browser :+ :ctrl t))
+        (clairn.browser::browser-run-loop browser)
+        (is-equal "2 100 100 true" (state))
+        (press-key browser :|0| :ctrl t)
+        (clairn.browser::browser-run-loop browser)
+        (is-equal "1" (browser-js browser "devicePixelRatio"))
+        (is-equal "2 100 100 true" (state))
+        ;; the image is drawn at its 100 x 50 px
+        (is-equal #x000080 (window-pixel browser 95 45))
+        (is-equal #xffffff (window-pixel browser 105 45))))))
+
 (defun drawn-image-widths (browser)
   "The widths in px of the images that the display list of BROWSER's page
 draws (those of :image and :mask items, and of masks of :layer items)."
