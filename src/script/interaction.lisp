@@ -298,7 +298,10 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
 ;;; gave its form controls are kept with its history entry; going back to
 ;;; the entry loads the page again and gives them back, in a task after
 ;;; DOMContentLoaded and without events.  Not for passwords, hidden inputs
-;;; and file inputs, nor with autocomplete=off.
+;;; and file inputs, nor with autocomplete=off.  The controls are matched as
+;;; Chrome's FormController does: by the signature of their form (not its
+;;; position, so that a form that the page has more or less the next time
+;;; does not shift the others), their name and type, and their order.
 
 (defun form-state-control-p (element)
   (and (html-named-p element "input" "select" "textarea")
@@ -311,24 +314,58 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                                  (and form (get-attribute form "autocomplete"))))))
          (not (and autocomplete (ascii-equal (strip-ascii-whitespace autocomplete) "off"))))))
 
+(defun form-state-control-type (element)
+  "The type of ELEMENT as the state of the form controls names it (as the
+type IDL attribute): an input's type, select-one, select-multiple, textarea."
+  (cond ((html-named-p element "input") (input-type element))
+        ((html-named-p element "select")
+         (if (has-attribute element "multiple") "select-multiple" "select-one"))
+        (t (element-local-name element))))
+
+(defun form-signature (form)
+  "As Chrome (FormSignature): the action URL of FORM without its query, and
+the names of its first two named controls whose state is kept."
+  (let* ((action (get-attribute form "action"))
+         (url (and action (resolve-url action (node-owner form))))
+         (parsed (and url (clairn.url:parse-url url)))
+         (names (loop with count = 0
+                      for control in (form-controls form)
+                      for name = (get-attribute control "name")
+                      while (< count 2)
+                      when (and name (plusp (length name)) (form-state-control-p control))
+                        collect name and do (incf count))))
+    (when parsed (setf (clairn.url:url-query parsed) nil))
+    (with-output-to-string (out)
+      (when parsed (write-string (clairn.url:url-string parsed) out))
+      (write-string " [" out)
+      (dolist (name names) (write-string name out) (write-char #\Space out))
+      (write-string "]" out))))
+
 (defun form-state-controls (document)
-  "The controls of DOCUMENT whose state is kept, each with its key: the
-position of its form, its name, its kind and how many came before it with
-the same of these."
-  (let ((forms '()) (counts '()) (result '()))
-    (do-descendants (d document)
-      (when (element-p d)
-        (when (html-named-p d "form") (push d forms))
-        (when (form-state-control-p d)
-          (let* ((form (control-form d))
-                 (key (list (if form (or (position form forms) -1) -1)
+  "The controls of DOCUMENT whose state is kept, each with its key, as
+Chrome matches them: the key of its form (its signature and how many forms
+before it had the same, or \"No owner\"), its name, its type and how many
+came before it with the same of these."
+  (let ((form-keys '()) (signatures '()) (counts '()) (result '()))
+    (flet ((form-key (form)
+             (cond ((null form) "No owner")
+                   ((cdr (assoc form form-keys)))
+                   (t (let* ((signature (form-signature form))
+                             (entry (or (assoc signature signatures :test #'string=)
+                                        (car (push (cons signature 0) signatures))))
+                             (key (format nil "~A #~D" signature (cdr entry))))
+                        (incf (cdr entry))
+                        (push (cons form key) form-keys)
+                        key)))))
+      (do-descendants (d document)
+        (when (and (element-p d) (form-state-control-p d))
+          (let* ((key (list (form-key (control-form d))
                             (or (get-attribute d "name") "")
-                            (if (html-named-p d "input") (input-type d) (element-local-name d))))
-                 (count (or (cdr (assoc key counts :test #'equal)) 0)))
-            (if (assoc key counts :test #'equal)
-                (incf (cdr (assoc key counts :test #'equal)))
-                (push (cons key 1) counts))
-            (push (cons (append key (list count)) d) result)))))
+                            (form-state-control-type d)))
+                 (entry (or (assoc key counts :test #'equal)
+                            (car (push (cons key 0) counts)))))
+            (push (cons (append key (list (cdr entry))) d) result)
+            (incf (cdr entry))))))
     (nreverse result)))
 
 (defun control-state (element)

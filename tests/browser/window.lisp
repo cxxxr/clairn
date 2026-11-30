@@ -2111,3 +2111,21 @@ String(n)"))))
               (browser-js browser "a.style.opacity = '0.5'; getComputedStyle(p).color + ' ' + getComputedStyle(a).opacity"))
     (is-equal nil (getf (clairn.browser::page-timings page) :style))
     (is (getf (clairn.browser::page-timings page) :style-part))))
+
+#-clysm
+(deftest form-state-is-matched-by-the-signature-of-the-form
+  ;; as Chrome: a control gets the state of the control of the same name and
+  ;; type in the form of the same signature (its action without the query,
+  ;; the names of its first two controls, how many forms before it had the
+  ;; same), not in the form at the same position.  select-one and
+  ;; select-multiple are not the same type.  (Without the back/forward cache.)
+  (let* ((clairn.browser::*page-cache-limit* 0)
+         (browser (open-test-browser
+                  "<script>var k = history.length; if (k > 1) document.write('<form action=http://e.test/x><input name=q id=n></form><select name=s id=s0><option>a<option>b</select>')</script><form action='http://e.test/y?s=1'><input name=q id=q></form><form action='http://e.test/y?s=2'><input name=q id=q2></form><select name=s id=s multiple><option>a<option>b</select>")))
+    (browser-js browser "q.value = 'A'; q2.value = 'B'; s.options[1].selected = true; 1")
+    (clairn.browser:browser-navigate browser "data:text/html,other")
+    (clairn.browser::browser-run-loop browser)
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "2||A|B|a|true"
+              (browser-js browser "[k, n.value, q.value, q2.value, s0.value, s.options[1].selected].join('|')"))))
