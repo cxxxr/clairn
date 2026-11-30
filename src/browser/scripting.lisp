@@ -815,10 +815,11 @@ without its scroll-margin."
                         (values (page-scroll-x page) (page-scroll-y page)))
      :scroll-to (lambda (x y)
                   (let ((f (hook :scroll-to)))
+                    ;; (a page without a window: as far as its document
+                    ;; goes, with the scroll and scrollend events)
                     (if f
                         (funcall f x y)
-                        (setf (page-scroll-x page) (max 0d0 (coerce x 'double-float))
-                              (page-scroll-y page) (max 0d0 (coerce y 'double-float))))))
+                        (scroll-frame-page page x y))))
      :reveal (lambda (element &optional block inline (behavior :instant))
                (reveal-element page element :block block :inline inline :behavior behavior))
      :hit-test (lambda (x y)
@@ -1094,8 +1095,8 @@ either.  Those at the same depth are fetched together."
     page))
 
 (defun scroll-frame-page (page x y)
-  "Scroll the page of a frame to X, Y as far as its document goes, and fire
-scroll at it (as the top-level page does: SET-SCROLL).  True when it moved."
+  "Scroll the page of a frame (or one that no window shows) to X, Y as far
+as its document goes, and fire scroll at it (as the top-level page does: SET-SCROLL).  True when it moved."
   (unless (page-boxes page) (page-flush page))
   (let* ((boxes (page-boxes page))
          (old-x (page-scroll-x page)) (old-y (page-scroll-y page))

@@ -3576,3 +3576,16 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                 (test-data-url "<!doctype html><body style='height:3000px'><script>log = []; start = () => { onscroll = () => log.push('p' + scrollY); onscrollend = () => log.push('pe'); scrollTo(0, 30); log.push('sync'); setTimeout(() => log.push('t0'), 0); requestAnimationFrame(() => log.push('raf')); return '' }; var times = [], id2; requestAnimationFrame(t => { times.push(t); cancelAnimationFrame(id2) }); id2 = requestAnimationFrame(() => times.push('no')); requestAnimationFrame(t => times.push(t))</script>")
                 (list "wait 100" "eval start()" "wait 100" "eval log.join()" "eval String(times.length == 2 && times[0] == times[1])"))))
     (is-equal '("sync,t0,p30,pe,raf" "true") (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest a-page-without-a-window-gets-scroll-and-scrollend
+  ;; as Chrome: scrollTo of a page that no window shows (the eval command)
+  ;; goes as far as the document does, and scroll then scrollend come at
+  ;; the document (they did not come)
+  (let* ((clairn.script:*console-to-stderr* nil)
+         (page (clairn.browser:load-page-settled
+                (test-data-url "<!doctype html><body style='margin:0;height:3000px'><script>var log = ''; document.onscroll = () => log += 's'; document.onscrollend = () => log += 'e'; onscrollend = () => log += 'w'; scrollTo(0, 500); scrollTo(0, 1e6)</script>")
+                :width 800 :height 600)))
+    (is-equal "sew" (clairn.browser:page-eval page "log"))
+    (is-equal "2400" (clairn.browser:page-eval page "String(scrollY)"))))
+
