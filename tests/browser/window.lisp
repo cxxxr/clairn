@@ -1938,13 +1938,14 @@ shown as they end."
   ;; getKeyframes() of a CSS animation: a property that the keyframes at 0
   ;; or 1 do not give takes the value of the element, in the keyframe at
   ;; that offset or in one added (composite replace, the easing of the
-  ;; animation); a transform prints its functions.  Also before the
-  ;; animation starts.  As in Chrome
+  ;; animation); a transform prints its functions; each keyframe lists
+  ;; the properties in one order.  Also before the animation starts.  As
+  ;; in Chrome
   (let ((browser (open-test-browser
                   "<style>@keyframes fade{50%{opacity:0.25}} @keyframes c{to{left:10px}50%{opacity:0}} @keyframes t{50%{transform:translateX(10px) skew(1rad)}} #a{animation:fade 10s} #c{animation:c 10s steps(2);position:relative;left:3px} #t{animation:t 10s}</style><div id=a>a</div><div id=c>c</div><div id=t>t</div><script>var k=(e)=>e.getAnimations()[0].effect.getKeyframes().map(f=>Object.keys(f).map(p=>p+'='+f[p]).join(' ')).join('|');window.R=[k(a),k(c),k(t)]</script>")))
     (is-equal "offset=0 easing=ease composite=replace opacity=1 computedOffset=0|offset=0.5 easing=ease composite=auto opacity=0.25 computedOffset=0.5|offset=1 easing=ease composite=replace opacity=1 computedOffset=1"
               (browser-js browser "R[0]"))
-    (is-equal "offset=0 easing=steps(2) composite=replace opacity=1 left=3px computedOffset=0|offset=0.5 easing=steps(2) composite=auto opacity=0 computedOffset=0.5|offset=1 easing=steps(2) composite=auto left=10px opacity=1 computedOffset=1"
+    (is-equal "offset=0 easing=steps(2) composite=replace opacity=1 left=3px computedOffset=0|offset=0.5 easing=steps(2) composite=auto opacity=0 computedOffset=0.5|offset=1 easing=steps(2) composite=auto opacity=1 left=10px computedOffset=1"
               (browser-js browser "R[1]"))
     (is-equal "none|translateX(10px) skew(57.2958deg, 0deg)|none"
               (browser-js browser "R[2].split('|').map(s=>s.split('transform=')[1].split(' computed')[0]).join('|')"))))

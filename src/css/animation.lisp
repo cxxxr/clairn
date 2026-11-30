@@ -1541,7 +1541,7 @@ the keyframe at that offset, or in one added (composite replace)."
                                                                       computed)))))
                                             (keyframe-decls kf))))))
             (props (remove-if (lambda (prop) (discrete-index-p* (prop-index prop)))
-                              (nreverse names))))
+                              (reverse names))))
         (flet ((fill-end (offset at-end)
                  (let ((frame (if at-end
                                    (find offset frames :key #'first :test #'= :from-end t)
@@ -1563,6 +1563,14 @@ the keyframe at that offset, or in one added (composite replace)."
                                               (cons new frames))))))))))
           (fill-end 0d0 nil)
           (fill-end 1d0 t))
+        ;; (as Chrome: each keyframe lists its properties in one order,
+        ;; whichever keyframe gave them; here the order they first appear)
+        (let ((order (reverse names)))
+          (dolist (f frames)
+            (setf (fourth f)
+                  (stable-sort (copy-list (fourth f)) #'<
+                               :key (lambda (pair)
+                                      (or (position (car pair) order) 0))))))
         (mapcar (lambda (f)
                   (list (first f) (second f) (third f)
                         (mapcar (lambda (pair) (cons (prop-name (car pair)) (cdr pair)))
