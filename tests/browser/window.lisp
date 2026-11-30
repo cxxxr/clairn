@@ -2651,7 +2651,7 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
 
-;;; ---- the zoom of the page (Ctrl+plus, Ctrl+minus, Ctrl+0)
+;;; ---- the device pixel ratio (srcset, image-set)
 
 ;; (the SVG image of a W x H rectangle of COLOR, as a data: URL in the
 ;; HTML of TEST-DATA-URL: its escapes are escaped)

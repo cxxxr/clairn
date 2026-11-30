@@ -5,6 +5,10 @@
 # - Mallet (github.com/cxxxr/mallet), with the rules of .mallet.lisp, when
 #   mallet is on PATH; on FILE... only (the pre-commit hook passes the staged
 #   files), else on the whole tree.
+# - the core does not refer to the application (docs/architecture.md):
+#   no file of src/ or of tests/ (but tests/app/) names a package clairn-app/...,
+#   the system clairn/app or the directory app/, and no system of clairn.asd
+#   but clairn/app and clairn/app-tests depends on clairn/app.
 #   scripts/lint [FILE...]
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -17,7 +21,7 @@ cd "$(dirname "$here")" || exit 1
 names=$(sed -n '/(:export/,/))/p' src/util.lisp | grep -o '#:[^ )]*' | sed 's/#://')
 status=0
 for name in $names; do
-  hits=$(grep -rn --include='*.lisp' -E "\((defun|defmacro|deftype|defgeneric|defstruct) \(?$name[ )]" src tests |
+  hits=$(grep -rn --include='*.lisp' -E "\((defun|defmacro|deftype|defgeneric|defstruct) \(?$name[ )]" src app tests |
          grep -v '^src/util.lisp:' | grep -v '^tests/')
   if [ -n "$hits" ]; then
     echo "redefines clairn.util:$name:"
@@ -25,9 +29,25 @@ for name in $names; do
     status=1
   fi
 done
+# the core does not refer to the application
+hits=$(grep -rn -E 'clairn-app|clairn/app|(^|[^A-Za-z0-9_.-])app/' \
+         --include='*.lisp' --include='*.js' src tests | grep -v '^tests/app/')
+if [ -n "$hits" ]; then
+  echo "the core refers to the application (docs/architecture.md):"
+  echo "$hits"
+  status=1
+fi
+hits=$(awk '/^\(defsystem /{ name = $2 }
+            name != "\"clairn/app\"" && name != "\"clairn/app-tests\"" &&
+            /"clairn\/app"/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
+if [ -n "$hits" ]; then
+  echo "a system of the core depends on the application (docs/architecture.md):"
+  echo "$hits"
+  status=1
+fi
 if command -v mallet >/dev/null 2>&1; then
   # shellcheck disable=SC2086
-  mallet --no-color ${files:-src tests clairn.asd} || status=1
+  mallet --no-color ${files:-src app tests clairn.asd} || status=1
 else
   echo "lint: mallet is not on PATH; skipped (github.com/cxxxr/mallet)"
 fi

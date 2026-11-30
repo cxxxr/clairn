@@ -11,6 +11,9 @@ scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
 ```
 
+この 4 つはどれもアプリ(`clairn/app`)まで読む。`test-sbcl` と `test-clysm` の既定は `clairn/app-tests`(コアのテストも含む)、
+`clairn-sbcl` と `clysm-build` は実行ファイルと同じ `clairn/app`。コアだけを読むには `scripts/test-sbcl clairn/tests` のようにシステムを渡す。
+
 テストはリポジトリのルートで実行する(`tests/data/` を相対パスで読む)。
 
 ## 決まり
@@ -22,7 +25,7 @@ scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドし�
 - 入力は `(unsigned-byte 8)` のベクタで受け、`clairn.encoding` でデコードする。ストリームの external-format に頼らない。
 - 1 つのファイルが 1 つのパッケージを定義する形に部品ごとに移している(`clairn/encoding/decode` のようにパスから名前を付け、`clairn` は package-inferred-system)。決まりと進み具合は `docs/packages.md`。
 - 依存ライブラリは増やさない(今は SBCL だけ cl+ssl。圧縮は `src/compress/` に自前で書いている)。
-- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests` に加える。
+- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests` に加える(アプリのテストは `clairn/app-tests`)。
 - 名前の衝突に注意: テスト名は関数として定義されるので、CL のシンボル名(`labels` など)を使わない。
 - 区切りごとに main にコミットして push する。コミットメッセージは日本語。
 
@@ -34,6 +37,18 @@ scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドし�
 scripts/test-sbcl clairn/html-tests
 scripts/test-clysm clairn/html-tests
 ```
+
+**コアとアプリはディレクトリごと分かれている**(設計と進み具合は `docs/architecture.md`)。
+
+- コア: `src/`(システム `clairn` と部品)、テストは `tests/`(`tests/app/` を除く。`clairn/tests` など)。
+  Web の仕様の動き(取得、パース、DOM、CSS、レイアウト、描画、JavaScript と Web API、入力の扱い)だけを持つ。
+  単位は 1 つの閲覧の文脈(`clairn.browser:browser`)。画面のないコマンド(`fetch`、`screenshot`、`eval` など)は `src/main.lisp`。
+- アプリ: `app/`(システム `clairn/app`、パッケージ `clairn-app/<ファイル>`)、テストは `tests/app/`(`clairn/app-tests`)。
+  タブ、ツールバー、URL の欄、ブラウザのショートカット、倍率の保存、ダウンロードの一覧、ウィンドウのイベントループ、`open` コマンド。
+- 依存は「アプリ → コア」の一方向だけ。コアからアプリの関数を呼ばず、ページがコアの外のことを求めるときは
+  `embedder` のクロージャ(`src/browser/embedder.lisp`)を通す。`src/` と `tests/`(`tests/app/` 以外)に
+  `clairn-app/`、`clairn/app`、`app/` を書かない。`scripts/lint` がこれと `clairn.asd` の依存を検査する。
+- アプリの機能は人間の指示なしに足さない。
 
 ## スクリプティング
 

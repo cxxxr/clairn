@@ -116,5 +116,22 @@ F5)、ダウンロードの一覧、プロファイルの UI 的な部分(サイ
   コアには 1 つの文脈だけの便利な形(`browser-event` = `browser-page-event` + 落ち着くまで回す、`browser-draw`)を残す。
   タブ、倍率、ダウンロード、`open` の台本のテストは (b) で `tests/app/window.lisp`(`clairn/app-tests`)へ移した。
   `scripts/test-sbcl` と `scripts/test-clysm` の既定は `clairn/app-tests`(コアのテストも含む)。
-- [ ] (c) テストを分ける
-- [ ] (d) lint と CLAUDE.md
+- [x] (c) テストを分ける。(b) のあとの `tests/` を調べ、タブ、ツールバー、URL の欄、ショートカット、倍率の保存、
+  ダウンロードの一覧を前提にするテストは `tests/app/` のほかに残っていない(`scripts/test-sbcl clairn/tests` はアプリを読まずに通る)。
+- [x] (d) `scripts/lint` に依存の向きの検査を入れた(わざと `src/`、`tests/`、`clairn.asd` に参照を入れて落ちるのを確かめた)。
+  `CLAUDE.md` の「動かし方」と「システムの構成」に分け方を書いた。あわせて、コアに残っていたブラウザのショートカット
+  (Backspace と Shift+Backspace、マウスの「戻る」「進む」ボタン)をアプリへ移し(`app/tabs.lisp` の `key-fn`、
+  `app/window.lisp` の `tab-event`)、`src/browser/bench.lisp` が (b) で消えた `active-tab` を呼んでいたのを直した。
+
+### 残り(コアにあるが、アプリ寄りかもしれないもの)
+
+`src/browser/` を洗い出した結果。どれも今は動きを変えずに残し、必要になったら決める。
+
+- ダウンロードの保存先(`src/browser/loader.lisp` の `downloads-directory`: `$CLAIRN_DOWNLOADS`、`~/Downloads`)。
+  ファイルを保存すること自体はコア(Web の仕様の動き)だが、どこに置くかはプロファイルの決めごと。embedder に保存先を聞く形にできる。
+- cookie と localStorage の保存(`src/main.lisp` の `clairn.net:save-profile`、`$CLAIRN_PROFILE`)。Web の状態なのでコアに置いているが、
+  プロファイルの場所を決めるのはアプリ。
+- Ctrl/中ボタンのクリックでリンクを裏のタブに開くこと(`follow-link-without-scripts` が `open-fn` に `:background` を渡す)。
+  「新しい文脈で開く」までがコアで、それをタブにするのはアプリ。キーの割り当てはコアにある。
+- `src/platform/sbcl-window.lisp` の `zoom-key-p`(Ctrl+plus などを SDL のキーから作る)。プラットフォームのキーの変換なので残す。
+- 名前だけのもの: `src/browser/window.lisp` の `tab-run-loop` と、いくつかのコメントの「tab」。閲覧の文脈の意味で、改名はほかの担当とぶつかるので後で。

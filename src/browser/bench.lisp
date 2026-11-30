@@ -9,7 +9,7 @@
 (defun bench-frame (browser canvas event)
   "Handle EVENT as the window does and draw the window if it changed."
   (when (browser-event browser event)
-    (browser-draw (active-tab browser) canvas)))
+    (browser-draw browser canvas)))
 
 (defun bench-op (browser canvas op)
   "Do OP (a string, as the commands of RUN-BROWSER-SCRIPT) the way a user

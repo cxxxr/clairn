@@ -10,7 +10,7 @@
                 #:make-browser #:make-embedder #:browser-width #:browser-height
                 #:browser-scripting #:browser-live-animations #:browser-navigate
                 #:browser-navigate-soon #:browser-url #:browser-script-context #:browser-discard
-                #:browser-name #:browser-closed-p)
+                #:browser-name #:browser-closed-p #:browser-back #:browser-forward)
   (:import-from :clairn-app/zoom #:url-zoom #:zoom-key-command)
   (:export #:+toolbar-height+ #:tab #:tab-p #:tab-browser #:tab-set #:tab-url-text
            #:tab-url-focus #:tab-status #:tab-downloads #:tab-opener
@@ -57,8 +57,12 @@
    :url-changed-fn (lambda (browser) (setf (tab-url-text tab) (browser-url browser)))
    :zoom-fn (lambda (browser url) (declare (ignore browser)) (url-zoom url))
    :key-fn (lambda (browser name ctrl alt shift)
-             (declare (ignore shift))
-             (zoom-key-command browser name ctrl alt))
+             ;; the keys the page did not take: Ctrl+plus zooms, Backspace
+             ;; goes back and Shift+Backspace forward
+             (cond ((zoom-key-command browser name ctrl alt))
+                   ((eq name :backspace)
+                    (if shift (browser-forward browser) (browser-back browser))
+                    t)))
    :contexts-fn (lambda (browser)
                   (declare (ignore browser))
                   (mapcar #'tab-browser (tab-list tab)))))

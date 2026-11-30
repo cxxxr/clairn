@@ -139,7 +139,11 @@ shortcuts take theirs, the page (BROWSER-PAGE-EVENT) the rest."
                (progn (page) (toolbar-click tab x button))
                (let ((was-focused (tab-url-focus tab)))
                  (setf (tab-url-focus tab) nil)
-                 (or (page) was-focused)))))
+                 (case button
+                   ;; the "back" and "forward" mouse buttons
+                   (4 (page) (browser-back browser) t)
+                   (5 (page) (browser-forward browser) t)
+                   (t (or (page) was-focused)))))))
         (t (page))))))
 
 (defun window-event (set event)

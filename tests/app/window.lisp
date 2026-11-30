@@ -218,6 +218,27 @@
         (press-key browser :|0| :ctrl t)))))
 
 #-clysm
+(deftest backspace-and-the-mouse-buttons-go-back-and-forward
+  ;; the shortcuts of the application: Backspace (that the page did not
+  ;; take) goes back, Shift+Backspace forward; the "back" and "forward"
+  ;; buttons of the mouse (4 and 5) too
+  (let ((browser (open-test-browser "<p>one")))
+    (flet ((text () (browser-js browser "document.body.textContent")))
+      (clairn.browser:browser-navigate browser (test-data-url "<p>two"))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "two" (text))
+      (press-key browser :backspace)
+      (is-equal "one" (text))
+      (press-key browser :backspace :shift t)
+      (is-equal "two" (text))
+      (app-event browser '(:mouse-down 100 100 4))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "one" (text))
+      (app-event browser '(:mouse-down 100 100 5))
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "two" (text)))))
+
+#-clysm
 (deftest a-page-that-takes-ctrl-plus-is-not-zoomed
   (with-fresh-zooms
     (let ((browser (open-test-browser

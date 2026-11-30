@@ -4,7 +4,7 @@
 ;;;; This file knows nothing of the platform nor of the application:
 ;;;; BROWSER-PAGE-EVENT takes events (lists such as (:wheel dx dy) or
 ;;;; (:mouse-down x y button)) and BROWSER-DRAW-PAGE draws the page area of
-;;;; a canvas.  The application (app/) feeds it the events of its window.
+;;;; a canvas.  The application feeds it the events of its window.
 
 (in-package :clairn.browser)
 
@@ -1622,8 +1622,8 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
        ;; (above the page area: the application's)
        (setf (browser-press browser) nil)
        nil)
-      ((= button 4) (browser-back browser) t)       ; the "back" mouse button
-      ((= button 5) (browser-forward browser) t)
+      ;; (the "back" and "forward" mouse buttons: the application's)
+      ((member button '(4 5)) nil)
       ((progn (ensure-input-window browser) nil))
       ((and (= button 1) (browser-window browser) (select-list-click browser x y))
        (setf (browser-press browser) nil)
@@ -2469,7 +2469,6 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
                 (:page-up (by 0d0 (- page-step)))
                 (:home (by 0d0 -1d9))
                 (:end (by 0d0 1d9))
-                (:backspace (if shift (browser-forward browser) (browser-back browser)) t)
                 (t nil)))))))
       (t nil))))
 
