@@ -934,9 +934,23 @@ layout knows their sizes."
   ;; a scroll container may have scrolled: the sticky boxes in it follow
   (clairn.layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))
   (setf (page-paint-dirty page) nil)
-  (let ((clairn.paint:*image-for-url* #'cached-image)
-        (clairn.paint:*svg-image* #'svg-element-image)
-        (clairn.paint:*frame-items* #'frame-display-list)
-        (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image))
-    (setf (getf (page-data page) :display-list)
-          (clairn.paint:paint-document (page-boxes page)))))
+  (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
+         (clairn.paint:*image-for-url* #'cached-image)
+         (clairn.paint:*svg-image* #'svg-element-image)
+         (clairn.paint:*frame-items* #'frame-display-list)
+         (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
+         (clairn.paint:*progress-phase* (and live (progress-phase)))
+         (clairn.paint:*painted-indeterminate-progress* nil))
+    (prog1 (setf (getf (page-data page) :display-list)
+                 (clairn.paint:paint-document (page-boxes page)))
+      ;; an indeterminate progress bar moves: paint again in a moment
+      (setf (getf (page-data page) :moving-progress)
+            (and live clairn.paint:*painted-indeterminate-progress*))
+      (when (getf (page-data page) :moving-progress)
+        (schedule-animation-tick page 40)))))
+
+(defun progress-phase ()
+  "Where the piece of an indeterminate progress bar is now: from 0 to 1
+and back in 2 s."
+  (let ((p (/ (mod (clairn.platform:current-time-ms) 2000) 1000d0)))
+    (if (> p 1) (- 2 p) p)))

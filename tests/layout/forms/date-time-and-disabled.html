@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>date and time inputs, a drop-down select and disabled controls</title>
+<style>body{font:16px sans-serif} div{margin:6px}</style>
+<!-- a date or time input is as wide as its fields (in Japanese, the year with room
+     for six digits) and its calendar or clock; the size does not change with the value -->
+<div><input type=date> <input type=date value="2024-03-05"> <input type=time> <input type=time value="13:45:30"></div>
+<div><input type=datetime-local> <input type=month value="2024-11"> <input type=week> <input type=date style="font-size:20px"></div>
+<div><select><option>One<option>Twooooo</select> <select disabled><option>x</select> <input type=date disabled></div>
+<div><input disabled value=abc> <button disabled>B</button> <input type=submit disabled> <input type=checkbox disabled></div>

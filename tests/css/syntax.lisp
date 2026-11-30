@@ -304,6 +304,23 @@
                    :css ":root { color-scheme: dark }")))
     (is-equal "rgb(255, 255, 255)" (cv d "b" "color"))))
 
+(deftest disabled-controls-are-faded
+  ;; the user agent's colors for disabled controls, as Chrome's (a textarea
+  ;; is not here: its monospace font needs the canvas on clysm)
+  (let ((d (styled "<!doctype html><input id=a disabled><input id=b><button id=d disabled>b</button><select id=e disabled></select><input id=f type=checkbox disabled><div style='color-scheme: dark'><input id=g disabled><input type=submit id=h disabled></div>")))
+    (is-equal "rgba(239, 239, 239, 0.3)" (cv d "a" "background-color"))
+    (is-equal "rgb(84, 84, 84)" (cv d "a" "color"))
+    (is-equal "rgba(118, 118, 118, 0.3)" (cv d "a" "border-top-color"))
+    (is-equal "rgb(255, 255, 255)" (cv d "b" "background-color"))
+    (is-equal "rgba(16, 16, 16, 0.3)" (cv d "d" "color"))
+    (is-equal "rgba(239, 239, 239, 0.3)" (cv d "d" "background-color"))
+    (is-equal "rgb(128, 128, 128)" (cv d "e" "color"))
+    (is-equal "0.7" (cv d "e" "opacity"))
+    (is-equal "rgba(0, 0, 0, 0)" (cv d "f" "background-color"))
+    (is-equal "rgba(59, 59, 59, 0.3)" (cv d "g" "background-color"))
+    (is-equal "rgb(170, 170, 170)" (cv d "g" "color"))
+    (is-equal "rgba(19, 1, 1, 0.3)" (cv d "h" "background-color"))))
+
 (deftest computed-value-shapes
   (let ((d (styled "<!doctype html><div id=a>a</div><div id=b>b</div><input id=c type=checkbox>"
                    :css "#a { --x: #000; --y:  1.50  .5em ; box-shadow: inset 1px 2px 3px 4px red, 0 0 1px blue;

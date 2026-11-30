@@ -32,7 +32,8 @@
 (defpackage :clairn.paint
   (:use :cl :clairn.util :clairn.css :clairn.layout)
   (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image* #:*frame-items* #:*canvas-image*))
+           #:*image-for-url* #:*svg-image* #:*frame-items* #:*canvas-image*
+           #:*progress-phase* #:*painted-indeterminate-progress*))
 
 (in-package :clairn.paint)
 
@@ -47,6 +48,14 @@
 (defvar *frame-items* nil
   "A function of an iframe element: the display list of the document it
 shows, laid out for the content box of the iframe, or NIL.")
+
+(defvar *progress-phase* nil
+  "Where the moving piece of an indeterminate progress bar is: a number
+from 0 to 1 that goes up and down with the time, or NIL (a still picture).")
+
+(defvar *painted-indeterminate-progress* nil
+  "Set to true when an indeterminate progress bar was painted (its piece
+moves: the page is to be painted again soon).")
 
 (defvar *svg-image* nil
   "A function of an <svg> element, its style and the size in px that
@@ -332,7 +341,8 @@ instead of the 2px inset border."
          (native-appearance-p (box-style box))
          (eql (sref (box-style box) +-clairn-author-decorated+) 0)
          (member (control-input-type element)
-                 '("text" "search" "email" "url" "tel" "password" "number" "")
+                 '("text" "search" "email" "url" "tel" "password" "number" ""
+                   "date" "time" "datetime-local" "month" "week")
                  :test #'string=))))
 
 (defun paint-native-text-field (box style x y w h)
@@ -365,6 +375,53 @@ rounded rectangle and a 1px line around it (fainter when disabled)."
   (when (and (plusp w) (plusp h))
     (let ((r (min (/ h 2) (/ w 2))))
       (emit :rrect x y w h color (list r r r r)))))
+
+(defun stroke-line (x0 y0 x1 y1 pen color)
+  "A line from X0, Y0 to X1, Y1, PEN px wide (drawn as small squares along it)."
+  (let ((steps (max 1 (ceiling (* 3 (max (abs (- x1 x0)) (abs (- y1 y0))))))))
+    (loop for i from 0 to steps
+          do (emit :rect (- (+ x0 (* (- x1 x0) (/ i steps))) (/ pen 2))
+                   (- (+ y0 (* (- y1 y0) (/ i steps))) (/ pen 2))
+                   pen pen color))))
+
+(defun paint-select-arrow (x y w h color)
+  "The arrow of a drop-down select whose border box is X, Y, W, H: a
+chevron 9.5px from its right edge (as Chrome draws it)."
+  (let ((cx (+ x w -9.5d0)) (cy (+ y (/ h 2))))
+    (when (> w 12)
+      (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
+      (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color))))
+
+(defun paint-date-icon (box type x y color)
+  "The calendar (or for a time, the clock) at the end of the content box
+of the date or time input BOX (border box at X, Y), as Chrome's
+::-webkit-calendar-picker-indicator draws it."
+  (let* ((cx (+ x (box-border-left box) (box-padding-left box)))
+         (cy (+ y (box-border-top box) (box-padding-top box)))
+         (right (+ cx (box-content-width box)))
+         (middle (+ cy (/ (box-content-height box) 2)))
+         (time (string= type "time"))
+         (size (if time 14d0 (sref (box-style box) +font-size+)))
+         (ix (- right (if time 3 2) size))
+         (iy (- middle (/ size 2)))
+         (k (/ size 24)))
+    (when (> (box-content-width box) size)
+      (flet ((rect (x0 y0 x1 y1)
+               (emit :rect (+ ix (* k x0)) (+ iy (* k y0)) (* k (- x1 x0)) (* k (- y1 y0))
+                     color)))
+        (if time
+            (let ((r (* k 10)) (inner (* k 8)))
+              (emit :ring (+ ix (* k 2)) (+ iy (* k 2)) (* 2 r) (* 2 r) color
+                    (list r r r r)
+                    (list (+ ix (* k 4)) (+ iy (* k 4)) (* 2 inner) (* 2 inner)
+                          (list inner inner inner inner)))
+              (rect 11 7 12.5d0 13)
+              (stroke-line (+ ix (* k 11.9d0)) (+ iy (* k 12.6d0))
+                           (+ ix (* k 16.5d0)) (+ iy (* k 15.4d0)) (* k 1.45d0) color))
+            (progn
+              (rect 2 3 22 8)            ; the top, thick
+              (rect 2 8 4 23) (rect 20 8 22 23) (rect 4 21 20 23)
+              (rect 5 1 7 3) (rect 17 1 19 3)))))))
 
 (defun paint-check-mark (x y w h color)
   "The tick of a checked checkbox in the box X, Y, W, H (drawn as small
@@ -480,8 +537,11 @@ region, yellow in the suboptimal one, red beyond (HTML, 4.10.14)."
               (value (min max (max 0d0 (attribute-number element "value" 0d0)))))
          (pill x by (* w (/ value max)) bar (accent-color style))))
       (t
-       ;; indeterminate: a piece of the bar (that Chrome moves)
-       (pill (+ x (* w 0.3d0)) by (* w 0.2d0) bar (accent-color style))))))
+       ;; indeterminate: a fifth of the bar that goes to and fro (Chrome's
+       ;; LayoutThemeDefault::IndeterminateProgressValueRectFor)
+       (setf *painted-indeterminate-progress* t)
+       (let ((at (if *progress-phase* (* 0.8d0 w *progress-phase*) (* w 0.3d0))))
+         (pill (+ x at) by (* w 0.2d0) bar (accent-color style)))))))
 
 (defun paint-control (box x y)
   "What the browser draws for the form control BOX (border box at X, Y):
@@ -518,6 +578,8 @@ of a color input, the bars of progress and meter."
                       (circle (+ x 1) (+ y 1) (- d 2) (if disabled (gray 248) (gray 255)))))))
              ((string= type "range")
               (paint-range element style x y w h disabled))
+             ((member type '("date" "time" "datetime-local" "month" "week") :test #'string=)
+              (paint-date-icon box type x y (sref style +color+)))
              ((string= type "color")
               ;; a swatch in the button, 4px and 2px inside its padding
               (let ((sx (+ x (box-border-left box) (box-padding-left box) 2))
@@ -531,7 +593,9 @@ of a color input, the bars of progress and meter."
                   (emit :rect sx sy sw sh (gray 119))
                   (emit :rect (+ sx 1) (+ sy 1) (- sw 2) (- sh 2) color)))))))
         ((html-named element "progress" "meter")
-         (paint-bar element style x y w h))))))
+         (paint-bar element style x y w h))
+        ((and (html-named element "select") (not (listbox-rows element)))
+         (paint-select-arrow x y w h (sref style +color+)))))))
 
 (defun paint-listbox-option (box x y)
   "A selected option of a list box is drawn on gray (Chrome's selection

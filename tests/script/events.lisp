@@ -91,6 +91,31 @@
     (is-equal "c" (js w "[...document.querySelectorAll(':checked')].filter(e => e.localName == 'input').map(e => e.id).join()"))
     (is-equal "u" (js w "document.getElementById('c').checked = false; document.getElementById('u').checked = true; [...document.querySelectorAll('input:checked')].map(e => e.id).join()"))))
 
+(deftest list-box-ctrl-and-shift-clicks
+  ;; as Chrome: in a multiple list box a click chooses one option, Ctrl
+  ;; adds or takes away the option clicked, and Shift chooses the options
+  ;; from the last one clicked; without multiple, Ctrl and Shift do nothing more
+  (let* ((w (make-test-window "<!doctype html><body><select id=s multiple><option>A<option>B<option>C<option>D<option>E</select><select id=t size=3><option>x<option>y<option>z</select></body>"))
+         (document (clairn.script:window-document w))
+         (options (clairn.script::select-options (clairn.dom:get-element-by-id document "s")))
+         (single (clairn.script::select-options (clairn.dom:get-element-by-id document "t"))))
+    (js w "var log = []; s.addEventListener('change', () => log.push([...s.selectedOptions].map(o => o.text).join('')))")
+    (flet ((click (option &rest keys)
+             (apply #'clairn.script:user-click w option 5 5 keys)))
+      (click (nth 1 options))
+      (click (nth 3 options) :ctrl t)
+      (click (nth 4 options) :ctrl t)
+      (click (nth 3 options) :ctrl t)
+      (click (nth 2 options) :shift t)
+      (click (nth 0 options) :shift t :ctrl t)
+      (click (nth 2 options) :shift t :ctrl t)
+      (click (nth 2 options))
+      (is-equal "B,BD,BDE,BE,CD,ABCD,C" (js w "log.join()"))
+      (click (nth 0 single))
+      (click (nth 2 single) :ctrl t)
+      (click (nth 1 single) :shift t)
+      (is-equal "y" (js w "[...t.selectedOptions].map(o => o.text).join('')")))))
+
 (deftest listener-options
   (js-all "<!doctype html><body><div id=d></div></body>"
     "var d = document.getElementById('d'), out = []; window.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.addEventListener('touchstart', e => { e.preventDefault(); out.push(e.defaultPrevented) }); d.dispatchEvent(new Event('touchstart', {bubbles: true, cancelable: true})); out.join()" "true,true"

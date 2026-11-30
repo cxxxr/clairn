@@ -1412,3 +1412,61 @@ for (var i = 0; i < t.length; i++) {
   if (Math.abs(y - top) < 1) n++;
 }
 String(n)"))))
+
+#-clysm
+(deftest date-and-time-inputs-show-fields-and-an-icon
+  ;; as Chrome in Japanese: the fields with separators (placeholders when
+  ;; empty), as wide as the fields with room for a six-digit year, and a
+  ;; calendar (a clock for a time) drawn at the end
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><input type=date id=a><input type=date id=b value=2024-03-05><input type=time id=c value='13:45'><input type=week id=d value=bad><br><select id=s><option>One</select>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (is-equal " 年 /月/日" (clairn.layout::form-control-text (clairn.dom:get-element-by-id document "a")))
+      (is-equal "2024/03/05" (clairn.layout::form-control-text (clairn.dom:get-element-by-id document "b")))
+      (is-equal "13:45" (clairn.layout::form-control-text (clairn.dom:get-element-by-id document "c")))
+      (is-equal "----年第--週" (clairn.layout::form-control-text (clairn.dom:get-element-by-id document "d")))
+      (is-equal '("2024" "/" "03" "/" "05" " " "07" ":" "08" ":" "09")
+                (clairn.layout::date-input-fields "datetime-local" "2024-03-05T07:08:09"))
+      (is-equal '("2024" "年" "12" "月") (clairn.layout::date-input-fields "month" "2024-12"))
+      (is-equal '("--" ":" "--") (clairn.layout::date-input-fields "time" "25:00"))
+      ;; Chrome: 108.33 px and 71 px with the same fonts
+      (is (< (abs (- (clairn.layout:box-width (box "a")) (clairn.layout:box-width (box "b")))) 0.01))
+      (is (< 90 (clairn.layout:box-width (box "a")) 130))
+      (is (< 55 (clairn.layout:box-width (box "c")) 90))
+      ;; the calendar: its top is a dark band 2.5 px below the top of the
+      ;; content box, at its right end
+      (let* ((a (box "a"))
+             (x (round (- (clairn.layout:box-width a) 2 6.6)))
+             (y (+ 2 (round (/ (clairn.layout:box-height a) 2)) -5)))
+        (is (< (ldb (byte 8 8) (window-pixel browser x y)) 128)))
+      ;; the arrow of a drop-down select
+      (let* ((s (box "s"))
+             (top (+ (clairn.layout:box-y s)))
+             (x (round (- (clairn.layout:box-width s) 9.5)))
+             (y (round (+ top (/ (clairn.layout:box-height s) 2) 1))))
+        (is (< (ldb (byte 8 8) (window-pixel browser x y)) 128))
+        (is (> (ldb (byte 8 8) (window-pixel browser (- x 6) (- y 4))) 128))))))
+
+#-clysm
+(deftest an-indeterminate-progress-bar-moves
+  ;; the piece of an indeterminate progress bar goes to and fro with the
+  ;; time: where it is drawn follows *progress-phase*
+  (let* ((browser (open-test-browser "<body style='margin:0'><progress></progress><progress value=1></progress>"))
+         (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser))))
+    (flet ((piece-x (phase)
+             (let* ((clairn.paint:*progress-phase* phase)
+                    (clairn.paint:*painted-indeterminate-progress* nil)
+                    (items (clairn.paint:paint-document boxes))
+                    (piece (find-if (lambda (item)
+                                      (and (eq (svref item 0) :rrect)
+                                           (let ((c (svref item 5)))
+                                             (and (= (clairn.css:color-b c) 255)
+                                                  (= (clairn.css:color-g c) 117)))))
+                                    items)))
+               (is clairn.paint:*painted-indeterminate-progress*)
+               (svref piece 1))))
+      (is (< (piece-x 0) 1))
+      (is (< 120 (piece-x 1) 130))       ; 0.8 of 160 px
+      (is (< 60 (piece-x 0.5d0) 70)))
+    (let ((p (clairn.browser::progress-phase))) (is (<= 0 p 1)))))

@@ -87,13 +87,122 @@ selected attribute)."
         (clairn.dom:has-attribute option "selected")
         (eq state :yes))))
 
+;;; ---- date and time inputs
+;;;
+;;; Chrome (in Japanese, as navigator.language says) shows the fields of a
+;;; date or a time with separators, then a calendar or a clock icon.
+
+(defparameter +date-input-types+ '("date" "time" "datetime-local" "month" "week"))
+
+(defun date-input-type (element)
+  "The type of the input ELEMENT when it is a date or a time input, else NIL."
+  (and (html-element-named element "input")
+       (let ((type (control-input-type element)))
+         (and (member type +date-input-types+ :test #'string=) type))))
+
+(defun digits-at (value start end)
+  "The digits of VALUE from START to END (a string), or NIL."
+  (and (<= end (length value))
+       (loop for i from start below end always (digit-char-p (char value i)))
+       (subseq value start end)))
+
+(defun date-value-parts (value)
+  "YEAR MONTH DAY of a valid date string (yyyy-mm-dd, the year of four
+or more digits), or NIL."
+  (let ((dash (and value (position #\- value))))
+    (when (and dash (>= dash 4) (= (length value) (+ dash 6))
+               (char= (char value (+ dash 3)) #\-))
+      (let ((year (digits-at value 0 dash))
+            (month (digits-at value (+ dash 1) (+ dash 3)))
+            (day (digits-at value (+ dash 4) (+ dash 6))))
+        (and year month day
+             (<= 1 (parse-integer month) 12) (<= 1 (parse-integer day) 31)
+             (list year month day))))))
+
+(defun time-value-parts (value)
+  "HOUR MINUTE [SECOND] of a valid time string (hh:mm[:ss[.sss]]), or NIL."
+  (when (and value (>= (length value) 5) (char= (char value 2) #\:))
+    (let ((hour (digits-at value 0 2)) (minute (digits-at value 3 5)))
+      (when (and hour minute (< (parse-integer hour) 24) (< (parse-integer minute) 60))
+        (cond ((= (length value) 5) (list hour minute))
+              ((and (>= (length value) 8) (char= (char value 5) #\:)
+                    (digits-at value 6 8))
+               (list hour minute (subseq value 6 8))))))))
+
+(defun date-input-fields (type value)
+  "What a date or time input of TYPE with VALUE shows: a list of strings,
+the fields and the separators between them alternating (a field first)."
+  (flet ((date-part (parts)
+           (if parts
+               (list (first parts) "/" (second parts) "/" (third parts))
+               (list " 年 " "/" "月" "/" "日")))
+         (time-part (parts)
+           (cond ((null parts) (list "--" ":" "--"))
+                 ((third parts) (list (first parts) ":" (second parts) ":" (third parts)))
+                 (t (list (first parts) ":" (second parts))))))
+    (cond
+      ((string= type "date") (date-part (date-value-parts value)))
+      ((string= type "time") (time-part (time-value-parts value)))
+      ((string= type "datetime-local")
+       (let ((at (and value (position-if (lambda (c) (member c '(#\T #\Space))) value))))
+         (let ((d (and at (date-value-parts (subseq value 0 at))))
+               (h (and at (time-value-parts (subseq value (1+ at))))))
+           (if (and d h)
+               (append (date-part d) (list " ") (time-part h))
+               (append (date-part nil) (list " ") (time-part nil))))))
+      ((string= type "month")
+       (let ((parts (and value (date-value-parts (concat value "-01")))))
+         (if parts
+             (list (first parts) "年" (second parts) "月")
+             (list "----" "年" "--" "月"))))
+      (t                                ; week: yyyy-Www
+       (let* ((dash (and value (position #\- value)))
+              (year (and dash (>= dash 4) (digits-at value 0 dash)))
+              (week (and year (= (length value) (+ dash 4))
+                         (char= (char value (1+ dash)) #\W)
+                         (digits-at value (+ dash 2) (+ dash 4)))))
+         (if (and week (<= 1 (parse-integer week) 53))
+             (list year "年第" week "週")
+             (list "----" "年第" "--" "週")))))))
+
+(defun date-input-text (element)
+  "The text that the date or time input ELEMENT shows."
+  (apply #'concat (date-input-fields (date-input-type element)
+                                     (control-value-string element))))
+
+(defun date-input-indicator-width (type font-size)
+  "The width of the picker icon of a date or time input of TYPE, with its
+padding and margin (Chrome's ::-webkit-calendar-picker-indicator)."
+  (if (string= type "time") 28d0 (+ font-size 4d0)))
+
+(defun date-input-width (element font font-size)
+  "The content width of the date or time input ELEMENT in FONT (as Chrome:
+each field has 1px of padding on each side, the year has room for six
+digits, then the icon)."
+  (let* ((type (date-input-type element))
+         (value (control-value-string element))
+         ;; the placeholders (as wide as the digits); a time with seconds
+         ;; has a field for them
+         (fields (append (date-input-fields type nil)
+                         (when (and (member type '("time" "datetime-local") :test #'string=)
+                                    (= (length (date-input-fields type value))
+                                       (+ 2 (length (date-input-fields type nil)))))
+                           (list ":" "--"))))
+         (width (+ (loop for (field separator) on fields by #'cddr
+                         sum (+ (clairn.platform:text-width font field) 2d0)
+                         when separator sum (clairn.platform:text-width font separator))
+                   (if (string= type "time") 0d0 (clairn.platform:text-width font "00")))))
+    (+ (fceiling (- width 0.001d0)) (date-input-indicator-width type font-size))))
+
 (defun form-control-text (element)
   "The text shown in a form control, or NIL when it shows its children.
 Second value: true when it is the placeholder."
   (cond
     ((html-element-named element "input")
      (let ((type (ascii-downcase (or (get-attribute element "type") "text"))))
-       (cond ((member type '("checkbox" "radio" "range" "color" "hidden" "image" "file")
+       (cond ((member type +date-input-types+ :test #'string=)
+              (date-input-text element))
+             ((member type '("checkbox" "radio" "range" "color" "hidden" "image" "file")
                       :test #'string=)
               ;; (painted by clairn.paint; a file input gets a button and a status)
               "")
@@ -573,6 +682,11 @@ to PARENT."
                        ;; an empty field is still one line high
                        (add-child box (make-text-box (string (code-char #x200B))
                                                      (anonymous-style style)))))
+                (when (date-input-type element)
+                  (let ((width (date-input-width element (style-font style)
+                                                 (sref style +font-size+))))
+                    (setf (box-min-content box) width
+                          (box-max-content box) width)))
                 (when (html-element-named element "select")
                   ;; as wide as its widest option, with room for the arrow
                   (let ((font (style-font style)) (widest 0d0))

@@ -643,7 +643,7 @@ where it was pressed and where it is released."
                 ((disabled-control-around-p at) nil)
                 (t
                  (when (mouse "click" at :buttons buttons :detail count)
-                   (toggle-select-list window at))
+                   (toggle-select-list window at :ctrl (or ctrl meta) :shift shift))
                  (when (= count 2) (mouse "dblclick" at :buttons buttons :detail count)))))))))))
 
 (defun list-box-p (select)
@@ -652,9 +652,12 @@ where it was pressed and where it is released."
       (let ((size (get-attribute select "size")))
         (and size (let ((n (parse-integer size :junk-allowed t))) (and n (> n 1)))))))
 
-(defun toggle-select-list (window target)
+(defun toggle-select-list (window target &key ctrl shift)
   "A click at TARGET: the drop-down list of the select element around it
-opens (the browser shows it: OPEN-SELECT), or the open one closes."
+opens (the browser shows it: OPEN-SELECT), or the open one closes.  In a
+list box, the option clicked is chosen; with CTRL in a multiple one, it
+is added or taken away, and with SHIFT, the options from the last one
+clicked to it are chosen."
   (let ((select (do ((n target (node-parent n)))
                     ((not (element-p n)) nil)
                   (when (html-named-p n "select") (return n))))
@@ -668,13 +671,30 @@ opens (the browser shows it: OPEN-SELECT), or the open one closes."
                       (when (html-named-p n "option") (return n)))))
         (when (and option (not (control-disabled-p select))
                    (not (has-attribute option "disabled")))
-          (let ((changed (or (not (option-selected-p option))
-                             (some (lambda (o) (and (not (eq o option)) (option-selected-p o)))
-                                   (select-options select)))))
-            (dolist (o (select-options select))
-              (unless (eq o option) (set-option-selected o nil)))
-            (set-option-selected option t)
-            (when changed
+          (let* ((options (select-options select))
+                 (before (mapcar #'option-selected-p options))
+                 (multiple (has-attribute select "multiple"))
+                 (anchor (let ((a (getf (node-plist select) :anchor)))
+                           (if (and a (member a options)) a
+                               (or (find-if #'option-selected-p options) option)))))
+            (cond
+              ((and multiple shift)
+               ;; from the anchor to OPTION (with CTRL, added to what is chosen)
+               (let* ((i (position anchor options)) (j (position option options))
+                      (from (min i j)) (to (max i j)))
+                 (loop for o in options for k from 0
+                       do (cond ((and (<= from k to) (not (has-attribute o "disabled")))
+                                 (set-option-selected o t))
+                                ((not ctrl) (set-option-selected o nil))))))
+              ((and multiple ctrl)
+               (set-option-selected option (not (option-selected-p option)))
+               (setf (getf (node-plist select) :anchor) option))
+              (t
+               (dolist (o options)
+                 (unless (eq o option) (set-option-selected o nil)))
+               (set-option-selected option t)
+               (setf (getf (node-plist select) :anchor) option)))
+            (when (notevery #'eq before (mapcar #'option-selected-p options))
               (fire-event select "input" :bubbles t :composed t)
               (fire-event select "change" :bubbles t)))))
       (return-from toggle-select-list nil))

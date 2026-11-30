@@ -130,8 +130,10 @@ input[type=range i] { width: 129px; height: 16px; margin: 2px; padding: 0 }
 input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px solid buttonborder;
                       box-sizing: border-box; background-color: buttonface }
 input[type=file i] { width: 253px; height: 25px; padding: 0; white-space: pre; overflow: hidden }
-input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i] {
-  font-family: monospace; padding: 1px 2px; border-width: 2px; white-space: pre }
+input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i],
+input[type=week i] {
+  font-family: monospace; padding: 1px 0 1px 1px; border-width: 2px; white-space: pre;
+  overflow: hidden }
 input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
 input[type=range i], input[type=file i] { border: 0; background: none }
 input[type=file i]::file-selector-button { margin-inline-end: 4px; height: 100% }
@@ -143,6 +145,24 @@ progress { display: inline-block; box-sizing: border-box; width: 10em; height: 1
 meter { display: inline-block; box-sizing: border-box; width: 5em; height: 1em;
         vertical-align: -0.2em }
 option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
+/* disabled controls (Chrome's colors) */
+input:disabled, textarea:disabled {
+  color: light-dark(#545454, #aaa);
+  background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(59, 59, 59, 0.3));
+  border-color: rgba(118, 118, 118, 0.3) }
+input[type=checkbox i]:disabled, input[type=radio i]:disabled { background-color: initial;
+                                                                border-color: currentcolor }
+input[type=range i]:disabled, input[type=file i]:disabled, input[type=image i]:disabled {
+  background-color: transparent }
+input[type=range i]:disabled { color: #c5c5c5 }
+button:disabled, input[type=button i]:disabled, input[type=submit i]:disabled,
+input[type=reset i]:disabled, input[type=color i]:disabled,
+input[type=file i]:disabled::file-selector-button {
+  color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
+  background-color: light-dark(rgba(239, 239, 239, 0.3), rgba(19, 1, 1, 0.3));
+  border-color: light-dark(rgba(118, 118, 118, 0.3), rgba(195, 195, 195, 0.3)) }
+select:disabled { color: light-dark(#808080, #aaa); border-color: rgba(118, 118, 118, 0.3);
+                  opacity: 0.7 }
 optgroup { font-weight: bolder }
 fieldset { margin-inline: 2px; padding: 0.35em 0.75em 0.625em;
            border: 2px groove threedface; min-width: min-content }

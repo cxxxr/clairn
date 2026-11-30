@@ -226,6 +226,9 @@
   ;; (first the styles that scripts changed meanwhile, as a frame does: an
   ;; animation that a script removed is cancelled before it would go on)
   (page-flush page)
+  (when (getf (page-data page) :moving-progress)
+    (setf (page-paint-dirty page) t)
+    (request-redraw page))
   (let ((engine (page-engine page)))
     (when engine
       (multiple-value-bind (events changed next) (clairn.css:update-animations engine)
