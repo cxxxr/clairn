@@ -423,7 +423,12 @@ ELEMENT."
                   ;; (h1-h6 are as other elements in Chrome: center, not -webkit-center)
                   ((is "div" "p" "td" "th" "tr" "thead" "tbody"
                        "tfoot" "col" "colgroup" "center" "legend")
-                   (add "text-align" (align-hint align)))
+                   (add "text-align" (align-hint align))
+                   ;; as Chrome, a legend's align moves the box itself
+                   (when (is "legend")
+                     (cond ((string= lower "left") (add "justify-self" :left))
+                           ((string= lower "center") (add "justify-self" :center))
+                           ((string= lower "right") (add "justify-self" :right)))))
                   ;; (the form controls and marquee do not take it)
                   ((is "button" "select" "textarea" "marquee"))
                   (t

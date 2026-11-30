@@ -481,10 +481,12 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
                               (text-field-width box))
                              ((ratio-width box cb-height))
                              ;; as Chrome, a form control (a button, a
-                             ;; drop-down list) shrinks to fit also as a block
-                             ((and (null (box-pseudo box))
-                                   (html-element-named (box-node box)
-                                                       "button" "select" "input" "textarea"))
+                             ;; drop-down list) shrinks to fit also as a
+                             ;; block; so does a box that justify-self aligns
+                             ((or (and (null (box-pseudo box))
+                                       (html-element-named (box-node box)
+                                                           "button" "select" "input" "textarea"))
+                                  (block-justification box))
                               (shrink-to-fit-width
                                box (max 0d0 (- cb-width edges (box-margin-left box)
                                                (box-margin-right box)))))))
@@ -515,6 +517,24 @@ limited by what its min-height and max-height give through the ratio."
           width)
         width)))
 
+(defun block-justification (box)
+  "Where justify-self (or the parent's justify-items) puts the block-level
+BOX in its containing block: the part of the free space left of it (0 at
+the left, 1/2 centered, 1 at the right), or NIL when it does not align it."
+  (let* ((parent (box-parent box))
+         (parent-style (and parent (box-style parent)))
+         (v (sref (box-style box) +justify-self+)))
+    (when (and (eq v :auto) parent-style)
+      (setf v (sref parent-style +justify-items+)))
+    (let ((rtl (and parent-style (eq (sref parent-style +direction+) :rtl))))
+      (case v
+        (:left 0d0)
+        (:right 1d0)
+        (:center 0.5d0)
+        ((:start :flex-start) (if rtl 1d0 0d0))
+        ((:end :flex-end) (if rtl 0d0 1d0))
+        (t nil)))))
+
 (defun distribute-auto-margins (box width cb-width left-auto right-auto)
   (let ((free (- cb-width width (horizontal-edges box)
                  (box-margin-left box) (box-margin-right box))))
@@ -523,6 +543,10 @@ limited by what its min-height and max-height give through the ratio."
              (setf (box-margin-left box) half (box-margin-right box) half)))
           (left-auto (setf (box-margin-left box) (max 0d0 free)))
           (right-auto (setf (box-margin-right box) (max 0d0 free)))
+          ((block-justification box)
+           ;; over-constrained with justify-self: the box moves within the
+           ;; containing block (also when it overflows it)
+           (incf (box-margin-left box) (* free (block-justification box))))
           (t
            ;; over-constrained: text-align of the parent may move the box
            ;; (-webkit-center and <center>)
@@ -662,7 +686,12 @@ below the legend; the border is drawn through its middle, around it)."
                          (box-margin-bottom legend))))
           (setf (getf (box-plist legend) :rendered-legend) t
                 (getf (box-plist box) :legend) (list border height)
-                (box-x legend) (+ (box-content-x box) (box-margin-left legend))
+                ;; (align, through justify-self, moves it along the border)
+                (box-x legend) (+ (box-content-x box) (box-margin-left legend)
+                                  (* (or (block-justification legend) 0d0)
+                                     (- (box-content-width box) (box-width legend)
+                                        (box-margin-left legend)
+                                        (box-margin-right legend))))
                 (box-y legend) (+ (box-margin-top legend) (max 0d0 (/ (- border height) 2)))
                 (box-border-top box) (max border height)))))))
 

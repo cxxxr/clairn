@@ -3763,6 +3763,31 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (clairn.layout:box-width (box "s")) 100))
       (is (< (abs (- (clairn.layout:box-width (box "f")) 800)) 0.01)))))
 
+(deftest legend-align-and-justify-self
+  ;; as Chrome, the align attribute of a legend moves the box itself
+  ;; (through justify-self), outside a fieldset as on its border; a
+  ;; block's justify-self aligns it (an automatic width shrinks to fit)
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<legend id=a align=right style='display:block;width:400px'>r</legend>
+<legend id=b align=center style='display:block;width:400px'>c</legend>
+<div dir=rtl><legend id=c align=left style='display:block;width:400px'>l</legend></div>
+<legend id=d style='display:block;width:400px;text-align:right'>t</legend>
+<div id=e style='justify-self:end'>end</div>
+<fieldset style='margin:0;border:2px solid;padding:0 10px'><legend id=f align=right style='width:100px'>x</legend></fieldset>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (let ((width (clairn.layout:box-width (box "a"))))
+        (is (< (abs (- (clairn.layout:box-x (box "a")) (- 800 width))) 0.01))
+        (is (< (abs (- (clairn.layout:box-x (box "b")) (/ (- 800 width) 2))) 0.01)))
+      (is (< (abs (clairn.layout:box-x (box "c"))) 0.01))
+      (is (< (abs (clairn.layout:box-x (box "d"))) 0.01))
+      (let ((e (box "e")))
+        (is (< (clairn.layout:box-width e) 100))
+        (is (< (abs (- (+ (clairn.layout:box-x e) (clairn.layout:box-width e)) 800)) 0.01)))
+      (let ((f (box "f")))
+        (is (< (abs (- (+ (clairn.layout:box-x f) (clairn.layout:box-width f)) 788)) 0.01))))))
+
 #-clysm
 (deftest textarea-columns-and-select-lines
   ;; a textarea is as wide as cols average characters of its own font (and
