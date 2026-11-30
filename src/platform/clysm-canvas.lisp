@@ -750,6 +750,10 @@ when the window is closed."
   "True: the host's SVG renderer draws <image>."
   t)
 
+(defun svg-filter-supported-p ()
+  "True: the host's SVG renderer applies filters."
+  t)
+
 (defun svg-clip-supported-p ()
   "True: the host's SVG renderer follows clip-path."
   t)

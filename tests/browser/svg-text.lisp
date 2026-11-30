@@ -14,7 +14,6 @@
 <rect width=\"100\" height=\"20\" fill=\"#fff\"/>
 <g fill=\"#000\" text-anchor=\"middle\" font-family=\"Verdana,Geneva,DejaVu Sans,sans-serif\" font-size=\"110\">
 <text x=\"500\" y=\"140\" transform=\"scale(.1)\" textLength=\"200\">Hi</text>
-<text x=\"500\" y=\"140\" transform=\"scale(.1)\" filter=\"url(#blur)\">blurred</text>
 </g></svg>")
 
 (defun badge-image ()
@@ -175,3 +174,152 @@
   (let ((browser (open-svg-page
                   "<body style='margin:0'><div style='display:flex;width:600px'><a style='display:flex;width:110px'><div style='display:flex'><svg id=logo viewBox='0 0 182 49' width=182 height=49 style='display:block;min-width:100%;max-width:100%'></svg></div></a><div style='flex:1'></div></div>")))
     (is-equal "110 49" (svg-js browser "const r = logo.getBoundingClientRect(); Math.round(r.width) + ' ' + Math.round(r.height)"))))
+
+;;; ---- #24: lists of positions, rotated glyphs, textLength, gradients,
+;;; <style> and filters
+
+(defun svg-file-image (markup)
+  "The picture of the SVG file MARKUP, as the loader makes it."
+  (let ((octets (clairn.util:string-to-utf8
+                 (clairn.util:concat "<svg xmlns=\"http://www.w3.org/2000/svg\" " markup))))
+    (clairn.browser::add-svg-file-text
+     (clairn.browser::add-svg-file-images
+      (or (clairn.browser::svg-file-viewports-image octets)
+          (clairn.platform:decode-image (clairn.browser::expand-svg-file octets)))
+      octets)
+     octets)))
+
+(defun image-pixel (image x y)
+  (logand (aref (clairn.platform:image-data image)
+                (+ (* y (clairn.platform:image-width image)) x))
+          #xffffffff))
+
+(defun inked-box (image &optional (test (lambda (p) (< (ldb (byte 8 8) p) 128))))
+  "The box (x0 y0 x1 y1) of the opaque pixels of IMAGE that pass TEST (dark
+ones), with how many there are; NIL when there are none."
+  (let ((x0 nil) (y0 nil) (x1 0) (y1 0) (count 0)
+        (w (clairn.platform:image-width image)))
+    (dotimes (y (clairn.platform:image-height image))
+      (dotimes (x w)
+        (let ((p (image-pixel image x y)))
+          (when (and (> (ldb (byte 8 24) p) 128) (funcall test p))
+            (incf count)
+            (setf x0 (min (or x0 x) x) y0 (min (or y0 y) y) x1 (max x1 x) y1 (max y1 y))))))
+    (and x0 (list x0 y0 x1 y1 count))))
+
+(defun region-inked-p (image x0 y0 x1 y1)
+  (loop for y from y0 below y1
+        thereis (loop for x from x0 below x1
+                      thereis (let ((p (image-pixel image x y)))
+                                (and (> (ldb (byte 8 24) p) 128) (< (ldb (byte 8 8) p) 128))))))
+
+#-clysm
+(deftest svg-text-position-lists
+  ;; x="10 40 70" places each character (the text was not drawn: the list
+  ;; was not a length); rotate's last value is for the rest
+  (let* ((doc (clairn.html:parse-html
+               "<!DOCTYPE html><svg><text x='10 40 70' y='20 30' dy='0 0 5' rotate='0 90'>ABCD</text></svg>"))
+         (text (clairn.dom:find-element
+                doc (lambda (e) (string= (clairn.dom:element-local-name e) "text"))))
+         (glyphs (clairn.browser::svg-text-glyphs text (clairn.browser::make-svg-text-style))))
+    (clairn.browser::svg-measure-glyphs glyphs)
+    (clairn.browser::svg-layout-glyphs glyphs)
+    (is-equal '(10d0 40d0 70d0) (map 'list #'clairn.browser::svg-glyph-px (subseq glyphs 0 3)))
+    (is-equal '(20d0 30d0 35d0 35d0) (map 'list #'clairn.browser::svg-glyph-py glyphs))
+    (is (> (clairn.browser::svg-glyph-px (aref glyphs 3)) 70d0))
+    (is-equal '(0d0 90d0 90d0 90d0) (map 'list #'clairn.browser::svg-glyph-rotate glyphs)))
+  (let ((image (svg-file-image "width='120' height='60'><text x='10 50 90' y='20 35 50' font-size='16'>ABC</text></svg>")))
+    (is (region-inked-p image 8 4 30 22))
+    (is (region-inked-p image 48 19 70 37))
+    (is (region-inked-p image 88 34 110 52))
+    (is (not (region-inked-p image 30 0 48 60)))))
+
+#-clysm
+(deftest svg-text-rotated-glyphs
+  ;; a glyph turned by rotate="90" or by a rotate() transform is drawn
+  ;; turned (it was drawn upright)
+  (flet ((size (markup)
+           (let ((box (inked-box (svg-file-image markup))))
+             (is box)
+             (and box (list (- (third box) (first box)) (- (fourth box) (second box)))))))
+    (let ((upright (size "width='100' height='100'><text x='20' y='50' font-size='40'>-</text></svg>"))
+          (turned (size "width='100' height='100'><text x='50' y='30' font-size='40' rotate='90'>-</text></svg>"))
+          (transformed (size "width='100' height='100'><text x='20' y='50' font-size='40' transform='rotate(90 50 50)'>-</text></svg>")))
+      (when (and upright turned transformed)
+        (is (> (first upright) (second upright)))
+        (is (< (first turned) (second turned)))
+        (is (< (first transformed) (second transformed)))))))
+
+#-clysm
+(deftest svg-text-length-with-spacing-and-glyphs
+  ;; lengthAdjust="spacingAndGlyphs" stretches the glyphs to textLength
+  ;; (it was left as it was)
+  (let ((natural (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30'>II</text></svg>")))
+        (spacing (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' textLength='150'>II</text></svg>")))
+        (stretched (inked-box (svg-file-image "width='200' height='50'><text x='10' y='35' font-size='30' textLength='150' lengthAdjust='spacingAndGlyphs'>II</text></svg>"))))
+    (is (and natural spacing stretched))
+    (when (and natural spacing stretched)
+      (is (< (- (third natural) (first natural)) 40))
+      (is (> (- (third stretched) (first stretched)) 120))
+      (is (<= (third stretched) 162))
+      ;; the glyphs are wider, not only further apart
+      (is (> (fifth stretched) (* 2 (fifth spacing)))))))
+
+#-clysm
+(deftest svg-text-gradient-fill
+  ;; fill="url(#g)" on text paints the gradient over its box (the text was
+  ;; not drawn)
+  (let* ((image (svg-file-image "width='200' height='60'><defs><linearGradient id='g'><stop offset='0' stop-color='#f00'/><stop offset='1' stop-color='#00f'/></linearGradient></defs><text x='10' y='45' font-size='40' font-weight='bold' fill='url(#g)'>MMMM</text></svg>"))
+         (box (inked-box image (lambda (p) (> (+ (ldb (byte 8 16) p) (ldb (byte 8 0) p)) 200)))))
+    (is box)
+    (when box
+      (flet ((column-color (x)
+               (loop for y from (second box) to (fourth box)
+                     for p = (image-pixel image x y)
+                     when (> (ldb (byte 8 24) p) 200) return p)))
+        (let ((left (column-color (+ (first box) 2)))
+              (right (column-color (- (third box) 2))))
+          (is (and left right))
+          (when (and left right)
+            (is (> (ldb (byte 8 16) left) (ldb (byte 8 0) left)))
+            (is (< (ldb (byte 8 16) right) (ldb (byte 8 0) right)))))))))
+
+#-clysm
+(deftest svg-style-elements-style-shapes-and-text
+  ;; the rules of a <style> in an SVG file and in an inline <svg> (it was
+  ;; ignored: the rasterizer reads attributes only)
+  (let ((image (svg-file-image "width='100' height='60'><style>.c { fill: #00ff00 } #r { fill: #0000ff !important }</style><rect class='c' width='40' height='20'/><rect id='r' x='50' width='40' height='20' fill='red'/><text class='c' x='10' y='50' font-size='24'>T</text></svg>")))
+    (is-equal #xff00ff00 (image-pixel image 20 10))
+    (is-equal #xff0000ff (image-pixel image 70 10))
+    (is (inked-box image (lambda (p) (and (> (ldb (byte 8 8) p) 128) (< (ldb (byte 8 16) p) 64)
+                                          (> (ldb (byte 8 24) p) 200)
+                                          (> (ldb (byte 8 8) p) (ldb (byte 8 0) p)))))))
+  (let ((browser (open-svg-page "<body style='margin:0'><svg width=100 height=50 style='display:block'><style>.c { fill: #00ff00 }</style><rect class=c width=50 height=50 /></svg>")))
+    (is-equal #x00ff00 (logand (svg-pixel browser 25 25) #xffffff))))
+
+#-clysm
+(deftest svg-filters-on-shapes-and-text
+  ;; a filter is applied to the shapes and text of its element (it was
+  ;; ignored, and the text under it was not drawn)
+  (let ((image (svg-file-image "width='100' height='100'><defs><filter id='b'><feGaussianBlur stdDeviation='4'/></filter><filter id='o' x='0' y='0' width='5' height='1'><feOffset dx='30' dy='0'/></filter></defs><rect x='20' y='20' width='20' height='20' fill='#f00' filter='url(#b)'/><rect x='10' y='60' width='10' height='10' fill='#00f' filter='url(#o)'/></svg>")))
+    ;; blurred: the edge is soft, and spreads out of the rect
+    (let ((outside (image-pixel image 18 30)) (edge (image-pixel image 20 30)))
+      (is (< 0 (ldb (byte 8 24) outside) 200))
+      (is (< (ldb (byte 8 24) edge) 230)))
+    (is (> (ldb (byte 8 24) (image-pixel image 30 30)) 200))
+    ;; moved by the offset
+    (is-equal 0 (ldb (byte 8 24) (image-pixel image 15 65)))
+    (is-equal #xff0000ff (image-pixel image 45 65)))
+  (let ((plain (inked-box (svg-file-image "width='120' height='50'><text x='10' y='35' font-size='24'>Hi</text></svg>")))
+        (moved (inked-box (svg-file-image "width='120' height='50'><defs><filter id='o' x='0' y='0' width='3' height='1'><feOffset dx='40'/></filter></defs><text x='10' y='35' font-size='24' filter='url(#o)'>Hi</text></svg>")))
+        (missing (inked-box (svg-file-image "width='120' height='50'><text x='10' y='35' font-size='24' filter='url(#none)'>Hi</text></svg>"))))
+    (is (and plain moved))
+    (when (and plain moved)
+      (is (<= 38 (- (first moved) (first plain)) 42)))
+    ;; a filter that is not there: drawn without one
+    (is-equal plain missing))
+  (let ((browser (open-svg-page "<body style='margin:0'><svg width=100 height=50 style='display:block'><filter id=f><feFlood flood-color='#00ff00'/></filter><rect width=50 height=50 fill=red filter='url(#f)' /></svg>")))
+    ;; the flood fills the filter region (the box and 10 % around it)
+    (is-equal #x00ff00 (logand (svg-pixel browser 25 25) #xffffff))
+    (is-equal #x00ff00 (logand (svg-pixel browser 53 25) #xffffff))
+    (is-equal #xffffff (logand (svg-pixel browser 60 25) #xffffff))))

@@ -794,6 +794,10 @@ the rectangle whose alpha masks it too."
   "False: the rasterizer does not draw <image> (the caller draws it)."
   nil)
 
+(defun svg-filter-supported-p ()
+  "False: the rasterizer ignores filters (the caller applies them)."
+  nil)
+
 (defun svg-clip-supported-p ()
   "False: the rasterizer ignores clip-path (the caller clips the layers)."
   nil)

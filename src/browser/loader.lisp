@@ -143,8 +143,9 @@ for clairn.net:fetch (part of the key when of another site)."
        (not (clairn.dom:has-attribute element "disabled"))))
 
 (defun style-element-p (element)
+  ;; (the <style> of an inline <svg> styles the whole document, as in Chrome)
   (and (string= (clairn.dom:element-local-name element) "style")
-       (eq (clairn.dom:element-namespace element) :html)
+       (member (clairn.dom:element-namespace element) '(:html :svg))
        (let ((type (clairn.dom:get-attribute element "type")))
          (or (null type) (string= type "") (ascii-equal (strip-ascii-whitespace type) "text/css")))))
 
@@ -842,6 +843,11 @@ layout knows their sizes."
 
 (defun page-display-list (page) (getf (page-data page) :display-list))
 
+(defvar *svg-css-engine* nil
+  "The style engine whose author rules apply to the SVG being drawn: the
+page's for an inline <svg>, one made of the <style> elements of an SVG
+file; NIL for none (svg-paint.lisp).")
+
 (defvar *svg-cache* (make-hash-table :test 'equal)
   "SVG text and size -> image.")
 
@@ -937,6 +943,7 @@ layout knows their sizes."
   (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
          (clairn.paint:*image-for-url* #'cached-image)
          (clairn.paint:*svg-image* #'svg-element-image)
+         (*svg-css-engine* (page-engine page))   ; (svg-paint.lisp)
          (clairn.paint:*frame-items* #'frame-display-list)
          (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
          (clairn.paint:*progress-phase* (and live (progress-phase)))

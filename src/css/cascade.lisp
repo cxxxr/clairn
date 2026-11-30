@@ -1389,3 +1389,28 @@ when the property is not known."
                   (or (style-custom-property-text style name)
                       (serialize-component-values value)))))
           (t nil))))
+
+;;; ---- the declarations of the author's rules (for SVG rasterizers)
+
+(defun author-declarations (engine element)
+  "The declarations of the author's style rules that match ELEMENT (not
+its pseudo-elements), as a list of (NAME . VALUE-TEXT) in increasing
+precedence: the normal ones by origin, layer, specificity and order, then
+the !important ones.  The style attribute is not included.  For a renderer
+that knows presentation attributes and the style attribute only (an SVG
+rasterizer)."
+  (let ((entries (sort (remove-if-not (lambda (entry)
+                                        (and (= (entry-origin entry) 3)
+                                             (null (entry-conditions entry))
+                                             (null (csel-pseudo-element (entry-csel entry)))))
+                                      (matching-entries (ensure-index engine) element))
+                       #'entry<))
+        (normal '()) (important '()))
+    (dolist (entry entries)
+      (dolist (decl (style-rule-declarations (entry-rule entry)))
+        (let ((pair (cons (decl-name decl)
+                          (string-trim " " (serialize-component-values (decl-value decl))))))
+          (if (decl-important decl) (push pair important) (push pair normal)))))
+    (nconc (nreverse normal) (nreverse important))))
+
+(export 'author-declarations)

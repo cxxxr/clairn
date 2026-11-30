@@ -334,7 +334,9 @@
                              (:file "fonts")
                              (:file "media")
                              (:file "svg-text")
-                             (:file "svg-image")))
+                             (:file "svg-image")
+                             (:file "svg-paint")
+                             (:file "svg-filter")))
                (:file "main")
                (:file "check")))
 

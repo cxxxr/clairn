@@ -167,8 +167,11 @@ content of such a viewport is clipped to it by a clip-path.
 For a rasterizer without clip paths the picture is cut into segments in
 painting order: the shapes outside every clipping viewport, and the shapes
 of each viewport, in turn.  The second value is a vector of the segments,
-each a list (CLIP SHAPES): CLIP is the box (x0 y0 x1 y1) in px of the
-picture to clip to (NIL: none) and SHAPES the number of shapes.  With a
+each a list (CLIP SHAPES FILTER): CLIP is the box (x0 y0 x1 y1) in px of
+the picture to clip to (NIL: none), SHAPES the number of shapes, and
+FILTER NIL or (FILTER-ELEMENT MATRIX) when the shapes are those of an
+element with a filter that the rasterizer does not draw (svg-filter.lisp),
+MATRIX mapping its user space to px.  With a
 SEGMENT number, only the shapes of that segment are written."
   (let ((document (clairn.dom:node-document element))
         (viewport-width (or width 300)) (viewport-height (or height 150))
@@ -178,20 +181,30 @@ SEGMENT number, only the shapes of that segment are written."
         (context nil)
         (matrix +svg-identity+)
         (segments (make-array 1 :adjustable t :fill-pointer 1
-                                :initial-element (list nil 0)))
+                                :initial-element (list nil 0 nil)))
         (current 0)
+        (filters (not (clairn.platform:svg-filter-supported-p)))
+        (filter nil)                    ; the (FILTER-ELEMENT MATRIX) around
         (clip-count 0)
         (hidden 0))                     ; > 0 inside a resource such as <defs>
     (values
      (with-output-to-string (out)
        (labels ((attributes (node &optional skip)
                   (dolist (a (clairn.dom:element-attributes node))
-                    (unless (member (clairn.dom:attr-name a) skip :test #'string=)
+                    (unless (or (member (clairn.dom:attr-name a) skip :test #'string=)
+                                (string= (clairn.dom:attr-name a) "style"))
                       (write-char #\Space out)
                       (write-string (clairn.dom:attr-name a) out)
                       (write-string "=\"" out)
                       (clairn.dom:escape-html-text (context-paint (clairn.dom:attr-value a))
                                                    out t)
+                      (write-char #\" out)))
+                  ;; the style attribute last (it wins over the presentation
+                  ;; attributes), with what the style sheets say (svg-paint.lisp)
+                  (let ((style (svg-style-attribute-with-css node)))
+                    (when style
+                      (write-string " style=\"" out)
+                      (clairn.dom:escape-html-text (context-paint style) out t)
                       (write-char #\" out))))
                 (context-paint (value)
                   ;; context-fill and context-stroke in the content of a marker
@@ -214,7 +227,7 @@ SEGMENT number, only the shapes of that segment are written."
                   (let ((v (clairn.dom:get-attribute node name)))
                     (and v (svg-viewport-length v 0))))
                 (new-segment (clip)
-                  (vector-push-extend (list clip 0) segments)
+                  (vector-push-extend (list clip 0 filter) segments)
                   (setf current (1- (fill-pointer segments))))
                 (clipped (node x y w h thunk)
                   ;; THUNK writes the content of the viewport X, Y, W, H (in the
@@ -288,7 +301,9 @@ SEGMENT number, only the shapes of that segment are written."
                                                                (coerce x 'double-float)
                                                                (coerce y 'double-float))))
                        (dolist (name '("fill" "stroke" "class" "style"))
-                         (let ((v (clairn.dom:get-attribute node name)))
+                         (let ((v (if (string= name "style")
+                                      (svg-style-attribute-with-css node)
+                                      (clairn.dom:get-attribute node name))))
                            (when v
                              (format out " ~A=\"" name)
                              (clairn.dom:escape-html-text v out t)
@@ -333,6 +348,20 @@ SEGMENT number, only the shapes of that segment are written."
                      (viewport node node 0d0 0d0 width height (1+ depth) (children node))
                      (write-string "</svg>" out))
                     ((and expand-markers (string= (clairn.dom:element-local-name node) "marker")))
+                    ((and filters (null filter) (zerop hidden) (< depth 8)
+                          (svg-filter-target node))
+                     ;; an element with a filter: its shapes in a segment of
+                     ;; their own, filtered when it is put together
+                     (let ((outer (first (aref segments current))))
+                       (setf filter (list (svg-filter-target node)
+                                          (svg-multiply
+                                           matrix
+                                           (svg-transform
+                                            (or (clairn.dom:get-attribute node "transform") "")))))
+                       (new-segment outer)
+                       (emit node depth)
+                       (setf filter nil)
+                       (new-segment outer)))
                     (t
                      (let* ((name (clairn.dom:element-local-name node))
                             (resource (member name +svg-hidden-elements+ :test #'string=))
@@ -404,12 +433,14 @@ its number) and drawn over the others, clipped to its box."
                 :data (make-array (* (max 1 (round width)) (max 1 (round height)))
                                   :element-type '(unsigned-byte 32) :initial-element 0))))
     (dotimes (i (length segments) image)
-      (destructuring-bind (clip shapes) (aref segments i)
+      (destructuring-bind (clip shapes &optional filter) (aref segments i)
         (when (and (plusp shapes)
                    (or (null clip)
                        (and (< (first clip) (third clip)) (< (second clip) (fourth clip)))))
           (let ((layer (funcall rasterize i)))
             (when layer
+              (when filter
+                (setf layer (svg-apply-filter layer (first filter) (second filter))))
               (composite-pixels-clipped image layer clip))))))))
 
 (defun svg-symbol-view-box (element)
@@ -445,21 +476,32 @@ failure."
               markup
               (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4))))))) (error () nil)))
 
+(defun svg-octets-search (string octets &key (start 0))
+  (search (map '(vector (unsigned-byte 8)) #'char-code string) octets :start2 start))
+
 (defun svg-file-viewports-image (octets)
-  "When OCTETS is an SVG file with a nested <svg> and the platform's
-rasterizer does not clip: its picture at its size, with the content of each
-nested viewport clipped to it (SVG-SEGMENTS-IMAGE); else NIL."
+  "When OCTETS is an SVG file with a nested <svg>, a <style> or a filter
+that the platform's rasterizer does not know: its picture at its size,
+with the content of each nested viewport clipped to it, the properties of
+its style sheets written in style attributes and its filters applied
+(SVG-SEGMENTS-IMAGE); else NIL."
   (when (and (not (clairn.platform:svg-clip-supported-p))
-             (let ((svg (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
-               (let ((first (search svg octets)))
-                 (and first (search svg octets :start2 (1+ first))))))
+             (or (let ((first (svg-octets-search "<svg" octets)))
+                   (and first (svg-octets-search "<svg" octets :start (1+ first))))
+                 (svg-octets-search "<style" octets)
+                 (and (not (clairn.platform:svg-filter-supported-p))
+                      (svg-octets-search "filter" octets))))
     (handler-case
-        (let ((element (svg-file-element octets)))
+        (let* ((element (svg-file-element octets))
+               (*svg-css-engine* (and element (svg-file-css-engine element))))
           (when (and element
-                     (clairn.dom:find-element
-                      element (lambda (e) (and (not (eq e element))
-                                               (string= (clairn.dom:element-local-name e)
-                                                        "svg")))))
+                     (or *svg-css-engine*
+                         (clairn.dom:find-element
+                          element (lambda (e)
+                                    (or (and (not (eq e element))
+                                             (string= (clairn.dom:element-local-name e) "svg"))
+                                        (and (not (clairn.platform:svg-filter-supported-p))
+                                             (svg-filter-target e)))))))
             (let* ((view-box (svg-numbers (or (clairn.dom:get-attribute element "viewBox") "")))
                    (width (or (svg-length (clairn.dom:get-attribute element "width") 16d0)
                               (and (= (length view-box) 4) (third view-box))
