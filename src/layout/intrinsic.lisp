@@ -279,8 +279,9 @@ ratio, and a natural size of 0 in the contained axes."
           (setf height clamped-height))
         (setf (box-width box) (+ width h-edges)
               (box-height box) (+ height v-edges))
-        ;; a block-level replaced box is centered by auto margins
-        (when (eq (box-kind box) :replaced)
+        ;; a block-level replaced box is centered by auto margins (not a
+        ;; float: its auto margins are 0, and it is not over-constrained)
+        (when (and (eq (box-kind box) :replaced) (eq (sref style +float+) :none))
           (distribute-auto-margins box width cb-width
                                    (eq (sref style +margin-left+) :auto)
                                    (eq (sref style +margin-right+) :auto))

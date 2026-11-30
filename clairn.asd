@@ -356,4 +356,5 @@
                (:file "cjk-spacing")
                (:file "xml-documents")
                (:file "borders")
-               (:file "small-caps")))
+               (:file "small-caps")
+               (:file "image-alt")))

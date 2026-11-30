@@ -851,7 +851,8 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
       ((and (member (box-kind box) '(:inline-block))
             ;; (as Chrome: a textarea sits on its bottom margin edge)
             (not (and (null (box-pseudo box)) (html-element-named (box-node box) "textarea")))
-            (or (eq (sref (box-style box) +overflow-x+) :visible)
+            ;; (overflow: clip makes no scroll container: as visible)
+            (or (member (sref (box-style box) +overflow-x+) '(:visible :clip))
                 ;; a form control sits on the baseline of its text
                 (html-element-named (box-node box) "input" "button" "select"))
             (last-baseline-of box))
@@ -876,7 +877,8 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
            (when (in-flow-block-p child)
              (let ((inner (case (box-kind child)
                             (:block
-                             (if (eq (sref (box-style child) +overflow-x+) :visible)
+                             (if (member (sref (box-style child) +overflow-x+)
+                                         '(:visible :clip))
                                  (last-baseline-of child)
                                  (+ (box-height child) (box-margin-bottom child))))
                             ((:flex :grid :table)

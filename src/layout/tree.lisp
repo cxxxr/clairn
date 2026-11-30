@@ -604,6 +604,102 @@ shadow tree, the children of the host that are assigned to it."
   "The elements of the top layer of the document being laid out: their
 boxes are children of the viewport, not of their parents' boxes.")
 
+(defparameter *broken-image-icon-rows*
+  '(
+    "A3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FFA3A3A3FF9C9C9C8400000006000000000000000000000000"
+    "A2A2A3FFDEE1E7FFF1F6FEFFF1F6FEFFF1F6FEFFF1F6FEFFF1F6FEFFF1F6FEFFF1F6FEFFF1F6FDFFB8BABCFF9C9C9CFF9E9E9EA3000000070000000000000000"
+    "A1A1A2FFD3DAE6FFDDE8FBFFDAE6FBFFDAE6FBFFDAE6FBFFDAE6FBFFDAE6FBFFDAE6FBFFDEE9FAFFB1B5BBFFCACACAFFDBDBDCFF9F9FA0C10000000800000000"
+    "A0A0A0FFCDD6E5FFD3E2FAFFCEDEF9FFE0EAFBFFFFFFFFFFF8FAFEFFCEDEF9FFCEDEF9FFD5E1F8FFAEB2BAFFCACACAFFFFFFFFFFE7E7E7FF9F9F9FE00000000A"
+    "9E9E9FFFCBD5E5FFD2E1F9FFE6EEFBFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD3E1F8FFD4E1F8FFABAFB7FF919191FF919191FF919191FF929292FF9E9E9FFF"
+    "9D9D9EFFCBD5E5FFF1F6FEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFD1DFF8FFCDDBF4FFDCE6F8FFE9F0FBFFEEF3FCFFEFF4FCFFE8EBF2FF9D9D9EFF"
+    "9B9B9CFFCBD4E4FFCFDEF8FFC9DAF5FFC9DAF5FFC9DAF5FFC9DAF5FFC9DAF5FFC9DAF5FFCBDBF5FFCFDEF6FFD3E1F7FFD5E2F7FFD8E4F8FFDAE1F0FF9B9B9CFF"
+    "9A9A9BFFC9D3E3FFCDDDF7FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFC6D8F4FFCADBF6FFD1DCEFFF9A9A9BFF"
+    "989899FFC8D2E3FFCCDCF6FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC5D6F3FFC9DAF5FFD8E6FCDF00000000"
+    "969697FFC7D1E2FFCADAF6FFC3D4F3FFC3D4F3FFC2D4F2FFBFD3EDFFB1CED4FFB3CED8FFBFD2ECFFC3D4F3FFC3D4F3FFC3D4F3FFC3D4F3BF0000000000000000"
+    "959596FFC6D1E2FFC8D8F4FFC0D1F0FFB3CCDAFF8CBE97FF56A938FF58AE39FF58AE39FF67B155FF98C2AAFFB9CEE4FFC0D0F19F000000000000000000000000"
+    "939394FFC5CFE2FFC7D7F4FFA7C8C8FF7BB979FF58AE39FF58AE39FF58AE39FF58AE39FF58AE39FF5BAE3EFF5CAF427F00000000000000009494941F939394FF"
+    "929293FFC5CFE1FFB2D0CFFF7AB977FF58AE39FF58AE39FF58AE39FF58AE39FF58AE39FF58AE39FF59AE385F0000000000000000D7E7FF3FCDD9EEFF929293FF"
+    "909092FFB9C9D1FF86C082FF5BAF3FFF58AE39FF58AE39FF58AE39FF58AE39FF58AE39FF59AE393F00000000000000006EB4635F87BF88FFCBD8EDFF909092FF"
+    "8F8F90FF81B279FF65B44EFF58AE39FF58AE39FF58AE39FF58AE39FF58AE39FF5AAD3A1F000000000000000058AF387F58AE39FF65B34DFF8DBE8CFF8D908EFF"
+    "868687FF838384FF838384FF838384FF838384FF838384FF828284DF0000000000000000000000008282849F838384FF838384FF838384FF838484FF8A8B8BFF")
+  "The pixels of Chrome's icon of an image that could not be loaded:
+16 rows of 16 RGBA pixels in hexadecimal.")
+
+(defvar *broken-image-icon* nil)
+
+(defun broken-image-icon ()
+  "The image of the icon shown before the alt text of an image that could
+not be loaded, or NIL when the platform cannot make images (no canvas)."
+  (or *broken-image-icon*
+      (setf *broken-image-icon*
+            (let ((octets (make-array 1024 :element-type '(unsigned-byte 8))) (i 0))
+              (dolist (row *broken-image-icon-rows*)
+                (loop for at from 0 below (length row) by 2
+                      do (setf (aref octets i) (parse-integer row :start at :end (+ at 2)
+                                                                  :radix 16))
+                         (incf i)))
+              (handler-case (clairn.platform:make-image-from-rgba 16 16 octets)
+                (error () nil))))))
+
+(defun build-image-alt (parent element style &optional sized)
+  "The box of the img ELEMENT that could not be loaded and has alt text,
+as Chrome: an inline-block of the icon of a broken image, floated to the
+start, and the alt text.  Its width and height are auto, unless SIZED (in
+quirks mode, an image with a width or a height): then it keeps them (one
+given gives the other) in a 1px silver frame, without the icon and the
+frame when it is smaller than 18px (the icon, the frame and the padding)."
+  (let* ((anonymous (anonymous-style style))
+         (icon-shown t)
+         (block-style
+           (let ((s (copy-seq style)))
+             (setf (sref s +display+) :inline-block)
+             (cond ((not sized)
+                    (setf (sref s +width+) (sref anonymous +width+)
+                          (sref s +height+) (sref anonymous +height+)
+                          (sref s +aspect-ratio+) (sref anonymous +aspect-ratio+)))
+                   (t
+                    (let ((width (sref s +width+)) (height (sref s +height+)))
+                      (cond ((and (eq height :auto) (realp width)) (setf (sref s +height+) width))
+                            ((and (eq width :auto) (realp height)) (setf (sref s +width+) height))))
+                    (setf icon-shown (not (or (and (realp (sref s +width+)) (< (sref s +width+) 18))
+                                              (and (realp (sref s +height+)) (< (sref s +height+) 18)))))
+                    ;; (hidden: its baseline is its bottom edge)
+                    (setf (sref s +box-sizing+) :border-box
+                          (sref s +overflow-x+) :hidden
+                          (sref s +overflow-y+) :hidden)
+                    (when icon-shown
+                      (dolist (side (list (list +border-top-width+ +border-top-style+
+                                                +border-top-color+ +padding-top+)
+                                          (list +border-right-width+ +border-right-style+
+                                                +border-right-color+ +padding-right+)
+                                          (list +border-bottom-width+ +border-bottom-style+
+                                                +border-bottom-color+ +padding-bottom+)
+                                          (list +border-left-width+ +border-left-style+
+                                                +border-left-color+ +padding-left+)))
+                        (destructuring-bind (width-index style-index color-index padding-index) side
+                          (setf (sref s width-index) 1d0
+                                (sref s style-index) :solid
+                                (sref s color-index) (make-color 192 192 192)
+                                (sref s padding-index) 1d0))))))
+             s))
+         (box (make-box :inline-block element block-style)))
+    (setf (element-box element) box)
+    (add-child parent box)
+    (when icon-shown
+      (let* ((icon-style (let ((s (copy-seq anonymous)))
+                           (setf (sref s +display+) :block
+                                 (sref s +float+) (if (eq (sref style +direction+) :rtl)
+                                                      :right
+                                                      :left)
+                                 (sref s +width+) 16d0
+                                 (sref s +height+) 16d0)
+                           s))
+             (icon (make-box :replaced nil icon-style)))
+        (setf (box-image icon) (broken-image-icon))
+        (add-child box icon)))
+    (add-child box (make-text-box (get-attribute element "alt") anonymous))
+    (finish-children box)))
+
 (defun build-element (parent element)
   "Make the box of ELEMENT (if it has one) with its descendants and add it
 to PARENT."
@@ -631,10 +727,9 @@ to PARENT."
                 ;; (as Chrome: a lazy image that is not fetched yet shows nothing)
                 (not (getf (clairn.dom:node-plist element) :lazy-deferred)))
            ;; an image that could not be loaded is shown as its alt text
-           (let ((box (make-box :inline element style)))
-             (setf (element-box element) box)
-             (add-child parent box)
-             (add-child box (make-text-box (get-attribute element "alt") style))))
+           (build-image-alt parent element style
+                            (and *quirks* (not (and (eq (sref style +width+) :auto)
+                                                    (eq (sref style +height+) :auto))))))
           ((replaced-element-p element)
            (let ((box (make-box (if (member display '(:inline :inline-block :inline-flex
                                                       :inline-grid :inline-table :ruby))
