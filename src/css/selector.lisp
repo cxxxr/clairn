@@ -348,6 +348,40 @@ not depend on the tree).")
     "-webkit-scrollbar-track" "-webkit-scrollbar-track-piece" "-webkit-scrollbar-corner"
     "-webkit-resizer"))
 
+(defparameter *webkit-pseudo-elements*
+  (append
+   *scrollbar-pseudo-elements*
+   '("-webkit-calendar-picker-indicator" "-webkit-color-swatch"
+     "-webkit-color-swatch-wrapper" "-webkit-date-and-time-value" "-webkit-datetime-edit"
+     "-webkit-datetime-edit-ampm-field" "-webkit-datetime-edit-day-field"
+     "-webkit-datetime-edit-fields-wrapper" "-webkit-datetime-edit-hour-field"
+     "-webkit-datetime-edit-millisecond-field" "-webkit-datetime-edit-minute-field"
+     "-webkit-datetime-edit-month-field" "-webkit-datetime-edit-second-field"
+     "-webkit-datetime-edit-text" "-webkit-datetime-edit-week-field"
+     "-webkit-datetime-edit-year-field" "-webkit-file-upload-button"
+     "-webkit-inner-spin-button" "-webkit-input-placeholder" "-webkit-media-controls"
+     "-webkit-media-controls-current-time-display" "-webkit-media-controls-enclosure"
+     "-webkit-media-controls-fullscreen-button" "-webkit-media-controls-mute-button"
+     "-webkit-media-controls-overlay-enclosure" "-webkit-media-controls-overlay-play-button"
+     "-webkit-media-controls-panel" "-webkit-media-controls-play-button"
+     "-webkit-media-controls-timeline" "-webkit-media-controls-time-remaining-display"
+     "-webkit-media-controls-toggle-closed-captions-button"
+     "-webkit-media-controls-volume-slider" "-webkit-media-controls-timeline-container"
+     "-webkit-media-slider-container" "-webkit-media-slider-thumb"
+     "-webkit-media-text-track-container" "-webkit-media-text-track-display"
+     "-webkit-media-text-track-region" "-webkit-media-text-track-region-container"
+     "-webkit-meter-bar" "-webkit-meter-even-less-good-value" "-webkit-meter-inner-element"
+     "-webkit-meter-optimum-value" "-webkit-meter-suboptimum-value" "-webkit-progress-bar"
+     "-webkit-progress-inner-element" "-webkit-progress-value"
+     "-webkit-search-cancel-button" "-webkit-slider-container"
+     "-webkit-slider-runnable-track" "-webkit-slider-thumb"
+     "-webkit-textfield-decoration-container"))
+  "The -webkit- pseudo-elements that Chrome knows (selector() of @supports is
+true only for these; a style sheet takes any -webkit- one).")
+
+(defvar *supports-selector* nil
+  "True while parsing the argument of selector() in @supports.")
+
 (defparameter *scrollbar-pseudo-classes*
   '("horizontal" "vertical" "decrement" "increment" "start" "end" "double-button"
     "single-button" "no-button" "corner-present" "window-inactive")
@@ -707,9 +741,14 @@ Returns the compound and the remaining values; NIL when malformed."
                                                  :test #'string=)
                                          (pseudo-element-args-valid-p name (fn-args item)))
                                     (member name *pseudo-elements* :test #'string=))
-                                (string-prefix-p "-webkit-" name)
-                                (string-prefix-p "-moz-" name)
-                                (string-prefix-p "-ms-" name))
+                                ;; (as Chrome: any -webkit- one without
+                                ;; arguments is valid in a style sheet, but
+                                ;; selector() of @supports knows only its
+                                ;; own; -moz- and -ms- ones are invalid)
+                                (and (not fn) (string-prefix-p "-webkit-" name)
+                                     (or (not *supports-selector*)
+                                         (member name *webkit-pseudo-elements*
+                                                 :test #'string=))))
                       (fail))
                     (cond ((and (eq (sp-pseudo-element state) :part)
                                 (not (sp-after-part state)))

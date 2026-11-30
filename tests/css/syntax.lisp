@@ -100,6 +100,25 @@
     (is (not (valid "::slotted(b)::part(a)")))
     (is (not (valid "::slotted(b) span")))))
 
+(deftest selectors-vendor-pseudo-elements
+  ;; (as Chrome: a style sheet takes any ::-webkit-x without arguments,
+  ;; selector() of @supports only the ones Chrome knows; ::-moz-x and
+  ;; ::-ms-x are invalid)
+  (flet ((valid (s) (not (eq (selector-list-from-string s) :invalid)))
+         (supports (s)
+           (clairn.css:supports-condition-p
+            (clairn.css:component-values-from-string (concatenate (quote string) "selector(" s ")")))))
+    (dolist (s '("::-webkit-x" "p::-webkit-search-cancel-button" "::-webkit-x:hover"))
+      (is-equal (list s t) (list s (valid s))))
+    (dolist (s '("::-moz-x" "a, b::-moz-selection" "::-ms-clear" "::-webkit-x(a)"
+                 "::-o-x" "::-webkit-x::before"))
+      (is-equal (list s nil) (list s (valid s))))
+    (dolist (s '("::-webkit-scrollbar" "::-webkit-input-placeholder"
+                 "::-webkit-scrollbar:hover" "::before"))
+      (is-equal (list s t) (list s (supports s))))
+    (dolist (s '("::-webkit-x" "::-webkit-clear-button" "::-moz-x"))
+      (is-equal (list s nil) (list s (supports s))))))
+
 (deftest selectors-chained-pseudo-elements
   ;; (Chrome's rules: ::before::marker, ::column::scroll-marker, the
   ;; pseudo-classes of the scroll bar, ::view-transition-*(), ...)
