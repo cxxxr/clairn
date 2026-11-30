@@ -4633,5 +4633,35 @@ Object.defineProperty(proto, \"createPattern\", { value: function createPattern(
 return pattern.call(this, unwrapSource(image), repetition);
 }, writable: true, configurable: true });
 }
+{
+const names = [\"indexedDB\", \"IDBFactory\", \"IDBDatabase\", \"IDBTransaction\", \"IDBObjectStore\", \"IDBIndex\", \"IDBCursor\",
+\"IDBCursorWithValue\", \"IDBKeyRange\", \"IDBRequest\", \"IDBOpenDBRequest\", \"IDBRecord\", \"IDBVersionChangeEvent\", \"DOMStringList\"];
+const getters = new Map();
+let module = null;
+const load = () => {
+if (!module) {
+module = $host.idbModule()($host, {
+DOMException, EventTarget, structuredClone: G.structuredClone, Blob, File, FileList,
+fileList: helpers.fileList, cryptoKeySlots: helpers.cryptoKeySlots, makeCryptoKey: helpers.makeCryptoKey,
+});
+module.IDBVersionChangeEvent = G.IDBVersionChangeEvent;
+for (const name of names) {
+const d = Object.getOwnPropertyDescriptor(G, name);
+if (d && d.get === getters.get(name)) {
+if (name === \"indexedDB\") Object.defineProperty(G, name, { value: module[name], writable: true, configurable: true, enumerable: true });
+else def(name, module[name]);
+}
+}
+}
+return module;
+};
+for (const name of names) {
+if (name === \"IDBVersionChangeEvent\" && !G.IDBVersionChangeEvent) continue;
+if (name !== \"indexedDB\" && name !== \"IDBVersionChangeEvent\" && Object.prototype.hasOwnProperty.call(G, name)) continue;
+const get = () => load()[name];
+getters.set(name, get);
+if (name !== \"IDBVersionChangeEvent\") defGetter(name, get);
+}
+}
 return helpers;
 })")

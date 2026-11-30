@@ -581,8 +581,19 @@ removed frame) queued meanwhile."
                (+ (clairn.platform:current-time-ms) *runaway-time-limit-ms*)))
     (setf (step-budget) 200000
           (interrupt-hook) #'watchdog)
-    (unwind-protect (run-jobs-bounded window)
+    (unwind-protect (progn (run-jobs-bounded window)
+                           (run-checkpoint-cleanups window))
       (setf (wdata :in-checkpoint window) nil))))
+
+(defun run-checkpoint-cleanups (window)
+  "The functions that asked to run once the microtasks are done (HTML's
+\"cleanup Indexed Database transactions\" of a microtask checkpoint)."
+  (let ((functions (wdata :checkpoint-cleanups window)))
+    (when functions
+      (setf (wdata :checkpoint-cleanups window) nil)
+      (dolist (f (reverse functions))
+        (catching-js-exceptions ((call-function f :undefined))
+          (lambda (e) (report-exception e)))))))
 
 (defun run-jobs-bounded (window)
   "RUN-JOBS of the engine, but microtasks that queue microtasks without end
@@ -667,6 +678,9 @@ outermost entry, the microtasks run afterwards."
 
 (defvar *reporting-exception* nil)
 
+(defvar *reported-exceptions* 0
+  "How many uncaught exceptions were reported (indexeddb.lisp: did a listener throw).")
+
 (defun report-exception (value)
   "An uncaught exception: remember it, tell the console, fire `error` on the window."
   (multiple-value-bind (line column filename) (exception-position value) ; (before running more code)
@@ -675,6 +689,7 @@ outermost entry, the microtasks run afterwards."
 (defun report-exception-at (value line column &optional (filename ""))
   (let ((window *window*)
         (text (describe-exception value)))
+    (incf *reported-exceptions*)
     (push text (window-errors window))
     (console-output :error (concat "Uncaught " text))
     (unless *reporting-exception*

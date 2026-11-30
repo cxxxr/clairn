@@ -1393,6 +1393,13 @@ document, with its state.  Nothing when the frame is gone."
   "The page is left: its timers and tasks no longer run, nor do those of
 its workers and frames."
   (setf (window-closed window) t)
+  ;; (the connections of IndexedDB close)
+  (let ((hooks (wdata :destroy-hooks window)))
+    (setf (wdata :destroy-hooks window) nil)
+    (when hooks
+      (with-window (window)
+        (dolist (f hooks)
+          (catching-js-exceptions ((call-function f :undefined)) (lambda (e) e))))))
   (dolist (worker (wdata :workers window))
     (terminate-worker worker))
   (service-worker-client-gone window)

@@ -331,6 +331,7 @@ host, when TARGET is inside a shadow tree that AGAINST is not in)."
 (define-event-interface "MediaQueryListEvent" "Event" ("media" :str "") ("matches" :bool nil))
 (define-event-interface "CommandEvent" "Event" ("source" :any :null) ("command" :str ""))
 (define-event-interface "ContentVisibilityAutoStateChangeEvent" "Event" ("skipped" :bool nil))
+(define-event-interface "IDBVersionChangeEvent" "Event" ("oldVersion" :num 0) ("newVersion" :any :null))
 
 (defparameter *legacy-event-interfaces*
   '(("event" . "Event") ("events" . "Event") ("htmlevents" . "Event")
@@ -576,6 +577,8 @@ handlers that belong to the window follow at once."
     (document-fragment
      (and (event-composed event) (document-fragment-host data)))
     (node (node-parent data))
+    ;; (the request, the transaction and the database of IndexedDB)
+    (target (getf (target-plist data) :event-parent))
     (t nil)))
 
 (defun invoke-listeners (data event phase &optional at-target)

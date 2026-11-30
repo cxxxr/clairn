@@ -260,6 +260,8 @@
                (:file "range")
                (:file "net")
                (:file "crypto")
+               (:file "indexeddb-source")
+               (:file "indexeddb")
                (:file "prelude-source")
                (:file "loader")
                (:file "worker")
@@ -281,7 +283,8 @@
                (:file "streams")
                (:file "canvas")
                (:file "crypto")
-               (:file "media")))
+               (:file "media")
+               (:file "indexeddb")))
 
 ;;; ---- the browser
 

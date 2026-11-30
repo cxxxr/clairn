@@ -117,8 +117,9 @@ page); then CALLBACK is called with its values in the main flow."
         (setf ran t)
         (run-task loop (timer-function timer))
         ;; the tasks that the timer posted come before the next timer:
-        ;; they were queued first
-        (loop
+        ;; they were queued first (not the ones that they post, or a task
+        ;; that posts another would keep the timers from running)
+        (dotimes (i (length (event-loop-tasks loop)))
           (let ((task (pop (event-loop-tasks loop))))
             (unless task (return))
             (run-task loop task))))
