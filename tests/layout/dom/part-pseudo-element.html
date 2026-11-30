@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- a pseudo-element after ::part(): its box is in the part (#197) -->
+<style>
+  body { margin: 8px; font: 16px sans-serif; }
+  x-tag::part(label)::before { content: ""; display: inline-block; width: 30px; height: 20px; background: #c99; }
+  x-tag::part(label)::after { content: "!"; padding-left: 12px; }
+  x-tag::part(box)::before { content: ""; display: block; height: 25px; background: #9c9; }
+  x-tag::part(label):disabled::after { content: "never"; }
+</style>
+<x-tag id="t"><template shadowrootmode="open"><span id="label" part="label">label</span><div id="box" part="box" style="width: 100px; background: #ccc">box</div></template></x-tag>
+<div id="after">after</div>

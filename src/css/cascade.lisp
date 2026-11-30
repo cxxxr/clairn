@@ -360,6 +360,28 @@ the tree of HOST, by its exportparts attribute (\"inner: outer, name\")."
             (setf start (1+ comma))))))
     result))
 
+(defun part-entry-copy (entry origin)
+  "ENTRY, a ::part() rule that matches, as an entry of ORIGIN for the element
+of the shadow tree, or for its pseudo-element when one follows ::part().
+The copies are kept: the pseudo-element entries of an element are compared
+\(by identity) to find what changed."
+  (let* ((csel (entry-csel entry))
+         (cell (find-if (lambda (c) (and (eq (first c) entry) (eql (second c) origin)))
+                        (csel-part-copies csel))))
+    (if cell
+        (cddr cell)
+        (let ((copy (copy-entry entry))
+              (pseudo (csel-part-pseudo-element csel)))
+          (setf (entry-origin copy) origin
+                (entry-conditions copy) '())
+          (when pseudo
+            (let ((c (copy-csel csel)))
+              (setf (csel-pseudo-element c) pseudo
+                    (csel-part-copies c) '())
+              (setf (entry-csel copy) c)))
+          (push (list* entry origin copy) (csel-part-copies csel))
+          copy))))
+
 (defun part-entries (engine element)
   "The ::part() entries that match ELEMENT, an element of a shadow tree: of
 the host of its tree, and of the hosts further out that its part names are
@@ -382,10 +404,7 @@ one (and lose to them when important)."
                                 (or (null (entry-conditions entry))
                                     (container-conditions-hold-p
                                      engine (entry-conditions entry) host t)))
-                       (let ((copy (copy-entry entry)))
-                         (setf (entry-origin copy) origin
-                               (entry-conditions copy) '())
-                         (push copy result)))))
+                       (push (part-entry-copy entry origin) result))))
                  (setf parts (exported-part-names host parts)
                        origin (1+ origin)
                        host (let ((root (clairn.dom:node-root host)))
@@ -1253,7 +1272,11 @@ True when a style changed."
                     (container-conditions-hold-p engine (entry-conditions entry) element nil))
             (push entry own))))
     (when (and *shadow-host* (not (eq element *shadow-host*)))
-      (setf own (nconc (part-entries engine element) own)))
+      (dolist (entry (part-entries engine element))
+        ;; (the rule of the element itself keeps the pseudo-element :part)
+        (if (eq (csel-pseudo-element (entry-csel entry)) :part)
+            (push entry own)
+            (push entry pseudo-entries))))
     (let* ((sorted (sort own #'entry<))
            (style (cascade-and-compute engine element parent-style sorted nil)))
       (setf (svref style +-clairn-generation+) (engine-generation engine))

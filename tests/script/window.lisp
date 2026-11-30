@@ -227,6 +227,12 @@
     "var r = document.getElementById('h').attachShadow({mode: 'open'}); r.innerHTML = '<button part=btn disabled>a</button><button part=btn>b</button><span part=lbl x>c</span>'; var o = document.getElementById('o').attachShadow({mode: 'open'}); o.innerHTML = '<style>#i::part(in) { text-decoration-line: line-through; color: rgb(9, 9, 9) }</style><div id=i exportparts=\"a : outer-a, b, c:, in\"></div>'; o.getElementById('i').attachShadow({mode: 'open'}).innerHTML = '<style>span { color: rgb(200, 0, 0) }</style><span part=a>a</span><span part=b>b</span><span part=c>c</span><span part=in>in</span>'; var g = e => { var s = getComputedStyle(e); return [s.color, s.letterSpacing, s.wordSpacing, s.textDecorationLine].join(); }; [...r.children].map(g).join(';') + ' | ' + [...o.getElementById('i').shadowRoot.querySelectorAll('span')].map(g).join(';')"
     "rgb(0, 128, 0),normal,0px,none;rgb(0, 0, 0),normal,0px,none;rgb(0, 0, 0),2px,0px,none | rgb(1, 2, 3),normal,0px,none;rgb(200, 0, 0),normal,4px,none;rgb(200, 0, 0),normal,0px,none;rgb(9, 9, 9),normal,0px,underline"))
 
+(deftest shadow-part-pseudo-elements
+  ;; a pseudo-element after ::part() is the pseudo-element of the part (#197)
+  (js-all "<!doctype html><style>#h::part(a)::before { content: 'B'; color: rgb(255, 0, 0) } #h::part(a)::after { content: 'A' } #h::part(a):disabled::after { content: 'D' } #h::part(i)::placeholder { color: rgb(0, 128, 0) } #h::part(a)::part(b)::before { content: 'X' }</style><body><div id=h></div></body>"
+    "var r = document.getElementById('h').attachShadow({mode: 'open'}); r.innerHTML = '<span id=a part=a>t</span><input id=i part=i placeholder=p><button id=d part=a disabled>d</button>'; var a = r.getElementById('a'); var b = getComputedStyle(a, '::before'); [b.content, b.color, getComputedStyle(a, '::after').content, getComputedStyle(r.getElementById('d'), '::after').content, getComputedStyle(r.getElementById('i'), '::placeholder').color].join()"
+    "\"B\",rgb(255, 0, 0),\"A\",\"D\",rgb(0, 128, 0)"))
+
 (deftest send-beacon
   ;; the beacon goes through the fetch of the host, as a POST
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))

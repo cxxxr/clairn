@@ -8,6 +8,7 @@
 
 (export '(element-directionality parse-selector-list selector-list-from-string complex csel-p
           csel-compounds csel-specificity csel-pseudo-element csel-part-names csel-part-tests
+          csel-part-pseudo-element csel-part-copies copy-csel
           compound compound-tag compound-id compound-classes compound-tests
           compound-combinator
           matches-csel-p matches-selector-list-p rule-selectors
@@ -76,7 +77,9 @@ has none."
   (specificity 0 :type fixnum)
   (pseudo-element nil)       ; keyword such as :before, or NIL
   (part-names '())           ; ::part(): the part names (strings)
-  (part-tests '()))          ; ::part(): the tests of the pseudo-classes after it
+  (part-tests '())           ; ::part(): the tests of the pseudo-classes after it
+  (part-pseudo-element nil)  ; ::part(): the pseudo-element after it (:before ...), or NIL
+  (part-copies '()))         ; ::part(): the entries made of it for the shadow tree (cascade)
 
 (declaim (inline make-specificity))
 (defun make-specificity (a b c)
@@ -288,7 +291,7 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 (defstruct (selector-parse (:conc-name sp-))
   (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil)
   (part-names '()) (part-tests '())
-  (after-part nil))          ; a pseudo-element after ::part() (never matches for us)
+  (after-part nil))          ; the pseudo-element after ::part() (:before ...), or NIL
 
 (defparameter *structural-pseudo-classes*
   '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
@@ -582,9 +585,10 @@ Returns the compound and the remaining values; NIL when malformed."
                       (fail))
                     (cond ((and (eq (sp-pseudo-element state) :part)
                                 (not (sp-after-part state)))
-                           ;; ::part(...)::before: not supported, never matches
-                           (setf (sp-after-part state) t)
-                           (push (constantly nil) (sp-part-tests state)))
+                           ;; ::part(...)::before: the pseudo-element of the
+                           ;; element of the shadow tree
+                           (when (member name '("part" "slotted") :test #'string=) (fail))
+                           (setf (sp-after-part state) (intern (string-upcase name) :keyword)))
                           ((sp-pseudo-element state) (fail))
                           (t (setf (sp-pseudo-element state)
                                    (intern (string-upcase name) :keyword))))
@@ -662,7 +666,8 @@ then tells how it relates to the anchor)."
                                                                   (sp-c state))
                                    :pseudo-element (sp-pseudo-element state)
                                    :part-names (sp-part-names state)
-                                   :part-tests (reverse (sp-part-tests state)))))
+                                   :part-tests (reverse (sp-part-tests state))
+                                   :part-pseudo-element (sp-after-part state))))
         (values complex right-combinator (sp-uses-nest state))))))
 
 (defun parse-selector-list (values &key forgiving parent nested)
