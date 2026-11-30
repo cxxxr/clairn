@@ -1741,8 +1741,7 @@ True when one did."
           (when (or (null window) (null page) (and (not (eq window top)) (null frame)))
             (return nil))
           (when box
-            (do ((c (clairn.layout:box-container box) (clairn.layout:box-container c)))
-                ((null c))
+            (dolist (c (rest (clairn.layout:containing-block-chain box)))
               (when (clairn.layout:box-scrollable-p c)
                 (let ((dy (key-dy (- (clairn.layout:box-height c) (clairn.layout:box-border-top c)
                                      (clairn.layout:box-border-bottom c)))))
@@ -2149,8 +2148,9 @@ not, overflowing or not)."
                     (when (and (clairn.dom:element-p m) (clairn.dom:element-box m))
                       (return (clairn.dom:element-box m))))))
         (when (or (null page) (null (page-boxes page))) (return))
-        (do ((c box (clairn.layout:box-container c)))
-            ((null c))
+        ;; (the chain of containing blocks: an absolute box does not
+        ;; scroll the scroll containers inside its containing block)
+        (dolist (c (if box (clairn.layout:containing-block-chain box) '()))
           (when (and (not started) (clairn.layout:viewport-fixed-p c))
             (return-from autoscroll-chain nil))
           (when (and (clairn.layout:box-scrollable-p c)

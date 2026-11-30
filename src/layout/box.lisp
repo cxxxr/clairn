@@ -26,7 +26,7 @@
    #:frag #:frag-kind #:frag-box #:frag-x #:frag-y #:frag-width #:frag-height
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
    #:frag-font #:frag-level
-   #:layout-document #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect
+   #:layout-document #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect #:containing-block-chain
    #:element-rect #:element-layout-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
@@ -199,6 +199,21 @@ block do not move it (as LAYER-PLACEMENT paints it)."
         (incf x (- (box-x c) sx))
         (incf y (- (box-y c) sy)))
       (when (eq mode :normal) (setf mode (position-mode c))))))
+
+(defun containing-block-chain (box)
+  "BOX and the boxes around it whose scrolling moves it, innermost first:
+its containers along the chain of its containing blocks.  An absolute box
+escapes the boxes inside its containing block, a fixed one those inside
+its own (as BOX-ABSOLUTE-POSITION): as Chrome, the wheel and
+scrollIntoView do not scroll them."
+  (let ((chain (list box))
+        (mode (position-mode box)))
+    (do ((c (box-container box) (box-container c)))
+        ((null c) (nreverse chain))
+      (setf mode (containing-block-mode mode c))
+      (when (eq mode :normal)
+        (push c chain)
+        (setf mode (position-mode c))))))
 
 (defun box-absolute-rect (box)
   "x, y, width and height of BOX's border box in page coordinates.  For an

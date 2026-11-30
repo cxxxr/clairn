@@ -3589,3 +3589,19 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal "sew" (clairn.browser:page-eval page "log"))
     (is-equal "2400" (clairn.browser:page-eval page "String(scrollY)"))))
 
+#-clysm
+(deftest wheel-and-scroll-into-view-follow-containing-blocks
+  ;; as Chrome: the wheel over an absolute box whose containing block is
+  ;; outside a scroll container scrolls the page, not the container, and
+  ;; scrollIntoView of what is in it does not scroll the container either
+  ;; (both went up the boxes it is in, through the container).  A box
+  ;; whose containing block is inside the container scrolls it.
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;height:3000px'><div id=cb style='position:relative'><div id=s style='overflow:auto;height:100px;width:200px;margin-top:20px'><div style='height:30px'></div><div id=a style='position:absolute;top:10px;left:300px;width:50px;height:60px'><div id=c style='height:10px'></div></div><div id=r style='position:relative;height:80px'><div id=b style='position:absolute;top:5px;left:5px;width:20px;height:20px'></div></div><div style='height:400px'></div><div id=a2 style='position:absolute;top:10px;left:10px;width:30px;height:30px'></div></div></div>")))
+    (clairn.browser:browser-event browser (list :mouse-move 320 (+ clairn.browser::+toolbar-height+ 44)))
+    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "0,100" (browser-js browser "[s.scrollTop, scrollY].join()"))
+    (is-equal "0,30" (browser-js browser "scrollTo(0, 0), c.scrollIntoView(), [s.scrollTop, scrollY].join()"))
+    (is-equal "0,30" (browser-js browser "a2.scrollIntoView(), [s.scrollTop, scrollY].join()"))
+    (is-equal "35,20" (browser-js browser "scrollTo(0, 0), b.scrollIntoView(), [s.scrollTop, scrollY].join()"))))
