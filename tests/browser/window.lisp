@@ -3277,3 +3277,17 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
     (is-equal '("into frame: [\"T.mousedown@p T.dragstart@#text[hello|none] T.dragenter@p[|copy] F.dragenter@fp[|copy] T.dragleave@p[|none] F.dragenter@ft[|copy] F.dragleave@fp[|none] F.drop@ft[hello|copy] F.input@ftinsertFromDrop T.dragend@#text[|copy]\",\"fxhello\"]"
                 "from frame: [\"F.mousedown@fp F.dragstart@#text[frame|none] F.dragenter@fp[|copy] T.dragenter@t[|copy] F.dragleave@fp[|none] T.drop@t[frame|copy] T.input@tinsertFromDrop F.dragend@#text[|copy]\",\"xyframe\"]")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest mouse-events-of-a-press-in-a-frame-go-to-the-frame
+  ;; as Chrome (its log): pressed in a frame and released outside it, the
+  ;; mouseup (and the moves while the button is held) go to the document
+  ;; of the frame, at its root element there, and the click at the common
+  ;; ancestor; once released, the moves go to the page again
+  (let ((lines (script-output
+                (test-data-url "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0'>hello world here</p><textarea id=t style='display:block;margin:0;width:300px;height:60px'>xy</textarea><iframe id=f style='border:0;display:block;width:300px;height:80px' srcdoc='<body style=&#39;margin:0;font:16px/20px sans-serif&#39;><p id=fp style=&#39;margin:0&#39;>frame words here</p><script>var P=&#39;F.&#39;;var log=parent.log;for (const k of [&#39;mousedown&#39;,&#39;mouseup&#39;,&#39;mousemove&#39;,&#39;click&#39;]) document.addEventListener(k, ev => { if (log.length && log[log.length-1]==P+k+&#39;@&#39;+(ev.target.id||ev.target.nodeName)) return; log.push(P+k + &#39;@&#39; + (ev.target.id||ev.target.nodeName)) }, true)</script>'></iframe><script>var log=[];var P='T.';for (const k of ['mousedown','mouseup','mousemove','click']) document.addEventListener(k, ev => { if (log.length && log[log.length-1]==P+k+'@'+(ev.target.id||ev.target.nodeName)) return; log.push(P+k + '@' + (ev.target.id||ev.target.nodeName)) }, true)</script>")
+                '("mouse-move 20 132" "mouse-down 20 132" "mouse-move 30 133" "mouse-move 40 80"
+                  "mouse-move 42 82" "mouse-up 42 82" "mouse-move 45 82"
+                  "eval log.join(' ')"))))
+    (is-equal '("F.mousemove@fp F.mousedown@fp F.mousemove@fp F.mousemove@HTML F.mouseup@HTML F.click@HTML T.mousemove@t")
+              (remove "" lines :test #'string=))))

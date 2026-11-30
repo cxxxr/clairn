@@ -953,16 +953,42 @@ another tab)."
 (defvar *pending-hover* nil
   "Where the pointer moved to, when the page has not been told yet: (time x y).")
 
-(defun apply-pending-hover (browser)
-  "Tell the scripts and the styles (:hover) where the pointer is."
+(defun apply-pending-hover (browser &optional (press (browser-press browser)))
+  "Tell the scripts and the styles (:hover) where the pointer is.  PRESS:
+the button held (BROWSER-PRESS), whose frame has the mouse events."
   (let ((pending *pending-hover*)
         (window (browser-window browser)))
     (setf *pending-hover* nil)
     (when (and pending window)
       (destructuring-bind (x y &optional ctrl shift alt meta) (rest pending)
-        (clairn.script:set-hover-target window (node-at browser x y)
+        (clairn.script:set-hover-target window (or (pressed-frame-node browser press x y)
+                                                   (node-at browser x y))
                                         x (- y +toolbar-height+)
                                         :ctrl ctrl :shift shift :alt alt :meta meta)))))
+
+(defun pressed-frame-node (browser press x y)
+  "While the button of PRESS (BROWSER-PRESS) pressed in a frame is held, the
+node that the mouse events at X, Y go to: as Chrome, those of the
+document of that frame (what is there in it, or its root element), even
+outside the frame.  NIL when it was not pressed in a frame."
+  (let* ((frame (and (eq (getf press :kind) :page)
+                     (eq (getf press :page) (browser-page browser))
+                     (getf press :frame)))
+         (view (and frame (view-of-frame browser frame))))
+    (when view
+      (let ((node (node-at browser x y))
+            (document (page-document frame)))
+        (if (and node (eq (clairn.dom:node-document node) document))
+            node
+            (or (and (page-boxes frame)
+                     (let ((hit (clairn.layout:hit-test
+                                 (page-boxes frame)
+                                 (+ (- x (frame-view-x view)) (frame-view-sx view))
+                                 (+ (- y (frame-view-y view)) (frame-view-sy view))
+                                 :scroll-x (frame-view-sx view)
+                                 :scroll-y (frame-view-sy view))))
+                       (and hit (eq (clairn.dom:node-document hit) document) hit)))
+                (clairn.dom:document-element document)))))))
 
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the
@@ -1701,7 +1727,8 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
               (frame (pressed-frame browser node)))
          (setf (browser-url-focus browser) nil
                (browser-press browser) (list :kind :page :button button :count count
-                                             :window window :page (browser-page browser)))
+                                             :window window :page (browser-page browser)
+                                             :frame frame))
          (when (= button 1)
            (setf (browser-select-frame browser) frame))
          ;; the keys go to the document pressed (as Chrome's focused frame)
@@ -1722,8 +1749,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
              (when drag
                (setf (getf (browser-press browser) :drag) (list* x y drag)))
              (when select
-               (setf (getf (browser-press browser) :select) select
-                     (getf (browser-press browser) :frame) frame))))
+               (setf (getf (browser-press browser) :select) select))))
          (or was-focused (take-selection-redraw browser))))
       (t
        ;; without scripts: a link is followed when the button is released on it
@@ -1765,8 +1791,12 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                                                :index index :text text :offset offset)))
                   (return-from browser-mouse-up (take-selection-redraw browser)))
                  (t
-                  (apply-pending-hover browser)
-                  (clairn.script:user-mouse-up window node x (- y +toolbar-height+)
+                  ;; (as Chrome: those of a press in a frame go to its
+                  ;; document, also when released outside it)
+                  (apply-pending-hover browser press)
+                  (clairn.script:user-mouse-up window (or (pressed-frame-node browser press x y)
+                                                          node)
+                                               x (- y +toolbar-height+)
                                                :button (dom-button button)
                                                :count (getf press :count)
                                                :ctrl ctrl :shift shift :alt alt :meta meta)
