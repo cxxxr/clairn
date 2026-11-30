@@ -124,133 +124,293 @@ when it is missing or invalid."
   (format out "<g transform=\"matrix(~{~,6F~^ ~})\">"
           (mapcar (lambda (x) (coerce x 'double-float)) matrix)))
 
-(defun svg-markup (element &optional width height)
+(defparameter +svg-hidden-elements+
+  '("defs" "clipPath" "mask" "symbol" "pattern" "marker" "linearGradient" "radialGradient"
+    "filter" "title" "desc" "metadata" "style" "script" "foreignObject")
+  "The elements that are not drawn where they are (resources, metadata).")
+
+(defparameter +svg-container-elements+ '("svg" "g" "a" "switch")
+  "The elements whose children SVG-MARKUP writes one by one.")
+
+(defun svg-viewport-clips-p (element)
+  "True when the viewport of the nested <svg> or <symbol> ELEMENT clips its
+content (overflow: hidden by the UA style sheet; visible and auto do not)."
+  (not (member (ascii-downcase (or (svg-property element "overflow") ""))
+               '("visible" "auto") :test #'string=)))
+
+(defun svg-transformed-rect (matrix x y w h)
+  "The bounding box (x0 y0 x1 y1) of the rectangle X, Y, W, H mapped by MATRIX."
+  (destructuring-bind (a b c d e f) matrix
+    (let ((xs '()) (ys '()))
+      (dolist (corner (list (cons x y) (cons (+ x w) y) (cons x (+ y h))
+                            (cons (+ x w) (+ y h))))
+        (push (+ (* a (car corner)) (* c (cdr corner)) e) xs)
+        (push (+ (* b (car corner)) (* d (cdr corner)) f) ys))
+      (list (reduce #'min xs) (reduce #'min ys) (reduce #'max xs) (reduce #'max ys)))))
+
+(defun svg-intersect-rects (r s)
+  "The intersection of the boxes (x0 y0 x1 y1) R and S; NIL stands for no clip."
+  (cond ((null r) s)
+        ((null s) r)
+        (t (list (max (first r) (first s)) (max (second r) (second s))
+                 (min (third r) (third s)) (min (fourth r) (fourth s))))))
+
+(defun svg-markup (element &optional width height (segment t))
   "The SVG text of the inline <svg> ELEMENT.  A <use> of an element of
 the document is replaced by a copy of that element's content (rasterizers
 do not see the rest of the document).  With WIDTH and HEIGHT, the root is
 written WIDTH x HEIGHT px with its viewBox and preserveAspectRatio turned
 into a transform, and so is every nested <svg> and <symbol> (rasterizers
-stretch the picture to the size, and do not know nested viewports)."
+stretch the picture to the size, and do not know nested viewports); the
+content of such a viewport is clipped to it by a clip-path.
+
+For a rasterizer without clip paths the picture is cut into segments in
+painting order: the shapes outside every clipping viewport, and the shapes
+of each viewport, in turn.  The second value is a vector of the segments,
+each a list (CLIP SHAPES): CLIP is the box (x0 y0 x1 y1) in px of the
+picture to clip to (NIL: none) and SHAPES the number of shapes.  With a
+SEGMENT number, only the shapes of that segment are written."
   (let ((document (clairn.dom:node-document element))
         (viewport-width (or width 300)) (viewport-height (or height 150))
         ;; markers are written as groups of their content where they are
         ;; drawn (svg-image.lisp) when the rasterizer does not draw them
         (expand-markers (not (clairn.platform:svg-marker-supported-p)))
-        (context nil))
-    (with-output-to-string (out)
-      (labels ((attributes (node &optional skip)
-                 (dolist (a (clairn.dom:element-attributes node))
-                   (unless (member (clairn.dom:attr-name a) skip :test #'string=)
-                     (write-char #\Space out)
-                     (write-string (clairn.dom:attr-name a) out)
-                     (write-string "=\"" out)
-                     (clairn.dom:escape-html-text (context-paint (clairn.dom:attr-value a))
-                                                  out t)
-                     (write-char #\" out))))
-               (context-paint (value)
-                 ;; context-fill and context-stroke in the content of a marker
-                 (let ((v (and context (ascii-downcase (strip-ascii-whitespace value)))))
-                   (cond ((null v) value)
-                         ((string= v "context-fill") (first context))
-                         ((string= v "context-stroke") (second context))
-                         (t value))))
-               (markers (node depth)
-                 ;; the markers of the shape NODE, as groups beside it
-                 (dolist (placement (svg-marker-placements node))
-                   (destructuring-bind (marker matrix) placement
-                     (let ((saved context))
-                       (setf context (svg-context-paint node))
-                       (write-svg-marker-group marker matrix out)
-                       (clairn.dom:do-children (child marker) (emit child (1+ depth)))
-                       (write-string "</g>" out)
-                       (setf context saved)))))
-               (number (node name)
-                 (let ((v (clairn.dom:get-attribute node name)))
-                   (and v (svg-viewport-length v 0))))
-               (viewport (node view-box-node x y w h depth children)
-                 ;; the content of NODE in a viewport of W x H at X, Y, as a
-                 ;; group with the transform of the viewBox of VIEW-BOX-NODE
-                 (let ((matrix (svg-viewport-matrix
-                                (clairn.dom:get-attribute view-box-node "viewBox")
-                                (clairn.dom:get-attribute view-box-node
-                                                          "preserveAspectRatio")
-                                w h)))
-                   (write-svg-matrix (svg-multiply (list 1d0 0d0 0d0 1d0 x y)
-                                                   (or matrix +svg-identity+))
-                                     out)
-                   (let ((saved-width viewport-width) (saved-height viewport-height))
-                     (setf viewport-width w viewport-height h)
-                     (dolist (child children) (emit child depth))
-                     (setf viewport-width saved-width viewport-height saved-height))
-                   (write-string "</g>" out)))
-               (children (node)
-                 (let ((list '()))
-                   (clairn.dom:do-children (child node) (push child list))
-                   (nreverse list)))
-               (size (node name reference)
-                 (let ((v (svg-viewport-length (clairn.dom:get-attribute node name) reference)))
-                   (if (and v (>= v 0)) v reference)))
-               (emit (node depth)
-                 (cond
-                   ((clairn.dom:text-p node)
-                    (clairn.dom:escape-html-text (clairn.dom:text-data node) out))
-                   ((not (clairn.dom:element-p node)))
-                   ((and (string= (clairn.dom:element-local-name node) "use")
-                         (< depth 8)
-                         (svg-use-target document node))
-                    (let* ((target (svg-use-target document node))
-                           (x (or (number node "x") 0)) (y (or (number node "y") 0))
-                           (target-name (clairn.dom:element-local-name target))
-                           (symbol (string= target-name "symbol")))
-                      (format out "<g transform=\"translate(~F ~F)\"" x y)
-                      (dolist (name '("fill" "stroke" "class" "style"))
-                        (let ((v (clairn.dom:get-attribute node name)))
-                          (when v
-                            (format out " ~A=\"" name)
-                            (clairn.dom:escape-html-text v out t)
-                            (write-char #\" out))))
-                      (write-char #\> out)
-                      (cond ((and symbol width)
-                             ;; the symbol's viewBox maps it to the use's size
-                             (viewport target target 0d0 0d0
-                                       (size node "width" viewport-width)
-                                       (size node "height" viewport-height)
-                                       (1+ depth) (children target)))
-                            (symbol
-                             (clairn.dom:do-children (child target) (emit child (1+ depth))))
-                            (t (emit target (1+ depth))))
-                      (write-string "</g>" out)))
-                   ((and width (> depth 0) (string= (clairn.dom:element-local-name node) "svg"))
-                    ;; a nested <svg>: a group (its viewport is not clipped)
-                    (write-string "<g" out)
-                    (attributes node '("x" "y" "width" "height" "viewBox"
-                                       "preserveAspectRatio" "xmlns" "xmlns:xlink"))
-                    (write-char #\> out)
-                    (viewport node node (or (number node "x") 0d0) (or (number node "y") 0d0)
-                              (size node "width" viewport-width)
-                              (size node "height" viewport-height)
-                              (1+ depth) (children node))
-                    (write-string "</g>" out))
-                   ((and width (= depth 0))
-                    ;; the root at its size
-                    (write-string "<svg" out)
-                    (attributes node '("width" "height" "viewBox" "preserveAspectRatio" "xmlns"))
-                    (format out " width=\"~D\" height=\"~D\">" (max 1 (round width))
-                            (max 1 (round height)))
-                    (viewport node node 0d0 0d0 width height (1+ depth) (children node))
-                    (write-string "</svg>" out))
-                   ((and expand-markers (string= (clairn.dom:element-local-name node) "marker")))
-                   (t
-                    (let ((name (clairn.dom:element-local-name node)))
-                      (write-char #\< out)
-                      (write-string name out)
-                      (attributes node)
-                      (write-char #\> out)
-                      (clairn.dom:do-children (child node) (emit child depth))
-                      (format out "</~A>" name)
-                      (when (and expand-markers (< depth 8))
-                        (markers node depth)))))))
-        (emit element 0)))))
+        (context nil)
+        (matrix +svg-identity+)
+        (segments (make-array 1 :adjustable t :fill-pointer 1
+                                :initial-element (list nil 0)))
+        (current 0)
+        (clip-count 0)
+        (hidden 0))                     ; > 0 inside a resource such as <defs>
+    (values
+     (with-output-to-string (out)
+       (labels ((attributes (node &optional skip)
+                  (dolist (a (clairn.dom:element-attributes node))
+                    (unless (member (clairn.dom:attr-name a) skip :test #'string=)
+                      (write-char #\Space out)
+                      (write-string (clairn.dom:attr-name a) out)
+                      (write-string "=\"" out)
+                      (clairn.dom:escape-html-text (context-paint (clairn.dom:attr-value a))
+                                                   out t)
+                      (write-char #\" out))))
+                (context-paint (value)
+                  ;; context-fill and context-stroke in the content of a marker
+                  (let ((v (and context (ascii-downcase (strip-ascii-whitespace value)))))
+                    (cond ((null v) value)
+                          ((string= v "context-fill") (first context))
+                          ((string= v "context-stroke") (second context))
+                          (t value))))
+                (markers (node depth)
+                  ;; the markers of the shape NODE, as groups beside it
+                  (dolist (placement (svg-marker-placements node))
+                    (destructuring-bind (marker matrix) placement
+                      (let ((saved context))
+                        (setf context (svg-context-paint node))
+                        (write-svg-marker-group marker matrix out)
+                        (clairn.dom:do-children (child marker) (emit child (1+ depth)))
+                        (write-string "</g>" out)
+                        (setf context saved)))))
+                (number (node name)
+                  (let ((v (clairn.dom:get-attribute node name)))
+                    (and v (svg-viewport-length v 0))))
+                (new-segment (clip)
+                  (vector-push-extend (list clip 0) segments)
+                  (setf current (1- (fill-pointer segments))))
+                (clipped (node x y w h thunk)
+                  ;; THUNK writes the content of the viewport X, Y, W, H (in the
+                  ;; current user space) of NODE, clipped to it unless NODE says
+                  ;; overflow: visible
+                  (if (or (not (svg-viewport-clips-p node)) (plusp hidden))
+                      (funcall thunk)
+                      (let* ((id (format nil "clairn-viewport-clip-~D" (incf clip-count)))
+                             (outer (first (aref segments current)))
+                             (clip (svg-intersect-rects
+                                    outer (svg-transformed-rect matrix x y w h))))
+                        (format out "<defs><clipPath id=\"~A\"><rect x=\"~F\" y=\"~F\" width=\"~F\" height=\"~F\"/></clipPath></defs><g clip-path=\"url(#~A)\">"
+                                id (coerce x 'double-float) (coerce y 'double-float)
+                                (coerce w 'double-float) (coerce h 'double-float) id)
+                        (new-segment clip)
+                        (funcall thunk)
+                        (new-segment outer)
+                        (write-string "</g>" out))))
+                (viewport (node view-box-node x y w h depth children)
+                  ;; the content of NODE in a viewport of W x H at X, Y, as a
+                  ;; group with the transform of the viewBox of VIEW-BOX-NODE
+                  (let ((local (svg-multiply (list 1d0 0d0 0d0 1d0
+                                                   (coerce x 'double-float)
+                                                   (coerce y 'double-float))
+                                             (or (svg-viewport-matrix
+                                                  (clairn.dom:get-attribute view-box-node
+                                                                            "viewBox")
+                                                  (clairn.dom:get-attribute
+                                                   view-box-node "preserveAspectRatio")
+                                                  w h)
+                                                 +svg-identity+)))
+                        (saved-matrix matrix)
+                        (saved-width viewport-width) (saved-height viewport-height))
+                    (write-svg-matrix local out)
+                    (setf viewport-width w viewport-height h
+                          matrix (svg-multiply matrix local))
+                    (dolist (child children) (emit child depth))
+                    (setf viewport-width saved-width viewport-height saved-height
+                          matrix saved-matrix)
+                    (write-string "</g>" out)))
+                (children (node)
+                  (let ((list '()))
+                    (clairn.dom:do-children (child node) (push child list))
+                    (nreverse list)))
+                (size (node name reference)
+                  (let ((v (svg-viewport-length (clairn.dom:get-attribute node name) reference)))
+                    (if (and v (>= v 0)) v reference)))
+                (transformed (node thunk)
+                  ;; THUNK, with the transform attribute of NODE applied to MATRIX
+                  (let ((transform (clairn.dom:get-attribute node "transform"))
+                        (saved matrix))
+                    (when transform
+                      (setf matrix (svg-multiply matrix (svg-transform transform))))
+                    (funcall thunk)
+                    (setf matrix saved)))
+                (emit (node depth)
+                  (cond
+                    ((clairn.dom:text-p node)
+                     (clairn.dom:escape-html-text (clairn.dom:text-data node) out))
+                    ((not (clairn.dom:element-p node)))
+                    ((and (string= (clairn.dom:element-local-name node) "use")
+                          (< depth 8)
+                          (svg-use-target document node))
+                     (let* ((target (svg-use-target document node))
+                            (x (or (number node "x") 0)) (y (or (number node "y") 0))
+                            (target-name (clairn.dom:element-local-name target))
+                            (symbol (string= target-name "symbol"))
+                            (saved matrix))
+                       (format out "<g transform=\"translate(~F ~F)\"" x y)
+                       (setf matrix (svg-multiply matrix (list 1d0 0d0 0d0 1d0
+                                                               (coerce x 'double-float)
+                                                               (coerce y 'double-float))))
+                       (dolist (name '("fill" "stroke" "class" "style"))
+                         (let ((v (clairn.dom:get-attribute node name)))
+                           (when v
+                             (format out " ~A=\"" name)
+                             (clairn.dom:escape-html-text v out t)
+                             (write-char #\" out))))
+                       (write-char #\> out)
+                       (cond ((and symbol width)
+                              ;; the symbol's viewBox maps it to the use's size
+                              (let ((w (size node "width" viewport-width))
+                                    (h (size node "height" viewport-height)))
+                                (clipped target 0d0 0d0 w h
+                                         (lambda ()
+                                           (viewport target target 0d0 0d0 w h
+                                                     (1+ depth) (children target))))))
+                             (symbol
+                              (clairn.dom:do-children (child target) (emit child (1+ depth))))
+                             (t (emit target (1+ depth))))
+                       (setf matrix saved)
+                       (write-string "</g>" out)))
+                    ((and width (> depth 0) (string= (clairn.dom:element-local-name node) "svg"))
+                     ;; a nested <svg>: a group, clipped to its viewport
+                     (write-string "<g" out)
+                     (attributes node '("x" "y" "width" "height" "viewBox"
+                                        "preserveAspectRatio" "xmlns" "xmlns:xlink"))
+                     (write-char #\> out)
+                     (let ((x (or (number node "x") 0d0)) (y (or (number node "y") 0d0))
+                           (w (size node "width" viewport-width))
+                           (h (size node "height" viewport-height)))
+                       (transformed
+                        node
+                        (lambda ()
+                          (clipped node x y w h
+                                   (lambda ()
+                                     (viewport node node x y w h (1+ depth)
+                                               (children node)))))))
+                     (write-string "</g>" out))
+                    ((and width (= depth 0))
+                     ;; the root at its size
+                     (write-string "<svg" out)
+                     (attributes node '("width" "height" "viewBox" "preserveAspectRatio" "xmlns"))
+                     (format out " width=\"~D\" height=\"~D\">" (max 1 (round width))
+                             (max 1 (round height)))
+                     (viewport node node 0d0 0d0 width height (1+ depth) (children node))
+                     (write-string "</svg>" out))
+                    ((and expand-markers (string= (clairn.dom:element-local-name node) "marker")))
+                    (t
+                     (let* ((name (clairn.dom:element-local-name node))
+                            (resource (member name +svg-hidden-elements+ :test #'string=))
+                            (container (member name +svg-container-elements+ :test #'string=))
+                            (shape (and (zerop hidden) (not resource) (not container))))
+                       (when shape
+                         (incf (second (aref segments current))))
+                       (when (or (not shape) (eq segment t) (eql segment current))
+                         (write-char #\< out)
+                         (write-string name out)
+                         (attributes node)
+                         (write-char #\> out)
+                         (when resource (incf hidden))
+                         (if container
+                             (transformed node
+                                          (lambda ()
+                                            (clairn.dom:do-children (child node)
+                                              (emit child depth))))
+                             (clairn.dom:do-children (child node) (emit child depth)))
+                         (when resource (decf hidden))
+                         (format out "</~A>" name))
+                       (when (and expand-markers shape (< depth 8))
+                         ;; (their shapes are counted in the segment of NODE)
+                         (markers node depth)))))))
+         (emit element 0)))
+     segments)))
+
+(defun composite-pixels-clipped (destination source clip)
+  "Draw the pixels of the image SOURCE (#xAARRGGBB, not premultiplied) over
+DESTINATION, of the same size, inside the box CLIP (x0 y0 x1 y1, or NIL
+for all of it)."
+  (let* ((w (clairn.platform:image-width destination))
+         (h (clairn.platform:image-height destination))
+         (to (clairn.platform:image-data destination))
+         (from (clairn.platform:image-data source))
+         (x0 (if clip (max 0 (round (first clip))) 0))
+         (y0 (if clip (max 0 (round (second clip))) 0))
+         (x1 (if clip (min w (round (third clip))) w))
+         (y1 (if clip (min h (round (fourth clip))) h)))
+    (when (and (= w (clairn.platform:image-width source))
+               (= h (clairn.platform:image-height source)))
+      (loop for y from y0 below y1
+            do (loop for x from x0 below x1
+                     do (let* ((i (+ (* y w) x))
+                               (s (aref from i))
+                               (sa (ldb (byte 8 24) s)))
+                          (cond
+                            ((zerop sa))
+                            ((= sa 255) (setf (aref to i) s))
+                            (t
+                             (let* ((d (aref to i))
+                                    (da (floor (* (ldb (byte 8 24) d) (- 255 sa)) 255))
+                                    (a (+ sa da)))
+                               (flet ((channel (position)
+                                        (floor (+ (* (ldb (byte 8 position) s) sa)
+                                                  (* (ldb (byte 8 position) d) da))
+                                               a)))
+                                 (setf (aref to i)
+                                       (logior (ash a 24) (ash (channel 16) 16)
+                                               (ash (channel 8) 8) (channel 0))))))))))
+      destination)))
+
+(defun svg-segments-image (segments width height rasterize)
+  "The picture of WIDTH x HEIGHT px made of the SEGMENTS of SVG-MARKUP:
+each segment with shapes rasterized by the function RASTERIZE (called with
+its number) and drawn over the others, clipped to its box."
+  (let ((image (clairn.platform:make-image
+                :width (max 1 (round width)) :height (max 1 (round height))
+                :data (make-array (* (max 1 (round width)) (max 1 (round height)))
+                                  :element-type '(unsigned-byte 32) :initial-element 0))))
+    (dotimes (i (length segments) image)
+      (destructuring-bind (clip shapes) (aref segments i)
+        (when (and (plusp shapes)
+                   (or (null clip)
+                       (and (< (first clip) (third clip)) (< (second clip) (fourth clip)))))
+          (let ((layer (funcall rasterize i)))
+            (when layer
+              (composite-pixels-clipped image layer clip))))))))
 
 (defun svg-symbol-view-box (element)
   "When the only content of the <svg> ELEMENT is a <use> of a <symbol>
@@ -284,6 +444,46 @@ failure."
           (if (search "xmlns=" markup :end2 (or (position #\> markup) 0))
               markup
               (concat "<svg xmlns=\"http://www.w3.org/2000/svg\"" (subseq markup 4))))))) (error () nil)))
+
+(defun svg-file-viewports-image (octets)
+  "When OCTETS is an SVG file with a nested <svg> and the platform's
+rasterizer does not clip: its picture at its size, with the content of each
+nested viewport clipped to it (SVG-SEGMENTS-IMAGE); else NIL."
+  (when (and (not (clairn.platform:svg-clip-supported-p))
+             (let ((svg (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
+               (let ((first (search svg octets)))
+                 (and first (search svg octets :start2 (1+ first))))))
+    (handler-case
+        (let ((element (svg-file-element octets)))
+          (when (and element
+                     (clairn.dom:find-element
+                      element (lambda (e) (and (not (eq e element))
+                                               (string= (clairn.dom:element-local-name e)
+                                                        "svg")))))
+            (let* ((view-box (svg-numbers (or (clairn.dom:get-attribute element "viewBox") "")))
+                   (width (or (svg-length (clairn.dom:get-attribute element "width") 16d0)
+                              (and (= (length view-box) 4) (third view-box))
+                              300))
+                   (height (or (svg-length (clairn.dom:get-attribute element "height") 16d0)
+                               (and (= (length view-box) 4) (fourth view-box))
+                               150)))
+              (when (and (plusp width) (plusp height) (<= (* width height) 16000000))
+                (flet ((rasterize (markup)
+                         (clairn.platform:decode-svg
+                          (string-to-utf8
+                           ;; (the root needs its namespace again)
+                           (if (search "xmlns=" markup :end2 (or (position #\> markup) 0))
+                               markup
+                               (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                                       (subseq markup 4))))
+                          width height)))
+                  (multiple-value-bind (markup segments) (svg-markup element width height)
+                    (if (and (> (length segments) 1) (<= (length segments) 64))
+                        (svg-segments-image segments width height
+                                            (lambda (i)
+                                              (rasterize (svg-markup element width height i))))
+                        (rasterize markup))))))))
+      (error () nil))))
 
 (defun expand-svg-file (octets)
   "The SVG file in OCTETS with every <use> replaced by what it refers to,

@@ -126,6 +126,48 @@
       (is (not (black 25 125))))))
 
 #-clysm
+(deftest nested-svg-viewports-clip-their-content
+  ;; a nested <svg> and a used <symbol> clip their content to their
+  ;; viewport (overflow: hidden), unless overflow is visible; what follows
+  ;; the viewport is still drawn over it (in painting order)
+  (let ((browser (open-svg-page
+                  "<body style='margin:0'><svg width=100 height=100 style='display:block'><svg x=25 y=25 width=50 height=50><rect x=-25 y=-25 width=100 height=100 /></svg><rect x=40 y=40 width=20 height=20 fill=red /></svg><svg width=100 height=100 style='display:block'><svg x=25 y=25 width=50 height=50 overflow=visible><rect x=-25 y=-25 width=100 height=100 /></svg></svg><svg width=100 height=100 style='display:block'><symbol id=big viewBox='0 0 10 10'><rect x=-10 y=-10 width=30 height=30 /></symbol><g transform='translate(10 10)'><use href='#big' x=40 y=40 width=40 height=40 /></g></svg>")))
+    (flet ((black (x y) (< (logand (svg-pixel browser x y) #xffffff) #x404040))
+           (red (x y) (= (logand (svg-pixel browser x y) #xffffff) #xff0000)))
+      ;; clipped to 25..75
+      (is (black 30 30))
+      (is (black 70 70))
+      (is (not (black 10 10)))
+      (is (not (black 90 50)))
+      (is (red 50 50))
+      ;; overflow: visible
+      (is (black 10 110))
+      (is (black 90 190))
+      ;; the symbol: its viewport is 50..90 after the group's translate
+      (is (black 55 255))
+      (is (black 85 285))
+      (is (not (black 45 245)))
+      (is (not (black 95 295))))))
+
+#-clysm
+(deftest nested-svg-viewports-in-svg-files
+  ;; an SVG file with a nested <svg>: the rasterizer read the nested
+  ;; viewBox as the root's and drew nothing after it
+  (let* ((octets (clairn.util:string-to-utf8
+                  "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><svg x=\"25\" y=\"25\" width=\"50\" height=\"50\" viewBox=\"0 0 10 10\"><rect x=\"-5\" y=\"-5\" width=\"20\" height=\"20\" fill=\"blue\"/></svg><rect x=\"40\" y=\"40\" width=\"20\" height=\"20\" fill=\"red\"/></svg>"))
+         (image (clairn.browser::svg-file-viewports-image octets)))
+    (is image)
+    (when image
+      (flet ((pixel (x y) (logand (aref (clairn.platform:image-data image) (+ (* y 100) x))
+                                  #xffffffff)))
+        (is-equal 100 (clairn.platform:image-width image))
+        (is-equal 0 (ldb (byte 8 24) (pixel 10 10)))
+        (is-equal #xff0000ff (pixel 30 30))
+        (is-equal #xff0000ff (pixel 70 70))
+        (is-equal 0 (ldb (byte 8 24) (pixel 90 90)))
+        (is-equal #xffff0000 (pixel 50 50))))))
+
+#-clysm
 (deftest svg-with-a-percentage-max-width-is-compressible
   ;; jp.mercari.com's logo: the svg is 182 px by its attribute in a link
   ;; of 110 px; with max-width: 100% it contributes no min-content width,

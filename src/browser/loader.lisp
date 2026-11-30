@@ -751,7 +751,8 @@ the document that shows it."
                                  ;; (svg-text.lisp, svg-image.lisp)
                                  (add-svg-file-text
                                   (add-svg-file-images
-                                   (clairn.platform:decode-image (expand-svg-file body))
+                                   (or (svg-file-viewports-image body) ; (media.lisp)
+                                       (clairn.platform:decode-image (expand-svg-file body)))
                                    body)
                                   body)) (error () nil)))))
              (setf (gethash url-string *image-cache*) (or image :failed))
@@ -846,24 +847,22 @@ layout knows their sizes."
 
 (defun svg-element-image (element style width height)
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached)."
-  (let* ((color (clairn.css:color-string (svref style clairn.css:+color+)))
-         (fill (svref style clairn.css:+fill+))
-         ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
-         ;; with its viewBox applied)
-         (text (svg-markup element width height))
-         ;; the root needs the namespace; colors come from CSS
-         (close (position #\> text))
-         (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
-                       (if (search "xmlns:xlink" text) ""
-                           " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
-                       (if (and (clairn.css:color-p fill)
-                                (not (clairn.dom:get-attribute element "fill")))
-                           (format nil " fill=\"~A\"" (clairn.css:color-string fill))
-                           "")
-                       (format nil " color=\"~A\"" color)
-                       (subseq text 4 close)
-                       (subseq text close)))
-         (text (let ((out (make-string-output-stream)) (start 0))
+  (let ((color (clairn.css:color-string (svref style clairn.css:+color+)))
+         (fill (svref style clairn.css:+fill+)))
+    (labels ((prepared (text)
+               ;; the root needs the namespace; colors come from CSS
+               (let* ((close (position #\> text))
+                      (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
+                                    (if (search "xmlns:xlink" text) ""
+                                        " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
+                                    (if (and (clairn.css:color-p fill)
+                                             (not (clairn.dom:get-attribute element "fill")))
+                                        (format nil " fill=\"~A\"" (clairn.css:color-string fill))
+                                        "")
+                                    (format nil " color=\"~A\"" color)
+                                    (subseq text 4 close)
+                                    (subseq text close)))
+                      (out (make-string-output-stream)) (start 0))
                  ;; currentColor is not known to every rasterizer
                  (loop
                    (let ((pos (search "currentColor" text :start2 start :test #'char-equal)))
@@ -872,25 +871,43 @@ layout knows their sizes."
                          (progn (write-string color out) (setf start (+ pos 12)))
                          (return))))
                  (get-output-stream-string out)))
-         (key (list text (round width) (round height))))
-    (multiple-value-bind (cached found) (gethash key *svg-cache*)
-      (if found
-          cached
-          (progn
-            (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
-            (setf (gethash key *svg-cache*)
-                  (handler-case
-                   (let ((image (clairn.platform:decode-svg (string-to-utf8 text) width height)))
-                     (when (and image (not (clairn.platform:svg-image-supported-p))
-                                (svg-has-image-p element))
-                       (draw-svg-images image element (clairn.dom:node-document element)))
-                     (when (and image (not (clairn.platform:svg-text-supported-p))
-                                (svg-has-text-p element))
-                       ;; (the root's fill and color come from CSS, as above)
-                       (draw-svg-text image element
-                                      :fill (if (clairn.css:color-p fill) fill nil)
-                                      :color (svref style clairn.css:+color+)))
-                     image) (error () nil))))))))
+             (rasterize (text)
+               (clairn.platform:decode-svg (string-to-utf8 text) width height)))
+      ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
+      ;; with its viewBox applied)
+      (multiple-value-bind (markup segments) (svg-markup element width height)
+        (let* ((text (prepared markup))
+               (key (list text (round width) (round height))))
+          (multiple-value-bind (cached found) (gethash key *svg-cache*)
+            (if found
+                cached
+                (progn
+                  (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
+                  (setf (gethash key *svg-cache*)
+                        (handler-case
+                            (let ((image
+                                    (if (and (> (length segments) 1)
+                                             (<= (length segments) 64)
+                                             (not (clairn.platform:svg-clip-supported-p)))
+                                        ;; the rasterizer does not clip: each
+                                        ;; segment on its own, clipped here
+                                        (svg-segments-image
+                                         segments width height
+                                         (lambda (i)
+                                           (rasterize (prepared (svg-markup element width
+                                                                            height i)))))
+                                        (rasterize text))))
+                              (when (and image (not (clairn.platform:svg-image-supported-p))
+                                         (svg-has-image-p element))
+                                (draw-svg-images image element (clairn.dom:node-document element)))
+                              (when (and image (not (clairn.platform:svg-text-supported-p))
+                                         (svg-has-text-p element))
+                                ;; (the root's fill and color come from CSS, as above)
+                                (draw-svg-text image element
+                                               :fill (if (clairn.css:color-p fill) fill nil)
+                                               :color (svref style clairn.css:+color+)))
+                              image)
+                          (error () nil)))))))))))
 
 (setf clairn.layout:*frame-hit-test*
       (lambda (element x y)

@@ -761,6 +761,10 @@ the rectangle whose alpha masks it too."
   "False: the rasterizer does not draw <image> (the caller draws it)."
   nil)
 
+(defun svg-clip-supported-p ()
+  "False: the rasterizer ignores clip-path (the caller clips the layers)."
+  nil)
+
 (defun spaced-arc-flags (data)
   "The SVG path DATA with the two flags of every elliptical arc set apart
 by spaces.  (\"a5 5 0 110-10\" is valid and common in minified files; the

@@ -733,6 +733,10 @@ when the window is closed."
   "True: the host's SVG renderer draws <image>."
   t)
 
+(defun svg-clip-supported-p ()
+  "True: the host's SVG renderer follows clip-path."
+  t)
+
 (defun text-control-width (font size)
   "The content width in px of a one-line text field that shows SIZE
 characters of FONT."

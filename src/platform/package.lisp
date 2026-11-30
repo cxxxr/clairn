@@ -25,7 +25,8 @@
            #:canvas-draw-transformed #:canvas-coverage
            #:image-rgba-octets #:make-image-from-rgba
            #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
-           #:svg-marker-supported-p #:svg-image-supported-p #:image-decoder-available-p
+           #:svg-marker-supported-p #:svg-image-supported-p #:svg-clip-supported-p
+           #:image-decoder-available-p
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
            #:clipboard-text #:set-clipboard-text

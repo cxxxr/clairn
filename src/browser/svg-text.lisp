@@ -448,10 +448,6 @@ collapsed as by white-space: normal."
             (destructuring-bind (string piece-style ix iy extra) item
               (svg-draw-run image string piece-style (+ ix shift) iy extra))))))))
 
-(defparameter +svg-hidden-elements+
-  '("defs" "clipPath" "mask" "symbol" "pattern" "marker" "linearGradient" "radialGradient"
-    "filter" "title" "desc" "metadata" "style" "script" "foreignObject"))
-
 (defun draw-svg-text (image svg &key (fill clairn.css:+black+) (color clairn.css:+black+))
   "Draw the <text> elements of the <svg> element SVG over IMAGE, its
 picture.  FILL and COLOR are the root's inherited fill and color.  Text
