@@ -1406,6 +1406,24 @@ shown as they end."
               (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).animationComposition"))))
 
 #-clysm
+(deftest animations-move-in-an-iframe
+  ;; the animations of a frame move as those of the page do (they were
+  ;; shown as they end): a CSS animation is part way at 400ms, the events
+  ;; and promises come as in Chrome, and the window draws the frame again
+  ;; as its animation goes on
+  (let ((browser (open-live-test-browser
+                  "<iframe id=f srcdoc=\"<style>@keyframes k{from{margin-left:0}to{margin-left:100px}}.c{animation:k 4s linear}</style><div id=d class=c>x</div><script>var log=[];var d=document.getElementById('d');var a=d.animate([{opacity:0},{opacity:1}],{duration:200});a.ready.then(()=>log.push('ready'));a.finished.then(()=>log.push('fin'));d.addEventListener('animationstart',()=>log.push('start'));setTimeout(()=>log.push(parseFloat(getComputedStyle(d).marginLeft)>5,document.getAnimations().length,a.playState),400)</script>\"></iframe>")))
+    (clairn.browser::browser-wait browser 700)
+    (is-equal "ready,start,fin,true,1,finished|0"
+              (browser-js browser "f.contentWindow.log.join()+'|'+document.getAnimations().length")))
+  (let ((browser (open-live-test-browser
+                  "<body style=margin:0><iframe style='border:0;display:block' srcdoc=\"<body style=margin:0><div id=d style='height:100px;background:red'></div><script>document.getElementById('d').animate([{background:'red'},{background:'blue'}],{duration:1500,fill:'forwards'})</script>\"></iframe>")))
+    (let ((first (window-pixel browser 20 20)))
+      (is (and (/= first #x0000FF) (/= first #xFF0000))))
+    (clairn.browser::browser-wait browser 1700)
+    (is-equal #x0000FF (window-pixel browser 20 20))))
+
+#-clysm
 (deftest range-rects-are-those-of-its-text
   ;; the rectangles of a range are those of its text (one for each line)
   ;; and of the elements it contains, not the box of the element around

@@ -256,6 +256,11 @@ them is then put off: one tick a frame.)"
 (defun page-flush (page)
   "Bring the styles and the layout of PAGE up to date.  True when anything was done."
   (ensure-animation-hook page)
+  ;; the animations of a frame move as those of the page around it do
+  (let ((parent (getf (page-data page) :parent-page)))
+    (when (and parent (page-engine parent) (page-engine page))
+      (setf (clairn.css:engine-animations-live (page-engine page))
+            (clairn.css:engine-animations-live (page-engine parent)))))
   (when (and (page-engine page) (not (page-flushing page))
              (or (page-sheets-dirty page) (page-style-dirty page) (page-layout-dirty page)
                  (getf (page-data page) :restyle-roots)))
@@ -698,7 +703,13 @@ when ELEMENT is inside a fixed box."
      :animation-frame (lambda () (tick-animations-for-frame page))
      :frame-host (lambda (element document) (make-frame-page-host page element document))
      :window-created (lambda (window)
-                       (unless (page-window page) (setf (page-window page) window))))))
+                       (unless (page-window page)
+                         (setf (page-window page) window)
+                         ;; (the document timeline counts from where
+                         ;; performance.now() does; that of a frame too)
+                         (when (page-engine page)
+                           (setf (clairn.css:engine-time-origin (page-engine page))
+                                 (clairn.script:window-time-origin window))))))))
 
 ;;; ---- frames
 ;;;
@@ -749,6 +760,7 @@ content box; NIL when the frame has no document of its own."
                                                    :width width :height height
                                                    :scripting t)
             (page-sheets-dirty page) t
+            (getf (page-data page) :parent-page) parent
             ;; history.length of a frame is that of the joint session
             ;; history: the top-level page's (a frame's own pushState and
             ;; navigations are not in the session history)
