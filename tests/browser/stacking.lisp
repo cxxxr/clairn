@@ -577,3 +577,17 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
 <div class=o id=e style='direction:rtl'><div id=r style='position:absolute;left:0;width:30px;height:5px'></div></div>")))
     (is-equal "a:195,3,410,216,5px b:180,18,180,216,5px c:210,3,210,216,5px d:60,3,60,81,5px e:195,18,195,216,5px r:18"
               (browser-js browser "[a, b, c, d, e].map(e => e.id + ':' + [e.clientWidth, e.clientLeft, e.scrollWidth, e.offsetWidth, getComputedStyle(e).paddingRight].join(',')).join(' ') + ' r:' + r.getBoundingClientRect().left"))))
+
+#-clysm
+(deftest scroll-extent-of-absolute-children
+  ;; the end padding is added to the in-flow content only, not to an
+  ;; absolutely positioned box (#194)
+  (let ((browser (open-test-browser
+                  "<style>.o{width:200px;height:60px;padding:5px;border:3px solid;overflow:auto;position:relative}</style>
+<body style='margin:0'>
+<div class=o id=a><div style='position:absolute;right:0;width:30px;height:5px'></div></div>
+<div class=o id=b style='scrollbar-gutter:stable'><div style='position:absolute;right:0;width:30px;height:5px'></div></div>
+<div class=o id=c><div style='position:absolute;left:250px;top:100px;width:30px;height:5px'></div><div style='width:240px;height:10px'></div></div>
+<div class=o id=d><div><div style='position:absolute;left:250px;top:100px;width:30px;height:5px'><div style='width:300px;height:1px'></div></div></div></div>")))
+    (is-equal "a:210/70 b:195/70 c:280/105 d:550/105"
+              (browser-js browser "[a, b, c, d].map(e => e.id + ':' + e.scrollWidth + '/' + e.scrollHeight).join(' ')"))))
