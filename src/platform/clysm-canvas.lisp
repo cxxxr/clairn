@@ -389,14 +389,15 @@
       return this.rasterize(image, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
     } catch (e) { return null; }
   },
-  async addFont(family, bytes, weight, style, unicodeRange) {
+  async addFont(family, bytes, weight, style, unicodeRange, sizeAdjust) {
     try {
-      const face = new FontFace(family, bytes, { weight, style, unicodeRange });
+      sizeAdjust = (Number(sizeAdjust || 10000) / 100) + '%';
+      const face = new FontFace(family, bytes, { weight, style, unicodeRange, sizeAdjust });
       await face.load();
       document.fonts.add(face);
       // (kept for the faces with OpenType features: featureFace)
       const key = family.toLowerCase();
-      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange });
+      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange, sizeAdjust });
       return true;
     } catch (e) { return false; }
   },
@@ -413,6 +414,7 @@
         for (const f of web)
           faces.push(new FontFace(alias, f.bytes, { weight: f.weight, style: f.style,
                                                     unicodeRange: f.unicodeRange,
+                                                    sizeAdjust: f.sizeAdjust,
                                                     featureSettings: settings }));
       } else {
         const fcWeight = weight <= 150 ? 0 : weight <= 250 ? 40 : weight <= 350 ? 50 : weight <= 450 ? 80
@@ -606,10 +608,14 @@ OpenType features to apply, a list of (tag . value) (font-feature-settings)."
                            :underline-thickness (max 1d0 (fround (/ size 16d0)))
                            :data (make-font-data :css css)))))))
 
-(defun register-web-font (family octets weight-min weight-max italic &optional ranges)
+(defun register-web-font (family octets weight-min weight-max italic
+                          &optional ranges (size-adjust 1) weight-auto)
   "Make the font file in OCTETS the font of FAMILY for the weights
 WEIGHT-MIN..WEIGHT-MAX and the characters of RANGES (a list of (low . high)
-code points; NIL: all).  True when the file could be used."
+code points; NIL: all), its glyphs and metrics scaled by SIZE-ADJUST.
+WEIGHT-AUTO: the @font-face has no font-weight.  True when the file could
+be used."
+  (declare (ignore weight-auto))
   (let ((ok (js:await (js:call (gfx) "addFont" family (js:from-octets octets)
                                (if (= weight-min weight-max)
                                    (format nil "~D" weight-min)
@@ -619,7 +625,9 @@ code points; NIL: all).  True when the file could be used."
                                    (format nil "~{U+~X-~X~^, ~}"
                                            (loop for (low . high) in ranges
                                                  collect low collect high))
-                                   "U+0-10FFFF")))))
+                                   "U+0-10FFFF")
+                               ;; (in hundredths of a percent)
+                               (format nil "~D" (round (* 10000 size-adjust)))))))
     (when ok
       ;; what was measured before may have used another font for this family
       (clrhash *fonts*)

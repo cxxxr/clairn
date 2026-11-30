@@ -4,6 +4,7 @@
 
 (export '(font-face font-face-p font-face-family font-face-sources font-face-weight-min
           font-face-weight-max font-face-italic font-face-ranges font-face-covers-p font-face-referrer
+          font-face-size-adjust font-face-weight-auto
           parse-font-face engine-font-faces))
 
 (defstruct font-face
@@ -11,8 +12,10 @@
   (sources '())              ; list of (url-string . format or NIL), in order
   (weight-min 400)
   (weight-max 400)
+  (weight-auto t)            ; no font-weight: the weights of the font (a variable font)
   (italic nil)
   (ranges '())               ; list of (low . high) code points; () means all
+  (size-adjust 1)            ; size-adjust: the scale of the glyphs and the metrics
   (referrer nil))            ; the URL string of its style sheet when fetched, or NIL
 
 (defun font-weight-number (value)
@@ -73,11 +76,16 @@
           ((string= name "font-weight")
            (let ((numbers (remove nil (mapcar #'font-weight-number values))))
              (when numbers
-               (setf (font-face-weight-min face) (reduce #'min numbers)
+               (setf (font-face-weight-auto face) nil
+                     (font-face-weight-min face) (reduce #'min numbers)
                      (font-face-weight-max face) (reduce #'max numbers)))))
           ((string= name "font-style")
            (setf (font-face-italic face)
                  (and (member (value-keyword (first values)) '(:italic :oblique)) t)))
+          ((string= name "size-adjust")
+           (let ((v (first values)))
+             (when (and v (null (rest values)) (token-percentage-p v) (>= (cdr v) 0))
+               (setf (font-face-size-adjust face) (/ (cdr v) 100)))))
           ((string= name "unicode-range")
            (setf (font-face-ranges face) (parse-unicode-range (decl-value decl)))))))
     (and (plusp (length (font-face-family face)))

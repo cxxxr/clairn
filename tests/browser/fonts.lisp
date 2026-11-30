@@ -75,3 +75,46 @@
         (is-equal 8 (length (clairn.util:split-string widths #\Space)))
         (is-equal "3" lines)
         (is-equal "true" heart)))))
+
+#-clysm
+(deftest web-font-size-adjust
+  ;; size-adjust of @font-face scales the glyphs of the face (and not
+  ;; font-size: em units stay)
+  (let ((browser (clairn.browser.tests::open-test-browser
+                  (concatenate
+                   'string
+                   "<style>"
+                   (format nil "@font-face{font-family:H;src:url(data:font/ttf;base64,~A) format('truetype');size-adjust:50%}" +font-a+)
+                   "body{margin:0;font-size:40px}</style>"
+                   "<span id=s style='font-family:H'>&#xE000;&#xE000;</span>"
+                   "<div id=d style='font-family:H;width:1em'></div>"))))
+    (is-equal "40 40"
+              (clairn.browser.tests::browser-js
+               browser "[s, d].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))))
+
+;;; A variable font (made by a script): U+E000 is a box 1/2 em wide at
+;;; wght 400 and opsz 10, 1 em at wght 900, 1/4 em at opsz 40.
+(defparameter +font-variable+
+  "AAEAAAAMAIAAAwBAT1MvMiD3MTgAAAFIAAAAYGNtYXAADOBTAAABsAAAADRmdmFy7J7eEQAAAvwAAAA4Z2x5Zk0WZIAAAAHsAAAAMGd2YXK5NUtQAAADNAAAAEhoZWFkL2+b1AAAAMwAAAA2aGhlYQUWAS4AAAEEAAAAJGhtdHgB9AAAAAABqAAAAAZsb2NhABgADAAAAeQAAAAGbWF4cAAEAAYAAAEoAAAAIG5hbWVg0/wOAAACHAAAALRwb3N0cH4DYgAAAtAAAAAqAAEAAAABAACf/VkbXw889QADA+gAAAAA5zKsHAAAAADnMqwcAAAAAAH0ArwAAAADAAIAAAAAAAAAAQAAAyD/OAAAAfQAAAAAAfQAAQAAAAAAAAAAAAAAAAAAAAEAAQAAAAIABAABAAAAAAACAAAAAAAAAAAAAAAAAAAAAAADAfQBkAAFAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAA/Pz8/AADgAOAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAH0AAAAAAAAAAAAAgAAAAMAAAAUAAMAAQAAABQABAAgAAAABAAEAAEAAOAA//8AAOAA//8gAQABAAAAAAAAAAwAGAAAAAEAAAAAAfQCvAADAAAxESERAfQCvP1EAAEAAAAAAfQCvAADAAAxESERAfQCvP1EAAAACABmAAEAAAAAAAEAAQAAAAEAAAAAAAIABwABAAEAAAAAAQAABgAIAAEAAAAAAQEADAAOAAMAAQQJAAEAAgAaAAMAAQQJAAIADgAcAAMAAQQJAQAADAAqAAMAAQQJAQEAGAA2VlJlZ3VsYXJXZWlnaHRPcHRpY2FsIHNpemUAVgBSAGUAZwB1AGwAYQByAFcAZQBpAGcAaAB0AE8AcAB0AGkAYwBhAGwAIABzAGkAegBlAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAQIDYm94AAAAAQAAABAAAgACABQAAAAMd2dodABkAAABkAAAA4QAAAAAAQBvcHN6AAoAAAAKAAAAKAAAAAABAQABAAAAAgAAAAAAGgACAAAAAAAaAAAAAAAXgAIAFAAMgABAAAAAAAyAAAAAQAAAgUEB9AH0gEAB9IGHgUH/Bv8GgED/BoGHAA==")
+
+#-clysm
+(deftest variable-font-weight-and-optical-size
+  ;; the wght axis takes font-weight (within the font-weight of the
+  ;; @font-face, any weight without it), the opsz axis the font size
+  ;; (font-optical-sizing: auto), with size-adjust
+  (let ((browser (clairn.browser.tests::open-test-browser
+                  (concatenate
+                   'string
+                   "<style>"
+                   (format nil "@font-face{font-family:V;src:url(data:font/ttf;base64,~A);font-weight:100 700}" +font-variable+)
+                   (format nil "@font-face{font-family:N;src:url(data:font/ttf;base64,~A)}" +font-variable+)
+                   (format nil "@font-face{font-family:W;src:url(data:font/ttf;base64,~A);size-adjust:50%}" +font-variable+)
+                   "body{margin:0}span{font-family:V}</style>"
+                   "<span style='font-size:10px'>&#xE000;</span>"
+                   "<span style='font-size:10px;font-weight:900'>&#xE000;</span>"
+                   "<span style='font-size:10px;font-weight:900;font-family:N'>&#xE000;</span>"
+                   "<span style='font-size:40px'>&#xE000;</span>"
+                   "<span style='font-size:40px;font-family:W'>&#xE000;</span>"))))
+    (is-equal "5.0 8.0 10.0 10.0 8.3"
+              (clairn.browser.tests::browser-js
+               browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(1)).join(' ')"))))

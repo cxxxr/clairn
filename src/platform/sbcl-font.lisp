@@ -18,6 +18,11 @@
 (cffi:defcfun ("FT_Render_Glyph" %ft-render-glyph) :int (slot :pointer) (mode :int))
 (cffi:defcfun ("FT_Get_Sfnt_Table" %ft-get-sfnt-table) :pointer (face :pointer) (tag :int))
 
+(cffi:defcfun ("FT_Get_MM_Var" %ft-get-mm-var) :int (face :pointer) (master :pointer))
+(cffi:defcfun ("FT_Done_MM_Var" %ft-done-mm-var) :int (library :pointer) (master :pointer))
+(cffi:defcfun ("FT_Set_Var_Design_Coordinates" %ft-set-var-design-coordinates) :int
+  (face :pointer) (count :uint) (coords :pointer))
+
 (cffi:defcfun ("FT_GlyphSlot_Oblique" %ft-oblique) :void (slot :pointer))
 (cffi:defcfun ("FT_GlyphSlot_Embolden" %ft-embolden) :void (slot :pointer))
 
@@ -167,7 +172,54 @@
   file
   (units-per-em 1000)
   (scalable t)
+  ;; of a web font: size-adjust, the weights of its @font-face, and the
+  ;; axes of a variable font: a list of (tag min default max), tags as
+  ;; strings ("wght")
+  (size-adjust 1d0 :type double-float)
+  (weight-min 1) (weight-max 1000)
+  (axes '())
+  (coords nil)               ; the design coordinates set on the FT_Face last
   (glyph-cache (make-hash-table)))    ; (glyph-index . size-key) is packed in the key
+
+(defun face-variation-axes (pointer)
+  "The axes of the variable font of the FT_Face POINTER: a list of (tag
+min default max), or NIL when it is not one."
+  (when (logtest (cffi:mem-ref pointer :long 16) 256)      ; FT_FACE_FLAG_MULTIPLE_MASTERS
+    (cffi:with-foreign-object (master :pointer)
+      (when (zerop (%ft-get-mm-var pointer master))
+        (let ((mm (cffi:mem-ref master :pointer)))
+          (unwind-protect
+               ;; FT_MM_Var: num_axis, num_designs, num_namedstyles, axis;
+               ;; FT_Var_Axis: name, minimum, def, maximum (16.16), tag, strid
+               (let ((count (cffi:mem-ref mm :uint 0))
+                     (axis (cffi:mem-ref mm :pointer 16)))
+                 (loop for i from 0 below count
+                       collect (let ((base (* i 48)))
+                                 (flet ((fixed (offset)
+                                          (/ (cffi:mem-ref axis :long (+ base offset)) 65536d0)))
+                                   (list (let ((tag (cffi:mem-ref axis :ulong (+ base 32))))
+                                           (coerce (loop for shift from 24 downto 0 by 8
+                                                         collect (code-char
+                                                                  (logand (ash tag (- shift)) 255)))
+                                                   'string))
+                                         (fixed 8) (fixed 16) (fixed 24))))))
+            (%ft-done-mm-var (ft-library) mm)))))))
+
+(defun face-variation-coords (face size weight)
+  "The design coordinates for FACE (a variable web font) at SIZE px and
+WEIGHT, as Chrome sets them: wght the weight (within the weights of the
+@font-face), opsz the size (font-optical-sizing: auto), the others their
+default.  NIL when FACE is not a variable font."
+  (and (face-axes face)
+       (mapcar (lambda (axis)
+                 (destructuring-bind (tag min default max) axis
+                   (flet ((clamp (value) (max min (min max (coerce value 'double-float)))))
+                     (cond ((and (string= tag "wght") weight)
+                            (clamp (max (face-weight-min face)
+                                        (min (face-weight-max face) weight))))
+                           ((string= tag "opsz") (clamp size))
+                           (t default)))))
+               (face-axes face))))
 
 (defvar *faces* (make-hash-table :test 'equal) "(file . index) -> FACE")
 
@@ -199,22 +251,40 @@
   (oblique nil)              ; slant the glyphs: the face has no italic
   (embolden nil)             ; thicken the glyphs: the face has no bold
   (size 16d0 :type double-float)
+  (coords nil)                        ; of a variable font: its design coordinates
   (ranges nil)                        ; of a web font: its unicode-range (NIL: all)
   (scale 1d0 :type double-float)      ; for bitmap strikes: wanted size / strike size
   (glyphs (make-hash-table)))         ; glyph index -> GLYPH
 
 (defun set-face-size (sized)
-  (let* ((face (sized-face-face sized)) (pointer (face-pointer face)))
+  (let* ((face (sized-face-face sized)) (pointer (face-pointer face))
+         (coords (sized-face-coords sized)))
+    (when (and coords (not (equal coords (face-coords face))))
+      (let ((count (length coords)))
+        (cffi:with-foreign-object (array :long count)
+          (loop for value in coords
+                for i from 0
+                do (setf (cffi:mem-aref array :long i) (round (* value 65536))))
+          (%ft-set-var-design-coordinates pointer count array)))
+      (setf (face-coords face) coords))
     (if (face-scalable face)
         (%ft-set-char-size pointer 0 (round (* (sized-face-size sized) 64)) 72 72)
         (%ft-select-size pointer 0))))
 
 (defun make-sized (face size &optional weight italic)
   (let* ((flags (cffi:mem-ref (face-pointer face) :long 24))    ; style_flags
-         (sized (make-sized-face :face face :size size
+         ;; (size-adjust scales the glyphs and the metrics of a web font)
+         (size (* size (face-size-adjust face)))
+         (coords (face-variation-coords face size weight))
+         (sized (make-sized-face :face face :size size :coords coords
                                  :oblique (and italic (not (logtest flags 1)))
                                  :embolden (and weight (>= weight 600)
                                                 (not (logtest flags 2))
+                                                ;; (a variable font draws the weight)
+                                                (not (loop for value in coords
+                                                           for axis in (face-axes face)
+                                                           thereis (and (string= (first axis) "wght")
+                                                                        (>= value 600))))
                                                 (face-regular-weight-p face)))))
     (unless (face-scalable face)
       ;; a bitmap font (color emoji): one strike, scaled when drawn
@@ -411,11 +481,14 @@ in the order of the @font-face rules.")
 (cffi:defcfun ("FT_New_Memory_Face" %ft-new-memory-face) :int
   (library :pointer) (base :pointer) (size :long) (index :long) (face :pointer))
 
-(defun register-web-font (family octets weight-min weight-max italic &optional ranges)
+(defun register-web-font (family octets weight-min weight-max italic
+                          &optional ranges (size-adjust 1) weight-auto)
   "Make the font file in OCTETS (TrueType, OpenType, WOFF, WOFF2) the
 font of FAMILY for the weights WEIGHT-MIN..WEIGHT-MAX and the characters
-of RANGES (a list of (low . high) code points; NIL: all).  True when the
-file could be used."
+of RANGES (a list of (low . high) code points; NIL: all), its glyphs and
+metrics scaled by SIZE-ADJUST.  WEIGHT-AUTO: the @font-face has no
+font-weight (the wght axis of a variable font takes any weight).  True
+when the file could be used."
   (let ((memory (cffi:foreign-alloc :uint8 :count (length octets))))   ; kept: the face uses it
     (dotimes (i (length octets))
       (setf (cffi:mem-aref memory :uint8 i) (aref octets i)))
@@ -426,7 +499,11 @@ file could be used."
                 (flags (cffi:mem-ref pointer :long 16))
                 (made (make-face :pointer pointer :file (concat "web font " family)
                                  :units-per-em (max 1 (cffi:mem-ref pointer :uint16 136))
-                                 :scalable (logtest flags 1))))
+                                 :scalable (logtest flags 1)
+                                 :size-adjust (coerce size-adjust 'double-float)
+                                 :weight-min (if weight-auto 1 weight-min)
+                                 :weight-max (if weight-auto 1000 weight-max)
+                                 :axes (face-variation-axes pointer))))
            (setf (gethash (ascii-downcase family) *web-fonts*)
                  (append (gethash (ascii-downcase family) *web-fonts*)
                          (list (list weight-min weight-max (and italic t) made ranges))))
@@ -504,12 +581,15 @@ OpenType features to apply, a list of (tag . value) (font-feature-settings)."
                                             :features features))
                      (font (make-font :key key :families families :size size :weight weight
                                       :italic italic :data data)))
-                (multiple-value-bind (ascent descent gap) (face-vertical-metrics match size)
+                (multiple-value-bind (ascent descent gap)
+                    ;; (the size of the face: with the size-adjust of a web font)
+                    (face-vertical-metrics match (sized-face-size sized))
                   (setf (font-ascent font) (fround ascent)
                         (font-descent font) (fround descent)
                         (font-line-gap font) (fround gap)))
                 (let* ((pointer (face-pointer match))
                        (os2 (%ft-get-sfnt-table pointer 2))
+                       (size (sized-face-size sized))
                        (scale (/ size (face-units-per-em match))))
                   (setf (font-x-height font)
                         (if (and (not (cffi:null-pointer-p os2))
@@ -663,6 +743,19 @@ per em), so advances are exact and are scaled to px here."
              (upem (face-units-per-em face)))
         (cffi:foreign-funcall "hb_ot_font_set_funcs" :pointer font :void)
         (cffi:foreign-funcall "hb_font_set_scale" :pointer font :int upem :int upem :void)
+        (let ((coords (sized-face-coords sized)))
+          (when coords
+            ;; hb_variation_t: tag (32-bit), value (float)
+            (let ((count (length coords)))
+              (cffi:with-foreign-object (array :uint32 (* 2 count))
+                (loop for value in coords
+                      for axis in (face-axes face)
+                      for i from 0
+                      do (setf (cffi:mem-aref array :uint32 (* 2 i)) (feature-tag (first axis))
+                               (cffi:mem-aref array :float (1+ (* 2 i)))
+                               (coerce value 'single-float)))
+                (cffi:foreign-funcall "hb_font_set_variations" :pointer font :pointer array
+                                                               :uint count :void)))))
         (setf (sized-face-hb-font sized) font))))
 
 (defstruct (shaped (:constructor make-shaped (sized glyph advance x-offset y-offset)))
