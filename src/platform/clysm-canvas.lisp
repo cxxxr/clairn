@@ -24,13 +24,16 @@
     mc.font = font; this.current = font;
     const m = mc.measureText('x');
     // the line gap of the font is not in TextMetrics: the height of a line
-    // of this font with line-height: normal tells it
+    // of this font with line-height: normal tells it (its strut: no text,
+    // which another font might set when this one has no glyph for it)
     let gap = 0;
     if (typeof document !== 'undefined' && document.body) {
       if (!this.probe) {
         this.probe = document.createElement('span');
         this.probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;line-height:normal;left:-9999px;top:0';
-        this.probe.textContent = 'x';
+        const inner = document.createElement('span');
+        inner.style.cssText = 'display:inline-block;width:0;height:0';
+        this.probe.appendChild(inner);
         document.body.appendChild(this.probe);
       }
       this.probe.style.font = font;
@@ -417,14 +420,90 @@
   async addFont(family, bytes, weight, style, unicodeRange, sizeAdjust) {
     try {
       sizeAdjust = (Number(sizeAdjust || 10000) / 100) + '%';
+      const axes = this.fontAxes(bytes);
+      if (weight === 'auto') {
+        // (no font-weight: the weights of the wght axis of a variable font)
+        const wght = axes.find((a) => a.tag === 'wght');
+        weight = wght ? Math.max(1, wght.min) + ' ' + Math.min(1000, wght.max) : '400';
+      }
       const face = new FontFace(family, bytes, { weight, style, unicodeRange, sizeAdjust });
       await face.load();
       document.fonts.add(face);
-      // (kept for the faces with OpenType features: featureFace)
+      // (kept for the faces with OpenType features or variations: featureFace)
       const key = family.toLowerCase();
-      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange, sizeAdjust });
+      (this.webFaces[key] ||= []).push({ bytes, weight, style, unicodeRange, sizeAdjust, axes });
       return true;
     } catch (e) { return false; }
+  },
+  // The axes of the variable font in BYTES (TrueType, OpenType, WOFF,
+  // WOFF2): a list of { tag, min, def, max }, empty when it is not one.
+  fontAxes(bytes) {
+    try {
+      const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const tag = (at) => String.fromCharCode(u8[at], u8[at + 1], u8[at + 2], u8[at + 3]);
+      const zlib = require('node:zlib');
+      let fvar = null;
+      const sig = tag(0);
+      if (sig === 'wOFF') {
+        const count = view.getUint16(12);
+        for (let i = 0; i < count; i++) {
+          const at = 44 + i * 20;
+          if (tag(at) !== 'fvar') continue;
+          const offset = view.getUint32(at + 4), length = view.getUint32(at + 8);
+          const orig = view.getUint32(at + 12), data = u8.subarray(offset, offset + length);
+          fvar = length < orig ? new Uint8Array(zlib.inflateSync(data)) : data;
+        }
+      } else if (sig === 'wOF2') {
+        // (the tables in one Brotli stream, after the directory)
+        const known = ['cmap','head','hhea','hmtx','maxp','name','OS/2','post','cvt ','fpgm','glyf','loca',
+                       'prep','CFF ','VORG','EBDT','EBLC','gasp','hdmx','kern','LTSH','PCLT','VDMX','vhea',
+                       'vmtx','BASE','GDEF','GPOS','GSUB','EBSC','JSTF','MATH','CBDT','CBLC','COLR','CPAL',
+                       'SVG ','sbix','acnt','avar','bdat','bloc','bsln','cvar','fdsc','feat','fmtx','fvar',
+                       'gvar','hsty','just','lcar','mort','morx','opbd','prop','trak','Zapf','Silf','Glat',
+                       'Gloc','Feat','Sill'];
+        if (tag(4) === 'ttcf') return [];
+        const count = view.getUint16(12), compressed = view.getUint32(20);
+        let at = 48, start = -1, length = 0, offset = 0;
+        const base128 = () => {
+          let v = 0;
+          for (let k = 0; k < 5; k++) { const b = u8[at++]; v = v * 128 + (b & 127); if (!(b & 128)) break; }
+          return v;
+        };
+        for (let i = 0; i < count; i++) {
+          const flags = u8[at++];
+          let name = known[flags & 63];
+          if ((flags & 63) === 63) { name = tag(at); at += 4; }
+          const version = flags >> 6;
+          let size = base128();
+          const transformed = (name === 'glyf' || name === 'loca') ? version === 0 : version !== 0;
+          if (transformed) size = base128();
+          if (name === 'fvar') { start = offset; length = size; }
+          offset += size;
+        }
+        if (start < 0) return [];
+        const all = new Uint8Array(zlib.brotliDecompressSync(u8.subarray(at, at + compressed)));
+        fvar = all.subarray(start, start + length);
+      } else {
+        const count = view.getUint16(4);
+        for (let i = 0; i < count; i++) {
+          const at = 12 + i * 16;
+          if (tag(at) === 'fvar')
+            fvar = u8.subarray(view.getUint32(at + 8), view.getUint32(at + 8) + view.getUint32(at + 12));
+        }
+      }
+      if (!fvar) return [];
+      const fv = new DataView(fvar.buffer, fvar.byteOffset, fvar.byteLength);
+      const axesAt = fv.getUint16(4), axisCount = fv.getUint16(8), axisSize = fv.getUint16(10);
+      const axes = [];
+      for (let i = 0; i < axisCount; i++) {
+        const at = axesAt + i * axisSize;
+        axes.push({ tag: String.fromCharCode(fvar[at], fvar[at + 1], fvar[at + 2], fvar[at + 3]),
+                    min: fv.getInt32(at + 4) / 65536, def: fv.getInt32(at + 8) / 65536,
+                    max: fv.getInt32(at + 12) / 65536 });
+      }
+      return axes;
+    } catch (e) { return []; }
   },
   webFaces: {},
   // Make ALIAS a family that draws FAMILY (a web font, or the installed face
@@ -640,11 +719,11 @@ WEIGHT-MIN..WEIGHT-MAX and the characters of RANGES (a list of (low . high)
 code points; NIL: all), its glyphs and metrics scaled by SIZE-ADJUST.
 WEIGHT-AUTO: the @font-face has no font-weight.  True when the file could
 be used."
-  (declare (ignore weight-auto))
   (let ((ok (js:await (js:call (gfx) "addFont" family (js:from-octets octets)
-                               (if (= weight-min weight-max)
-                                   (format nil "~D" weight-min)
-                                   (format nil "~D ~D" weight-min weight-max))
+                               (cond (weight-auto "auto")
+                                     ((= weight-min weight-max)
+                                      (format nil "~D" weight-min))
+                                     (t (format nil "~D ~D" weight-min weight-max)))
                                (if italic "italic" "normal")
                                (if ranges
                                    (format nil "~{U+~X-~X~^, ~}"
