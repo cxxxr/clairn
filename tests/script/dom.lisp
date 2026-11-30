@@ -333,6 +333,48 @@ q { animation: x 1s; transition: opacity 1s ease 0s, all; outline: 1px solid; fl
     "d.style.cssText = 'grid-area: a / b'; [d.style.gridRowEnd, d.style.gridColumnEnd, d.style.gridRow].join('|')"
     "a|b|a"))
 
+(deftest css-text-writes-border-and-border-image-as-chrome
+  ;; as Chrome: border without the initial values (or as its groups when
+  ;; all are initial), border-image in full, the longhands of background
+  ;; and font of a value with var(), and the order after border: inherit
+  (js-all "<!doctype html><div id=d></div>"
+    "var d = document.getElementById('d'); ''"
+    ""
+    "d.style.cssText = 'border: medium none currentcolor'; d.style.cssText"
+    "border-width: medium; border-style: none; border-color: currentcolor; border-image: none;"
+    "d.style.cssText = 'border: 1px solid currentcolor'; d.style.cssText"
+    "border: 1px solid;"
+    "d.style.cssText = 'border-top: 1px none'; d.style.cssText"
+    "border-top: 1px;"
+    "d.style.cssText = 'border-top: none'; d.style.cssText"
+    "border-top-width: medium; border-top-style: none; border-top-color: currentcolor;"
+    "d.style.cssText = 'border-image: url(a.png) 30'; d.style.cssText"
+    "border-image: url(\"a.png\") 30 / 1 / 0 stretch;"
+    "d.style.cssText = 'border-image: stretch url(a.png)'; d.style.cssText"
+    "border-image: url(\"a.png\");"
+    "d.style.cssText = 'border-image: url(a.png) fill 1 1 1 1 / 2px 2px / 0 round round'; d.style.cssText"
+    "border-image: url(\"a.png\") 1 fill / 2px / 0 round;"
+    "d.style.cssText = 'border-image: url(a.png) 30 / 2px / 1 space; border-image-slice: 10 fill'; d.style.cssText"
+    "border-image: url(\"a.png\") 10 fill / 2px / 1 space;"
+    "d.style.cssText = 'border: 1px solid red; border-image-outset: 2px'; d.style.cssText"
+    "border-width: 1px; border-style: solid; border-color: red; border-image: none 100% / 1 / 2px stretch;"
+    "d.style.cssText = 'border-image: url(a.png) 30'; d.style.borderImageWidth + '|' + d.style.borderImage"
+    "1|url(\"a.png\") 30 / 1 / 0 stretch"
+    "d.style.cssText = 'background: var(--x); background-color: red'; d.style.cssText"
+    "background-image: ; background-position-x: ; background-position-y: ; background-size: ; background-repeat: ; background-attachment: ; background-origin: ; background-clip: ; background-color: red;"
+    "d.style.cssText = 'font: var(--x); font-size: 3px'; d.style.cssText"
+    "font-style: ; font-variant-ligatures: ; font-variant-caps: ; font-variant-numeric: ; font-variant-east-asian: ; font-variant-alternates: ; font-variant-position: ; font-variant-emoji: ; font-weight: ; font-stretch: ; line-height: ; font-family: ; font-optical-sizing: ; font-size-adjust: ; font-kerning: ; font-feature-settings: ; font-variation-settings: ; font-language-override: ; font-size: 3px;"
+    "d.style.cssText = 'border: var(--x); border-image-slice: 3'; d.style.cssText"
+    "border-top-color: ; border-top-style: ; border-top-width: ; border-right-color: ; border-right-style: ; border-right-width: ; border-bottom-color: ; border-bottom-style: ; border-bottom-width: ; border-left-color: ; border-left-style: ; border-left-width: ; border-image-source: ; border-image-width: ; border-image-outset: ; border-image-repeat: ; border-image-slice: 3;"
+    "d.style.cssText = 'border: inherit; border-top-color: red'; d.style.cssText"
+    "border-style: inherit; border-width: inherit; border-right-color: inherit; border-bottom-color: inherit; border-left-color: inherit; border-image: inherit; border-top-color: red;"
+    "d.style.cssText = 'border: inherit; border-left-color: red'; d.style.cssText"
+    "border-top: inherit; border-right: inherit; border-bottom: inherit; border-left-style: inherit; border-left-width: inherit; border-image: inherit; border-left-color: red;"
+    "d.style.cssText = 'border: inherit; border-top: 1px solid red'; d.style.cssText"
+    "border-right: inherit; border-bottom: inherit; border-left: inherit; border-image: inherit; border-top: 1px solid red;"
+    "getComputedStyle(d).borderImageSlice"
+    "100%"))
+
 (deftest computed-style-newer-properties
   ;; values compared with Chrome (without a host the origins are not resolved to px)
   (when (fonts-available-p)

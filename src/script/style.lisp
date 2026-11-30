@@ -39,7 +39,14 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
     "animation-fill-mode" "animation-play-state" "transition-behavior" "animation-composition"
     "transform-origin" "perspective"
     "backface-visibility" "object-fit" "object-position" "zoom"
-    "overscroll-behavior" "caret-color" "accent-color" "color-scheme"))
+    "overscroll-behavior" "caret-color" "accent-color" "color-scheme"
+    "border-image" "border-image-source" "border-image-slice" "border-image-width"
+    "border-image-outset" "border-image-repeat"))
+
+(defparameter *unsupported-computed-values*
+  '(("border-image" . "none") ("border-image-source" . "none") ("border-image-slice" . "100%")
+    ("border-image-width" . "1") ("border-image-outset" . "0") ("border-image-repeat" . "stretch"))
+  "The computed values of properties that Clairn does not draw (their initial values).")
 
 (defun css-property-known-p (name)
   (or (clairn.css:property-known-p name)
@@ -414,8 +421,16 @@ writes it in cssText."
 ;;; cannot; JOIN gives the value of the parts, or NIL when the shorthand
 ;;; cannot be written.
 
-(defstruct (shorthand-model (:constructor make-shorthand-model (name longhands split join)))
-  name longhands split join)
+;;; VAR-LONGHANDS are the longhands Chrome gives a value with var() (when
+;;; they are not LONGHANDS); VALUE-ORDER is the order of the longhands of a
+;;; value that is split (when it is not that of LONGHANDS).
+
+(defstruct (shorthand-model (:constructor make-shorthand-model
+                                (name longhands split join &optional var-longhands value-order)))
+  name longhands split join var-longhands value-order)
+
+(defun model-var-longhands (model)
+  (or (shorthand-model-var-longhands model) (shorthand-model-longhands model)))
 
 (defun explicit-parts (texts)
   (mapcar (lambda (text) (cons text nil)) texts))
@@ -467,31 +482,153 @@ writes it in cssText."
           (if style (cons style nil) (cons "none" t))
           (if color (cons color nil) (cons "currentcolor" t)))))
 
+(defparameter *border-initials* '("medium" "none" "currentcolor"))
+
+(defun border-line-text (values)
+  "The value of border-top or border with the (width style color) VALUES:
+as Chrome, without the initial values, and NIL when all are initial."
+  (let ((words (mapcar (lambda (v initial) (and (string/= v initial) v))
+                       values *border-initials*)))
+    (and (some #'identity words) (join-words words))))
+
 (defun border-side-model (side)
   (make-shorthand-model
    (concat "border-" side)
    (mapcar (lambda (p) (concat "border-" side "-" p)) '("width" "style" "color"))
-   (lambda (value) (line-parts value *line-styles*))
-   #'join-given))
+   (lambda (value) (explicit-parts (mapcar #'car (line-parts value *line-styles*))))
+   (lambda (parts) (border-line-text (mapcar #'car parts)))))
+
+(defparameter *border-image-longhands*
+  '("border-image-source" "border-image-slice" "border-image-width" "border-image-outset"
+    "border-image-repeat"))
+
+(defparameter *border-image-initials* '("none" "100%" "1" "0" "stretch"))
+
+(defun slash-words (value)
+  "The words of VALUE with each / (not inside parentheses) a word by itself."
+  (mapcan (lambda (w)
+            (if (or (not (find #\/ w)) (find #\( w))
+                (list w)
+                (let ((parts '()) (start 0))
+                  (loop for i = (position #\/ w :start start)
+                        do (when (< start (or i (length w)))
+                             (push (subseq w start (or i (length w))) parts))
+                           (unless i (return))
+                           (push "/" parts)
+                           (setf start (1+ i)))
+                  (nreverse parts))))
+          (split-words value)))
+
+(defun four-sides-text (text)
+  "TEXT of one to four values of the sides written as short as it can be."
+  (let ((words (split-words text)))
+    (if (<= 1 (length words) 4)
+        (compress-sides (list (first words)
+                              (or (second words) (first words))
+                              (or (third words) (first words))
+                              (or (fourth words) (second words) (first words))))
+        text)))
+
+(defun border-image-texts (values)
+  "The (source slice width outset repeat) VALUES as Chrome writes them."
+  (destructuring-bind (source slice width outset repeat) values
+    (if (some (lambda (v) (or (var-value-p v) (word-member v *css-wide-keywords*))) values)
+        values
+        (let* ((slice-words (split-words slice))
+               (fill (word-member "fill" slice-words))
+               (numbers (remove "fill" slice-words :test #'string=))
+               (repeats (split-words repeat)))
+          (list source
+                (concat (four-sides-text (join-words numbers)) (if fill " fill" ""))
+                (four-sides-text width)
+                (four-sides-text outset)
+                (if (and (= (length repeats) 2) (string= (first repeats) (second repeats)))
+                    (first repeats)
+                    repeat))))))
+
+(defun split-border-image (value)
+  "The parts of VALUE of border-image, or NIL."
+  (let ((words (slash-words value)) source slice fill width outset repeat)
+    (labels ((percentage-word-p (w)
+               (let ((token (single-token w))) (and (consp token) (eq (car token) :percentage))))
+             (slice-word-p (w) (or (number-word-p w) (percentage-word-p w)))
+             (repeat-word-p (w) (word-member w '("stretch" "repeat" "round" "space")))
+             (width-word-p (w) (or (string= w "auto") (length-or-percentage-word-p w)))
+             (take (test max)
+               (loop for n from 0 below max
+                     while (and words (funcall test (first words)))
+                     collect (pop words)))
+             (fail () (return-from split-border-image nil)))
+      (loop while words
+            do (let ((w (first words)))
+                 (cond ((and (not source) (or (string= w "none") (image-word-p w)))
+                        (setf source (pop words)))
+                       ((and (not repeat) (repeat-word-p w))
+                        (setf repeat (join-words (take #'repeat-word-p 2))))
+                       ((and (not slice) (or (string= w "fill") (slice-word-p w)))
+                        (when (string= w "fill") (setf fill (pop words)))
+                        (setf slice (take #'slice-word-p 4))
+                        (when (and (not fill) words (string= (first words) "fill"))
+                          (setf fill (pop words)))
+                        (unless slice (fail))
+                        (when (equal (first words) "/")
+                          (pop words)
+                          (setf width (take #'width-word-p 4))
+                          (when (equal (first words) "/")
+                            (pop words)
+                            (setf outset (take #'length-word-p 4))
+                            (unless outset (fail)))
+                          (unless (or width outset) (fail))))
+                       (t (fail))))))
+    (flet ((part (words initial)
+             (if words (cons (join-words words) nil) (cons initial t))))
+      (list (if source (cons source nil) (cons "none" t))
+            (if slice
+                (cons (join-words (append slice (and fill (list "fill")))) nil)
+                (cons "100%" t))
+            (part width "1")
+            (part outset "0")
+            (if repeat (cons repeat nil) (cons "stretch" t))))))
+
+(defun border-image-model ()
+  (make-shorthand-model
+   "border-image" *border-image-longhands*
+   #'split-border-image
+   (lambda (parts)
+     (let ((texts (border-image-texts (mapcar #'car parts))))
+       ;; (as Chrome: the source alone when the rest are initial, else all of them)
+       (if (equal (rest texts) (rest *border-image-initials*))
+           (first texts)
+           (destructuring-bind (source slice width outset repeat) texts
+             (concat source " " slice " / " width " / " outset " " repeat)))))))
 
 (defun border-model ()
   (make-shorthand-model
    "border"
+   ;; (Chrome's order)
    (append (loop for side in '("top" "right" "bottom" "left")
                  append (mapcar (lambda (p) (concat "border-" side "-" p))
-                                '("width" "style" "color")))
-           '("border-image"))
+                                '("color" "style" "width")))
+           *border-image-longhands*)
    (lambda (value)
      (let ((side (line-parts value *line-styles*)))
        ;; (as Chrome, border-image is not implicit)
-       (and side (append side side side side (list (cons "none" nil))))))
+       (and side (append (loop repeat 4 append (explicit-parts (reverse (mapcar #'car side))))
+                         (explicit-parts *border-image-initials*)))))
    (lambda (parts)
-     (let ((top (subseq parts 0 3)))
-       ;; (the four sides the same, and no border-image)
-       (and (loop for i from 3 below 12 by 3
-                  always (equal (mapcar #'car (subseq parts i (+ i 3))) (mapcar #'car top)))
-            (string= (car (nth 12 parts)) "none")
-            (join-given top))))))
+     (let ((sides (loop for i from 0 below 12 by 3
+                        collect (reverse (mapcar #'car (subseq parts i (+ i 3)))))))
+       ;; (the four sides the same, and border-image initial)
+       (and (every (lambda (s) (equal s (first sides))) (rest sides))
+            (equal (border-image-texts (mapcar #'car (nthcdr 12 parts)))
+                   *border-image-initials*)
+            (border-line-text (first sides)))))
+   nil
+   ;; (a value is split as border-width, border-style, border-color, border-image)
+   (append (loop for p in '("width" "style" "color")
+                 append (mapcar (lambda (side) (concat "border-" side "-" p))
+                                '("top" "right" "bottom" "left")))
+           *border-image-longhands*)))
 
 (defun outline-model ()
   (make-shorthand-model
@@ -711,7 +848,13 @@ writes it in cssText."
                                         (list style variant weight stretch))
                                 (list size)
                                 (and (string/= line-height "normal") (list "/" line-height))
-                                (list family))))))))
+                                (list family))))))
+   ;; (as Chrome, a value with var() gives all the longhands of font)
+   '("font-style" "font-variant-ligatures" "font-variant-caps" "font-variant-numeric"
+     "font-variant-east-asian" "font-variant-alternates" "font-variant-position"
+     "font-variant-emoji" "font-weight" "font-stretch" "font-size" "line-height" "font-family"
+     "font-optical-sizing" "font-size-adjust" "font-kerning" "font-feature-settings"
+     "font-variation-settings" "font-language-override")))
 
 (defparameter *background-position-words* '("left" "right" "top" "bottom" "center"))
 
@@ -777,7 +920,10 @@ writes it in cssText."
                                (and (given size) (concat "/ " (car size)))
                                (given repeat) (given attachment) (given origin) (given clip)
                                (given color))))
-              (if (every #'null words) "none" (join-words words))))))))
+              (if (every #'null words) "none" (join-words words))))))
+   '("background-image" "background-position-x" "background-position-y" "background-size"
+     "background-repeat" "background-attachment" "background-origin" "background-clip"
+     "background-color")))
 
 (defun list-model (name parts classify item-text)
   "The model of a shorthand of comma-separated items (transition, animation):
@@ -821,7 +967,7 @@ there (ITEM-TEXT)."
         (sides-model "border-color" "border-top-color" "border-right-color" "border-bottom-color"
                      "border-left-color")
         (border-side-model "top") (border-side-model "right") (border-side-model "bottom")
-        (border-side-model "left")
+        (border-side-model "left") (border-image-model)
         (sides-model "margin" "margin-top" "margin-right" "margin-bottom" "margin-left")
         (sides-model "padding" "padding-top" "padding-right" "padding-bottom" "padding-left")
         (sides-model "inset" "top" "right" "bottom" "left")
@@ -848,16 +994,34 @@ in the order Chrome tries them for a longhand.")
 (defun shorthand-model (name)
   (find name *shorthand-models* :key #'shorthand-model-name :test #'string=))
 
+(defun model-size (model)
+  (max (length (shorthand-model-longhands model))
+       (length (model-var-longhands model))))
+
+(defparameter *shorthand-models-by-size*
+  (stable-sort (copy-list *shorthand-models*) #'> :key #'model-size)
+  "*SHORTHAND-MODELS* in the order Chrome tries them for a longhand: those
+of more longhands first.")
+
 (defun longhand-models (name)
   "The models of the shorthands that have the longhand NAME."
-  (remove-if-not (lambda (m) (word-member name (shorthand-model-longhands m)))
-                 *shorthand-models*))
+  (remove-if-not (lambda (m) (or (word-member name (shorthand-model-longhands m))
+                                 (word-member name (shorthand-model-var-longhands m))))
+                 *shorthand-models-by-size*))
+
+(defparameter *more-longhands*
+  '(("background-position" "background-position-x" "background-position-y"))
+  "Longhands that a declaration sets besides those of CLAIRN.CSS and of
+*SHORTHAND-MODELS* (those Chrome gives a value with var()).")
 
 (defun covered-longhands (name)
   "The longhands the declaration NAME sets."
   (let ((model (shorthand-model name)))
-    (union (clairn.css:shorthand-longhands name)
-           (and model (shorthand-model-longhands model))
+    (union (union (clairn.css:shorthand-longhands name)
+                  (and model (append (shorthand-model-longhands model)
+                                     (shorthand-model-var-longhands model)))
+                  :test #'string=)
+           (rest (assoc name *more-longhands* :test #'string=))
            :test #'string=)))
 
 (defun model-parts (model value)
@@ -883,13 +1047,20 @@ in the order Chrome tries them for a longhand.")
     (let ((model (and (null more) (shorthand-model name))))
       (cond ((null model) (list e))
             ((var-value-p value)
-             (mapcar (lambda (l) (list l "" important nil value))
-                     (shorthand-model-longhands model)))
+             (let ((pending (cons name value)))
+               (mapcar (lambda (l) (list l "" important nil pending))
+                       (model-var-longhands model))))
             (t
-             (let ((parts (model-parts model value)))
+             (let ((parts (model-parts model value))
+                   (order (and (not (word-member value *css-wide-keywords*))
+                               (shorthand-model-value-order model))))
                (if parts
-                   (mapcar (lambda (l p) (list l (car p) important (cdr p) nil))
-                           (shorthand-model-longhands model) parts)
+                   (let ((entries (mapcar (lambda (l p) (list l (car p) important (cdr p) nil))
+                                          (shorthand-model-longhands model) parts)))
+                     (if order
+                         (mapcar (lambda (l) (find l entries :key #'first :test #'string=))
+                                 order)
+                         entries))
                    (list e))))))))
 
 (defun canonical-entries (entries)
@@ -929,56 +1100,50 @@ in the order Chrome tries them for a longhand.")
   (let ((value (second e)))
     (and (plusp (length value)) (not (var-value-p value)))))
 
+(defun model-found (model items pending)
+  "The entries in ITEMS of the longhands of MODEL (those of a value with
+var() when PENDING), or NIL when one is not there."
+  (let ((found (mapcar (lambda (l) (find l items :key #'first :test #'string= :from-end t))
+                       (if pending (model-var-longhands model) (shorthand-model-longhands model)))))
+    (and (every #'identity found) found)))
+
+(defun found-text (model found)
+  "The value of the shorthand MODEL from the entries FOUND of its
+longhands, or NIL when it cannot be written."
+  (let ((pending (fifth (first found))))
+    ;; (a value with var() is written only as the shorthand it was given to)
+    (cond ((and pending (string= (car pending) (shorthand-model-name model))
+                (every (lambda (f) (eq (fifth f) pending)) found))
+           (cdr pending))
+          ((or (some #'fifth found) (notevery #'joinable-entry-p found)) nil)
+          (t (model-text model (mapcar (lambda (f) (cons (second f) (fourth f))) found))))))
+
 (defun join-entries (items)
-  "ITEMS with the longhands of a shorthand of *SHORTHAND-MODELS* that are
-all there (with the same priority) written as the shorthand where the
-first of them is, when it can be written.  As Chrome, when the longhands
-of border are all there but it cannot be written, they are written next
-as border-width, border-style, border-color and border-image."
-  (let ((done '()) (out '()) (queue items) (reordered nil))
-    (loop while queue
-          do (let ((e (pop queue)))
-               (unless (member e done :test #'eq)
-                 (let ((joined
-                         (dolist (model (longhand-models (first e)))
-                           (let ((found (mapcar (lambda (l)
-                                                  (find l items :key #'first :test #'string=))
-                                                (shorthand-model-longhands model))))
-                             (when (and (every #'identity found)
+  "ITEMS with the longhands of a shorthand of *SHORTHAND-MODELS* written as
+the shorthand, as Chrome: for each longhand in order (not yet written),
+the shorthands that have it are tried, those of more longhands first, each
+only once; one is written where the longhand is when its longhands are all
+there with the same priority, none of them is written yet and its value
+can be written."
+  (let ((done '()) (tried '()) (out '()))
+    (dolist (e items)
+      (unless (member e done :test #'eq)
+        (let ((joined
+                (dolist (model (longhand-models (first e)))
+                  (let ((name (shorthand-model-name model)))
+                    (unless (word-member name tried)
+                      (push name tried)
+                      (let* ((found (model-found model items (fifth e)))
+                             (text (and found
                                         (notany (lambda (f) (member f done :test #'eq)) found)
-                                        (every (lambda (f) (eq (third f) (third e))) found))
-                               (let* ((pending (fifth e))
-                                      (text
-                                        (cond ((and pending
-                                                    (every (lambda (f) (eq (fifth f) pending))
-                                                           found))
-                                               pending)
-                                              ((or (some #'fifth found)
-                                                   (notevery #'joinable-entry-p found))
-                                               nil)
-                                              (t (model-text model
-                                                             (mapcar (lambda (f)
-                                                                       (cons (second f) (fourth f)))
-                                                                     found))))))
-                                 (cond (text
-                                        (setf done (append found done))
-                                        (return (list (shorthand-model-name model) text
-                                                      (third e))))
-                                       ((and (string= (shorthand-model-name model) "border")
-                                             (not reordered))
-                                        ;; (the longhands in the order of border-width ...)
-                                        (setf reordered t
-                                              queue
-                                              (append (loop for i below 3
-                                                            append (loop for j from i below 12 by 3
-                                                                         collect (nth j found)))
-                                                      (last found)
-                                                      queue))
-                                        (return :again)))))))))
-                   (cond ((eq joined :again))
-                         (joined (push joined out))
-                         (t (push (list (first e) (entry-text e) (third e)) out)
-                            (push e done)))))))
+                                        (every (lambda (f) (eq (third f) (third e))) found)
+                                        (found-text model found))))
+                        (when text
+                          (setf done (append found done))
+                          (return (list name text (third e))))))))))
+          (cond (joined (push joined out))
+                (t (push (list (first e) (entry-text e) (third e)) out)
+                   (push e done))))))
     (nreverse out)))
 
 (defun split-folded-entry (entries name)
@@ -1068,17 +1233,10 @@ longhands are there (NIL when it cannot be written)."
                (model (shorthand-model name)))
           (cond (item (entry-text item))
                 (model
-                 (let ((found (mapcar (lambda (l) (find l items :key #'first :test #'string=
-                                                               :from-end t))
-                                      (shorthand-model-longhands model))))
-                   (when (and (every #'identity found)
+                 (let ((found (or (model-found model items nil) (model-found model items t))))
+                   (when (and found
                               (every (lambda (f) (eq (third f) (third (first found)))) found))
-                     (let ((pending (fifth (first found))))
-                       (cond ((and pending (every (lambda (f) (eq (fifth f) pending)) found))
-                              pending)
-                             ((some #'fifth found) nil)
-                             (t (model-text model (mapcar (lambda (f) (cons (second f) (fourth f)))
-                                                          found)))))))))))))
+                     (found-text model found)))))))))
 
 (defun valid-declaration-p (name value)
   (or (string-prefix-p "--" name)
@@ -1686,6 +1844,8 @@ longhand, for the longhands of NAME)."
                (t (strip-ascii-whitespace
                    (or (clairn.css:style-custom-property-source-text style name)
                        (clairn.css:serialize-component-values v)))))))
+      ((assoc name *unsupported-computed-values* :test #'string=)
+       (cdr (assoc name *unsupported-computed-values* :test #'string=)))
       ((not (clairn.css:property-known-p name)) "")
       ((clairn.css:shorthand-longhands name)
        (computed-shorthand sd style name (clairn.css:shorthand-longhands name)))
