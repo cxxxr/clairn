@@ -382,6 +382,20 @@ is assigned to, or NIL."
              (when found (return (if (eq value :invalid) nil value))))
            (setf vars (vars-parent vars))))
 
+;; The environment variables a desktop Chrome defines, all 0px: the safe
+;; area of a screen without notches and the virtual keyboard, which is not
+;; shown.  (env() of another name, such as titlebar-area-x outside an
+;; installed app, takes its fallback.)
+(defun zero-env-variable-p (name)
+  (member name '("safe-area-inset-top" "safe-area-inset-right"
+                 "safe-area-inset-bottom" "safe-area-inset-left"
+                 "safe-area-max-inset-top" "safe-area-max-inset-right"
+                 "safe-area-max-inset-bottom" "safe-area-max-inset-left"
+                 "keyboard-inset-top" "keyboard-inset-right"
+                 "keyboard-inset-bottom" "keyboard-inset-left"
+                 "keyboard-inset-width" "keyboard-inset-height")
+          :test #'string=))
+
 (defun substitute-vars (values vars &optional (depth 0))
   "VALUES with var() replaced; :INVALID when a variable is missing and has
 no fallback."
@@ -404,13 +418,16 @@ no fallback."
                  (t (return :invalid)))))
         ((and (fn-p v) (string= (fn-name v) "env"))
          (let* ((args (strip-ws (fn-args v)))
+                (name (first args))
                 (comma (position #\, args)))
-           (if comma
-               (let ((fallback (substitute-vars (strip-ws (nthcdr (1+ comma) args))
-                                                vars (1+ depth))))
-                 (when (eq fallback :invalid) (return :invalid))
-                 (dolist (x fallback) (push x result)))
-               (push (cons :dimension (cons 0 "px")) result))))
+           (cond ((and (ident-p name) (zero-env-variable-p (ident-name name)))
+                  (push (cons :dimension (cons 0 "px")) result))
+                 (comma
+                  (let ((fallback (substitute-vars (strip-ws (nthcdr (1+ comma) args))
+                                                   vars (1+ depth))))
+                    (when (eq fallback :invalid) (return :invalid))
+                    (dolist (x fallback) (push x result))))
+                 (t (return :invalid)))))
         ((and (consp v) (member (car v) '(:fn :block))
               (contains-var-p (cddr v)))
          (let ((inner (substitute-vars (cddr v) vars (1+ depth))))

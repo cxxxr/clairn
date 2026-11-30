@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- env(): Chrome on a desktop defines the safe area insets as 0px, so the
+     fallback is not used (jp.mercari.com pads the body this way) -->
+<style>
+body { margin: 0; padding: env(safe-area-inset-top, 20px) env(safe-area-inset-right, 20px) env(safe-area-inset-bottom, 20px) env(safe-area-inset-left, 20px) }
+header { height: 64px; background: #eee }
+#t { width: env(titlebar-area-width, 300px); height: 10px; background: red }
+</style>
+<header>header</header>
+<div id=t></div>

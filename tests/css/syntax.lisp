@@ -129,6 +129,20 @@
     (is-equal "1px" (cv d "b" "padding-left"))
     (is-equal "auto" (cv d "b" "height"))))
 
+;; env(): Chrome on a desktop defines the safe area insets as 0px (so the
+;; fallback is not used); an unknown name takes the fallback, or is invalid.
+(deftest cascade-env-variables
+  (let ((d (styled "<!doctype html><div id=a></div><div id=b></div>"
+                   :css "#a { padding: env(safe-area-inset-top, 20px) env(safe-area-inset-right, 20px);
+                              margin-left: env(keyboard-inset-height); width: env(titlebar-area-width, 30px) }
+                         #b { width: 7px; width: env(no-such-variable); margin-left: calc(env(safe-area-inset-left, 9px) + 3px) }")))
+    (is-equal "0px" (cv d "a" "padding-top"))
+    (is-equal "0px" (cv d "a" "padding-right"))
+    (is-equal "0px" (cv d "a" "margin-left"))
+    (is-equal "30px" (cv d "a" "width"))
+    (is-equal "auto" (cv d "b" "width"))
+    (is-equal "3px" (cv d "b" "margin-left"))))
+
 (deftest cascade-media-and-layers
   (let ((d (styled "<!doctype html><div id=a></div>"
                    :css "@media (min-width: 600px) { #a { width: 10px } }
