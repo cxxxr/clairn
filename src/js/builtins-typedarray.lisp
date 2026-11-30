@@ -311,10 +311,13 @@ nothing and return false."
          ((typep bytes 'ta-bytes) bytes)
          (t (coerce bytes 'ta-bytes)))))
 
-(defun detach-array-buffer (buffer)
-  "DetachArrayBuffer."
+(defun detach-array-buffer (buffer &optional key)
+  "DetachArrayBuffer.  KEY must be the detach key of BUFFER (NIL for an
+ordinary ArrayBuffer)."
   (unless (js-arraybuffer-p buffer)
     (throw-type-error "not an ArrayBuffer"))
+  (unless (eq key (arraybuffer-detach-key buffer))
+    (throw-type-error "Cannot detach an ArrayBuffer that is not transferable"))
   (setf (arraybuffer-data buffer) *no-bytes*
         (arraybuffer-detached buffer) t)
   :null)
@@ -800,6 +803,8 @@ Array built-ins have not defined it)."
                              (to-index new-length))))
     (when (arraybuffer-detached buffer)
       (throw-type-error "Cannot transfer a detached ArrayBuffer"))
+    (when (arraybuffer-detach-key buffer)
+      (throw-type-error "Cannot transfer an ArrayBuffer that is not transferable"))
     (let ((max (and preserve (arraybuffer-max-length buffer)))
           (old (arraybuffer-data buffer)))
       (when (and max (> new-byte-length max))
@@ -1580,7 +1585,7 @@ embedder when the global object has one)."
       ((or (js-promise-p value) (js-weakmap-p value) (js-weakset-p value) (js-weakref-p value)
            (js-finalization-registry-p value) (js-generator-p value)
            (js-iterator-object-p value) (js-module-namespace-p value) (host-object-p value)
-           (js-text-codec-p value) (js-arguments-p value))
+           (js-text-codec-p value) (js-arguments-p value) (js-wasm-memory-p value))
        (throw-data-clone-error "~A could not be cloned" (object-to-string value)))
       ((let ((copy (sc-platform-clone value))) (and copy (remember copy))))
       (t (sc-copy-properties value (remember (make-object)) memory)))))
@@ -1617,6 +1622,8 @@ TRANSFER is a list of JavaScript values."
         (throw-data-clone-error "Value not transferable"))
       (when (arraybuffer-detached buffer)
         (throw-data-clone-error "A detached ArrayBuffer could not be transferred"))
+      (when (arraybuffer-detach-key buffer)
+        (throw-type-error "An ArrayBuffer that is not transferable could not be transferred"))
       (when (nth-value 1 (gethash buffer memory))
         (throw-data-clone-error "An ArrayBuffer is duplicated in the transfer list"))
       (let ((new (make-array-buffer-object (intrinsic :arraybuffer-prototype)

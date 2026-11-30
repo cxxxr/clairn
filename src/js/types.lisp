@@ -244,7 +244,15 @@
   (data nil)
   (max-length nil)              ; resizable buffers: the maximum byte length (an integer)
   (shared nil)
-  (detached nil))
+  (detached nil)
+  ;; [[ArrayBufferDetachKey]]: NIL (undefined), or the key that DETACH-ARRAY-BUFFER
+  ;; must be given (the buffer of a WebAssembly.Memory cannot be transferred)
+  (detach-key nil))
+
+(defstruct (js-wasm-memory (:include js-object) (:conc-name wasm-memory-))
+  ;; a WebAssembly.Memory: BUFFER is its current ArrayBuffer (detach key
+  ;; :wasm-memory), MAXIMUM the maximum number of pages or NIL
+  buffer (maximum nil))
 
 (defstruct (js-typed-array (:include js-object) (:conc-name ta-))
   (kind :uint8)                 ; :int8 :uint8 :uint8c :int16 :uint16 :int32 :uint32
