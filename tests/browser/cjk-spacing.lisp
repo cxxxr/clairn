@@ -34,3 +34,28 @@
     (is-equal '(0 48) (span-box browser "h"))
     ;; normal: not at the start of a line
     (is-equal '(0 48) (span-box browser "i"))))
+
+#-clysm
+(deftest text-autospace-values
+  ;; 16px: 1/8 em is 2px; a fullwidth character is 16px wide
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif;text-autospace:normal'>
+<div><span id=a>あ</span>A</div>
+<div><span id=b>あ</span><span style='text-autospace:no-autospace'>A</span></div>
+<div><span id=c>あ</span>、A</div>
+<div><span id=d>あ</span>Ａ</div>
+<div style='text-autospace:no-autospace'><span id=e>あ</span>A</div>
+<div style='width:64px'><span id=f>ああああ</span>A</div>
+<div style='width:64px'><span id=g>ああああAAA</span></div>")))
+    ;; between an ideograph and a letter, also across elements
+    (is-equal '(0 18) (span-box browser "a"))
+    ;; not when one of the two has no-autospace
+    (is-equal '(0 16) (span-box browser "b"))
+    ;; not next to punctuation nor a fullwidth letter
+    (is-equal '(0 16) (span-box browser "c"))
+    (is-equal '(0 16) (span-box browser "d"))
+    (is-equal '(0 16) (span-box browser "e"))
+    ;; the space at the end of a line does not count for whether it fits
+    (is-equal '(0 66) (span-box browser "f"))
+    ;; and inside a text it goes where the line breaks
+    (is-equal '(0 64) (span-box browser "g"))))

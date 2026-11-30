@@ -25,7 +25,13 @@
   ;; drawn (START = END)
   (text nil)
   ;; of a text or atomic part: its bidi embedding level
-  (level 0 :type fixnum))
+  (level 0 :type fixnum)
+  ;; of a text part: the space that text-autospace adds after it (between
+  ;; an ideograph and a letter), which its width includes
+  (autospace 0d0 :type double-float)
+  ;; true when that space is between two characters of the same text: it
+  ;; is dropped where a line breaks after the part
+  (autospace-inner nil))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -55,6 +61,25 @@
            (<= #xFF00 code #xFFEF)
            (<= #x1F000 code #x1FAFF)     ; emoji
            (<= #x20000 code #x3FFFF))))
+
+(defun autospace-class (code)
+  "For text-autospace: :IDEOGRAPH (Han, kana) or :LETTER (letters and
+digits of the scripts that are not ideographic and not fullwidth), or NIL."
+  (declare (fixnum code))
+  (cond ((< code #x80)
+         (and (or (<= 48 code 57) (<= 65 code 90) (<= 97 code 122)) :letter))
+        ((or (<= #xC0 code #x24F) (<= #x370 code #x52F) (<= #x1E00 code #x1FFF))
+         (and (/= code #xD7) (/= code #xF7) (/= code #x37E) (/= code #x387) :letter))
+        ((or (<= #x3041 code #x309F)              ; hiragana
+             (and (<= #x30A1 code #x30FF) (/= code #x30FB)) ; katakana but the middle dot
+             (<= #x31F0 code #x31FF)
+             (<= #x2E80 code #x2FDF)              ; radicals
+             (= code #x3005) (= code #x3007)
+             (<= #x3021 code #x3029) (<= #x3038 code #x303B)
+             (<= #x3400 code #x4DBF) (<= #x4E00 code #x9FFF)
+             (<= #xF900 code #xFAFF) (<= #x20000 code #x3FFFF))
+         :ideograph)
+        (t nil)))
 
 (defparameter *no-break-before*
   "、。，．・：；？！゛゜ヽヾゝゞ々」』）〕］｝〉》】〙〗〟’”»…‥〜～)]}!?,.:;/%‰℃"
@@ -217,6 +242,9 @@ indicators: it and the next one are one flag.")
 (defvar *word-parts* nil "Parts of the word being collected, newest first.")
 (defvar *word-has-text* nil)
 (defvar *last-char* nil "The last text character collected, for break rules.")
+(defvar *last-autospace* nil
+  "The class (AUTOSPACE-CLASS) of the last text character collected when its
+text-autospace is normal, or NIL.")
 (defvar *after-space* nil
   "True when the last thing collected was a collapsible space (or nothing).")
 (defvar *word-wrap* t)
@@ -286,6 +314,7 @@ white space as its white-space property says."
                     (not (eq (sref style +text-wrap-mode+) :nowrap))))
          (word-break (sref style +word-break+))
          (spacing-trim (sref style +text-spacing-trim+))
+         (autospace (eq (sref style +text-autospace+) :normal))
          ;; hyphens: none: a soft hyphen is no place to break
          (soft-hyphens (not (eq (sref style +hyphens+) :none)))
          ;; T: may be split anywhere; :OVERFLOW: only when it does not
@@ -354,6 +383,14 @@ white space as its white-space property says."
                      (setf *word-has-text* t
                            *word-splittable* anywhere))
                    (setf part-start end))))
+             (add-autospace ()
+               ;; to the newest text part (of this box or of the one before)
+               (let ((part (find :text *word-parts* :key #'part-kind)))
+                 (when part
+                   (setf (part-autospace-inner part) (eq (part-box part) box))
+                   (let ((space (/ (clairn.platform:font-size (box-font (part-box part))) 8)))
+                     (incf (part-width part) space)
+                     (incf (part-autospace part) space)))))
              (boundary-wrap ()
                ;; May a line break between the previous text and this box's?
                ;; The white-space of their common ancestor decides: that of
@@ -416,7 +453,14 @@ white space as its white-space property says."
             (t
              (let* ((next (and (< (1+ i) n) (char raw (1+ i))))
                     (trim (and (>= code #x3000) (not (eq spacing-trim :space-all))
-                               (punctuation-trim font *last-char* c next))))
+                               (punctuation-trim font *last-char* c next)))
+                    (class (and autospace (autospace-class code))))
+               ;; text-autospace: 1/8 em after the previous character, when
+               ;; one of the two is an ideograph and the other a letter
+               (when (and class *last-char* *last-autospace*
+                          (not (eq class *last-autospace*)))
+                 (end-part)
+                 (add-autospace))
                ;; a break opportunity between the previous character and this one
                ;; (no kerning with a punctuation that is trimmed: a font with
                ;; the chws feature, as the canvas of clysm applies it, would
@@ -437,7 +481,8 @@ white space as its white-space property says."
                                          (ascii-alphanumeric-p *last-char*))
                    *regional-odd* (and (regional-indicator-p code)
                                        (not (and *last-char* *regional-odd*))))
-             (setf *last-char* c *after-space* nil)))))
+             (setf *last-char* c *after-space* nil
+                   *last-autospace* (and autospace (autospace-class code)))))))
       (end-part))
     (setf (box-text box) (coerce out 'simple-string))))
 
@@ -457,7 +502,8 @@ white space as its white-space property says."
               (width (clairn.platform:text-width font (box-text box))))
          (setf (box-font box) font)
          (push (make-part :text box 0 (length (box-text box)) width) *word-parts*)
-         (setf *word-has-text* t *last-char* #\Space *after-space* t))))
+         (setf *word-has-text* t *last-char* #\Space *last-autospace* nil
+               *after-space* t))))
     (:inline
      (cond
        ((out-of-flow-p box) (collect-out-of-flow box))
@@ -497,6 +543,7 @@ white space as its white-space property says."
                 *previous-content-box* box))
         (setf *word-has-text* t
               *last-char* (code-char #x3042)   ; behaves like an ideograph
+              *last-autospace* nil
               *after-space* nil))))
     (:ruby-text nil)))
 
@@ -521,7 +568,7 @@ white space as its white-space property says."
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
   (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
-        (*hyphen-in-word* nil) (*regional-odd* nil)
+        (*last-autospace* nil) (*hyphen-in-word* nil) (*regional-odd* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)
         (*previous-text-depth* nil) (*previous-text-wrap* t) (*previous-content-box* nil))
     (dolist (child (box-children box))
@@ -861,6 +908,11 @@ line (or NIL when it is empty)."
           (incf width (seg-width s))
           (return width)))))
 
+(defun trailing-autospace (segment)
+  "The space that text-autospace adds at the end of the word SEGMENT."
+  (let ((last (find :text (seg-parts segment) :key #'part-kind :from-end t)))
+    (if last (part-autospace last) 0d0)))
+
 (defun trim-line-start (segment soft)
   "SEGMENT, a word at the start of a line, with its fullwidth opening
 punctuation set half-width when text-spacing-trim says so: trim-start at
@@ -902,6 +954,7 @@ soft wrap: not the first line, nor one after a forced break)."
                                                (clairn.platform:text-width font text start end)
                                                (* letter-spacing (- end start)))))))
                     (setf (part-level rest) (part-level part)
+                          (part-autospace rest) (part-autospace part)
                           (part-ascent rest) (part-ascent part)
                           (part-descent rest) (part-descent part))
                     (setf pieces (list half rest))))
@@ -975,7 +1028,8 @@ Returns the two pieces, or NIL when not even one character fits."
                                       (clairn.platform:text-width font text start end)
                                       (* letter-spacing (- end start)))))))
                (setf (part-level first-piece) (part-level part)
-                     (part-level second-piece) (part-level part))
+                     (part-level second-piece) (part-level part)
+                     (part-autospace second-piece) (part-autospace part))
                (push first-piece head)
                (setf rest (if (< cut (part-end part))
                               (cons second-piece (rest rest))
@@ -1145,7 +1199,11 @@ Returns the lines; their coordinates are relative to the content box."
              (let ((available (available-width)))
                (cond
                  ((or nowrap
-                      (<= (+ (pl-width current) (seg-width segment)) (+ available 0.01d0)))
+                      ;; (the space of text-autospace at its end may hang
+                      ;; at the end of the line)
+                      (<= (+ (pl-width current) (seg-width segment)
+                             (- (trailing-autospace segment)))
+                          (+ available 0.01d0)))
                   (add segment))
                  ((and (not (seg-wrap segment))
                        (not (let ((previous (first (pl-segments current))))
@@ -1396,6 +1454,7 @@ CONTAINER): positions the fragments and aligns them."
          (root-text nil) (text-parents '())
          (has-content nil)
          (hyphen nil)
+         (spaced nil)              ; the last text part ends with text-autospace
          ;; the paragraph's bidi level when the line may need reordering,
          ;; and the line's units (BUNIT), newest first
          (bidi-level (getf (box-plist container) :bidi-level))
@@ -1407,6 +1466,21 @@ CONTAINER): positions the fragments and aligns them."
       (loop while (and reversed (eq (seg-kind (first reversed)) :space)
                        (not (seg-preserve (first reversed))))
             do (pop reversed))
+      ;; the space of text-autospace inside a text goes where the line
+      ;; breaks after it
+      (let* ((last (first reversed))
+             (part (and last (eq (seg-kind last) :word)
+                        (find :text (seg-parts last) :key #'part-kind :from-end t))))
+        (when (and (null break) part (part-autospace-inner part)
+                   (plusp (part-autospace part)))
+          (let ((new (copy-part part)))
+            (decf (part-width new) (part-autospace new))
+            (setf (part-autospace new) 0d0)
+            (setf (first reversed)
+                  (let ((s (copy-segment last)))
+                    (setf (seg-parts s) (substitute new part (seg-parts s))
+                          (seg-width s) (- (seg-width s) (part-autospace part)))
+                    s)))))
       (when break (push break reversed))
       (setf segments (nreverse reversed)))
     (labels ((current-shift ()
@@ -1441,6 +1515,8 @@ CONTAINER): positions the fragments and aligns them."
                           ;; (punctuation set half-width is drawn alone)
                           (null (part-trim part))
                           (null (frag-trim previous))
+                          ;; (nor after the space of text-autospace)
+                          (not spaced)
                           (= (frag-end previous) (part-start part))
                           (= (frag-height previous) (+ ascent descent))
                           (= (frag-level previous) (part-level part))
@@ -1459,6 +1535,7 @@ CONTAINER): positions the fragments and aligns them."
                                             :level (part-level part))))
                        (push frag frags)
                        (note-unit frag nil 0d0 (part-level part))))
+                 (setf spaced (plusp (part-autospace part)))
                  (incf pen (part-width part))))
              (open-box (box first-p)
                (let* ((bstyle (box-style box))

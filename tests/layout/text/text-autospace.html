@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>text-autospace</title>
+<style>
+/* text-autospace: normal puts 1/8 em between an ideograph (Han, kana) and
+   a letter or digit (not a fullwidth one, nor punctuation), also across
+   elements when both have normal.  The space is dropped where a line
+   breaks inside a text, and does not count for whether the line fits. */
+body { margin: 8px; font: 16px/20px sans-serif; text-autospace: normal; }
+div { width: 300px; margin-bottom: 4px; background: #eee; }
+span, b { background: #def; }
+</style></head><body>
+<div>日本語English日本語123です</div>
+<div>あ<span>A</span>い<span>Cえ</span><span style="text-autospace:no-autospace">B</span>う</div>
+<div style="width:64px"><span>ああああ</span>A</div>
+<div style="width:64px"><span>ああああA</span></div>
+<div style="width:64px">ああああ<span>A</span></div>
+<div>あ、A。B「C」Ａあ・Bé漢αカ</div>
+<div style="font-size:17px"><span>Qiitaは2025年にVer1.0を</span></div>
+<div style="text-autospace:no-autospace"><span>日本語English</span></div>
+<div>あ <b>A</b> い<b>A</b>う</div>
+<div style="width:120px"><span>漢字とlatinの混ざったtextを折り返す</span></div>
+</body></html>
