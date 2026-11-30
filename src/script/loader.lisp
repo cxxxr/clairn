@@ -293,6 +293,9 @@ it; the report of its first error goes in the document)."
       (fire-event window "load")
       (call-helper "setTiming" (js-string "loadEventEnd"))
       (fire-event window "pageshow" :iface "PageTransitionEvent")
+      ;; (a navigation of the frame from now on is not replaced:
+      ;; FRAME-NAVIGATION-HISTORY)
+      (setf (wdata :load-event-finished) t)
       (frame-loaded window))))
 
 (defun scan-script-urls (html document)

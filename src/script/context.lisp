@@ -187,6 +187,12 @@ browsing context open one for 5 s (HTML: transient activation; as in Chrome, it 
 kept by the top window, so the frames share it).  Opening one uses it up."
   (setf (wdata :activation-time (top-window window)) (now-ms)))
 
+(defun user-activation-p (window)
+  "True when the user did something in the page of WINDOW in the last 5 s
+(transient activation), without using it up."
+  (let ((time (wdata :activation-time (top-window window))))
+    (and time (< (- (now-ms) time) 5000))))
+
 (defun consume-user-activation (window)
   "True when a script of WINDOW may open a browsing context now (the popup
 blocker); it uses up the activation."

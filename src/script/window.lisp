@@ -235,14 +235,24 @@ the link followed (the file is saved, the document stays)."
                                         "newURL" (js-string resolved))))))))
       (t (funcall (host-navigate (window-host window)) resolved :replace replace)))))
 
+(defun location-navigate (string &key replace)
+  "location.href = STRING, location.assign and location.replace: STRING is
+resolved against the document of the script that calls (HTML: the entry
+settings object; as Chrome, also for the Location of a frame); one that is
+not a URL throws a SyntaxError."
+  (let ((url (resolve-url string (window-document (or *calling-window* *window*)))))
+    (unless url
+      (dom-throw "SyntaxError" (format nil "'~A' is not a valid URL." string)))
+    (navigate-to url :replace replace)))
+
 (definterface "Location" (:type window)
   (:get "href" :str (w) (current-url-string))
-  (:set "href" (w (v :str)) (navigate-to v))
+  (:set "href" (w (v :str)) (location-navigate v))
   (:get "origin" :str (w) (url-component (let ((u (current-url))) (and (not (stringp u)) u))
                                          :origin))
   (:get "ancestorOrigins" :any (w) (call-helper "emptyList"))
-  (:method "assign" :void (w (url :str)) (navigate-to url))
-  (:method "replace" :void (w (url :str)) (navigate-to url :replace t))
+  (:method "assign" :void (w (url :str)) (location-navigate url))
+  (:method "replace" :void (w (url :str)) (location-navigate url :replace t))
   (:method "reload" :void (w)
     (funcall (host-navigate (window-host w)) (current-url-string) :replace t))
   (:method "toString" :str (w) (current-url-string)))
@@ -480,7 +490,7 @@ NIL for one that is not given."
   (:get "document" :node (w) (window-document w))
   (:get "location" :any (w)
     (or (wdata :location w) (setf (wdata :location w) (make-host-object (wclass "Location") w))))
-  (:set "location" (w (v :str)) (navigate-to v))
+  (:set "location" (w (v :str)) (location-navigate v))
   (:get "history" :any (w)
     (or (wdata :history w) (setf (wdata :history w) (make-host-object (wclass "History") w))))
   (:get "localStorage" :any (w) (storage-object :local))
@@ -970,6 +980,7 @@ replaces the window that the frame had."
       (let ((document (build-html-document nil)))
         ;; (of the origin of the parent, as the about:blank of a src)
         (setf (document-url document) (clairn.url:parse-url "about:blank")
+              (getf (node-plist document) :fallback-base) (document-base (window-document *window*))
               (getf (node-plist document) :creator-origin) (window-origin *window*)
               (getf (node-plist document) :creator-key) (window-origin-key *window*))
         (let ((window (make-frame-window element document)))
@@ -987,26 +998,27 @@ one: the joint session history is told, with the entry before."
              element url replace state key (first old) (second old) key)))
 
 (defun frame-navigation-history (element history)
-  "How the navigation of the iframe ELEMENT to a new document goes into the
-session history: HISTORY (:push, :replace or NIL, none) as asked; as HTML,
-a frame that shows its initial about:blank, or one whose document has not
-loaded, is replaced."
+  "How the navigation of the iframe ELEMENT to a new document, which starts
+now, goes into the session history: HISTORY (:push, :replace or NIL, none)
+as asked; as HTML, a frame that shows its initial about:blank is replaced;
+as Chrome, so is one whose document has not finished its load event (and
+pageshow), unless the user just did something."
   (let ((old (getf (node-plist element) :content-window)))
     (cond ((or (null history) (null old) (window-closed old)) nil)
-          ((or (not (equal (window-ready-state old) "complete"))
-               (string= (clairn.url:url-string (document-url (window-document old)))
-                        "about:blank"))
+          ((or (string= (clairn.url:url-string (document-url (window-document old)))
+                        "about:blank")
+               (and (not (wdata :load-event-finished old))
+                    (not (user-activation-p old))))
            :replace)
           (t history))))
 
 (defun load-frame-document (element html url &optional history content-type xml)
   "Parse HTML as the new document of the iframe ELEMENT and run its scripts.
 HISTORY: :push or :replace, the new document goes into the session history
-(FRAME-NAVIGATION-HISTORY).  CONTENT-TYPE: that of the document, when it is
+(as FRAME-NAVIGATION-HISTORY decided when the navigation started).  CONTENT-TYPE: that of the document, when it is
 not text/html (a JSON response, an XML document).  XML: the text is an XML
 document of CONTENT-TYPE, for the XML parser."
   (let* ((parent *window*)
-         (history (frame-navigation-history element history))
          (old (getf (node-plist element) :content-window))
          (old-entry (and old (wdata :frame-entry old)))
          (old-key (getf (node-plist element) :frame-key))
@@ -1075,6 +1087,7 @@ onload and src is not told of the about:blank document).  HISTORY: :push
 or :replace, the document loaded goes into the session history."
   (let ((parent *window*)
          (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
+         (history (frame-navigation-history element history))
          (generation (incf (getf (node-plist element) :frame-generation 0))))
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))

@@ -2654,6 +2654,35 @@ String(n)"))))
     (is-equal "first" (browser-js browser "document.body.textContent"))))
 
 #-clysm
+(deftest the-first-blank-document-of-a-frame-navigates
+  ;; as Chrome (#277): location.href set on the about:blank that a frame
+  ;; has before its src loads navigates the frame; a relative URL is
+  ;; resolved against the document of the script that sets it
+  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                              :scripting t))
+        (clairn.script:*console-to-stderr* nil))
+    (clairn.browser:browser-navigate
+     browser (concatenate 'string "file://"
+                          (namestring (truename "tests/data/frames/blank-href.html"))))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "sub" (frame-js browser "f" "document.body.textContent.trim()"))))
+
+#-clysm
+(deftest a-frame-navigation-before-its-load-replaces
+  ;; as Chrome (#277): a frame that navigates itself before its load event
+  ;; and pageshow end (while it is parsed, in onload) replaces its entry;
+  ;; once they ended (a timer), it adds one
+  (flet ((run (script)
+           (let ((browser (open-test-browser
+                           (format nil "<iframe id=f src=\"data:text/html,<p>A</p><script>~A</script>\"></iframe>"
+                                   script))))
+             (format nil "~A ~A" (frame-js browser "f" "document.body.textContent")
+                     (browser-js browser "history.length")))))
+    (is-equal "S 1" (run "location.href = 'data:text/html,S'"))
+    (is-equal "S 1" (run "onload = () => location.href = 'data:text/html,S'"))
+    (is-equal "S 2" (run "onload = () => setTimeout(() => location.href = 'data:text/html,S', 10)"))))
+
+#-clysm
 (deftest frame-in-a-frame-navigation-is-in-the-session-history
   ;; as Chrome (WPT joint-session-history-only-fully-active): a link
   ;; followed in a frame of a frame, then one in the frame: two entries;
