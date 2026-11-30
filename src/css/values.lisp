@@ -812,9 +812,48 @@ QUIRK: accept hex colors without # (quirks mode)."
                         :args (parse-gradient-args kind first-args)
                         :stops (nreverse stops)))))
 
+(defun parse-radial-gradient-args (values)
+  "The shape of a radial gradient: (shape size position).  SHAPE is
+:circle or :ellipse, SIZE an extent keyword (:closest-side, :closest-corner,
+:farthest-side, :farthest-corner) or a list of one or two
+length-percentages, POSITION a cons (x . y) of length-percentages.  NIL
+when VALUES are not a shape (the legacy -webkit- syntax)."
+  (let* ((at (position-if (lambda (v) (ident-is v "at")) values))
+         (before (if at (subseq values 0 at) values))
+         (position (if at
+                       (p-position (nthcdr (1+ at) values))
+                       (cons (make-pct 50) (make-pct 50))))
+         (shape nil) (size nil) (lengths '()))
+    (dolist (v before)
+      (let ((k (value-keyword v)))
+        (cond ((member k '(:circle :ellipse))
+               (when shape (return-from parse-radial-gradient-args nil))
+               (setf shape k))
+              ((member k '(:closest-side :closest-corner :farthest-side :farthest-corner))
+               (when size (return-from parse-radial-gradient-args nil))
+               (setf size k))
+              ((and (null k) (parse-length-percentage v nil))
+               (push (parse-length-percentage v nil) lengths))
+              (t (return-from parse-radial-gradient-args nil)))))
+    (setf lengths (nreverse lengths))
+    (cond ((null position) nil)
+          ((and lengths size) nil)
+          ((> (length lengths) 2) nil)
+          ;; a circle has one length (not a percentage), an ellipse two
+          ((and (eq shape :circle) (or (cdr lengths) (and lengths (pct-p (first lengths))))) nil)
+          ((and (eq shape :ellipse) lengths (null (cdr lengths))) nil)
+          ((and (null shape) lengths (null (cdr lengths)) (pct-p (first lengths))) nil)
+          (t (list (or shape (if (and lengths (null (cdr lengths))) :circle :ellipse))
+                   (or size lengths :farthest-corner)
+                   position)))))
+
 (defun parse-gradient-args (kind values)
-  "For a linear gradient: the angle in degrees (0 = to top).  Else NIL."
+  "For a linear gradient: the angle in degrees (0 = to top).  For a radial
+one: (shape size position) (PARSE-RADIAL-GRADIENT-ARGS).  Else NIL."
   (case kind
+    (:radial
+     (or (and values (parse-radial-gradient-args values))
+         (list :ellipse :farthest-corner (cons (make-pct 50) (make-pct 50)))))
     (:linear
      (cond ((null values) 180d0)
            ((token-dimension-p (first values))

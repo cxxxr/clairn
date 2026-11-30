@@ -15,9 +15,9 @@
 ;;;;   #(:shadow x y w h color radii blur inner)   x y w h: the shadow's shape
 ;;;;   #(:mask x y w h image color)                the color where the image is opaque
 ;;;;   #(:layer x y w h radii opacity [mask]) ... #(:unlayer)
-;;;;                                               a rounded clip and/or opacity; MASK:
-;;;;                                               a linear gradient over x y w h whose
-;;;;                                               alpha masks what is between
+;;;;                                               a rounded clip and/or opacity; MASK
+;;;;                                               (LAYER-MASK): an image whose alpha
+;;;;                                               masks what is between
 ;;;;   #(:clip x y w h)  ...  #(:unclip)           what is between is clipped
 ;;;;   #(:fixed)  ...  #(:unfixed)                 does not move when the page scrolls
 ;;;;   #(:scale ox oy sx sy) ... #(:unscale)       scaled about the point ox, oy
@@ -119,18 +119,118 @@ bottom-right, bottom-left), or NIL when all are 0."
     (and (css-url-p mask) *image-for-url*
          (funcall *image-for-url* (css-url-string mask)))))
 
-(defun gradient-mask-p (style)
-  "True when the mask of STYLE is a linear gradient (it masks the whole box)."
-  (let ((mask (first (sref style +mask-image+))))
-    (and (gradient-p mask) (eq (gradient-kind mask) :linear))))
+(defun radial-gradient-geometry (args w h)
+  "The center and the radii (cx cy rx ry) of a radial gradient with ARGS
+\(shape size position) in a W x H box."
+  (destructuring-bind (shape size position) args
+    (let* ((cx (resolve-lp (car position) w 0d0))
+           (cy (resolve-lp (cdr position) h 0d0))
+           (near-x (min (abs cx) (abs (- w cx)))) (far-x (max (abs cx) (abs (- w cx))))
+           (near-y (min (abs cy) (abs (- h cy)))) (far-y (max (abs cy) (abs (- h cy)))))
+      (multiple-value-bind (rx ry)
+          (cond
+            ((consp size)
+             (let ((rx (max 0d0 (resolve-lp (first size) w 0d0))))
+               (values rx (if (cdr size) (max 0d0 (resolve-lp (second size) h 0d0)) rx))))
+            ((eq shape :circle)
+             (let ((r (ecase size
+                        (:closest-side (min near-x near-y))
+                        (:farthest-side (max far-x far-y))
+                        (:closest-corner
+                         (min (sqrt (+ (* cx cx) (* cy cy)))
+                              (sqrt (+ (expt (- w cx) 2) (* cy cy)))
+                              (sqrt (+ (* cx cx) (expt (- h cy) 2)))
+                              (sqrt (+ (expt (- w cx) 2) (expt (- h cy) 2)))))
+                        (:farthest-corner
+                         (sqrt (+ (* far-x far-x) (* far-y far-y)))))))
+               (values r r)))
+            (t
+             ;; an ellipse through the corner keeps the ratio of the sides
+             (ecase size
+               (:closest-side (values near-x near-y))
+               (:farthest-side (values far-x far-y))
+               (:closest-corner (values (* near-x (sqrt 2d0)) (* near-y (sqrt 2d0))))
+               (:farthest-corner (values (* far-x (sqrt 2d0)) (* far-y (sqrt 2d0)))))))
+        (list cx cy rx ry)))))
 
-(defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii)
+(defun gradient-tile-size (size w h)
+  "The size of a gradient (no size of its own) in mask-size or
+background-size SIZE, in a W x H area."
+  (if (member size '(:cover :contain))
+      (values w h)
+      (values (max 0d0 (resolve-lp (car size) w w))
+              (max 0d0 (resolve-lp (cdr size) h h)))))
+
+(defun layer-mask (style w h)
+  "The mask of STYLE for a :layer item over the W x H border box (the
+first mask layer; mask-origin and mask-clip border-box), or NIL:
+\(kind repeat-x repeat-y x y w h . data) where x y w h is the first tile
+as fractions of W and H.  KIND :linear has (angle stops), :radial
+\(cx cy rx ry stops) with the geometry in fractions of the tile, :image
+\(image).  A url() whose image is not decoded gives NIL."
+  (let ((image (first (sref style +mask-image+)))
+        (size (first (sref style +mask-size+)))
+        (position (first (sref style +mask-position+)))
+        (repeat (or (first (sref style +mask-repeat+)) '(:repeat . :repeat))))
+    (when (or (<= w 0) (<= h 0)) (return-from layer-mask nil))
+    (multiple-value-bind (kind tw th data)
+        (cond
+          ((and (gradient-p image) (eq (gradient-kind image) :linear))
+           (multiple-value-bind (tw th) (gradient-tile-size size w h)
+             (let* ((angle (or (gradient-args image) 180d0))
+                    (radians (* angle (/ pi 180d0)))
+                    (length (+ (abs (* tw (sin radians))) (abs (* th (cos radians))))))
+               (values :linear tw th
+                       (list angle (resolved-gradient-stops image +black+ length))))))
+          ((and (gradient-p image) (eq (gradient-kind image) :radial) (gradient-args image))
+           (multiple-value-bind (tw th) (gradient-tile-size size w h)
+             (destructuring-bind (cx cy rx ry)
+                 (radial-gradient-geometry (gradient-args image) tw th)
+               (values :radial tw th
+                       (list (if (plusp tw) (/ cx tw) 0d0) (if (plusp th) (/ cy th) 0d0)
+                             (if (plusp tw) (/ rx tw) 0d0) (if (plusp th) (/ ry th) 0d0)
+                             (resolved-gradient-stops image +black+ rx))))))
+          ((css-url-p image)
+           (let ((decoded (mask-image-of style)))
+             (if (and decoded (plusp (clairn.platform:image-width decoded))
+                      (plusp (clairn.platform:image-height decoded)))
+                 (multiple-value-bind (tw th)
+                     (background-image-size
+                      (coerce (clairn.platform:image-width decoded) 'double-float)
+                      (coerce (clairn.platform:image-height decoded) 'double-float)
+                      size w h)
+                   (values :image tw th (list decoded)))
+                 (return-from layer-mask nil))))
+          (t (return-from layer-mask nil)))
+      (list* kind
+             (not (eq (car repeat) :no-repeat)) (not (eq (cdr repeat) :no-repeat))
+             (/ (resolve-lp (car position) (- w tw) 0d0) w)
+             (/ (resolve-lp (cdr position) (- h th) 0d0) h)
+             (/ tw w) (/ th h)
+             data))))
+
+(defun canvas-mask (mask x y w h)
+  "The MASK of a :layer item (LAYER-MASK) over the rectangle X Y W H, as
+CANVAS-PUSH-LAYER takes it: (kind tx ty tw th repeat-x repeat-y . data)
+with the tile and the geometry in canvas coordinates."
+  (destructuring-bind (kind repeat-x repeat-y fx fy fw fh &rest data) mask
+    (let ((tw (* fw w)) (th (* fh h)))
+      (list* kind (+ x (* fx w)) (+ y (* fy h)) tw th repeat-x repeat-y
+             (if (eq kind :radial)
+                 (destructuring-bind (cx cy rx ry stops) data
+                   (list (* cx tw) (* cy th) (* rx tw) (* ry th) stops))
+                 data)))))
+
+(defun paint-background (style x y w h &optional (bx x) (by y) (bw w) (bh h) radii
+                                                  (icon t))
   "Paint the background of STYLE in the border box X,Y,W,H.  BX..BH is the
-positioning area (the padding box), when it differs."
+positioning area (the padding box), when it differs.  ICON false: a
+url() mask that is loaded is not painted here (a :layer masks the box)."
   (let ((color (used-color style +background-color+))
         (mask (and (css-url-p (first (sref style +mask-image+))) (mask-image-of style))))
     (cond
-      ((css-url-p (first (sref style +mask-image+)))
+      ((and (css-url-p (first (sref style +mask-image+)))
+            (or icon (null mask)))
        ;; an icon: the background shows through the mask image
        (when (and mask (not (transparent-p color)))
          (let ((iw (coerce (clairn.platform:image-width mask) 'double-float))
@@ -302,7 +402,7 @@ content (CSS: outlines are drawn last)."
                               (+ x (box-border-left box)) (+ y (box-border-top box))
                               (- w (box-border-left box) (box-border-right box))
                               (- h (box-border-top box) (box-border-bottom box))
-                              radii)))
+                              radii nil)))
           ;; collapsed borders are painted after the cells
           (paint-listbox-option box x y)
           (cond ((natively-drawn-text-field-p box))
@@ -1105,12 +1205,13 @@ the border box of its container.)"
             (if inline (inline-ink-extent box) (ink-extent box))
           (emit :layer (+ x x0) (+ y y0) (max (- x1 x0) 1d0) (max (- y1 y0) 1d0)
                 nil opacity)))
-      (when (and style (not inline) (gradient-mask-p style))
-        ;; the box and everything in it show through the gradient's alpha,
-        ;; inside the border box (mask-clip: border-box)
-        (setf masked t)
-        (emit :layer x y (box-width box) (box-height box) nil 1
-              (first (sref style +mask-image+))))
+      (let ((mask (and style (not inline)
+                       (layer-mask style (box-width box) (box-height box)))))
+        (when mask
+          ;; the box and everything in it show through the mask's alpha,
+          ;; inside the border box (mask-clip: border-box)
+          (setf masked t)
+          (emit :layer x y (box-width box) (box-height box) nil 1 mask)))
       (unless inline                    ; (its fragments have them)
         (paint-box-decorations box x y)
         (paint-control box x y))
@@ -1300,8 +1401,9 @@ whatever the stacking contexts around their elements."
 
 ;;; ---- drawing a display list on a canvas
 
-(defun resolved-gradient-stops (gradient style-color)
-  "The stops of GRADIENT as (position r g b a) with positions 0..1."
+(defun resolved-gradient-stops (gradient style-color &optional line-length)
+  "The stops of GRADIENT as (position r g b a) with positions 0..1 of the
+gradient line.  LINE-LENGTH: its length in px, for the stops at lengths."
   (let* ((stops (gradient-stops gradient))
          (n (length stops))
          (positions (make-array n :initial-element nil)))
@@ -1310,11 +1412,23 @@ whatever the stacking contexts around their elements."
           do (let ((p (cdr stop)))
                (setf (aref positions i)
                      (cond ((pct-p p) (/ (pct-value p) 100d0))
-                           ((realp p) nil)       ; a length: not resolved here
+                           ((not (and line-length (plusp line-length))) nil)
+                           ((or (realp p) (calc-p p))
+                            (let ((px (resolve-lp p line-length nil)))
+                              (and px (/ px line-length))))
                            (t nil)))))
     (when (plusp n)
       (unless (aref positions 0) (setf (aref positions 0) 0d0))
-      (unless (aref positions (1- n)) (setf (aref positions (1- n)) 1d0))
+      ;; a stop before the one before it is at that one's position
+      (let ((before (aref positions 0)))
+        (loop for i from 1 below n
+              do (let ((p (aref positions i)))
+                   (when p
+                     (when (< p before) (setf (aref positions i) before))
+                     (setf before (aref positions i))))))
+      (unless (aref positions (1- n))
+        (setf (aref positions (1- n)) (max 1d0 (or (find-if #'identity positions :from-end t)
+                                                   1d0))))
       ;; fill the gaps evenly
       (let ((i 0))
         (loop while (< i n)
@@ -1490,8 +1604,7 @@ be transformed)."
                        (let ((mask (and (> (length item) 7) (svref item 7))))
                          (clairn.platform:canvas-push-layer
                           canvas x y w h (svref item 5) (svref item 6)
-                          (and mask (cons (or (gradient-args mask) 180d0)
-                                          (resolved-gradient-stops mask +black+))))))
+                          (and mask (canvas-mask mask x y w h)))))
                       ;; nothing to draw outside the canvas
                       ((let ((margin (if (eq kind :shadow) (* 2 (svref item 7)) 0d0)))
                          (or (> (- y margin) height) (< (+ y h margin) 0)

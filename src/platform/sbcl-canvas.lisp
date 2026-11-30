@@ -702,10 +702,65 @@ Each pixel is the mean of SAMPLES x SAMPLES points."
       (max 0d0 (min 1d0 (coerce (+ (fifth lower) (* f (- (fifth upper) (fifth lower))))
                                 'double-float))))))
 
+(defun mask-alpha-function (mask)
+  "A function of a point x, y that gives the alpha (0..1) of MASK there.
+MASK: (kind tx ty tw th repeat-x repeat-y . data), the first tile
+TX TY TW TH (repeated along the axes REPEAT-X, REPEAT-Y) of an image:
+KIND :linear, DATA (angle stops) (STOPS: (position r g b a)); :radial,
+DATA (cx cy rx ry stops), the center from the tile's corner; :image,
+DATA (image)."
+  (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) mask
+    (let ((tx (coerce tx 'double-float)) (ty (coerce ty 'double-float))
+          (tw (coerce tw 'double-float)) (th (coerce th 'double-float)))
+      (if (or (< tw 1d-6) (< th 1d-6))
+          (lambda (x y) (declare (ignore x y)) 0d0)
+          (let ((alpha-at
+                  (ecase kind
+                    (:linear
+                     (destructuring-bind (angle stops) data
+                       (let* ((radians (* angle (/ pi 180d0)))
+                              (dx (sin radians)) (dy (- (cos radians)))
+                              (length (+ (abs (* tw dx)) (abs (* th dy)))))
+                         (lambda (u v)
+                           (if (plusp length)
+                               (gradient-stops-alpha
+                                stops
+                                (max 0d0 (min 1d0 (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx)
+                                                                 (* (- v (/ th 2)) dy))
+                                                              length)))))
+                               0d0)))))
+                    (:radial
+                     (destructuring-bind (cx cy rx ry stops) data
+                       (lambda (u v)
+                         (if (and (plusp rx) (plusp ry))
+                             (gradient-stops-alpha
+                              stops (sqrt (+ (expt (/ (- u cx) rx) 2)
+                                             (expt (/ (- v cy) ry) 2))))
+                             (gradient-stops-alpha stops 1d300)))))
+                    (:image
+                     (let* ((image (first data))
+                            (source (image-data image))
+                            (iw (image-width image)) (ih (image-height image)))
+                       (declare (type (simple-array (unsigned-byte 32) (*)) source))
+                       (lambda (u v)
+                         (if (and (plusp iw) (plusp ih))
+                             (let ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
+                                   (sy (max 0 (min (1- ih) (floor (* v ih) th)))))
+                               (/ (ldb (byte 8 24) (aref source (+ (* sy iw) sx))) 255d0))
+                             0d0)))))))
+            (flet ((local (p origin size repeat)
+                     (let ((u (- p origin)))
+                       (cond (repeat (mod u size))
+                             ((or (< u 0d0) (>= u size)) nil)
+                             (t u)))))
+              (lambda (x y)
+                (let ((u (local x tx tw repeat-x)) (v (local y ty th repeat-y)))
+                  (if (and u v) (funcall alpha-at u v) 0d0)))))))))
+
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded rectangle
-and drawn with OPACITY.  MASK: (angle . stops) of a linear gradient over
-the rectangle whose alpha masks it too."
+and drawn with OPACITY.  MASK (MASK-ALPHA-FUNCTION): an image whose alpha
+masks it too."
   (canvas-push-clip canvas x y w h)
   (let* ((x0 (canvas-clip-x0 canvas)) (y0 (canvas-clip-y0 canvas))
          (x1 (canvas-clip-x1 canvas)) (y1 (canvas-clip-y1 canvas))
@@ -735,15 +790,12 @@ the rectangle whose alpha masks it too."
       (destructuring-bind (saved x0 y0 lw lh x y w h radii opacity mask) layer
         (declare (type (simple-array (unsigned-byte 32) (*)) saved)
                  (fixnum x0 y0 lw lh) (double-float x y w h))
-        (let* ((pixels (canvas-pixels canvas))
-               (width (canvas-width canvas))
-               (rounded (and radii (some #'plusp radii)))
-               (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
-               (alpha (coerce (max 0 (min 1 opacity)) 'double-float))
-               (stops (cdr mask))
-               (radians (if mask (* (car mask) (/ pi 180d0)) 0d0))
-               (mdx (sin radians)) (mdy (- (cos radians)))
-               (length (+ (abs (* w mdx)) (abs (* h mdy)))))
+        (let ((pixels (canvas-pixels canvas))
+              (width (canvas-width canvas))
+              (rounded (and radii (some #'plusp radii)))
+              (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
+              (alpha (coerce (max 0 (min 1 opacity)) 'double-float))
+              (mask-alpha (and mask (mask-alpha-function mask))))
           (multiple-value-bind (rtl rtr rbr rbl)
               (if rounded (clamp-radii w h radii) (values 0d0 0d0 0d0 0d0))
             (dotimes (row lh)
@@ -757,15 +809,8 @@ the rectangle whose alpha masks it too."
                                                         (+ px 0.5d0) (+ py 0.5d0)
                                                         cx cy hw hh rtl rtr rbr rbl))))
                                 1d0)
-                            (if stops
-                                (if (plusp length)
-                                    (gradient-stops-alpha
-                                     stops
-                                     (max 0d0 (min 1d0 (+ 0.5d0
-                                                          (/ (+ (* (- (+ px 0.5d0) cx) mdx)
-                                                                (* (- (+ py 0.5d0) cy) mdy))
-                                                             length)))))
-                                    0d0)
+                            (if mask-alpha
+                                (funcall mask-alpha (+ px 0.5d0) (+ py 0.5d0))
                                 1d0))))
                   (when (< coverage 1d0)
                     (let* ((index (+ (* py width) px))

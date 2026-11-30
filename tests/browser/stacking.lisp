@@ -312,3 +312,69 @@
         (is (plusp straight))
         ;; (Chrome: about as many; blurred: about half)
         (is (> rotated (* 0.8 straight)))))))
+
+#-clysm
+(deftest mask-image-radial-gradient-masks-the-box
+  ;; a radial mask keeps the middle of the box and its content, and masks
+  ;; away the corners (it was not applied at all)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:#f00;mask-image:radial-gradient(circle 40px at 100px 50px, #000 39px, transparent 41px)'>
+ <div style='width:200px;height:100px;background:#0f0'></div></div>
+<div style='width:200px;height:100px;background:#00f;mask-image:radial-gradient(closest-side, #000 99%, transparent)'></div>")))
+    (is-equal #x00FF00 (page-pixel browser 100 50))
+    (is-equal #x00FF00 (page-pixel browser 130 50))
+    (is-equal #xFFFFFF (page-pixel browser 145 50))
+    (is-equal #xFFFFFF (page-pixel browser 5 5))
+    ;; an ellipse of the closest sides: 100 x 50 px radii
+    (is-equal #x0000FF (page-pixel browser 100 150))
+    (is-equal #x0000FF (page-pixel browser 10 150))
+    (is-equal #xFFFFFF (page-pixel browser 195 105))
+    (is-equal #xFFFFFF (page-pixel browser 10 110))))
+
+#-clysm
+(deftest mask-size-and-mask-position-place-a-gradient-mask
+  ;; a 50 x 50 gradient tile at the right, not repeated: only it shows
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'>
+<div style='width:200px;height:100px;background:#f00;mask:linear-gradient(#000, #000) right top / 50px 50px no-repeat'>
+ <div style='height:100px;background:#0f0'></div></div>
+<div style='width:200px;height:100px;background:#00f;mask-image:linear-gradient(to right, #000 50%, transparent 50%);mask-size:20px 100%'></div>")))
+    (is-equal #x00FF00 (page-pixel browser 175 25))
+    (is-equal #xFFFFFF (page-pixel browser 140 25))
+    (is-equal #xFFFFFF (page-pixel browser 175 75))
+    ;; repeated 20 px tiles: stripes
+    (is-equal #x0000FF (page-pixel browser 5 150))
+    (is-equal #xFFFFFF (page-pixel browser 15 150))
+    (is-equal #x0000FF (page-pixel browser 45 150))
+    (is-equal #xFFFFFF (page-pixel browser 55 150))))
+
+#-clysm
+(deftest mask-image-url-masks-the-content-too
+  ;; an image mask keeps the box and its content where the image is
+  ;; opaque (it masked only the background)
+  (let ((browser (open-test-browser
+                  "<style>#m { width:100px; height:100px; background:#f00;
+mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='5' height='10'/></svg>\") no-repeat 0 0 / 100px 100px }</style>
+<body style='margin:0'><div id=m><div style='height:50px;background:#0f0'></div></div>")))
+    (is-equal #x00FF00 (page-pixel browser 25 25))
+    (is-equal #xFF0000 (page-pixel browser 25 75))
+    (is-equal #xFFFFFF (page-pixel browser 75 25))
+    (is-equal #xFFFFFF (page-pixel browser 75 75))))
+
+(deftest radial-gradient-shape-and-geometry
+  (flet ((args (text)
+           (clairn.css:gradient-args
+            (clairn.css:parse-image
+             (first (clairn.css::parse-component-values
+                     (clairn.css::tokenize
+                      (concatenate 'string "radial-gradient(" text ", red, blue)"))))))))
+    (is-equal (list 100d0 50d0 (* 100 (sqrt 2d0)) (* 50 (sqrt 2d0)))
+              (clairn.paint::radial-gradient-geometry (args "ellipse") 200d0 100d0))
+    (is-equal '(0d0 0d0 30d0 30d0)
+              (clairn.paint::radial-gradient-geometry (args "circle 30px at 0 0") 200d0 100d0))
+    (is-equal '(50d0 50d0 50d0 50d0)
+              (clairn.paint::radial-gradient-geometry (args "circle closest-side at 50px 50%")
+                                                      200d0 100d0))
+    (is-equal '(100d0 50d0 50d0 25d0)
+              (clairn.paint::radial-gradient-geometry (args "25% 25%") 200d0 100d0))))

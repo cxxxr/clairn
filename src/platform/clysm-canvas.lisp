@@ -143,7 +143,7 @@
     const cw = e.x1 - e.x0, ch = e.y1 - e.y0;
     const mc = new OffscreenCanvas(cw, ch).getContext('2d');
     mc.setTransform(e.m.a, e.m.b, e.m.c, e.m.d, e.m.e - e.x0, e.m.f - e.y0);
-    this.gradient(mc, e.x, e.y, e.w, e.h, e.angle, e.stops);
+    this.drawMask(mc, e);
     const mask = mc.getImageData(0, 0, cw, ch).data;
     const now = ctx.getImageData(e.x0, e.y0, cw, ch), d = now.data, o = e.saved.data;
     for (let i = 0; i < d.length; i += 4) {
@@ -153,14 +153,50 @@
     }
     ctx.putImageData(now, e.x0, e.y0);
   },
-  gradient(ctx, x, y, w, h, angle, stops) {
+  drawMask(mc, e) {
+    // the tiles of the mask image that are over the layer's rectangle
+    const [tx, ty, tw, th, rx, ry] = e.geom;
+    if (!(tw > 1e-6 && th > 1e-6)) return;
+    const x0 = rx ? tx - tw * Math.ceil((tx - e.x) / tw) : tx;
+    const y0 = ry ? ty - th * Math.ceil((ty - e.y) / th) : ty;
+    const x1 = rx ? e.x + e.w : tx + tw, y1 = ry ? e.y + e.h : ty + th;
+    let count = 0;
+    for (let ay = y0; ay < y1 && count < 4000; ay += th)
+      for (let ax = x0; ax < x1 && count < 4000; ax += tw, count++) {
+        mc.save(); mc.beginPath(); mc.rect(ax, ay, tw, th); mc.clip();
+        if (e.kind === 'linear') {
+          this.gradient(mc, ax, ay, tw, th, e.geom[6], e.stops, true);
+        } else if (e.kind === 'radial') {
+          const [cx, cy, rw, rh] = e.geom.slice(6);
+          const stops = e.stops, n = stops.length;
+          if (rw > 0 && rh > 0) {
+            // stops past the ray: a longer ray
+            const far = Math.max(1, n ? stops[n - 5] : 1);
+            mc.translate(ax + cx, ay + cy); mc.scale(1, rh / rw);
+            const g = mc.createRadialGradient(0, 0, 0, 0, 0, rw * far);
+            for (let i = 0; i < n; i += 5)
+              g.addColorStop(Math.min(1, Math.max(0, stops[i] / far)), `rgba(${stops[i + 1]},${stops[i + 2]},${stops[i + 3]},${stops[i + 4]})`);
+            mc.fillStyle = g;
+            mc.fillRect(-1e5, -1e5, 2e5, 2e5);
+          } else if (n) {
+            mc.fillStyle = `rgba(0,0,0,${stops[n - 1]})`;
+            mc.fillRect(ax, ay, tw, th);
+          }
+        } else if (e.image) {
+          mc.drawImage(e.image, ax, ay, tw, th);
+        }
+        mc.restore();
+      }
+  },
+  gradient(ctx, x, y, w, h, angle, stops, exact) {
     const rad = angle * Math.PI / 180, dx = Math.sin(rad), dy = -Math.cos(rad);
     const len = Math.abs(w * dx) + Math.abs(h * dy), cx = x + w / 2, cy = y + h / 2;
     const g = ctx.createLinearGradient(cx - dx * len / 2, cy - dy * len / 2, cx + dx * len / 2, cy + dy * len / 2);
     for (let i = 0; i < stops.length; i += 5)
       g.addColorStop(Math.min(1, Math.max(0, stops[i])), `rgba(${stops[i + 1]},${stops[i + 2]},${stops[i + 3]},${stops[i + 4]})`);
     ctx.fillStyle = g; ctx.clairnFill = '';
-    ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
+    if (exact) ctx.fillRect(x, y, w, h);
+    else ctx.fillRect(Math.round(x), Math.round(y), Math.round(x + w) - Math.round(x), Math.round(y + h) - Math.round(y));
   },
   rrectPath(ctx, x, y, w, h, radii) {
     const m = Math.min(w, h) / 2;
@@ -197,11 +233,11 @@
     ctx.restore();
     ctx.clairnFill = '';
   },
-  pushLayer(ctx, x, y, w, h, radii, opacity, angle, stops) {
+  pushLayer(ctx, x, y, w, h, radii, opacity, kind, geom, stops, image) {
     // a mask: the pixels of the region are kept, to be mixed with what is
-    // drawn by the gradient's alpha when the layer ends
+    // drawn by the mask's alpha when the layer ends
     let entry = null;
-    if (stops) {
+    if (kind) {
       const m = ctx.getTransform();
       const xs = [], ys = [];
       for (const [px, py] of [[x, y], [x + w, y], [x, y + h], [x + w, y + h]]) {
@@ -210,7 +246,7 @@
       const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
       const x1 = Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)));
       const y1 = Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)));
-      entry = { x0, y0, x1, y1, m, x, y, w, h, angle, stops,
+      entry = { x0, y0, x1, y1, m, x, y, w, h, kind, geom, stops, image,
                 saved: (x1 > x0 && y1 > y0) ? ctx.getImageData(x0, y0, x1 - x0, y1 - y0) : null };
     }
     (ctx.clairnLayers || (ctx.clairnLayers = [])).push(entry);
@@ -510,12 +546,29 @@ INNER: (x y w h radii) of a rounded rectangle that is left out."
 
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded
-rectangle and drawn with OPACITY.  MASK: (angle . stops) of a linear
-gradient over the rectangle whose alpha masks it too."
-  (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
-           (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
-           (if mask (coerce (car mask) 'double-float) 0d0)
-           (and mask (gradient-stops-vector (cdr mask))))
+rectangle and drawn with OPACITY.  MASK: (kind tx ty tw th repeat-x
+repeat-y . data), an image whose alpha masks it too: the first tile TX TY
+TW TH, and DATA (angle stops) for KIND :linear, (cx cy rx ry stops) for
+:radial (the center from the tile's corner), (image) for :image."
+  (if mask
+      (destructuring-bind (kind tx ty tw th repeat-x repeat-y &rest data) mask
+        (let ((numbers (list tx ty tw th (if repeat-x 1 0) (if repeat-y 1 0))))
+          (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
+                   (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
+                   (case kind (:linear "linear") (:radial "radial") (t "image"))
+                   (map 'vector (lambda (v) (coerce v 'double-float))
+                        (append numbers
+                                (case kind
+                                  (:linear (list (first data)))
+                                  (:radial (subseq data 0 4)))))
+                   (case kind
+                     (:linear (gradient-stops-vector (second data)))
+                     (:radial (gradient-stops-vector (fifth data)))
+                     (t (vector)))
+                   (and (eq kind :image) (image-data (first data))))))
+      (js:call (gfx) "pushLayer" (canvas-context canvas) x y w h
+               (and radii (some #'plusp radii) (coerce radii 'vector)) opacity
+               "" (vector) (vector) nil))
   canvas)
 
 (defun canvas-pop-layer (canvas)
