@@ -25,7 +25,8 @@
                (:feature :sbcl "cffi")
                (:feature :sbcl "sb-bsd-sockets")
                "clairn/util"
-               "clairn/encoding")
+               "clairn/encoding"
+               "clairn/bidi")
   :pathname "src/"
   :serial t
   :components ((:file "test")
@@ -56,12 +57,7 @@
                              (:file "public-suffix-data")
                              (:file "fetch")))
                (:file "dom")
-               (:file "loop")
-               (:module "bidi"
-                :serial t
-                :components ((:file "package")
-                             (:file "data")
-                             (:file "bidi")))))
+               (:file "loop")))
 
 (defsystem "clairn/core-tests"
   :depends-on ("clairn/core")

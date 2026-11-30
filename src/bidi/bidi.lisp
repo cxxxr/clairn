@@ -6,7 +6,13 @@
 ;;;; depend on the lines); BIDI-VISUAL-ORDER reorders the items of a line by
 ;;;; their levels (L2).  The paragraphs are cut at paragraph separators (B).
 
-(in-package :clairn.bidi)
+(defpackage :clairn/bidi/bidi
+  (:use :cl)
+  (:import-from :clairn/bidi/data #:*bidi-class-ranges* #:*bidi-mirrors* #:*bidi-brackets*)
+  (:export #:bidi-class #:bidi-levels #:bidi-visual-order #:bidi-mirror
+           #:bidi-may-need-levels-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
+           #:+bc-l+ #:+bc-r+ #:+bc-al+ #:+bc-en+ #:+bc-an+ #:+bc-nsm+ #:+bc-ws+ #:+bc-on+))
+(in-package :clairn/bidi/bidi)
 
 ;;; the classes, as indexes of *BIDI-CLASS-NAMES*
 (defconstant +bc-l+ 0)

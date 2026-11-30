@@ -35,7 +35,8 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 3. `clairn.asd` から部品の `:components` を消し、使っていたシステムの `:depends-on` に入口を書く。
 4. `scripts/test-sbcl`、`scripts/test-clysm`、`scripts/lint`、`scripts/check-layout-tests`、`scripts/clysm-build` を通す。
 
-順は葉から根へ: encoding、bidi、compress、crypto、regex、url/json/util、net、html、canvas、css、layout、paint、js、script、browser。
+順は葉から根へ: encoding、bidi、compress、crypto、regex、url/json/util、net、html、canvas、css、layout、paint、js、script。
+`src/browser/` と `src/main.lisp`(アプリケーションの層)は、コアとアプリの層を分ける担当が同じ決まりで移すので、この作業では触らない。
 テスト(`tests/`)は本体が終わってから同じ形にする。
 
 ## 移した部品
@@ -43,3 +44,4 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | 部品 | 入口 | 備考 |
 |------|------|------|
 | encoding | `clairn/encoding`(nickname `clairn.encoding`) | `src/util.lisp` を `clairn/util` システムに分けた |
+| bidi | `clairn/bidi`(nickname `clairn.bidi`) | |
