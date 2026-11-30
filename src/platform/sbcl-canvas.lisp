@@ -764,95 +764,156 @@ mean of SAMPLES x SAMPLES points."
 ;;; the region is kept only where the rounded rectangle covers it, and with
 ;;; the layer's opacity.  This gives rounded clips and group opacity.
 
+(defun gradient-stops-vector (stops)
+  "The gradient STOPS (position r g b a) as a vector of doubles, five for
+each stop (GRADIENT-STOPS-COLOR)."
+  (let ((vector (make-array (* 5 (length stops)) :element-type 'double-float))
+        (i 0))
+    (dolist (stop stops vector)
+      (dotimes (k 5)
+        (setf (aref vector i) (coerce (nth k stop) 'double-float))
+        (incf i)))))
+
+(declaim (inline gradient-stops-color))
 (defun gradient-stops-color (stops tt &optional repeating)
   "The color (values r g b a), r g b 0..255 and a 0..1, of the gradient
-STOPS (position r g b a) at TT.  REPEATING: the stops repeat."
-  (let ((first (first (first stops))) (last (first (car (last stops)))))
+STOPS (GRADIENT-STOPS-VECTOR) at TT.  REPEATING: the stops repeat."
+  (declare (type (simple-array double-float (*)) stops) (double-float tt)
+           (optimize (speed 3) (safety 0)))
+  (let* ((n (length stops))
+         (first (aref stops 0)) (last (aref stops (- n 5))))
     (when (and repeating (> (- last first) 1d-9))
-      (setf tt (+ first (mod (- tt first) (- last first))))))
-  (let ((lower (first stops)) (upper (first stops)))
-    (dolist (stop stops)
-      (if (<= (first stop) tt)
-          (setf lower stop upper stop)
-          (progn (setf upper stop) (return))))
-    (let* ((span (- (first upper) (first lower)))
-           (f (if (plusp span) (/ (- tt (first lower)) span) 0d0)))
-      (flet ((mix (a b) (+ a (* f (- b a)))))
-        (values (mix (second lower) (second upper))
-                (mix (third lower) (third upper))
-                (mix (fourth lower) (fourth upper))
-                (max 0d0 (min 1d0 (coerce (mix (fifth lower) (fifth upper)) 'double-float))))))))
+      (setf tt (+ first (mod (- tt first) (- last first)))))
+    (let ((lower 0) (upper 0))
+      (declare (fixnum lower upper))
+      (loop for i of-type fixnum from 0 below n by 5
+            do (if (<= (aref stops i) tt)
+                   (setf lower i upper i)
+                   (progn (setf upper i) (return))))
+      (let* ((span (- (aref stops upper) (aref stops lower)))
+             (f (if (plusp span) (/ (- tt (aref stops lower)) span) 0d0)))
+        (flet ((mix (k)
+                 (let ((a (aref stops (+ lower k))) (b (aref stops (+ upper k))))
+                   (+ a (* f (- b a))))))
+          (declare (inline mix))
+          (values (mix 1) (mix 2) (mix 3) (max 0d0 (min 1d0 (mix 4)))))))))
 
-(defun tiles-color-function (tiles)
+(declaim (inline packed-color))
+(defun packed-color (r g b a)
+  "The color R G B (reals 0..255) at A (0..1) as (values #xRRGGBB alpha),
+both rounded to integers, alpha 0..255."
+  (flet ((octet (x)
+           ;; (the range told to the compiler: ROUND neither conses nor
+           ;; calls out)
+           (the (integer 0 255) (round (max 0d0 (min 255d0 (float x 1d0)))))))
+    (declare (inline octet))
+    (values (logior (ash (octet r) 16) (ash (octet g) 8) (octet b))
+            (octet (* 255 a)))))
+
+(defun tiles-color-function (tiles &optional packed)
   "A function of a point x, y that gives the color (values r g b a) of
 TILES there, or NIL outside them.  TILES: (kind tx ty tw th period-x
 period-y . data), the first tile TX TY TW TH (repeated every PERIOD-X,
 PERIOD-Y along the axes; NIL: not repeated) of an image: KIND :linear, DATA (angle stops
 repeating) (STOPS: (position r g b a)); :radial, DATA (cx cy rx ry stops
 repeating), the center from the tile's corner; :conic, DATA (cx cy angle
-stops repeating); :image, DATA (image)."
+stops repeating); :image, DATA (image).
+PACKED: a function of the pixel px, py (integers; the point is its
+center) that gives the color as PACKED-COLOR does, without boxing a
+number (CANVAS-FILL-GRADIENT-TILES calls it for each pixel)."
   (destructuring-bind (kind tx ty tw th period-x period-y &rest data) tiles
     (let ((tx (coerce tx 'double-float)) (ty (coerce ty 'double-float))
-          (tw (coerce tw 'double-float)) (th (coerce th 'double-float)))
-      (if (or (< tw 1d-6) (< th 1d-6) (and (not (eq kind :image)) (null (car (last data 2)))))
-          (lambda (x y) (declare (ignore x y)) nil)
-          (let ((color-at
-                  (ecase kind
-                    (:linear
-                     (destructuring-bind (angle stops repeating) data
-                       (let* ((radians (* angle (/ pi 180d0)))
-                              (dx (sin radians)) (dy (- (cos radians)))
-                              (length (+ (abs (* tw dx)) (abs (* th dy)))))
-                         (lambda (u v)
-                           (gradient-stops-color
-                            stops
-                            (if (plusp length)
-                                (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
-                                            length))
-                                0d0)
-                            repeating)))))
-                    (:radial
-                     (destructuring-bind (cx cy rx ry stops repeating) data
-                       (let ((cx (coerce cx 'double-float)) (cy (coerce cy 'double-float))
-                             (rx (coerce rx 'double-float)) (ry (coerce ry 'double-float)))
-                         (declare (double-float cx cy rx ry))
-                         (lambda (u v)
-                           (declare (double-float u v))
-                           (gradient-stops-color
-                            stops
-                            (if (and (plusp rx) (plusp ry))
-                                (let ((p (/ (- u cx) rx)) (q (/ (- v cy) ry)))
-                                  (sqrt (+ (* p p) (* q q))))
-                                1d300)
-                            (and repeating (plusp rx) (plusp ry)))))))
-                    (:conic
-                     (destructuring-bind (cx cy angle stops repeating) data
-                       (lambda (u v)
-                         (let ((du (- u cx)) (dv (- v cy)))
-                           (gradient-stops-color
-                            stops
-                            (mod (/ (- (* (atan du (- dv)) (/ 180d0 pi)) angle) 360d0) 1d0)
-                            repeating)))))
-                    (:image
-                     (let* ((image (first data))
-                            (source (image-data image))
-                            (iw (image-width image)) (ih (image-height image)))
-                       (declare (type (simple-array (unsigned-byte 32) (*)) source))
-                       (lambda (u v)
-                         (if (and (plusp iw) (plusp ih))
-                             (let* ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
-                                    (sy (max 0 (min (1- ih) (floor (* v ih) th))))
-                                    (p (aref source (+ (* sy iw) sx))))
-                               (values (ldb (byte 8 16) p) (ldb (byte 8 8) p) (ldb (byte 8 0) p)
-                                       (/ (ldb (byte 8 24) p) 255d0)))
-                             (values 0 0 0 0d0))))))))
-            (flet ((local (p origin size period)
-                     ;; (a gap between the tiles with background-repeat space)
-                     (let ((u (if period (mod (- p origin) period) (- p origin))))
-                       (if (or (< u 0d0) (>= u size)) nil u))))
-              (lambda (x y)
-                (let ((u (local x tx tw period-x)) (v (local y ty th period-y)))
-                  (and u v (funcall color-at u v))))))))))
+          (tw (coerce tw 'double-float)) (th (coerce th 'double-float))
+          (period-x (and period-x (coerce period-x 'double-float)))
+          (period-y (and period-y (coerce period-y 'double-float))))
+      (declare (double-float tx ty tw th))
+      (flet ((local (p origin period)
+               ;; P from the origin of the tile it is in (in a gap between
+               ;; the tiles with background-repeat space when not below
+               ;; the size of the tile)
+               (declare (double-float p origin))
+               (if period
+                   (mod (- p origin) (the double-float period))
+                   (- p origin)))
+             (inside (u size)
+               (declare (double-float u size))
+               (not (or (< u 0d0) (>= u size)))))
+        (declare (inline local inside))
+        (macrolet ((color-lambda ((u v) &body body)
+                     ;; BODY gives (values r g b a) at U, V in the tile
+                     `(if packed
+                          (lambda (px py)
+                            (declare (fixnum px py))
+                            (let ((,u (local (+ px 0.5d0) tx period-x))
+                                  (,v (local (+ py 0.5d0) ty period-y)))
+                              (declare (double-float ,u ,v))
+                              (if (and (inside ,u tw) (inside ,v th))
+                                  (multiple-value-bind (r g b a) (progn ,@body)
+                                    (packed-color r g b a))
+                                  nil)))
+                          (lambda (x y)
+                            (let ((,u (local (coerce x 'double-float) tx period-x))
+                                  (,v (local (coerce y 'double-float) ty period-y)))
+                              (declare (double-float ,u ,v))
+                              (if (and (inside ,u tw) (inside ,v th))
+                                  (progn ,@body)
+                                  nil))))))
+          (if (or (< tw 1d-6) (< th 1d-6) (and (not (eq kind :image)) (null (car (last data 2)))))
+              (lambda (x y) (declare (ignore x y)) nil)
+              (ecase kind
+                (:linear
+                 (destructuring-bind (angle stops repeating) data
+                   (let* ((stops (gradient-stops-vector stops))
+                          (radians (* angle (/ pi 180d0)))
+                          (dx (sin radians)) (dy (- (cos radians)))
+                          (length (+ (abs (* tw dx)) (abs (* th dy)))))
+                     (declare (double-float dx dy length))
+                     (color-lambda (u v)
+                       (gradient-stops-color
+                        stops
+                        (if (plusp length)
+                            (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
+                                        length))
+                            0d0)
+                        repeating)))))
+                (:radial
+                 (destructuring-bind (cx cy rx ry stops repeating) data
+                   (let ((stops (gradient-stops-vector stops))
+                         (cx (coerce cx 'double-float)) (cy (coerce cy 'double-float))
+                         (rx (coerce rx 'double-float)) (ry (coerce ry 'double-float)))
+                     (declare (double-float cx cy rx ry))
+                     (color-lambda (u v)
+                       (gradient-stops-color
+                        stops
+                        (if (and (plusp rx) (plusp ry))
+                            (let ((p (/ (- u cx) rx)) (q (/ (- v cy) ry)))
+                              (sqrt (+ (* p p) (* q q))))
+                            1d300)
+                        (and repeating (plusp rx) (plusp ry)))))))
+                (:conic
+                 (destructuring-bind (cx cy angle stops repeating) data
+                   (let ((stops (gradient-stops-vector stops)))
+                     (color-lambda (u v)
+                       (let ((du (- u cx)) (dv (- v cy)))
+                         (gradient-stops-color
+                          stops
+                          (coerce (mod (/ (- (* (atan du (- dv)) (/ 180d0 pi)) angle) 360d0)
+                                       1d0)
+                                  'double-float)
+                          repeating))))))
+                (:image
+                 (let* ((image (first data))
+                        (source (image-data image))
+                        (iw (image-width image)) (ih (image-height image)))
+                   (declare (type (simple-array (unsigned-byte 32) (*)) source))
+                   (color-lambda (u v)
+                     (if (and (plusp iw) (plusp ih))
+                         (let* ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
+                                (sy (max 0 (min (1- ih) (floor (* v ih) th))))
+                                (p (aref source (+ (* sy iw) sx))))
+                           (values (ldb (byte 8 16) p) (ldb (byte 8 8) p) (ldb (byte 8 0) p)
+                                   (/ (ldb (byte 8 24) p) 255d0)))
+                         (values 0 0 0 0d0))))))))))))
 
 (defun mask-layer-alpha-function (layer)
   "A function of a point x, y that gives the alpha (0..1) of the mask
@@ -912,17 +973,21 @@ its mask-composite operator (the bottom layer's is not used)."
         (y0 (max (canvas-clip-y0 canvas) (round y)))
         (x1 (min (canvas-clip-x1 canvas) (round (+ x w))))
         (y1 (min (canvas-clip-y1 canvas) (round (+ y h))))
-        (color (tiles-color-function tiles)))
+        (color (tiles-color-function tiles t)))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels)
+             (fixnum width x0 y0 x1 y1) (function color))
     (when (and (< x0 x1) (< y0 y1))
-      (loop for py from y0 below y1
-            do (loop for px from x0 below x1
-                     do (multiple-value-bind (r g b a)
-                            (funcall color (+ px 0.5d0) (+ py 0.5d0))
-                          (when (and r (plusp a))
+      (loop for py of-type fixnum from y0 below y1
+            do (loop for px of-type fixnum from x0 below x1
+                     do (multiple-value-bind (rgb alpha)
+                            (funcall color px py)
+                          ;; (an alpha that rounds to 0 leaves the pixel as it is)
+                          (when (and rgb (plusp alpha))
                             (let ((index (+ (* py width) px)))
                               (setf (aref pixels index)
-                                    (blend-pixel (aref pixels index) (round r) (round g)
-                                                 (round b) (round (* 255 a))))))))))
+                                    (blend-pixel (aref pixels index) (ldb (byte 8 16) rgb)
+                                                 (ldb (byte 8 8) rgb) (ldb (byte 8 0) rgb)
+                                                 alpha))))))))
     canvas))
 
 (defun canvas-push-layer (canvas x y w h radii opacity &optional mask)
