@@ -346,7 +346,117 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                 (logandc2 (element-state control) clairn.css:+state-checked+))))
     (when (html-named-p control "select")
       (dolist (o (select-options control)) (remf (node-plist o) :selected)))
+    (when (getf (node-plist control) :files)
+      (set-input-files control '()))
     (invalidate :control control)))
+
+;;; ---- the files of <input type=file>
+;;;
+;;; The files an input has are JavaScript File objects, kept on the element
+;;; (:files); the names (:file-names) are what the layout shows.  The user
+;;; gives them with USER-CHOOSE-FILES (what an application's file chooser
+;;; calls; the commands and the tests too) or by dropping them
+;;; (USER-DROP-FILES).
+
+(defparameter *file-name-types*
+  '(("txt" . "text/plain") ("text" . "text/plain") ("html" . "text/html") ("htm" . "text/html")
+    ("css" . "text/css") ("js" . "text/javascript") ("mjs" . "text/javascript")
+    ("json" . "application/json") ("xml" . "text/xml") ("csv" . "text/csv")
+    ("md" . "text/markdown") ("svg" . "image/svg+xml") ("png" . "image/png")
+    ("jpg" . "image/jpeg") ("jpeg" . "image/jpeg") ("gif" . "image/gif")
+    ("webp" . "image/webp") ("avif" . "image/avif") ("bmp" . "image/bmp")
+    ("ico" . "image/vnd.microsoft.icon") ("pdf" . "application/pdf")
+    ("zip" . "application/zip") ("gz" . "application/gzip") ("wasm" . "application/wasm")
+    ("mp3" . "audio/mpeg") ("wav" . "audio/wav") ("ogg" . "audio/ogg")
+    ("mp4" . "video/mp4") ("webm" . "video/webm"))
+  "The type of a file by the extension of its name, as Chrome gives File.type.")
+
+(defun file-name-type (name)
+  "The MIME type of a file named NAME, or \"\" when its extension is not known."
+  (let ((dot (position #\. name :from-end t)))
+    (or (and dot (cdr (assoc (ascii-downcase (subseq name (1+ dot))) *file-name-types*
+                             :test #'string=)))
+        "")))
+
+(defun path-file (path)
+  "A File of the file at PATH (a string), or NIL when it cannot be read."
+  (let ((bytes (handler-case (clairn.platform:read-file-octets path) (error () nil))))
+    (when bytes
+      (let ((name (subseq path (1+ (or (position #\/ path :from-end t) -1)))))
+        (call-helper "makeFile" (js-string name) (octets-object bytes)
+                     (js-string (file-name-type name)))))))
+
+(defun file-input-p (element)
+  (and (html-named-p element "input") (string= (input-type element) "file")))
+
+(defun set-input-files (element files)
+  "Give the file input ELEMENT the list of Files FILES (no event)."
+  (let ((plist (node-plist element)))
+    (setf (getf plist :files) files
+          (getf plist :file-list) nil
+          (getf plist :file-names) (mapcar (lambda (f) (str (property f "name"))) files))
+    (setf (node-plist element) plist))
+  (invalidate :control element))
+
+(defun input-file-list (element)
+  "The FileList of the file input ELEMENT: the same object until its files change."
+  (or (getf (node-plist element) :file-list)
+      (setf (getf (node-plist element) :file-list)
+            (call-helper "fileList" (js-list (getf (node-plist element) :files))))))
+
+(defun file-input-value (element)
+  "The value of a file input: the name of its first file after C:\\fakepath\\ (as browsers)."
+  (let ((name (first (getf (node-plist element) :file-names))))
+    (if name (concat "C:\\fakepath\\" name) "")))
+
+(defun files-for-input (element files)
+  "Of FILES, those that the file input ELEMENT takes: one unless it is multiple."
+  (if (has-attribute element "multiple") files (and files (list (first files)))))
+
+(defun choose-files (element files)
+  "The user gave FILES to the file input ELEMENT: its files, then input and change."
+  (set-input-files element (files-for-input element files))
+  (fire-event element "input" :bubbles t :composed t)
+  (fire-event element "change" :bubbles t))
+
+(defun user-choose-files (window element paths)
+  "The user chose the files at PATHS (strings) for the file input ELEMENT
+of WINDOW, as with a file chooser (which an application shows; the
+commands and the tests call this): its files, then input and change.
+True when ELEMENT is a file input that is not disabled."
+  (with-window (window)
+    (when (and (file-input-p element) (not (control-disabled-p element)))
+      (choose-files element (remove nil (mapcar #'path-file paths)))
+      t)))
+
+(defun user-drop-files (window node x y paths)
+  "Files from outside the page (PATHS) are dropped on NODE (viewport
+coordinates X, Y): dragenter and dragover, then drop when dragover was
+canceled or NODE is a file input, whose files they become unless the
+drop is canceled.  First value true when the page took them; the second,
+when nothing there takes them, the path of the file to open instead (as
+Chrome does)."
+  (with-window (window)
+    (let* ((target (event-target-element node))
+           (files (remove nil (mapcar #'path-file paths)))
+           (data (call-helper "makeFileDragData" (js-list files))))
+      (cond
+        ((or (null target) (null files)) (values nil nil))
+        (t
+         (drag-state data "protected" "all" "copy")
+         (drag-event target "dragenter" data x y)
+         (let ((canceled (not (drag-event target "dragover" data x y)))
+               (input (and (file-input-p target) (not (control-disabled-p target)) target)))
+           (cond
+             ((or canceled input)
+              (drag-state data "ro" "all" "copy")
+              (when (and (drag-event target "drop" data x y) (not canceled) input)
+                (choose-files input files))
+              (values t nil))
+             (t
+              (drag-state data "protected" "all" "none")
+              (drag-event target "dragleave" data x y)
+              (values nil (first paths))))))))))
 
 ;;; ---- the state of the form controls in the session history
 

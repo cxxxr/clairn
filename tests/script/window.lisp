@@ -431,7 +431,14 @@
         (is (search (format nil "name=\"f\"; filename=\"\"~AContent-Type: application/octet-stream~A~A~A--"
                             crlf crlf crlf crlf)
                     body))
-        (is (not (search "name=\"g\"" body)))))))
+        (is (not (search "name=\"g\"" body))))
+      ;; (#138) the files the user chose are sent as they are
+      (is (clairn.script:user-choose-files window (clairn.css:query-selector document "[name=f]")
+                                           '("tests/data/files/hello.txt")))
+      (let ((body (fourth (submit "post" "multipart/form-data"))))
+        (is (search (format nil "name=\"f\"; filename=\"hello.txt\"~AContent-Type: text/plain~A~Ahello~A~A--"
+                            crlf crlf crlf #\Newline crlf)
+                    body))))))
 
 (deftest image-events-without-a-browser
   ;; an img of the HTML fires load (it fired nothing), its attribute's

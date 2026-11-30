@@ -2908,6 +2908,31 @@ draws (those of :image and :mask items, and of masks of :layer items)."
       (is (search "id=\"c\"" (sixth (remove "" lines :test #'string=)))))))
 
 #-clysm
+(deftest files-are-given-to-file-inputs
+  ;; as Chrome (#138): the files chosen for a file input (choose-files, as
+  ;; a file chooser) or dropped on it are its FileList (one unless it is
+  ;; multiple), with input and change; a drop elsewhere goes to the page;
+  ;; the form's entries have the files; reset empties the list
+  (let ((lines (remove "" (script-output
+                           (test-data-url "<title>t</title><body style='margin:0'><form id=fm><input type=file id=m name=m multiple style='position:absolute;left:0;top:0;width:300px;height:30px'><input type=file id=s name=s style='position:absolute;left:0;top:100px;width:300px;height:30px'></form><div id=d style='position:absolute;left:0;top:200px;width:200px;height:100px'></div><script>var log = []; for (const t of ['input', 'change']) m.addEventListener(t, (e) => log.push(t + ':' + e.bubbles + ':' + m.files.length)); d.addEventListener('dragenter', (e) => log.push('enter:' + e.dataTransfer.files.length + ':' + e.dataTransfer.types)); d.addEventListener('dragover', (e) => e.preventDefault()); d.addEventListener('drop', (e) => { e.preventDefault(); log.push('drop:' + e.dataTransfer.files[0].name); }); s.addEventListener('change', () => s.files[0].text().then((t) => log.push('text:' + t.trim())));</script>")
+                           '("choose-files #m tests/data/files/hello.txt tests/data/files/data.json"
+                             "eval log.join()"
+                             "eval [m.value, m.files.length, m.files[1].name, m.files[1].type, m.files.item(0).size, m.files === m.files, m.files instanceof FileList].join()"
+                             "drop-files 50 151 tests/data/files/hello.txt tests/data/files/data.json"
+                             "drop-files 50 286 tests/data/files/hello.txt"
+                             "wait 50"
+                             "eval [s.files.length, s.value].join() + '|' + log.slice(2).join('|')"
+                             "eval [...new FormData(fm)].map(([k, v]) => k + '=' + v.name).join()"
+                             "eval (fm.reset(), m.files.length + ':' + m.value + ':' + s.files.length)"))
+                       :test #'string=)))
+    (is-equal (list "input:true:2,change:true:2"
+                    "C:\\fakepath\\hello.txt,2,data.json,application/json,6,true,true"
+                    "1,C:\\fakepath\\hello.txt|text:hello|enter:0:Files|drop:hello.txt"
+                    "m=hello.txt,m=data.json,s=hello.txt"
+                    "0::0")
+              lines)))
+
+#-clysm
 (deftest frames-are-shown-without-scripts
   ;; as Chrome with JavaScript off (#211): the documents of iframes (srcdoc
   ;; and src, and those in them) are loaded and drawn; their scripts do

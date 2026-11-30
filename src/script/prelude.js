@@ -504,15 +504,30 @@
   def("Blob", Blob);
   def("File", File);
   def("FileReader", FileReader);
-  // a file input has no files: its FileList is empty
+  // the files of a file input or of a drop: _files, an array of File
   class FileList {
     constructor() { throw new TypeError("Illegal constructor"); }
-    get length() { return 0; }
-    item() { return null; }
-    *[Symbol.iterator]() {}
+    get length() { return this._files ? this._files.length : 0; }
+    item(i) { return (this._files && this._files[i >>> 0]) || null; }
+    *[Symbol.iterator]() { if (this._files) yield* this._files; }
   }
   def("FileList", FileList);
-  helpers.fileList = () => Object.create(FileList.prototype);
+  helpers.fileList = (files) => {
+    const l = Object.create(FileList.prototype);
+    if (files) {
+      Object.defineProperty(l, "_files", { value: Array.from(files) });
+      files.forEach((f, i) => Object.defineProperty(l, i, { value: f, enumerable: true }));
+    }
+    return l;
+  };
+  // (the files of a FileList given to input.files, or null)
+  helpers.fileListFiles = (l) => l instanceof FileList ? Array.from(l) : null;
+  // a file that the user gave (a file chooser, a drop): BYTES a Uint8Array
+  helpers.makeFile = (name, bytes, type) => {
+    const f = new File([], name, { type });
+    f._bytes = bytes;
+    return f;
+  };
 
   // ---- Streams (the WHATWG Streams Standard).  The abstract operations
   // follow the specification; their names are shortened (rs = ReadableStream,
@@ -3045,7 +3060,7 @@
       b._bytes = v._bytes.slice();
       return b;
     }
-    if (v instanceof FileList) return Object.create(FileList.prototype);
+    if (v instanceof FileList) return helpers.fileList(Array.from(v, (f) => helpers.cloneSerializable(f)));
     return undefined;
   };
   const useKey = (key, alg, usage) => {
@@ -3925,7 +3940,7 @@
   };
   class DataTransfer {
     constructor() { this._data = new Map(); this._mode = "rw"; this.dropEffect = "none"; this.effectAllowed = "none"; this.files = helpers.fileList(); this.items = helpers.emptyList(); }
-    get types() { return Array.from(this._data.keys()); }
+    get types() { const t = Array.from(this._data.keys()); if (this._files) t.push("Files"); return t; }
     getData(type) { return this._mode === "protected" ? "" : this._data.get(dataType(type)) || ""; }
     setData(type, data) { if (this._mode === "rw") this._data.set(dataType(type), String(data)); }
     clearData(type) { if (this._mode !== "rw") return; if (type === undefined) this._data.clear(); else this._data.delete(dataType(type)); }
@@ -3945,6 +3960,18 @@
     } catch (e) {}
     d.setData("text/plain", text);
     d.effectAllowed = "uninitialized";
+    return d;
+  };
+  // the dataTransfer of files dragged from outside the page: they are
+  // seen in a drop (in the other events, only that there are files)
+  helpers.makeFileDragData = (files) => {
+    const d = new DataTransfer();
+    const list = helpers.fileList(files), none = helpers.fileList();
+    d._files = files;
+    Object.defineProperty(d, "files", { get: () => d._mode === "ro" ? list : none, configurable: true });
+    const items = files.map((f) => ({ kind: "file", type: f.type, getAsFile: () => d._mode === "ro" ? f : null, getAsString() {} }));
+    items.item = (i) => items[i] || null;
+    d.items = items;
     return d;
   };
   helpers.setDragState = (d, mode, effectAllowed, dropEffect) => {

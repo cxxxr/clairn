@@ -1603,6 +1603,19 @@ True when one did."
   "The DOM number of the platform's BUTTON (1 left, 2 middle, 3 right, 4 back, 5 forward)."
   (case button (1 0) (2 1) (3 2) (4 3) (5 4) (t 0)))
 
+(defun browser-drop-files (browser x y paths)
+  "The files at PATHS (strings) are dropped at X, Y: the page gets the drag
+events and a file input takes them; when nothing takes them, the first
+file is opened (as Chrome).  True when it has to be drawn again."
+  (let ((node (pointer-node browser x y)))
+    (when (and node (ensure-input-window browser))
+      (multiple-value-bind (taken path)
+          (clairn.script:user-drop-files (click-window browser node) node
+                                         x (- y (browser-view-top browser)) paths)
+        (when (and (not taken) path (plusp (length path)) (char= (char path 0) #\/))
+          (browser-navigate-soon browser (concat "file://" path)))
+        t))))
+
 (defun pointer-node (browser x y)
   "The node that a press at X, Y in the page area goes to: what is there,
 or below the content the root element (as in Chrome)."
@@ -2370,7 +2383,7 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
   ;; when the page is zoomed in), a page 87.5 % of the view
   (let ((line (/ 40d0 (browser-zoom browser)))
         (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float)))
-    (when (member (first event) '(:mouse-move :mouse-down :mouse-up))
+    (when (member (first event) '(:mouse-move :mouse-down :mouse-up :drop-files))
       ;; (from here on positions are those of the view: see VIEW-POINT)
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
         (setf event (list* (first event) x y (nthcdr 3 event)))))
@@ -2425,6 +2438,10 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
              dragged)))
       (:mouse-down (apply #'browser-mouse-down browser (rest event)))
       (:mouse-up (apply #'browser-mouse-up browser (rest event)))
+      (:drop-files
+       ;; (:drop-files x y paths): files from outside are dropped there
+       (destructuring-bind (x y paths) (rest event)
+         (browser-drop-files browser x y paths)))
       (:text
        (when (ensure-input-window browser)
          (clairn.script:user-type-text (key-window browser) (second event))))
@@ -2601,6 +2618,7 @@ without input is a flicker."
   live-animations on|off: show the animations moving, as a window does
 and, for pages with scripts:
   click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
+  choose-files SELECTOR PATH... (as a file chooser would) | drop-files X Y PATH...
   eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
   print-count SELECTOR | print-html SELECTOR | print-errors | dump-dom
 EVENT-FN (browser event) handles an event of the window (the
@@ -2668,6 +2686,20 @@ draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
          (if (and element (ensure-input-window browser))
              (clairn.script:focus-element (browser-window browser) element)
              (format t "no element ~A~%" rest))))
+      ((string= name "choose-files")
+       ;; choose-files SELECTOR PATH...: what the user picks in a file chooser
+       (let* ((words (split-ascii-whitespace rest))
+              (element (and words (selected-element browser (first words)))))
+         (unless (and element (ensure-input-window browser)
+                      (clairn.script:user-choose-files (click-window browser element)
+                                                       element (rest words)))
+           (format t "no file input ~A~%" (first words)))))
+      ((string= name "drop-files")
+       (let ((words (split-ascii-whitespace rest)))
+         (if (and (first numbers) (second numbers))
+             (funcall event-fn browser (list :drop-files (first numbers) (second numbers)
+                                             (cddr words)))
+             (format t "bad command ~A~%" command))))
       ((string= name "eval")
        (format t "~A~%" (if (browser-page browser)
                             (page-eval (browser-page browser) rest)

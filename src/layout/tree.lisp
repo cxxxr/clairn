@@ -847,14 +847,21 @@ to PARENT."
 
 (defun build-file-input (box element style)
   "The contents of <input type=file>, as Chrome draws them (in Japanese):
-its ::file-selector-button, then what was chosen."
+its ::file-selector-button, then what was chosen (the names of the files
+the script side keeps in :file-names)."
   (let ((button-style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
-                           (pseudo-style *engine* element :file-selector-button))))
+                           (pseudo-style *engine* element :file-selector-button)))
+        (multiple (clairn.dom:has-attribute element "multiple"))
+        (names (getf (clairn.dom:node-plist element) :file-names)))
     (when (and button-style (not (eq (sref button-style +display+) :none)))
       (let ((button (make-box :inline-block element button-style :file-selector-button)))
-        (add-child button (make-text-box "ファイルを選択" (anonymous-style button-style)))
+        (add-child button (make-text-box (if multiple "ファイル選択" "ファイルを選択")
+                                         (anonymous-style button-style)))
         (add-child box button)))
-    (add-child box (make-text-box "選択されていません" (anonymous-style style)))))
+    (add-child box (make-text-box (cond ((null names) "選択されていません")
+                                        ((null (rest names)) (first names))
+                                        (t (format nil "~D ファイル" (length names))))
+                                  (anonymous-style style)))))
 
 (defun finish-children (box)
   "Put the children of BOX in order and add the anonymous boxes it needs."
