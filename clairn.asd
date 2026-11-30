@@ -330,7 +330,8 @@
                              (:file "window")
                              (:file "fonts")
                              (:file "media")
-                             (:file "svg-text")))
+                             (:file "svg-text")
+                             (:file "svg-image")))
                (:file "main")
                (:file "check")))
 
@@ -343,6 +344,7 @@
                (:file "stacking")
                (:file "canvas")
                (:file "svg-text")
+               (:file "svg-image")
                (:file "fonts")
                (:file "media")
                (:file "bidi")))

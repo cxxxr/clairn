@@ -132,7 +132,11 @@ written WIDTH x HEIGHT px with its viewBox and preserveAspectRatio turned
 into a transform, and so is every nested <svg> and <symbol> (rasterizers
 stretch the picture to the size, and do not know nested viewports)."
   (let ((document (clairn.dom:node-document element))
-        (viewport-width (or width 300)) (viewport-height (or height 150)))
+        (viewport-width (or width 300)) (viewport-height (or height 150))
+        ;; markers are written as groups of their content where they are
+        ;; drawn (svg-image.lisp) when the rasterizer does not draw them
+        (expand-markers (not (clairn.platform:svg-marker-supported-p)))
+        (context nil))
     (with-output-to-string (out)
       (labels ((attributes (node &optional skip)
                  (dolist (a (clairn.dom:element-attributes node))
@@ -140,8 +144,26 @@ stretch the picture to the size, and do not know nested viewports)."
                      (write-char #\Space out)
                      (write-string (clairn.dom:attr-name a) out)
                      (write-string "=\"" out)
-                     (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
+                     (clairn.dom:escape-html-text (context-paint (clairn.dom:attr-value a))
+                                                  out t)
                      (write-char #\" out))))
+               (context-paint (value)
+                 ;; context-fill and context-stroke in the content of a marker
+                 (let ((v (and context (ascii-downcase (strip-ascii-whitespace value)))))
+                   (cond ((null v) value)
+                         ((string= v "context-fill") (first context))
+                         ((string= v "context-stroke") (second context))
+                         (t value))))
+               (markers (node depth)
+                 ;; the markers of the shape NODE, as groups beside it
+                 (dolist (placement (svg-marker-placements node))
+                   (destructuring-bind (marker matrix) placement
+                     (let ((saved context))
+                       (setf context (svg-context-paint node))
+                       (write-svg-marker-group marker matrix out)
+                       (clairn.dom:do-children (child marker) (emit child (1+ depth)))
+                       (write-string "</g>" out)
+                       (setf context saved)))))
                (number (node name)
                  (let ((v (clairn.dom:get-attribute node name)))
                    (and v (svg-viewport-length v 0))))
@@ -217,6 +239,7 @@ stretch the picture to the size, and do not know nested viewports)."
                             (max 1 (round height)))
                     (viewport node node 0d0 0d0 width height (1+ depth) (children node))
                     (write-string "</svg>" out))
+                   ((and expand-markers (string= (clairn.dom:element-local-name node) "marker")))
                    (t
                     (let ((name (clairn.dom:element-local-name node)))
                       (write-char #\< out)
@@ -224,7 +247,9 @@ stretch the picture to the size, and do not know nested viewports)."
                       (attributes node)
                       (write-char #\> out)
                       (clairn.dom:do-children (child node) (emit child depth))
-                      (format out "</~A>" name))))))
+                      (format out "</~A>" name)
+                      (when (and expand-markers (< depth 8))
+                        (markers node depth)))))))
         (emit element 0)))))
 
 (defun svg-symbol-view-box (element)
@@ -262,11 +287,14 @@ failure."
 
 (defun expand-svg-file (octets)
   "The SVG file in OCTETS with every <use> replaced by what it refers to,
-when the platform's rasterizer does not do that itself; else OCTETS."
+and its markers written where they are drawn, when the platform's
+rasterizer does not do that itself; else OCTETS."
   (let ((use (map '(vector (unsigned-byte 8)) #'char-code "<use"))
         (svg (map '(vector (unsigned-byte 8)) #'char-code "<svg")))
-    (if (and (not (clairn.platform:svg-use-supported-p))
-             (search svg octets :end2 (min (length octets) 1024))
-             (search use octets))
+    (if (and (search svg octets :end2 (min (length octets) 1024))
+             (or (and (not (clairn.platform:svg-use-supported-p)) (search use octets))
+                 (and (not (clairn.platform:svg-marker-supported-p))
+                      (search (map '(vector (unsigned-byte 8)) #'char-code "<marker")
+                              octets))))
         (or (svg-file-with-uses-expanded octets) octets)
         octets)))

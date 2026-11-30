@@ -748,9 +748,11 @@ the document that shows it."
                               (< (clairn.net:response-status response) 400)
                               (handler-case
                                (let ((body (clairn.net:response-body response)))
-                                 ;; (svg-text.lisp)
+                                 ;; (svg-text.lisp, svg-image.lisp)
                                  (add-svg-file-text
-                                  (clairn.platform:decode-image (expand-svg-file body))
+                                  (add-svg-file-images
+                                   (clairn.platform:decode-image (expand-svg-file body))
+                                   body)
                                   body)) (error () nil)))))
              (setf (gethash url-string *image-cache*) (or image :failed))
              image)))))
@@ -801,6 +803,12 @@ layout knows their sizes."
                    (member (clairn.dom:element-local-name node) '("img" "input" "video")
                            :test #'string=))
           (let ((url (element-image-url document node)))
+            (when url (pushnew url urls :test #'string=))))
+        (when (and (eq (clairn.dom:element-namespace node) :svg)
+                   (string= (clairn.dom:element-local-name node) "image")
+                   (not (clairn.platform:svg-image-supported-p)))
+          ;; (svg-image.lisp: drawn on the picture of the <svg>)
+          (let ((url (svg-image-url node document)))
             (when url (pushnew url urls :test #'string=))))
         (dolist (url (style-image-urls (clairn.dom:element-style node)))
           (pushnew url urls :test #'string=))
@@ -873,6 +881,9 @@ layout knows their sizes."
             (setf (gethash key *svg-cache*)
                   (handler-case
                    (let ((image (clairn.platform:decode-svg (string-to-utf8 text) width height)))
+                     (when (and image (not (clairn.platform:svg-image-supported-p))
+                                (svg-has-image-p element))
+                       (draw-svg-images image element (clairn.dom:node-document element)))
                      (when (and image (not (clairn.platform:svg-text-supported-p))
                                 (svg-has-text-p element))
                        ;; (the root's fill and color come from CSS, as above)

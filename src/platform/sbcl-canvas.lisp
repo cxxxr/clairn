@@ -753,6 +753,14 @@ the rectangle whose alpha masks it too."
   "False: the rasterizer does not draw <text> (the caller draws it)."
   nil)
 
+(defun svg-marker-supported-p ()
+  "False: the rasterizer does not draw markers (the caller writes them out)."
+  nil)
+
+(defun svg-image-supported-p ()
+  "False: the rasterizer does not draw <image> (the caller draws it)."
+  nil)
+
 (defun spaced-arc-flags (data)
   "The SVG path DATA with the two flags of every elliptical arc set apart
 by spaces.  (\"a5 5 0 110-10\" is valid and common in minified files; the
