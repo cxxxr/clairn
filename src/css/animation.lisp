@@ -1330,10 +1330,14 @@ transitions, and return its style with the animated values."
       ;; (the styles of a pseudo-element are not kept: its last base and
       ;; animated styles are, for its transitions)
       (let* ((cell (assoc pseudo (getf (clairn.dom:node-plist element) :pseudo-animated)))
-             (old (cadr cell))
              (previous (cddr cell))
+             ;; (one that had no style or was display: none: its starting
+             ;; style (@starting-style), when it has one)
+             (old (if (and cell (not (eq (svref previous +display+) :none)))
+                      (cadr cell)
+                      *before-change-style*))
              (now (timeline-time engine)))
-        (when (and old (not (eq old base)) (not (eq (svref previous +display+) :none)))
+        (when (and old (not (eq old base)))
           (update-transitions engine element old base now pseudo))
         (update-css-animations engine element base now pseudo)
         (let ((style base))

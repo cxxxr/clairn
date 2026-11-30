@@ -1848,6 +1848,42 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e).
               (browser-js browser "log.join()"))))
 
 #-clysm
+(deftest pseudo-elements-transition-from-the-starting-style
+  ;; a ::before styled for the first time, or shown again with its element,
+  ;; transitions from its style with the rules in @starting-style.  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<style>.x::before{content:'x';opacity:1;transition:opacity 10s linear}@starting-style{.x::before{opacity:0}}.n{display:none}</style><script>var log=[];
+requestAnimationFrame(()=>requestAnimationFrame(()=>{
+var d=document.createElement('div');d.className='x';document.body.append(d);
+var o=()=>getComputedStyle(d,'::before').opacity<0.1;
+log.push('new '+d.getAnimations({subtree:true}).length+' '+o());
+setTimeout(()=>{log.push('moved '+!o());d.classList.add('n');getComputedStyle(d).display;d.classList.remove('n');log.push('shown '+d.getAnimations({subtree:true}).length+' '+o());
+var e=document.createElement('div');document.body.append(e);getComputedStyle(e,'::before').opacity;e.className='x';log.push('later '+e.getAnimations({subtree:true}).length);},1200);
+}));</script>")))
+    (clairn.browser::browser-wait browser 1500)
+    (is-equal "new 1 true,moved true,shown 1 true,later 1"
+              (browser-js browser "log.join()"))))
+
+#-clysm
+(deftest transition-started-in-a-frame-moves
+  ;; a transition started in a requestAnimationFrame callback is near its
+  ;; start in the next frames (getComputedStyle), as in Chrome
+  (let ((browser (open-live-test-browser
+                  "<div id=q style='opacity:0;transition:opacity 10s linear'>x</div><script>var log=[];
+requestAnimationFrame(()=>{q.style.opacity=1;log.push(getComputedStyle(q).opacity);
+requestAnimationFrame(()=>requestAnimationFrame(()=>log.push(getComputedStyle(q).opacity<0.05)))});</script>")))
+    (clairn.browser::browser-wait browser 300)
+    (is-equal "0,true" (browser-js browser "log.join()"))))
+
+#-clysm
+(deftest pending-animation-holds-its-time
+  ;; play() of a new animation holds the time 0 until its first frame,
+  ;; however long the script runs meanwhile (Chrome)
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var a=b.animate({opacity:0},1000);var t=performance.now();while(performance.now()-t<30);var r=a.pending+' '+a.currentTime;a.pause();a.play();r+=' '+a.pending+' '+a.currentTime</script>")))
+    (is-equal "true 0 true 0" (browser-js browser "r"))))
+
+#-clysm
 (deftest animations-in-nested-frames
   ;; a frame inserted into the document of a frame loads (its load event),
   ;; and an animation there runs on its timeline and is replaced by a
@@ -1865,7 +1901,6 @@ a.onremove=()=>log.push('removed '+a.replaceState);})();</script>")))
     (clairn.browser::browser-wait browser 500)
     (is-equal "true,false,true,removed removed" (browser-js browser "log.join()"))))
 
-
 #-clysm
 (deftest logical-properties-are-replaced-in-their-context
   ;; whether a later animation replaces an earlier one is decided with the
@@ -1880,16 +1915,6 @@ var f=b.animate({marginBlockStart:'7px'},{duration:50,fill:'forwards'});
 c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));</script>")))
     (clairn.browser::browser-wait browser 400)
     (is-equal "removed,removed" (browser-js browser "log.join()"))))
-
-
-#-clysm
-(deftest pending-animation-holds-its-time
-  ;; play() of a new animation holds the time 0 until its first frame,
-  ;; however long the script runs meanwhile (Chrome)
-  (let ((browser (open-live-test-browser
-                  "<div id=b>b</div><script>var a=b.animate({opacity:0},1000);var t=performance.now();while(performance.now()-t<30);var r=a.pending+' '+a.currentTime;a.pause();a.play();r+=' '+a.pending+' '+a.currentTime</script>")))
-    (is-equal "true 0 true 0" (browser-js browser "r"))))
-
 
 #-clysm
 (deftest commands-without-a-window-do-not-wait-for-endless-iterations

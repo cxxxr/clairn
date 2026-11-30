@@ -1369,13 +1369,27 @@ True when a style changed."
       (setf (clairn.dom:element-style element) style)
       (note-container engine element style)
       ;; (a pseudo-element's query container may be the element itself)
-      (when (some #'entry-conditions pseudo-entries)
-        (setf pseudo-entries
-              (remove-if-not (lambda (entry)
-                               (or (null (entry-conditions entry))
-                                   (container-conditions-hold-p
-                                    engine (entry-conditions entry) element t)))
-                             pseudo-entries)))
+      (let ((pseudo-starting '()))
+        (when (some #'entry-conditions pseudo-entries)
+          (setf pseudo-entries
+                (remove-if-not (lambda (entry)
+                                 (let ((conditions (entry-conditions entry)))
+                                   (cond ((null conditions) t)
+                                         ;; (the rules in @starting-style: for
+                                         ;; the starting style of the pseudo-element)
+                                         ((member :starting-style conditions)
+                                          (when (let ((*starting-style* t))
+                                                  (container-conditions-hold-p
+                                                   engine conditions element t))
+                                            (push entry pseudo-starting))
+                                          nil)
+                                         (t (container-conditions-hold-p
+                                             engine conditions element t)))))
+                               pseudo-entries)))
+        (if pseudo-starting
+            (setf (getf (clairn.dom:node-plist element) :pseudo-starting) pseudo-starting)
+            (when (getf (clairn.dom:node-plist element) :pseudo-starting)
+              (remf (clairn.dom:node-plist element) :pseudo-starting))))
       ;; the entries of pseudo-elements, kept for PSEUDO-STYLE
       (if pseudo-entries
           (setf (getf (clairn.dom:node-plist element) :pseudo-entries) pseudo-entries)
@@ -1384,7 +1398,11 @@ True when a style changed."
       (when (getf (clairn.dom:node-plist element) :pseudo-styles)
         (setf (getf (clairn.dom:node-plist element) :pseudo-styles) nil))
       (when (getf (clairn.dom:node-plist element) :pseudo-animated)
-        (drop-unstyled-pseudo-animations element pseudo-entries))
+        ;; (an element that is display: none has no pseudo-elements: they
+        ;; start again when it is shown)
+        (drop-unstyled-pseudo-animations element (if (eq (svref style +display+) :none)
+                                                     '()
+                                                     pseudo-entries)))
       style)))
 
 ;;; HTML: the children of a details element other than its first summary are
@@ -1438,8 +1456,23 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
           (when (and style (member pseudo '(:before :after :marker)))
             (setf (svref style +-clairn-generation+) (engine-generation engine))
             (when (animated-element-p element style)
-              (setf style (animate-element-style engine element (clairn.dom:element-style element)
-                                                 sorted style pseudo))))
+              (let* ((cell (assoc pseudo (getf (clairn.dom:node-plist element) :pseudo-animated)))
+                     (starting (remove-if-not
+                                (lambda (entry) (eq (csel-pseudo-element (entry-csel entry)) pseudo))
+                                (getf (clairn.dom:node-plist element) :pseudo-starting)))
+                     ;; the starting style of a pseudo-element that has had no
+                     ;; style (or display: none): with its rules in @starting-style
+                     (*before-change-style*
+                       (and starting (or (null cell) (eq (svref (cddr cell) +display+) :none))
+                            (let ((s (cascade-and-compute engine element
+                                                          (clairn.dom:element-style element)
+                                                          (sort (append starting (copy-list sorted))
+                                                                #'entry<)
+                                                          t)))
+                              (setf (svref s +-clairn-generation+) (engine-generation engine))
+                              s))))
+                (setf style (animate-element-style engine element (clairn.dom:element-style element)
+                                                   sorted style pseudo)))))
           (push (cons pseudo style) (getf (clairn.dom:node-plist element) :pseudo-styles))
           style))))
 
