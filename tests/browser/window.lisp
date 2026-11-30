@@ -2407,9 +2407,15 @@ String(n)"))))
         (is-equal "727 513 1.1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
         (press-key browser := :ctrl t)
         (is-equal "640 451 1.25 rgb(0, 0, 255) rgb(0, 128, 0) true" (state))
+        ;; screen is in CSS px too (#159)
+        (is-equal "1024 640 1024 640"
+                  (browser-js browser "[screen.width, screen.height, screen.availWidth,
+                                        screen.availHeight].join(' ')"))
         (press-key browser :- :ctrl t)
         (is-equal "727 513 1.1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
+        (is-equal "1164 727" (browser-js browser "[screen.width, screen.height].join(' ')"))
         (press-key browser :|0| :ctrl t)
+        (is-equal "1280 800" (browser-js browser "[screen.width, screen.height].join(' ')"))
         (is-equal "800 564 1 rgb(255, 0, 0) rgb(255, 0, 0) false" (state))
         (press-key browser :- :ctrl t)
         (is-equal "889 627 0.9" (browser-js browser

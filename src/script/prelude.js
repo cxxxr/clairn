@@ -2602,7 +2602,9 @@
   def("navigator", navigator);
   def("clientInformation", navigator);
   const screen = Object.create(Screen.prototype, Object.getOwnPropertyDescriptors({
-    get width() { return Math.max(1280, $host.viewportWidth()); }, get height() { return Math.max(800, $host.viewportHeight() + 80); },
+    // in CSS px, as Chrome: the screen (in device px) divided by the zoom of the page
+    get width() { const z = G.devicePixelRatio || 1; return Math.round(Math.max(1280, $host.viewportWidth() * z) / z); },
+    get height() { const z = G.devicePixelRatio || 1; return Math.round(Math.max(800, $host.viewportHeight() * z + 80) / z); },
     get availWidth() { return this.width; }, get availHeight() { return this.height; },
     colorDepth: 24, pixelDepth: 24, availLeft: 0, availTop: 0,
     orientation: { type: "landscape-primary", angle: 0, addEventListener: noop, removeEventListener: noop },
