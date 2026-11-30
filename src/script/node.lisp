@@ -1151,17 +1151,15 @@ for the live ranges (range.lisp).")
     (setf (getf (node-plist d) :adopted-sheets) v)
     (adopted-sheets-changed d))
   (:method "elementFromPoint" :node (d (x :num) (y :num)) (element-from-point d x y))
-  (:method "elementsFromPoint" :any (d (x :num) (y :num))
-    (let ((e (element-from-point d x y)) (list '()))
-      (loop while (element-p e) do (push e list) (setf e (node-parent e)))
-      (js-list (mapcar #'wrap (nreverse list)))))
+  (:method "elementsFromPoint" :any (d (x :num) (y :num)) (elements-from-point d x y))
   (:method "exitFullscreen" :any (d) (resolved-promise))
   (:method "hasStorageAccess" :any (d) (resolved-promise t))
   (:method "requestStorageAccess" :any (d) (resolved-promise)))
 
-(defun element-from-point (document x y)
-  "The element of DOCUMENT at viewport point X Y: null outside the viewport,
-the root element where no box is hit (the canvas)."
+(defun hit-element (document x y)
+  "The element at viewport point X Y of the page of DOCUMENT, as the boxes
+have it (it may be inside a shadow tree): NIL outside the viewport, the root
+element where no box is hit (the canvas)."
   (unless (and (finite x) (finite y))
     (js-type-error "elementFromPoint: the coordinate is non-finite"))
   (let ((host (node-host document)))
@@ -1170,8 +1168,31 @@ the root element where no box is hit (the canvas)."
         (funcall (host-flush-layout host))
         (let ((node (funcall (host-hit-test host) x y)))
           (loop while (and node (not (element-p node)))
-                do (setf node (node-parent node)))
+                do (setf node (shadow-including-parent node)))
           (or node (document-element document)))))))
+
+(defun shadow-including-parent (node)
+  "The parent of NODE, or the host when NODE is a shadow root."
+  (or (node-parent node)
+      (and (document-fragment-p node) (document-fragment-host node))))
+
+(defun element-from-point (root x y)
+  "elementFromPoint of ROOT (a document or a shadow root): the element at X Y
+retargeted against ROOT, so that a shadow tree shows as its host (DOM)."
+  (let ((e (hit-element (if (document-p root) root (node-document root)) x y)))
+    (and e (retarget e root))))
+
+(defun elements-from-point (root x y)
+  "elementsFromPoint of ROOT: the element at X Y and its ancestors (going on
+from shadow roots to their hosts), each retargeted against ROOT, once each."
+  (let ((e (hit-element (if (document-p root) root (node-document root)) x y))
+        (list '()))
+    (loop while e
+          do (when (element-p e)
+               (let ((r (retarget e root)))
+                 (unless (member r list) (push r list))))
+             (setf e (shadow-including-parent e)))
+    (js-list (mapcar #'wrap (nreverse list)))))
 
 (definterface "HTMLDocument" (:parent "Document" :type document))
 (definterface "XMLDocument" (:parent "Document" :type document))

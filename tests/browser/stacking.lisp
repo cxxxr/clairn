@@ -704,3 +704,15 @@ div { width: 100px; height: 100px }
     (let ((x (parse-integer (browser-js browser "(function(){var r=document.querySelector('b').getBoundingClientRect();return Math.round(r.left+r.width/2)})()")))
           (y (parse-integer (browser-js browser "(function(){var r=document.querySelector('b').getBoundingClientRect();return Math.round(r.top+2)})()"))))
       (is-equal #x0000FF (page-pixel browser x y)))))
+
+#-clysm
+(deftest element-from-point-retargets-shadow-trees
+  ;; document.elementFromPoint and elementsFromPoint show a shadow tree
+  ;; (open or closed) as its host and go on to the host's ancestors;
+  ;; shadowRoot.elementFromPoint finds the element inside (as Chrome)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=o><template shadowrootmode=open><span style='display:block;height:20px'>x</span></template></div><div id=c><template shadowrootmode=closed><input style='display:block;margin:0;width:20px;height:20px'></template></div>")))
+    (is-equal "DIV:o:DIV,BODY,HTML DIV:c:DIV,BODY,HTML"
+              (browser-js browser "[10,30].map(y=>{const e=document.elementFromPoint(10,y);return e.tagName+':'+e.id+':'+document.elementsFromPoint(10,y).map(e=>e.tagName).join()}).join(' ')"))
+    (is-equal "SPAN SPAN,DIV,BODY,HTML DIV"
+              (browser-js browser "const r=o.shadowRoot;[r.elementFromPoint(10,10).tagName, r.elementsFromPoint(10,10).map(e=>e.tagName).join(), r.elementFromPoint(10,30).tagName].join(' ')"))))

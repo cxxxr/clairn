@@ -392,7 +392,8 @@ scroll-behavior of the root element ask."
                 when (clairn.css::stylesheet-p sheet) collect sheet))
     (when (in-main-document-p r) (invalidate :sheets nil)))
   (:method "getSelection" :any (r) :null)
-  (:method "elementFromPoint" :any (r) :null))
+  (:method "elementFromPoint" :node (r (x :num) (y :num)) (element-from-point r x y))
+  (:method "elementsFromPoint" :any (r (x :num) (y :num)) (elements-from-point r x y)))
 
 ;;; ---- Element
 
