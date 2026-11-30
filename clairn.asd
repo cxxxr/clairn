@@ -25,6 +25,7 @@
                (:module "platform"
                 :serial t
                 :components ((:file "package")
+                             (:file "svg-colors")
                              (:file "sbcl" :if-feature :sbcl)
                              (:file "sbcl-font" :if-feature :sbcl)
                              (:file "sbcl-canvas" :if-feature :sbcl)
@@ -60,7 +61,8 @@
                (:file "encoding")
                (:file "http")
                (:file "compress")
-               (:file "bidi")))
+               (:file "bidi")
+               (:file "svg-colors")))
 
 ;;; ---- HTML parser
 

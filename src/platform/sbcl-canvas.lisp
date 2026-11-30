@@ -843,8 +843,11 @@ rasterizer reads the flags as part of a number.)"
 
 (defun svg-for-rasterizer (octets)
   "The SVG document in OCTETS with its path data written as the rasterizer
-needs them (SPACED-ARC-FLAGS)."
-  (let ((text (map 'string #'code-char octets)) (changed nil))
+needs them (SPACED-ARC-FLAGS), and its color keywords as #rrggbb
+(nanosvg knows only a few names and draws the others gray)."
+  (let* ((latin1 (map 'string #'code-char octets))
+         (text (svg-with-hex-colors latin1))
+         (changed (not (eq text latin1))))
     (let ((result
             (with-output-to-string (out)
               (let ((start 0))
