@@ -1,0 +1,15 @@
+;;;; Audio and video files: the demuxers (WebM, MP4) and the video decoders.
+;;;; The entry of src/media/, which re-exports the names the other parts use.
+
+(defpackage :clairn/media
+  (:nicknames :clairn.media)
+  (:use)
+  (:import-from :clairn/media/container
+                #:media #:media-p #:media-duration #:media-width #:media-height
+                #:media-video-codec #:media-audio-codec #:media-frames
+                #:frame-time #:frame-key #:frame-index-at)
+  (:import-from :clairn/media/demux #:parse-media)
+  (:export #:media #:media-p #:media-duration #:media-width #:media-height
+           #:media-video-codec #:media-audio-codec #:media-frames
+           #:frame-time #:frame-key #:frame-index-at
+           #:parse-media))

@@ -56,6 +56,7 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | net | `clairn/net`(nickname `clairn.net`) | `clairn/core` の `:components` から外した。`clairn/core-tests`、`clairn/script`、`clairn` が `"clairn/net"` に依存する。`gen-public-suffixes` が `defpackage` を出す。`src/browser/loader.lisp` が `clairn.net::as-url` を使うので、入口は `as-url` を export せずに import している(browser を移すときに `clairn/net/fetch::as-url` に直して消す) |
 | html | `clairn/html`(nickname `clairn.html`) | 従来のシステム `clairn/html` は消した(package-inferred の入口がその名前になる)。`clairn.dom` と `clairn.stages` は `"clairn/core"` に登録。`gen-html-entities.py` が `defpackage` を出す |
 | canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
+| media | `clairn/media`(nickname `clairn.media`) | 新しく package-inferred で書いた(WebM と MP4 の demuxer)。`clairn/script` が依存する
 
 ## 次の部品(css)の注意
 

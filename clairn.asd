@@ -165,6 +165,14 @@
 
 ;;; ---- cryptography for crypto.subtle
 
+;;; ---- audio and video files (package-inferred: src/media.lisp)
+
+(defsystem "clairn/media-tests"
+  :depends-on ("clairn/media" "clairn/core")
+  :pathname "tests/media/"
+  :serial t
+  :components ((:file "demux")))
+
 (defsystem "clairn/crypto-tests"
   :depends-on ("clairn/crypto")
   :pathname "tests/"
@@ -233,7 +241,7 @@
 (defsystem "clairn/script"
   :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
   :depends-on ("clairn/core" "clairn/net" "clairn/html" "clairn/css" "clairn/js"
-               "clairn/canvas" "clairn/crypto")
+               "clairn/canvas" "clairn/crypto" "clairn/media")
   :pathname "src/script/"
   :serial t
   :components ((:file "package")
@@ -257,7 +265,8 @@
                (:file "worker")
                (:file "interaction")
                (:file "editing")
-               (:file "canvas")))
+               (:file "canvas")
+               (:file "media")))
 
 (defsystem "clairn/script-tests"
   :depends-on ("clairn/script")
@@ -271,7 +280,8 @@
                (:file "worker")
                (:file "streams")
                (:file "canvas")
-               (:file "crypto")))
+               (:file "crypto")
+               (:file "media")))
 
 ;;; ---- the browser
 
@@ -302,7 +312,7 @@
 
 (defsystem "clairn/tests"
   :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"
-               "clairn/crypto-tests" "clairn/script-tests")
+               "clairn/crypto-tests" "clairn/script-tests" "clairn/media-tests")
   :pathname "tests/browser/"
   :serial t
   :components ((:file "window")

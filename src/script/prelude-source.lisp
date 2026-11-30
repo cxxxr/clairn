@@ -202,7 +202,6 @@ preventExtensions() { return false; },
 proxy = new Proxy({}, handler);
 return proxy;
 };
-helpers.timeRanges = () => ({ length: 0, start() { throw new DOMException(\"\", \"IndexSizeError\"); }, end() { throw new DOMException(\"\", \"IndexSizeError\"); } });
 class DOMRectReadOnly {
 constructor(x = 0, y = 0, width = 0, height = 0) {
 this.x = +x; this.y = +y; this.width = +width; this.height = +height;
@@ -3628,6 +3627,464 @@ def(tag === \"img\" ? \"Image\" : tag === \"audio\" ? \"Audio\" : \"Option\", f)
 elementConstructor(\"HTMLImageElement\", \"img\", (e, w, h) => { if (w !== undefined) e.width = w; if (h !== undefined) e.height = h; });
 elementConstructor(\"HTMLAudioElement\", \"audio\", (e, src) => { if (src !== undefined) e.src = src; });
 elementConstructor(\"HTMLOptionElement\", \"option\", (e, text, value, defaultSelected, selected) => { if (text !== undefined) e.text = text; if (value !== undefined) e.value = value; if (defaultSelected) e.defaultSelected = true; if (selected) e.selected = true; });
+if (G.HTMLMediaElement) {
+const MP = G.HTMLMediaElement.prototype;
+const mediaNames = [\"MEDIA_ERR_ABORTED\", \"MEDIA_ERR_NETWORK\", \"MEDIA_ERR_DECODE\", \"MEDIA_ERR_SRC_NOT_SUPPORTED\"];
+const mediaErrors = new WeakMap();
+class MediaError {
+constructor() { illegal(); }
+get code() { return mediaErrors.get(this).code; }
+get message() { return mediaErrors.get(this).message; }
+}
+mediaNames.forEach((k, i) => {
+Object.defineProperty(MediaError, k, { value: i + 1, enumerable: true });
+Object.defineProperty(MediaError.prototype, k, { value: i + 1, enumerable: true });
+});
+def(\"MediaError\", MediaError);
+const mediaError = (code, message) => { const m = Object.create(MediaError.prototype); mediaErrors.set(m, { code, message: message || \"\" }); return m; };
+const rangeLists = new WeakMap();
+class TimeRanges {
+constructor() { illegal(); }
+get length() { return rangeLists.get(this).length; }
+start(i) { return rangeAt(this, i, 0, \"start\"); }
+end(i) { return rangeAt(this, i, 1, \"end\"); }
+}
+const rangeAt = (t, i, k, name) => {
+const r = rangeLists.get(t); i = i >>> 0;
+if (i >= r.length) throw new DOMException(`Failed to execute '${name}' on 'TimeRanges': The index provided (${i}) is greater than or equal to the maximum bound (${r.length}).`, \"IndexSizeError\");
+return r[i][k];
+};
+def(\"TimeRanges\", TimeRanges);
+const timeRanges = (list) => { const t = Object.create(TimeRanges.prototype); rangeLists.set(t, list); return t; };
+const containers = {
+\"video/webm\": [\"vp8\", \"vp8.0\", \"vp9\", \"vp9.0\", \"vp09\", \"av01\", \"opus\", \"vorbis\"],
+\"audio/webm\": [\"opus\", \"vorbis\"],
+\"video/mp4\": [\"avc1\", \"avc3\", \"mp4a\", \"vp09\", \"av01\", \"opus\", \"flac\", \"mp3\"],
+\"audio/mp4\": [\"mp4a\", \"opus\", \"flac\", \"mp3\"],
+\"video/ogg\": [\"opus\", \"vorbis\", \"flac\"], \"audio/ogg\": [\"opus\", \"vorbis\", \"flac\"],
+\"application/ogg\": [\"opus\", \"vorbis\", \"flac\"],
+\"audio/wav\": [\"1\"], \"audio/wave\": [\"1\"], \"audio/x-wav\": [\"1\"],
+};
+const probable = [\"audio/mpeg\", \"audio/mp3\", \"audio/aac\", \"audio/flac\", \"audio/x-m4a\"];
+const canPlay = (type) => {
+const parts = String(type).split(\";\");
+const mime = parts[0].trim().toLowerCase();
+let codecs = null;
+for (const p of parts.slice(1)) {
+const eq = p.indexOf(\"=\");
+if (eq < 0) continue;
+if (p.slice(0, eq).trim().toLowerCase() === \"codecs\")
+codecs = p.slice(eq + 1).trim().replace(/^\"|\"$/g, \"\").split(\",\").map((c) => c.trim()).filter((c) => c);
+}
+if (probable.includes(mime)) return codecs && codecs.length && !codecs.every((c) => mime === \"audio/mpeg\" && c === \"mp3\") ? \"\" : \"probably\";
+const known = containers[mime];
+if (!known) return \"\";
+if (!codecs) return \"maybe\";
+return codecs.every((c) => known.some((k) => c === k || (k.length === 4 && c.startsWith(k + \".\")) || (k === \"mp4a\" && c.startsWith(\"mp4a.\")))) ? \"probably\" : \"\";
+};
+const states = new WeakMap();
+const S = (e) => {
+let s = states.get(e);
+if (!s) {
+s = { network: 0, ready: 0, paused: true, seeking: false, time: 0, official: null, defaultStart: 0,
+duration: NaN, error: null, volume: 1, muted: e.hasAttribute(\"muted\"), rate: 1, defaultRate: 1,
+preservesPitch: true, autoplaying: true, showPoster: true, pending: [], tasks: [], gen: 0,
+currentSrc: \"\", width: 0, height: 0, hasVideo: false, clockAt: null, clockTime: 0, timer: null,
+lastUpdate: 0, played: [], seekGen: 0, resume: null, waiting: null, ended: false };
+states.set(e, s);
+}
+return s;
+};
+const now = () => G.performance.now() / 1000;
+const queue = (e, s, f, settle) => {
+const task = { f, settle };
+s.tasks.push(task);
+$host.queueTask(() => {
+const i = s.tasks.indexOf(task);
+if (i < 0) return;
+s.tasks.splice(i, 1);
+f();
+});
+};
+const queueEvent = (e, s, type, target) => queue(e, s, () => fire(target || e, type));
+const takePromises = (s) => s.pending.splice(0);
+const rejectAll = (list, name, message) => { for (const [, reject] of list) reject(new DOMException(message, name)); };
+const resolveAll = (list) => { for (const [resolve] of list) resolve(undefined); };
+const abortMessage = \"The play() request was interrupted by a call to pause().\";
+const position = (s) => {
+if (s.clockAt === null) return s.time;
+let t = s.clockTime + (now() - s.clockAt) * s.rate;
+if (isFinite(s.duration)) t = Math.min(t, s.duration);
+return Math.max(0, t);
+};
+const official = (s) => {
+if (s.official === null) { s.official = position(s); queueMicrotask(() => { s.official = null; }); }
+return s.official;
+};
+const potentiallyPlaying = (e, s) => !s.paused && !endedPlayback(e, s) && s.ready >= 3 && !s.seeking;
+const endedPlayback = (e, s) => s.ready >= 1 && isFinite(s.duration) && s.rate >= 0 &&
+position(s) >= s.duration && !e.hasAttribute(\"loop\");
+const show = (e, s) => $host.mediaShow(e, position(s), s.showPoster);
+const stopClock = (s) => {
+if (s.clockAt !== null) {
+s.time = position(s);
+if (s.time > s.clockTime) s.played.push([s.clockTime, s.time]);
+s.clockAt = null;
+}
+if (s.timer) { G.clearTimeout(s.timer); s.timer = null; }
+};
+const updateClock = (e, s) => {
+if (potentiallyPlaying(e, s) && s.rate !== 0) {
+if (s.clockAt === null) { s.clockTime = s.time; s.clockAt = now(); s.lastUpdate = now(); }
+if (!s.timer) schedule(e, s);
+} else stopClock(s);
+};
+const schedule = (e, s) => {
+const left = isFinite(s.duration) && s.rate > 0 ? (s.duration - position(s)) / s.rate : Infinity;
+const step = Math.min(s.hasVideo ? 1 / 30 : 0.25, Math.max(left, 0));
+s.timer = G.setTimeout(() => { s.timer = null; tick(e, s); }, step * 1000);
+};
+const tick = (e, s) => {
+if (s.clockAt === null) return;
+show(e, s);
+const t = position(s);
+if (isFinite(s.duration) && s.rate > 0 && t >= s.duration) { reachedEnd(e, s); return; }
+if (now() - s.lastUpdate >= 0.25) { s.lastUpdate = now(); fire(e, \"timeupdate\"); }
+if (s.clockAt !== null && !s.timer) schedule(e, s);
+};
+const reachedEnd = (e, s) => {
+if (e.hasAttribute(\"loop\")) { stopClock(s); seek(e, s, 0); return; }
+stopClock(s);
+s.time = s.duration;
+queue(e, s, () => {
+fire(e, \"timeupdate\");
+if (endedPlayback(e, s) && !s.paused) {
+s.paused = true;
+fire(e, \"pause\");
+rejectAll(takePromises(s), \"AbortError\", abortMessage);
+}
+fire(e, \"ended\");
+});
+};
+const seek = (e, s, t) => {
+if (s.ready === 0) return;
+const playing = s.clockAt !== null;
+stopClock(s);
+if (isFinite(s.duration)) t = Math.min(t, s.duration);
+t = Math.max(0, t);
+s.time = t;
+s.seeking = true;
+if (s.ready > 1) s.ready = 1;
+const g = ++s.seekGen;
+show(e, s);
+queueEvent(e, s, \"seeking\");
+queue(e, s, () => queue(e, s, () => {
+if (g !== s.seekGen) return;
+s.seeking = false;
+fire(e, \"timeupdate\");
+queueEvent(e, s, \"seeked\");
+setReady(e, s, 4);
+}));
+if (playing) updateClock(e, s);
+};
+const setReady = (e, s, ready) => {
+const old = s.ready;
+s.ready = ready;
+if (old === 0 && ready >= 1) {
+queueEvent(e, s, \"loadedmetadata\");
+}
+if (old <= 1 && ready >= 2 && !s.loadedData) {
+s.loadedData = true;
+queueEvent(e, s, \"loadeddata\");
+}
+if (old <= 2 && ready >= 3) {
+queueEvent(e, s, \"canplay\");
+if (!s.paused) notifyPlaying(e, s);
+}
+if (ready === 4) {
+if (s.paused && s.autoplaying && e.hasAttribute(\"autoplay\")) {
+s.paused = false;
+s.showPoster = false;
+queueEvent(e, s, \"play\");
+notifyPlaying(e, s);
+}
+queueEvent(e, s, \"canplaythrough\");
+}
+updateClock(e, s);
+};
+const notifyPlaying = (e, s) => {
+const list = takePromises(s);
+queue(e, s, () => { fire(e, \"playing\"); resolveAll(list); }, () => resolveAll(list));
+};
+const loaded = (e, s, info) => {
+s.duration = info[0] < 0 ? Infinity : info[0];
+s.hasVideo = !!info[3];
+s.width = info[1]; s.height = info[2];
+s.time = 0;
+queueEvent(e, s, \"durationchange\");
+if (s.hasVideo && s.width && s.height && e.localName === \"video\") queueEvent(e, s, \"resize\");
+setReady(e, s, 1);
+if (s.defaultStart > 0) { const t = s.defaultStart; s.defaultStart = 0; seek(e, s, t); }
+show(e, s);
+queueEvent(e, s, \"progress\");
+s.network = 1;
+queueEvent(e, s, \"suspend\");
+s.delayingLoad = false;
+setReady(e, s, 4);
+};
+const failed = (e, s, message) => {
+s.error = mediaError(4, message || \"MEDIA_ELEMENT_ERROR: Format error\");
+s.network = 3;
+s.showPoster = true;
+show(e, s);
+const list = takePromises(s);
+queue(e, s, () => {
+fire(e, \"error\");
+rejectAll(list, \"NotSupportedError\", \"The element has no supported sources.\");
+}, () => rejectAll(list, \"NotSupportedError\", \"The element has no supported sources.\"));
+};
+const fetchMedia = (e, s, url, done) => {
+const g = s.gen;
+const go = () => queue(e, s, () => {
+s.resume = null;
+$host.fetch(url, \"GET\", [], null, false, (r) => {
+if (g !== s.gen) return;
+const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300));
+done(ok ? $host.mediaParse(e, r[3]) : null);
+});
+});
+if (e.getAttribute(\"preload\") !== null && e.getAttribute(\"preload\").toLowerCase() === \"none\" &&
+!e.hasAttribute(\"autoplay\")) {
+s.network = 1;
+queueEvent(e, s, \"suspend\");
+s.resume = () => { s.network = 2; go(); };
+return;
+}
+go();
+};
+const selectResource = (e, s) => {
+s.network = 3;
+s.showPoster = true;
+s.delayingLoad = true;
+const g = s.gen;
+queueMicrotask(() => {
+if (g !== s.gen) return;
+const sources = [...e.children].filter((c) => c.localName === \"source\" && c.namespaceURI === e.namespaceURI);
+let mode;
+if (e.hasAttribute(\"src\")) mode = \"attribute\";
+else if (sources.length) mode = \"children\";
+else { s.network = 0; s.delayingLoad = false; return; }
+s.network = 2;
+queueEvent(e, s, \"loadstart\");
+if (mode === \"attribute\") {
+const src = e.getAttribute(\"src\");
+if (src === \"\") { failed(e, s, \"MEDIA_ELEMENT_ERROR: Empty src attribute\"); return; }
+let url;
+try { url = new URL(src, document.baseURI).href; } catch (x) { failed(e, s); return; }
+s.currentSrc = url;
+fetchMedia(e, s, url, (info) => { if (info) loaded(e, s, info); else failed(e, s); });
+return;
+}
+const tried = new Set();
+const next = () => {
+if (g !== s.gen) return;
+const source = [...e.children].find((c) => c.localName === \"source\" && c.namespaceURI === e.namespaceURI && !tried.has(c));
+if (!source) {
+s.network = 3;
+s.showPoster = true;
+s.delayingLoad = false;
+s.waiting = next;
+return;
+}
+tried.add(source);
+const sourceFailed = () => { queueEvent(e, s, \"error\", source); next(); };
+const src = source.getAttribute(\"src\");
+if (src === null || src === \"\") { sourceFailed(); return; }
+let url;
+try { url = new URL(src, document.baseURI).href; } catch (x) { sourceFailed(); return; }
+const type = source.getAttribute(\"type\");
+if (type !== null && type !== \"\" && canPlay(type) === \"\") { sourceFailed(); return; }
+s.currentSrc = url;
+fetchMedia(e, s, url, (info) => { if (info) loaded(e, s, info); else { s.currentSrc = \"\"; sourceFailed(); } });
+};
+next();
+});
+};
+const load = (e, s) => {
+s.gen++;
+s.waiting = null; s.resume = null;
+for (const t of s.tasks.splice(0)) if (t.settle) t.settle();
+if (s.network === 2 || s.network === 1) queueEvent(e, s, \"abort\");
+if (s.network !== 0) {
+queueEvent(e, s, \"emptied\");
+$host.mediaForget(e);
+s.network = 0;
+s.ready = 0;
+s.loadedData = false;
+if (!s.paused) { s.paused = true; rejectAll(takePromises(s), \"AbortError\", \"The play() request was interrupted by a new load request.\"); }
+stopClock(s);
+s.seeking = false; s.seekGen++;
+const was = s.time;
+s.time = 0; s.played = [];
+if (was !== 0) queueEvent(e, s, \"timeupdate\");
+s.duration = NaN; s.width = 0; s.height = 0; s.hasVideo = false;
+s.currentSrc = \"\";
+}
+s.rate = s.defaultRate;
+s.error = null;
+s.autoplaying = true;
+selectResource(e, s);
+};
+const internalPlay = (e, s) => {
+if (s.network === 0) selectResource(e, s);
+if (s.resume) s.resume();
+if (endedPlayback(e, s)) seek(e, s, 0);
+if (s.paused) {
+s.paused = false;
+if (s.showPoster) { s.showPoster = false; show(e, s); }
+queueEvent(e, s, \"play\");
+if (s.ready <= 2) queueEvent(e, s, \"waiting\");
+else notifyPlaying(e, s);
+} else if (s.ready >= 3) {
+const list = takePromises(s);
+queue(e, s, () => resolveAll(list), () => resolveAll(list));
+}
+s.autoplaying = false;
+updateClock(e, s);
+};
+const internalPause = (e, s) => {
+s.autoplaying = false;
+if (!s.paused) {
+s.paused = true;
+stopClock(s);
+show(e, s);
+const list = takePromises(s);
+queue(e, s, () => {
+fire(e, \"timeupdate\");
+fire(e, \"pause\");
+rejectAll(list, \"AbortError\", abortMessage);
+}, () => rejectAll(list, \"AbortError\", abortMessage));
+}
+};
+const finiteNumber = (v, what) => {
+v = Number(v);
+if (!isFinite(v)) throw new TypeError(`Failed to set the '${what}' property on 'HTMLMediaElement': The provided double value is non-finite.`);
+return v;
+};
+const checkRate = (v, what) => {
+v = finiteNumber(v, what);
+if (v !== 0 && (v < 0.0625 || v > 16))
+throw new DOMException(`Failed to set the '${what}' property on 'HTMLMediaElement': The provided playback rate (${v}) is not in the supported playback range.`, \"NotSupportedError\");
+return v;
+};
+const accessors = (proto, table) => {
+for (const name in table) {
+const [get, set] = table[name];
+Object.defineProperty(proto, name, {
+get: Object.defineProperty(function () { return get(this, S(this)); }, \"name\", { value: \"get \" + name }),
+set: set ? Object.defineProperty(function (v) { set(this, S(this), v); }, \"name\", { value: \"set \" + name }) : undefined,
+enumerable: true, configurable: true,
+});
+}
+};
+const merged = (list) => {
+const sorted = list.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0]);
+const out = [];
+for (const [a, b] of sorted) {
+if (out.length && a <= out[out.length - 1][1]) out[out.length - 1][1] = Math.max(out[out.length - 1][1], b);
+else out.push([a, b]);
+}
+return out;
+};
+accessors(MP, {
+error: [(e, s) => s.error],
+currentSrc: [(e, s) => s.currentSrc],
+networkState: [(e, s) => s.network],
+readyState: [(e, s) => s.ready],
+seeking: [(e, s) => s.seeking],
+paused: [(e, s) => s.paused],
+ended: [(e, s) => endedPlayback(e, s) && s.rate >= 0],
+duration: [(e, s) => s.duration],
+currentTime: [(e, s) => s.ready === 0 ? s.defaultStart : official(s),
+(e, s, v) => {
+v = finiteNumber(v, \"currentTime\");
+if (s.ready === 0) { s.defaultStart = v; return; }
+if (s.resume) s.resume();
+seek(e, s, v);
+}],
+volume: [(e, s) => s.volume, (e, s, v) => {
+v = finiteNumber(v, \"volume\");
+if (v < 0 || v > 1) throw new DOMException(`Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (${v}) is outside the range [0, 1].`, \"IndexSizeError\");
+if (v !== s.volume) { s.volume = v; queueEvent(e, s, \"volumechange\"); }
+}],
+muted: [(e, s) => s.muted, (e, s, v) => { v = !!v; if (v !== s.muted) { s.muted = v; queueEvent(e, s, \"volumechange\"); } }],
+playbackRate: [(e, s) => s.rate, (e, s, v) => {
+v = checkRate(v, \"playbackRate\");
+if (v !== s.rate) { stopClock(s); s.rate = v; queueEvent(e, s, \"ratechange\"); updateClock(e, s); }
+}],
+defaultPlaybackRate: [(e, s) => s.defaultRate, (e, s, v) => {
+v = checkRate(v, \"defaultPlaybackRate\");
+if (v !== s.defaultRate) { s.defaultRate = v; queueEvent(e, s, \"ratechange\"); }
+}],
+preservesPitch: [(e, s) => s.preservesPitch, (e, s, v) => { s.preservesPitch = !!v; }],
+preload: [(e) => {
+const v = (e.getAttribute(\"preload\") || \"auto\").toLowerCase();
+return v === \"none\" || v === \"metadata\" ? v : \"auto\";
+}, (e, s, v) => e.setAttribute(\"preload\", v)],
+buffered: [(e, s) => timeRanges(s.ready >= 1 && isFinite(s.duration) ? [[0, s.duration]] : [])],
+seekable: [(e, s) => timeRanges(s.ready >= 1 ? [[0, s.duration]] : [])],
+played: [(e, s) => {
+const list = s.played.slice();
+if (s.clockAt !== null) list.push([s.clockTime, position(s)]);
+return timeRanges(merged(list));
+}],
+});
+const methods = (proto, table) => {
+for (const name in table)
+Object.defineProperty(proto, name, { value: Object.defineProperty(table[name], \"name\", { value: name }), writable: true, enumerable: true, configurable: true });
+};
+methods(MP, {
+load() { load(this, S(this)); },
+play() {
+const e = this, s = S(e);
+if (s.error && s.error.code === 4)
+return Promise.reject(new DOMException(\"The element has no supported sources.\", \"NotSupportedError\"));
+const p = new Promise((resolve, reject) => s.pending.push([resolve, reject]));
+internalPlay(e, s);
+return p;
+},
+pause() { const s = S(this); if (s.network === 0) selectResource(this, s); internalPause(this, s); },
+canPlayType(type) {
+if (arguments.length < 1) throw new TypeError(\"Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.\");
+return canPlay(type);
+},
+fastSeek(time) {
+const s = S(this);
+const t = Number(time);
+if (!isFinite(t)) throw new TypeError(\"Failed to execute 'fastSeek' on 'HTMLMediaElement': The provided double value is non-finite.\");
+if (s.ready === 0) s.defaultStart = t; else seek(this, s, t);
+},
+getStartDate() { return new Date(NaN); },
+});
+if (G.HTMLVideoElement)
+accessors(G.HTMLVideoElement.prototype, {
+videoWidth: [(e, s) => s.ready >= 1 ? s.width : 0],
+videoHeight: [(e, s) => s.ready >= 1 ? s.height : 0],
+});
+helpers.mediaSrcChanged = (e) => load(e, S(e));
+helpers.mediaConnected = (e) => {
+const s = S(e);
+if (s.network === 0 && s.gen === 0 && e.hasAttribute(\"src\")) load(e, s);
+};
+helpers.mediaSourceInserted = (e) => {
+const s = S(e);
+if (s.network === 0 && !e.hasAttribute(\"src\")) selectResource(e, s);
+else if (s.waiting) { const next = s.waiting; s.waiting = null; s.network = 2; s.delayingLoad = true; next(); }
+};
+helpers.mediaRemoved = (e) => {
+queueMicrotask(() => { if (!e.isConnected) internalPause(e, S(e)); });
+};
+}
 class FontFace {
 constructor(family, source, descriptors = {}) { this.family = family; this.source = source; this.status = \"unloaded\"; Object.assign(this, { style: \"normal\", weight: \"normal\", stretch: \"normal\", display: \"auto\" }, descriptors); this.loaded = Promise.resolve(this); }
 load() { this.status = \"loaded\"; return Promise.resolve(this); }

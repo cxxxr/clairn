@@ -1,0 +1,82 @@
+;;;; HTMLMediaElement: its state, the playing and the order of its events
+;;;; (as Chrome).
+
+(in-package :clairn.script.tests)
+
+(defparameter *rgb100-webm*
+  ;; tests/data/media/rgb100.webm: VP8, 100x100, three frames, 0.6 s
+  (concatenate 'string "data:video/webm;base64,"
+               "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZ0IcEU2bdMRNu45Tq4QVSalmU6yEAAAASU27jlOrhBZUrmtTrIQAAACtTbuOU6uEHFO7a1OshAAAAOJNu45Tq4QfQ7Z1U6yEAAAA9hVJqWbfRImIQILAAAAAAAAq17GDD0JAe6mGcmdiMTAwTYCfaHR0cHM6Ly9zdG9wLWFjdGlvbi5hcHBzcG90LmNvbVdBn2h0dHBzOi8vc3RvcC1hY3Rpb24uYXBwc3BvdC5jb20WVK5rsK6u14EBc8WBAYOBAVWqgQG5gQGIgQGcgCWGiINWUDiGhVZfVlA44IiagLqBZLCBZBxTu2uPu42zgLeJ94EB8YQAAAD2H0O2dUEg54CnhAAAAPaj3oEAAIAQBgCdASpkAGQAPm02mUmkIyKhIKgAgA2JaW7hc+lwH4AAAY2upvcReWAa6m9xF5YBrqb3EXlgGngA/v5Rff//kFywuuRr//8gP+QH/ID/+PimRpUqdCAAAACj3IEAyIAQBgCdASpkAGQAPm02mUmkIyKhIKgAgA2JaW7hc+lwH4AAAY2upvcReWAa6m9xF5YBrqb3EXlgGngA/v4fx///NgQM0Ppg//+jD+NI8aR8RwdIcSEAAAAAo9iBAZCA0AUAnQEqZABkAD5tNplJpCMioSCoAIANiWlu4XPpcAABPe4i8sA11N7iLywDXU3uIvLANdTeiAD+/z4H///ID//ID//ID/+QH//ELvZAYAAAAAAA"))
+
+(defun media-test-window ()
+  (let ((w (make-test-window
+            "<!doctype html><body><script>
+var log = [];
+var types = ['loadstart','durationchange','resize','loadedmetadata','progress','suspend','loadeddata','canplay',
+  'canplaythrough','play','playing','pause','seeking','seeked','ended','error','emptied','abort','ratechange',
+  'volumechange','waiting','timeupdate'];
+var watch = (v) => { for (const t of types) v.addEventListener(t, () => log.push(t)); return v; };
+</script></body>")))
+    (js w (format nil "var W = '~A'; 'x'" *rgb100-webm*))
+    w))
+
+(deftest media-element-loads-and-plays
+  (let ((w (media-test-window)))
+    (js w "var v = watch(document.createElement('video')); v.muted = true; v.src = W; 'x'")
+    (is-equal "loadstart,durationchange,resize,loadedmetadata,progress,suspend,loadeddata,canplay,canplaythrough"
+              (js w "log.join()"))
+    (is-equal "0.6 100 100 4 1 1 0.6 true"
+              (js w "[v.duration, v.videoWidth, v.videoHeight, v.readyState, v.networkState, v.buffered.length, v.seekable.end(0), v.paused].join(' ')"))
+    ;; seeking near the end and playing: the seek ends after play's events,
+    ;; and playing to the end pauses and ends
+    (js w "log = []; v.currentTime = 0.5; v.play().then(() => log.push('resolved')); 'x'")
+    (is-equal "seeking,play,waiting,timeupdate,seeked,canplay,playing,resolved,canplaythrough,timeupdate,pause,ended"
+              (js w "log.join()"))
+    (is-equal "0.6 true true 1"
+              (js w "[v.currentTime, v.paused, v.ended, v.played.length].join(' ')"))
+    ;; load() again starts over (the position goes back to 0: timeupdate)
+    (is-equal "3 0 NaN true"
+              (js w "log = []; v.load(); [v.networkState, v.readyState, v.duration, v.paused].join(' ')"))
+    (is-equal "abort,emptied,timeupdate,loadstart,durationchange,resize,loadedmetadata,progress,suspend,loadeddata,canplay,canplaythrough"
+              (js w "log.join()"))))
+
+(deftest media-element-errors-and-sources
+  (let ((w (media-test-window)))
+    ;; a resource that is not media
+    (js w "var r = ''; var v = watch(document.createElement('video')); v.src = 'data:text/plain,x'; v.play().catch((x) => r = x.name); 'x'")
+    (is-equal "play,waiting,loadstart,error 4 3 0 NotSupportedError"
+              (js w "[log.join(), v.error.code, v.networkState, v.readyState, r].join(' ')"))
+    (js w "log = []; v = watch(document.createElement('video')); v.setAttribute('src', ''); 'x'")
+    (is-equal "loadstart,error 4 3"
+              (js w "[log.join(), v.error.code, v.networkState].join(' ')"))
+    ;; <source> children: an unknown type and a failing resource fire error
+    ;; at the source, and the next one is tried
+    (js w "log = []; v = watch(document.createElement('video'));
+var s1 = document.createElement('source'); s1.type = 'video/x-new'; s1.src = W; s1.onerror = () => log.push('s1error');
+var s2 = document.createElement('source'); s2.src = 'data:text/plain,x'; s2.onerror = () => log.push('s2error');
+var s3 = document.createElement('source'); s3.src = W; s3.type = 'video/webm';
+v.append(s1, s2, s3); document.body.append(v); 'x'")
+    (is-equal "loadstart,s1error,s2error,durationchange,resize,loadedmetadata,progress,suspend,loadeddata,canplay,canplaythrough 1 4 true null"
+              (js w "[log.join(), v.networkState, v.readyState, v.currentSrc === s3.src, String(v.error)].join(' ')"))))
+
+(deftest media-element-properties
+  (let ((w (media-test-window)))
+    (js w "var v = watch(document.createElement('video')); v.muted = true; v.src = W; 'x'")
+    ;; pause() right after play(): play's promise was already settled by the
+    ;; task that fires playing (as Chrome)
+    (js w "log = []; var r = ''; v.play().then(() => r = 'resolved', (x) => r = x.name); v.pause(); 'x'")
+    (is-equal "play,playing,timeupdate,pause resolved"
+              (js w "log.join() + ' ' + r"))
+    (is-equal "IndexSizeError,NotSupportedError,TypeError,TypeError,IndexSizeError"
+              (js w "var tries = [];
+for (const f of [() => v.volume = 2, () => v.playbackRate = 100, () => v.playbackRate = NaN, () => v.currentTime = Infinity, () => v.buffered.start(1)])
+  try { f(); tries.push('ok'); } catch (x) { tries.push(x.name); }
+tries.join()"))
+    (js w "log = []; v.volume = 0.5; v.playbackRate = 2; v.defaultPlaybackRate = 0.5; 'x'")
+    (is-equal "volumechange,ratechange,ratechange 0.5 2 0.5"
+              (js w "[log.join(), v.volume, v.playbackRate, v.defaultPlaybackRate].join(' ')"))
+    (is-equal "maybe,probably,probably,probably,-,probably,maybe,probably,maybe,-,maybe,probably,probably,maybe"
+              (js w "['video/webm', 'video/webm; codecs=\"vp8, vorbis\"', 'video/webm; codecs=\"vp9\"', 'video/mp4; codecs=\"avc1.42E01E\"', 'video/mp4; codecs=\"hvc1\"',
+'audio/mpeg', 'audio/ogg', 'audio/ogg; codecs=\"opus\"', 'audio/wav', 'audio/x-new', 'video/ogg', 'audio/mp4; codecs=\"mp4a.40.2\"', 'audio/flac', 'application/ogg'].map((t) => v.canPlayType(t) || '-').join()"))
+    (is-equal "function 4 constructor,end,length,start auto none x NaN"
+              (js w "[typeof MediaError, MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED, String(Object.getOwnPropertyNames(TimeRanges.prototype).sort()), new Audio().preload, (() => { const a = new Audio(); a.preload = 'NONE'; return a.preload })(), new Audio('x').getAttribute('src'), document.createElement('video').duration].join(' ')"))))

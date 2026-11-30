@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<title>media events</title>
+<pre id=o></pre>
+<script>
+const log = [];
+const v = document.createElement("video");
+for (const t of ["loadstart", "durationchange", "resize", "loadedmetadata", "progress", "suspend",
+                 "loadeddata", "canplay", "canplaythrough", "play", "playing", "pause", "seeking",
+                 "seeked", "ended", "error", "emptied", "abort", "ratechange", "volumechange"])
+  v.addEventListener(t, () => log.push(t + ":" + v.readyState + ":" + v.networkState));
+v.muted = true;
+v.src = "rgb100.webm";
+const done = () => {
+  document.getElementById("o").textContent = log.join(" ") + "\n" +
+    [v.duration, v.videoWidth, v.videoHeight, v.buffered.length, v.seekable.end(0), v.currentSrc.split("/").pop(),
+     v.canPlayType("video/webm"), v.canPlayType('video/webm; codecs="vp9, opus"'), v.canPlayType("video/x-new"),
+     v.error, v.paused].join(" ");
+};
+let first = true;
+v.addEventListener("canplaythrough", () => {
+  if (!first) return;
+  first = false;
+  v.play().then(() => log.push("resolved"), (x) => log.push("rejected:" + x.name));
+  setTimeout(done, 2000);
+});
+v.addEventListener("ended", () => { log.push("t=" + v.currentTime + ",ended=" + v.ended + ",paused=" + v.paused); setTimeout(done, 100); });
+</script>
