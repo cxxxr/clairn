@@ -186,6 +186,26 @@
     "var g = document.createElement('iframe'); g.name = '1-0-45;5;hello{}'; g.src = 'data:text/html,<script>parent.got = window.name; window.name = \"\"</script>'; document.body.appendChild(g); 'x'" "x"
     "got + ',' + g.contentWindow.name.length" "1-0-45;5;hello{},0"))
 
+(deftest frames-are-there-before-they-load
+  ;; as Chrome (WPT location-protocol-setter): an iframe inserted has its
+  ;; window at once, which shows about:blank until its document comes
+  ;; (window.length was 0 and self[0] undefined until then)
+  (js-all "<!doctype html><body><iframe src='data:text/html,<p>x'></iframe><iframe srcdoc='<p>y'></iframe><script>var early = [frames.length, typeof self[0], typeof self[1], self[0].location.href].join()</script></body>"
+    "early" "2,object,object,about:blank"
+    "[frames.length, self[0].document.body.textContent, self[1].document.body.textContent, self[1] === document.querySelectorAll('iframe')[1].contentWindow].join()"
+    "2,x,y,true"))
+
+(deftest location-protocol-setter-checks-the-scheme
+  ;; as Chrome (WPT location-protocol-setter): a value that does not begin
+  ;; with a scheme throws a SyntaxError; a scheme that is not HTTP(S), or
+  ;; that the URL cannot take, does not navigate
+  (js-all "<!doctype html><body></body>"
+    "['\\x00', '\\x09', ' ', ':', 'x\\x00', '\\u2020x', 'x\\u2020', 'X\\x7F', ''].map(v => { try { location.protocol = v; return 'ok' } catch (e) { return e.name } }).join()"
+    "SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"
+    "location.protocol = 'file:'; location.protocol = 'ftp'; location.href"
+    "https://example.com/dir/page.html?q=1#frag"
+    "var u = new URL('http://a.example:21/'); u.protocol = 'ftp'; u.protocol = 'x\\x00'; u.href" "ftp://a.example/"))
+
 (deftest frame-ranges-and-realms
   (js-all "<!doctype html><body></body>"
     ;; an iframe inserted without src has loaded about:blank when appendChild returns

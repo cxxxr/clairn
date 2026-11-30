@@ -238,8 +238,26 @@ the link followed (the file is saved, the document stays)."
                        (lambda (this v)
                          (with-window ((location-window this))
                            (let* ((u (current-url))
+                                  (value (str v))
                                   (new (and u (not (stringp u))
-                                            (handler-case (url-with-component u part (str v)) (error () nil)))))
+                                            (handler-case (url-with-component u part value)
+                                              (error () nil)))))
+                             (cond ((or (null u) (stringp u)))
+                                   ;; (HTML: setting the hash to the one there is does nothing)
+                                   ((eq part :hash)
+                                    (when (and new (equal (clairn.url:url-fragment
+                                                           (clairn.url:parse-url new))
+                                                          (clairn.url:url-fragment u)))
+                                      (setf new nil)))
+                                   ((not (eq part :protocol)))
+                                   ((eq (protocol-setter-scheme u value) :failure)
+                                    (dom-throw "SyntaxError"
+                                               (format nil "'~A' is an invalid protocol." value)))
+                                   ((null new))
+                                   ;; (only to another HTTP(S) URL)
+                                   ((not (member (clairn.url:url-scheme (clairn.url:parse-url new))
+                                                 '("http" "https") :test #'string=))
+                                    (setf new nil)))
                              (when new (navigate-to new))))
                          :undefined))))
 
@@ -1063,7 +1081,13 @@ document, with its state.  Nothing when the frame is gone."
 (defun frame-connected (element)
   (unless (getf (node-plist element) :frame-started)
     (setf (getf (node-plist element) :frame-started) t)
-    (frame-source-changed element t)))
+    (frame-source-changed element t)
+    ;; (HTML: an iframe inserted has a browsing context at once, which shows
+    ;; the initial about:blank until its document comes: window[0] and
+    ;; contentWindow are there before the load)
+    (when (and (in-main-document-p element)
+               (null (getf (node-plist element) :content-window)))
+      (frame-window element))))
 
 (defun frame-loaded (window)
   "The load event of WINDOW was fired: when it is a frame, that of its element follows."

@@ -26,6 +26,34 @@
                  (if (and f (plusp (length f))) (concat "#" f) "")))
         (:origin (clairn.url:url-origin url)))))
 
+(defun protocol-setter-scheme (url value)
+  "The scheme that the protocol setter makes of VALUE for URL (the URL
+Standard: VALUE followed by \":\", parsed from the scheme start state with
+URL as the state override): :FAILURE when VALUE does not begin with a scheme,
+NIL when the scheme of URL does not change, else the new scheme (lower case)."
+  (let* ((value (remove-if (lambda (c) (member c '(#\Tab #\Newline #\Return))) value))
+         (end (or (position-if-not (lambda (c)
+                                     (or (ascii-alphanumeric-p c) (find c "+-.")))
+                                   value)
+                  (length value))))
+    (cond ((or (zerop end) (not (ascii-alpha-p (char value 0)))
+               (and (< end (length value)) (char/= (char value end) #\:)))
+           :failure)
+          (t
+           (let ((scheme (ascii-downcase (subseq value 0 end)))
+                 (old (clairn.url:url-scheme url)))
+             (cond ((not (eq (clairn.url::special-scheme-p scheme)
+                             (clairn.url::special-scheme-p old)))
+                    nil)
+                   ((and (string= scheme "file")
+                         (or (plusp (length (clairn.url:url-username url)))
+                             (plusp (length (clairn.url:url-password url)))
+                             (clairn.url:url-port url)))
+                    nil)
+                   ((and (string= old "file") (equal (clairn.url:url-host url) ""))
+                    nil)
+                   (t scheme)))))))
+
 (defun url-with-component (url part value)
   "The URL string of URL with its component PART replaced by VALUE; NIL when invalid."
   (let ((copy (clairn.url:copy-url url)))
@@ -46,8 +74,13 @@
                              value))))
            (when new (setf (clairn.url:url-path copy) (clairn.url:url-path new)))))
         (:protocol
-         (setf (clairn.url:url-scheme copy)
-               (ascii-downcase (string-right-trim ":" value))))
+         (let ((scheme (protocol-setter-scheme url value)))
+           (if (eq scheme :failure)
+               (return-from url-with-component nil)
+               (when scheme
+                 (setf (clairn.url:url-scheme copy) scheme)
+                 (when (eql (clairn.url:url-port copy) (clairn.url:default-port scheme))
+                   (setf (clairn.url:url-port copy) nil))))))
         (:hostname
          (let ((new (clairn.url:parse-url (concat (clairn.url:url-scheme url) "://" value "/"))))
            (when new (setf (clairn.url:url-host copy) (clairn.url:url-host new)))))

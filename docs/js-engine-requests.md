@@ -157,3 +157,18 @@ UTF-16 と Shift_JIS などの 28 件が落ちる。`clairn.encoding` は WHATWG
 new TextDecoder("utf-16le").decode(new Uint8Array([0x41, 0]))   // RangeError; 期待 "A"
 new TextDecoder("ascii").encoding                                 // RangeError; 期待 "windows-1252"
 ```
+
+## 11. ホストオブジェクトの `[[SetPrototypeOf]]` と `[[PreventExtensions]]` をフックしたい
+
+HTML の Location(と WindowProxy)は exotic なオブジェクトで、`Object.setPrototypeOf(location, x)` は
+今のプロトタイプと同じ値でなければ TypeError、`Reflect.setPrototypeOf` は false を返す。
+`Object.preventExtensions(location)` は TypeError、`Reflect.preventExtensions` は false を返す。
+ホストクラスのフック(get、set、has、delete、own-keys)にはこの二つがないので、Location は
+普通のオブジェクトのように変えられてしまう(WPT `the-location-interface/location-prototype-setting-*.html`、
+`location-prevent-extensions.html`)。`definterface` のクラスに `:set-prototype-of` と
+`:prevent-extensions` のフック(false を返すと失敗)がほしい。
+
+```js
+Object.preventExtensions(location)        // 通る; 期待: TypeError
+Reflect.setPrototypeOf(location, {})      // true; 期待: false
+```
