@@ -698,6 +698,15 @@ list (x y)."
                                (and (member k keywords) k))))
              values)))
 
+(defun p-color-scheme (values)
+  "normal, or the names of the schemes (lowercase strings, with \"only\")."
+  (let ((words (split-on-ws values)))
+    (cond ((and (single words) (eq (value-keyword (single words)) :normal)) :normal)
+          ((and words (every #'ident-p words)
+                (notany (lambda (w) (member (value-keyword w) '(:normal :none))) words))
+           (mapcar (lambda (w) (ascii-downcase (ident-name w))) words))
+          (t nil))))
+
 (defun p-raw (values)
   "Keep the component values as they are (for properties not interpreted yet)."
   (and values (cons :raw values)))
@@ -886,6 +895,8 @@ list (x y)."
                                          :tb-rl))
   ("tab-size" t '(:multiplier . 8) #'p-tab-size)
   ("hyphens" t :manual (p-kw :none :manual :auto))
+  ("font-feature-settings" t :normal #'p-raw)
+  ("font-variation-settings" t :normal #'p-raw)
   ("text-shadow" t :none (p-shadow-list nil))
   ("ruby-position" t :over (p-kw :over :under :alternate :inter-character))
   ("ruby-align" t :space-around (p-kw :start :center :space-between :space-around))
@@ -1003,7 +1014,7 @@ list (x y)."
   ("scroll-behavior" nil :auto (p-kw :auto :smooth))
   ("caret-color" t :auto #'p-color-auto)
   ("accent-color" t :auto #'p-color-auto)
-  ("color-scheme" t :normal #'p-raw)
+  ("color-scheme" t :normal #'p-color-scheme)
   ("content-visibility" nil :visible (p-kw :visible :hidden :auto))
   ("-webkit-line-clamp" nil :none #'p-line-clamp)
   ("-webkit-box-orient" nil :horizontal (p-kw :horizontal :vertical :inline-axis :block-axis))
@@ -1633,7 +1644,8 @@ longhands (those an item leaves out take their initial value)."
                   ((and (not transition) (null direction)
                         (member k '(:normal :reverse :alternate :alternate-reverse)))
                    (setf direction k))
-                  ((and (not transition) (null fill) (member k '(:forwards :backwards :both)))
+                  ((and (not transition) (null fill)
+                        (member k '(:none :forwards :backwards :both)))
                    (setf fill k))
                   ((and (not transition) (null state) (member k '(:running :paused)))
                    (setf state k))

@@ -371,9 +371,10 @@ is assigned to, or NIL."
 
 ;;; ---- custom properties and var()
 
-(defstruct (vars (:constructor make-vars (table parent)))
+(defstruct (vars (:constructor make-vars (table parent &optional texts)))
   table                      ; name -> component values, or :invalid
-  parent)
+  parent
+  texts)                     ; name -> the value as written (without var()), or NIL
 
 (defun lookup-var (vars name)
   (loop while vars
@@ -418,13 +419,16 @@ no fallback."
         (t (push v result))))))
 
 (defun make-element-vars (declared parent-vars)
-  "The custom properties of an element that declares DECLARED, an alist of
-(name . component values) in cascade order (later wins)."
+  "The custom properties of an element that declares DECLARED, a list of
+(name component-values . text-or-nil) in cascade order (later wins)."
   (let ((table (make-hash-table :test 'equal))
+        (texts nil)
         (vars nil)
         (resolving '()))
-    (dolist (pair declared)
-      (let* ((value (strip-ws (cdr pair)))
+    (dolist (entry declared)
+      (let* ((pair (cons (first entry) (second entry)))
+             (text (cddr entry))
+             (value (strip-ws (cdr pair)))
              (keyword (and value (null (cdr value)) (ident-p (first value))
                            (first value))))
         ;; the CSS-wide keywords: initial is the guaranteed-invalid value,
@@ -433,8 +437,13 @@ no fallback."
                (setf (gethash (car pair) table) :invalid))
               ((and keyword (or (ident-is keyword "inherit") (ident-is keyword "unset")))
                (remhash (car pair) table))
-              (t (setf (gethash (car pair) table) (cons :raw (cdr pair)))))))
-    (setf vars (make-vars table parent-vars))
+              (t (setf (gethash (car pair) table) (cons :raw (cdr pair)))))
+        (cond ((and text (not (eq (gethash (car pair) table :none) :none))
+                    (not (contains-var-p (cdr pair))))
+               (unless texts (setf texts (make-hash-table :test 'equal)))
+               (setf (gethash (car pair) texts) text))
+              (texts (remhash (car pair) texts)))))
+    (setf vars (make-vars table parent-vars texts))
     (labels ((resolve (name)
                (multiple-value-bind (value found) (gethash name table)
                  (cond ((not found) (lookup-var parent-vars name))
@@ -482,6 +491,18 @@ no fallback."
 (defun style-custom-property (style name)
   "The value (component values) of the custom property NAME, or NIL."
   (lookup-var (style-ref style +custom-properties+) name))
+
+(defun style-custom-property-text (style name)
+  "The value of the custom property NAME as written, or NIL when it is not
+known (not set, or made with var())."
+  (let ((vars (style-ref style +custom-properties+)))
+    (loop while vars
+          do (multiple-value-bind (value found) (gethash name (vars-table vars))
+               (when found
+                 (return (and (not (eq value :invalid)) (vars-texts vars)
+                              (values (gethash name (vars-texts vars)))))))
+             (setf vars (vars-parent vars)))))
+(export 'style-custom-property-text)
 
 ;;; ---- initial and inherited styles
 
@@ -679,7 +700,8 @@ below the important ones (the values of a keyframe of an animation)."
                    (if (and (> (length (decl-name decl)) 2)
                             (char= (char (decl-name decl) 0) #\-)
                             (char= (char (decl-name decl) 1) #\-))
-                       (push (cons (decl-name decl) (decl-value decl)) custom)
+                       (push (list* (decl-name decl) (decl-value decl) (decl-text decl))
+                             custom)
                        (let ((expanded (if (eq (decl-parsed decl) :unparsed)
                                            (let ((*base-url* base-url))
                                              (expand-declaration decl))
@@ -739,7 +761,8 @@ below the important ones (the values of a keyframe of an animation)."
     (let ((style (if parent (inherit-style parent) (copy-seq *initial-style*)))
           (root (and (not pseudo)
                      (clairn.dom:document-p (clairn.dom:node-parent element))))
-          (pending-cache '()))
+          (pending-cache '())
+          (dark nil))
       (declare (simple-vector style))
       (when custom
         (setf (svref style +custom-properties+)
@@ -792,13 +815,21 @@ below the important ones (the values of a keyframe of an animation)."
                               (if (and parent (prop-inherited prop))
                                   (svref parent i)
                                   (prop-initial prop)))
-                             (t (if (prop-compute prop)
-                                    (compute-special prop specified style parent)
-                                    (compute-value specified)))))
+                             (t (resolve-scheme
+                                 (if (prop-compute prop)
+                                     (compute-special prop specified style parent)
+                                     (compute-value specified))
+                                 dark))))
                      (when (and (= i +font-size+)
                                 (member specified '(:inherit :unset)))
                        (setf (svref style +style-flags+)
                              (and parent (svref parent +style-flags+)))))))
+          ;; the color scheme first: light-dark() and system colors depend on it
+          (when (svref cascaded +color-scheme+) (compute +color-scheme+))
+          (setf dark (color-scheme-dark-p (svref style +color-scheme+)))
+          (when (and dark root (null (svref cascaded +color+)))
+            ;; the initial color is CanvasText
+            (setf (svref style +color+) +white+))
           ;; fonts first: em and lh units depend on them
           (when (svref cascaded +font-family+) (compute +font-family+))
           (cond ((svref cascaded +font-size+) (compute +font-size+))
@@ -877,6 +908,14 @@ not set by the user agent's style sheet."
     (let ((value (svref cascaded i)))
       (when (and value (not (eq value (svref cascaded-ua i))))
         (return t)))))
+
+(defun color-scheme-dark-p (scheme)
+  "True when the computed color-scheme SCHEME makes an element use the dark
+colors: it allows dark and not light (the preferred scheme is light)."
+  (and (consp scheme)
+       (member "dark" scheme :test #'string=)
+       (not (member "light" scheme :test #'string=))))
+(export 'color-scheme-dark-p)
 
 (defun blockify (display)
   (case display
@@ -1264,6 +1303,21 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                              value)
                      ", "))
       ((string= name "font-weight") (format nil "~D" (round value)))
+      ((and (string= name "color-scheme") (consp value)) (join-strings value " "))
+      ((and (member name '("box-shadow" "text-shadow") :test #'string=) (consp value))
+       ;; color x y blur [spread] [inset]
+       (join-strings
+        (mapcar (lambda (shadow)
+                  (destructuring-bind (inset x y blur spread color) shadow
+                    (format nil "~A ~A ~A ~A~@[ ~A~]~:[~; inset~]"
+                            (color-string (if (color-p color) color (svref style +color+)))
+                            (serialize-value x) (serialize-value y) (serialize-value blur)
+                            (and (string= name "box-shadow") (serialize-value spread))
+                            inset)))
+                value)
+        ", "))
+      ((and (string= name "grid-template-areas") (consp value))
+       (format nil "~{\"~{~A~^ ~}\"~^ ~}" value))
       ((and (string= name "clip") (consp value))
        (format nil "rect(~{~A~^, ~})" (mapcar #'serialize-value (rest value))))
       ((and (string= name "container-name") (consp value)) (join-strings value " "))
@@ -1290,16 +1344,32 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
            (serialize-value (car value))
            (concat (serialize-value (car value)) " " (serialize-value (cdr value)))))
       ((and (consp value) (consp (car value))
-            (member name '("background-position" "background-size" "background-repeat")
+            (member name '("background-position" "background-size" "background-repeat"
+                           "mask-position" "mask-size" "mask-repeat")
                     :test #'string=))
        (join-strings (mapcar (lambda (pair)
-                               (if (and (string= name "background-repeat")
-                                        (eq (car pair) (cdr pair)))
+                               (if (or (and (string-suffix-p "-repeat" name)
+                                            (eq (car pair) (cdr pair)))
+                                       (and (string-suffix-p "-size" name)
+                                            (eq (cdr pair) :auto)))
                                    (serialize-value (car pair))
                                    (concat (serialize-value (car pair)) " "
                                            (serialize-value (cdr pair)))))
                              value)
                      ", "))
+      ((and (string= name "tab-size") (consp value) (eq (car value) :multiplier))
+       (format-px (cdr value)))
+      ((string= name "font-stretch")
+       (let ((percent (cdr (assoc value '((:ultra-condensed . "50%") (:extra-condensed . "62.5%")
+                                          (:condensed . "75%") (:semi-condensed . "87.5%")
+                                          (:normal . "100%") (:semi-expanded . "112.5%")
+                                          (:expanded . "125%") (:extra-expanded . "150%")
+                                          (:ultra-expanded . "200%"))))))
+         (or percent (serialize-value value))))
+      ((and (member name '("counter-reset" "counter-increment" "counter-set") :test #'string=)
+            (consp value))
+       (format nil "~{~A~^ ~}" (loop for (counter . n) in value
+                                     collect (format nil "~A ~D" counter n))))
       ((and (consp value) (member name '("background-image" "background-attachment"
                                          "background-origin" "background-clip")
                                   :test #'string=))
@@ -1315,5 +1385,7 @@ when the property is not known."
     (cond (prop (computed-value-string style prop parent-style))
           ((string-prefix-p "--" name)
            (let ((value (style-custom-property style name)))
-             (and value (serialize-component-values value))))
+             (and value
+                  (or (style-custom-property-text style name)
+                      (serialize-component-values value)))))
           (t nil))))

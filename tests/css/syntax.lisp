@@ -282,3 +282,49 @@
     (is-equal "rect(16px, auto, 2px, auto)" (cv d "c" "clip"))
     (is-equal "auto" (cv d "d" "clip"))
     (is-equal "auto" (cv d "e" "clip"))))
+
+(deftest color-scheme-and-light-dark
+  ;; light-dark() takes the dark color where color-scheme has dark (and not
+  ;; light); system colors follow the scheme, and a dark root is white text
+  (let ((d (styled "<!doctype html><html id=r><body><p id=l>a</p><div id=d><p id=dp>b</p><select id=s></select></div><p id=b>c</p></body></html>"
+                   :css "p { color: light-dark(rgb(1, 2, 3), rgb(4, 5, 6)); background-color: canvas;
+                             border-color: graytext }
+                         #d { color-scheme: only dark } #b { color-scheme: light dark }")))
+    (is-equal "rgb(1, 2, 3)" (cv d "l" "color"))
+    (is-equal "rgb(255, 255, 255)" (cv d "l" "background-color"))
+    (is-equal "rgb(128, 128, 128)" (cv d "l" "border-top-color"))
+    (is-equal "only dark" (cv d "d" "color-scheme"))
+    (is-equal "normal" (cv d "l" "color-scheme"))
+    (is-equal "rgb(4, 5, 6)" (cv d "dp" "color"))
+    (is-equal "rgb(18, 18, 18)" (cv d "dp" "background-color"))
+    (is-equal "rgb(107, 107, 107)" (cv d "s" "background-color"))
+    (is-equal "rgb(133, 133, 133)" (cv d "s" "border-top-color"))
+    (is-equal "rgb(1, 2, 3)" (cv d "b" "color")))
+  (let ((d (styled "<!doctype html><html id=r><body id=b>x</body></html>"
+                   :css ":root { color-scheme: dark }")))
+    (is-equal "rgb(255, 255, 255)" (cv d "b" "color"))))
+
+(deftest computed-value-shapes
+  (let ((d (styled "<!doctype html><div id=a>a</div><div id=b>b</div><input id=c type=checkbox>"
+                   :css "#a { --x: #000; --y:  1.50  .5em ; box-shadow: inset 1px 2px 3px 4px red, 0 0 1px blue;
+                              text-shadow: 1px 1px 2px red; display: grid; grid-template-areas: \"a b\" \"c d\";
+                              font-feature-settings: \"liga\" 0, \"kern\"; counter-reset: foo 2 bar;
+                              mask-image: linear-gradient(red, blue); mask-repeat: no-repeat;
+                              tab-size: 4; font-stretch: condensed }")))
+    (is-equal "#000" (cv d "a" "--x"))
+    (is-equal "1.50  .5em" (cv d "a" "--y"))
+    (is-equal "rgb(255, 0, 0) 1px 2px 3px 4px inset, rgb(0, 0, 255) 0px 0px 1px 0px"
+              (cv d "a" "box-shadow"))
+    (is-equal "rgb(255, 0, 0) 1px 1px 2px" (cv d "a" "text-shadow"))
+    (is-equal "\"a b\" \"c d\"" (cv d "a" "grid-template-areas"))
+    (is-equal "\"liga\" 0, \"kern\"" (cv d "a" "font-feature-settings"))
+    (is-equal "foo 2 bar 0" (cv d "a" "counter-reset"))
+    (is-equal "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))" (cv d "a" "mask-image"))
+    (is-equal "no-repeat" (cv d "a" "mask-repeat"))
+    (is-equal "auto" (cv d "a" "mask-size"))
+    (is-equal "4" (cv d "a" "tab-size"))
+    (is-equal "75%" (cv d "a" "font-stretch"))
+    (is-equal "100%" (cv d "b" "font-stretch"))
+    (is-equal "none" (cv d "b" "box-shadow"))
+    (is-equal "rgba(0, 0, 0, 0)" (cv d "c" "background-color"))
+    (is-equal "0px" (cv d "c" "border-top-width"))))

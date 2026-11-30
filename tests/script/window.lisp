@@ -267,3 +267,16 @@
     ;; innerHTML does not make declarative shadow roots
     "var d = document.createElement('div'); d.innerHTML = '<div><template shadowrootmode=open>x</template></div>'; d.firstChild.shadowRoot + ',' + d.querySelectorAll('template').length" "null,1"
     "new DOMParser().parseFromString('<div><template shadowrootmode=open>x</template></div>', 'text/html').querySelectorAll('template').length" "1"))
+
+(deftest computed-time-shorthands
+  ;; transition and animation leave out the parts at their initial values
+  (js-all "<!doctype html><style>#a1 { animation: foo 2s ease-in-out 1s infinite alternate both paused }
+#a2 { animation: foo 1s linear, bar 2s steps(2) } #a3 { animation: foo 1s ease 0s 1 normal none running }
+#t1 { transition: all 1s } #t2 { transition: opacity .3s ease-in 1s, color 1s } #t3 { transition: none }
+#m { mask: url(a.png) no-repeat center / contain }</style><div id=a1></div><div id=a2></div><div id=a3></div><div id=t1></div><div id=t2></div><div id=t3></div><div id=t4></div><div id=m></div>"
+    "['a1', 'a2', 'a3', 't4'].map(id => getComputedStyle(document.getElementById(id)).animation).join('|')"
+    "2s ease-in-out 1s infinite alternate both paused foo|1s linear foo, 2s steps(2) bar|1s foo|none"
+    "['t1', 't2', 't3', 't4'].map(id => getComputedStyle(document.getElementById(id)).transition).join('|')"
+    "1s|opacity 0.3s ease-in 1s, color 1s|none|all"
+    "getComputedStyle(document.getElementById('m')).mask.replace(/url\\(.*\\)/, 'url()') + '|' + getComputedStyle(document.getElementById('t4')).mask"
+    "url() 50% 50% / contain no-repeat|none"))

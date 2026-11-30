@@ -102,7 +102,8 @@ input, select, button, textarea {
   word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none;
   text-align: start; margin: 0; cursor: text }
 input, select, button, textarea, progress, meter { appearance: auto }
-input, textarea { background-color: field; border: 2px inset #767676; padding: 1px 2px }
+input, textarea { background-color: field; border: 2px inset light-dark(#767676, #858585);
+                  padding: 1px 2px }
 input::placeholder, textarea::placeholder { color: #757575 }
 input[type=search i] { box-sizing: border-box }
 input:not([type]), input[type=text i], input[type=search i], input[type=email i],
@@ -111,7 +112,8 @@ input[type=url i], input[type=tel i], input[type=password i], input[type=number 
 textarea { font-family: monospace; white-space: pre-wrap; overflow-wrap: break-word;
            padding: 2px; border-width: 1px; border-style: solid; vertical-align: text-bottom;
            overflow: auto }
-select { background-color: field; border: 1px solid #767676; white-space: pre;
+select { background-color: buttonface; border: 1px solid light-dark(#767676, #858585);
+         white-space: pre;
          cursor: default; border-radius: 0; padding: 1px 0 1px 4px; overflow: hidden;
          box-sizing: border-box }
 button, input[type=button i], input[type=submit i], input[type=reset i],
@@ -121,11 +123,11 @@ input[type=file i]::file-selector-button {
 /* (the label of an input button is kept as written; a <button> inherits white-space) */
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre }
 input[type=checkbox i], input[type=radio i] {
-  width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border-width: 1px;
-  border-style: solid; cursor: default; box-sizing: border-box }
+  width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0; border: initial;
+  background-color: initial; cursor: default; box-sizing: border-box }
 input[type=radio i] { border-radius: 50%; margin: 3px 3px 0 5px }
 input[type=range i] { width: 129px; height: 16px; margin: 2px; padding: 0 }
-input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px solid #767676;
+input[type=color i] { width: 50px; height: 27px; padding: 1px 2px; border: 1px solid buttonborder;
                       box-sizing: border-box; background-color: buttonface }
 input[type=file i] { width: 253px; height: 25px; padding: 0; white-space: pre; overflow: hidden }
 input[type=date i], input[type=time i], input[type=datetime-local i], input[type=month i] {
@@ -134,7 +136,8 @@ input[type=image i] { cursor: pointer; border: 0; padding: 0; background: none }
 input[type=range i], input[type=file i] { border: 0; background: none }
 input[type=file i]::file-selector-button { margin-inline-end: 4px; height: 100% }
 select[multiple], select[size]:not([size='0']):not([size='1']) {
-  padding: 0; overflow-x: hidden; overflow-y: auto; vertical-align: text-bottom }
+  padding: 0; overflow-x: hidden; overflow-y: auto; vertical-align: text-bottom;
+  background-color: field }
 progress { display: inline-block; box-sizing: border-box; width: 10em; height: 1em;
            vertical-align: -0.2em }
 meter { display: inline-block; box-sizing: border-box; width: 5em; height: 1em;

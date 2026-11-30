@@ -32,7 +32,7 @@
    #:style-rule-declarations #:style-rule-children #:style-rule-parent
    #:at-rule #:at-rule-p #:at-rule-name #:at-rule-prelude #:at-rule-rules
    #:at-rule-declarations #:at-rule-has-block #:rule-sheet #:rule-order
-   #:decl #:make-decl #:decl-name #:decl-value
+   #:decl #:make-decl #:decl-name #:decl-value #:decl-text
    #:decl-important #:decl-parsed
    #:css-escape-ident))
 
@@ -55,18 +55,25 @@
   (let ((code (char-code c)))
     (or (= code 32) (= code 9) (= code 10) (= code 13) (= code 12))))
 
-(defun tokenize (source)
-  "The tokens of the CSS text SOURCE, as a simple-vector."
+(defun tokenize (source &key positions)
+  "The tokens of the CSS text SOURCE, as a simple-vector.  POSITIONS: also
+return a simple-vector of where each token starts in SOURCE, with the
+length of SOURCE at the end."
   (let* ((s (coerce source 'simple-string))
          (n (length s))
          (i 0)
+         (start 0)
          (tokens (make-array (max 16 (floor n 3)) :adjustable t :fill-pointer 0))
+         (starts (and positions
+                      (make-array (max 16 (floor n 3)) :adjustable t :fill-pointer 0)))
          (buf (make-array 64 :element-type 'character :adjustable t :fill-pointer 0)))
     (declare (simple-string s) (fixnum n i))
     (labels ((peek (&optional (k 0))
                (let ((j (+ i k)))
                  (if (< j n) (schar s j) #\Nul)))
-             (emit (token) (vector-push-extend token tokens))
+             (emit (token)
+               (vector-push-extend token tokens)
+               (when starts (vector-push-extend start starts)))
              (valid-escape-p (k)
                ;; a backslash at I+K not followed by a newline
                (and (< (+ i k 1) n)
@@ -220,6 +227,7 @@
                        (t (emit (cons :ident name)))))))
       (loop while (< i n)
             do (let ((c (schar s i)))
+                 (setf start i)
                  (cond
                    ((css-whitespace-p c)
                     (skip-ws)
@@ -277,7 +285,10 @@
                       (emit (cons :urange (subseq s start i)))))
                    ((name-start-char-p c) (consume-ident-like))
                    (t (incf i) (emit c))))))
-    (coerce tokens 'simple-vector)))
+    (if starts
+        (progn (vector-push-extend n starts)
+               (values (coerce tokens 'simple-vector) (coerce starts 'simple-vector)))
+        (coerce tokens 'simple-vector))))
 
 (defun parse-css-float (s start end)
   "The double-float written in S[START,END) in CSS number syntax."
@@ -428,7 +439,13 @@
                  (:ident (css-escape-ident (cdr v) out))
                  (:function (css-escape-ident (cdr v) out) (write-char #\( out))
                  (:at (write-char #\@ out) (css-escape-ident (cdr v) out))
-                 ((:hash :id) (write-char #\# out) (css-escape-ident (cdr v) out))
+                 (:id (write-char #\# out) (css-escape-ident (cdr v) out))
+                 (:hash
+                  ;; the name of a hash may start with a digit (#000)
+                  (write-char #\# out)
+                  (loop for c across (cdr v)
+                        do (unless (name-char-p c) (write-char #\\ out))
+                           (write-char c out)))
                  (:string (serialize-string (cdr v) out))
                  (:url (write-string "url(" out) (serialize-string (cdr v) out)
                   (write-char #\) out))
@@ -455,6 +472,8 @@
   (url nil)                  ; base URL (a clairn.url:url) or NIL
   (origin :author)           ; :user-agent, :user or :author
   (tokens #() :type simple-vector)
+  (source nil)               ; the text, and where each token starts in it
+  (positions nil)            ; (for the text of custom properties)
   (disabled nil)
   (media nil)                ; media query list from <link media> or @import
   (owner nil)                ; the element that owns the sheet
@@ -466,10 +485,11 @@
   (parent nil)               ; the enclosing rule, or NIL
   (order 0 :type fixnum))    ; position in the sheet
 
-(defstruct (decl (:constructor make-decl (name value important)))
+(defstruct (decl (:constructor make-decl (name value important &optional text)))
   (name "" :type simple-string)   ; lowercase, or as written for --custom
   (value '())                     ; component values
   (important nil)
+  (text nil)                      ; a custom property's value as written
   (parsed :unparsed))             ; cache for clairn.style
 
 (defstruct (style-rule (:include rule))
@@ -612,6 +632,21 @@ style rule or a grouping rule nested in one, so declarations may appear."
         (push rule rules)))
     (nreverse rules)))
 
+(defvar *decl-tokens* nil
+  "The tokens whose text and positions *DECL-SOURCE* and *DECL-POSITIONS* are.")
+(defvar *decl-source* nil)
+(defvar *decl-positions* nil)
+
+(defmacro with-sheet-source ((sheet) &body body)
+  "BODY, with the declarations parsed from the tokens of SHEET keeping the
+text of custom properties."
+  (let ((s (gensym)))
+    `(let* ((,s ,sheet)
+            (*decl-tokens* (and ,s (stylesheet-positions ,s) (stylesheet-tokens ,s)))
+            (*decl-source* (and ,s (stylesheet-source ,s)))
+            (*decl-positions* (and ,s (stylesheet-positions ,s))))
+       ,@body)))
+
 (defun declaration-start-p (tokens start end)
   "Called for TOKENS[START,END) followed by a { block inside a style rule:
 true when it is a declaration all the same (a custom property whose value
@@ -646,12 +681,20 @@ has a block); anything else that reaches a block is a nested rule."
                   (loop while (and (> end i) (eq (svref tokens (1- end)) :ws))
                         do (decf end)))))
             (let* ((raw (cdr name-token))
-                   (name (if (string-prefix-p "--" raw)
+                   (custom (string-prefix-p "--" raw))
+                   (name (if custom
                              (coerce raw 'simple-string)
                              (coerce (ascii-downcase raw) 'simple-string))))
               (make-decl name
-                                (strip-ws (parse-component-values tokens i end))
-                                important))))))))
+                         (strip-ws (parse-component-values tokens i end))
+                         important
+                         (and custom (eq tokens *decl-tokens*)
+                              (let ((positions *decl-positions*))
+                                (loop while (and (< i end) (eq (svref tokens i) :ws))
+                                      do (incf i))
+                                (and (< end (length positions))
+                                     (subseq *decl-source* (svref positions i)
+                                             (svref positions end)))))))))))))
 
 (defun parse-block-contents (sheet tokens start end parent)
   "Parse the block of a style rule: declarations and nested rules.
@@ -701,7 +744,8 @@ Returns the declarations and the nested rules."
     (let ((sheet (rule-sheet rule))
           (body (style-rule-body rule)))
       (multiple-value-bind (declarations children)
-          (parse-block-contents sheet (stylesheet-tokens sheet) (car body) (cdr body) rule)
+          (with-sheet-source (sheet)
+            (parse-block-contents sheet (stylesheet-tokens sheet) (car body) (cdr body) rule))
         (setf (style-rule-%declarations rule) declarations
               (style-rule-%children rule) children)))))
 
@@ -721,22 +765,29 @@ Returns the declarations and the nested rules."
     (setf (at-rule-%declarations rule)
           (let ((body (at-rule-body rule)))
             (if body
-                (values (parse-block-contents (rule-sheet rule)
-                                              (stylesheet-tokens (rule-sheet rule))
-                                              (car body) (cdr body) rule))
+                (values (with-sheet-source ((rule-sheet rule))
+                          (parse-block-contents (rule-sheet rule)
+                                                (stylesheet-tokens (rule-sheet rule))
+                                                (car body) (cdr body) rule)))
                 '()))))
   (at-rule-%declarations rule))
 
 (defun parse-stylesheet (source &key url (origin :author) owner media)
   "Parse the CSS text SOURCE into a STYLESHEET."
-  (let* ((tokens (tokenize source))
-         (sheet (make-stylesheet :url url :origin origin :tokens tokens
-                                 :owner owner :media media)))
-    (setf (stylesheet-rules sheet)
-          (parse-rule-list sheet tokens 0 (length tokens) nil nil))
-    sheet))
+  (multiple-value-bind (tokens positions) (tokenize source :positions t)
+    (let ((sheet (make-stylesheet :url url :origin origin :tokens tokens
+                                  :source (coerce source 'simple-string)
+                                  :positions positions
+                                  :owner owner :media media)))
+      (setf (stylesheet-rules sheet)
+            (with-sheet-source (sheet)
+              (parse-rule-list sheet tokens 0 (length tokens) nil nil)))
+      sheet)))
 
 (defun parse-declaration-list (source)
   "The declarations of a style attribute's text."
-  (let ((tokens (tokenize source)))
-    (values (parse-block-contents nil tokens 0 (length tokens) nil))))
+  (multiple-value-bind (tokens positions) (tokenize source :positions t)
+    (let ((*decl-tokens* tokens)
+          (*decl-source* (coerce source 'simple-string))
+          (*decl-positions* positions))
+      (values (parse-block-contents nil tokens 0 (length tokens) nil)))))

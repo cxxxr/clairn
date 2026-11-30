@@ -186,7 +186,7 @@ its presentation attribute."
 and paint servers."
   (let ((values (clairn.css:strip-ws (clairn.css:component-values-from-string value))))
     (when values
-      (let ((color (clairn.css:parse-color (first values))))
+      (let ((color (clairn.css:light-color (clairn.css:parse-color (first values)))))
         (cond ((eq color :currentcolor) current)
               ((clairn.css:color-p color) color)
               (t nil))))))

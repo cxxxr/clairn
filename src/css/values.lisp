@@ -9,7 +9,9 @@
 ;;;;   percentage         PCT
 ;;;;   calc()             CALC (an expression)     computed: a number, or a CALC
 ;;;;                                               whose lengths are px
-;;;;   color              COLOR, or :currentcolor
+;;;;   color              COLOR, or :currentcolor; LIGHT-DARK when it depends on
+;;;;                      the color scheme (light-dark(), system colors), which
+;;;;                      the cascade resolves with RESOLVE-SCHEME
 ;;;;   url                CSS-URL
 ;;;;   gradient           GRADIENT
 
@@ -20,6 +22,8 @@
           calc calc-p calc-tree
           color color-p make-color color-r color-g color-b color-a
           +transparent+ +black+ +white+ parse-color color-string color-equal
+          light-dark light-dark-p make-light-dark light-dark-light light-dark-dark
+          resolve-scheme light-color
           css-url css-url-p css-url-string make-css-url
           gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
           parse-length parse-length-percentage parse-number-value parse-integer-value
@@ -51,7 +55,36 @@
   (kind :linear)             ; :linear :radial :conic
   (repeating nil)
   (args nil)                 ; direction / shape arguments (component values, parsed)
-  (stops '()))               ; list of (color . position or NIL)
+  (stops '())                ; list of (color . position or NIL)
+  (prelude nil))             ; the direction / shape as written (a string), or NIL
+
+(defstruct (light-dark (:constructor make-light-dark (light dark)))
+  light                      ; the value for a light color scheme
+  dark)                      ; ... and for a dark one
+
+(defun resolve-scheme (value dark)
+  "VALUE with the LIGHT-DARK values in it replaced by their light or (DARK
+true) dark side.  Shares the structure of VALUE when nothing is replaced."
+  (cond ((light-dark-p value)
+         (resolve-scheme (if dark (light-dark-dark value) (light-dark-light value)) dark))
+        ((consp value)
+         (let ((a (resolve-scheme (car value) dark))
+               (d (resolve-scheme (cdr value) dark)))
+           (if (and (eq a (car value)) (eq d (cdr value)))
+               value
+               (cons a d))))
+        ((gradient-p value)
+         (let ((stops (resolve-scheme (gradient-stops value) dark)))
+           (if (eq stops (gradient-stops value))
+               value
+               (let ((copy (copy-gradient value)))
+                 (setf (gradient-stops copy) stops)
+                 copy))))
+        (t value)))
+
+(defun light-color (value)
+  "The color VALUE for a light color scheme (outside the cascade)."
+  (resolve-scheme value nil))
 
 (defvar +transparent+ (make-color 0 0 0 0))
 (defvar +black+ (make-color 0 0 0 1))
@@ -405,28 +438,40 @@ and for percentages of an indefinite basis."
             do (let ((n (parse-integer hex :radix 16)))
                  (setf (gethash name table)
                        (make-color (ldb (byte 8 16) n) (ldb (byte 8 8) n) (ldb (byte 8 0) n))))))
-    ;; system colors (light scheme)
-    (loop for (name r g b) in '(("canvas" 255 255 255) ("canvastext" 0 0 0)
-                                ("linktext" 0 0 238) ("visitedtext" 85 26 139)
-                                ("activetext" 255 0 0) ("buttonface" 239 239 239)
-                                ("buttontext" 0 0 0) ("buttonborder" 118 118 118)
-                                ("field" 255 255 255) ("fieldtext" 0 0 0)
-                                ("highlight" 0 120 215) ("highlighttext" 255 255 255)
-                                ("selecteditem" 0 120 215) ("selecteditemtext" 255 255 255)
-                                ("mark" 255 255 0) ("marktext" 0 0 0)
-                                ("graytext" 109 109 109) ("accentcolor" 0 117 255)
-                                ("accentcolortext" 255 255 255)
-                                ("window" 255 255 255) ("windowtext" 0 0 0)
-                                ("menu" 255 255 255) ("menutext" 0 0 0)
-                                ("threedface" 239 239 239) ("buttonhighlight" 239 239 239)
-                                ("buttonshadow" 239 239 239) ("infobackground" 255 255 255)
-                                ("infotext" 0 0 0) ("activeborder" 118 118 118)
-                                ("inactiveborder" 118 118 118) ("windowframe" 118 118 118)
-                                ("scrollbar" 255 255 255) ("background" 255 255 255)
-                                ("activecaption" 255 255 255) ("captiontext" 0 0 0)
-                                ("-webkit-link" 0 0 238) ("-webkit-activelink" 255 0 0)
-                                ("-webkit-focus-ring-color" 16 16 16))
-          do (setf (gethash name table) (make-color r g b)))
+    ;; system colors: (name light dark) as Chrome has them; a pair is a
+    ;; LIGHT-DARK, resolved with the color scheme of the element
+    (flet ((c (spec) (if (fourth spec)
+                         (make-color (first spec) (second spec) (third spec) (fourth spec))
+                         (make-color (first spec) (second spec) (third spec)))))
+      (loop for (name light dark)
+              in '(("canvas" (255 255 255) (18 18 18)) ("canvastext" (0 0 0) (255 255 255))
+                   ("linktext" (0 0 238) (158 158 255)) ("visitedtext" (85 26 139) (208 173 240))
+                   ("activetext" (255 0 0)) ("buttonface" (239 239 239) (107 107 107))
+                   ("buttontext" (0 0 0) (255 255 255)) ("buttonborder" (0 0 0) (255 255 255))
+                   ("field" (255 255 255) (59 59 59)) ("fieldtext" (0 0 0) (255 255 255))
+                   ("highlight" (0 65 198 0.8)) ("highlighttext" (255 255 255))
+                   ("selecteditem" (25 103 210) (153 200 255))
+                   ("selecteditemtext" (255 255 255) (59 59 59))
+                   ("mark" (255 255 0)) ("marktext" (0 0 0))
+                   ("graytext" (128 128 128)) ("accentcolor" (0 117 255))
+                   ("accentcolortext" (255 255 255))
+                   ("window" (255 255 255) (18 18 18)) ("windowtext" (0 0 0) (255 255 255))
+                   ("menu" (255 255 255) (18 18 18)) ("menutext" (0 0 0) (255 255 255))
+                   ("threedface" (239 239 239) (107 107 107))
+                   ("buttonhighlight" (239 239 239) (107 107 107))
+                   ("buttonshadow" (239 239 239) (107 107 107))
+                   ("infobackground" (255 255 255) (18 18 18))
+                   ("infotext" (0 0 0) (255 255 255)) ("activeborder" (0 0 0) (255 255 255))
+                   ("inactiveborder" (0 0 0) (255 255 255))
+                   ("windowframe" (0 0 0) (255 255 255))
+                   ("scrollbar" (255 255 255) (18 18 18)) ("background" (255 255 255) (18 18 18))
+                   ("activecaption" (255 255 255) (18 18 18))
+                   ("captiontext" (0 0 0) (255 255 255))
+                   ("-webkit-link" (0 0 238) (158 158 255))
+                   ("-webkit-activelink" (255 0 0) (255 158 158))
+                   ("-webkit-focus-ring-color" (16 16 16)))
+            do (setf (gethash name table)
+                     (if dark (make-light-dark (c light) (c dark)) (c light)))))
     table))
 
 (defun clamp-byte (x)
@@ -623,6 +668,25 @@ Handles both  a, b, c[, alpha]  and  a b c [/ alpha]."
                    (color-from-unit-rgb r g b alpha)))))
           (t nil))))))
 
+(defun mix-colors (c1 p1 c2 p2)
+  "The colors C1 and C2 mixed in sRGB with the proportions P1 and P2 (0..1, or NIL)."
+  (cond ((and p1 p2))
+        (p1 (setf p2 (- 1 p1)))
+        (p2 (setf p1 (- 1 p2)))
+        (t (setf p1 0.5d0 p2 0.5d0)))
+  (let ((sum (+ p1 p2)))
+    (when (<= sum 0) (return-from mix-colors nil))
+    (let* ((w1 (/ p1 sum)) (w2 (/ p2 sum))
+           (a1 (* (color-a c1) w1)) (a2 (* (color-a c2) w2))
+           (a (+ a1 a2)))
+      (if (<= a 0)
+          +transparent+
+          (flet ((mix (x y) (clamp-byte (/ (+ (* x a1) (* y a2)) a))))
+            (make-color (mix (color-r c1) (color-r c2))
+                        (mix (color-g c1) (color-g c2))
+                        (mix (color-b c1) (color-b c2))
+                        (* a (min 1 sum))))))))
+
 (defun parse-color-mix (args)
   "color-mix(in space, color [p%], color [p%]), mixed in sRGB."
   (let ((parts (split-on-comma args)))
@@ -634,23 +698,14 @@ Handles both  a, b, c[, alpha]  and  a b c [/ alpha]."
                  (values (and c (parse-color c)) (and p (/ (cdr p) 100d0))))))
         (multiple-value-bind (c1 p1) (item (second parts))
           (multiple-value-bind (c2 p2) (item (third parts))
-            (when (and (color-p c1) (color-p c2))
-              (cond ((and p1 p2))
-                    (p1 (setf p2 (- 1 p1)))
-                    (p2 (setf p1 (- 1 p2)))
-                    (t (setf p1 0.5d0 p2 0.5d0)))
-              (let ((sum (+ p1 p2)))
-                (when (<= sum 0) (return-from parse-color-mix nil))
-                (let* ((w1 (/ p1 sum)) (w2 (/ p2 sum))
-                       (a1 (* (color-a c1) w1)) (a2 (* (color-a c2) w2))
-                       (a (+ a1 a2)))
-                  (if (<= a 0)
-                      +transparent+
-                      (flet ((mix (x y) (clamp-byte (/ (+ (* x a1) (* y a2)) a))))
-                        (make-color (mix (color-r c1) (color-r c2))
-                                    (mix (color-g c1) (color-g c2))
-                                    (mix (color-b c1) (color-b c2))
-                                    (* a (min 1 sum))))))))))))))
+            (flet ((mix (a b)
+                     (and (color-p a) (color-p b) (mix-colors a p1 b p2))))
+              (if (or (light-dark-p c1) (light-dark-p c2))
+                  ;; a mix for each scheme
+                  (let ((light (mix (resolve-scheme c1 nil) (resolve-scheme c2 nil)))
+                        (dark (mix (resolve-scheme c1 t) (resolve-scheme c2 t))))
+                    (and light dark (make-light-dark light dark)))
+                  (mix c1 c2)))))))))
 
 (defun parse-color (value &optional quirk)
   "The color of the component VALUE: a COLOR, :currentcolor, or NIL.
@@ -670,7 +725,13 @@ QUIRK: accept hex colors without # (quirks mode)."
                  ((string= name "light-dark")
                   (let ((parts (split-on-comma (fn-args value))))
                     (and (= (length parts) 2) (= (length (first parts)) 1)
-                         (parse-color (first (first parts))))))
+                         (= (length (second parts)) 1)
+                         (let ((light (parse-color (first (first parts))))
+                               (dark (parse-color (first (second parts)))))
+                           (and light dark
+                                (if (equalp light dark)
+                                    light
+                                    (make-light-dark light dark)))))))
                  (t (parse-color-function name (fn-args value))))))
         ((and quirk (or (token-number-p value) (token-dimension-p value)))
          (let ((text (serialize-component-values (list value))))
@@ -740,6 +801,11 @@ QUIRK: accept hex colors without # (quirks mode)."
               (t (return-from parse-gradient nil)))))
     (and (>= (length stops) 1)
          (make-gradient :kind kind :repeating repeating
+                        :prelude (and first-args
+                                      (format nil "~{~A~^ ~}"
+                                              (mapcar (lambda (v)
+                                                        (serialize-component-values (list v)))
+                                                      first-args)))
                         :args (parse-gradient-args kind first-args)
                         :stops (nreverse stops)))))
 
@@ -796,6 +862,33 @@ QUIRK: accept hex colors without # (quirks mode)."
                             (if (= r (ffloor r)) (round r) r)))
                       out)))
 
+(defun raw-string (values)
+  "The component VALUES (without whitespace between them, as the parsers of
+properties get them) separated by spaces, and commas followed by one."
+  (with-output-to-string (out)
+    (let ((first t))
+      (dolist (v values)
+        (cond ((eq v :ws))
+              ((eql v #\,) (write-char #\, out))
+              (t (unless first (write-char #\Space out))
+                 (serialize-component-values (list v) out)))
+        (setf first nil)))))
+
+(defun gradient-string (gradient)
+  "The CSS text of GRADIENT, as getComputedStyle gives it."
+  (let ((prelude (gradient-prelude gradient)))
+    (format nil "~:[~;repeating-~]~(~A~)-gradient(~@[~A, ~]~{~A~^, ~})"
+            (gradient-repeating gradient) (gradient-kind gradient)
+            (and prelude
+                 (not (and (eq (gradient-kind gradient) :linear)
+                           (member prelude '("to bottom" "180deg") :test #'string=)))
+                 prelude)
+            (mapcar (lambda (stop)
+                      (if (cdr stop)
+                          (concat (serialize-value (car stop)) " " (serialize-value (cdr stop)))
+                          (serialize-value (car stop))))
+                    (gradient-stops gradient)))))
+
 (defun serialize-value (value)
   "CSS text of a computed VALUE."
   (cond ((null value) "none")
@@ -808,7 +901,10 @@ QUIRK: accept hex colors without # (quirks mode)."
         ((css-url-p value) (format nil "url(\"~A\")" (css-url-string value)))
         ((stringp value) (format nil "\"~A\"" value))
         ((calc-p value) "calc()")
-        ((gradient-p value) "gradient")
+        ((gradient-p value) (gradient-string value))
+        ((and (consp value) (eq (car value) :raw))
+         ;; component values kept as written
+         (raw-string (cdr value)))
         ((consp value)
          (format nil "~{~A~^ ~}"
                  (loop for tail = value then (cdr tail)

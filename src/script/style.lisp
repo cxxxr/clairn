@@ -56,7 +56,8 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   (mapcar (lambda (d)
             (list (clairn.css:decl-name d)
                   (strip-ascii-whitespace
-                   (clairn.css:serialize-component-values (clairn.css:decl-value d)))
+                   (or (clairn.css:decl-text d)
+                       (clairn.css:serialize-component-values (clairn.css:decl-value d))))
                   (clairn.css:decl-important d)))
           declarations))
 
@@ -356,45 +357,60 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
            (= (length (remove-duplicates ordered :test #'string=)) 4)
            ordered))))
 
-(defun time-list (string)
-  "The times of a transition-duration or -delay value as the engine writes
-them (numbers of seconds): a list of strings such as \"0.3s\"."
-  (mapcar (lambda (part)
-            (let ((part (string-right-trim "," part)))
-              (cond ((string-suffix-p "px" part) (concat (subseq part 0 (- (length part) 2)) "s"))
-                    ((string-suffix-p "s" part) part)
-                    (t (concat part "s")))))
-          (split-ascii-whitespace string)))
-
-(defun name-list (string)
-  (mapcar (lambda (part) (string-trim "\"," part)) (split-ascii-whitespace string)))
+(defun split-list-value (string)
+  "The items of the comma-separated computed value STRING (commas inside
+parentheses do not separate)."
+  (let ((items '()) (depth 0) (start 0))
+    (loop for i from 0 below (length string)
+          for c = (char string i)
+          do (case c
+               (#\( (incf depth))
+               (#\) (decf depth))
+               (#\, (when (zerop depth)
+                      (push (strip-ascii-whitespace (subseq string start i)) items)
+                      (setf start (1+ i))))))
+    (push (strip-ascii-whitespace (subseq string start)) items)
+    (remove "" (nreverse items) :test #'string=)))
 
 (defun computed-time-shorthand (prefix value)
-  "transition / animation from the names, durations and delays that the
-style engine keeps (timing functions and the rest are not kept)."
-  (let ((names (name-list (funcall value (if (string= prefix "transition")
-                                             "transition-property"
-                                             "animation-name"))))
-        (durations (time-list (funcall value (concat prefix "-duration"))))
-        (delays (time-list (funcall value (concat prefix "-delay")))))
-    (flet ((nth-cyclic (list i) (if list (nth (mod i (length list)) list) "0s")))
-      (if (or (null names) (equal names '("none")))
-          (if (string= prefix "transition") "all" "none")
+  "transition / animation from their longhands, leaving out the parts
+that have their initial values, as Chrome does."
+  (let* ((transition (string= prefix "transition"))
+         (longhands (if transition
+                        '("transition-property" "transition-duration"
+                          "transition-timing-function" "transition-delay")
+                        '("animation-name" "animation-duration" "animation-timing-function"
+                          "animation-delay" "animation-iteration-count" "animation-direction"
+                          "animation-fill-mode" "animation-play-state")))
+         (defaults (if transition
+                       '("all" "0s" "ease" "0s")
+                       '("none" "0s" "ease" "0s" "1" "normal" "none" "running")))
+         (lists (mapcar (lambda (l) (split-list-value (funcall value l))) longhands))
+         (names (first lists)))
+    (flet ((nth-cyclic (list i default) (if list (nth (mod i (length list)) list) default)))
+      (if (null names)
+          (if transition "all" "none")
           (join-strings
-           (loop for name in names
-                 for i from 0
-                 collect (let ((duration (nth-cyclic durations i))
-                               (delay (nth-cyclic delays i)))
-                           (if (string= prefix "transition")
-                               (format nil "~A~@[ ~A~]~@[ ~A~]" name
-                                       (and (or (string/= duration "0s") (string/= delay "0s"))
-                                            duration)
-                                       (and (string/= delay "0s") delay))
-                               (format nil "~@[~A ~]~@[~A ~]~A"
-                                       (and (or (string/= duration "0s") (string/= delay "0s"))
-                                            duration)
-                                       (and (string/= delay "0s") delay)
-                                       name))))
+           (loop for i from 0 below (length names)
+                 collect
+                 (let* ((parts (loop for list in lists
+                                     for default in defaults
+                                     collect (nth-cyclic list i default)))
+                        (name (first parts))
+                        (duration (second parts))
+                        (delay (fourth parts))
+                        (out '()))
+                   (when (or (string/= duration "0s") (string/= delay "0s"))
+                     (push duration out))
+                   (loop for part in (cddr parts)
+                         for default in (cddr defaults)
+                         do (unless (string= part default) (push part out)))
+                   (setf out (nreverse out))
+                   (cond (transition
+                          (when (or (string/= name "all") (null out)) (push name out)))
+                         ((or (string/= name "none") (null out))
+                          (setf out (append out (list name)))))
+                   (join-strings out " ")))
            ", ")))))
 
 (defun computed-special-shorthand (name value)
@@ -422,6 +438,26 @@ VALUE: a function from a property name to its resolved value."
                (format nil "~A ~A ~A ~A ~A / ~A ~A ~A"
                        color image repeat attachment position
                        (if (string= size "auto auto") "auto" size) origin clip)))))
+      ((string= name "mask")
+       ;; each layer: image [position [/ size]] [repeat], leaving out initial values
+       (let ((lists (mapcar (lambda (p) (split-list-value (v p)))
+                            '("mask-image" "mask-position" "mask-size" "mask-repeat"))))
+         (join-strings
+          (loop for i from 0 below (length (first lists))
+                collect (destructuring-bind (image position size repeat)
+                            (mapcar (lambda (list) (or (nth i list) "")) lists)
+                          (let ((out '())
+                                (sized (not (plain-p size "auto" ""))))
+                            (unless (and (string= image "none")
+                                         (or sized (not (plain-p position "0% 0%" ""))
+                                             (not (plain-p repeat "repeat" ""))))
+                              (push image out))
+                            (when (or sized (not (plain-p position "0% 0%" "")))
+                              (push position out))
+                            (when sized (push (concat "/ " size) out))
+                            (unless (plain-p repeat "repeat" "") (push repeat out))
+                            (join-strings (nreverse out) " "))))
+          ", ")))
       ((string= name "list-style")
        (format nil "~A ~A ~A" (v "list-style-position") (v "list-style-image")
                (v "list-style-type")))
@@ -510,7 +546,9 @@ VALUE: a function from a property name to its resolved value."
        (let ((v (clairn.css:style-custom-property style name)))
          (cond ((null v) "")
                ((stringp v) v)
-               (t (strip-ascii-whitespace (clairn.css:serialize-component-values v))))))
+               (t (strip-ascii-whitespace
+                   (or (clairn.css:style-custom-property-text style name)
+                       (clairn.css:serialize-component-values v)))))))
       ((not (clairn.css:property-known-p name)) "")
       ((clairn.css:shorthand-longhands name)
        (computed-shorthand sd style name (clairn.css:shorthand-longhands name)))

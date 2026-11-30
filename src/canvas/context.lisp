@@ -21,7 +21,8 @@
   "The clairn.css color of STRING, or NIL when it is not a color."
   (let ((values (clairn.css:strip-ws (clairn.css:component-values-from-string string))))
     (and values (null (cdr values))
-         (let ((color (handler-case (clairn.css:parse-color (first values)) (error () nil))))
+         (let ((color (clairn.css:light-color
+                       (handler-case (clairn.css:parse-color (first values)) (error () nil)))))
            (cond ((eq color :currentcolor) (clairn.css::make-color 0 0 0 1))
                  ((clairn.css::color-p color) color)
                  (t nil))))))
