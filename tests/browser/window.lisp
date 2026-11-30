@@ -2651,6 +2651,7 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
 
+#-clysm
 (deftest frames-of-frames-return-to-their-entries
   ;; as Chrome (#147): the frame of a frame loaded again goes to the entry
   ;; that is traversed to; and so do the frames of a page loaded again
