@@ -221,8 +221,8 @@ and every frame below it, breadth first (no recursion)."
     (and window
          (eq (shadow-including-root node) (window-document window)))))
 
-(defun invalidate (kind node)
-  (funcall (host-invalidate (window-host *window*)) kind node))
+(defun invalidate (kind node &optional detail)
+  (funcall (host-invalidate (window-host *window*)) kind node detail))
 
 (defun dom-mutated (window kind node details)
   (incf (window-version window))
@@ -241,7 +241,7 @@ and every frame below it, breadth first (no recursion)."
          (when (live-ranges window) (ranges-node-inserted node child))
          (when (or (not (document-fragment-p node)) (getf (node-plist node) :shadow-mode))
            (when (in-main-document-p node)
-             (invalidate :tree node)
+             (invalidate :tree node child)
              (unless (wdata :moving window) (node-connected child))))
          (when (and (text-p child) (element-p node))
            (text-parent-changed node))
@@ -261,7 +261,7 @@ and every frame below it, breadth first (no recursion)."
          (when (live-ranges window)
            (ranges-node-removed node child (second details)))
          (when (in-main-document-p node)
-           (invalidate :tree node)
+           (invalidate :tree node child)
            (unless (wdata :moving window) (node-disconnected child)))
          (when (and (text-p child) (element-p node))
            (text-parent-changed node))))
@@ -459,7 +459,7 @@ streams, its promises) still settles."
       (hide-popover element :focus-previous t :fire-events t))
     (when connected
       (unless (equal old new)
-        (funcall (host-invalidate (window-host *window*)) :attribute element name))
+        (funcall (host-invalidate (window-host *window*)) :attribute element name old))
       (let ((local (element-local-name element)))
         (cond ((or (string= local "link") (string= local "style"))
                (when (member name '("href" "rel" "media" "disabled" "type") :test #'string=)

@@ -314,7 +314,8 @@
                (:file "borders")
                (:file "small-caps")
                (:file "image-alt")
-               (:file "quirks")))
+               (:file "quirks")
+               (:file "has-restyle")))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.

@@ -30,52 +30,406 @@
 (defvar *incremental-restyle* t
   "When true, only the subtrees that changed get their styles computed again.")
 
+(defparameter *restyle-roots-limit* 400
+  "With more subtrees to restyle than this, the whole document is restyled.")
+
 (defvar *verify-incremental-restyle* nil
   "Debugging: after an incremental restyle, do the full one too and report differences.")
 
+;;; ---- :has()
+;;;
+;;; A selector with :has() makes the style of an element (its anchor)
+;;; depend on the elements after it (its descendants, or its later
+;;; siblings).  Each :has() of the sheets is kept as a HAS-USE: what its
+;;; argument looks at, and the simple selectors of the compound it is in.
+;;; A change that no argument looks at changes no :has(); after another,
+;;; the ancestors (and the siblings before them) that may be an anchor of
+;;; the :has() get their styles computed again.  When the anchors cannot be
+;;; told (a :has() inside another pseudo-class, or in a compound without a
+;;; name), it is the whole document.
+
+(defstruct (has-use (:constructor make-has-use ()))
+  ;; the names that the argument looks at
+  (classes '()) (ids '()) (attributes '()) (tags '())
+  ;; the argument has a compound without a name (e.g. :not(:empty)), or
+  ;; looks at the position among the siblings (:empty, :nth-child(), + or ~)
+  (anywhere nil) (structural nil)
+  ;; it looks at states (:hover, :checked...), at attributes through pseudo-classes
+  (state nil) (attribute-state nil)
+  ;; it starts with + or ~: the anchor is a sibling before
+  (sibling nil)
+  ;; the anchor's compound: (tag classes id attributes), or :UNKNOWN
+  (anchor :unknown))
+
+(defparameter *structural-pseudo-classes*
+  '("empty" "first-child" "last-child" "only-child" "nth-child" "nth-last-child"
+    "first-of-type" "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type"))
+
+(defparameter *logical-pseudo-classes* '("not" "is" "where" "matches" "any" "-webkit-any"))
+
+(defparameter *pure-state-pseudo-classes*
+  '("hover" "focus" "focus-visible" "focus-within" "active")
+  "The pseudo-classes that look at no attribute.")
+
+(defun has-note-pseudo-class (use name)
+  (cond ((member name *structural-pseudo-classes* :test #'string=)
+         (setf (has-use-structural use) t))
+        ((member name *logical-pseudo-classes* :test #'string=))
+        ((member name *pure-state-pseudo-classes* :test #'string=)
+         (setf (has-use-state use) t))
+        (t (setf (has-use-state use) t (has-use-attribute-state use) t))))
+
+(defun has-opener-p (token)
+  (or (eql token #\() (and (consp token) (eq (car token) :function))))
+
+(defun has-ident (token)
+  (and (consp token) (eq (car token) :ident) (cdr token)))
+
+(defun has-hash-p (token)
+  (and (consp token) (member (car token) '(:hash :id))))
+
+(defun has-compound-end-p (token)
+  (or (eq token :ws) (member token '(#\> #\+ #\~ #\, #\{ #\} #\;))))
+
+(defun has-attribute-name (tokens i)
+  "The name of the attribute selector whose [ is at I in TOKENS, or NIL."
+  (let ((k (1+ i)) (n (length tokens)))
+    (when (and (< k n) (eq (svref tokens k) :ws)) (incf k))
+    (let ((name (and (< k n) (has-ident (svref tokens k)))))
+      (and name (ascii-downcase name)))))
+
+(defun parse-has-argument (use tokens start)
+  "Note in USE what the argument of the :has( before START looks at.  The
+index after its ), or NIL when it is not closed."
+  (let ((n (length tokens)) (depth 1) (bracket nil)
+        (relative-start t) (compound-empty t) (compound-key nil))
+    (flet ((end-compound ()
+             (when (and (not compound-empty) (not compound-key))
+               (setf (has-use-anywhere use) t))
+             (setf compound-empty t compound-key nil))
+           (part (key)
+             (when (= depth 1)
+               (setf compound-empty nil)
+               (when key (setf compound-key t)))))
+      (loop for j from start below n
+            do (let ((token (svref tokens j))
+                     (previous (svref tokens (1- j))))
+                 (cond
+                   (bracket (when (eql token #\]) (setf bracket nil)))
+                   ((has-opener-p token)
+                    (when (and (consp token) (eql previous #\:))
+                      (has-note-pseudo-class use (ascii-downcase (cdr token))))
+                    (part nil)
+                    (incf depth))
+                   ((eql token #\))
+                    (decf depth)
+                    (when (zerop depth)
+                      (end-compound)
+                      (return-from parse-has-argument (1+ j))))
+                   ((eql token #\[)
+                    (let ((name (has-attribute-name tokens j)))
+                      (when name (push name (has-use-attributes use))))
+                    (part t)
+                    (setf bracket t))
+                   ((has-hash-p token)
+                    (push (cdr token) (has-use-ids use))
+                    (part t))
+                   ((has-ident token)
+                    (cond ((eql previous #\.)
+                           (push (cdr token) (has-use-classes use))
+                           (part t))
+                          ((eql previous #\:)
+                           (has-note-pseudo-class use (ascii-downcase (cdr token)))
+                           (part nil))
+                          (t
+                           ;; a type selector (or a word in :nth-child(): one more name)
+                           (push (ascii-downcase (cdr token)) (has-use-tags use))
+                           (part t))))
+                   ((/= depth 1))
+                   ((or (eql token #\+) (eql token #\~))
+                    (end-compound)
+                    (if relative-start
+                        (setf (has-use-sibling use) t)
+                        (setf (has-use-structural use) t)))
+                   ((eql token #\>) (end-compound))
+                   ((eq token :ws) (unless compound-empty (end-compound)))
+                   ((eql token #\,) (end-compound) (setf relative-start t))
+                   ((member token '(#\: #\.)))
+                   (t (part nil)))
+                 (unless (or (eq token :ws) (eql token #\,) (/= depth 1))
+                   (setf relative-start nil))))
+      nil)))
+
+(defun has-close (tokens i)
+  "The index of the ) that closes the opener at I in TOKENS, or NIL."
+  (let ((depth 0))
+    (loop for k from i below (length tokens)
+          do (let ((token (svref tokens k)))
+               (cond ((has-opener-p token) (incf depth))
+                     ((eql token #\))
+                      (decf depth)
+                      (when (zerop depth) (return k))))))))
+
+(defun has-compound-start (tokens start end)
+  "The start of the last compound of TOKENS from START below END."
+  (let ((depth 0))
+    (loop for k downfrom (1- end) to start
+          do (let ((token (svref tokens k)))
+               (cond ((eql token #\)) (incf depth))
+                     ((has-opener-p token) (decf depth))
+                     ((and (zerop depth) (has-compound-end-p token))
+                      (return-from has-compound-start (1+ k))))))
+    start))
+
+(defun parse-has-anchor (tokens start end)
+  "The (tag classes id attributes) of the compound of TOKENS from START
+below END, or :UNKNOWN when it has none of them.  (Those in :is() and
+:where() of one selector count: those of its last compound.)"
+  (let ((tag nil) (classes '()) (id nil) (attributes '()) (i start))
+    (loop while (< i end)
+          do (let ((token (svref tokens i))
+                   (previous (and (> i start) (svref tokens (1- i)))))
+               (cond ((has-opener-p token)
+                      (let ((close (or (has-close tokens i) end)))
+                        (when (and (consp token) (eql previous #\:)
+                                   (member (ascii-downcase (cdr token))
+                                           '("is" "where" "matches" "any" "-webkit-any")
+                                           :test #'string=)
+                                   (not (find #\, tokens :start (1+ i) :end close)))
+                          (let ((inner (parse-has-anchor
+                                        tokens (has-compound-start tokens (1+ i) close) close)))
+                            (unless (eq inner :unknown)
+                              (destructuring-bind (tag-1 classes-1 id-1 attributes-1) inner
+                                (setf tag (or tag tag-1) id (or id id-1)
+                                      classes (append classes-1 classes)
+                                      attributes (append attributes-1 attributes))))))
+                        (setf i close)))
+                     ((eql token #\[)
+                      (let ((name (has-attribute-name tokens i)))
+                        (when name (push name attributes)))
+                      (setf i (or (position #\] tokens :start i :end end) end)))
+                     ((has-hash-p token) (setf id (cdr token)))
+                     ((has-ident token)
+                      (cond ((eql previous #\.) (push (cdr token) classes))
+                            ((= i start) (setf tag (ascii-downcase (cdr token))))))))
+             (incf i))
+    (if (or tag classes id attributes)
+        (list tag classes id attributes)
+        :unknown)))
+
+(defun parse-has-use (tokens i)
+  "The HAS-USE of the :has( at I in TOKENS; NIL when it is not in a
+selector (selector() of @supports) or is not closed."
+  (let* ((use (make-has-use))
+         (end (parse-has-argument use tokens (1+ i)))
+         (n (length tokens)))
+    (when end
+      ;; the anchor: the compound around ":has(...)"; or, when that has no
+      ;; name and is all the argument of :not(), :is() or :where(), the one
+      ;; around that
+      (let ((at i))
+        (loop
+          (let ((from at) (to end) (opener nil))
+            (let ((depth 0))
+              (loop for k downfrom (1- at) to 0
+                    do (let ((token (svref tokens k)))
+                         (cond ((eql token #\)) (incf depth))
+                               ((has-opener-p token)
+                                (when (zerop depth) (setf opener k) (return))
+                                (decf depth))
+                               ((and (zerop depth) (has-compound-end-p token)) (return))))
+                       (setf from k)))
+            (let ((depth 0))
+              (loop while (< to n)
+                    do (let ((token (svref tokens to)))
+                         (cond ((has-opener-p token) (incf depth))
+                               ((eql token #\)) (when (zerop depth) (return)) (decf depth))
+                               ((and (zerop depth) (has-compound-end-p token)) (return))))
+                       (incf to)))
+            ;; (the ":" before "has(" ends nothing: it is in the range)
+            (let ((anchor (parse-has-anchor tokens from to))
+                  (function (and opener (consp (svref tokens opener))
+                                 (ascii-downcase (cdr (svref tokens opener))))))
+              (cond ((not (eq anchor :unknown))
+                     (setf (has-use-anchor use) anchor)
+                     (return))
+                    ((equal function "selector") ; (@supports selector(:has(...)))
+                     (return-from parse-has-use nil))
+                    ((and (member function '("not" "is" "where" "matches") :test #'equal)
+                          (= from (1+ opener)) (< to n) (eql (svref tokens to) #\)))
+                     (setf at opener end (1+ to)))
+                    (t (return)))))))
+      use)))
+
+(defun has-index (uses)
+  "The HAS-USEs whose argument looks at a name, by the name: a vector of
+four EQUAL hash tables (classes, ids, attributes, tags)."
+  (let ((index (vector (make-hash-table :test 'equal) (make-hash-table :test 'equal)
+                       (make-hash-table :test 'equal) (make-hash-table :test 'equal))))
+    (dolist (use uses)
+      (loop for names in (list (has-use-classes use) (has-use-ids use)
+                               (has-use-attributes use) (has-use-tags use))
+            for table across index
+            do (dolist (name names) (pushnew use (gethash name table)))))
+    index))
+
 (defun sheet-features (page)
-  "What the selectors of PAGE's sheets use, as a plist: :has, :siblings, :focus-within."
+  "What the selectors of PAGE's sheets use, as a plist: :has (the HAS-USEs
+and their index: (uses . index)), :siblings, :focus-within."
   (or (getf (page-data page) :sheet-features)
-      (let ((has nil) (siblings nil) (focus-within nil))
+      (let ((uses '()) (siblings nil) (focus-within nil))
         (dolist (sheet (clairn.css:engine-sheets (page-engine page)))
           (let ((tokens (clairn.css:stylesheet-tokens sheet)))
-            (loop for token across tokens
-                  do (cond ((or (eql token #\+) (eql token #\~)) (setf siblings t))
-                           ((consp token)
-                            (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
-                                   (setf has t))
-                                  ((and (eq (car token) :ident)
-                                        (equal (cdr token) "focus-within"))
-                                   (setf focus-within t))))))))
+            (loop for i from 0 below (length tokens)
+                  do (let ((token (svref tokens i)))
+                       (cond ((or (eql token #\+) (eql token #\~)) (setf siblings t))
+                             ((consp token)
+                              (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
+                                     (let ((use (parse-has-use tokens i)))
+                                       (when use (push use uses))))
+                                    ((and (eq (car token) :ident)
+                                          (equal (cdr token) "focus-within"))
+                                     (setf focus-within t)))))))))
         (setf (getf (page-data page) :sheet-features)
-              (list :known t :has has :siblings siblings :focus-within focus-within)))))
+              (list :known t :has (and uses (cons uses (has-index uses)))
+                    :siblings siblings :focus-within focus-within)))))
 
-(defun note-restyle-root (page kind node)
-  "Remember that the styles under NODE may have changed; or make the whole document dirty."
+(defun has-lower (name)
+  (if (find-if (lambda (c) (char<= #\A c #\Z)) name) (ascii-downcase name) name))
+
+(defun has-subtree-uses (index root)
+  "The HAS-USEs whose argument looks at a name of an element of the subtree of ROOT."
+  (let ((found '()))
+    (flet ((element (e)
+             (flet ((add (name table)
+                      (dolist (use (gethash name (svref index table)))
+                        (pushnew use found))))
+               (add (has-lower (clairn.dom:element-local-name e)) 3)
+               (dolist (class (clairn.dom:element-class-list e)) (add class 0))
+               (let ((id (clairn.dom:element-id e))) (when id (add id 1)))
+               (dolist (a (clairn.dom:element-attributes e))
+                 (add (has-lower (clairn.dom:attr-name a)) 2)))))
+      (when (clairn.dom:element-p root) (element root))
+      (clairn.dom:do-descendants (d root)
+        (when (clairn.dom:element-p d) (element d))))
+    found))
+
+(defun has-touched (page has kind node detail old)
+  "The HAS-USEs (of HAS, from SHEET-FEATURES) whose argument may match
+otherwise after the change KIND of NODE (see PAGE-INVALIDATE)."
+  (destructuring-bind (uses . index) has
+    (case kind
+      (:attribute
+       (let* ((name (has-lower detail))
+              (quirks (eq (clairn.dom:document-mode (page-document page)) :quirks))
+              (changed-classes
+                (and (string= name "class") (not quirks)
+                     (let ((new (clairn.dom:element-class-list node))
+                           (old (and old (split-ascii-whitespace old))))
+                       (append (set-difference new old :test #'string=)
+                               (set-difference old new :test #'string=)))))
+              (ids (and (string= name "id") (not quirks)
+                        (remove nil (list old (clairn.dom:element-id node))))))
+         (remove-if-not
+          (lambda (use)
+            (or (has-use-attribute-state use)
+                (member name (has-use-attributes use) :test #'string=)
+                (cond ((string= name "class")
+                       (and (has-use-classes use)
+                            (or quirks
+                                (intersection changed-classes (has-use-classes use)
+                                              :test #'string=))))
+                      ((string= name "id")
+                       (and (has-use-ids use)
+                            (or quirks
+                                (intersection ids (has-use-ids use) :test #'string=)))))))
+          uses)))
+      (:state (remove-if-not #'has-use-state uses))
+      (:tree
+       (if (null detail)
+           uses
+           (union (remove-if-not (lambda (use) (or (has-use-anywhere use)
+                                                   (has-use-structural use)))
+                                 uses)
+                  (has-subtree-uses index detail))))
+      (t uses))))
+
+(defun has-anchor-p (anchor element)
+  "False when ELEMENT cannot match the compound ANCHOR (of a HAS-USE)."
+  (destructuring-bind (tag classes id attributes) anchor
+    (and (or (null tag) (ascii-equal tag (clairn.dom:element-local-name element)))
+         (or (null id)
+             (let ((own (clairn.dom:element-id element))) (and own (ascii-equal id own))))
+         (let ((own (clairn.dom:element-class-list element)))
+           (every (lambda (class) (member class own :test #'ascii-equal)) classes))
+         (every (lambda (name)
+                  (find name (clairn.dom:element-attributes element)
+                        :key #'clairn.dom:attr-name :test #'ascii-equal))
+                attributes))))
+
+(defun has-anchors (page has kind node detail old)
+  "The elements whose :has() may match otherwise after the change KIND of
+NODE; :ALL when they cannot be told."
+  (let ((touched (has-touched page has kind node detail old)))
+    (cond ((null touched) '())
+          ((some (lambda (use) (eq (has-use-anchor use) :unknown)) touched) :all)
+          (t
+           (let ((anchors (mapcar #'has-use-anchor touched))
+                 (sibling (some #'has-use-sibling touched))
+                 (found '()))
+             (flet ((check (e)
+                      (when (some (lambda (anchor) (has-anchor-p anchor e)) anchors)
+                        (push e found))))
+               ;; (NODE itself too: the parent of a child inserted or removed)
+               (do ((e node (clairn.dom:node-parent e)))
+                   ((not (clairn.dom:element-p e)))
+                 (check e)
+                 (when sibling
+                   (do ((s (clairn.dom:previous-element-sibling e)
+                           (clairn.dom:previous-element-sibling s)))
+                       ((null s))
+                     (check s)))))
+             found)))))
+
+(defun note-restyle-root (page kind node &optional detail old)
+  "Remember that the styles under NODE may have changed; or make the whole
+document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
   (let* ((document (page-document page))
          (features (and *incremental-restyle* (page-engine page) (sheet-features page)))
          ;; (a change of a style alone, of an animation or of the style
          ;; attribute, changes what no selector matches: only the styles
          ;; under the element, whatever :has() and the siblings do)
-         (style-only (eq kind :style))
-         (root (and features (or style-only (not (getf features :has)))
-                    (clairn.dom:element-p node)
-                    (not (and (eq kind :state) (getf features :focus-within)))
-                    (if (and (not (member kind '(:tree :style))) (getf features :siblings))
-                        ;; the siblings after it may depend on it
-                        (let ((parent (clairn.dom:node-parent node)))
-                          (cond ((clairn.dom:element-p parent) parent)
-                                ((clairn.dom:document-fragment-p parent) node)
-                                (t nil)))
-                        node))))
-    (cond ((or (null root) (page-style-dirty page)
-               (eq root (clairn.dom:document-element document))
-               (> (length (getf (page-data page) :restyle-roots)) 40))
-           ;; (only styles are to be computed again: see PAGE-FLUSH)
-           (unless (page-style-dirty page)
-             (setf (getf (page-data page) :style-dirty-by-roots) t))
-           (setf (page-style-dirty page) t))
-          (t (pushnew root (getf (page-data page) :restyle-roots))))))
+         (has (and features (not (eq kind :style)) (getf features :has)))
+         (anchors (and has (has-anchors page has kind node detail old))))
+    (flet ((root-of (node kind)
+             (when (and (eq kind :tree) (clairn.dom:document-fragment-p node))
+               ;; (the children of a shadow root: the styles under its host)
+               (setf node (clairn.dom:document-fragment-host node)))
+             (and features (not (eq anchors :all))
+                  (clairn.dom:element-p node)
+                  (not (and (eq kind :state) (getf features :focus-within)))
+                  (if (and (not (member kind '(:tree :style))) (getf features :siblings))
+                      ;; the siblings after it may depend on it
+                      (let ((parent (clairn.dom:node-parent node)))
+                        (cond ((clairn.dom:element-p parent) parent)
+                              ((clairn.dom:document-fragment-p parent) node)
+                              (t nil)))
+                      node)))
+           (note (root)
+             (cond ((or (null root) (page-style-dirty page)
+                        (eq root (clairn.dom:document-element document))
+                        (>= (length (getf (page-data page) :restyle-roots))
+                            *restyle-roots-limit*))
+                    ;; (only styles are to be computed again: see PAGE-FLUSH)
+                    (unless (page-style-dirty page)
+                      (setf (getf (page-data page) :style-dirty-by-roots) t))
+                    (setf (page-style-dirty page) t))
+                   (t (pushnew root (getf (page-data page) :restyle-roots))))))
+      (note (root-of node kind))
+      (when (listp anchors)
+        (dolist (anchor anchors)
+          ;; (the anchor's style, and those of the siblings after it)
+          (note (root-of anchor :attribute)))))))
 
 (defun restyle-roots (page)
   "Compute again the styles under the recorded roots.  True when a style changed."
@@ -84,8 +438,9 @@
 
 (defun restyle-roots-1 (page)
   (let ((roots (getf (page-data page) :restyle-roots))
-         (document (page-document page))
-         (changed nil))
+        (set (make-hash-table :test 'eq))
+        (document (page-document page))
+        (changed nil))
     (setf (getf (page-data page) :restyle-roots) nil)
     (flet ((in-document-p (node)
              (loop
@@ -95,11 +450,14 @@
                              (clairn.dom:document-fragment-host root))
                         (setf node (clairn.dom:document-fragment-host root)))
                        (t (return nil))))))
-           (inside-p (node other)
-             (and (not (eq node other)) (clairn.dom:contains-p other node))))
+           (inside-other-p (node)
+             (do ((p (clairn.dom:node-parent node) (clairn.dom:node-parent p)))
+                 ((null p) nil)
+               (when (gethash p set) (return t)))))
       (dolist (root roots)
-        (when (and (in-document-p root)
-                   (notany (lambda (other) (inside-p root other)) roots))
+        (setf (gethash root set) t))
+      (dolist (root roots)
+        (when (and (in-document-p root) (not (inside-other-p root)))
           (when (clairn.css:style-subtree (page-engine page) root)
             (setf changed t)))))
     (when *verify-incremental-restyle*
@@ -168,7 +526,8 @@
       (member name *rendered-attributes* :test #'string=)
       (gethash name (selector-attributes page))))
 
-(defun page-invalidate (page kind node &optional detail)
+(defun page-invalidate (page kind node &optional detail old)
+  "The page changed (see the invalidate of CLAIRN.SCRIPT:HOST): note what is to be done again."
   (when (and (eq kind :attribute) (not (attribute-rendered-p page node detail)))
     (return-from page-invalidate nil))
   (when (and *trace-invalidate* (not (page-style-dirty page)) (not (page-layout-dirty page)))
@@ -178,7 +537,7 @@
      (remf (page-data page) :selector-attributes)
      (remf (page-data page) :sheet-features))
     ((:text :control :image) (setf (page-layout-dirty page) t)) ; (:image: a lazy one is fetched)
-    (:tree (note-restyle-root page kind node)
+    (:tree (note-restyle-root page kind node detail)
      (setf (page-layout-dirty page) t))
     ((:attribute :state :style)
      (note-restyle-root page
@@ -186,7 +545,7 @@
                                  (not (gethash "style" (selector-attributes page))))
                             :style
                             kind)
-                        node))
+                        node detail old))
     (:scroll (setf (page-paint-dirty page) t)   ; a scroll container scrolled
      (note-scroll-timelines page))
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
@@ -848,7 +1207,8 @@ smooth scroll (a page that no window runs scripts in)."
                        (when (page-boxes page)
                          (clairn.layout:apply-sticky-positions
                           (page-boxes page) (page-scroll-y page) (page-scroll-x page)))))
-     :invalidate (lambda (kind node &optional detail) (page-invalidate page kind node detail))
+     :invalidate (lambda (kind node &optional detail old)
+                   (page-invalidate page kind node detail old))
      :load-style-sheets (lambda () (unless (page-flushing page) (page-load-sheets page)))
      :element-rect (lambda (element)
                      ;; (the style sheets, for the elements of an inline <svg>)

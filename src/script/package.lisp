@@ -102,9 +102,11 @@ nothing, so that a window works without a browser."
   ;; (): the style sheets of the document that are to be loaded are loaded
   ;; now (a parser-inserted classic script waits for them)
   (load-style-sheets (lambda ()))
-  ;; (kind node &optional detail): the page changed.  KIND: :tree :style :text
-  ;; :sheets :state :control :viewport :scroll, and :attribute (DETAIL: its name)
-  (invalidate (lambda (kind node &optional detail) (declare (ignore kind node detail))))
+  ;; (kind node &optional detail old): the page changed.  KIND: :tree (NODE:
+  ;; the parent, DETAIL: the child inserted or removed, when known) :style
+  ;; :text :sheets :state :control :viewport :scroll, and :attribute
+  ;; (DETAIL: its name, OLD: the value before)
+  (invalidate (lambda (kind node &optional detail old) (declare (ignore kind node detail old))))
   ;; (element) -> x y width height of the border box, in page coordinates
   ;; (the viewport position plus the scroll: a box inside a fixed box
   ;; moves down with the scroll)
