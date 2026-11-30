@@ -295,7 +295,8 @@ vector of the arguments."
   (make-native-function (js-string name) arity
                         (lambda (fn this argc a0 a1 a2 a3 rest)
                           (declare (ignore fn))
-                          (funcall function this (collect-args argc a0 a1 a2 a3 rest)))))
+                          (funcall function this (collect-args argc a0 a1 a2 a3 rest)))
+                        :frame nil))
 
 (defun define-method (object name arity function)
   "Define the method NAME of OBJECT; FUNCTION as for MAKE-FUNCTION."
@@ -312,13 +313,15 @@ SETTER: (lambda (this value)) or NIL."
                        (make-native-function (concatenate 'string "get " name) 0
                                              (lambda (fn this argc a0 a1 a2 a3 rest)
                                                (declare (ignore fn argc a0 a1 a2 a3 rest))
-                                               (funcall getter this))))
+                                               (funcall getter this))
+                                             :frame nil))
                   (and setter
                        (make-native-function (concatenate 'string "set " name) 1
                                              (lambda (fn this argc a0 a1 a2 a3 rest)
                                                (declare (ignore fn argc a1 a2 a3 rest))
                                                (funcall setter this a0)
-                                               :undefined)))
+                                               :undefined)
+                                             :frame nil))
                   (logior +attr-configurable+ +attr-enumerable+))))
 
 ;;; ---- host objects
@@ -512,6 +515,8 @@ functions on the unused part of the call stack, a pending exception value):
 they would keep a realm alive that the embedder has let go of."
   (let ((vm *vm*))
     (fill (vm-stack vm) nil :start (min (max 0 (vm-depth vm)) (length (vm-stack vm))))
+    (fill (vm-receivers vm) :undefined
+          :start (min (max 0 (vm-depth vm)) (length (vm-receivers vm))))
     (when (zerop (vm-depth vm))
       (setf (vm-exception vm) nil
             (vm-new-target vm) :undefined

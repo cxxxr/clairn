@@ -136,6 +136,47 @@
       (is-equal (format nil "Error: q~%    at s.js:1:1")
                 (stack "Error('q').stack")))))
 
+(deftest api-error-stack-frames
+  ;; the calls of built-in functions are frames, and V8 names a method call
+  ;; by the type of its receiver; Function.prototype.call adds none
+  (let ((realm (make-realm)))
+    (flet ((stack (text)
+             (with-realm (realm)
+               (lisp-string
+                (evaluate (concatenate 'string "try { " text " } catch (e) { e.stack }")
+                          :name "s.js")))))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'y')~%    at s.js:1:26~%    at Array.map (<anonymous>)~%    at s.js:1:11")
+                (stack "[1].map(() => null.y)"))
+      (is-equal (format nil "TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))~%    at new Map (<anonymous>)~%    at s.js:1:7")
+                (stack "new Map(5)"))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'y')~%    at Object.h [as g] (s.js:1:39)~%    at s.js:1:47")
+                (stack "var o = {g: function h() { null.y }}; o.g()"))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'y')~%    at A.m (s.js:1:28)~%    at s.js:1:43")
+                (stack "class A { m() { null.y } }; new A().m()"))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'y')~%    at Number.<anonymous> (s.js:1:27)~%    at s.js:1:32")
+                (stack "(function () { null.y }).call(5)"))
+      (is-equal (format nil "TypeError: Cannot read properties of null (reading 'y')~%    at get x (s.js:1:38)~%    at JSON.stringify (<anonymous>)~%    at s.js:1:12")
+                (stack "JSON.stringify({get x() { null.y }})")))))
+
+(deftest api-error-positions
+  ;; where V8 reports an assignment to a constant and a value that is not iterable
+  (let ((realm (make-realm)))
+    (flet ((stack (text)
+             (with-realm (realm)
+               (lisp-string
+                (evaluate (concatenate 'string "try { " text " } catch (e) { e.stack }")
+                          :name "s.js")))))
+      (is-equal (format nil "TypeError: Assignment to constant variable.~%    at s.js:1:22")
+                (stack "const c = 1; c = 2"))
+      (is-equal (format nil "TypeError: Assignment to constant variable.~%    at s.js:1:21")
+                (stack "const c = 1; c++"))
+      (is-equal (format nil "TypeError: o.x is not iterable~%    at s.js:1:35")
+                (stack "var o = {}; for (var v of o.x) ;"))
+      (is-equal (format nil "TypeError: 5 is not iterable~%    at s.js:1:17")
+                (stack "var [a] = 5"))
+      (is-equal (format nil "TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function~%    at s.js:1:12")
+                (stack "Math.max(...5)")))))
+
 (deftest api-host-objects
   (with-fresh-realm (realm)
     (let* ((node (define-host-class realm "Node"))

@@ -564,7 +564,8 @@
       ((some (lambda (e) (eq (car e) :spread)) elements)
        (let ((fns (mapcar (lambda (e)
                             (case (car e)
-                              (:spread (cons :spread (compile-expr (second e))))
+                              (:spread (list* :spread (compile-expr (second e))
+                                              (iterable-site (second e))))
                               (:hole (cons :hole nil))
                               (t (cons :value (compile-expr e)))))
                           elements)))
@@ -574,7 +575,8 @@
                (ecase (car f)
                  (:value (vector-push-extend (funcall (the function (cdr f)) env) out))
                  (:hole (vector-push-extend '%hole out))
-                 (:spread (iterate-to-vector (funcall (the function (cdr f)) env) out))))
+                 (:spread (iterate-to-vector (funcall (the function (cadr f)) env) out
+                                             (cddr f)))))
              (let ((v (make-array (length out))))
                (replace v out)
                (%make-array (realm-array-shape realm) +no-slots+ v (length v)))))))
@@ -1073,8 +1075,9 @@ loop, so that neither compiling nor running it recurses along the chain."
     (cond
       ((string= op "=") (compile-simple-assign target value-node (node-position node)))
       ((member op '("&&=" "||=" "??=") :test #'string=)
-       (compile-logical-assign op target value-node))
-      (t (compile-compound-assign (subseq op 0 (1- (length op))) target value-node)))))
+       (compile-logical-assign op target value-node (node-position node)))
+      (t (compile-compound-assign (subseq op 0 (1- (length op))) target value-node
+                                  (node-position node))))))
 
 (defun put-with-object (object key value strict)
   "PutValue on a reference into a with-object resolved earlier."
@@ -1104,7 +1107,7 @@ then throw a ReferenceError."
          (cond
            (reference
             ;; the with-object is determined before the value is computed
-            (let ((set (compile-id-set target))
+            (let ((set (let ((*set-position* assign-position)) (compile-id-set target)))
                   (key (name-key name)))
               (declare (function set reference))
               (lambda (env)
@@ -1121,7 +1124,7 @@ then throw a ReferenceError."
               (depth-lambda ((var-depth var *cscope*) e)
                 (setf (svref e i) (funcall value env)))))
            (t
-            (let ((set (compile-id-set target)))
+            (let ((set (let ((*set-position* assign-position)) (compile-id-set target))))
               (declare (function set))
               (lambda (env) (funcall set env (funcall value env))))))))
       (:member
@@ -1193,15 +1196,16 @@ then throw a ReferenceError."
              (funcall bind env v)
              v)))))))
 
-(defun compile-reference (target)
+(defun compile-reference (target &optional position)
   "For compound assignments and updates.  Two closures: (lambda (env))
 evaluating the target once and returning a `place' object, and functions
-GET (lambda (env place)) and SET (lambda (env place value)) on it."
+GET (lambda (env place)) and SET (lambda (env place value)) on it.
+POSITION: that of the operator (see *SET-POSITION*)."
   (let ((strict (strict-p)))
     (ecase (car target)
       (:id
        (let ((get (compile-id-get target))
-             (set (compile-id-set target))
+             (set (let ((*set-position* position)) (compile-id-set target)))
              (reference (compile-id-reference target))
              (key (name-key (second target))))
          (declare (function get set))
@@ -1284,7 +1288,7 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                  (lambda (env place value) (declare (ignore env))
                    (super-set (second place) (first place) (third place) value strict))))))))
 
-(defun compile-compound-assign (op target value-node)
+(defun compile-compound-assign (op target value-node &optional position)
   (let ((f (binary-function op))
         (value (compile-expr value-node)))
     (declare (function f value))
@@ -1302,7 +1306,7 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                 (lambda (env)
                   (let ((old (svref env i)))
                     (setf (svref env i) (funcall f old (funcall value env)))))))
-          (multiple-value-bind (place get set) (compile-reference target)
+          (multiple-value-bind (place get set) (compile-reference target position)
             (declare (function place get set))
             (lambda (env)
               (let* ((p (funcall place env))
@@ -1311,12 +1315,12 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                 (funcall set env p new)
                 new)))))))
 
-(defun compile-logical-assign (op target value-node)
+(defun compile-logical-assign (op target value-node &optional position)
   (let ((value (if (eq (car target) :id)
                    (compile-named-expr value-node (if (stringp (second target)) (second target) ""))
                    (compile-expr value-node))))
     (declare (function value))
-    (multiple-value-bind (place get set) (compile-reference target)
+    (multiple-value-bind (place get set) (compile-reference target position)
       (declare (function place get set))
       (cond ((string= op "&&=")
              (lambda (env)
@@ -1365,7 +1369,8 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                         (let ((n (to-numeric old)))
                           (setf (svref env i) (js-increment n delta))
                           n))))))
-          (multiple-value-bind (place get set) (compile-reference target)
+          (multiple-value-bind (place get set)
+              (compile-reference target (and (not prefix) (node-position node)))
             (declare (function place get set))
             (lambda (env)
               (let* ((p (funcall place env))
@@ -1376,8 +1381,9 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
 
 ;;; ---- calls
 
-(defun iterate-to-vector (iterable out)
-  "Push the values that ITERABLE yields onto the adjustable vector OUT."
+(defun iterate-to-vector (iterable out &optional site)
+  "Push the values that ITERABLE yields onto the adjustable vector OUT.
+SITE: see THROW-NOT-ITERABLE."
   (if (and (js-array-p iterable) (array-iteration-pristine-p iterable))
       (let ((i 0))
         ;; the array may change while we read it
@@ -1390,13 +1396,23 @@ GET (lambda (env place)) and SET (lambda (env place value)) on it."
                  (js-get iterable i iterable))
              out))
           (incf i)))
-      (do-iterator (value iterable)
+      (do-iterator (value iterable site)
         (vector-push-extend value out)))
   out)
 
-(defun compile-arguments-to-vector (args)
+(defun spread-argument-check (value position)
+  "Throw V8's TypeError when VALUE, a spread argument of the call at
+POSITION, is not iterable."
+  (when (or (eq value :undefined) (eq value :null)
+            (eq (get-method value *symbol-iterator*) :undefined))
+    (mark-position-if position)
+    (if (or (eq value :undefined) (eq value :null))
+        (throw-type-error "~A is not iterable (cannot read property ~:*~A)" (display value))
+        (throw-type-error "Spread syntax requires ...iterable[Symbol.iterator] to be a function"))))
+
+(defun compile-arguments-to-vector (args &optional position)
   "A (lambda (env)) returning a fresh simple vector of the values of ARGS,
-which contain a spread."
+which contain a spread.  POSITION: that of the call (for an exception)."
   (let ((fns (mapcar (lambda (a)
                        (if (eq (car a) :spread)
                            (cons t (compile-expr (second a)))
@@ -1406,7 +1422,10 @@ which contain a spread."
       (let ((out (make-array 8 :adjustable t :fill-pointer 0)))
         (dolist (f fns)
           (if (car f)
-              (iterate-to-vector (funcall (the function (cdr f)) env) out)
+              (let ((value (funcall (the function (cdr f)) env)))
+                (unless (and (js-array-p value) (array-iteration-pristine-p value))
+                  (spread-argument-check value position))
+                (iterate-to-vector value out))
               (vector-push-extend (funcall (the function (cdr f)) env) out)))
         (let ((v (make-array (length out))))
           (replace v out)
@@ -1419,7 +1438,7 @@ INVOKE: a macro name; (INVOKE argc a0 a1 a2 a3 rest) performs the call.
 MARK: a form evaluated just before it (after the arguments)."
   `(let ((%n (length ,args)))
      (if (some (lambda (a) (eq (car a) :spread)) ,args)
-         (let ((%collect (compile-arguments-to-vector ,args)))
+         (let ((%collect (compile-arguments-to-vector ,args (node-position node))))
            (declare (function %collect))
            (lambda (env)
              (let* (,@bindings
@@ -1704,7 +1723,7 @@ the chain is cut short."
               (optional (eq (car node) :optional-call))
               (args (third node))
               (collect (if (some (lambda (a) (eq (car a) :spread)) args)
-                           (compile-arguments-to-vector args)
+                           (compile-arguments-to-vector args (node-position node))
                            (let ((fns (compile-exprs args)))
                              (lambda (env)
                                (let ((v (make-array (length fns))) (i 0))

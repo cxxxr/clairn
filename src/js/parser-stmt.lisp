@@ -55,21 +55,22 @@ function strict, the names that strict code may not bind."
   "Parse the formal parameters up to the token END (:RPAREN, after an
 opening parenthesis that is the current token, or :EOF).  Returns the list
 and whether it is simple."
-  (when (eq end :rparen) (lx-next))
-  (let* ((simple t)
+  (let* ((paren *lx-tstart*)
+         (simple t)
          (params
            (ps-collecting (collect)
+             (when (eq end :rparen) (lx-next))
              (loop
                (cond ((eq *lx-tt* end) (return))
                      ((eq *lx-tt* :ellipsis)
                       (lx-next)
                       (setf simple nil)
-                      (collect (list :rest (ps-parse-binding-target nil)))
+                      (collect (list :rest (ps-note-pattern (ps-parse-binding-target nil) paren)))
                       (unless (eq *lx-tt* end)
                         (lx-error *lx-tstart* "Rest parameter must be last formal parameter"))
                       (return))
                      (t
-                      (let ((param (ps-parse-binding-element nil)))
+                      (let ((param (ps-note-pattern (ps-parse-binding-element nil) paren)))
                         (unless (eq (car param) :id) (setf simple nil))
                         (collect param))
                       (cond ((eq *lx-tt* :comma) (lx-next))
@@ -374,10 +375,13 @@ the caller's business."
   (let ((lexical (not (eq kind :var))))
     (ps-collecting (collect)
       (loop
-        (let ((pos *lx-tstart*)
-              (target (ps-parse-binding-target lexical))
+        (let* ((pos *lx-tstart*)
+               (target (ps-parse-binding-target lexical))
               (init (when (eq *lx-tt* :assign)
                       (lx-next)
+                      ;; an exception taking the value apart is reported
+                      ;; where the initializer starts
+                      (ps-note-pattern target *lx-tstart*)
                       (ps-parse-assign no-in))))
           (unless (or init for-head)
             (when (or (eq kind :const) (not (eq (car target) :id)))
@@ -424,7 +428,8 @@ the caller's business."
            (list :for-in left right (ps-parse-loop-body))))
         (t
          (lx-next)
-         (let ((right (ps-parse-assign nil)))
+         (let* ((start *lx-tstart*)
+                (right (ps-note-start (ps-parse-assign nil) start)))
            (ps-expect :rparen)
            (list :for-of left right (ps-parse-loop-body) await)))))
 

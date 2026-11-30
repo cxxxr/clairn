@@ -46,9 +46,69 @@
            (let ((this (funcall this env)))
              (super-set (funcall fn env) this (to-property-key (funcall key env)) value strict))))))))
 
+(defvar *pattern-initializer* nil
+  "While compiling the pattern of a declaration: the initializer expression,
+which an exception of the pattern names (see ITERABLE-SITE).")
+
+(defun render-call-site (node)
+  "The text with which V8 shows the expression NODE in a message, or NIL
+when it does not show it."
+  (case (car node)
+    (:id (and (stringp (second node)) (second node)))
+    (:this "this")
+    (:null "null")
+    (:true "true")
+    (:false "false")
+    (:num (display (second node)))
+    (:member (let ((o (render-call-site (second node))))
+               (and o (stringp (third node)) (concatenate 'string o "." (third node)))))
+    (:index (let ((o (render-call-site (second node)))
+                  (k (third node)))
+              (and o
+                   (case (car k)
+                     (:str (and (stringp (second k)) (concatenate 'string o "." (second k))))
+                     (t (let ((kt (render-call-site k)))
+                          (and kt (concatenate 'string o "[" kt "]"))))))))
+    (:array (let ((parts (mapcar #'render-call-site (second node))))
+              (and (notany #'null parts)
+                   (format nil "[~{~A~^,~}]" parts))))
+    (:object "{(intermediate value)}")
+    (:bigint "(intermediate value)")
+    (:seq (let ((parts (mapcar #'render-call-site (second node))))
+            (and (notany #'null parts)
+                 (format nil "(~{~A~^ , ~})" parts))))
+    (t nil)))
+
+(defun iterable-site (node &optional (position (node-position
+                                                (if (eq (car node) :seq)
+                                                    (car (last (second node)))
+                                                    node)))
+                                      simple)
+  "For GET-ITERATOR: where and how V8 reports that the value of the
+expression NODE is not iterable.  SIMPLE: show only an identifier, a call or
+a literal (in a destructuring)."
+  (let ((message
+          (case (car node)
+            ((:call :new)
+             (let ((callee (render-call-site (second node))))
+               (and callee
+                    (concatenate 'string callee
+                                 " is not a function or its return value is not iterable"))))
+            ((:member :index :array)
+             (let ((text (and (not simple) (render-call-site node))))
+               (and text (concatenate 'string text " is not iterable"))))
+            (t (let ((text (render-call-site node)))
+                 (and text (concatenate 'string text " is not iterable")))))))
+    (and (or position message) (cons position message))))
+
 (defun compile-binding-pattern (pattern mode)
   "A (lambda (env value)) that binds or assigns VALUE to PATTERN.  MODE is
 :init (the targets are bindings being initialized) or :assign."
+  (let ((initializer *pattern-initializer*)
+        (*pattern-initializer* nil))
+    (compile-binding-pattern-1 pattern mode initializer)))
+
+(defun compile-binding-pattern-1 (pattern mode initializer)
   (the function
        (case (car pattern)
          (:id (compile-id-set pattern (eq mode :init)))
@@ -61,7 +121,7 @@
             (declare (function inner default))
             (lambda (env value)
               (funcall inner env (if (eq value :undefined) (funcall default env) value)))))
-         (:array-pattern (compile-array-pattern pattern mode))
+         (:array-pattern (compile-array-pattern pattern mode initializer))
          (:object-pattern (compile-object-pattern pattern mode))
          (t (compile-target-set pattern)))))
 
@@ -85,8 +145,12 @@ first: the binder then is a (lambda (env place value))."
                     place)))
         (values (compile-binding-pattern element mode) nil))))
 
-(defun compile-array-pattern (pattern mode)
+(defun compile-array-pattern (pattern mode &optional initializer)
+  "INITIALIZER: the expression whose value the pattern takes apart, if known."
   (let* ((elements (second pattern))
+         (site (if initializer
+                   (iterable-site initializer (node-position pattern) t)
+                   (let ((p (node-position pattern))) (and p (list p)))))
          (steps (mapcar (lambda (e)
                           (case (car e)
                             (:hole (cons :hole nil))
@@ -134,7 +198,7 @@ first: the binder then is a (lambda (env place value))."
                                 (make-array-object (length out) out))
                        (funcall (the function (cdr s)) env
                                 (make-array-object (length out) out))))))))
-          (multiple-value-bind (iterator next) (get-iterator value)
+          (multiple-value-bind (iterator next) (get-iterator value nil site)
             (let ((done nil))
               (flet ((next-value ()
                        (if done

@@ -108,7 +108,8 @@ ON-VALUE (lambda (v)) continues (and returns %SUSPEND or %DONE)."
           (async (code-async (ctx-code *ctx*))))
       (declare (function value))
       (cond
-        (delegate (compile-yield-star value set ret async))
+        (delegate (compile-yield-star value set ret async
+                                     (let ((p (node-position node))) (and p (list p)))))
         (async
          ;; in an async generator, yield awaits its operand first, and a
          ;; return() request awaits its value
@@ -147,11 +148,11 @@ ON-VALUE (lambda (v)) continues (and returns %SUSPEND or %DONE)."
                    (co-yielded co) v)
              '%suspend)))))))
 
-(defun compile-yield-star (value set ret async)
+(defun compile-yield-star (value set ret async &optional site)
   "yield* : delegate to another iterator."
   (declare (function value))
   (lambda (env k)
-    (multiple-value-bind (iterator next) (get-iterator (funcall value env) async)
+    (multiple-value-bind (iterator next) (get-iterator (funcall value env) async site)
       (let ((co (current-coroutine)))
         (labels ((handle-result (result mode sync)
                    ;; RESULT: what the inner iterator returned (awaited when
@@ -451,6 +452,7 @@ statement with let declarations (already the compile scope) or NIL."
   (destructuring-bind (left right body await scope) (cdr node)
     (let ((markers (continue-markers labels))
           (right-fn (with-compile-scope (scope) (compile-expr right)))
+          (site (iterable-site right))
           (bind (with-compile-scope (scope) (compile-for-head left scope)))
           (size (if scope (scope-size scope) 0))
           (actions (and scope (with-compile-scope (scope) (scope-entry-actions scope))))
@@ -460,7 +462,7 @@ statement with let declarations (already the compile scope) or NIL."
         (lambda (env k)
           (let ((iterable (with-iteration-env (e env scope size actions) (funcall right-fn e)))
                 (co (current-coroutine)))
-            (multiple-value-bind (iterator next) (get-iterator iterable await)
+            (multiple-value-bind (iterator next) (get-iterator iterable await site)
               (let ((saved (co-handlers co)))
                 (labels ((close-then (c)
                            ;; the loop ends with the abrupt completion C: close the iterator
@@ -718,7 +720,8 @@ coroutine suspends or ends.  Two values: :suspend and the value given out;
     (when (>= depth (vm-max-depth vm)) (throw-stack-overflow))
     (setf (vm-depth vm) (1+ depth))
     (setf (svref (vm-stack vm) (1+ depth)) (co-object co)
-          (svref (vm-positions vm) (1+ depth)) nil)
+          (svref (vm-positions vm) (1+ depth)) nil
+          (svref (vm-receivers vm) (1+ depth)) :undefined)
     (setf (vm-coroutine vm) co
           (co-state co) :running)
     (loop

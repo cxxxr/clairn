@@ -412,6 +412,9 @@
   ;; by depth: the position (SOURCE . offset) of the statement that runs in
   ;; that call, or NIL before its first statement
   (positions (make-array 8192 :initial-element nil) :type simple-vector)
+  ;; by depth: the this value of that call (for the stack trace), :undefined
+  ;; when none, %CONSTRUCT for a native constructor
+  (receivers (make-array 8192 :initial-element :undefined) :type simple-vector)
   (throw-value nil)                     ; the value of the last throw
   (throw-position nil)                  ; and the position where it was thrown
   (budget 536870911)                    ; steps left before the interrupt hook runs
@@ -429,6 +432,7 @@
 (define-symbol-macro *max-depth* (vm-max-depth *vm*))
 (define-symbol-macro *call-stack* (vm-stack *vm*))
 (define-symbol-macro *positions* (vm-positions *vm*))
+(define-symbol-macro *receivers* (vm-receivers *vm*))
 (define-symbol-macro *budget* (vm-budget *vm*))
 (define-symbol-macro *exception* (vm-exception *vm*))
 (define-symbol-macro *new-target* (vm-new-target *vm*))

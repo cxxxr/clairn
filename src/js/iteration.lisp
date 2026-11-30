@@ -12,14 +12,39 @@
                            (key "done") +attr-default+)))))
     (%make-object shape (vector value (and done t)))))
 
-(defun get-iterator (value &optional async)
-  "GetIterator: two values, the iterator object and its next method."
+(defun default-call-site (value)
+  "How V8 names VALUE in a message when it cannot show the expression:
+its type and, for a primitive, the value (\"number 5\", \"object\")."
+  (let ((type (js-typeof value)))
+    (cond ((eq value :undefined) type)
+          ((eq value :null) "object null")
+          ((js-object-p value) type)
+          (t (concatenate 'string type " " (display value))))))
+
+(defun throw-not-iterable (value site async)
+  "Throw the TypeError for VALUE, which is not (ASYNC) iterable.  SITE: NIL
+or (position . message) for the expression that gave VALUE: the position
+(SOURCE . offset) where V8 reports it, and the message, or NIL to make one
+that does not show the expression."
+  (let ((message (cdr site)))
+    (mark-position-if (car site))
+    (throw-type-error "~A"
+                      (cond (message message)
+                            (async (format nil "~A is not async iterable" (display value)))
+                            ((and site (or (eq value :undefined) (eq value :null)))
+                             (format nil "~A is not iterable" (display value)))
+                            (t (format nil "~A is not iterable (cannot read property Symbol(Symbol.iterator))"
+                                       (default-call-site value)))))))
+
+(defun get-iterator (value &optional async site)
+  "GetIterator: two values, the iterator object and its next method.  SITE:
+see THROW-NOT-ITERABLE."
   (let ((method (if async
                     (let ((m (get-method-of value *symbol-async-iterator*)))
                       (if (eq m :undefined)
                           (let ((sync (get-method-of value *symbol-iterator*)))
                             (when (eq sync :undefined)
-                              (throw-type-error "~A is not async iterable" (display value)))
+                              (throw-not-iterable value site t))
                             (return-from get-iterator
                               (multiple-value-bind (iterator next)
                                   (get-iterator-from-method value sync)
@@ -28,7 +53,7 @@
                           m))
                     (get-method-of value *symbol-iterator*))))
     (when (eq method :undefined)
-      (throw-type-error "~A is not iterable" (display value)))
+      (throw-not-iterable value site nil))
     (get-iterator-from-method value method)))
 
 (defun get-method-of (value key)
@@ -68,11 +93,11 @@
             nil)
           (e) (declare (ignore e)) nil))
 
-(defmacro do-iterator ((var iterable) &body body)
+(defmacro do-iterator ((var iterable &optional site) &body body)
   "Evaluate BODY for each value of ITERABLE.  The iterator is closed when
 BODY throws; BODY may also leave with (RETURN) after closing it itself, or
-call (iterator-close %iterator)."
-  `(multiple-value-bind (%iterator %next) (get-iterator ,iterable)
+call (iterator-close %iterator).  SITE: see THROW-NOT-ITERABLE."
+  `(multiple-value-bind (%iterator %next) (get-iterator ,iterable nil ,site)
      (loop
        (multiple-value-bind (,var %done) (iterator-step %iterator %next)
          (when %done (return nil))

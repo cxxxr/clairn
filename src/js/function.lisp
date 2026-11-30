@@ -136,28 +136,57 @@ are variable names; missing arguments are :undefined."
                     (t ""))))
     (if prefix (concatenate 'string prefix " " base) base)))
 
+(defvar *native-frame* t
+  "The default of the FRAME argument of MAKE-NATIVE-FUNCTION: whether the
+calls of a native function are frames of the stack trace (as those of V8's
+builtins are; not those of Function.prototype.call, nor of the DOM).")
+
 (defun make-native-function (name length function &key (realm *realm*) data
-                                                    (proto (realm-function-prototype realm)))
+                                                    (proto (realm-function-prototype realm))
+                                                    (frame *native-frame*))
   "A function object whose behaviour is FUNCTION (see NATIVE).  NAME is a
-string (or a symbol key), LENGTH its number of expected arguments."
+string (or a symbol key), LENGTH its number of expected arguments.  FRAME:
+its calls appear in stack traces."
   (make-js-native :shape (if (eq proto (realm-function-prototype realm))
                              (realm-function-shape realm)
                              (function-shape-for proto))
                   :slots (vector length (function-name-for-key name))
-                  :call (native-in-realm function realm) :realm realm :data data))
+                  :call (native-in-realm function realm frame) :realm realm :data data))
 
-(defun native-in-realm (function realm)
+(defmacro with-native-frame ((vm fn receiver) &body body)
+  "Evaluate BODY as the call of the native function FN with this RECEIVER:
+one level of the call stack, which a stack trace shows."
+  `(let ((%d (vm-depth ,vm)))
+     (declare (fixnum %d))
+     (when (>= %d (the fixnum (vm-max-depth ,vm))) (throw-stack-overflow))
+     (setf (vm-depth ,vm) (1+ %d)
+           (svref (vm-stack ,vm) (1+ %d)) ,fn
+           (svref (vm-positions ,vm) (1+ %d)) nil
+           (svref (vm-receivers ,vm) (1+ %d)) ,receiver)
+     (multiple-value-prog1 (progn ,@body)
+       (setf (vm-depth ,vm) %d))))
+
+(defun native-in-realm (function realm &optional frame construct)
   "FUNCTION, the behaviour of a native function of REALM (see NATIVE), that
 runs in REALM when the code of another realm calls it: the objects and the
-exceptions it makes are those of REALM."
+exceptions it makes are those of REALM.  FRAME: its calls are frames of the
+call stack; CONSTRUCT: they are those of new."
   (declare (function function))
   (let ((vm *vm*))
-    (lambda (fn this argc a0 a1 a2 a3 rest)
-      (if (and (vm-multi-realm vm) (not (eq *realm* realm)))
-          (call-in-realm realm
-                         (lambda () (funcall function fn this argc a0 a1 a2 a3 rest))
-                         t)
-          (funcall function fn this argc a0 a1 a2 a3 rest)))))
+    (macrolet ((run ()
+                 `(if (and (vm-multi-realm vm) (not (eq *realm* realm)))
+                      (call-in-realm realm
+                                     (lambda () (funcall function fn this argc a0 a1 a2 a3 rest))
+                                     t)
+                      (funcall function fn this argc a0 a1 a2 a3 rest))))
+      (cond ((not frame)
+             (lambda (fn this argc a0 a1 a2 a3 rest) (run)))
+            (construct
+             (lambda (fn this argc a0 a1 a2 a3 rest)
+               (with-native-frame (vm fn '%construct) (run))))
+            (t
+             (lambda (fn this argc a0 a1 a2 a3 rest)
+               (with-native-frame (vm fn this) (run))))))))
 
 (defun function-shape-for (proto)
   "The shape of a function with the properties length and name whose
@@ -180,7 +209,7 @@ PROTOTYPE becomes its prototype property (and gets a constructor property)."
                                        (declare (ignore this))
                                        (funcall function fn :undefined argc a0 a1 a2 a3 rest)))
                                  :realm realm :proto proto)))
-    (setf (fn-construct f) (native-in-realm function realm))
+    (setf (fn-construct f) (native-in-realm function realm *native-frame* t))
     (when prototype
       (put f "prototype" prototype prototype-attrs)
       (put prototype "constructor" f +attr-hidden+))
@@ -230,7 +259,9 @@ and the position (SOURCE . offset) is where that call is, or NIL."
           do (let ((fn (if (> d 0) (svref stack d) nil))
                    (position (svref positions d)))
                (when (or (js-function-p fn) position)
-                 (push (cons (and (js-function-p fn) fn) position) frames)
+                 (push (list* (and (js-function-p fn) fn) position
+                              (if (> d 0) (svref (vm-receivers vm) d) :undefined))
+                       frames)
                  (incf n))))
     (nreverse frames)))
 
@@ -288,6 +319,7 @@ functions that can recurse without calling a closure."
      (when (>= *depth* *max-depth*) (throw-stack-overflow))
      (incf *depth*)
      (setf (svref *positions* *depth*) nil)
+     (setf (svref *receivers* *depth*) :undefined)
      (setf (svref *call-stack* *depth*) ,fn)
      (multiple-value-prog1 (progn ,@body)
        (decf *depth*))))
@@ -306,7 +338,7 @@ functions that can recurse without calling a closure."
                     (write-string ": " out)
                     (write-string (flat message) out)))
                 (dolist (f stack)
-                  (let ((text (frame-description (car f) (cdr f))))
+                  (let ((text (frame-description (car f) (cadr f) (cddr f))))
                     (when text
                       (write-string (string #\Newline) out)
                       (write-string "    at " out)
@@ -318,21 +350,109 @@ functions that can recurse without calling a closure."
     (multiple-value-bind (line column) (source-line-column source (cdr position))
       (format nil "~A:~D:~D" (source-name source) line column))))
 
-(defun frame-description (fn position)
-  "The text of a frame of a stack trace, as V8 writes it, or NIL to leave it out."
+(defun chain-data-value (object key)
+  "The value of the data property KEY of OBJECT or of an object of its
+prototype chain, or NIL (without running a getter or a proxy trap)."
+  (loop repeat 100
+        while (and (js-object-p object) (not (js-proxy-p object)))
+        do (let ((v (get-slot-value object key)))
+             (cond ((accessor-p v) (return nil))
+                   (v (return v))
+                   (t (setf object (obj-proto object)))))))
+
+(defun receiver-type-name (this fn)
+  "How V8 names the type of the receiver THIS of a call of FN in a stack
+trace, or NIL for a call at top level."
+  (cond ((member this '(:undefined :null)) nil)
+        ((eq this t) "Boolean")
+        ((null this) "Boolean")
+        ((not (js-object-p this))
+         (let ((type (js-typeof this)))
+           (cond ((string= type "number") "Number")
+                 ((string= type "string") "String")
+                 ((string= type "symbol") "Symbol")
+                 ((string= type "bigint") "BigInt")
+                 (t nil))))
+        ((and (js-function-p fn) (fn-realm fn) (eq this (realm-global (fn-realm fn)))) nil)
+        ((js-proxy-p this) "Object")
+        ((js-function-p this)
+         (let ((name (function-name-string this)))
+           (if (string= name "") "Function" name)))
+        (t (let ((ctor (chain-data-value this (key "constructor")))
+                 (tag (chain-data-value this *symbol-to-string-tag*)))
+             (cond ((and (js-function-p ctor) (not (js-proxy-p ctor))
+                         (let ((name (function-name-string ctor)))
+                           (and (string/= name "") (string/= name "Object"))))
+                    (function-name-string ctor))
+                   ((typep tag (quote (or string rope))) (flat tag))
+                   (t "Object"))))))
+
+(defun receiver-method-name (this fn)
+  "The name of the property by which the receiver THIS has FN, or NIL."
+  (when (and (js-object-p this) (not (js-proxy-p this)))
+    (let ((name (function-name-string fn)))
+      (if (and (string/= name "") (eq (chain-data-value this name) fn))
+          name
+          (let ((found nil) (object this))
+            (loop repeat 100
+                  while (and (js-object-p object) (not (js-proxy-p object)))
+                  do (dolist (k (ordinary-own-keys object))
+                       (when (and (pkey-p k) (not (js-symbol-p k))
+                                  (eq (get-slot-value object k) fn))
+                         (when (and found (string/= found (pkey-name k)))
+                           (return-from receiver-method-name nil))
+                         (setf found (pkey-name k))))
+                     (setf object (obj-proto object)))
+            found)))))
+
+(defun method-call-description (fn receiver)
+  "The name of a frame of the call of FN with this RECEIVER, as V8 writes it
+(\"Array.map\", \"A.m [as n]\", \"new Map\"), or NIL for its own name."
+  (let ((name (function-name-string fn)))
+    (cond ((eq receiver '%construct)
+           (concatenate 'string "new " (if (string= name "") "<anonymous>" name)))
+          ((or (eql (search "get " name) 0) (eql (search "set " name) 0)) nil)
+          (t
+           (let ((type (receiver-type-name receiver fn)))
+             (cond ((null type) nil)
+                   ((and (js-closure-p fn)
+                         (eq (chain-data-value receiver (key "constructor")) fn))
+                    ;; a function called with new
+                    (concatenate 'string "new " (if (string= name "") "<anonymous>" name)))
+                   (t
+                    (let ((method (receiver-method-name receiver fn)))
+                      (cond ((string= name "")
+                             (concatenate 'string type "." (or method "<anonymous>")))
+                            (t
+                             (concatenate
+                              'string type "." name
+                              (if (and method (string/= method name))
+                                  (concatenate 'string " [as " method "]")
+                                  ""))))))))))))
+
+(defun frame-description (fn position &optional (receiver :undefined))
+  "The text of a frame of a stack trace, as V8 writes it, or NIL to leave it out.
+RECEIVER: the this value of the call."
   (cond ((js-closure-p fn)
          (let* ((code (clo-code fn))
                 (name (function-name-string fn))
                 (source (code-source code))
                 (where (cond (position (position-description position))
                              (source (format nil "~A:~D" (source-name source) (code-line code)))
-                             (t "<anonymous>"))))
+                             (t "<anonymous>")))
+                (method (and (not (member (code-kind code)
+                                          '(:arrow :constructor :derived-constructor)))
+                             (not (code-generator code))
+                             (not (code-async code))
+                             (method-call-description fn receiver))))
            (cond ((member (code-kind code) '(:constructor :derived-constructor))
                   (format nil "new ~A (~A)" (if (string= name "") "<anonymous>" name) where))
+                 (method (format nil "~A (~A)" method where))
                  ((string= name "") where)
                  (t (format nil "~A (~A)" name where)))))
         ((js-function-p fn)
-         (format nil "~A (<anonymous>)" (function-name-string fn)))
+         (format nil "~A (<anonymous>)" (or (method-call-description fn receiver)
+                                            (function-name-string fn))))
         (position (position-description position))
         (t nil)))
 

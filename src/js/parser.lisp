@@ -55,6 +55,21 @@ starts (and the expression body of each arrow function): see SOURCE-OFFSETS.")
   (when *ps-offsets* (setf (gethash node *ps-offsets*) offset))
   node)
 
+(defun ps-note-start (node offset)
+  "Record OFFSET, where the expression NODE starts, as its position unless it
+has one (for an exception that names the expression); returns NODE."
+  (when (and *ps-offsets* (not (nth-value 1 (gethash node *ps-offsets*))))
+    (setf (gethash node *ps-offsets*) offset))
+  node)
+
+(defun ps-note-pattern (pattern offset)
+  "Record OFFSET as the position of PATTERN when it is a destructuring
+pattern (where an exception taking a value apart is reported)."
+  (let ((p (if (eq (car pattern) :default) (second pattern) pattern)))
+    (when (member (car p) '(:array-pattern :object-pattern))
+      (ps-note p offset)))
+  pattern)
+
 (defvar *ps-yield-pos* nil "Offset of a yield expression in what may be arrow parameters.")
 (defvar *ps-await-pos* nil "Offset of an await expression, likewise.")
 (defvar *ps-await-ident-pos* nil "Offset of the identifier await, likewise.")
@@ -352,8 +367,8 @@ into a binding pattern: a parameter of an arrow function."
           (t target))))
 
 (defun ps-parse-array-binding (lexical)
-  (lx-next)
-  (let ((elements
+  (let ((start (prog1 *lx-tstart* (lx-next)))
+        (elements
           (ps-collecting (collect)
             (loop
               (case *lx-tt*
@@ -371,7 +386,7 @@ into a binding pattern: a parameter of an arrow function."
                        ((eq *lx-tt* :rbracket))
                        (t (ps-unexpected)))))))))
     (lx-next)
-    (list :array-pattern elements)))
+    (ps-note (list :array-pattern elements) start)))
 
 (defun ps-parse-object-binding (lexical)
   (lx-next)
@@ -442,7 +457,8 @@ and its shape: :IDENT, :STRING, :NUMBER or :COMPUTED."
           (loop
             (unless (eq *lx-tt* :comma) (return))
             (lx-next)
-            (push (ps-parse-assign no-in) items))
+            (let ((start *lx-tstart*))
+              (push (ps-note-start (ps-parse-assign no-in) start) items)))
           (list :seq (nreverse items)))
         e)))
 
@@ -498,6 +514,7 @@ what is pending about it is added to the cover variables."
                  (setf *ps-cover-need* nil *ps-cover-no-assign* nil)
                  (let ((at *lx-tstart*))
                    (lx-next)
+                   (ps-note-pattern target at)
                    (setf result (ps-note (list :assign "=" target (ps-parse-assign no-in)) at))))
                (return))
               ((eq *lx-tt* :assign-op)
@@ -663,7 +680,7 @@ whole chain of operators with a stack of operands and one of operators."
            (when (and (eq *lx-tt* :incdec) (not *lx-tnl*))
              (ps-settle)
              (ps-check-assign-target e pos)
-             (setf e (list :update *lx-tv* nil e))
+             (setf e (ps-note (list :update *lx-tv* nil e) *lx-tstart*))
              (lx-next))
            e))))
 
@@ -676,7 +693,8 @@ whole chain of operators with a stack of operands and one of operators."
               (when (eq *lx-tt* :rparen) (return))
               (cond ((eq *lx-tt* :ellipsis)
                      (lx-next)
-                     (collect (list :spread (ps-parse-assign nil))))
+                     (let ((start *lx-tstart*))
+                       (collect (list :spread (ps-note-start (ps-parse-assign nil) start)))))
                     (t (collect (ps-parse-assign nil))))
               (cond ((eq *lx-tt* :comma) (lx-next))
                     ((eq *lx-tt* :rparen))
@@ -1034,7 +1052,8 @@ function."
                 (t
                  (cond ((eq *lx-tt* :ellipsis)
                         (lx-next)
-                        (collect (list :spread (ps-parse-assign-raw nil)))
+                        (let ((start *lx-tstart*))
+                          (collect (list :spread (ps-note-start (ps-parse-assign-raw nil) start))))
                         (when (and (eq *lx-tt* :comma) (not *ps-cover-no-assign*))
                           (setf *ps-cover-no-assign* *lx-tstart*)))
                        (t (collect (ps-parse-assign-raw nil))))
@@ -1109,9 +1128,9 @@ function."
                                 (setf *ps-cover-need* *lx-tstart* *ps-cover-need-proto* nil))
                               (lx-next)
                               (collect (list :prop key
-                                             (list :assign "=" (list :id key)
+                                             (list :assign "=" (ps-note (list :id key) start)
                                                    (ps-parse-assign nil)))))
-                             (t (collect (list :prop key (list :id key))))))
+                             (t (collect (list :prop key (ps-note (list :id key) start))))))
                       (t (ps-unexpected))))))
                (cond ((eq *lx-tt* :comma) (lx-next))
                      ((eq *lx-tt* :rbrace))

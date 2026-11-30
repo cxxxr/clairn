@@ -68,9 +68,14 @@ DEPTH levels up, specialized for the small depths."
 (defun throw-not-defined (key)
   (throw-reference-error "~A is not defined" (pkey-name key)))
 
-(defun throw-const-assign (name)
-  (throw-type-error "Assignment to constant variable '~A'."
-                    (if (pkey-p name) (pkey-name name) name)))
+(defvar *set-position* nil
+  "While compiling an assignment to an identifier: the position V8 reports
+for an assignment to a constant (the operator, or the identifier).")
+
+(defun throw-const-assign (name &optional position)
+  (declare (ignore name))
+  (mark-position-if position)
+  (throw-type-error "Assignment to constant variable."))
 
 ;;; ---- global variables
 
@@ -80,7 +85,8 @@ DEPTH levels up, specialized for the small depths."
   (shape nil)           ; the shape of the global object when the property was found
   (index 0 :type fixnum)
   (writable nil)        ; and it is a writable data property
-  (position nil))       ; where the reference is (for a ReferenceError)
+  (position nil))       ; where the reference is (for a ReferenceError), or
+                        ; for an assignment, see *SET-POSITION*
 
 (defun global-site-lookup (site)
   "Find where the global variable of SITE is.  Returns :cell, :property or NIL."
@@ -150,7 +156,7 @@ DEPTH levels up, specialized for the small depths."
     (case where
       (:cell (let ((cell (global-site-cell site)))
                (cond ((eq (binding-value cell) '%tdz) (throw-tdz key))
-                     ((not (binding-mutable cell)) (throw-const-assign key))
+                     ((not (binding-mutable cell)) (throw-const-assign key (global-site-position site)))
                      (t (setf (binding-value cell) value)))))
       ((:property :slow)
        (unless (js-set global key value global)
@@ -158,7 +164,8 @@ DEPTH levels up, specialized for the small depths."
            (throw-type-error "Cannot assign to read only property '~A' of object"
                              (pkey-name key)))))
       (t (if strict
-             (throw-not-defined key)
+             (progn (mark-position-if (global-site-position site))
+                    (throw-not-defined key))
              (js-set global key value global))))
     value))
 
@@ -167,6 +174,7 @@ DEPTH levels up, specialized for the small depths."
          (site (make-global-site key realm))
          (global (realm-global realm))
          (strict (strict-p)))
+    (setf (global-site-position site) *set-position*)
     (lambda (env value)
       (declare (ignore env))
       (let ((shape (obj-shape global)))
@@ -276,7 +284,8 @@ this value (the with-object when F comes from one)."
 INIT: this is the initialization of the binding (no checks)."
   (let ((i (var-index var))
         (name (var-name var))
-        (strict (strict-p)))
+        (strict (strict-p))
+        (pos *set-position*))
     (ecase (var-kind var)
       (:global-lexical
        (let ((cell (var-cell var)))
@@ -286,22 +295,22 @@ INIT: this is the initialization of the binding (no checks)."
                (t (lambda (env value)
                     (declare (ignore env))
                     (cond ((eq (binding-value cell) '%tdz) (throw-tdz name))
-                          ((not (binding-mutable cell)) (throw-const-assign name))
+                          ((not (binding-mutable cell)) (throw-const-assign name pos))
                           (t (setf (binding-value cell) value))))))))
       (:import
        (if init
            (multiple-value-bind (menv index) (resolve-import-var var)
              (lambda (env value) (declare (ignore env)) (setf (svref menv index) value)))
-           (lambda (env value) (declare (ignore env value)) (throw-const-assign name))))
+           (lambda (env value) (declare (ignore env value)) (throw-const-assign name pos))))
       ((:const)
        (cond (init (depth-lambda2 (depth e value) (setf (svref e i) value)))
              (check (depth-lambda2 (depth e value)
-                      (if (eq (svref e i) '%tdz) (throw-tdz name) (throw-const-assign name))
+                      (if (eq (svref e i) '%tdz) (throw-tdz name) (throw-const-assign name pos))
                       value))
-             (t (lambda (env value) (declare (ignore env value)) (throw-const-assign name)))))
+             (t (lambda (env value) (declare (ignore env value)) (throw-const-assign name pos)))))
       (:fname
        (cond (init (depth-lambda2 (depth e value) (setf (svref e i) value)))
-             (strict (lambda (env value) (declare (ignore env value)) (throw-const-assign name)))
+             (strict (lambda (env value) (declare (ignore env value)) (throw-const-assign name pos)))
              (t (lambda (env value) (declare (ignore env)) value))))
       ((:var :param :let :class :function :block-function :catch :catch-pattern :arguments :temp
         :this :this-derived :new-target :fn :private)
@@ -318,9 +327,10 @@ INIT: this is the initialization of the binding (no checks)."
         (dynamics (id-dynamics node))
         (key (name-key (second node)))
         (strict (strict-p)))
-    (let ((static (if var
-                      (compile-var-set var (var-depth var *cscope*) (id-check node) init)
-                      (compile-global-set key))))
+    (let ((static (let ((*set-position* (or *set-position* (node-position node))))
+                    (if var
+                        (compile-var-set var (var-depth var *cscope*) (id-check node) init)
+                        (compile-global-set key)))))
       (if (and dynamics (not init))
           (let ((steps (dynamic-steps dynamics)))
             (lambda (env value)
@@ -716,7 +726,8 @@ the function."
                           (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
                           (setf (vm-depth vm) (1+ d))
                           (setf (svref (vm-stack vm) (1+ d)) fn
-                                (svref (vm-positions vm) (1+ d)) nil)
+                                (svref (vm-positions vm) (1+ d)) nil
+                                (svref (vm-receivers vm) (1+ d)) this)
                           ,@(when with-prologue
                               '((funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)))
                           (let ((result (funcall body env)))

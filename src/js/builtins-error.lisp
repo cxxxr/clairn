@@ -26,7 +26,9 @@
     ctor))
 
 (define-realm-initializer init-error (realm)
-  (let* ((proto (realm-error-prototype realm))
+  ;; V8 leaves the calls of the error constructors out of the stack trace
+  (let* ((*native-frame* nil)
+         (proto (realm-error-prototype realm))
          (ctor (make-error-constructor realm "Error" proto :error nil)))
     (setf (intrinsic :error-constructor realm) ctor)
     (defnative proto "toString" 0 (this)
