@@ -1953,6 +1953,22 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
 [a.offsetNode === t, a.offset, z.startContainer === t, z.startOffset, z.collapsed].join(' ')"))))
 
 #-clysm
+(deftest a-point-on-the-middle-of-a-character-is-before-it
+  ;; as Chrome: the point just on the middle of a character (monospace,
+  ;; 8px a character) is before it; caretRangeFromPoint truncates the
+  ;; point (its arguments are longs), caretPositionFromPoint does not;
+  ;; a drop there puts the text before the character
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px/20px monospace'><p id=p style='margin:0'>hello world</p><div id=e contenteditable>ab cd efghij</div>")))
+    (is-equal "4 7 0 1 4 4 4 5 | 4 5 5"
+              (browser-js browser "[36, 60, 4, 12, 35.9, 36.1, 36.9, 37].map(x => document.caretRangeFromPoint(x, 30).startOffset).join(' ') + ' | ' + [36, 36.5, 37].map(x => document.caretPositionFromPoint(x, 30).offset).join(' ')"))
+    (browser-js browser "getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5)")
+    (dolist (event '((:mouse-move 10 46) (:mouse-down 10 46 1 1) (:mouse-move 15 46)
+                     (:mouse-move 36 66) (:mouse-up 36 66 1)))
+      (clairn.browser:browser-event browser event))
+    (is-equal "ab c hello d efghij" (browser-js browser "e.textContent"))))
+
+#-clysm
 (deftest range-rects-of-white-space-that-is-not-drawn
   ;; as Chrome: a range of only a space where the line wraps has the
   ;; places of the caret at its two ends (the end of the line, the start

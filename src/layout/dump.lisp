@@ -623,7 +623,11 @@ FX); with *CHAR-UNDER-POINT*, that of the character drawn there."
            (let ((left fx))
              (loop for i from start below end
                    do (let ((right (+ fx (clairn.platform:text-width font text start (1+ i)))))
-                        (when (< x (if *char-under-point* right (/ (+ left right) 2)))
+                        ;; (as Chrome, a point just on the middle of a
+                        ;; character is before it)
+                        (when (if *char-under-point*
+                                  (< x right)
+                                  (<= x (/ (+ left right) 2)))
                           (return i))
                         (setf left right))
                    finally (return end)))))))
