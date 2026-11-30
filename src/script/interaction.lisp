@@ -1062,6 +1062,9 @@ True unless canceled."
         (getf (node-plist element) :selection-end) end)
   (remf (node-plist element) :selection-direction)
   (remf (node-plist element) :goal-column)
+  (remf (node-plist element) :caret-upstream)
+  ;; the user moved the caret: a textarea scrolls to show it (once laid out)
+  (setf (getf (node-plist element) :reveal-caret) t)
   (invalidate :control element))
 
 (defun extend-selection (element anchor moving)
@@ -1302,13 +1305,34 @@ punctuation character is a word of its own)."
   (or (position #\Newline units :start position) (length units)))
 
 (defun vertical-caret (element units position direction)
-  "Up or Down (DIRECTION :up, :down) from POSITION: the same column on the
-line before or after (by the lines of the text), or the start (the end)
-on the first (the last) line.  The column of the first of the moves that
-follow each other is kept.  Second value: that column."
-  (let* ((start (line-start units position))
+  "Up or Down (DIRECTION :up, :down) from POSITION: as Chrome, the row
+(the line as drawn) above or below, nearest to the x of the caret, or the
+start (the end) from the first (the last) row.  The x of the first of the
+moves that follow each other is kept.  Second value: what to keep for
+the next move, (:x X) or (:column COLUMN); third: true when the caret
+belongs to the end of the row it went to (the line wraps there)."
+  (let* ((host (window-host *window*))
          (goal (getf (node-plist element) :goal-column))
-         (column (if (and goal (eql (cdr goal) position)) (car goal) (- position start))))
+         (goal (and goal (eql (cdr goal) position) (car goal))))
+    (funcall (host-flush-layout host))
+    (multiple-value-bind (to x upstream)
+        (funcall (host-vertical-caret host) element position direction
+                 (and (eq (first goal) :x) (second goal)))
+      (if to
+          (values (max 0 (min to (length units))) (list :x x) upstream)
+          ;; (no layout: by the lines of the text)
+          (multiple-value-bind (to column)
+              (logical-vertical-caret units position direction
+                                      (and (eq (first goal) :column) (second goal)))
+            (values to (list :column column) nil))))))
+
+(defun logical-vertical-caret (units position direction goal-column)
+  "Up or Down (DIRECTION :up, :down) from POSITION by the lines of the
+text: the column GOAL-COLUMN (else the caret's) on the line before or
+after, or the start (the end) on the first (the last) line.  Second
+value: that column."
+  (let* ((start (line-start units position))
+         (column (or goal-column (- position start))))
     (values (if (eq direction :up)
                 (if (zerop start)
                     0
@@ -1329,7 +1353,7 @@ the selection grows or shrinks at its moving end."
            (anchor (if backward end start))
            (moving (if backward start end))
            (collapsed (= start end))
-           (column nil)
+           (column nil) (upstream nil)
            (to (ecase key
                  (:left (cond (ctrl (word-start-before units (if (or shift collapsed) moving start)))
                               ((or shift collapsed) (caret-step units moving :back))
@@ -1340,14 +1364,16 @@ the selection grows or shrinks at its moving end."
                  (:home (if ctrl 0 (line-start units moving)))
                  (:end (if ctrl (length units) (line-end units moving)))
                  ((:up :down)
-                  (multiple-value-bind (to c) (vertical-caret element units moving key)
-                    (setf column c)
+                  (multiple-value-bind (to c u) (vertical-caret element units moving key)
+                    (setf column c upstream u)
                     to)))))
       (if shift
           (extend-selection element anchor to)
           (set-caret element to))
       (when column
-        (setf (getf (node-plist element) :goal-column) (cons column to))))))
+        (setf (getf (node-plist element) :goal-column) (cons column to)))
+      (when upstream
+        (setf (getf (node-plist element) :caret-upstream) to)))))
 
 (defun replace-selection (element text input-type data &key delete)
   "The user types TEXT over the selection of ELEMENT (or at its caret).

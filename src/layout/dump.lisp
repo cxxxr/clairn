@@ -640,6 +640,13 @@ the user presses there.  NIL when the control shows no text."
 
 ;;; ---- the caret of a text control
 
+(defun caret-upstream-p (element index)
+  "True when the caret of the text control ELEMENT is at INDEX and belongs
+to the end of the row before it (where Up or Down put it at the end of a
+row that wraps): it is drawn there, not at the start of the next row."
+  (let ((plist (clairn.dom:node-plist element)))
+    (eql index (getf plist :caret-upstream))))
+
 (defun control-caret-place (element raw index)
   "Where the caret is drawn before the character INDEX of RAW, the text
 that the form control ELEMENT shows: its text box, the x of the caret and
@@ -649,8 +656,10 @@ the fragment, relative to the box's container (NIL when it shows no text)."
       (when (and (eq (box-kind box) :text) (box-fragments box))
         (let* ((map (text-offset-map box raw))
                (at (or (position-if (lambda (r) (>= r index)) map) (1- (length map))))
-               ;; (before a line break: at the end of the line)
-               (frag (or (and (< index (length raw)) (char= (char raw index) #\Newline)
+               ;; (before a line break, or at the end of a wrapped row
+               ;; that the caret belongs to: at the end of the line)
+               (frag (or (and (or (and (< index (length raw)) (char= (char raw index) #\Newline))
+                                  (caret-upstream-p element index))
                               (find-if (lambda (f) (and (eq (frag-kind f) :text)
                                                         (< (frag-start f) at)
                                                         (= at (frag-end f))))
@@ -729,6 +738,140 @@ as shows the caret, and no further than the end of the text.  Its scroll positio
           (if (zerop scroll)
               (remf (clairn.dom:node-plist element) :scroll)
               (setf (getf (clairn.dom:node-plist element) :scroll) (cons scroll 0d0))))))))
+
+;;; ---- the rows of a textarea: Up and Down, and the caret in view
+
+(defun control-line-rows (element raw from to)
+  "The rows (the lines as drawn) that show the characters FROM to TO of
+RAW, one line of the text that the form control ELEMENT shows (without its
+line break), top first.  Each is a list (Y START END . PIECES): its top,
+the first and the last index of RAW on it, and its fragments, each a list
+(BOX FRAG FX MAP), FX the x it is drawn from (unscrolled page coordinates)."
+  (let ((rows '()))
+    (when (and (element-box element) (< from to))
+      (do-boxes (box (element-box element))
+        (when (and (eq (box-kind box) :text) (box-fragments box))
+          (let ((map (text-offset-map box raw)))
+            (multiple-value-bind (ox oy) (text-box-origin box 0d0 0d0)
+              (dolist (frag (box-fragments box))
+                (when (eq (frag-kind frag) :text)
+                  (let ((start (aref map (frag-start frag)))
+                        (end (aref map (frag-end frag)))
+                        (y (+ oy (frag-y frag)))
+                        (piece (list box frag (+ ox (frag-x frag)) map)))
+                    (when (and (< start to) (> end from))
+                      (let ((row (find-if (lambda (r) (< (abs (- (first r) y)) 0.5d0)) rows))
+                            (start (max start from))
+                            (end (min end to)))
+                        (if row
+                            (setf (second row) (min (second row) start)
+                                  (third row) (max (third row) end)
+                                  (cdddr row) (append (cdddr row) (list piece)))
+                            (push (list y start end piece) rows))))))))))))
+    (sort rows #'< :key #'first)))
+
+(defun row-index-at (row x)
+  "The index on ROW (one of CONTROL-LINE-ROWS) nearest to X."
+  (destructuring-bind (y start end . pieces) row
+    (declare (ignore y))
+    (let ((best nil) (best-dx 0d0))
+      (dolist (piece pieces)
+        (destructuring-bind (box frag fx map) piece
+          (declare (ignore box map))
+          (let ((dx (cond ((< x fx) (- fx x))
+                          ((> x (+ fx (frag-width frag))) (- x (+ fx (frag-width frag))))
+                          (t 0d0))))
+            (when (or (null best) (< dx best-dx))
+              (setf best piece best-dx dx)))))
+      (destructuring-bind (box frag fx map) best
+        (max start (min end (aref map (frag-offset-at box frag x fx))))))))
+
+(defun control-vertical-index (element raw index direction &optional goal-x)
+  "Up or Down (DIRECTION :up, :down) from the caret before the character
+INDEX of RAW, the text that the form control ELEMENT shows: as Chrome, to
+the row (the line as drawn; a line that wraps has several) above or
+below, nearest to the x GOAL-X (else the caret's); from the first row to
+the start, from the last to the end.  Values: the index, the x it went
+by, and true when the caret belongs to the end of that row (the line
+wraps there).  NIL when the control shows no text."
+  (let* ((n (length raw))
+         (index (max 0 (min index n)))
+         (caret (control-caret-rect element raw index)))
+    (when caret
+      (labels ((line-start (i)
+                 (let ((newline (position #\Newline raw :end i :from-end t)))
+                   (if newline (1+ newline) 0)))
+               (line-end (i) (or (position #\Newline raw :start i) n))
+               (at-row (rows k x)
+                 (let* ((row (nth k rows))
+                        (to (row-index-at row x)))
+                   (values to x (and (< k (1- (length rows))) (= to (third row)))))))
+        (let* ((x (or goal-x (first caret)))
+               (start (line-start index))
+               (end (line-end index))
+               (rows (control-line-rows element raw start end))
+               ;; the row of the caret
+               (k (let ((best nil) (best-dy 0d0))
+                    (loop for row in rows
+                          for i from 0
+                          do (let ((dy (abs (- (first row) (second caret)))))
+                               (when (or (null best) (< dy best-dy))
+                                 (setf best i best-dy dy))))
+                    best)))
+          (ecase direction
+            (:up
+             (cond ((and k (plusp k)) (at-row rows (1- k) x))
+                   ((zerop start) (values 0 x nil))
+                   (t (let* ((before (line-start (1- start)))
+                             (above (control-line-rows element raw before (1- start))))
+                        (if above
+                            (at-row above (1- (length above)) x)
+                            (values before x nil))))))
+            (:down
+             (cond ((and k (< k (1- (length rows)))) (at-row rows (1+ k) x))
+                   ((= end n) (values n x nil))
+                   (t (let* ((after (1+ end))
+                             (below (control-line-rows element raw after (line-end after))))
+                        (if below
+                            (at-row below 0 x)
+                            (values after x nil))))))))))))
+
+(defun scroll-text-area (box raw index)
+  "The textarea BOX has the focus and its caret moved to before the
+character INDEX of RAW (its value): as Chrome, its content scrolls as
+little as shows the caret in its padding box.  Its scroll position is
+kept on its element (:scroll)."
+  (let* ((element (box-node box))
+         (caret (control-caret-rect element raw index)))
+    (when caret
+      (destructuring-bind (x y w h) caret
+        (multiple-value-bind (bx by) (box-absolute-position box)
+          (multiple-value-bind (sx sy) (box-scroll-offset box)
+            (multiple-value-bind (content-width content-height) (box-scroll-extent box)
+              (let* ((style (box-style box))
+                     ;; the caret in the content, from the padding box's top left
+                     (cx (+ (- x bx (box-border-left box)) sx))
+                     (cy (+ (- y by (box-border-top box)) sy))
+                     (view-width (- (box-width box) (box-border-left box) (box-border-right box)))
+                     (view-height (- (box-height box) (box-border-top box)
+                                     (box-border-bottom box)))
+                     (max-x (if (member (sref style +overflow-x+) '(:auto :scroll))
+                                (max 0d0 (- content-width view-width))
+                                0d0))
+                     (max-y (if (member (sref style +overflow-y+) '(:auto :scroll))
+                                (max 0d0 (- content-height view-height))
+                                0d0)))
+                (flet ((reveal (scroll at size view most)
+                         (max 0d0 (min most (cond ((< at scroll) at)
+                                                  ((> (+ at size) (+ scroll view))
+                                                   (- (+ at size) view))
+                                                  (t scroll))))))
+                  (let ((nx (reveal sx cx w view-width max-x))
+                        (ny (reveal sy cy h view-height max-y)))
+                    (if (and (zerop nx) (zerop ny))
+                        (remf (clairn.dom:node-plist element) :scroll)
+                        (setf (getf (clairn.dom:node-plist element) :scroll)
+                              (cons nx ny)))))))))))))
 
 ;;; ---- rectangles of text and of inline boxes (Range and Element.getClientRects)
 

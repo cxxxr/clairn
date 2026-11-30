@@ -125,6 +125,15 @@ nothing, so that a window works without a browser."
   ;; (x y), viewport coordinates -> the text node and the character
   ;; offset nearest to the point, or NIL
   (caret-position (lambda (x y) (declare (ignore x y)) nil))
+  ;; (element index direction goal-x) -> Up or Down (DIRECTION :up,
+  ;; :down) in the text control ELEMENT from its caret at INDEX, by the
+  ;; lines as drawn: the index, the x it went by (GOAL-X, else the caret's;
+  ;; the next move keeps it) and true when the caret belongs to the end of
+  ;; that line (it wraps there).  NIL when the host does not know them
+  ;; (the caret then moves by the lines of the text)
+  (vertical-caret (lambda (element index direction goal-x)
+                    (declare (ignore element index direction goal-x))
+                    nil))
   ;; (url-string &key replace method body content-type download) : go to
   ;; another page; DOWNLOAD (the download attribute of a link): save the
   ;; file instead

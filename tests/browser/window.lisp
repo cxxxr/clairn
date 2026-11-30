@@ -1530,6 +1530,59 @@ shown as they end."
               (remove "" lines :test #'string=))))
 
 #-clysm
+(deftest up-and-down-in-a-textarea-go-by-the-lines-as-drawn
+  ;; as Chrome: Up and Down go to the row above or below (a line that
+  ;; wraps has several), nearest to the x where the moves began; at the end
+  ;; of a row that wraps the caret stays on that row (it is drawn there)
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><textarea id=ta cols=10 rows=10 style='margin:0;font:16px monospace'>aaaa bbbb cccc dd%0A%0Aeeeeee ffffff gg</textarea>"
+                '("click-on #ta" "key Ctrl+End"
+                  "key Up" "eval ta.selectionStart" "key Up" "eval ta.selectionStart"
+                  "key Up" "eval ta.selectionStart" "key Up" "eval ta.selectionStart"
+                  "key Up" "eval ta.selectionStart"
+                  "key Down" "eval ta.selectionStart" "key Down" "eval ta.selectionStart"
+                  "key Down" "eval ta.selectionStart" "key Down" "eval ta.selectionStart"
+                  "key Down" "eval ta.selectionStart"
+                  "key Shift+Up" "eval ta.selectionStart + ',' + ta.selectionEnd"))))
+    (is-equal '("26" "18" "17" "9" "0" "17" "18" "26" "35" "35" "26,35")
+              (remove "" lines :test #'string=)))
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0'><textarea id=t cols=10 style='margin:0;border:0;padding:0;font:16px monospace'>aaaa bbbb cccc dd%0A%0Aeeeeee ffffff gg</textarea>"))
+         (field (clairn.dom:get-element-by-id
+                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t")))
+    (browser-js browser "t.focus(); t.setSelectionRange(35, 35)")
+    (clairn.browser:browser-event browser '(:key :up))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "26" (browser-js browser "String(t.selectionStart)"))
+    ;; (at the end of the row of "eeeeee ", not at the start of the next)
+    (destructuring-bind (x y w h)
+        (clairn.layout:control-caret-rect field (clairn.script:control-value field) 26)
+      (declare (ignore w h))
+      (destructuring-bind (x5 y5 w5 h5)
+          (clairn.layout:control-caret-rect field (clairn.script:control-value field) 35)
+        (declare (ignore w5 h5))
+        (is (> x (/ x5 2)))
+        (is (< y y5))))))
+
+#-clysm
+(deftest a-textarea-scrolls-to-its-caret
+  ;; as Chrome: typing and the arrow keys scroll a textarea as little as
+  ;; shows the caret in its padding box (not when it shows it already);
+  ;; scrolling it away from the caret stays until the caret moves
+  (let ((lines (script-output
+                "data:text/html,<body style='margin:0'><textarea id=ta rows=2 style='margin:0;font:16px/30px monospace;padding:5px'></textarea>"
+                '("click-on #ta" "type 1" "key Return" "type 2" "key Return" "type 3"
+                  "key Return" "type 4" "key Return" "type 5" "eval ta.scrollTop"
+                  "key Up" "eval ta.scrollTop" "key Up" "eval ta.scrollTop"
+                  "key Up" "eval ta.scrollTop" "key Up" "eval ta.scrollTop"
+                  "key Down" "eval ta.scrollTop" "key Down" "eval ta.scrollTop"
+                  "eval ta.scrollTop = 50, ta.scrollTop" "type x" "eval ta.scrollTop"
+                  "eval ta.scrollTop = 0, ta.style.color = 'red', ta.offsetHeight, ta.scrollTop"
+                  "key Left" "eval ta.scrollTop"))))
+    (is-equal '("82" "82" "68" "38" "8" "8" "22" "50" "50" "0" "22")
+              (remove "" lines :test #'string=))))
+
+#-clysm
 (deftest a-text-field-draws-its-caret
   ;; the caret of a focused text field is a line 1px wide in the color of
   ;; the text (or caret-color), also in an empty field; it is not a "|"

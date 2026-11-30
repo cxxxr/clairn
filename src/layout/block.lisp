@@ -1553,12 +1553,20 @@ the page."
                    (layout-positioned box))))
       (when *focused-field*
         (let* ((element (box-node *focused-field*))
-               (value (or (control-value-string element) ""))
-               (end (getf (clairn.dom:node-plist element) :selection-end)))
-          (scroll-text-field *focused-field* value
-                             (if (and (integerp end) (<= 0 end (length value)))
-                                 end
-                                 (length value)))))
+               (value (or (if (html-element-named element "textarea")
+                              (script-control-value element (clairn.dom:text-content element))
+                              (control-value-string element))
+                          ""))
+               (plist (clairn.dom:node-plist element))
+               (end (getf plist :selection-end))
+               (index (if (and (integerp end) (<= 0 end (length value))) end (length value))))
+          (cond ((not (html-element-named element "textarea"))
+                 (scroll-text-field *focused-field* value index))
+                ;; a textarea scrolls when its caret moved (the user may
+                ;; scroll it away from the caret)
+                ((getf plist :reveal-caret)
+                 (remf (clairn.dom:node-plist element) :reveal-caret)
+                 (scroll-text-area *focused-field* value index)))))
       (apply-relative-positions viewport)
       (apply-transform-translations viewport)
       (apply-sticky-positions viewport 0d0)

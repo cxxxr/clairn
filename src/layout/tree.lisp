@@ -9,8 +9,9 @@
 decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
 
 (defvar *focused-field* nil
-  "The box of the one-line text field that has the focus: once laid out,
-it scrolls to show the caret (SCROLL-TEXT-FIELD).")
+  "The box of the one-line text field or the textarea that has the focus:
+once laid out, it scrolls to show the caret (SCROLL-TEXT-FIELD,
+SCROLL-TEXT-AREA).")
 
 (defvar *anonymous-styles* nil "Cache: parent style -> style of its anonymous boxes.")
 
@@ -665,6 +666,9 @@ to PARENT."
                        (if (and size (plusp size)) size 20))
                  (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
                    (setf *focused-field* box))))
+             (when (and (html-element-named element "textarea")
+                        (logtest (clairn.dom:element-state element) clairn.css:+state-focus+))
+               (setf *focused-field* box))
              (cond
                ((and control-text (html-element-named element "input")
                      (string= (control-input-type element) "file"))

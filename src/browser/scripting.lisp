@@ -742,6 +742,9 @@ scrolls smoothly is put back and goes there in the next frames
      :text-rects (lambda (node from to)
                    (clairn.layout:text-node-rects node from to :scroll-x (page-scroll-x page)
                                                                :scroll-y (page-scroll-y page)))
+     :vertical-caret (lambda (element index direction goal-x)
+                       (clairn.layout:control-vertical-index
+                        element (clairn.script:control-value element) index direction goal-x))
      :caret-position (lambda (x y)
                        (and (page-boxes page)
                             (clairn.layout:text-position-at
