@@ -627,6 +627,22 @@ double click selects the line break in Chrome)."
                (setf element (do ((n (node-parent element) (node-parent n)))
                                  ((or (null n) (and (element-p n) (element-box n))) n)))))))
 
+(defun frag-char-x (frag text i)
+  "Where the character I of the text fragment FRAG starts, from the start
+of FRAG.  As Chrome (HarfBuzz), the font's kerning of a pair of characters
+is in the advance of the first: the place is moved by the kerning of the
+character before I with it (not for the scripts whose characters join)."
+  (let ((font (frag-font frag)) (start (frag-start frag)))
+    (cond ((or (null font) (<= i start)) 0d0)
+          ((>= i (frag-end frag)) (frag-width frag))
+          (t
+           (let ((x (clairn.platform:text-width font text start i))
+                 (a (char-code (char text (1- i)))) (b (char-code (char text i))))
+             (flet ((simple (code) (or (< code #x590) (<= #x2E80 code #xFFEF))))
+               (if (and (simple a) (simple b))
+                   (+ x (pair-kerning font (char text (1- i)) (char text i)))
+                   x)))))))
+
 (defun box-span-rects (box map from to scroll-x scroll-y)
   "The rectangles (x y w h, page coordinates) of the part FROM to TO of
 the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
@@ -637,14 +653,12 @@ the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
         (dolist (frag (box-fragments box))
           (when (and (eq (frag-kind frag) :text)
                      (< (max start (frag-start frag)) (min end (frag-end frag))))
-            (let* ((font (frag-font frag)) (text (box-text box))
+            (let* ((text (box-text box))
                    (s (max start (frag-start frag)))
                    (e (min end (frag-end frag)))
-                   (left (if (and font (> s (frag-start frag)))
-                             (clairn.platform:text-width font text (frag-start frag) s)
-                             0d0))
-                   (right (if (and font (< e (frag-end frag)))
-                              (clairn.platform:text-width font text (frag-start frag) e)
+                   (left (frag-char-x frag text s))
+                   (right (if (< e (frag-end frag))
+                              (frag-char-x frag text e)
                               (frag-width frag))))
               ;; the space of text-autospace at the start of the box (a
               ;; fragment of no characters) belongs to the character after it
@@ -1234,12 +1248,14 @@ is at the character FROM of the text NODE."
           (dolist (frag (box-fragments box))
             (when (and (eq (frag-kind frag) :text)
                        (<= (frag-start frag) at (frag-end frag)))
-              (let ((font (frag-font frag)))
+              (progn
                 (push (list (+ ox (frag-x frag)
-                               (if (and font (> at (frag-start frag)))
-                                   (clairn.platform:text-width font (box-text box)
-                                                               (frag-start frag) at)
-                                   0d0))
+                               (if (< at (frag-end frag))
+                                   (frag-char-x frag (box-text box) at)
+                                   (if (frag-font frag)
+                                       (clairn.platform:text-width
+                                        (frag-font frag) (box-text box) (frag-start frag) at)
+                                       0d0)))
                             (+ oy (frag-y frag)) 0d0 (frag-height frag))
                       rects))
               (return))))))

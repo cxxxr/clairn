@@ -483,14 +483,15 @@ white space as its white-space property says."
                           (add-autospace))
                          (t (setf lead t)))))
                ;; a break opportunity between the previous character and this one
-               ;; (no kerning with a punctuation that is trimmed: a font with
-               ;; the chws feature, as the canvas of clysm applies it, would
-               ;; trim the pair once more)
+               ;; (no kerning of a punctuation that is trimmed with another
+               ;; one: a font with the chws feature, as the canvas of clysm
+               ;; applies it, would trim the pair once more; but a letter or
+               ;; kana before it is kerned, as す。)
                (when (and *last-char*
                           (or soft-hyphens (/= (char-code *last-char*) #xAD))
                           (break-between-p *last-char* c word-break
                                            (eq (sref style +line-break+) :strict)))
-                 (end-part (and (not trim) c))
+                 (end-part (and (or (not trim) (autospace-class (char-code *last-char*))) c))
                  (flush-word t))
                (when lead
                  ;; the space at the start of this box: a part of no characters
@@ -502,7 +503,7 @@ white space as its white-space property says."
                      (push part *word-parts*))))
                (cond (trim
                       ;; the character is a part of its own, in the same word
-                      (end-part)
+                      (end-part (and *last-char* (autospace-class (char-code *last-char*)) c))
                       (vector-push-extend c out)
                       (end-part next trim))
                      (t (vector-push-extend c out)))

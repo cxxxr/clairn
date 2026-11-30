@@ -110,3 +110,17 @@
 <div id=b style='width:min-content;word-break:break-all;text-autospace:no-autospace'>A約B</div>")))
     (is-equal '(0 18) (span-box browser "a"))
     (is-equal '(0 16) (span-box browser "b"))))
+
+#-clysm
+(deftest kerning-in-range-rects
+  ;; bold 16px Noto Sans CJK JP kerns す。 by -1.6px.  As Chrome, the
+  ;; kerning is in the advance of す, also when 。 is set half-width
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:bold 16px/20px \"Noto Sans CJK JP\"'>
+<div id=a>直す。（テスト）</div>
+<div><span id=b>す。」</span></div>")))
+    (flet ((char-width (i)
+             (browser-js browser (format nil "(() => { const t = document.getElementById('a').firstChild; const r = document.createRange(); r.setStart(t, ~D); r.setEnd(t, ~D); return String(Math.round(r.getBoundingClientRect().width * 10) / 10); })()" i (1+ i)))))
+      (is-equal "14.4" (char-width 1))
+      (is-equal "16" (char-width 2)))
+    (is-equal '(0 38.4) (span-box browser "b"))))

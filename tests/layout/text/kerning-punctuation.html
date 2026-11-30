@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>kerning before punctuation</title>
+<style>
+/* Noto Sans CJK JP kerns す。 (bold: -1.6px); the kerning stays when 。
+   is set half-width before another punctuation (text-spacing-trim). */
+body { margin: 8px; font: bold 16px/20px "Noto Sans CJK JP"; }
+span { background: #def; }
+</style></head><body>
+<div><span>す。」</span><span>す。</span><span>あ</span></div>
+<div><span>直す。（テスト）</span></div>
+<div style="font-weight:normal"><span>す。」</span><span>す、「あ」</span></div>
+<div style="font-feature-settings:'palt' 1"><span>す。」</span><span>す。（テスト）</span></div>
+</body></html>
