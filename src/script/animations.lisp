@@ -167,10 +167,13 @@ frame (to be replaced, or to finish), unless it is idle or removed."
          (pending (clairn.css:anim-pending a))
          ;; (play() of a running animation and pause() of a paused one change
          ;; nothing: they stay as they are, not pending)
+         ;; (one time for play() and the pending that follows: a pending
+         ;; animation holds the time it was played at, 0 for a new one)
+         (now (clairn.css::anim-now a))
          (result (cond ((string= op "play")
-                        (or (clairn.css:animation-play a)
+                        (or (clairn.css:animation-play a now)
                             (unless (and (eq state :running) (not pending))
-                              (clairn.css:animation-make-pending a :play))))
+                              (clairn.css:animation-make-pending a :play now))))
                        ((string= op "pause")
                         (or (clairn.css:animation-pause a)
                             (unless (and (eq state :paused) (not pending))

@@ -1883,6 +1883,15 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
 
 
 #-clysm
+(deftest pending-animation-holds-its-time
+  ;; play() of a new animation holds the time 0 until its first frame,
+  ;; however long the script runs meanwhile (Chrome)
+  (let ((browser (open-live-test-browser
+                  "<div id=b>b</div><script>var a=b.animate({opacity:0},1000);var t=performance.now();while(performance.now()-t<30);var r=a.pending+' '+a.currentTime;a.pause();a.play();r+=' '+a.pending+' '+a.currentTime</script>")))
+    (is-equal "true 0 true 0" (browser-js browser "r"))))
+
+
+#-clysm
 (deftest commands-without-a-window-do-not-wait-for-endless-iterations
   ;; without a window an animation that repeats forever is not drawn: the
   ;; loop is idle at once, not at the next boundary of its iterations
