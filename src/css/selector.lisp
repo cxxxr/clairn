@@ -292,6 +292,7 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 (defstruct (selector-parse (:conc-name sp-))
   (a 0) (b 0) (c 0) (pseudo-element nil) (failed nil) (parent nil) (uses-nest nil)
   (part-names '()) (part-tests '())
+  (slotted nil)              ; true after ::slotted(): only a pseudo-element may follow
   (after-part nil))          ; the pseudo-element after ::part() (:before ...), or NIL
 
 (defparameter *structural-pseudo-classes*
@@ -498,7 +499,7 @@ Returns the compound and the remaining values; NIL when malformed."
           (cond
             ((and (consp v) (eq (car v) :id))
              (pop values)
-             (when (sp-pseudo-element state) (fail))
+             (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
              (if (compound-id compound)
                  (let ((id (cdr v)))
                    (add-test (lambda (e) (equal (clairn.dom:element-id e) id))))
@@ -507,7 +508,7 @@ Returns the compound and the remaining values; NIL when malformed."
              (setf seen t))
             ((and (consp v) (eq (car v) :hash)) (fail))
             ((and (eql v #\.) (ident-p (second values)))
-             (when (sp-pseudo-element state) (fail))
+             (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
              (push (clairn.dom:intern-name (ident-name (second values)))
                    (compound-classes compound))
              (setf values (cddr values))
@@ -516,7 +517,7 @@ Returns the compound and the remaining values; NIL when malformed."
             ((eql v #\.) (fail))
             ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
              (pop values)
-             (when (sp-pseudo-element state) (fail))
+             (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
              (let ((test (parse-attribute-selector (cddr v))))
                (unless test (fail))
                (add-test test))
@@ -550,7 +551,10 @@ Returns the compound and the remaining values; NIL when malformed."
                    ((and double fn (string= name "slotted"))
                     ;; ::slotted(compound): a child of the host that matches
                     (let ((list (parse-selector-list (fn-args item))))
-                      (when (eq list :invalid) (fail))
+                      (when (or (eq list :invalid) (sp-pseudo-element state)
+                                (sp-slotted state))
+                        (fail))
+                      (setf (sp-slotted state) t)
                       (incf (sp-c state))
                       (add-test (lambda (e)
                                   (and *shadow-host*
@@ -565,7 +569,8 @@ Returns the compound and the remaining values; NIL when malformed."
                             do (unless (ident-p (first names)) (fail))
                                (push (ident-name (pop names)) parts)
                                (setf names (strip-ws names)))
-                      (when (or (null parts) (sp-pseudo-element state)) (fail))
+                      (when (or (null parts) (sp-pseudo-element state) (sp-slotted state))
+                        (fail))
                       (setf (sp-pseudo-element state) :part
                             (sp-part-names state) (nreverse parts))
                       (incf (sp-c state))))
@@ -585,6 +590,9 @@ Returns the compound and the remaining values; NIL when malformed."
                            (when (member name '("part" "slotted") :test #'string=) (fail))
                            (setf (sp-after-part state) (intern (string-upcase name) :keyword)))
                           ((sp-pseudo-element state) (fail))
+                          ((and (sp-slotted state)
+                                (member name '("part" "slotted") :test #'string=))
+                           (fail))
                           (t (setf (sp-pseudo-element state)
                                    (intern (string-upcase name) :keyword))))
                     (incf (sp-c state)))
@@ -598,10 +606,20 @@ Returns the compound and the remaining values; NIL when malformed."
                       (unless test (fail))
                       (push test (sp-part-tests state))))
                    (t
-                    (when (and (sp-pseudo-element state)
-                               (not (member name '("hover" "active" "focus" "focus-visible"
-                                                   "focus-within")
-                                            :test #'string=)))
+                    ;; (as Chrome: pseudo-classes follow only ::-webkit-...,
+                    ;; ::file-selector-button and ::details-content, and
+                    ;; nothing but a pseudo-element follows ::slotted())
+                    (when (or (sp-slotted state)
+                              (and (sp-pseudo-element state)
+                                   (not (and (or (member (sp-pseudo-element state)
+                                                         '(:file-selector-button
+                                                           :details-content))
+                                                 (string-prefix-p
+                                                  "-WEBKIT-"
+                                                  (symbol-name (sp-pseudo-element state))))
+                                             (member name '("hover" "active" "focus"
+                                                            "focus-visible" "focus-within")
+                                                     :test #'string=)))))
                       (fail))
                     (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
                       (unless test (fail))
@@ -631,7 +649,7 @@ then tells how it relates to the anchor)."
         (setf pending (ecase (pop values) (#\> :child) (#\+ :next) (#\~ :subsequent)))
         (setf values (strip-ws values)))
       (loop
-        (when (sp-pseudo-element state)
+        (when (or (sp-pseudo-element state) (sp-slotted state))
           ;; nothing may follow a pseudo-element
           (when values (return-from parse-complex nil)))
         (multiple-value-bind (compound rest) (parse-compound values state)

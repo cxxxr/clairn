@@ -82,6 +82,24 @@
     (is-equal :invalid (selector-list-from-string "p >"))
     (is-equal :invalid (selector-list-from-string "p:unknown"))))
 
+(deftest selectors-after-pseudo-elements
+  ;; (what Chrome accepts after a pseudo-element)
+  (flet ((valid (s) (not (eq (selector-list-from-string s) :invalid))))
+    (is (not (valid "div::before:hover")))
+    (is (not (valid "::placeholder:hover")))
+    (is (not (valid "div::before span")))
+    (is (valid "::-webkit-scrollbar:hover"))
+    (is (valid "::file-selector-button:hover"))
+    (is (valid "#h::part(a):hover"))
+    (is (valid "#h::part(a)::before"))
+    (is (not (valid "#h::part(a)::part(b)")))
+    (is (not (valid "#h::part(a)::slotted(b)")))
+    (is (not (valid "#h::part(a)::before::after")))
+    (is (valid "::slotted(b)::before"))
+    (is (not (valid "::slotted(b):hover")))
+    (is (not (valid "::slotted(b)::part(a)")))
+    (is (not (valid "::slotted(b) span")))))
+
 ;;; ---- the cascade
 
 (defun styled (html &key (css "") (width 1280))

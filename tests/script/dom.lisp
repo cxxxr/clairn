@@ -89,6 +89,23 @@
     "s.remove(); document.styleSheets.length" "1"
     "CSS.supports('display', 'grid') + ',' + CSS.supports('display: bogus') + ',' + CSS.escape('a b')" "true,false,a\\ b"))
 
+(deftest css-rules-without-invalid-selectors
+  ;; rules whose selector is invalid are dropped (as Chrome's parser does)
+  (js-all "<!doctype html><style>div::bogus { color: red }
+#h::part(a)::part(b) { color: red } div::before:hover { color: red } p { color: blue }
+@media screen { div::bogus { color: red } span { color: green } }
+.x { color: red; &::bogus { color: blue } & .y { color: green } }</style>"
+    "var sheet = document.styleSheets[0]; sheet.cssRules.length + ',' + sheet.cssRules[0].cssText" "3,p { color: blue; }"
+    "sheet.cssRules[1].cssRules.length + '|' + sheet.cssRules[1].cssText" "1|@media screen {
+  span { color: green; }
+}"
+    "sheet.cssRules[2].cssText" ".x {
+  color: red;
+  & .y { color: green; }
+}"
+    "sheet.insertRule('a {}', 1); sheet.cssRules[1].cssText" "a { }"
+    "try { sheet.insertRule('div::bogus {}', 0); 'no' } catch (e) { e.name }" "SyntaxError"))
+
 (defun fonts-available-p ()
   "False where text cannot be measured (clysm on Node.js, without a canvas)."
   (handler-case (clairn.platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))

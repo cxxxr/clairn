@@ -1024,26 +1024,71 @@ rejected (EncodingError) when it is broken or has no source."
          (clairn.css:serialize-tokens (clairn.css:stylesheet-tokens sheet)
                                       (car range) (cdr range))))))
 
+(defun invalid-selector-rule-p (rule)
+  "True when RULE is a style rule whose selector is invalid (the parser of
+Chrome drops it: it is not in cssRules)."
+  (and (clairn.css:style-rule-p rule)
+       (not (eq (clairn.css:style-rule-selector-tokens rule) :nest))
+       (null (clairn.css:rule-selectors rule))))
+
+(defun without-invalid-rules (rules)
+  (if (some #'invalid-selector-rule-p rules)
+      (remove-if #'invalid-selector-rule-p rules)
+      rules))
+
+(defun sheet-rules (sheet)
+  "The rules of SHEET as cssRules has them (those with an invalid selector
+are dropped from the sheet)."
+  (let ((rules (clairn.css:stylesheet-rules sheet)))
+    (let ((kept (without-invalid-rules rules)))
+      (unless (eq kept rules) (setf (clairn.css:stylesheet-rules sheet) kept))
+      kept)))
+
 (defun rule-child-rules (rule)
-  (if (clairn.css:style-rule-p rule)
-      (clairn.css:style-rule-children rule)
-      (clairn.css:at-rule-rules rule)))
+  "The child rules of RULE as cssRules has them (see SHEET-RULES)."
+  (cond ((clairn.css:style-rule-p rule)
+         (let* ((rules (clairn.css:style-rule-children rule))
+                (kept (without-invalid-rules rules)))
+           (unless (eq kept rules) (setf (clairn.css::style-rule-%children rule) kept))
+           kept))
+        (t
+         (let* ((rules (clairn.css:at-rule-rules rule))
+                (kept (without-invalid-rules rules)))
+           (unless (eq kept rules) (setf (clairn.css:at-rule-rules rule) kept))
+           kept))))
+
+(defun indent-lines (text)
+  "TEXT with each of its lines indented by two spaces."
+  (with-output-to-string (out)
+    (write-string "  " out)
+    (loop for c across text
+          do (write-char c out)
+             (when (char= c #\Newline) (write-string "  " out)))))
 
 (defun rule-css-text (rule)
   (cond
     ((clairn.css:style-rule-p rule)
-     (format nil "~A { ~A }" (rule-selector-text rule)
-             (entries-to-text (declarations-to-entries
-                               (clairn.css:style-rule-declarations rule)))))
+     (let ((declarations (entries-to-text (declarations-to-entries
+                                           (clairn.css:style-rule-declarations rule))))
+           (children (rule-child-rules rule)))
+       (cond (children
+              ;; (as Chrome: the declarations and the nested rules on lines of their own)
+              (format nil "~A {~%~:[~;  ~:*~A~%~]~{~A~%~}}" (rule-selector-text rule)
+                      (and (plusp (length declarations)) declarations)
+                      (mapcar (lambda (child) (indent-lines (rule-css-text child)))
+                              children)))
+             ((zerop (length declarations)) (format nil "~A { }" (rule-selector-text rule)))
+             (t (format nil "~A { ~A }" (rule-selector-text rule) declarations)))))
     (t
      (let ((prelude (strip-ascii-whitespace
                      (clairn.css:serialize-component-values (clairn.css:at-rule-prelude rule))))
            (name (clairn.css:at-rule-name rule)))
        (cond ((not (clairn.css:at-rule-has-block rule))
               (format nil "@~A ~A;" name prelude))
-             ((clairn.css:at-rule-rules rule)
-              (format nil "@~A ~A {~%~{  ~A~%~}}" name prelude
-                      (mapcar #'rule-css-text (clairn.css:at-rule-rules rule))))
+             ((rule-child-rules rule)
+              (format nil "@~A ~A {~%~{~A~%~}}" name prelude
+                      (mapcar (lambda (child) (indent-lines (rule-css-text child)))
+                              (rule-child-rules rule))))
              (t
               (format nil "@~A ~A { ~A }" name prelude
                       (entries-to-text (declarations-to-entries
@@ -1061,8 +1106,7 @@ rejected (EncodingError) when it is broken or has no source."
          (rules (clairn.css:stylesheet-rules parsed)))
     (unless (and rules (null (rest rules)))
       (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))
-    (when (and (clairn.css:style-rule-p (first rules))
-               (not (consp (clairn.css:rule-selectors (first rules)))))
+    (when (invalid-selector-rule-p (first rules))
       (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))
     (setf (gethash (first rules) (rule-owner-table)) sheet)
     (first rules)))
@@ -1120,7 +1164,7 @@ rejected (EncodingError) when it is broken or has no source."
 (defun sheet-insert-rule (sheet text index)
   (let ((rule (parse-one-rule text sheet)))
     (setf (clairn.css:stylesheet-rules sheet)
-          (insert-at (clairn.css:stylesheet-rules sheet) rule index))
+          (insert-at (sheet-rules sheet) rule index))
     (sheet-changed sheet)
     index))
 
@@ -1135,23 +1179,23 @@ rejected (EncodingError) when it is broken or has no source."
                         (setf (clairn.css:stylesheet-disabled sheet) t))
                       (setf (gethash sheet (sheet-table)) o))))
   (:get "cssRules" :any (s)
-    (rule-list-object (lambda () (clairn.css:stylesheet-rules s))))
+    (rule-list-object (lambda () (sheet-rules s))))
   (:get "rules" :any (s)
-    (rule-list-object (lambda () (clairn.css:stylesheet-rules s))))
+    (rule-list-object (lambda () (sheet-rules s))))
   (:get "ownerRule" :any (s) :null)
   (:method "insertRule" :num (s (text :str) &optional (index :int))
     (sheet-insert-rule s text index))
   (:method "deleteRule" :void (s (index :int))
-    (setf (clairn.css:stylesheet-rules s) (delete-at (clairn.css:stylesheet-rules s) index))
+    (setf (clairn.css:stylesheet-rules s) (delete-at (sheet-rules s) index))
     (sheet-changed s))
   (:method "addRule" :num (s (selector :str) (style :str) &optional index)
     (sheet-insert-rule s (format nil "~A { ~A }" selector style)
                        (if (eq index :undefined)
-                           (length (clairn.css:stylesheet-rules s))
+                           (length (sheet-rules s))
                            (int index)))
     -1)
   (:method "removeRule" :void (s &optional (index :int))
-    (setf (clairn.css:stylesheet-rules s) (delete-at (clairn.css:stylesheet-rules s) index))
+    (setf (clairn.css:stylesheet-rules s) (delete-at (sheet-rules s) index))
     (sheet-changed s))
   (:method "replaceSync" :void (s (text :str))
     (let ((parsed (let ((clairn.css:*base-url* (clairn.css:stylesheet-url s)))
@@ -1213,12 +1257,12 @@ rejected (EncodingError) when it is broken or has no source."
      (:method "insertRule" :num (r (text :str) &optional (index :int))
        (when (clairn.css:at-rule-p r)
          (let ((rule (parse-one-rule text (rule-top-sheet r))))
-           (setf (clairn.css:at-rule-rules r) (insert-at (clairn.css:at-rule-rules r) rule index))
+           (setf (clairn.css:at-rule-rules r) (insert-at (rule-child-rules r) rule index))
            (rule-changed r)))
        index)
      (:method "deleteRule" :void (r (index :int))
        (when (clairn.css:at-rule-p r)
-         (setf (clairn.css:at-rule-rules r) (delete-at (clairn.css:at-rule-rules r) index))
+         (setf (clairn.css:at-rule-rules r) (delete-at (rule-child-rules r) index))
          (rule-changed r)))))
 
 (define-grouping-rule "CSSGroupingRule")
