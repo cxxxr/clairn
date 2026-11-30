@@ -975,6 +975,74 @@ angle too)."
                         :interpolation (or interpolation (and (not legacy) '(:oklab . :shorter)))
                         :stops (nreverse stops)))))
 
+(defun p-position-component (values horizontal)
+  "One axis of a position: a length-percentage, or a keyword with an
+optional offset.  Returns a specified length-percentage."
+  (let ((first (first values)) (second (second values)))
+    (let ((k (value-keyword first)))
+      (cond ((null first) nil)
+            ((and k (null second))
+             (case k
+               (:center (make-pct 50))
+               ((:left :top) (and (eq (eq k :left) horizontal) (make-pct 0)))
+               ((:right :bottom) (and (eq (eq k :right) horizontal) (make-pct 100)))
+               (t nil)))
+            (k
+             (let ((offset (parse-length-percentage second)))
+               (and offset
+                    (case k
+                      ((:left :top) offset)
+                      ((:right :bottom)
+                       (make-calc (list :- (make-pct 100)
+                                        (if (calc-p offset) (calc-tree offset) offset))))
+                      (t nil)))))
+            ((null second) (parse-length-percentage first))
+            (t nil)))))
+
+(defun p-position (values)
+  "<position>: a cons (x . y) of specified length-percentages."
+  (let ((n (length values))
+         (keys (mapcar #'value-keyword values)))
+    (flet ((horizontal-p (k) (member k '(:left :right)))
+           (vertical-p (k) (member k '(:top :bottom))))
+      (case n
+        (1 (let ((k (first keys)))
+             (cond ((vertical-p k)
+                    (cons (make-pct 50) (p-position-component values nil)))
+                   (t (let ((x (p-position-component values t)))
+                        (and x (cons x (make-pct 50))))))))
+        (2 (cond ((or (vertical-p (first keys)) (horizontal-p (second keys)))
+                  ;; "top left" order
+                  (let ((y (p-position-component (list (first values)) nil))
+                        (x (p-position-component (list (second values)) t)))
+                    (and x y (cons x y))))
+                 (t
+                  (let ((x (p-position-component (list (first values)) t))
+                        (y (p-position-component (list (second values)) nil)))
+                    (and x y (cons x y))))))
+        ((3 4)
+         ;; keyword [offset] keyword [offset]
+         (let ((groups '()) (rest values))
+           (loop while rest
+                 do (let ((k (value-keyword (first rest))))
+                      (unless k (return-from p-position nil))
+                      (if (and (cdr rest) (not (value-keyword (second rest))))
+                          (progn (push (list (first rest) (second rest)) groups)
+                                 (setf rest (cddr rest)))
+                          (progn (push (list (first rest)) groups)
+                                 (setf rest (cdr rest))))))
+           (setf groups (nreverse groups))
+           (and (= (length groups) 2)
+                (let* ((g1 (first groups)) (g2 (second groups))
+                       (k1 (value-keyword (first g1))))
+                  (when (or (vertical-p k1)
+                            (horizontal-p (value-keyword (first g2))))
+                    (rotatef g1 g2))
+                  (let ((x (p-position-component g1 t))
+                        (y (p-position-component g2 nil)))
+                    (and x y (cons x y)))))))
+        (t nil)))))
+
 (defun parse-radial-gradient-args (values)
   "The shape of a radial gradient: (shape size position).  SHAPE is
 :circle or :ellipse, SIZE an extent keyword (:closest-side, :closest-corner,

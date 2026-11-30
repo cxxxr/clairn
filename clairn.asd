@@ -182,10 +182,13 @@
                (:file "values")
                (:file "properties")
                (:file "media")
+               (:file "vars")
                (:file "container")
                (:file "ua")
                (:file "cascade")
                (:file "animation")
+               (:file "style")
+               (:file "animation-api")
                (:file "fontface")))
 
 (defsystem "clairn/css-tests"
