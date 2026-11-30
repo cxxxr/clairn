@@ -219,17 +219,77 @@ block, after another <br> or alone."
 
 (defun delete-edit-selection (host)
   "Remove what is selected in HOST; the caret is where it was.  True when
-something was selected."
+something was selected.  As Chrome, when the selection goes from one block
+to another, the line after it joins the line where it starts."
   (multiple-value-bind (sn so en eo) (edit-selection host)
     (unless (and (eq sn en) (= so eo))
-      (let ((r (make-live-range sn so en eo)))
+      (let ((r (make-live-range sn so en eo))
+            (end-block (point-block host en)))
         (range-delete-contents r)
-        (set-edit-selection (dom-range-start-node r) (dom-range-start-offset r))
-        (let ((block (point-block host (dom-range-start-node r))))
+        ;; (the caret stays at the start, as Chrome, not after the start
+        ;; node's ancestor where the range goes)
+        (if (connected-p sn)
+            (set-edit-selection sn so)
+            (set-edit-selection (dom-range-start-node r) (dom-range-start-offset r)))
+        (unless (eq (point-block host sn) end-block)
+          (join-lines-after-delete host end-block))
+        (let ((block (point-block host (edit-selection host))))
           (when (and (not (eq block host)) (block-empty-p block)
                      (null (find-if (lambda (c) (html-named-p c "br")) (children block))))
             (append-child block (make-element (node-document host) "br"))))
         t))))
+
+(defun join-lines-after-delete (host end-block)
+  "After a selection from one block to END-BLOCK was removed: the line
+after the caret joins the line of the caret (END-BLOCK goes when nothing
+is left in it)."
+  (multiple-value-bind (node offset) (edit-selection host)
+    ;; the text node left empty at the start goes (with the inline
+    ;; elements it leaves empty)
+    (when (and (text-p node) (zerop (length (cd-units node))) (node-parent node))
+      (let ((top node))
+        (loop for parent = (node-parent top)
+              while (and parent (not (eq parent host)) (not (block-element-p parent))
+                         (= (child-count parent) 1) (not (leaf-p parent)))
+              do (setf top parent))
+        (let ((empty node))
+          (multiple-value-setq (node offset) (point-before top))
+          (remove-empty-inline empty host)
+          (set-edit-selection node offset))))
+    (when (and (not (eq end-block host)) (node-parent end-block)
+               (not (contains-p end-block node)) (block-empty-p end-block))
+      (remove-node end-block))
+    (multiple-value-bind (leaf crossed) (leaf-after host node offset)
+      (when (and leaf crossed)
+        (multiple-value-bind (before before-crossed) (leaf-before host node offset)
+          (multiple-value-bind (ln lo) (if (text-p leaf) (values leaf 0) (point-before leaf))
+            (if (and before (not before-crossed))
+                (merge-into-previous host ln lo before)
+                (move-line-to-point host ln lo node offset))))))))
+
+(defun move-line-to-point (host node offset to to-offset)
+  "The line of the point NODE, OFFSET (at its start) moves to the point
+TO, TO-OFFSET, where its line has nothing before it."
+  (let* ((block (point-block host node))
+         (moving (inline-run block node offset)))
+    (when (text-p to)
+      (multiple-value-setq (to to-offset) (point-after to)))
+    (let ((reference (nth to-offset (children to))))
+      (loop while (and reference (member reference moving))
+            do (setf reference (node-next-sibling reference)))
+      (when (and moving (html-named-p (lastcar moving) "br"))
+        (remove-node (lastcar moving))
+        (setf moving (butlast moving)))
+      (dolist (n moving)
+        (insert-before to n reference))
+      (when (and (not (eq block host)) (node-parent block) (block-empty-p block)
+                 (not (contains-p block to)))
+        (remove-node block))
+      (cond ((null moving) (set-edit-selection to (min to-offset (child-count to))))
+            ((text-p (first moving))
+             (set-edit-selection (first moving) 0)
+             (keep-edge-spaces host (first moving)))
+            (t (multiple-value-call #'set-edit-selection (point-before (first moving))))))))
 
 (defun insert-text-at-caret (host text &key raw)
   "Insert TEXT at the caret of HOST (over the selection).  RAW: the spaces
@@ -315,7 +375,8 @@ next block, or to a <br> (with it)."
 joins the line before, which ends with LEAF (a <br> there goes)."
   (let* ((block (point-block host node))
          (leaf-block (point-block host leaf))
-         (moving (if (eq block host) (inline-run host node offset) (children block)))
+         ;; (only the first line of a block: what is after a <br> stays)
+         (moving (inline-run block node offset))
          (after (loop for n = leaf then (node-parent n)
                       until (or (null (node-parent n)) (eq (node-parent n) leaf-block))
                       finally (return n)))
@@ -345,8 +406,29 @@ joins the line before, which ends with LEAF (a <br> there goes)."
     (when (and (not (eq block host)) (node-parent block) (block-empty-p block)
                (not (contains-p block leaf-block)))
       (remove-node block))
+    ;; the line of a block came among inline content: a <br> ends it
+    (let ((next (and moving (node-next-sibling (lastcar moving)))))
+      (when (and (not (eq block host)) next (not (block-element-p next))
+                 (not (html-named-p next "br")))
+        (insert-before leaf-block (make-element (node-document host) "br") next)))
     (unless (eq leaf-block host) (ensure-line-open leaf-block))
+    (when (and (text-p leaf) moving (text-p (first moving))
+               (eq (node-next-sibling leaf) (first moving)))
+      (join-text-with-next leaf))
     (apply #'set-edit-selection caret)))
+
+(defun join-text-with-next (text)
+  "The text node after TEXT becomes part of it.  As Chrome, a space at the
+end of TEXT before a space becomes a no-break space, so that it stays."
+  (let* ((next (node-next-sibling text))
+         (units (cd-units text))
+         (more (cd-units next))
+         (end (length units)))
+    (when (and (plusp end) (plusp (length more))
+               (char= (char units (1- end)) #\Space) (char= (char more 0) #\Space))
+      (cd-replace text (1- end) 1 (string (code-char #xA0))))
+    (cd-replace text end 0 (lisp-string more))
+    (remove-node next)))
 
 (defun keep-edge-spaces (host text)
   "As Chrome: a space at the start or the end of a line in the text node

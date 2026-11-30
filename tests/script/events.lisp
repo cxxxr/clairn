@@ -690,6 +690,46 @@ third</textarea><input id=i value='hello big world'></body>"))
         (is-equal "hello&nbsp;" (after "hello world" "e.firstChild" 11 '((:backspace :ctrl t))))
         (is-equal "ab<div><br></div>" (after "ab" "e.firstChild" 2 '(:return :return :backspace)))
         (is-equal "ab" (progn (key :backspace) (html)))))))
+(deftest deleting-across-blocks-joins-them
+  ;; as Chrome: Delete over a selection from one block to another joins
+  ;; the line after it to the line where it starts (the first block stays;
+  ;; only the first line of the other moves); a space before a space
+  ;; becomes a no-break space; the caret is where the selection started
+  (let ((w (make-test-window "<!doctype html><body><div id=e contenteditable></div><script>function t(html, f) { e.innerHTML = html; e.focus(); f(getSelection()); document.execCommand('forwardDelete'); var a = getSelection(), n = a.anchorNode; return e.innerHTML + ' | ' + (n.nodeType == 3 ? JSON.stringify(n.data) : n.nodeName) + ':' + a.anchorOffset + ' | ' + [...e.querySelectorAll('p')].map(p => p.childNodes.length).join(','); }</script></body>")))
+    (flet ((del (html start end)
+             (js w (format nil "t('~A', s => s.setBaseAndExtent(~A, ~A))" html start end))))
+      (is-equal (format nil "<p>aa&nbsp; dd</p> | \"aa~C dd\":3 | 1" (code-char #xA0))
+                (del "<p>aa bb</p><p>cc dd</p>" "e.children[0].firstChild,3" "e.children[1].firstChild,2"))
+      (is-equal (format nil "<p>&nbsp;dd</p> | \"~Cdd\":0 | 1" (code-char #xA0))
+                (del "<p>aa bb</p><p>cc dd</p>" "e.children[0].firstChild,0" "e.children[1].firstChild,2"))
+      (is-equal "<p>aa</p> | \"aa\":2 | 1"
+                (del "<p>aa bb</p><p>cc dd</p>" "e.children[0].firstChild,2" "e.children[1].firstChild,5"))
+      (is-equal "<p><br></p> | P:0 | 1"
+                (del "<p>aa bb</p><p>cc dd</p>" "e.children[0].firstChild,0" "e.children[1].firstChild,5"))
+      (is-equal "<p>ac <b>x</b>y</p> | \"ac \":1 | 3"
+                (del "<p>aa</p><p>bb</p><p>cc <b>x</b>y</p>" "e.children[0].firstChild,1" "e.children[2].firstChild,1"))
+      (is-equal "<p>a<b>x</b>c</p><p>dd</p> | \"x\":1 | 3,1"
+                (del "<p>a<b>xy</b></p><p>cc<br>dd</p>" "e.querySelector(\"b\").firstChild,1" "e.children[1].firstChild,1"))
+      (is-equal "ab<br>cc | \"ab\":1 | "
+                (del "aa<p>bb</p>cc" "e.firstChild,1" "e.children[0].firstChild,1"))
+      (is-equal "<p>bc</p>dd | \"bc\":1 | 1"
+                (del "<p>bb</p>cc<br>dd" "e.children[0].firstChild,1" "e.childNodes[1],1"))
+      (is-equal "<div><p>ab</p></div> | \"ab\":1 | 1"
+                (del "<div><p>aa</p></div><p>bb</p>" "e.querySelector(\"p\").firstChild,1" "e.children[1].firstChild,1"))
+      (is-equal "<p>ab</p><div>cc</div> | \"ab\":1 | 1"
+                (del "<p>aa</p><div><p>bb</p>cc</div>" "e.querySelector(\"p\").firstChild,1" "e.querySelectorAll(\"p\")[1].firstChild,1"))
+      (is-equal "<h1 id=\"x\">b</h1> | \"b\":0 | "
+                (del "<h1 id=x>aa</h1><p id=y>bb</p>" "e.children[0].firstChild,0" "e.children[1].firstChild,1"))
+      (is-equal "<h1 id=\"x\"><br></h1> | H1:0 | "
+                (del "<h1 id=x>aa</h1><p id=y>bb</p>" "e.children[0].firstChild,0" "e.children[1].firstChild,2"))
+      (is-equal "<p>acc</p> | \"acc\":1 | 1"
+                (del "<p>aa</p><p>bb</p><p>cc</p>" "e.children[0].firstChild,1" "e,2"))
+      (is-equal "<p>abb</p> | \"abb\":1 | 1"
+                (del "<p>aa</p><p>bb</p>" "e.children[0].firstChild,1" "e.children[1],0"))
+      ;; Backspace at the start of a block among inline content
+      (is-equal "aabb<br>cc"
+                (js w "e.innerHTML = 'aa<p>bb</p>cc'; getSelection().collapse(e.children[0].firstChild, 0); document.execCommand('delete'); e.innerHTML")))))
+
 (deftest press-and-release-at-different-elements
   ;; the click goes to the nearest common ancestor of where the button was
   ;; pressed and where it was released; the double click with the second
