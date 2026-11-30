@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><style>
+body { margin: 0; font: 16px sans-serif; }
+.scene { position: absolute; width: 240px; height: 200px; perspective: 700px; }
+.space { position: relative; width: 240px; height: 200px; transform-style: preserve-3d; }
+.cube { position: absolute; top: 60px; width: 80px; height: 80px; transform-style: preserve-3d; }
+.f { position: absolute; left: 0; top: 0; width: 80px; height: 80px; color: #fff; }
+.front { background: #c33; transform: translateZ(40px); }
+.back { background: #33c; transform: rotateY(180deg) translateZ(40px); }
+.right { background: #3a3; transform: rotateY(90deg) translateZ(40px); }
+.left { background: #c90; transform: rotateY(-90deg) translateZ(40px); }
+.top { background: #939; transform: rotateX(90deg) translateZ(40px); }
+.bottom { background: #399; transform: rotateX(-90deg) translateZ(40px); }
+/* two cubes that go into each other: their faces are ordered together */
+#a { left: 20px; top: 20px; }
+#a .space { transform: rotateX(-20deg) rotateY(50deg); }
+#a .c1 { left: 50px; transform: rotateY(20deg); }
+#a .c2 { left: 100px; transform: translateZ(-30px) rotateY(-15deg); }
+/* a group in a group: a plane between the faces of a cube */
+#b { left: 320px; top: 20px; }
+#b .space { transform: rotateY(-35deg); }
+#b .g { position: absolute; left: 0; top: 0; width: 240px; height: 200px; transform-style: preserve-3d; transform: translateZ(10px); }
+#b .c1 { left: 80px; transform: rotateX(25deg) rotateY(30deg); }
+#b .bar { position: absolute; left: 20px; top: 90px; width: 200px; height: 20px; background: #555; transform: translateZ(5px); }
+/* two planes that cross along a slanting line */
+#c { left: 620px; top: 20px; }
+#c .p { position: absolute; left: 50px; top: 30px; width: 140px; height: 140px; }
+#c .p1 { background: #c33; transform: rotate3d(1, 1, 0, 40deg); }
+#c .p2 { background: #33c; transform: rotate3d(1, -1, 0, 40deg); }
+</style></head><body>
+<div class=scene id=a><div class=space>
+<div class="cube c1"><div class="f front">1</div><div class="f top">2</div><div class="f right">3</div><div class="f back">4</div><div class="f left">5</div><div class="f bottom">6</div></div>
+<div class="cube c2"><div class="f front">1</div><div class="f top">2</div><div class="f right">3</div><div class="f back">4</div><div class="f left">5</div><div class="f bottom">6</div></div>
+</div></div>
+<div class=scene id=b><div class=space><div class=g>
+<div class="cube c1"><div class="f front">1</div><div class="f top">2</div><div class="f right">3</div><div class="f back">4</div><div class="f left">5</div><div class="f bottom">6</div></div>
+</div><div class=bar></div></div></div>
+<div class=scene id=c><div class=space><div class="p p1"></div><div class="p p2"></div></div></div>
+</body></html>

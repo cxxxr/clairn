@@ -1514,7 +1514,12 @@ context CONTEXT and are not stacking contexts: *LATER-SCROLLBARS*."
 at X, Y, each inside the boxes that clip it.  After the last layer that a
 box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
   (let ((placements (mapcar (lambda (layer)
-                              (multiple-value-list (layer-placement (layer-box layer) context)))
+                              (let ((box (layer-box layer)))
+                                ;; (of the outermost box between, for a layer
+                                ;; of a 3D space in CONTEXT's)
+                                (multiple-value-list
+                                 (layer-placement (or (first (layer-3d-chain box context)) box)
+                                                  context))))
                             layers))
         ;; (scroll container . the placement of the last layer it clips)
         (last '()))
@@ -1532,14 +1537,92 @@ box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
                                      (destructuring-bind (clipper cx cy) clip
                                        (emit-clip clipper (+ x cx) (+ y cy))))
                                    clips)))
-                 (let ((*layer-piece* (and (consp layer) layer)))
-                   (paint-atomic (layer-box layer) (+ x dx) (+ y dy)))
+                 (let ((*layer-piece* (and (consp layer) layer))
+                       (box (layer-box layer))
+                       (px (+ x dx)) (py (+ y dy)) (untransforms '()))
+                   ;; (a layer of the 3D space of a box in CONTEXT's: through
+                   ;; the transforms of the boxes between)
+                   (do ((chain (layer-3d-chain box context) (rest chain)))
+                       ((null chain))
+                     (push (emit-box-transform (first chain) px py) untransforms)
+                     (multiple-value-bind (ex ey)
+                         (layer-placement (or (second chain) box) (first chain))
+                       (incf px ex) (incf py ey)))
+                   (paint-atomic box px py)
+                   (dolist (end untransforms)
+                     (when end (emit end))))
                  (loop for (clipper cx cy) in (reverse clips)
                        for end in (reverse ends)
                        do (when (eq (cdr (assoc clipper last)) placement)
                             (paint-scrollbar clipper (+ x cx) (+ y cy)
                                              (nth-value 1 (box-scroll-offset clipper))))
                           (emit end)))))))
+
+(defun emit-box-transform (box x y)
+  "Emit the item that transforms what follows as the transform of BOX
+\(border box at X, Y) does: the item that ends it (:untransform or
+:unscale), or NIL when BOX has no transform."
+  (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
+    (when a
+      (cond ((box-paint-homography box)
+             ;; seen through a perspective: drawn through its 3x3 matrix
+             (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+               (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
+                     (+ x ox) (+ y oy) (box-page-homography box x y)))
+             :untransform)
+            ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d)
+                  (< (abs (- a d)) 1d-9))
+             ;; a scale: the items are drawn scaled (text at its size)
+             (emit :scale (+ x ox) (+ y oy) a d)
+             :unscale)
+            (t
+             (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
+               (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
+                     (+ x ox) (+ y oy)))
+             :untransform)))))
+
+(defvar *polygon-masks* (make-hash-table :test 'equal)
+  "The images of POLYGON-MASK, by the polygon and the rectangle.")
+
+(defun polygon-mask (polygon x0 y0 x1 y1)
+  "The mask of a :layer item over the rectangle X0 Y0 X1 Y1 that keeps
+only the convex POLYGON in it (a list of (x . y), in the same
+coordinates): an image of its coverage, a pixel for each px (at most 512
+of them along a side)."
+  (let* ((w (- x1 x0)) (h (- y1 y0))
+         (iw (max 1 (min 512 (ceiling w)))) (ih (max 1 (min 512 (ceiling h))))
+         (key (list (mapcar (lambda (p) (cons (round (* 16 (- (car p) x0)))
+                                              (round (* 16 (- (cdr p) y0)))))
+                            polygon)
+                    (round (* 16 w)) (round (* 16 h))))
+         (image
+           (or (gethash key *polygon-masks*)
+               (let ((octets (make-array (* 4 iw ih) :element-type '(unsigned-byte 8)
+                                                     :initial-element 255))
+                     (sx (/ w iw)) (sy (/ h ih))
+                     (points (mapcar (lambda (p) (cons (- (car p) x0) (- (cdr p) y0)))
+                                     polygon)))
+                 ;; (the coverage of each pixel: 4 x 4 samples)
+                 (dotimes (row ih)
+                   (dotimes (col iw)
+                     (let ((count 0))
+                       (dotimes (j 4)
+                         (dotimes (i 4)
+                           ;; (a little out of it too, so that the pieces
+                           ;; on both sides of a cut leave no seam)
+                           (when (point-in-polygon-p (* sx (+ col (/ (+ i 0.5d0) 4)))
+                                                     (* sy (+ row (/ (+ j 0.5d0) 4)))
+                                                     points 0.75d0)
+                             (incf count))))
+                       (setf (aref octets (+ 3 (* 4 (+ col (* row iw)))))
+                             (min 255 (* count 16))))))
+                 (when (> (hash-table-count *polygon-masks*) 64)
+                   (clrhash *polygon-masks*))
+                 (setf (gethash key *polygon-masks*)
+                       (clairn.platform:make-image-from-rgba iw ih octets))))))
+    (list (mask-layers-in-frame
+           (list (list :add :alpha nil (list :image nil nil 0d0 0d0 w h image)))
+           0d0 0d0 0d0 0d0 w h))))
 
 (defun paint-atomic (box x y)
   "Paint BOX and everything in it; its border box is at X, Y.  When it
@@ -1557,34 +1640,27 @@ the border box of its container.)"
     (when (or (and (realp opacity) (<= opacity 0)) (box-backface-hidden-p box))
       (return-from paint-atomic nil))
     (when fixed (emit :fixed))
-    (multiple-value-bind (a b c d ox oy) (box-paint-transform box)
-      (when a
-        (cond ((box-paint-homography box)
-               ;; seen through a perspective: drawn through its 3x3 matrix
-               (setf scaled :untransform)
-               (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
-                 (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
-                       (+ x ox) (+ y oy) (box-page-homography box x y))))
-              ((and (< (abs b) 1d-9) (< (abs c) 1d-9) (plusp a) (plusp d)
-                    (< (abs (- a d)) 1d-9))
-               ;; a scale: the items are drawn scaled (text at its size)
-               (setf scaled :unscale)
-               (emit :scale (+ x ox) (+ y oy) a d))
-              (t
-               (setf scaled :untransform)
-               (multiple-value-bind (x0 y0 x1 y1) (ink-extent box)
-                 (emit :transform (+ x x0) (+ y y0) (- x1 x0) (- y1 y0) a b c d
-                       (+ x ox) (+ y oy)))))))
+    (setf scaled (emit-box-transform box x y))
     ;; clip: rect() of an absolutely positioned box
     (multiple-value-bind (cx cy cw ch) (box-clip-rect box)
       (when cx
         (setf clip-rect t)
         (emit :clip (+ x cx) (+ y cy) cw ch)))
     ;; a piece of a layer in a 3D space (cut where another crosses it)
-    (multiple-value-bind (px0 py0 px1 py1) (piece-of-box-p box)
+    (multiple-value-bind (px0 py0 px1 py1 polygon) (piece-of-box-p box)
       (when px0
-        (setf piece t)
-        (emit :clip (+ x px0) (+ y py0) (- px1 px0) (- py1 py0))))
+        (setf piece (if polygon :polygon t))
+        ;; (a little past a cut, so that the pieces on both sides of it
+        ;; leave no seam; not past the box)
+        (let ((x0 (if (> px0 0d0) (- px0 0.75d0) px0))
+              (y0 (if (> py0 0d0) (- py0 0.75d0) py0))
+              (x1 (if (< px1 (box-width box)) (+ px1 0.75d0) px1))
+              (y1 (if (< py1 (box-height box)) (+ py1 0.75d0) py1)))
+          (emit :clip (+ x x0) (+ y y0) (- x1 x0) (- y1 y0)))
+        (when polygon
+          ;; (cut along a slanting line: what is out of the polygon is masked)
+          (emit :layer (+ x px0) (+ y py0) (- px1 px0) (- py1 py0) nil 1
+                (polygon-mask polygon px0 py0 px1 py1)))))
     (multiple-value-bind (negative others behind)
         (if context (stacking-layers box) (values '() '() '()))
       (when context
@@ -1656,6 +1732,7 @@ the border box of its container.)"
           (emit end)))
       (when masked (emit :unlayer))
       (when translucent (emit :unlayer)))
+    (when (eq piece :polygon) (emit :unlayer))
     (when piece (emit :unclip))
     (when clip-rect (emit :unclip))
     (when scaled (emit scaled))

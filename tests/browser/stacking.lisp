@@ -333,6 +333,23 @@
     (is-equal "bg" (element-at browser 120 380))))
 
 #-clysm
+(deftest preserve-3d-orders-nested-spaces-together
+  ;; the faces in the 3D space of a box that preserves 3D in another's
+  ;; are ordered with those of the outer space: a face in front of a
+  ;; sibling of its group is over it; two planes that cross along a
+  ;; slanting line are cut there (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0}.s{position:absolute;top:20px;width:200px;height:200px;perspective:700px}.c{position:relative;width:200px;height:200px;transform-style:preserve-3d}.g{position:absolute;left:0;top:0;width:200px;height:200px;transform-style:preserve-3d;transform:translateZ(0)}.p{position:absolute;left:30px;top:30px;width:140px;height:140px}</style>
+<div class=s style='left:20px'><div class=c style='transform:rotateY(20deg)'><div class=g><div id=a class=p style='background:#f00;transform:translateZ(20px)'></div></div><div id=b class=p style='background:#00f'></div></div></div>
+<div class=s style='left:300px'><div class=c><div id=p1 class=p style='background:#f00;transform:rotate3d(1,1,0,40deg)'></div><div id=p2 class=p style='background:#00f;transform:rotate3d(1,-1,0,40deg)'></div></div></div>")))
+    (is-equal #xFF0000 (page-pixel browser 120 120))
+    (is-equal "a" (element-at browser 120 120))
+    (is-equal #xFF0000 (page-pixel browser 360 90))
+    (is-equal "p1" (element-at browser 360 90))
+    (is-equal #x0000FF (page-pixel browser 440 90))
+    (is-equal "p2" (element-at browser 440 90))))
+
+#-clysm
 (deftest preserve-3d-flips-a-card
   ;; transform-style: preserve-3d keeps the faces of a card in its 3D
   ;; space: turned with the card (rotateY(180deg)) the front shows its

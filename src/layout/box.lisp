@@ -33,6 +33,7 @@
    #:box-content-x #:box-content-y #:text-box-string
    #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:box-scroll-limits #:scroll-container-at
    #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:flex-or-grid-item-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement #:layer-box #:*layer-piece* #:piece-of-box-p
+   #:layer-3d-chain #:point-in-polygon-p
    #:text-position-at #:text-selection-rects #:control-text-index #:*char-under-point*
    #:control-selection-rects #:control-caret-rect #:control-vertical-index #:text-node-rects #:element-rects
    #:control-row-edge-index #:editable-caret-rect #:editable-vertical-place #:editable-row-edge-place

@@ -505,7 +505,10 @@ and the box itself (see STACKING-LAYERS)."
              (hit-layers (layers context bx by)
                ;; the LAYERS of CONTEXT (border box at BX, BY), last painted first
                (dolist (piece (reverse layers) nil)
-                 (multiple-value-bind (dx dy clips) (layer-placement (layer-box piece) context)
+                 (multiple-value-bind (dx dy clips)
+                     (layer-placement (or (first (layer-3d-chain (layer-box piece) context))
+                                          (layer-box piece))
+                                      context)
                    (when (every (lambda (clip)
                                   (destructuring-bind (clipper cx cy) clip
                                     (inside (+ bx cx (box-border-left clipper))
@@ -516,10 +519,27 @@ and the box itself (see STACKING-LAYERS)."
                                                (box-border-bottom clipper)))))
                                 clips)
                      (let* ((layer (layer-box piece))
-                            (found (let ((*layer-piece* (and (consp piece) piece)))
-                                     (hit-box layer (+ bx dx) (+ by dy)
-                                              (and (viewport-fixed-p layer)
-                                                   (not (inside-fixed-p context)))))))
+                            (found
+                              (let ((*layer-piece* (and (consp piece) piece))
+                                    (px (+ bx dx)) (py (+ by dy))
+                                    (saved-x x) (saved-y y))
+                                ;; (a layer of the 3D space of a box in
+                                ;; CONTEXT's: through the boxes between)
+                                (unwind-protect
+                                     (progn
+                                       (do ((chain (layer-3d-chain layer context) (rest chain)))
+                                           ((null chain))
+                                         (multiple-value-bind (ux uy)
+                                             (untransformed-point (first chain) px py x y)
+                                           (when ux (setf x ux y uy)))
+                                         (multiple-value-bind (ex ey)
+                                             (layer-placement (or (second chain) layer)
+                                                              (first chain))
+                                           (incf px ex) (incf py ey)))
+                                       (hit-box layer px py
+                                                (and (viewport-fixed-p layer)
+                                                     (not (inside-fixed-p context)))))
+                                  (setf x saved-x y saved-y)))))
                        (when found (return found)))))))
              (hit-box (box bx by &optional fixed)
                ;; everything of BOX (border box at BX, BY), in the order of
@@ -528,9 +548,13 @@ and the box itself (see STACKING-LAYERS)."
                (when (box-backface-hidden-p box) (return-from hit-box nil))
                (multiple-value-bind (ux uy) (untransformed-point box bx by x y)
                  ;; (a piece of a layer in a 3D space: only that rectangle)
-                 (multiple-value-bind (px0 py0 px1 py1) (piece-of-box-p box)
+                 (multiple-value-bind (px0 py0 px1 py1 polygon) (piece-of-box-p box)
                    (when (and px0 (not (and (<= px0 (- (or ux x) bx) px1)
-                                            (<= py0 (- (or uy y) by) py1))))
+                                            (<= py0 (- (or uy y) by) py1)
+                                            (or (null polygon)
+                                                (point-in-polygon-p (- (or ux x) bx)
+                                                                    (- (or uy y) by)
+                                                                    polygon)))))
                      (return-from hit-box nil)))
                  (if ux
                      ;; a transformed box: the point in its coordinates
