@@ -2996,6 +2996,47 @@ draws (those of :image and :mask items, and of masks of :layer items)."
     (browser-js browser "s.scrollTop = 1000")
     (is-equal "1" (browser-js browser "getComputedStyle(p).opacity"))))
 
+#-clysm
+(deftest named-and-view-timelines-follow-the-scrolling
+  ;; scroll-timeline and view-timeline name timelines for the element and
+  ;; its descendants (timeline-scope: for the elements under it too);
+  ;; view() follows the element through the view of its scroll container;
+  ;; animation-range puts the animation on a part of the timeline (values
+  ;; compared with Chrome, 800x564)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0} @keyframes fade{from{opacity:0}to{opacity:1}}
+#s{height:100px;overflow:auto;scroll-timeline:--s} .c{height:50px}
+#a{animation:fade linear both;animation-timeline:--s} #b{animation:fade linear both;animation-timeline:--s;animation-range:20% 60%}
+#t{timeline-scope:--late} #u{animation:fade linear both;animation-timeline:--late} #l{height:100px;overflow:auto;scroll-timeline-name:--late}
+#v{height:50px;margin-top:300px;animation:fade linear both;animation-timeline:view()}
+#e{height:50px;animation:fade linear both;animation-timeline:view();animation-range:entry}
+#x{height:50px;animation:fade linear both;animation-timeline:view();animation-range:contain 0% contain 100%}
+#n{height:50px;view-timeline:--n} #m{animation:fade linear both;animation-timeline:--n}
+#r{animation:fade linear;animation-timeline:view();animation-range:exit} #z{animation:fade linear both;animation-timeline:--nowhere}</style>
+<div id=s><div class=c id=a>a</div><div class=c id=b>b</div><div class=c></div><div class=c></div></div>
+<div style='height:100px'></div>
+<div id=t><div id=u>u</div><div id=l><div class=c></div><div class=c></div><div class=c></div></div></div>
+<div id=v>v</div><div id=e>e</div><div id=x>x</div><div id=n><div id=m>m</div></div><div id=r>r</div><div id=z>z</div>
+<div style='height:2000px'></div><script>
+function op() { return [a, b, u, v, e, x, m, r, z].map(i => (+getComputedStyle(i).opacity).toFixed(3)).join(' ') }</script>")))
+    (is-equal "0.000 0.000 0.000 0.000 0.000 0.000 0.000 1.000 1.000" (browser-js browser "op()"))
+    (is-equal "0.500 0.750 1.000 0.000 0.000 0.000 0.000 1.000 1.000"
+              (browser-js browser "s.scrollTop = 50; l.scrollTop = 100; op()"))
+    (is-equal "0.500 0.750 1.000 0.228 1.000 0.000 0.000 1.000 1.000"
+              (browser-js browser "scrollTo(0, 200); op()"))
+    (is-equal "0.500 0.750 1.000 0.554 1.000 0.370 0.309 1.000 1.000"
+              (browser-js browser "scrollTo(0, 400); op()"))
+    (is-equal "0.500 0.750 1.000 0.879 1.000 0.759 0.635 1.000 1.000"
+              (browser-js browser "scrollTo(0, 600); op()"))
+    ;; (the values of the properties, as Chrome gives them)
+    (is-equal "--s|block|--s|normal|normal|view()|entry|contain|--n|none|--late"
+              (browser-js browser "var c = i => getComputedStyle(i); [c(s).scrollTimelineName, c(s).scrollTimelineAxis, c(s).scrollTimeline, c(a).animationRange, c(a).animationRangeStart, c(e).animationTimeline, c(e).animationRange, c(x).animationRange, c(n).viewTimeline, c(n).timelineScope, c(t).timelineScope].join('|')"))
+    (is-equal "entry 10% exit 90%, contain|entry 10%, contain|exit 90%, contain|--a x, --b|view(inline 10px auto)|100px cover 50%|normal 10%"
+              (browser-js browser "var d = document.createElement('div'); document.body.append(d); var g = p => { d.style.cssText = p; return getComputedStyle(d) };
+[g('animation-range: entry 10% exit 90%, contain').animationRange, g('animation-range: entry 10% exit 90%, contain').animationRangeStart, g('animation-range: entry 10% exit 90%, contain').animationRangeEnd,
+ g('scroll-timeline: --a x, --b').scrollTimeline, g('animation-timeline: view(inline 10px auto)').animationTimeline,
+ g('animation-range: 100px; animation-range-end: cover 50%').animationRange, g('animation-range: normal 10%').animationRange].join('|')"))))
+
 ;;; ---- requests: Referer, Origin and SameSite cookies (a fake network)
 
 (defun fake-site-transport (routes log)

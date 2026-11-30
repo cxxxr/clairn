@@ -263,7 +263,7 @@ without a window do not wait for (CLAIRN.LOOP:SET-TIMER)."
             (lambda () (schedule-animation-tick page 0))))
     (when (and engine (null (clairn.css:engine-scroll-progress engine)))
       (setf (clairn.css:engine-scroll-progress engine)
-            (lambda (element scroller axis) (scroll-progress page element scroller axis))))))
+            (lambda (element timeline range) (timeline-progress page element timeline range))))))
 
 (defun tick-animations (page)
   "Advance the animations of PAGE to now: restyle what they change, fire their events."

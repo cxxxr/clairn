@@ -1472,6 +1472,43 @@ longhand, for the longhands of NAME)."
   (flet ((v (property) (funcall value property))
          (plain-p (string &rest defaults) (member string defaults :test #'string=)))
     (cond
+      ((string= name "animation-range")
+       ;; (the end left out when it is what the start says alone)
+       (let ((starts (split-list-value (v "animation-range-start")))
+             (ends (split-list-value (v "animation-range-end"))))
+         (and (= (length starts) (length ends))
+              (join-strings
+               (mapcar (lambda (start end)
+                         (let ((named (and (find (first (split-words start))
+                                                 '("cover" "contain" "entry" "exit"
+                                                   "entry-crossing" "exit-crossing")
+                                                 :test #'string=)
+                                           (first (split-words start)))))
+                           (if (or (and (null named) (string= end "normal"))
+                                   (and named (string= end named)))
+                               start
+                               (concat start " " end))))
+                       starts ends)
+               ", "))))
+      ((member name '("scroll-timeline" "view-timeline") :test #'string=)
+       ;; name [axis] [inset], without the initial ones; nothing when a list
+       ;; is longer than the names
+       (let* ((view (string= name "view-timeline"))
+              (names (split-list-value (v (concat name "-name"))))
+              (axes (split-list-value (v (concat name "-axis"))))
+              (insets (and view (split-list-value (v "view-timeline-inset")))))
+         (if (or (> (length axes) (length names)) (> (length insets) (length names)))
+             ""
+             (join-strings
+              (loop for n in names
+                    for i from 0
+                    collect (let ((axis (nth (mod i (length axes)) axes))
+                                  (inset (and insets (nth (mod i (length insets)) insets))))
+                              (join-words (remove nil (list n
+                                                            (and (string/= axis "block") axis)
+                                                            (and inset (string/= inset "auto")
+                                                                 inset))))))
+              ", "))))
       ((string= name "font")
        (let ((font-style (v "font-style")) (weight (v "font-weight"))
              (size (v "font-size")) (line (v "line-height")) (family (v "font-family")))

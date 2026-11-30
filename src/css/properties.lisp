@@ -840,9 +840,8 @@ subgrid is (:subgrid (:names ...) ...)."
 
 (defun p-animation-timeline (part)
   "auto | none | scroll( [ <scroller> || <axis> ]? ) as (:scroll SCROLLER
-AXIS) | view(...) as (:view) | a named timeline as its name (a string).
-\(Named timelines and view() are not followed: their animations run on the
-document timeline.)"
+AXIS) | view( [ <axis> || <inset> ]? ) as (:view AXIS INSET) | a named
+timeline as its name (a string).  INSET as VIEW-TIMELINE-INSET's items."
   (let ((v (single part)))
     (cond ((null v) nil)
           ((member (value-keyword v) '(:auto :none)) (value-keyword v))
@@ -857,8 +856,87 @@ document timeline.)"
                        ((and (null axis) (member k '(:block :inline :x :y)))
                         (setf axis k))
                        (t (return nil)))))))
-          ((and (fn-p v) (string= (ascii-downcase (fn-name v)) "view")) (list :view))
+          ((and (fn-p v) (string= (ascii-downcase (fn-name v)) "view"))
+           (let* ((args (split-on-ws (fn-args v)))
+                  (axis (find-if (lambda (a) (member (value-keyword a) '(:block :inline :x :y)))
+                                 args))
+                  (rest (remove axis args :count 1))
+                  (inset (if rest (p-view-timeline-inset-item rest) (list :auto :auto))))
+             (and inset (not (find-if (lambda (a) (member (value-keyword a)
+                                                          '(:block :inline :x :y)))
+                                      rest))
+                  (list :view (if axis (value-keyword axis) :block) inset))))
           (t nil))))
+
+;;; ---- scroll and view timelines (scroll-timeline, view-timeline,
+;;; timeline-scope, animation-range)
+
+(defun p-timeline-name (part)
+  "none, or a <dashed-ident> as its name (a string)."
+  (let ((v (single part)))
+    (cond ((null v) nil)
+          ((eq (value-keyword v) :none) :none)
+          ((and (ident-p v) (string-prefix-p "--" (ident-name v))) (ident-name v))
+          (t nil))))
+
+(defun p-timeline-scope (values)
+  "none | <dashed-ident># : :NONE or the names."
+  (if (and (single values) (eq (value-keyword (single values)) :none))
+      :none
+      (funcall (p-comma-list (lambda (part)
+                               (let ((name (p-timeline-name part)))
+                                 (and (stringp name) name))))
+               values)))
+
+(defun timeline-offset (v)
+  "A <length-percentage> of a timeline range or inset: (:pct N) or (:px N)."
+  (cond ((token-percentage-p v) (list :pct (cdr v)))
+        ((and (token-dimension-p v) (eq (keyword-of (cddr v)) :px)) (list :px (cadr v)))
+        ((and (token-number-p v) (zerop (cdr v))) (list :px 0))
+        (t nil)))
+
+(defun p-view-timeline-inset-item (part)
+  "[ auto | <length-percentage> ]{1,2} as (START END), each :AUTO or an offset."
+  (let ((items (mapcar (lambda (v)
+                         (if (eq (value-keyword v) :auto) :auto (timeline-offset v)))
+                       part)))
+    (and (<= 1 (length items) 2) (every #'identity items)
+         (list (first items) (or (second items) (first items))))))
+
+(defparameter *timeline-range-names*
+  '(:cover :contain :entry :exit :entry-crossing :exit-crossing))
+
+(defun parse-range-boundary (words)
+  "normal | <length-percentage> | <timeline-range-name> <length-percentage>?
+at the start of WORDS: :NORMAL, or (NAME OFFSET) where NAME is NIL or a
+range name and OFFSET NIL (0% for a start, 100% for an end) or an offset;
+and the words left."
+  (let ((k (and words (value-keyword (first words)))))
+    (cond ((null words) (values nil words))
+          ((eq k :normal) (values :normal (rest words)))
+          ((member k *timeline-range-names*)
+           (let ((offset (and (rest words) (timeline-offset (second words)))))
+             (values (list k offset) (if offset (cddr words) (rest words)))))
+          (t (let ((offset (timeline-offset (first words))))
+               (if offset
+                   (values (list nil offset) (rest words))
+                   (values nil words)))))))
+
+(defun p-range-boundary (part)
+  (multiple-value-bind (boundary rest) (parse-range-boundary part)
+    (and boundary (null rest) boundary)))
+
+(defun p-animation-range-item (part)
+  "<'animation-range-start'> <'animation-range-end'>? as (START . END): an
+end not given is the range of a start with a name, else normal."
+  (multiple-value-bind (start rest) (parse-range-boundary part)
+    (and start
+         (if rest
+             (multiple-value-bind (end more) (parse-range-boundary rest)
+               (and end (null more) (cons start end)))
+             (cons start (if (and (consp start) (first start))
+                             (list (first start) nil)
+                             :normal))))))
 
 (defun p-color-scheme (values)
   "normal, or the names of the schemes (lowercase strings, with \"only\")."
@@ -1250,6 +1328,14 @@ position, alternates).")
   ("animation-timing-function" nil '(:ease) #'p-easing-list)
   ("animation-composition" nil '(:replace) (p-keyword-list :replace :add :accumulate))
   ("animation-timeline" nil '(:auto) (p-comma-list #'p-animation-timeline))
+  ("animation-range-start" nil '(:normal) (p-comma-list #'p-range-boundary))
+  ("animation-range-end" nil '(:normal) (p-comma-list #'p-range-boundary))
+  ("scroll-timeline-name" nil '(:none) (p-comma-list #'p-timeline-name))
+  ("scroll-timeline-axis" nil '(:block) (p-keyword-list :block :inline :x :y))
+  ("view-timeline-name" nil '(:none) (p-comma-list #'p-timeline-name))
+  ("view-timeline-axis" nil '(:block) (p-keyword-list :block :inline :x :y))
+  ("view-timeline-inset" nil '((:auto :auto)) (p-comma-list #'p-view-timeline-inset-item))
+  ("timeline-scope" nil :none #'p-timeline-scope)
   ("scroll-behavior" nil :auto (p-kw :auto :smooth))
   ;; (scrollIntoView() and fragments: the target's scroll-margin, the
   ;; scroll container's scroll-padding)
@@ -2104,8 +2190,10 @@ longhands (those an item leaves out take their initial value)."
                          (cons "animation-direction" (column 5))
                          (cons "animation-fill-mode" (column 6))
                          (cons "animation-play-state" (column 7))
-                         ;; (reset by the shorthand, which cannot set it)
-                         (cons "animation-timeline" (list :auto))))))))
+                         ;; (reset by the shorthand, which cannot set them)
+                         (cons "animation-timeline" (list :auto))
+                         (cons "animation-range-start" (list :normal))
+                         (cons "animation-range-end" (list :normal))))))))
 
 (defshorthand "transition" ("transition-property" "transition-duration" "transition-delay"
                             "transition-timing-function" "transition-behavior")
@@ -2115,9 +2203,42 @@ longhands (those an item leaves out take their initial value)."
 (defshorthand "animation" ("animation-name" "animation-duration" "animation-delay"
                            "animation-timing-function" "animation-iteration-count"
                            "animation-direction" "animation-fill-mode" "animation-play-state"
-                           "animation-timeline")
+                           "animation-timeline" "animation-range-start" "animation-range-end")
     (values)
   (expand-time-shorthand "animation" values "animation-name"))
+
+(defshorthand "animation-range" ("animation-range-start" "animation-range-end") (values)
+  (let ((items (funcall (p-comma-list #'p-animation-range-item) values)))
+    (and items
+         (list (cons "animation-range-start" (mapcar #'car items))
+               (cons "animation-range-end" (mapcar #'cdr items))))))
+
+(defun timeline-shorthand (prefix values view)
+  "scroll-timeline: [ <name> <axis>? ]#, view-timeline (VIEW): [ <name>
+[ <axis> || <inset> ]? ]#."
+  (let ((names '()) (axes '()) (insets '()))
+    (dolist (part (split-on-comma values)
+                  (append (list (cons (concat prefix "-name") (nreverse names))
+                                (cons (concat prefix "-axis") (nreverse axes)))
+                          (and view (list (cons "view-timeline-inset" (nreverse insets))))))
+      (let ((name (and part (p-timeline-name (list (first part)))))
+            (axis (find-if (lambda (v) (member (value-keyword v) '(:block :inline :x :y)))
+                           (rest part))))
+        (unless name (return nil))
+        (let ((rest (remove axis (rest part) :count 1)))
+          (when (and rest (not view)) (return nil))
+          (let ((inset (if rest (p-view-timeline-inset-item rest) (list :auto :auto))))
+            (unless inset (return nil))
+            (push name names)
+            (push (if axis (value-keyword axis) :block) axes)
+            (push inset insets)))))))
+
+(defshorthand "scroll-timeline" ("scroll-timeline-name" "scroll-timeline-axis") (values)
+  (timeline-shorthand "scroll-timeline" values nil))
+
+(defshorthand "view-timeline" ("view-timeline-name" "view-timeline-axis" "view-timeline-inset")
+    (values)
+  (timeline-shorthand "view-timeline" values t))
 
 ;;; "all" resets every property except direction and unicode-bidi.
 (defun all-longhand-names ()

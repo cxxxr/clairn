@@ -68,10 +68,13 @@
   (animations-live nil)      ; true: shown at the current time (a window); else settled
   (time-origin (clairn.platform:current-time-ms))   ; ms: the zero of the document timeline
   (clock nil)                ; NIL, or a function giving the timeline time (ms) instead
-  ;; NIL, or a function of an element, a scroller (:self :nearest :root) and
-  ;; an axis (:block :inline :x :y): how far the scroll container that they
-  ;; say is scrolled, from 0 to 1, or NIL when there is none or it does not
-  ;; overflow (scroll progress timelines: animation-timeline: scroll())
+  ;; NIL, or a function of an element, its timeline (an item of
+  ;; animation-timeline: (:scroll SCROLLER AXIS), (:view AXIS INSET) or a
+  ;; name) and its range (START . END, items of animation-range-start and
+  ;; -end): how far the timeline is in the range, 0 at its start and 1 at
+  ;; its end (beyond them outside), or NIL when the timeline is inactive
+  ;; (no scroll container, or one that does not overflow), or :UNRESOLVED
+  ;; for a name that no timeline has
   (scroll-progress nil)
   (keyframes-cache (make-hash-table :test 'eq)))
 
@@ -1864,6 +1867,33 @@ translateX(10px) rotate(10deg), as Chrome prints the computed value."
            value)
    " "))
 
+;;; (the values of the scroll and view timelines and their ranges, as Chrome)
+
+(defun timeline-offset-string (offset)
+  (format nil "~A~A" (format-px (second offset)) (if (eq (first offset) :pct) "%" "px")))
+
+(defun inset-string (inset &optional omit-auto)
+  "START END of a view timeline inset: one when they are the same; nothing
+for auto auto with OMIT-AUTO (in view())."
+  (let ((words (mapcar (lambda (o) (if (eq o :auto) "auto" (timeline-offset-string o))) inset)))
+    (cond ((and omit-auto (every (lambda (o) (eq o :auto)) inset)) nil)
+          ((string= (first words) (second words)) (first words))
+          (t (format nil "~A ~A" (first words) (second words))))))
+
+(defun range-boundary-string (boundary end)
+  "normal, or the range name and the offset (without 0% for a start, 100%
+for an END, after a name)."
+  (if (eq boundary :normal)
+      "normal"
+      (destructuring-bind (name offset) boundary
+        (let ((omitted (or (null offset)
+                           (and name (eq (first offset) :pct)
+                                (= (second offset) (if end 100 0))))))
+          (cond ((and name omitted) (ascii-downcase (symbol-name name)))
+                (name (format nil "~A ~A" (ascii-downcase (symbol-name name))
+                              (timeline-offset-string offset)))
+                (t (timeline-offset-string offset)))))))
+
 (defun computed-value-string (style prop &optional parent-style)
   "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints
 it.  PARENT-STYLE decides what an automatic minimum size resolves to."
@@ -1914,8 +1944,27 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                                                                      (and (not (eq (third v) :block))
                                                                           (third v))))))
                                         (format nil "scroll(~{~(~A~)~^ ~})" words)))
-                                     ((consp v) "view()")
+                                     ((consp v)
+                                      (let ((words (remove nil (list (and (not (eq (second v) :block))
+                                                                          (string-downcase (symbol-name (second v))))
+                                                                     (inset-string (third v) t)))))
+                                        (format nil "view(~{~A~^ ~})" words)))
                                      (t (string-downcase (symbol-name v)))))
+                             value)
+                     ", "))
+      ((and (consp value)
+            (member name '("animation-range-start" "animation-range-end") :test #'string=))
+       (join-strings (mapcar (lambda (v) (range-boundary-string v (string= name "animation-range-end")))
+                             value)
+                     ", "))
+      ((and (consp value) (string= name "view-timeline-inset"))
+       (join-strings (mapcar #'inset-string value) ", "))
+      ((and (consp value) (string= name "timeline-scope")) (join-strings value ", "))
+      ((and (consp value)
+            (member name '("scroll-timeline-name" "view-timeline-name" "scroll-timeline-axis"
+                           "view-timeline-axis")
+                    :test #'string=))
+       (join-strings (mapcar (lambda (v) (if (stringp v) v (string-downcase (symbol-name v))))
                              value)
                      ", "))
       ((and (consp value)

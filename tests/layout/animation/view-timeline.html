@@ -1,0 +1,21 @@
+<!doctype html><html><head>
+<!-- view(), named scroll and view timelines, timeline-scope and animation-range (#156) -->
+<style>
+body{margin:0;font:16px sans-serif;timeline-scope:--s}
+@keyframes grow{from{width:0}to{width:200px}}
+#s{height:100px;overflow:auto;width:300px;margin:10px;scroll-timeline:--s}
+.gap{height:60px}
+.bar{height:10px;background:#c63;animation:grow linear both}
+#v{animation-timeline:view()}
+#e{animation-timeline:view();animation-range:entry}
+#c{animation-timeline:view();animation-range:contain 0% contain 100%}
+#x{animation-timeline:view(30px)}
+#n{view-timeline:--n block 10% 0px}
+#m{animation-timeline:--n}
+#o{animation-timeline:--s;animation-range:-100% 100%}
+#t{animation-timeline:--none}
+</style></head><body>
+<div id=o class=bar></div>
+<div id=t class=bar></div>
+<div id=s><div class=gap></div><div id=v class=bar></div><div id=e class=bar></div><div id=c class=bar></div><div id=x class=bar></div><div id=n><div id=m class=bar></div></div><div style="height:300px"></div></div>
+</body></html>

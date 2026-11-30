@@ -1035,7 +1035,8 @@ page again.  True when it did."
           (layout-page page)
           t)))))
 
-;;; ---- scroll progress timelines (animation-timeline: scroll())
+;;; ---- scroll and view progress timelines (animation-timeline: scroll(),
+;;; view(), the names of scroll-timeline and view-timeline; animation-range)
 
 (defun scroll-container-element-p (element)
   (let ((style (clairn.dom:element-style element)))
@@ -1043,55 +1044,173 @@ page again.  True when it did."
          (not (member (svref style clairn.css:+overflow-x+) '(:visible :clip)))
          (not (member (svref style clairn.css:+overflow-y+) '(:visible :clip))))))
 
+(defun timeline-parent (node)
+  "The parent element of NODE, through the hosts of shadow trees."
+  (let ((p (clairn.dom:node-parent node)))
+    (cond ((clairn.dom:element-p p) p)
+          ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
+          (t nil))))
+
 (defun scroll-timeline-source (element scroller)
   "The element whose scrolling the scroll() timeline of ELEMENT follows,
 or :ROOT for the page's."
   (let ((root (clairn.dom:document-element (clairn.dom:node-document element))))
-    (flet ((parent (node)
-             (let ((p (clairn.dom:node-parent node)))
-               (cond ((clairn.dom:element-p p) p)
-                     ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
-                     (t nil)))))
-      (ecase scroller
-        (:root :root)
-        (:self (if (eq element root) :root element))
-        (:nearest (loop for p = (parent element) then (parent p)
-                        while (and p (not (eq p root)))
-                        when (scroll-container-element-p p) return p
-                        finally (return :root)))))))
+    (ecase scroller
+      (:root :root)
+      (:self (if (eq element root) :root element))
+      (:nearest (loop for p = (timeline-parent element) then (timeline-parent p)
+                      while (and p (not (eq p root)))
+                      when (scroll-container-element-p p) return p
+                      finally (return :root))))))
 
-(defun scroll-progress (page element scroller axis)
-  "How far the scroll container of the scroll() timeline of ELEMENT (with
-SCROLLER and AXIS) is scrolled, from 0 to 1, or NIL when it is not a
-scroll container or does not overflow (the timeline is inactive).  From
-the last layout."
-  (let ((source (scroll-timeline-source element scroller))
-        (across (member axis '(:inline :x))))
-    (flet ((progress (offset range)
-             (and (>= range 1d0) (max 0d0 (min 1d0 (/ offset range))))))
-      (if (eq source :root)
-          (let ((viewport (page-boxes page)))
-            (and viewport
-                 (if across
-                     (progress (page-scroll-x page)
-                               (- (clairn.layout:box-scroll-width viewport) (page-width page)))
-                     (progress (page-scroll-y page)
-                               (- (clairn.layout:box-scroll-height viewport) (page-height page))))))
-          (let ((box (clairn.dom:element-box source)))
-            (and box (scroll-container-element-p source)
-                 (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
-                 (multiple-value-bind (content-width content-height)
-                     (clairn.layout:box-scroll-extent box)
-                   (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
-                     (if across
-                         (progress sx (- content-width
-                                         (- (clairn.layout:box-width box)
-                                            (clairn.layout:box-border-left box)
-                                            (clairn.layout:box-border-right box))))
-                         (progress sy (- content-height
-                                         (- (clairn.layout:box-height box)
-                                            (clairn.layout:box-border-top box)
-                                            (clairn.layout:box-border-bottom box)))))))))))))
+(defun nth-item (list i default)
+  (if (consp list) (nth (mod i (length list)) list) default))
+
+(defun declared-timeline (element name)
+  "The timeline that ELEMENT names NAME: (:scroll SOURCE AXIS) for its
+scroll-timeline-name, (:view AXIS INSET) for its view-timeline-name; or NIL."
+  (let ((style (clairn.dom:element-style element)))
+    (when style
+      (let ((i (position name (svref style clairn.css:+scroll-timeline-name+)
+                         :test #'equal)))
+        (when i
+          (return-from declared-timeline
+            (list :scroll element
+                  (nth-item (svref style clairn.css:+scroll-timeline-axis+) i :block)))))
+      (let ((i (position name (svref style clairn.css:+view-timeline-name+) :test #'equal)))
+        (when i
+          (list :view (nth-item (svref style clairn.css:+view-timeline-axis+) i :block)
+                (nth-item (svref style clairn.css:+view-timeline-inset+) i '(:auto :auto))))))))
+
+(defun named-timeline (element name)
+  "The timeline named NAME for ELEMENT and the element that declares it:
+that of ELEMENT or of its nearest ancestor that names one so, or that of
+the one element under the nearest ancestor whose timeline-scope has NAME."
+  (loop for p = element then (timeline-parent p)
+        while p
+        do (let ((timeline (declared-timeline p name)))
+             (when timeline (return (values timeline p))))
+           (let ((style (clairn.dom:element-style p)))
+             (when (and style (member name (let ((scope (svref style clairn.css:+timeline-scope+)))
+                                             (and (consp scope) scope))
+                                      :test #'equal))
+               (let ((found '()))
+                 (clairn.dom:do-descendants (d p)
+                   (when (and (clairn.dom:element-p d) (declared-timeline d name))
+                     (push d found)))
+                 (return (and found (null (rest found))
+                              (values (declared-timeline (first found) name) (first found)))))))))
+
+(defun scroller-geometry (page source across)
+  "How far SOURCE (an element or :ROOT) is scrolled along the axis (ACROSS:
+horizontally), how far it can be scrolled, the size of its scrollport and
+where its content starts on the page (scrolled); NIL when it is not a
+scroll container."
+  (if (eq source :root)
+      (let ((viewport (page-boxes page)))
+        (and viewport
+             (if across
+                 (values (page-scroll-x page)
+                         (- (clairn.layout:box-scroll-width viewport) (page-width page))
+                         (page-width page) 0d0)
+                 (values (page-scroll-y page)
+                         (- (clairn.layout:box-scroll-height viewport) (page-height page))
+                         (page-height page) 0d0))))
+      (let ((box (clairn.dom:element-box source)))
+        (and box (scroll-container-element-p source)
+             (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
+             (multiple-value-bind (content-width content-height)
+                 (clairn.layout:box-scroll-extent box)
+               (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+                 (multiple-value-bind (x y)
+                     (clairn.layout:element-rect source :scroll-x (page-scroll-x page)
+                                                        :scroll-y (page-scroll-y page)
+                                                        :transforms nil)
+                   (if across
+                       (let ((port (- (clairn.layout:box-width box)
+                                      (clairn.layout:box-border-left box)
+                                      (clairn.layout:box-border-right box))))
+                         (values sx (- content-width port) port
+                                 (- (+ x (clairn.layout:box-border-left box)) sx)))
+                       (let ((port (- (clairn.layout:box-height box)
+                                      (clairn.layout:box-border-top box)
+                                      (clairn.layout:box-border-bottom box))))
+                         (values sy (- content-height port) port
+                                 (- (+ y (clairn.layout:box-border-top box)) sy)))))))))))
+
+(defun view-range (name pos size port)
+  "The scroll offsets where the range NAME of a view timeline starts and
+ends, for a subject at POS (in the content of its scroll container) of
+SIZE in a scrollport of PORT."
+  (let ((contain-start (min (- (+ pos size) port) pos))
+        (contain-end (max pos (- (+ pos size) port))))
+    (ecase name
+      ((nil :cover) (values (- pos port) (+ pos size)))
+      (:contain (values contain-start contain-end))
+      (:entry (values (- pos port) contain-start))
+      (:exit (values contain-end (+ pos size)))
+      (:entry-crossing (values (- pos port) (+ (- pos port) size)))
+      (:exit-crossing (values pos (+ pos size))))))
+
+(defun range-offset (boundary end-p range-fn)
+  "The scroll offset of BOUNDARY (an item of animation-range-start, or of
+-end with END-P), RANGE-FN giving the offsets of a named range."
+  (if (eq boundary :normal)
+      (nth-value (if end-p 1 0) (funcall range-fn nil))
+      (destructuring-bind (name offset) boundary
+        (multiple-value-bind (from to) (funcall range-fn name)
+          (let ((offset (or offset (list :pct (if end-p 100 0)))))
+            (+ from (if (eq (first offset) :pct)
+                        (* (- to from) (/ (second offset) 100d0))
+                        (second offset))))))))
+
+(defun timeline-progress (page element timeline range)
+  "How far TIMELINE of ELEMENT (an item of animation-timeline) is in RANGE
+(START . END): 0 at its start, 1 at its end; NIL when the timeline is
+inactive, :UNRESOLVED for a name that no timeline has.  From the last
+layout."
+  (multiple-value-bind (timeline owner)
+      (if (stringp timeline) (named-timeline element timeline) (values timeline element))
+    (unless timeline
+      (return-from timeline-progress :unresolved))
+    (when (and (consp timeline) (eq (first timeline) :scroll))
+      ;; (scroll(): its scroller; a named one: the element that names it)
+      (let ((source (second timeline)))
+        (setf timeline (list :scroll (if (keywordp source)
+                                         (scroll-timeline-source owner source)
+                                         (scroll-timeline-source source :self))
+                             (third timeline)))))
+    (when (consp timeline)
+      (let* ((view (eq (first timeline) :view))
+             (across (member (if view (second timeline) (third timeline)) '(:inline :x)))
+             (source (if view (scroll-timeline-source owner :nearest) (second timeline))))
+        (multiple-value-bind (offset max port start) (scroller-geometry page source across)
+          (when (and offset (if view (>= max 0d0) (>= max 1d0)))
+            (let ((range-fn
+                    (if view
+                        (multiple-value-bind (x y w h)
+                            (clairn.layout:element-rect owner :scroll-x (page-scroll-x page)
+                                                              :scroll-y (page-scroll-y page)
+                                                              :transforms nil)
+                          ;; (where the subject is in the content of the
+                          ;; scroll container, the scrollport less the insets)
+                          (let* ((inset (third timeline))
+                                 (inset-start (inset-px (first inset) port))
+                                 (inset-end (inset-px (second inset) port))
+                                 (pos (- (if across x y) start inset-start))
+                                 (size (if across w h))
+                                 (port (- port inset-start inset-end)))
+                            (lambda (name) (view-range name pos size port))))
+                        (lambda (name) (declare (ignore name)) (values 0d0 max)))))
+              (let ((from (range-offset (car range) nil range-fn))
+                    (to (range-offset (cdr range) t range-fn)))
+                (and (> (- to from) 1d-6)
+                     (/ (- offset from) (- to from)))))))))))
+
+(defun inset-px (inset port)
+  (cond ((eq inset :auto) 0d0)
+        ((eq (first inset) :pct) (* port (/ (second inset) 100d0)))
+        (t (second inset))))
 
 (defparameter *container-query-passes* 4
   "How many times a page is laid out again because the sizes of its query

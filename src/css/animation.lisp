@@ -699,12 +699,20 @@ nearer one)."
   ;; :none (animation-timeline: none); :null (no timeline: new Animation(e,
   ;; null), whose time stands at its hold time); (:scroll SCROLLER AXIS),
   ;; a scroll progress timeline (animation-timeline: scroll()), whose time
-  ;; goes from 0 to 100 (%) as its scroll container is scrolled
+  ;; goes from 0 to 100 (%) as its scroll container is scrolled; (:view AXIS
+  ;; INSET), a view progress timeline (view()), as the element goes through
+  ;; the view of its scroll container; a name (a string), a named scroll or
+  ;; view timeline (scroll-timeline-name, view-timeline-name)
   (timeline nil)
   ;; the originTime of its DocumentTimeline (ms after that of the document's):
   ;; START-TIME is in the time of the document's timeline, and the scripts
   ;; see it less this
   (time-offset 0d0)
+  (range nil)                ; (START . END): its animation-range on the timeline
+  ;; the time on a named timeline that is not found (as Chrome, the
+  ;; animation has no timeline and its time stays at 0: the end of an
+  ;; animation of duration 0)
+  (unresolved-time 0d0)
   (replace-state :active)    ; :active :removed :persisted
   ;; bookkeeping
   (cache nil)                ; (base-style . keyframe values)
@@ -736,16 +744,23 @@ animation or transition no longer tied to the style is :script."
       (dfloat (funcall (engine-clock engine)))
       (dfloat (- (clairn.platform:current-time-ms) (engine-time-origin engine)))))
 
+(defun progress-timeline-p (timeline)
+  "True for a scroll or view progress timeline (ANIM-TIMELINE)."
+  (or (consp timeline) (stringp timeline)))
+
 (defun anim-timeline-time (a)
-  "The current time of the scroll progress timeline of A, from 0 to 100,
-or NIL when the timeline is inactive (no scroll container, or one that does
-not overflow) or A has none.  The engine's SCROLL-PROGRESS function, given
-by the browser, says how far a scroll container is scrolled."
+  "The current time of the scroll or view progress timeline of A, 0 at the
+start of its animation range and 100 at its end, or NIL when the timeline
+is inactive (no scroll container, or one that does not overflow) or A has
+none.  The engine's SCROLL-PROGRESS function, given by the browser, says
+how far the timeline is."
   (let ((timeline (anim-timeline a))
         (fn (engine-scroll-progress (anim-engine a))))
-    (and (consp timeline) fn (anim-target a)
-         (let ((p (funcall fn (anim-target a) (second timeline) (third timeline))))
-           (and p (* 100d0 (max 0d0 (min 1d0 (dfloat p)))))))))
+    (and (progress-timeline-p timeline) fn (anim-target a)
+         (let ((p (funcall fn (anim-target a) timeline (anim-range a))))
+           (cond ((eq p :unresolved) (anim-unresolved-time a))
+                 (p (* 100d0 (dfloat p)))
+                 (t nil))))))
 
 (defun animation-by-id (engine id)
   (gethash id (engine-animation-ids engine)))
@@ -813,7 +828,7 @@ transformed progress (NIL when the effect does not apply)."
                           ;; (a scroll progress timeline at its end is still active)
                           ((or (> local active-after)
                                (and (not backwards) (= local active-after)
-                                    (not (consp (anim-timeline a)))))
+                                    (not (progress-timeline-p (anim-timeline a)))))
                            :after)
                           (t :active)))
              (fill (anim-fill a))
@@ -1240,10 +1255,12 @@ values without animations)."
       (setf (anim-keyframe-easing a) (pick +animation-timing-function+ :ease)
             (anim-position a) position))
     (let ((timeline (pick +animation-timeline+ :auto)))
-      (setf (anim-timeline a) (and (or (eq timeline :none)
-                                       (and (consp timeline) (eq (car timeline) :scroll)))
-                                   timeline))
-      (when (consp (anim-timeline a))
+      (setf (anim-timeline a) (and (or (eq timeline :none) (progress-timeline-p timeline))
+                                   timeline)
+            (anim-range a) (cons (pick +animation-range-start+ :normal)
+                                 (pick +animation-range-end+ :normal)))
+      (setf (anim-unresolved-time a) (if (zerop (anim-duration a)) 100d0 0d0))
+      (when (progress-timeline-p (anim-timeline a))
         ;; the iterations share the timeline (delays in time are not kept)
         (setf (anim-delay a) 0d0
               (anim-duration a) (if (forever-p (anim-iterations a))
@@ -1884,7 +1901,7 @@ whose styles were computed for another progress than the timelines have
 now (after a layout, or a scroll)."
   (let ((targets '()) (now (timeline-time engine)))
     (dolist (a (engine-animations engine) targets)
-      (when (and (consp (anim-timeline a)) (anim-target a)
+      (when (and (progress-timeline-p (anim-timeline a)) (anim-target a)
                  (not (equalp (anim-sample-key a now) (anim-last-sample a))))
         (pushnew (anim-target a) targets)))))
 
