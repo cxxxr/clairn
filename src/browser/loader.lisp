@@ -625,7 +625,11 @@ document, its errors (CLAIRN.HTML:PARSE-XML) and its encoding."
 
 (defun xml-tree-view-p (document errors)
   "True when the XML DOCUMENT is shown as its tree (Chrome's XML viewer):
-no error, no element of XHTML, SVG or MathML, no <?xml-stylesheet?>."
+no error, no element of XHTML, SVG or MathML, no <?xml-stylesheet?> of
+the CSS type among the children of the document.  As Chrome (which no
+longer runs XSLT), a <?xml-stylesheet?> of an XSLT style sheet or of an
+unknown type does not count; one of the CSS type does even when it has no
+href, is an alternate or is malformed (it has no type then)."
   (and (null errors)
        (clairn.dom:document-element document)
        (not (clairn.dom:find-element
@@ -634,7 +638,9 @@ no error, no element of XHTML, SVG or MathML, no <?xml-stylesheet?>."
                   while n
                   thereis (and (clairn.dom:processing-instruction-p n)
                                (string= (clairn.dom:processing-instruction-target n)
-                                        "xml-stylesheet"))))))
+                                        "xml-stylesheet")
+                               (member (xml-stylesheet-attribute n "type") '(nil "" "text/css")
+                                       :test #'equal))))))
 
 (defparameter *xml-tree-view-style*
   "body{margin:0}
@@ -702,7 +708,7 @@ own (it has children, and not a single text)."
        (text (concat "<!-- " (clairn.dom:comment-data node) " -->"))
        (write-string "</div>" out))
       (clairn.dom:processing-instruction
-       (line "html-tag")
+       (line "html-comment comment")
        (text (format nil "<?~A ~A?>" (clairn.dom:processing-instruction-target node)
                      (clairn.dom:processing-instruction-data node)))
        (write-string "</div>" out))
@@ -717,8 +723,18 @@ own (it has children, and not a single text)."
   "As Chrome's XML viewer: the HTML text of the document that shows the
 tree of the XML DOCUMENT, each element with children in a <details>."
   (with-output-to-string (out)
-    (format out "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>~A</style></head><body><div class=\"header\"><span>This XML file does not appear to have any style information associated with it. The document tree is shown below.</span><br></div><div class=\"pretty-print\">"
-            *xml-tree-view-style*)
+    (format out "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>~A</style></head><body><div class=\"header\"><span>~A</span><br></div><div class=\"pretty-print\">"
+            *xml-tree-view-style*
+            ;; (as Chrome, which no longer runs XSLT: a document with a
+            ;; style sheet that is not CSS is taken for one that uses XSLT)
+            (if (loop for n = (clairn.dom:node-first-child document)
+                        then (clairn.dom:node-next-sibling n)
+                      while n
+                      thereis (and (clairn.dom:processing-instruction-p n)
+                                   (string= (clairn.dom:processing-instruction-target n)
+                                            "xml-stylesheet")))
+                "This document cannot be formatted as intended. It uses XSLT, which the browser does not support. You might be able to <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://chromewebstore.google.com/search/XSLT%20Polyfill\">install a browser extension</a> that allows you to view it."
+                "This XML file does not appear to have any style information associated with it. The document tree is shown below."))
     ;; the nodes in tree order (a loop: no recursion)
     (let ((stack '()) (node (clairn.dom:node-first-child document)))
       (loop

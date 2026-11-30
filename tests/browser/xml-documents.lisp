@@ -92,6 +92,29 @@
         (is-equal "Text" (clairn.dom:element-local-name
                           (clairn.dom:node-next-sibling (clairn.dom:first-element-child root))))))))
 
+(deftest xml-stylesheet-of-xslt-is-not-run
+  ;; As Chrome, which no longer runs XSLT: a document whose only style
+  ;; sheet is an XSLT one (or one of an unknown type) is shown as its tree,
+  ;; under a header that says that it uses XSLT; one with a sheet of the CSS
+  ;; type is shown as itself, even when that sheet is malformed or an
+  ;; alternate, or comes after the document element.  A sheet inside the
+  ;; document element is not one.
+  (flet ((view (prolog &optional (epilog "") (root "<r><n>3</n></r>"))
+           (let ((text (clairn.dom:text-content
+                        (clairn.browser:page-document
+                         (xml-test-page "text/xml" (clairn.util:concat
+                                                    "<?xml version=\"1.0\"?>" prolog
+                                                    root epilog))))))
+             (cond ((search "It uses XSLT, which the browser does not support" text) :xslt)
+                   ((search "does not appear to have any style information" text) :tree)))))
+    (is-equal :xslt (view "<?xml-stylesheet type=\"text/xsl\" href=\"data:text/xsl,x\"?>"))
+    (is-equal :xslt (view "<?xml-stylesheet type=\"text/foo\" href=\"x.css\"?>"))
+    (is-equal :xslt (view "<?xml-stylesheet type=\"TEXT/CSS\" href=\"x.css\"?>"))
+    (is-equal :tree (view "" "" "<r><?xml-stylesheet type=\"text/xsl\" href=\"a\"?></r>"))
+    (is-equal nil (view "<?xml-stylesheet href=\"x.css\" alternate=\"yes\"?>"))
+    (is-equal nil (view "<?xml-stylesheet garbage?>"))
+    (is-equal nil (view "" "<?xml-stylesheet href=\"x.css\"?>"))))
+
 (deftest xml-stylesheet-pseudo-attributes-are-read
   (is-equal '(("type" . "text/css") ("href" . "a&b.css") ("title" . "x<y"))
             (clairn.browser::xml-stylesheet-pseudo-attributes
