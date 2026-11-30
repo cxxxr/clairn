@@ -511,7 +511,8 @@ left out (a border ring, or the box that casts a shadow)."
          (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
          (soft (max 1d0 blur)))
     (declare (type (simple-array (unsigned-byte 32) (*)) pixels)
-             (fixnum width x0 y0 x1 y1) (double-float x y w h cx cy hw hh soft opacity))
+             (fixnum width x0 y0 x1 y1) (double-float x y w h cx cy hw hh soft opacity)
+             (type (integer 0 255) r g b))
     (when (and (> w 0) (> h 0) (< x0 x1) (< y0 y1))
       (multiple-value-bind (rtl rtr rbr rbl) (clamp-radii w h radii)
         (let ((ix 0d0) (iy 0d0) (ihw 0d0) (ihh 0d0)
@@ -525,27 +526,51 @@ left out (a border ring, or the box that casts a shadow)."
                       ix (+ jx (/ jw 2d0)) iy (+ jy (/ jh 2d0))
                       ihw (/ jw 2d0) ihh (/ jh 2d0))
                 (multiple-value-setq (itl itr ibr ibl) (clamp-radii jw jh jradii)))))
-          (loop for py from y0 below y1
-                do (let ((fy (+ py 0.5d0)))
-                     (loop for px from x0 below x1
-                           do (let* ((fx (+ px 0.5d0))
-                                     (d (rrect-distance fx fy cx cy hw hh rtl rtr rbr rbl))
-                                     (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft))))))
-                                (declare (double-float fx d coverage))
-                                (when (and has-inner (plusp coverage))
-                                  (let ((di (rrect-distance fx fy ix iy ihw ihh
-                                                            itl itr ibr ibl)))
-                                    (setf coverage
-                                          (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di)))))))
-                                (when (plusp coverage)
-                                  (let ((index (+ (* py width) px))
-                                        (alpha (round (* coverage opacity))))
-                                    (when (plusp alpha)
-                                      (setf (aref pixels index)
-                                            (if (>= alpha 255)
-                                                (logior (ash r 16) (ash g 8) b)
-                                                (blend-pixel (aref pixels index)
-                                                             r g b alpha)))))))))))))
+          (let ((solid (logior (ash r 16) (ash g 8) b))
+                (rmax (max rtl rtr rbr rbl))
+                (inside-alpha (round opacity)))
+            (declare (type (unsigned-byte 24) solid) (double-float rmax)
+                     (type (integer 0 255) inside-alpha))
+            (flet ((put (index alpha)
+                     (declare (fixnum index) (type (integer 0 255) alpha))
+                     (when (plusp alpha)
+                       (setf (aref pixels index)
+                             (if (>= alpha 255)
+                                 solid
+                                 (blend-pixel (aref pixels index) r g b alpha))))))
+              (declare (inline put))
+              (loop for py of-type fixnum from y0 below y1
+                    do (let ((fy (+ py 0.5d0)) (sx0 x1) (sx1 x1))
+                         (declare (fixnum sx0 sx1))
+                         ;; the pixels away from the corners and the edges
+                         ;; are covered: [SX0, SX1) of the row
+                         (unless has-inner
+                           (let ((ady (abs (- fy cy)))
+                                 (lim (min (- hw rmax) (- hw (* 0.5d0 soft)))))
+                             (when (and (<= ady (- hh rmax)) (<= (- ady hh) (* -0.5d0 soft))
+                                        (>= lim 0d0))
+                               (let ((a (max x0 (min x1 (ceiling (- cx lim 0.5d0)))))
+                                     (b (max x0 (min x1 (1+ (floor (- (+ cx lim) 0.5d0)))))))
+                                 (when (< a b) (setf sx0 a sx1 b))))))
+                         (flet ((edge (px)
+                                  (declare (fixnum px))
+                                  (let* ((fx (+ px 0.5d0))
+                                         (d (rrect-distance fx fy cx cy hw hh rtl rtr rbr rbl))
+                                         (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft))))))
+                                    (declare (double-float fx d coverage))
+                                    (when (and has-inner (plusp coverage))
+                                      (let ((di (rrect-distance fx fy ix iy ihw ihh
+                                                                itl itr ibr ibl)))
+                                        (setf coverage
+                                              (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di)))))))
+                                    (when (plusp coverage)
+                                      (put (+ (* py width) px) (round (* coverage opacity)))))))
+                           (declare (inline edge))
+                           (loop for px of-type fixnum from x0 below sx0 do (edge px))
+                           (loop for index of-type fixnum from (+ (* py width) sx0)
+                                   below (+ (* py width) sx1)
+                                 do (put index inside-alpha))
+                           (loop for px of-type fixnum from sx1 below x1 do (edge px))))))))))
     canvas))
 
 ;;; A transformed group (rotation, skew, a mirror): what it draws is drawn
@@ -873,6 +898,35 @@ number (CANVAS-FILL-GRADIENT-TILES calls it for each pixel)."
                           (dx (sin radians)) (dy (- (cos radians)))
                           (length (+ (abs (* tw dx)) (abs (* th dy)))))
                      (declare (double-float dx dy length))
+                     (if (and packed
+                              (<= (abs (* dx tw)) (* 1d-9 length)))
+                         ;; a vertical gradient (to bottom: dx is not quite
+                         ;; 0): the same color along a row (the pixels are
+                         ;; given row by row)
+                         (let ((row nil) (row-rgb 0) (row-alpha 0))
+                           (declare (type (unsigned-byte 24) row-rgb)
+                                    (type (integer 0 255) row-alpha))
+                           (lambda (px py)
+                             (declare (fixnum px py))
+                             (let ((u (local (+ px 0.5d0) tx period-x)))
+                               (declare (double-float u))
+                               (when (inside u tw)
+                                 (unless (eql row py)
+                                   (let ((v (local (+ py 0.5d0) ty period-y)))
+                                     (declare (double-float v))
+                                     (setf row nil)
+                                     (when (inside v th)
+                                       (multiple-value-setq (row-rgb row-alpha)
+                                         (multiple-value-bind (r g b a)
+                                             (gradient-stops-color
+                                              stops
+                                              (if (plusp length)
+                                                  (+ 0.5d0 (/ (* (- v (/ th 2)) dy) length))
+                                                  0d0)
+                                              repeating)
+                                           (packed-color r g b a)))
+                                       (setf row py))))
+                                 (and row (values row-rgb row-alpha))))))
                      (color-lambda (u v)
                        (gradient-stops-color
                         stops
@@ -880,7 +934,7 @@ number (CANVAS-FILL-GRADIENT-TILES calls it for each pixel)."
                             (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
                                         length))
                             0d0)
-                        repeating)))))
+                        repeating))))))
                 (:radial
                  (destructuring-bind (cx cy rx ry stops repeating) data
                    (let ((stops (gradient-stops-vector stops))
@@ -910,7 +964,8 @@ number (CANVAS-FILL-GRADIENT-TILES calls it for each pixel)."
                  (let* ((image (first data))
                         (source (image-data image))
                         (iw (image-width image)) (ih (image-height image)))
-                   (declare (type (simple-array (unsigned-byte 32) (*)) source))
+                   (declare (type (simple-array (unsigned-byte 32) (*)) source)
+                            (fixnum iw ih))
                    (color-lambda (u v)
                      (if (and (plusp iw) (plusp ih))
                          (let* ((sx (max 0 (min (1- iw) (floor (* u iw) tw))))
@@ -1034,32 +1089,57 @@ masks it too."
               (cx (+ x (/ w 2))) (cy (+ y (/ h 2))) (hw (/ w 2)) (hh (/ h 2))
               (alpha (coerce (max 0 (min 1 opacity)) 'double-float))
               (mask-alpha (and mask (mask-alpha-function mask))))
+          (declare (fixnum width) (double-float cx cy hw hh alpha)
+                   (type (simple-array (unsigned-byte 32) (*)) pixels))
           (multiple-value-bind (rtl rtr rbr rbl)
               (if rounded (clamp-radii w h radii) (values 0d0 0d0 0d0 0d0))
-            (dotimes (row lh)
-              (dotimes (col lw)
-                (let* ((px (+ x0 col)) (py (+ y0 row))
-                       (coverage
-                         (* alpha
-                            (if rounded
-                                (max 0d0 (min 1d0
-                                              (- 0.5d0 (rrect-distance
-                                                        (+ px 0.5d0) (+ py 0.5d0)
-                                                        cx cy hw hh rtl rtr rbr rbl))))
-                                1d0)
-                            (if mask-alpha
-                                (funcall mask-alpha (+ px 0.5d0) (+ py 0.5d0))
-                                1d0))))
-                  (when (< coverage 1d0)
-                    (let* ((index (+ (* py width) px))
-                           (old (aref saved (+ (* row lw) col)))
-                           (new (aref pixels index)))
-                      (setf (aref pixels index)
-                            (if (<= coverage 0d0)
-                                old
-                                (blend-pixel old (ldb (byte 8 16) new) (ldb (byte 8 8) new)
-                                             (ldb (byte 8 0) new)
-                                             (round (* 255 coverage))))))))))))))
+            (declare (double-float rtl rtr rbr rbl))
+            ;; PLAIN: the pixels the layer covers fully are left as they are
+            ;; (all of them when it is not rounded)
+            (let ((plain (and (>= alpha 1d0) (null mask-alpha)))
+                  (rmax (max rtl rtr rbr rbl)))
+              (declare (double-float rmax))
+              (unless (and plain (not rounded))
+                (dotimes (row lh)
+                  (let ((skip0 lw) (skip1 lw))
+                    (declare (fixnum skip0 skip1))
+                    (when plain
+                      (let ((ady (abs (- (+ y0 row 0.5d0) cy)))
+                            (lim (min (- hw rmax) (- hw 0.5d0))))
+                        (when (and (<= ady (- hh rmax)) (<= (- ady hh) -0.5d0) (>= lim 0d0))
+                          (let ((a (max 0 (min lw (- (ceiling (- cx lim 0.5d0)) x0))))
+                                (b (max 0 (min lw (- (1+ (floor (- (+ cx lim) 0.5d0))) x0)))))
+                            (when (< a b) (setf skip0 a skip1 b))))))
+                    (let ((col 0))
+                      (declare (fixnum col))
+                      (loop while (< col lw)
+                            do (if (= col skip0)
+                                   (setf col skip1)
+                                   (let* ((px (+ x0 col)) (py (+ y0 row))
+                                          (coverage
+                                            (* alpha
+                                               (if rounded
+                                                   (max 0d0 (min 1d0
+                                                                 (- 0.5d0 (rrect-distance
+                                                                           (+ px 0.5d0) (+ py 0.5d0)
+                                                                           cx cy hw hh rtl rtr rbr rbl))))
+                                                   1d0)
+                                               (if mask-alpha
+                                                   (funcall mask-alpha (+ px 0.5d0) (+ py 0.5d0))
+                                                   1d0))))
+                                     (declare (fixnum px py) (double-float coverage))
+                                     (when (< coverage 1d0)
+                                       (let* ((index (+ (* py width) px))
+                                              (old (aref saved (+ (* row lw) col)))
+                                              (new (aref pixels index)))
+                                         (setf (aref pixels index)
+                                               (if (<= coverage 0d0)
+                                                   old
+                                                   (blend-pixel old (ldb (byte 8 16) new)
+                                                                (ldb (byte 8 8) new)
+                                                                (ldb (byte 8 0) new)
+                                                                (round (* 255 coverage)))))))
+                                     (incf col)))))))))))))
     (canvas-pop-clip canvas)))
 
 (defun canvas-fill-mask (canvas image x y w h r g b &optional (a 1))
