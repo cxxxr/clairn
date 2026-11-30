@@ -2139,6 +2139,7 @@ constructor(input, init = {}) {
 const from = input instanceof Request ? input : null;
 this.url = from ? from.url : $host.resolveURL(String(input));
 if (this.url === null) throw new TypeError(\"Failed to parse URL from \" + input);
+if (!from && /^[a-z][a-z0-9+.-]*:\\/\\/[^\\/?#]*@/i.test(this.url)) throw new TypeError(\"Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: \" + input);
 this.method = String(init.method || (from ? from.method : \"GET\")).toUpperCase();
 this.headers = new Headers(init.headers || (from ? from.headers : undefined));
 this.credentials = init.credentials || (from ? from.credentials : \"same-origin\");
@@ -2183,7 +2184,7 @@ if (type && !this.headers.has(\"content-type\")) this.headers.set(\"content-type
 }
 }
 get ok() { return this.status >= 200 && this.status <= 299; }
-clone() { const r = new Response(null, { status: this.status, statusText: this.statusText, headers: this.headers }); this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; return r; }
+clone() { const r = new Response(null, { statusText: this.statusText, headers: this.headers }); r.status = this.status; this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; return r; }
 static error() { const r = new Response(null, { status: 200 }); r.status = 0; r.type = \"error\"; return r; }
 static redirect(url, status = 302) { return new Response(null, { status, headers: { location: String(url) } }); }
 static json(data, init = {}) { const r = new Response(JSON.stringify(data), init); if (!r.headers.has(\"content-type\") || init.headers === undefined) r.headers.set(\"content-type\", \"application/json\"); return r; }
@@ -2191,6 +2192,186 @@ static json(data, init = {}) { const r = new Response(JSON.stringify(data), init
 bodyMixin(Response);
 def(\"Request\", Request);
 def(\"Response\", Response);
+const cacheToken = {};
+const cacheKeyURL = (url, ignoreSearch) => {
+let u = url.replace(/#[^]*$/, \"\");
+if (ignoreSearch) u = u.replace(/\\?[^]*$/, \"\");
+return u;
+};
+const cacheRequest = (request) => request instanceof Request ? request : new Request(request);
+const queryCache = (entries, request, options) => {
+if (request === undefined) return entries;
+const o = options || {};
+if (!o.ignoreMethod && request.method !== \"GET\") return [];
+const url = cacheKeyURL(request.url, o.ignoreSearch);
+return entries.filter((e) => {
+if (cacheKeyURL(e[1], o.ignoreSearch) !== url) return false;
+if (o.ignoreVary) return true;
+const vary = new Headers(e[6]).get(\"vary\");
+if (!vary) return true;
+const cached = new Headers(e[3]);
+for (const name of vary.split(\",\").map((s) => s.trim()).filter((s) => s !== \"\")) {
+if (name === \"*\" || cached.get(name) !== request.headers.get(name)) return false;
+}
+return true;
+});
+};
+const varyStar = (response) => (response.headers.get(\"vary\") || \"\").split(\",\").some((s) => s.trim() === \"*\");
+const httpURL = (url) => /^https?:/i.test(url);
+const cacheFailure = (message) => Promise.reject(new TypeError(message));
+class Cache {
+constructor(token, id) {
+if (token !== cacheToken) illegal();
+this._id = id;
+}
+_entries() { return $host.cacheEntries(this._id); }
+_response(e) {
+const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
+r.status = e[4]; r.url = e[7]; r.type = e[8];
+r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
+return r;
+}
+_request(e) { const r = new Request(e[1], { method: e[2], headers: e[3] }); return r; }
+match(request, options) {
+if (arguments.length === 0) return cacheFailure(\"Failed to execute 'match' on 'Cache': 1 argument required, but only 0 present.\");
+return this.matchAll(request, options).then((rs) => rs[0]);
+}
+matchAll(request, options) {
+try {
+let r;
+if (request !== undefined) {
+r = cacheRequest(request);
+if (r.method !== \"GET\" && !(options && options.ignoreMethod)) return Promise.resolve([]);
+}
+return Promise.resolve(queryCache(this._entries(), r, options).map((e) => this._response(e)));
+} catch (e) { return Promise.reject(e); }
+}
+add(request) {
+if (arguments.length === 0) return cacheFailure(\"Failed to execute 'add' on 'Cache': 1 argument required, but only 0 present.\");
+return this.addAll([request]).then(() => undefined);
+}
+addAll(requests) {
+let list;
+try {
+list = Array.from(requests, (x) => cacheRequest(x));
+} catch (e) { return Promise.reject(e); }
+for (const r of list) {
+if (!httpURL(r.url) || r.method !== \"GET\") return cacheFailure(\"Failed to execute 'addAll' on 'Cache': Request scheme '\" + r.url.split(\":\")[0] + \"' is unsupported\");
+}
+return Promise.all(list.map((r) => G.fetch(r).then((response) => {
+if (!response.ok) throw new TypeError(\"Failed to execute 'addAll' on 'Cache': Request failed\");
+if (varyStar(response)) throw new TypeError(\"Failed to execute 'addAll' on 'Cache': Vary header contains *\");
+return response;
+}))).then((responses) => this._putAll(list.map((r, i) => [r, responses[i]]), \"addAll\"));
+}
+put(request, response) {
+if (arguments.length < 2) return cacheFailure(\"Failed to execute 'put' on 'Cache': 2 arguments required, but only \" + arguments.length + \" present.\");
+let r;
+try {
+r = cacheRequest(request);
+if (!(response instanceof Response)) throw new TypeError(\"Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.\");
+} catch (e) { return Promise.reject(e); }
+if (!httpURL(r.url)) return cacheFailure(\"Failed to execute 'put' on 'Cache': Request scheme '\" + r.url.split(\":\")[0] + \"' is unsupported\");
+if (r.method !== \"GET\") return cacheFailure(\"Failed to execute 'put' on 'Cache': Request method '\" + r.method + \"' is unsupported\");
+if (response.status === 206) return cacheFailure(\"Failed to execute 'put' on 'Cache': Partial response (status code 206) is unsupported\");
+if (varyStar(response)) return cacheFailure(\"Failed to execute 'put' on 'Cache': Vary header contains *\");
+if (response.bodyUsed || (response._stream && response._stream.locked)) return cacheFailure(\"Failed to execute 'put' on 'Cache': Response body is already used\");
+return this._putAll([[r, response]], \"put\");
+}
+_putAll(pairs, what) {
+return Promise.all(pairs.map(([, response]) => response._bytes === null && !response._stream
+? Promise.resolve(new Uint8Array(0))
+: response.arrayBuffer().then((b) => new Uint8Array(b)))).then((bodies) => {
+let entries = this._entries();
+const remove = [];
+const add = [];
+pairs.forEach(([r, response], i) => {
+if (what === \"addAll\" && queryCache(add.map((a) => [0, a[0], a[1], a[2], 0, \"\", a[5]]), r).length > 0) throw new DOMException(\"Failed to execute 'addAll' on 'Cache': duplicate requests (\" + r.url + \")\", \"InvalidStateError\");
+for (const e of queryCache(entries, r)) remove.push(e[0]);
+entries = entries.filter((e) => !remove.includes(e[0]));
+add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type]);
+});
+$host.cacheWrite(this._id, remove, add);
+});
+}
+delete(request, options) {
+if (arguments.length === 0) return cacheFailure(\"Failed to execute 'delete' on 'Cache': 1 argument required, but only 0 present.\");
+try {
+const r = cacheRequest(request);
+if (r.method !== \"GET\" && !(options && options.ignoreMethod)) return Promise.resolve(false);
+const found = queryCache(this._entries(), r, options);
+if (found.length === 0) return Promise.resolve(false);
+$host.cacheWrite(this._id, found.map((e) => e[0]), []);
+return Promise.resolve(true);
+} catch (e) { return Promise.reject(e); }
+}
+keys(request, options) {
+try {
+let r;
+if (request !== undefined) {
+r = cacheRequest(request);
+if (r.method !== \"GET\" && !(options && options.ignoreMethod)) return Promise.resolve([]);
+}
+return Promise.resolve(queryCache(this._entries(), r, options).map((e) => this._request(e)));
+} catch (e) { return Promise.reject(e); }
+}
+}
+Object.defineProperty(Cache.prototype, Symbol.toStringTag, { value: \"Cache\", configurable: true });
+const cacheNames = (what) => {
+const names = $host.cacheNames();
+if (names === null) throw new DOMException(\"Failed to execute '\" + what + \"' on 'CacheStorage': An attempt was made to break through the security policy of the user agent.\", \"SecurityError\");
+return names;
+};
+const storageCall = (what, n, args, f) => {
+if (args.length < n) return cacheFailure(\"Failed to execute '\" + what + \"' on 'CacheStorage': 1 argument required, but only 0 present.\");
+try { return Promise.resolve(f()); } catch (e) { return Promise.reject(e); }
+};
+class CacheStorage {
+constructor(token) { if (token !== cacheToken) illegal(); }
+match(request, options) {
+return storageCall(\"match\", 1, arguments, () => {
+const r = cacheRequest(request);
+const all = cacheNames(\"match\");
+if (r.method !== \"GET\" && !(options && options.ignoreMethod)) return undefined;
+const names = options && options.cacheName !== undefined
+? (all.includes(String(options.cacheName)) ? [String(options.cacheName)] : [])
+: all;
+for (const name of names) {
+const cache = new Cache(cacheToken, $host.cacheOpen(name));
+const found = queryCache(cache._entries(), r, options);
+if (found.length > 0) return cache._response(found[0]);
+}
+return undefined;
+});
+}
+has(name) { return storageCall(\"has\", 1, arguments, () => cacheNames(\"has\").includes(String(name))); }
+open(name) {
+return storageCall(\"open\", 1, arguments, () => {
+cacheNames(\"open\");
+return new Cache(cacheToken, $host.cacheOpen(String(name)));
+});
+}
+delete(name) {
+return storageCall(\"delete\", 1, arguments, () => {
+cacheNames(\"delete\");
+return !!$host.cacheDelete(String(name));
+});
+}
+keys() { return storageCall(\"keys\", 0, arguments, () => cacheNames(\"keys\")); }
+}
+Object.defineProperty(CacheStorage.prototype, Symbol.toStringTag, { value: \"CacheStorage\", configurable: true });
+def(\"Cache\", Cache);
+def(\"CacheStorage\", CacheStorage);
+{
+let storage = null;
+Object.defineProperty(G, \"caches\", {
+get() {
+if (!storage) storage = new CacheStorage(cacheToken);
+return storage;
+},
+enumerable: true, configurable: true
+});
+}
 const blobResult = (url) => { const b = blobURLs.get(url); return b ? [200, \"OK\", [[\"content-type\", b.type], [\"content-length\", String(b.size)]], b._bytes, url] : null; };
 def(\"fetch\", function fetch(input, init) {
 return new Promise((resolve, reject) => {

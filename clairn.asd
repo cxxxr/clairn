@@ -248,6 +248,7 @@
                (:file "prelude-source")
                (:file "loader")
                (:file "worker")
+               (:file "cache")
                (:file "interaction")
                (:file "editing")
                (:file "canvas")

@@ -216,10 +216,11 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
     (is-equal 0 (length clairn.loop::*background-loops*))))
 
 (defparameter *fetch-service-worker-script*
-  "self.addEventListener('install', e => skipWaiting());
+  "self.addEventListener('install', e => { skipWaiting(); e.waitUntil(caches.open('sw').then(c => c.put('pre', new Response('precached')))); });
 self.addEventListener('fetch', e => {
   const path = new URL(e.request.url).pathname;
-  if (path.endsWith('/hello')) {
+  if (path.endsWith('/pre') || path.endsWith('/put')) e.respondWith(caches.match(e.request).then(r => r || new Response('miss')));
+  else if (path.endsWith('/hello')) {
     e.respondWith(e.request.text().then(body => new Response('from sw ' + e.request.method + ' ' + body + ' ' + e.request.mode + ' ' + (e.clientId.length > 0) + ' ' + (e instanceof FetchEvent), {status: 201, statusText: 'Made', headers: {'x-sw': '1'}})));
     try { e.respondWith(new Response('twice')); } catch (x) { self.twice = x.name; }
   }
@@ -261,6 +262,8 @@ its scope."
         (clairn.script::*service-workers-loaded-from* nil)
         (clairn.net:*profile-directory* nil)
         (clairn.script:*console-to-stderr* nil)
+        (clairn.script::*caches* '())
+        (clairn.script::*caches-loaded-from* nil)
         (first (fetch-sw-window)))
     (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
     (is-equal "null" (js first "window.log = []; fetch('hello').then(r => log.push(r.status)); String(navigator.serviceWorker.controller)"))
@@ -278,7 +281,45 @@ its scope."
         (is-equal "x" (run "log = []; var x = new XMLHttpRequest(); x.open('GET', 'hello'); x.onload = () => log.push(x.status + ' ' + x.responseText); x.send(); 'x'"))
         (is-equal "201 from sw GET  cors true true" (run "log.join()"))
         (is-equal "x" (run "var f = document.createElement('iframe'); f.src = 'frame.html'; f.onload = () => log.push(f.contentDocument.body.textContent + ' ' + (f.contentWindow.navigator.serviceWorker.controller !== null)); document.body.append(f); 'x'"))
-        (is-equal "201 from sw GET  cors true true,framed navigate iframe true true" (run "log.join()"))))
+        (is-equal "201 from sw GET  cors true true,framed navigate iframe true true" (run "log.join()"))
+        ;; the caches of the origin, filled by the worker or by the page
+        (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
+        (is-equal "precached,put by the page,none" (run "log.join()"))))
+    (setf clairn.script::*caches* '())
     (is-equal 1 (length clairn.loop::*background-loops*))
     (dolist (reg clairn.script::*service-worker-registrations*)
       (clairn.script::make-redundant (clairn.script::registration-active reg)))))
+
+(deftest cache-storage-api
+  ;; as Chrome: the caches of an origin (CacheStorage, Cache): put, match
+  ;; (the fragment, ignoreSearch, Vary), keys, delete; a Cache object of a
+  ;; deleted cache still works; the caches are kept in the profile; a page
+  ;; of another origin has others
+  (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
+                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
+                      (clairn.platform:current-time-ms) (random 1000000000)))
+         (clairn.net:*profile-directory* dir)
+         (clairn.script::*caches* '())
+         (clairn.script::*caches-loaded-from* nil)
+         (clairn.script:*console-to-stderr* nil)
+         (window (fetch-sw-window)))
+    (flet ((run (source) (js window source)))
+      (is-equal "x" (run "var log = [], c; caches.open('v1').then(x => { c = x; return c.put('a?q=1#f', new Response('A', {status: 203, statusText: 'ok', headers: {'x-a': '1'}})); }).then(() => c.put(new Request('b', {headers: {'x-v': 'one'}}), new Response('B', {headers: {vary: 'x-v'}}))).then(() => log.push('put')); 'x'"))
+      (is-equal "put" (run "log.join()"))
+      (is-equal "x" (run "log = []; Promise.all([c.match('a?q=1').then(r => r.status + ' ' + r.statusText + ' ' + r.headers.get('x-a') + ' ' + r.type), c.match('a').then(String), c.match('a', {ignoreSearch: true}).then(r => r.text()), c.match('b').then(String), c.match(new Request('b', {headers: {'x-v': 'one'}})).then(r => r.text()), c.match('b', {ignoreVary: true}).then(r => r.text()), c.match('a?q=1', {method: 'POST'}).then(r => r && r.status), c.keys().then(k => k.map(r => r.url).join(' ')), caches.match('b', {ignoreVary: true}).then(r => r.text()), caches.keys()]).then(l => log.push(...l)); 'x'"))
+      (is-equal "203 ok 1 default|undefined|A|undefined|B|B|203|https://example.com/a/a?q=1#f https://example.com/a/b|B|v1"
+                (run "log.join('|')"))
+      (is-equal "x" (run "log = []; c.delete('a?q=1').then(v => log.push(v)).then(() => c.delete('a')).then(v => log.push(v)).then(() => caches.delete('v1')).then(v => log.push(v)).then(() => caches.has('v1')).then(v => log.push(v)).then(() => c.put('later', new Response('L'))).then(() => c.match('later')).then(r => r.text()).then(t => log.push(t)); 'x'"))
+      (is-equal "true,false,true,false,L" (run "log.join()"))
+      (is-equal "x" (run "log = []; caches.open('kept').then(x => x.put('k', new Response(new Uint8Array([0, 255, 10, 9])))).then(() => log.push('ok')); 'x'"))
+      (is-equal "ok" (run "log.join()")))
+    (clairn.net:save-profile)
+    ;; a new run: the caches come from the profile
+    (setf clairn.script::*caches* '()
+          clairn.script::*caches-loaded-from* nil)
+    (let ((w (fetch-sw-window)))
+      (is-equal "x" (js w "var log = []; caches.keys().then(k => log.push(k.join())).then(() => caches.match('k')).then(r => r.arrayBuffer()).then(b => log.push(Array.from(new Uint8Array(b)).join(' '))); 'x'"))
+      (is-equal "kept|0 255 10 9" (js w "log.join('|')")))
+    (let ((other (fetch-sw-window :url "https://other.example/")))
+      (is-equal "x" (js other "var log = []; caches.keys().then(k => log.push(k.length)); 'x'"))
+      (is-equal "0" (js other "log.join()")))))
