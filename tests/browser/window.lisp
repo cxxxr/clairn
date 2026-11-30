@@ -3789,6 +3789,20 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is (< (abs (- (+ (clairn.layout:box-x f) (clairn.layout:box-width f)) 788)) 0.01))))))
 
 #-clysm
+(deftest text-field-client-area-is-the-inner-editor
+  ;; as Chrome, the clientWidth, clientLeft and scrollWidth of a one-line
+  ;; text field are of its inner editor (without the left and right
+  ;; padding); the height keeps the padding; the largest scrollLeft is
+  ;; as before.  A textarea and a button are as other boxes.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px sans-serif'><input id=a style='width:177px'><input id=b style='width:177px' value='a long long long long value that overflows the field for sure yes'><input id=c style='width:177px;padding:5px 20px;border:3px solid'><input id=d type=button value=btn style='width:31px;padding:0;border:2px solid'><textarea id=e style='width:153px;padding:0;border:1px solid'></textarea>")))
+    (is-equal "177 4 177 17" (browser-js browser "[a.clientWidth, a.clientLeft, a.scrollWidth, a.clientHeight].join(' ')"))
+    (is-equal "177 23 25" (browser-js browser "[c.clientWidth, c.clientLeft, c.clientHeight].join(' ')"))
+    (is-equal "true" (browser-js browser "b.scrollLeft = 10000, b.scrollWidth > 177 && b.scrollLeft === b.scrollWidth - b.clientWidth"))
+    (is-equal "4 2" (browser-js browser "[d.offsetWidth - d.clientWidth, d.clientLeft].join(' ')"))
+    (is-equal "153 1" (browser-js browser "[e.clientWidth, e.clientLeft].join(' ')"))))
+
+#-clysm
 (deftest textarea-columns-and-select-lines
   ;; a textarea is as wide as cols average characters of its own font (and
   ;; a scroll bar); a drop-down list of Japanese text sits on the line as one

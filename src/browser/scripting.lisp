@@ -557,6 +557,12 @@ breaks (see the textarea wrapping transformation in clairn.script)."
         (t
          (multiple-value-bind (gutter-left gutter-right) (clairn.layout:box-gutter box)
          ;; (the gutters of scrollbar-gutter are the scrollbar's, not the client area's)
+         ;; as Chrome, a one-line text field's client area is its inner
+         ;; editor: without the left and right padding
+         (when (and (getf (clairn.layout:box-plist box) :field-size)
+                    (not (getf (clairn.layout:box-plist box) :field-area)))
+           (incf gutter-left (clairn.layout:box-padding-left box))
+           (incf gutter-right (clairn.layout:box-padding-right box)))
          (let ((client-width (- (clairn.layout:box-width box) (clairn.layout:box-border-left box)
                                 (clairn.layout:box-border-right box) gutter-left gutter-right))
                (client-height (- (clairn.layout:box-height box)
