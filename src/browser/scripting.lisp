@@ -436,8 +436,15 @@ return true; else NIL (the page is to be laid out again)."
        (used-box-sizes box cb out-of-flow)))))
 
 (defun used-box-sizes (box cb out-of-flow)
-      (list :width (clairn.layout:box-content-width box)
-            :height (clairn.layout:box-content-height box)
+  (let ((border-box (let ((style (clairn.layout:box-style box)))
+                      (and style (eq (svref style clairn.css:+box-sizing+) :border-box)))))
+      ;; width and height are of the box that box-sizing names
+      (list :width (if border-box
+                       (clairn.layout:box-width box)
+                       (clairn.layout:box-content-width box))
+            :height (if border-box
+                        (clairn.layout:box-height box)
+                        (clairn.layout:box-content-height box))
             :margin-top (clairn.layout:box-margin-top box)
             :margin-right (clairn.layout:box-margin-right box)
             :margin-bottom (clairn.layout:box-margin-bottom box)
@@ -459,7 +466,7 @@ return true; else NIL (the page is to be laid out again)."
                                (- (clairn.layout:box-height cb) (clairn.layout:box-border-top cb)
                                   (clairn.layout:box-border-bottom cb))
                                (clairn.layout:box-content-height cb))
-                           0d0)))
+                           0d0))))
 
 (defun soft-wrap-offsets (box)
   "Where the lines of the text in the form control BOX (a textarea) start,

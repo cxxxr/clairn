@@ -591,3 +591,16 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
 <div class=o id=d><div><div style='position:absolute;left:250px;top:100px;width:30px;height:5px'><div style='width:300px;height:1px'></div></div></div></div>")))
     (is-equal "a:210/70 b:195/70 c:280/105 d:550/105"
               (browser-js browser "[a, b, c, d].map(e => e.id + ':' + e.scrollWidth + '/' + e.scrollHeight).join(' ')"))))
+
+#-clysm
+(deftest computed-size-of-border-box
+  ;; getComputedStyle's width and height of a border-box element are of
+  ;; its border box (#192)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;width:400px'>
+<div id=e style='box-sizing:border-box;height:30px;width:50px;padding:3px;border:2px solid'>x</div>
+<div id=g style='box-sizing:border-box;width:50%;padding:3px;line-height:20px'>x</div>
+<div id=h style='box-sizing:border-box;height:30px;width:4px;padding:3px'>x</div>
+<div id=c style='height:30px;width:50px;padding:3px'>x</div>")))
+    (is-equal "50px,30px 200px,26px 6px,30px 50px,30px"
+              (browser-js browser "[e, g, h, c].map(e => getComputedStyle(e).width + ',' + getComputedStyle(e).height).join(' ')"))))
