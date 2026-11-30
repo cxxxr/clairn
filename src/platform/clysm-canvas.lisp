@@ -422,13 +422,31 @@
   drawProjected(ctx, group, x0, y0, lw, lh, zoom, h) {
     // the canvas GROUP (the rectangle x0 y0 lw lh at ZOOM) through the 3x3
     // matrix H: in N x N cells, two triangles each, through the affine
-    // matrix of its corners (a little wider, so that no seam shows)
+    // matrix of its corners (a little wider, so that no seam shows; each
+    // replaces what is under it on a canvas of its own, so that where they
+    // overlap a translucent picture is not drawn twice)
     const hm = Array.from(h, Number);
+    const m = ctx.getTransform();
     const at = (u, v) => {
       const q = hm[6] * u + hm[7] * v + hm[8];
       return q > 1e-6 ? [(hm[0] * u + hm[1] * v + hm[2]) / q, (hm[3] * u + hm[4] * v + hm[5]) / q] : null;
     };
     const n = 16, image = group.canvas;
+    // the pixels of CTX the picture can cover
+    const xs = [], ys = [];
+    for (const [u, v] of [[x0, y0], [x0 + lw, y0], [x0, y0 + lh], [x0 + lw, y0 + lh]]) {
+      const p = at(u, v);
+      if (!p) { xs.length = 0; break; }
+      xs.push(m.a * p[0] + m.c * p[1] + m.e); ys.push(m.b * p[0] + m.d * p[1] + m.f);
+    }
+    const bx0 = xs.length ? Math.max(0, Math.floor(Math.min(...xs)) - 2) : 0;
+    const by0 = xs.length ? Math.max(0, Math.floor(Math.min(...ys)) - 2) : 0;
+    const bx1 = xs.length ? Math.min(ctx.canvas.width, Math.ceil(Math.max(...xs)) + 2) : ctx.canvas.width;
+    const by1 = xs.length ? Math.min(ctx.canvas.height, Math.ceil(Math.max(...ys)) + 2) : ctx.canvas.height;
+    if (bx1 <= bx0 || by1 <= by0) return;
+    const out = new OffscreenCanvas(bx1 - bx0, by1 - by0), oc = out.getContext('2d');
+    oc.setTransform(m.a, m.b, m.c, m.d, m.e - bx0, m.f - by0);
+    oc.globalCompositeOperation = 'copy';
     const tri = (s0, s1, s2) => {
       const d0 = at(s0[0], s0[1]), d1 = at(s1[0], s1[1]), d2 = at(s2[0], s2[1]);
       if (!d0 || !d1 || !d2) return;
@@ -450,12 +468,12 @@
         return [p[0] + 0.6 * dx / l, p[1] + 0.6 * dy / l];
       };
       const g0 = grow(d0), g1 = grow(d1), g2 = grow(d2);
-      ctx.save();
-      ctx.beginPath(); ctx.moveTo(g0[0], g0[1]); ctx.lineTo(g1[0], g1[1]); ctx.lineTo(g2[0], g2[1]);
-      ctx.closePath(); ctx.clip();
-      ctx.transform(a, b, c, d, e, f);
-      ctx.drawImage(image, 0, 0);
-      ctx.restore();
+      oc.save();
+      oc.beginPath(); oc.moveTo(g0[0], g0[1]); oc.lineTo(g1[0], g1[1]); oc.lineTo(g2[0], g2[1]);
+      oc.closePath(); oc.clip();
+      oc.transform(a, b, c, d, e, f);
+      oc.drawImage(image, 0, 0);
+      oc.restore();
     };
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
@@ -465,6 +483,9 @@
         tri([u1, v0], [u1, v1], [u0, v1]);
       }
     }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(out, bx0, by0);
+    ctx.restore();
     ctx.clairnFont = ''; ctx.clairnFill = '';
   },
   fillMask(ctx, image, x, y, w, h, r, g, b, a) {

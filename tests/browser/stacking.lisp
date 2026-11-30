@@ -312,6 +312,24 @@
     (is-equal #x0000FF (page-pixel browser 678 32))))
 
 #-clysm
+(deftest preserve-3d-flips-a-card
+  ;; transform-style: preserve-3d keeps the faces of a card in its 3D
+  ;; space: turned with the card (rotateY(180deg)) the front shows its
+  ;; back and is hidden (backface-visibility), the back (turned again)
+  ;; faces us; a third value of transform-origin is its z (as in Chrome)
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>body{margin:0}.s{position:absolute;top:20px;width:200px;height:120px;perspective:600px}.c{position:relative;width:200px;height:120px;transform-style:preserve-3d}.f{position:absolute;left:0;top:0;width:200px;height:120px;backface-visibility:hidden}.b{background:#f00;transform:rotateY(180deg)}</style>
+<div class=s style='left:20px'><div class=c style='transform:rotateY(180deg)'><div id=fa class=f style='background:#00f'></div><div id=ba class='f b'></div></div></div>
+<div class=s style='left:300px'><div class=c style='transform:rotateY(30deg)'><div id=fb class=f style='background:#00f'></div><div id=bb class='f b'></div></div></div>
+<div id=o style='position:absolute;left:600px;top:20px;width:200px;height:120px;transform-origin:50% 50% -80px'></div>")))
+    (is-equal #xFF0000 (page-pixel browser 120 80))
+    (is-equal "ba" (element-at browser 120 80))
+    (is-equal #x0000FF (page-pixel browser 400 80))
+    (is-equal "fb" (element-at browser 400 80))
+    (is-equal "100px 60px -80px"
+              (browser-js browser "getComputedStyle(o).transformOrigin"))))
+
+#-clysm
 (deftest backface-visibility-hides-turned-boxes
   ;; a box turned around (rotateY(180deg)) shows its back, mirrored;
   ;; with backface-visibility: hidden it is neither drawn nor hit

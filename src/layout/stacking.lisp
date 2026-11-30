@@ -84,6 +84,7 @@ order, but for a flex or grid container order-modified document order
                   (or (not (eq position :static)) (flex-or-grid-item-p box)))
              (and (realp opacity) (< opacity 1))
              (transformed-style-p style)
+             (eq (sref style +transform-style+) :preserve-3d)
              (not (raw-none-p (sref style +filter+)))
              (not (raw-none-p (sref style +clip-path+)))
              (eq (sref style +isolation+) :isolate)

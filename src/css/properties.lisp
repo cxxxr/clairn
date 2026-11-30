@@ -313,6 +313,30 @@ optional offset.  Returns a specified length-percentage."
             ((null second) (parse-length-percentage first))
             (t nil)))))
 
+(defun p-transform-origin (values)
+  "transform-origin: <position> (one or two values) and a length z: (x . y),
+or (:xyz x y z) when z is not 0."
+  (when values
+    (let ((z (and (= (length values) 3) (parse-length (third values) t)))
+           (position (p-position (subseq values 0 (min 2 (length values))))))
+      (cond ((and (= (length values) 3) (null z)) nil)
+            ((null position) nil)
+            ((and z (not (and (realp z) (zerop z)))) (list :xyz (car position) (cdr position) z))
+            (t position)))))
+
+(defun origin-x (origin)
+  "The x of a value of transform-origin (or perspective-origin), or NIL."
+  (cond ((and (consp origin) (eq (car origin) :xyz)) (second origin))
+        ((consp origin) (car origin))))
+
+(defun origin-y (origin)
+  (cond ((and (consp origin) (eq (car origin) :xyz)) (third origin))
+        ((consp origin) (cdr origin))))
+
+(defun origin-z (origin)
+  "The z (px) of a value of transform-origin: 0 when it has none."
+  (if (and (consp origin) (eq (car origin) :xyz)) (fourth origin) 0d0))
+
 (defun p-position (values)
   "<position>: a cons (x . y) of specified length-percentages."
   (let ((n (length values))
@@ -607,7 +631,7 @@ scale property is not none."
   (or (consp (style-ref style +transform+)) (consp (style-ref style +translate+))
       (consp (style-ref style +rotate+)) (consp (style-ref style +scale+))))
 
-(export 'transformed-style-p)
+(export '(transformed-style-p origin-x origin-y origin-z))
 
 (defun p-track-size (v)
   (cond ((eq (value-keyword v) :auto) :auto)
@@ -1141,8 +1165,8 @@ position, alternates).")
   ("box-shadow" nil :none (p-shadow-list t))
   ("transform" nil :none #'p-transform)
   ("translate" nil :none #'p-translate)
-  ("transform-origin" nil nil (lambda (values)
-                                (and values (p-position (subseq values 0 (min 2 (length values)))))))
+  ("transform-origin" nil nil #'p-transform-origin)
+  ("transform-style" nil :flat (p-kw :flat :preserve-3d))
   ("content" nil :normal #'p-content)
   ("counter-reset" nil :none (p-counter-list 0))
   ("counter-increment" nil :none (p-counter-list 1))

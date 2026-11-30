@@ -960,6 +960,7 @@ content), or will-change for one of them."
          (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
          (or (transformed-style-p style)
              (realp (sref style +perspective+))
+             (eq (sref style +transform-style+) :preserve-3d)
              (let ((filter (sref style +filter+)))
                (and (consp filter) (box-parent (box-parent box))
                     (not (equal (raw-keywords filter) '("none")))))
@@ -1267,26 +1268,105 @@ and the point px, py of BOX's coordinates it is seen from, or NIL."
                 (- px (- (box-x box) (if shift (car shift) 0d0)))
                 (- py (- (box-y box) (if shift (cdr shift) 0d0))))))))
 
+(defun box-preserves-3d-p (box)
+  "True when the children of BOX are in the same 3D space as BOX
+(transform-style: preserve-3d, not flattened by overflow, opacity, a
+filter, a clip, a mask or a blend)."
+  (let ((style (box-style box)))
+    (and style (box-node box)
+         (eq (sref style +transform-style+) :preserve-3d)
+         (not (member (box-kind box) '(:text :marker :inline :viewport)))
+         (eq (sref style +overflow-x+) :visible)
+         (eq (sref style +overflow-y+) :visible)
+         (let ((opacity (sref style +opacity+))) (not (and (realp opacity) (< opacity 1))))
+         (raw-none-p (sref style +filter+))
+         (raw-none-p (sref style +clip-path+))
+         (equal (sref style +mask-image+) '(:none))
+         (member (sref style +mix-blend-mode+) '(:normal nil))
+         (not (eq (sref style +isolation+) :isolate)))))
+
+(defun box-in-3d-context-p (box)
+  "True when BOX is in the 3D space of its containing block (one that
+preserves it)."
+  (let ((container (box-container box)))
+    (and container (box-style box)
+         (not (member (box-kind box) '(:text :marker :inline :viewport)))
+         (box-preserves-3d-p container))))
+
+(defun box-local-3d (box)
+  "The 4x4 matrix that takes BOX's coordinates to those of its containing
+block, through its transform (before the layout moved it by the
+translation)."
+  (let ((shift (getf (box-plist box) :transform-shift))
+        (m (box-own-transform-3d box)))
+    (m4-mul (m4 1 0 0 (- (box-x box) (if shift (car shift) 0d0))
+                0 1 0 (- (box-y box) (if shift (cdr shift) 0d0))
+                0 0 1 0  0 0 0 1)
+            (or m (box-perspective-3d box) (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 0 1)))))
+
+(defun box-perspective-3d (box)
+  "The 4x4 matrix of the perspective that the containing block of BOX
+gives it (in BOX's coordinates), or NIL."
+  (multiple-value-bind (distance px py) (box-perspective box)
+    (when distance
+      (m4-mul (m4 1 0 0 px  0 1 0 py  0 0 1 0  0 0 0 1)
+              (m4-mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 distance) 1)
+                      (m4 1 0 0 (- px)  0 1 0 (- py)  0 0 1 0  0 0 0 1))))))
+
+(defun box-accumulated-3d (box)
+  "The 4x4 matrix that takes BOX's coordinates to those of the containing
+block of the root of its 3D space (the boxes whose containing blocks
+preserve it), through all their transforms."
+  (let ((m (box-local-3d box)))
+    (do ((b box (box-container b)))
+        ((not (box-in-3d-context-p b)) m)
+      (setf m (m4-mul (box-local-3d (box-container b)) m)))))
+
+(defun flat-3x3 (m)
+  "The 3x3 matrix of the 4x4 M for the points of the plane z = 0, seen
+in the plane."
+  (map 'vector (lambda (i) (svref m i)) '(0 1 3 4 5 7 12 13 15)))
+
 (defun box-transform-3d (box)
   "The 4x4 matrix that maps BOX's coordinates (border box) to where it is
 drawn in them: its transform about transform-origin, seen through the
-perspective of its containing block; and the origin ox, oy.  NIL when it
-has no transform."
+perspective of its containing block; and the origin ox, oy.  In a 3D
+space (transform-style: preserve-3d) it is the one that takes BOX, drawn
+in its containing block as that is drawn, to where all the transforms
+together put it.  NIL when it has no transform."
+  (multiple-value-bind (m ox oy) (box-own-transform-3d box)
+    (when (and m (box-in-3d-context-p box))
+      (let ((inverse (h3-inverse (flat-3x3 (box-accumulated-3d (box-container box))))))
+        (when inverse
+          (let* ((shift (getf (box-plist box) :transform-shift))
+                 (h (h3-mul (h3-translation (- (if shift (car shift) 0d0) (box-x box))
+                                            (- (if shift (cdr shift) 0d0) (box-y box)))
+                            (h3-mul inverse (flat-3x3 (box-accumulated-3d box))))))
+            (setf m (m4 (svref h 0) (svref h 1) 0 (svref h 2)
+                        (svref h 3) (svref h 4) 0 (svref h 5)
+                        0 0 1 0
+                        (svref h 6) (svref h 7) 0 (svref h 8)))))))
+    (values m ox oy)))
+
+(defun box-own-transform-3d (box)
+  "BOX-TRANSFORM-3D of BOX on its own (not in a 3D space of its
+containing block)."
   (let* ((style (box-style box))
          (transform (and style (sref style +transform+)))
          (translate (and style (sref style +translate+))))
     (when (and style (transformed-style-p style))
       (let* ((origin (sref style +transform-origin+))
-             (ox (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
+             (ox (or (and (origin-x origin) (resolve-lp (origin-x origin) (box-width box) nil))
                      (/ (box-width box) 2)))
-             (oy (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
+             (oy (or (and (origin-y origin) (resolve-lp (origin-y origin) (box-height box) nil))
                      (/ (box-height box) 2)))
-             (m (m4-mul (m4 1 0 0 ox  0 1 0 oy  0 0 1 0  0 0 0 1)
+             (oz (coerce (or (resolve-lp (origin-z origin) 0d0 nil) 0d0) 'double-float))
+             (m (m4-mul (m4 1 0 0 ox  0 1 0 oy  0 0 1 oz  0 0 0 1)
                         (m4-mul (transform-functions-matrix
                                  box transform translate
                                  (individual-transform-functions (sref style +rotate+)
                                                                  (sref style +scale+)))
-                                (m4 1 0 0 (- ox)  0 1 0 (- oy)  0 0 1 0  0 0 0 1)))))
+                                (m4 1 0 0 (- ox)  0 1 0 (- oy)  0 0 1 (- oz)  0 0 0 1)))))
         (multiple-value-bind (distance px py) (box-perspective box)
           (when distance
             (setf m (m4-mul (m4 1 0 0 px  0 1 0 py  0 0 1 0  0 0 0 1)
@@ -1315,7 +1395,10 @@ plane, else the 16 of matrix3d() (column by column); NIL for none."
 its back to the viewer: it is not drawn (nor hit)."
   (let ((m (and (box-style box) (eq (sref (box-style box) +backface-visibility+) :hidden)
                 (not (member (box-kind box) '(:text :marker :inline :viewport)))
-                (box-transform-3d box))))
+                ;; (in a 3D space: turned by all the transforms together)
+                (if (box-in-3d-context-p box)
+                    (box-accumulated-3d box)
+                    (box-own-transform-3d box)))))
     (and m
          (let ((det (m4-determinant m)))
            (and (> (abs det) 1d-12)
@@ -1369,14 +1452,17 @@ translation), or NIL when it has no transform."
 
 (defun box-paint-homography (box)
   "When the transform of BOX is seen through a perspective, so that it
-does not keep the lines parallel: its 3x3 matrix in BOX's coordinates as
+does not keep the lines parallel, or BOX is in a 3D space: its 3x3 matrix in BOX's coordinates as
 it is laid out (the corner of its border box at 0, 0, moved by the
 translation).  BOX is painted and hit through it.  Else NIL."
   (let ((style (box-style box)))
     (when (and style (transformed-style-p style)
                (not (member (box-kind box) '(:text :marker :inline :viewport))))
       (let ((h (box-homography box)))
-        (when (and h (or (> (abs (svref h 6)) 1d-9) (> (abs (svref h 7)) 1d-9)))
+        (when (and h (or (> (abs (svref h 6)) 1d-9) (> (abs (svref h 7)) 1d-9)
+                         ;; (in a 3D space, where the translation that the
+                         ;; layout takes out depends on the containing blocks)
+                         (box-in-3d-context-p box)))
           (let ((shift (getf (box-plist box) :transform-shift)))
             (if shift
                 (h3-mul (h3-translation (- (car shift)) (- (cdr shift))) h)
@@ -1456,9 +1542,9 @@ border box that stays in place (transform-origin).  Else NIL."
                                (< (abs c) 1d-9) (< (abs (- d 1d0)) 1d-9))))
           (let ((origin (sref style +transform-origin+)))
             (values a b c d
-                    (or (and (consp origin) (resolve-lp (car origin) (box-width box) nil))
+                    (or (and (origin-x origin) (resolve-lp (origin-x origin) (box-width box) nil))
                         (/ (box-width box) 2))
-                    (or (and (consp origin) (resolve-lp (cdr origin) (box-height box) nil))
+                    (or (and (origin-y origin) (resolve-lp (origin-y origin) (box-height box) nil))
                         (/ (box-height box) 2)))))))))
 
 (defun apply-transform-translations (root)

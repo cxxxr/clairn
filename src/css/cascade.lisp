@@ -1669,6 +1669,11 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
         (name (prop-name prop)))
     (cond
       ((and (string= name "transform") (consp value)) (transform-list-string value))
+      ((and (string= name "transform-origin") (consp value) (eq (car value) :xyz))
+       (concat (serialize-value (second value)) " " (serialize-value (third value)) " "
+               (if (realp (fourth value))
+                   (concat (format-px (fourth value)) "px")
+                   (serialize-value (fourth value)))))
       ((string= name "font-family")
        (join-strings (mapcar (lambda (f)
                                (if (keywordp f)
