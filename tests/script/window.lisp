@@ -258,6 +258,46 @@
         (is (search (format nil "name=\"t\"~A~Aa~Ab~Ac~A" crlf crlf crlf crlf crlf) body))
         (is (search (format nil "name=\"h%0D%0A\"~A~Ae~Af~A" crlf crlf crlf crlf) body))))))
 
+(deftest form-submission-sends-file-inputs
+  ;; HTML: a file input without files is an entry with an empty file (no
+  ;; name, application/octet-stream); multipart/form-data sends it as a
+  ;; part with filename, the other encodings as its name
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+         (requests '())
+         (host (clairn.script:make-host
+                :navigate (lambda (url &key replace method body content-type)
+                            (declare (ignore replace))
+                            (push (list url method
+                                        (and content-type
+                                             (subseq content-type 0 (position #\; content-type)))
+                                        (and body (clairn.encoding:decode-utf8 body)))
+                                  requests))))
+         (window (clairn.script:make-window document :host host))
+         (clairn.script:*console-to-stderr* nil)
+         (crlf (format nil "~C~C" #\Return #\Newline)))
+    (clairn.script:load-document-with-scripts
+     window "<!doctype html><body><form action=/s><input name=a value=1><input type=file name=f><input type=file name=g disabled></form></body>")
+    (is-equal "true,,application/octet-stream,0,false"
+              (js window "var f = document.forms[0], d = new FormData(f), v = d.get('f'); [v instanceof File, v.name, v.type, v.size, d.has('g')].join()"))
+    (flet ((submit (method enctype)
+             (setf requests '())
+             (js window (format nil "f.method = '~A'; f.enctype = '~A'; f.submit()" method enctype))
+             (first requests)))
+      (is-equal '("https://example.com/s?a=1&f=" nil nil nil) (submit "get" ""))
+      (is-equal '("https://example.com/s" "POST" "application/x-www-form-urlencoded" "a=1&f=")
+                (submit "post" ""))
+      (is-equal (list "https://example.com/s" "POST" "text/plain"
+                      (format nil "a=1~Af=~A" crlf crlf))
+                (submit "post" "text/plain"))
+      (let* ((request (submit "post" "multipart/form-data"))
+             (body (fourth request)))
+        (is-equal "multipart/form-data" (third request))
+        (is (search (format nil "name=\"a\"~A~A1~A" crlf crlf crlf) body))
+        (is (search (format nil "name=\"f\"; filename=\"\"~AContent-Type: application/octet-stream~A~A~A--"
+                            crlf crlf crlf crlf)
+                    body))
+        (is (not (search "name=\"g\"" body)))))))
+
 (deftest image-events-without-a-browser
   ;; an img of the HTML fires load (it fired nothing), its attribute's
   ;; handler before a listener added later, and before the window's load;

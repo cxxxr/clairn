@@ -1667,7 +1667,12 @@ if (tag === \"button\" || type === \"submit\" || type === \"button\" || type ===
 if (el !== submitter) continue;
 }
 if ((type === \"checkbox\" || type === \"radio\") && !el.checked) continue;
-if (type === \"file\") continue;
+if (type === \"file\") {
+const files = Array.from(el.files || []);
+if (files.length === 0) this._list.push([el.name, new File([], \"\", { type: \"application/octet-stream\" })]);
+for (const f of files) this._list.push([el.name, f]);
+continue;
+}
 if (tag === \"select\") { for (const o of Array.from(el.options)) if (o.selected && !o.disabled) this._list.push([el.name, o.value]); continue; }
 if (tag === \"fieldset\" || tag === \"object\" || tag === \"output\") continue;
 if (tag === \"textarea\" && String(el.getAttribute(\"wrap\")).toLowerCase() === \"hard\") { this._list.push([el.name, $host.textareaHardValue(el)]); continue; }
@@ -1694,7 +1699,8 @@ entries() { return this._list.map((p) => [p[0], p[1]])[Symbol.iterator](); }
 [Symbol.iterator]() { return this.entries(); }
 }
 def(\"FormData\", FormData);
-helpers.formEntries = (form, submitter) => new FormData(form, submitter)._list.filter((p) => typeof p[1] === \"string\");
+helpers.formEntries = (form, submitter) => new FormData(form, submitter)._list.map((p) =>
+typeof p[1] === \"string\" ? p : [p[0], p[1].name, p[1]._bytes, p[1].type || \"application/octet-stream\"]);
 class Headers {
 constructor(init) {
 this._list = [];
