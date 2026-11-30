@@ -2,7 +2,7 @@
 
 Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は [docs/tech-stack.md](docs/tech-stack.md) にある。
 
-URL、HTTP、文字コード、HTML のパース、CSS、DOM、スタイル計算、レイアウト、ペイント、JavaScript エンジンは、このリポジトリの Common Lisp のコードである。同じコードが **clysm**(Common Lisp → WebAssembly GC)と **SBCL** の両方で動く。TLS、ウィンドウと入力、フォントのラスタライズとシェーピング、解凍、画像のデコードだけは既存の実装を使う。
+URL、HTTP、解凍(gzip、Brotli)、文字コード、HTML のパース、CSS、DOM、スタイル計算、レイアウト、ペイント、JavaScript エンジンは、このリポジトリの Common Lisp のコードである。同じコードが **clysm**(Common Lisp → WebAssembly GC)と **SBCL** の両方で動く。TLS、ウィンドウと入力、フォントのラスタライズとシェーピング、画像のデコードだけは既存の実装を使う。
 
 | | clysm | SBCL |
 |---|---|---|
@@ -11,7 +11,6 @@ URL、HTTP、文字コード、HTML のパース、CSS、DOM、スタイル計�
 | フォント | Canvas 2D(`measureText`、`fillText`) | fontconfig、FreeType、HarfBuzz |
 | 描画 | Canvas 2D | 自前のソフトウェアラスタライザ |
 | 画像のデコード | `createImageBitmap` | SDL2_image |
-| 解凍 | chipz | chipz |
 
 ## 動かす
 
@@ -69,18 +68,7 @@ scripts/test-clysm           # テスト(clysm)
 | M2 パース | html5lib-tests のトークナイザ 7032 件、tree construction 1784 件をパス |
 | M3 スタイル | 3 サイトの全要素の計算済みスタイルが Chrome と一致(差分 0) |
 | M4 表示、M5 閲覧 | 対象の全ページで「読める」の確認をパス。リンク、スクロール、戻る、進むがウィンドウで動く |
-| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、cliki.net 99.5%、Hacker News 99.7%、paulgraham 100%、lisp-lang 98%、lem-project 100%、common-lisp.net 100%、Wikipedia 99.1%(clysm は 95.4%)。どのサイトも「読める」をパス。float の対象は、はじめ `www.gnu.org/software/emacs/` だったが、確認した環境から `www.gnu.org` に接続できないので `www.cliki.net` に入れ替えた(gnu.org のページは、Web アーカイブの版を `scripts/mirror-page.py` でローカルに写したもので比べて、両方の処理系で 100%) |
-| M7 JavaScript | `scripts/check-m7`、`scripts/check-m7-sites` | TodoMVC の追加、完了、削除。NHK、GitHub、Yahoo! JAPAN、Zenn を JavaScript ありで Chrome と比べる(読める、配置、リンクをたどって戻る) |
-
-### 確認の結果(2026-11-29、clysm と SBCL の両方)
-
-| | 結果 |
-|---|---|
-| M1 取得 | 4 ページとも取得できる |
-| M2 パース | html5lib-tests のトークナイザ 7032 件、tree construction 1784 件をパス |
-| M3 スタイル | 3 サイトの全要素の計算済みスタイルが Chrome と一致(差分 0) |
-| M4 表示、M5 閲覧 | 対象の全ページで「読める」の確認をパス。リンク、スクロール、戻る、進むがウィンドウで動く |
-| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、Hacker News 99.7%、paulgraham 100%、lisp-lang 98%、lem-project 100%、common-lisp.net 100%、Wikipedia 99.1%(clysm は 95.3%)。`www.gnu.org/software/emacs/` は、確認した環境から `www.gnu.org` に接続できなかった(`scripts/check-m6` ではこの項目だけ失敗する)。サイトは動いていて、Web アーカイブは 2026-11-29 にも取得できている。アーカイブの版(2026-11-24 と、2026-11-29 に取得させた版)を `scripts/mirror-page.py` でローカルに写したもので比べると、どちらの版も両方の処理系で 100% で「読める」もパスする |
+| M6 レイアウト | 矩形の一致率: gigamonkeys 100%、cliki.net 99.5%、Hacker News 99.7%、paulgraham 100%、lisp-lang 98%、lem-project 100%、common-lisp.net 100%、Wikipedia 99.1%(clysm は 95.4%)。どのサイトも「読める」をパス。float の対象は接続できない `www.gnu.org/software/emacs/` から `www.cliki.net` に入れ替えた(gnu.org はアーカイブの写しで両方とも 100%) |
 | M7 JavaScript | TodoMVC(ES6、React)の追加、完了、削除が Chrome と同じ結果。JavaScript ありの矩形の一致率は下の表。どのサイトも「読める」をパスし、リンクをたどって戻れる |
 
 最終のゴールの 4 サイト(Wikipedia、GitHub、Yahoo! JAPAN、Zenn のトップと記事)と NHK は、`scripts/check-m7-sites` で clysm と SBCL の両方が「読める」「配置が同じ」「たどれる」をパスする。JavaScript ありの Chrome との矩形の一致率:
