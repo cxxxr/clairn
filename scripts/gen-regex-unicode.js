@@ -207,7 +207,11 @@ out.push(`;;;; Unicode ${process.versions.unicode} data for the regular-expressi
 ;;;; minus one.  A case mapping is, for each character, the gap from the
 ;;;; character before and the distance to its image (zigzag).
 
-(in-package :clairn.regex)
+(defpackage :clairn/regex/unicode-data
+  (:use :cl)
+  (:export #:*unicode-sets* #:*unicode-properties* #:*unicode-string-properties*
+           #:*case-upper-data* #:*case-fold-data*))
+(in-package :clairn/regex/unicode-data)
 
 (defparameter *unicode-sets*
   (vector

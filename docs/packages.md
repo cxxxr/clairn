@@ -51,3 +51,4 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | bidi | `clairn/bidi`(nickname `clairn.bidi`) | |
 | compress | `clairn/compress`(nickname `clairn.compress`) | `gen-brotli-data.py` が `defpackage` を出す |
 | crypto | `clairn/crypto`(nickname `clairn.crypto`) | `clairn/crypto` の従来のシステムを消した。`clairn.platform` は `"clairn/core"` に登録 |
+| regex | `clairn/regex`(nickname `clairn.regex`) | `gen-regex-unicode.js` が `defpackage` を出す。`clairn/core` に依存しなくなった(`clairn.util` だけ) |

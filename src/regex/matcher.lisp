@@ -1,7 +1,25 @@
 ;;;; The backtracking machine and the search.  See compiler.lisp for the
 ;;;; program it runs.
 
-(in-package :clairn.regex)
+(defpackage :clairn/regex/matcher
+  (:use :cl :clairn.util)
+  (:import-from :clairn/regex/unicode
+                #:canonicalize #:regex-backtrack-limit-exceeded)
+  (:import-from :clairn/regex/compiler
+                #:+op-any+ #:+op-any-back+ #:+op-back-off+ #:+op-backref+ #:+op-bol+
+                #:+op-bol-multiline+ #:+op-char+ #:+op-char-back+ #:+op-check+ #:+op-eol+
+                #:+op-eol-multiline+ #:+op-fail+ #:+op-goto+ #:+op-greedy-loop+ #:+op-lazy-advance+
+                #:+op-lazy-loop+ #:+op-look-begin+ #:+op-look-end+ #:+op-match+
+                #:+op-negative-look-begin+ #:+op-negative-look-end+ #:+op-repeat-begin+
+                #:+op-repeat-end+ #:+op-reset+ #:+op-save+ #:+op-set+ #:+op-set-back+
+                #:+op-set-register+ #:+op-set-u+ #:+op-set-u-back+ #:+op-split+ #:+op-split-jump+
+                #:+op-word-boundary+ #:+flag-backward+ #:+flag-icase+ #:+flag-unicode+ #:program
+                #:cclass #:cclass-bitmap #:cclass-high #:cclass-ranges #:regex #:regex-code
+                #:regex-classes #:regex-register-count #:regex-unicode #:regex-sticky
+                #:regex-anchored #:regex-prefix #:regex-first #:regex-state #:regex-group-count
+                #:match-state #:make-match-state #:match-state-registers #:match-state-stack)
+  (:export #:*backtrack-limit* #:regex-match))
+(in-package :clairn/regex/matcher)
 
 (defvar *backtrack-limit* 16000000
   "The most entries (pairs of words) the backtracking stack may hold.  A

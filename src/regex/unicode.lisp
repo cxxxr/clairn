@@ -3,7 +3,17 @@
 ;;;; A character set ("cset") is a list of conses (LO . HI), inclusive, in
 ;;;; increasing order, that neither overlap nor touch.
 
-(in-package :clairn.regex)
+(defpackage :clairn/regex/unicode
+  (:use :cl :clairn.util)
+  (:import-from :clairn/regex/unicode-data
+                #:*unicode-sets* #:*unicode-properties* #:*unicode-string-properties*
+                #:*case-upper-data* #:*case-fold-data*)
+  (:export #:regex-error #:regex-error-message #:regex-syntax-error
+           #:regex-backtrack-limit-exceeded #:syntax-error #:cset-normalize #:cset-union
+           #:cset-complement #:cset-intersection #:cset-difference #:cset-single #:canonicalize
+           #:cset-close-case #:cset-fold #:fold-fixed-cset #:id-start-p #:id-continue-p
+           #:property-names #:unicode-property-cset #:unicode-string-property))
+(in-package :clairn/regex/unicode)
 
 (define-condition regex-error (error)
   ((message :initarg :message :reader regex-error-message))

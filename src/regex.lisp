@@ -50,9 +50,21 @@
 ;;;; properties, case), parser.lisp (pattern -> tree), compiler.lisp (tree
 ;;;; -> program of a backtracking machine), matcher.lisp (the machine and
 ;;;; the search).  The tests compare with V8: scripts/gen-regex-tests.js.
+;;;;
+;;;; This file is the entry of src/regex/, which re-exports the names the
+;;;; other parts use.  The nickname clairn.regex is the name the callers have
+;;;; used.
 
-(defpackage :clairn.regex
-  (:use :cl :clairn.util)
+(defpackage :clairn/regex
+  (:nicknames :clairn.regex)
+  (:use)
+  (:import-from :clairn/regex/unicode
+                #:regex-error #:regex-error-message #:regex-syntax-error
+                #:regex-backtrack-limit-exceeded)
+  (:import-from :clairn/regex/compiler
+                #:compile-regex #:regex #:regex-p #:regex-group-count #:regex-group-names
+                #:regex-source #:regex-flags #:regex-flag-p)
+  (:import-from :clairn/regex/matcher #:regex-match #:*backtrack-limit*)
   (:export #:compile-regex #:regex-match
            #:regex #:regex-p
            #:regex-group-count #:regex-group-names

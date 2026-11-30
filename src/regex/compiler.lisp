@@ -9,7 +9,26 @@
 ;;;; backtracks past it.  Nothing recurses, so no subject is too long for
 ;;;; the Lisp stack.
 
-(in-package :clairn.regex)
+(defpackage :clairn/regex/compiler
+  (:use :cl :clairn.util)
+  (:import-from :clairn/regex/unicode
+                #:cset-intersection #:cset-normalize #:cset-single #:cset-union #:syntax-error)
+  (:import-from :clairn/regex/parser
+                #:parse-pattern)
+  (:export #:+op-any+ #:+op-any-back+ #:+op-back-off+ #:+op-backref+ #:+op-bol+
+           #:+op-bol-multiline+ #:+op-char+ #:+op-char-back+ #:+op-check+ #:+op-eol+
+           #:+op-eol-multiline+ #:+op-fail+ #:+op-goto+ #:+op-greedy-loop+ #:+op-lazy-advance+
+           #:+op-lazy-loop+ #:+op-look-begin+ #:+op-look-end+ #:+op-match+
+           #:+op-negative-look-begin+ #:+op-negative-look-end+ #:+op-repeat-begin+
+           #:+op-repeat-end+ #:+op-reset+ #:+op-save+ #:+op-set+ #:+op-set-back+
+           #:+op-set-register+ #:+op-set-u+ #:+op-set-u-back+ #:+op-split+ #:+op-split-jump+
+           #:+op-word-boundary+ #:+flag-backward+ #:+flag-icase+ #:+flag-unicode+ #:program
+           #:cclass #:cclass-bitmap #:cclass-high #:cclass-ranges #:regex #:regex-p #:regex-source
+           #:regex-flags #:regex-group-count #:regex-group-names #:regex-code #:regex-classes
+           #:regex-register-count #:regex-unicode #:regex-sticky #:regex-anchored #:regex-prefix
+           #:regex-first #:regex-state #:match-state #:make-match-state #:match-state-registers
+           #:match-state-stack #:regex-flag-p #:compile-regex))
+(in-package :clairn/regex/compiler)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter *opcodes*

@@ -89,19 +89,7 @@
                (:file "tree-construction")
                (:file "xml")))
 
-;;; ---- regular expressions of ECMAScript
-
-(defsystem "clairn/regex"
-  :description "ECMAScript regular expressions"
-  :depends-on ("clairn/core")
-  :pathname "src/regex/"
-  :serial t
-  :components ((:file "package")
-               (:file "unicode-data")
-               (:file "unicode")
-               (:file "parser")
-               (:file "compiler")
-               (:file "matcher")))
+;;; ---- regular expressions of ECMAScript (package-inferred: src/regex.lisp)
 
 (defsystem "clairn/regex-tests"
   :depends-on ("clairn/regex")

@@ -15,7 +15,15 @@
 ;;;; hold every character that matches (ECMA-262 compares canonical forms;
 ;;;; the sets are closed under that instead).
 
-(in-package :clairn.regex)
+(defpackage :clairn/regex/parser
+  (:use :cl :clairn.util)
+  (:import-from :clairn/regex/unicode
+                #:canonicalize #:cset-close-case #:cset-complement #:cset-difference #:cset-fold
+                #:cset-intersection #:cset-normalize #:cset-single #:cset-union #:fold-fixed-cset
+                #:id-continue-p #:id-start-p #:property-names #:syntax-error
+                #:unicode-property-cset #:unicode-string-property)
+  (:export #:parse-pattern))
+(in-package :clairn/regex/parser)
 
 (defconstant +repeat-cap+ #x1000000
   "A count in {n,m} at or above this is as good as infinite.")
