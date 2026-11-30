@@ -757,8 +757,16 @@ global of a worker (worker.lisp) on LOOP, which belongs to its page."
       (install-interfaces window)
       (install-global window worker)
       (let ((host-object (make-js-object)))
+        ;; (a function of the prelude of this window called by the script of
+        ;; another, a frame's or its parent's, works for this window: its
+        ;; animations, its document)
         (dolist (native *natives*)
-          (define-method host-object (first native) (third native) (second native)))
+          (let ((function (second native)))
+            (define-method host-object (first native) (third native)
+                           (lambda (this args)
+                             (if (eq *window* window)
+                                 (funcall function this args)
+                                 (with-window (window) (funcall function this args)))))))
         (when *prelude-function*
           (funcall *prelude-function* window host-object)))
       (install-realm-hooks window))
@@ -780,7 +788,7 @@ global of a worker (worker.lisp) on LOOP, which belongs to its page."
                  (lambda ()
                    (unless (window-closed window)
                      (with-window (window) (microtask-checkpoint window)))))))
-    (watch-document window document)
+    (watch-document window document t)
     window))
 
 (defvar *load-frames* t

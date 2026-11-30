@@ -87,7 +87,7 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                                       ((string= c "accumulate") :accumulate)
                                       ((string= c "replace") :replace)
                                       (t nil))))
-                   (decls '()))
+                   (decls '()) (logical '()))
               (loop for (name value) on (cdddr items) by #'cddr
                     do (let ((pairs (handler-case
                                      (let ((clairn.css:*base-url* (current-url)))
@@ -95,10 +95,13 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                                         (str name)
                                         (clairn.css:component-values-from-string (str value))))
                                    (error () nil))))
+                         (setf pairs (remove-if (lambda (pair) (clairn.css:pending-p (cdr pair)))
+                                                pairs)
+                               logical (clairn.css:note-logical-pairs (str name) pairs logical))
                          (dolist (pair pairs)
-                           (unless (clairn.css:pending-p (cdr pair))
-                             (setf decls (cons pair (remove (car pair) decls :key #'car)))))))
-              (list offset (if (eq easing :linear) nil easing) (nreverse decls) composite)))
+                           (setf decls (cons pair (remove (car pair) decls :key #'car))))))
+              (list offset (if (eq easing :linear) nil easing) (nreverse decls) composite
+                    logical)))
           (js-array-to-list frames)))
 
 (defun restyle-animation-target (a)

@@ -2190,3 +2190,81 @@ and invalid declarations."
                   nil
                   (parse-property-value (decl-name decl) (decl-value decl))))
         parsed)))
+
+;;; Keyframes of animations keep the properties given by logical names
+;;; (margin-inline-start): they go to a side by the writing-mode and the
+;;; direction of the target when the animation applies (and when it is
+;;; decided which animations replace others), not when they are parsed.
+
+(defun logical-property-name-p (name)
+  "True when the property NAME (a longhand or a shorthand) has logical sides
+or axes."
+  (or (search "inline" name) (search "block" name)
+      (string-prefix-p "border-start-" name) (string-prefix-p "border-end-" name)))
+
+(defvar *logical-longhands* (make-hash-table :test 'eq)
+  "PROP (the side or axis in horizontal-tb and ltr) -> the logical longhand
+that stands for it there (margin-left -> \"margin-inline-start\").")
+
+(maphash (lambda (alias target)
+           (when (and (logical-property-name-p alias) (find-prop target))
+             (setf (gethash (find-prop target) *logical-longhands*) alias)))
+         *aliases*)
+
+(defun logical-longhand-name (prop)
+  "The logical longhand that PROP (as a logical name was expanded to it in
+horizontal-tb and ltr) stands for, or NIL."
+  (gethash prop *logical-longhands*))
+
+(defun logical-sides (writing-mode direction)
+  "The physical sides (\"top\" ...) of block-start, block-end, inline-start
+and inline-end, as four values."
+  (let ((rtl (eq direction :rtl)))
+    (multiple-value-bind (bs be is ie)
+        (case writing-mode
+          ((:vertical-rl :sideways-rl :tb :tb-rl) (values "right" "left" "top" "bottom"))
+          (:vertical-lr (values "left" "right" "top" "bottom"))
+          (:sideways-lr (values "left" "right" "bottom" "top"))
+          (t (values "top" "bottom" "left" "right")))
+      (if rtl (values bs be ie is) (values bs be is ie)))))
+
+(defun replace-first (string part new)
+  (let ((at (search part string)))
+    (if at
+        (concatenate 'string (subseq string 0 at) new (subseq string (+ at (length part))))
+        string)))
+
+(defun logical-physical-prop (name writing-mode direction)
+  "The physical property that the logical longhand NAME stands for in an
+element of WRITING-MODE and DIRECTION, or NIL."
+  (multiple-value-bind (bs be is ie) (logical-sides writing-mode direction)
+    (let* ((vertical (or (string= bs "left") (string= bs "right")))
+           (physical
+             (flet ((corner (block inline)
+                      ;; border-start-end-radius: the top or bottom side, then left or right
+                      (let ((b (if (string= block "start") bs be))
+                            (i (if (string= inline "start") is ie)))
+                        (if vertical
+                            (format nil "border-~A-~A-radius" i b)
+                            (format nil "border-~A-~A-radius" b i)))))
+               (cond ((string= name "border-start-start-radius") (corner "start" "start"))
+                     ((string= name "border-start-end-radius") (corner "start" "end"))
+                     ((string= name "border-end-start-radius") (corner "end" "start"))
+                     ((string= name "border-end-end-radius") (corner "end" "end"))
+                     ((string= name "overflow-inline") (if vertical "overflow-y" "overflow-x"))
+                     ((string= name "overflow-block") (if vertical "overflow-x" "overflow-y"))
+                     ((search "inline-size" name)
+                      (replace-first name "inline-size" (if vertical "height" "width")))
+                     ((search "block-size" name)
+                      (replace-first name "block-size" (if vertical "width" "height")))
+                     ((string-prefix-p "inset-" name)
+                      (cond ((string= name "inset-inline-start") is)
+                            ((string= name "inset-inline-end") ie)
+                            ((string= name "inset-block-start") bs)
+                            ((string= name "inset-block-end") be)))
+                     (t (replace-first
+                         (replace-first
+                          (replace-first (replace-first name "inline-start" is) "inline-end" ie)
+                          "block-start" bs)
+                         "block-end" be))))))
+      (and physical (find-prop physical)))))

@@ -163,7 +163,33 @@ BEFORE: the before flag of the step functions."
   easing                     ; the easing to the next keyframe, NIL: the default
   decls                      ; (PROP . specified value) entries
   composite                  ; :replace :add :accumulate, NIL: that of the animation
-  (vars '()))                ; custom properties: (name component-values . text)
+  (vars '())                 ; custom properties: (name component-values . text)
+  (logical '()))             ; (PROP . logical name): DECLS given by a logical name
+
+(defun note-logical-pairs (name pairs logical)
+  "LOGICAL (an alist (PROP . logical longhand name)) after the declaration
+NAME expanded to the (PROP . value) PAIRS."
+  (dolist (pair pairs logical)
+    (setf logical (remove (car pair) logical :key #'car))
+    (let ((longhand (and (logical-property-name-p name) (logical-longhand-name (car pair)))))
+      (when longhand (push (cons (car pair) longhand) logical)))))
+(export 'note-logical-pairs)
+
+(defun keyframe-decls-for (kf style)
+  "The (PROP . value) entries of KF for an element of the computed STYLE:
+those given by logical names on the sides of its writing-mode and direction."
+  (let ((logical (keyframe-logical kf)))
+    (if (or (null logical) (null style)
+            (and (eq (svref style +writing-mode+) :horizontal-tb)
+                 (not (eq (svref style +direction+) :rtl))))
+        (keyframe-decls kf)
+        (let ((wm (svref style +writing-mode+)) (dir (svref style +direction+)))
+          (mapcar (lambda (pair)
+                    (let ((name (cdr (assoc (car pair) logical))))
+                      (if name
+                          (cons (or (logical-physical-prop name wm dir) (car pair)) (cdr pair))
+                          pair)))
+                  (keyframe-decls kf))))))
 
 (defun keyframes-rule-name (rule)
   (let ((v (first (at-rule-prelude rule))))
@@ -264,7 +290,7 @@ offset and easing are merged (the later declarations win)."
         (when (style-rule-p r)
           (let ((offsets (mapcar (lambda (p) (/ (dfloat p) 100d0))
                                  (keyframe-rule-percentages r)))
-                (easing nil) (decls '())
+                (easing nil) (decls '()) (logical '())
                 (vars '()))
             (dolist (d (style-rule-declarations r))
               (cond ((decl-important d))
@@ -276,11 +302,14 @@ offset and easing are merged (the later declarations win)."
                     ((string-prefix-p "animation" (decl-name d)))
                     (t (let ((*base-url* (stylesheet-url sheet))
                              (*url-referrer* (stylesheet-referrer sheet)))
-                         (dolist (pair (expand-declaration d))
-                           (setf decls (cons pair (remove (car pair) decls :key #'car))))))))
+                         (let ((pairs (expand-declaration d)))
+                           (setf logical (note-logical-pairs (decl-name d) pairs logical))
+                           (dolist (pair pairs)
+                             (setf decls (cons pair (remove (car pair) decls :key #'car)))))))))
             (dolist (o offsets)
               (let ((kf (make-keyframe o easing (reverse decls))))
-                (setf (keyframe-vars kf) (reverse vars))
+                (setf (keyframe-vars kf) (reverse vars)
+                      (keyframe-logical kf) logical)
                 (push kf frames)))))))
     (let ((merged '()))
       (dolist (f (stable-sort (nreverse frames) #'< :key #'keyframe-offset) (nreverse merged))
@@ -292,7 +321,11 @@ offset and easing are merged (the later declarations win)."
                 (dolist (pair (keyframe-decls f))
                   (setf (keyframe-decls same)
                         (append (remove (car pair) (keyframe-decls same) :key #'car)
-                                (list pair))))
+                                (list pair))
+                        (keyframe-logical same)
+                        (let ((rest (remove (car pair) (keyframe-logical same) :key #'car))
+                              (entry (assoc (car pair) (keyframe-logical f))))
+                          (if entry (cons entry rest) rest))))
                 (dolist (entry (keyframe-vars f))
                   (setf (keyframe-vars same)
                         (append (remove (car entry) (keyframe-vars same)
@@ -300,7 +333,8 @@ offset and easing are merged (the later declarations win)."
                                 (list entry)))))
               (let ((kf (make-keyframe (keyframe-offset f) (keyframe-easing f)
                                        (copy-list (keyframe-decls f)))))
-                (setf (keyframe-vars kf) (copy-list (keyframe-vars f)))
+                (setf (keyframe-vars kf) (copy-list (keyframe-vars f))
+                      (keyframe-logical kf) (copy-list (keyframe-logical f)))
                 (push kf merged))))))))
 
 (defun keyframes-of (engine rule)
@@ -928,12 +962,13 @@ the values computed for ELEMENT (cached while its style is the same)."
         (cdr cache)
         (let ((values
                 (mapcar (lambda (kf)
-                          (let ((style (cascade-and-compute engine element parent-style entries
-                                                            (and (anim-pseudo a) t)
-                                                            (keyframe-decls kf))))
+                          (let* ((decls (keyframe-decls-for kf base))
+                                 (style (cascade-and-compute engine element parent-style entries
+                                                             (and (anim-pseudo a) t)
+                                                             decls)))
                             (list (keyframe-offset kf) (keyframe-easing kf)
                                   (let ((seen '()))
-                                    (dolist (pair (keyframe-decls kf) (nreverse seen))
+                                    (dolist (pair decls (nreverse seen))
                                       (let ((i (prop-index (car pair))))
                                         (unless (or (assoc i seen) (discrete-index-p* i))
                                           (push (cons i (resolve-current-color
@@ -1528,7 +1563,8 @@ current time without a timeline gets a start time again with one."
 
 (defun make-script-animation (engine target frames &rest timing)
   "An idle animation of TARGET (an element or NIL) with the keyframes
-FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
+FRAMES, a list of (offset easing decls composite logical): LOGICAL as
+NOTE-LOGICAL-PAIRS makes it.  TIMING: the keys :delay :end-delay
 :duration :iterations :iteration-start :direction :fill :easing :name."
   (let ((a (new-anim engine :script target)))
     (set-animation-frames a frames)
@@ -1537,8 +1573,11 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
 
 (defun set-animation-frames (a frames)
   (setf (anim-frames a)
-        (stable-sort (mapcar (lambda (f) (make-keyframe (dfloat (first f)) (second f) (third f)
-                                                        (fourth f)))
+        (stable-sort (mapcar (lambda (f)
+                               (let ((kf (make-keyframe (dfloat (first f)) (second f) (third f)
+                                                        (fourth f))))
+                                 (setf (keyframe-logical kf) (fifth f))
+                                 kf))
                              frames)
                      #'< :key #'keyframe-offset)
         (anim-cache a) nil
@@ -1618,7 +1657,7 @@ the keyframe at that offset, or in one added (composite replace)."
                                                     (text (car pair)
                                                           (cdr (assoc (prop-index (car pair))
                                                                       computed)))))
-                                            (keyframe-decls kf))))))
+                                            (keyframe-decls-for kf base))))))
             (props (remove-if (lambda (prop) (discrete-index-p* (prop-index prop)))
                               (reverse names))))
         (flet ((fill-end (offset at-end)
@@ -1663,7 +1702,7 @@ the keyframe at that offset, or in one added (composite replace)."
          (let ((style (anim-target-style a))
                (names '()))
            (dolist (kf (anim-frames a))
-             (dolist (pair (keyframe-decls kf))
+             (dolist (pair (keyframe-decls-for kf style))
                (pushnew (car pair) names)))
            (mapcar (lambda (prop) (cons (prop-name prop) (computed-value-string style prop)))
                    (nreverse names))))))
@@ -1940,9 +1979,10 @@ is to wait for that: ANIM-NEXT-DELAY)."
 
 (defun anim-properties (a)
   "The indices of the properties that the keyframes of A (or the transition A) set."
-  (let ((indices (and (anim-property a) (list (anim-property a)))))
+  (let ((indices (and (anim-property a) (list (anim-property a))))
+        (style (and (anim-target a) (anim-target-style a))))
     (dolist (kf (anim-frames a) indices)
-      (dolist (pair (keyframe-decls kf))
+      (dolist (pair (keyframe-decls-for kf style))
         (pushnew (prop-index (car pair)) indices)))))
 
 (defun replaceable-p (a now)

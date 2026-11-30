@@ -1848,6 +1848,41 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e).
               (browser-js browser "log.join()"))))
 
 #-clysm
+(deftest animations-in-nested-frames
+  ;; a frame inserted into the document of a frame loads (its load event),
+  ;; and an animation there runs on its timeline and is replaced by a
+  ;; later one (remove event).  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<body><script>var log=[];
+function load(f,parent){return new Promise(r=>{f.onload=r;parent.body.appendChild(f)})}
+(async()=>{const o=document.createElement('iframe');await load(o,document);
+const i=document.createElement('iframe');await load(i,o.contentDocument);
+const doc=i.contentDocument;const d=doc.createElement('div');doc.body.appendChild(d);
+const a=d.animate({opacity:0.5},{duration:50,fill:'forwards'});
+log.push(a.timeline===doc.timeline,a.timeline===document.timeline,Object.getPrototypeOf(a)===i.contentWindow.Animation.prototype);
+const b=d.animate({opacity:0.2},{duration:50,fill:'forwards'});
+a.onremove=()=>log.push('removed '+a.replaceState);})();</script>")))
+    (clairn.browser::browser-wait browser 500)
+    (is-equal "true,false,true,removed removed" (browser-js browser "log.join()"))))
+
+
+#-clysm
+(deftest logical-properties-are-replaced-in-their-context
+  ;; whether a later animation replaces an earlier one is decided with the
+  ;; logical properties mapped by the writing-mode and direction of the
+  ;; target (margin-inline-start is margin-top in vertical-lr).  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<div id=b style='writing-mode:vertical-lr'>b</div><script>var log=[];
+var a=b.animate({marginInlineStart:'10px'},{duration:50,fill:'forwards'});
+var c=b.animate({marginTop:'20px'},{duration:50,fill:'forwards'});
+var e=b.animate({marginLeft:'5px'},{duration:50,fill:'forwards'});
+var f=b.animate({marginBlockStart:'7px'},{duration:50,fill:'forwards'});
+c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));</script>")))
+    (clairn.browser::browser-wait browser 400)
+    (is-equal "removed,removed" (browser-js browser "log.join()"))))
+
+
+#-clysm
 (deftest commands-without-a-window-do-not-wait-for-endless-iterations
   ;; without a window an animation that repeats forever is not drawn: the
   ;; loop is idle at once, not at the next boundary of its iterations

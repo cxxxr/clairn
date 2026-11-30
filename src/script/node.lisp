@@ -150,9 +150,11 @@ for each parent (see observers.lisp).")
 
 ;;; ---- what happens when the tree changes
 
-(defun watch-document (window document)
-  "Have WINDOW told of the mutations of DOCUMENT."
-  (unless (document-mutation-hook document)
+(defun watch-document (window document &optional own)
+  "Have WINDOW told of the mutations of DOCUMENT.  OWN: DOCUMENT is the
+document of WINDOW (that of a frame was made in its parent's window, which
+was told of it until then)."
+  (when (or own (null (document-mutation-hook document)))
     (setf (document-mutation-hook document)
           (lambda (kind node &rest details)
             (dom-mutated window kind node details)))))
