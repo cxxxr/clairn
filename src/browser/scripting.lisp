@@ -375,6 +375,7 @@ return true; else NIL (the page is to be laid out again)."
              (when (page-window page)
                (clairn.script:notify-layout-done (page-window page)))))
       (remf (page-data page) :scroll-anchor)
+      (remf (page-data page) :scroller-anchors)
       (setf (page-flushing page) nil))
     t))
 

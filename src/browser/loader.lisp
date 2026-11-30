@@ -589,7 +589,10 @@ out again (a few times at most)."
 ;;; are done again, an anchor is chosen among the boxes in view; when the
 ;;; new layout moves it (content above it grew, the window was resized),
 ;;; the page is scrolled by as much, so that what is read stays in place.
-;;; The window takes up the new scroll (ADOPT-ANCHORED-SCROLL).
+;;; The window takes up the new scroll (ADOPT-ANCHORED-SCROLL).  So for each
+;;; scroll container scrolled down, with an anchor in its scrollport.  As
+;;; Chrome, only in the block axis (vertically: the layout knows only
+;;; horizontal writing modes).
 
 (defparameter *anchor-suppressing-properties*
   (list clairn.css:+top+ clairn.css:+right+ clairn.css:+bottom+ clairn.css:+left+
@@ -604,8 +607,9 @@ out again (a few times at most)."
   "A change of these on the anchor or around it suppresses the adjustment
 (the suppression triggers): the page itself moved it.")
 
-(defun anchor-style-values (node)
-  "The values of *ANCHOR-SUPPRESSING-PROPERTIES* on NODE and the elements around it."
+(defun anchor-style-values (node &optional scroller)
+  "The values of *ANCHOR-SUPPRESSING-PROPERTIES* on NODE and the elements
+around it (up to the element SCROLLER, when given)."
   (let ((values '()))
     (do ((e node (clairn.dom:node-parent e)))
         ((null e))
@@ -614,7 +618,8 @@ out again (a few times at most)."
           (push (and style
                      (mapcar (lambda (index) (svref style index))
                              *anchor-suppressing-properties*))
-                values))))
+                values)))
+      (when (eq e scroller) (return)))
     values))
 
 (defun anchor-candidate (box vx vy vw vh)
@@ -666,25 +671,87 @@ view VX, VY, VW, VH (page coordinates), or NIL."
                 (:constrain (push (cons box (clairn.layout:box-children box)) stack))
                 (:skip nil))))))))
 
-(defun scroll-anchor-excluded-p (node)
+(defun scroll-anchor-excluded-p (node &optional scroller)
   "True when NODE cannot be the anchor with the new styles: it or an
-element around it has overflow-anchor: none, or is fixed or sticky."
+element around it (up to the element SCROLLER, when given) has
+overflow-anchor: none, or is fixed or sticky."
   (do ((e node (clairn.dom:node-parent e)))
       ((null e) nil)
     (when (clairn.dom:element-p e)
       (let ((style (clairn.dom:element-style e)))
         (when (and style
                    (or (eq (svref style clairn.css:+overflow-anchor+) :none)
-                       (member (svref style clairn.css:+position+)
-                               '(:fixed :sticky :-webkit-sticky))))
-          (return t))))))
+                       (and (not (eq e scroller))
+                            (member (svref style clairn.css:+position+)
+                                    '(:fixed :sticky :-webkit-sticky)))))
+          (return t))))
+    (when (eq e scroller) (return nil))))
+
+(defun scroller-view (box)
+  "The scrollport of the scroll container BOX in page coordinates: x, y,
+width, height (its padding box)."
+  (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
+    (values (+ x (clairn.layout:box-border-left box)) (+ y (clairn.layout:box-border-top box))
+            (- w (clairn.layout:box-border-left box) (clairn.layout:box-border-right box))
+            (- h (clairn.layout:box-border-top box) (clairn.layout:box-border-bottom box)))))
+
+(defun note-scroller-anchors (viewport)
+  "The anchors of the scroll containers among the boxes of VIEWPORT that
+are scrolled down: a list of (element node y styles), Y the anchor's top
+relative to the scroll container's."
+  (let ((anchors '()))
+    (clairn.layout:do-boxes (box viewport)
+      (when (and (clairn.layout:box-scrollable-p box)
+                 (plusp (nth-value 1 (clairn.layout:box-scroll-offset box)))
+                 (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
+                          :none)))
+        (multiple-value-bind (vx vy vw vh) (scroller-view box)
+          (let ((anchor (and (plusp vw) (plusp vh)
+                             (find-scroll-anchor box vx vy vw vh))))
+            (when (and anchor (clairn.layout:box-node anchor))
+              (let ((element (clairn.layout:box-node box))
+                    (node (clairn.layout:box-node anchor)))
+                (push (list element node
+                            (- (nth-value 1 (clairn.layout:box-absolute-rect anchor))
+                               (nth-value 1 (clairn.layout:box-absolute-rect box)))
+                            (anchor-style-values node element))
+                      anchors)))))))
+    anchors))
+
+(defun adjust-scroller-anchors (page anchors)
+  "After the layout of PAGE: scroll each scroll container of ANCHORS (of
+NOTE-SCROLLER-ANCHORS) by as much as its anchor moved in it."
+  (loop for (element node old-y styles) in anchors
+        do (let ((box (and (clairn.dom:connected-p element) (clairn.dom:element-box element)))
+                 (anchor (and (clairn.dom:connected-p node) (node-box node))))
+             (when (and box anchor (clairn.layout:box-scrollable-p box)
+                        (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
+                                 :none))
+                        (equalp styles (anchor-style-values node element))
+                        (not (scroll-anchor-excluded-p node element))
+                        ;; (the anchor is still in the scroll container)
+                        (do ((b anchor (clairn.layout:box-parent b)))
+                            ((null b) nil)
+                          (when (eq b box) (return t))))
+               (let ((delta (- (- (nth-value 1 (clairn.layout:box-absolute-rect anchor))
+                                  (nth-value 1 (clairn.layout:box-absolute-rect box)))
+                               old-y)))
+                 (when (and (> (abs delta) 0.01d0)
+                            (clairn.layout:scroll-box-by box 0d0 delta)
+                            (page-window page))
+                   (clairn.script:note-element-scroll element (page-window page))))))))
 
 (defun note-scroll-anchor (page)
   "Before PAGE is styled and laid out again: choose the anchor (when the
 page is scrolled down), and keep where it is and the styles around it."
   (remf (page-data page) :scroll-anchor)
+  (remf (page-data page) :scroller-anchors)
   (let ((viewport (page-boxes page))
         (size (getf (page-data page) :laid-out-size)))
+    (when (and viewport size)
+      (let ((anchors (note-scroller-anchors viewport)))
+        (when anchors
+          (setf (getf (page-data page) :scroller-anchors) anchors))))
     (when (and viewport size (plusp (page-scroll-y page)))
       (let ((box (find-scroll-anchor viewport (page-scroll-x page) (page-scroll-y page)
                                      (car size) (cdr size))))
@@ -714,9 +781,13 @@ page is scrolled down), and keep where it is and the styles around it."
 (defun adjust-scroll-anchor (page)
   "After the layout of PAGE: scroll it by as much as the anchor moved,
 unless the anchor went or the styles around it changed."
-  (let ((anchor (getf (page-data page) :scroll-anchor)))
+  (let ((anchor (getf (page-data page) :scroll-anchor))
+        (scroller-anchors (getf (page-data page) :scroller-anchors)))
     (remf (page-data page) :scroll-anchor)
+    (remf (page-data page) :scroller-anchors)
     (setf (getf (page-data page) :laid-out-size) (cons (page-width page) (page-height page)))
+    (when scroller-anchors
+      (adjust-scroller-anchors page scroller-anchors))
     (when anchor
       (destructuring-bind (node old-y styles) anchor
         (let ((box (and (clairn.dom:connected-p node) (node-box node))))

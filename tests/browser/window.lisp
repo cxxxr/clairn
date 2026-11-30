@@ -1138,6 +1138,30 @@ shown as they end."
       (is (> (clairn.browser:browser-scroll-y browser) 3500))
       (is-equal anchor (browser-js browser (format nil "(p => p.id + ' ' + Math.round(p.getBoundingClientRect().top))(document.getElementById('~A'))"
                                                    (subseq anchor 0 (position #\Space anchor))))))))
+#-clysm
+(deftest scroll-anchoring-in-scroll-containers
+  ;; as Chrome: a scroll container scrolled down keeps the content in its
+  ;; view when content above it grows or goes (not at the top, not with
+  ;; overflow-anchor: none on it or around the anchor, nor when the
+  ;; margin of an element around the anchor in it changes; a change
+  ;; outside it does not suppress); only in the block axis: a scroll
+  ;; container scrolled sideways does not follow content that widens
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=box style='height:200px;width:300px;overflow:auto'><div id=tp></div><div id=c></div></div><div id=hb style='width:300px;height:100px;overflow:auto;white-space:nowrap'><span id=hl style='display:inline-block;width:0'></span><span id=hc></span></div><script>for (let i = 0; i < 50; i++) { const p = document.createElement('p'); p.style.cssText = 'height:100px;margin:0'; p.id = 'q' + i; c.append(p); const s = document.createElement('span'); s.style.cssText = 'display:inline-block;width:100px;height:20px'; hc.append(s) }</script>")))
+    (flet ((js (source) (browser-js browser source)))
+      (is-equal "0" (js "tp.style.height = '100px', String(box.scrollTop)"))
+      (is-equal "1100 1000"
+                (js "box.scrollTop = 1000, hb.scrollLeft = 1000, box.offsetTop, tp.style.height = '200px', hl.style.width = '100px', box.scrollTop + ' ' + hb.scrollLeft"))
+      (is-equal "1000" (js "q1.remove(), String(box.scrollTop)"))
+      (is-equal "1000" (js "c.style.marginTop = '50px', String(box.scrollTop)"))
+      (is-equal "1100" (js "document.body.style.paddingTop = '30px', tp.style.height = '300px', String(box.scrollTop)"))
+      (is-equal "1100" (js "box.style.overflowAnchor = 'none', tp.style.height = '100px', String(box.scrollTop)"))
+      (is-equal "1100" (js "box.style.overflowAnchor = '', box.offsetTop, c.style.overflowAnchor = 'none', tp.style.height = '50px', String(box.scrollTop)"))
+      ;; the adjustment is a scroll of the container: a scroll event
+      (js "c.style.overflowAnchor = '', box.offsetTop, window.n = 0, box.onscroll = () => n++, tp.style.height = '150px', box.offsetTop")
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "1 1200" (js "n + ' ' + box.scrollTop")))))
+
 (defparameter *png-20x20*
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC")
 
