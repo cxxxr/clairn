@@ -1483,6 +1483,9 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                                        (format nil "\"~A\"" f))))
                              value)
                      ", "))
+      ((and (string= name "letter-spacing") (realp value) (zerop value))
+       ;; Chrome prints a zero letter-spacing (normal included) as normal
+       "normal")
       ((string= name "line-height")
        (cond ((eq value :normal) "normal")
              ((consp value) (concat (format-px (* (cdr value) (svref style +font-size+))) "px"))

@@ -117,6 +117,17 @@
     (is-equal "rgba(0, 128, 0, 0.5)" (cv d "c" "color"))
     (is-equal "none" (cv d "h" "display"))))
 
+(deftest cascade-letter-spacing-normal
+  ;; Chrome prints a zero letter-spacing as normal; word-spacing stays 0px
+  (let ((d (styled "<!doctype html><p id=a>a</p><p id=b>b</p><p id=c>c</p><p id=d>d</p>"
+                   :css "#b { letter-spacing: 0 } #c { letter-spacing: 1em; word-spacing: normal }
+                         #d { letter-spacing: 10% }")))
+    (is-equal "normal" (cv d "a" "letter-spacing"))
+    (is-equal "normal" (cv d "b" "letter-spacing"))
+    (is-equal "16px" (cv d "c" "letter-spacing"))
+    (is-equal "0px" (cv d "c" "word-spacing"))
+    (is-equal "10%" (cv d "d" "letter-spacing"))))
+
 (deftest cascade-variables
   (let ((d (styled "<!doctype html><div id=a><p id=b>x</p></div>"
                    :css ":root { --gap: 8px; --c: #336699; --pad: var(--gap) calc(var(--gap) * 2) }
