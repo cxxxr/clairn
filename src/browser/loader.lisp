@@ -880,7 +880,9 @@ layout knows their sizes."
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
         (when (and (eq (clairn.dom:element-namespace node) :html)
                    (member (clairn.dom:element-local-name node) '("img" "input" "video")
-                           :test #'string=))
+                           :test #'string=)
+                   ;; (a lazy image waits to come near the viewport: style.lisp)
+                   (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
           (let ((url (element-image-url document node)))
             (when url (pushnew url urls :test #'string=))))
         (when (and (eq (clairn.dom:element-namespace node) :svg)
@@ -907,7 +909,8 @@ layout knows their sizes."
 
 (defun page-image (page element)
   "The decoded image of ELEMENT, when it is loaded."
-  (let ((url (element-image-url (page-document page) element)))
+  (let ((url (and (not (getf (clairn.dom:node-plist element) :lazy-deferred))
+                  (element-image-url (page-document page) element))))
     (and url
          (let ((image (gethash url *image-cache*)))
            (and image (not (eq image :failed)) image)))))

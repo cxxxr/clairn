@@ -733,12 +733,21 @@ the element under :SHEET-CACHE as (key . sheet)."
 ;;; The host fetches and decodes (HOST-LOAD-IMAGE); the load or error event
 ;;; follows in a task.  An image of the document that starts loading before
 ;;; the window's load event delays it (unless loading=lazy).
+;;;
+;;; As Chrome, an image with loading=lazy is not fetched until it comes near
+;;; the viewport (LAZY-IMAGE-NEAR-VIEWPORT-P): until then its plist has
+;;; :LAZY-DEFERRED (the loader neither fetches nor shows it), it is in the
+;;; list (WDATA :LAZY-IMAGES), and it is loading (complete is false, no
+;;; event).  Once released (:LAZY-RELEASED), it loads as any other image.
 
 (defun image-connected (element)
   "The img ELEMENT was inserted: its image is loaded, once (moving it does not
 load it again; the parser and innerHTML make elements with their attributes)."
-  (unless (getf (node-plist element) :image-generation)
-    (update-image-data element)))
+  (cond ((not (getf (node-plist element) :image-generation))
+         (update-image-data element))
+        ((getf (node-plist element) :lazy-deferred)
+         ;; (inserted again: it waits to come near the viewport again)
+         (defer-lazy-image element *window*))))
 
 (defun image-state (element) (getf (node-plist element) :image-state))
 
@@ -752,6 +761,10 @@ load its image, then fire load or error."
         (src (get-attribute element "src"))
         (srcset (get-attribute element "srcset"))
         (generation (incf (getf (node-plist element) :image-generation 0))))
+    (when (remf (node-plist element) :lazy-deferred) ; (DEFER-LAZY-IMAGE sets it again)
+      ;; a lazy image that waited: the layout fetches it and shows it
+      (setf (wdata :lazy-images window) (remove element (wdata :lazy-images window)))
+      (invalidate :image element))
     (flet ((finish (url width height)
              (setf (getf (node-plist element) :image-state) (if width :loaded :broken)
                    (getf (node-plist element) :natural-width) (and width (round width))
@@ -778,11 +791,15 @@ load its image, then fire load or error."
          (queue-task (lambda ()
                        (when (eql generation (getf (node-plist element) :image-generation))
                          (finish "" nil nil)))))
+        ((and (lazy-loading-p element)
+              (not (getf (node-plist element) :lazy-released)))
+         (setf (getf (node-plist element) :image-state) :loading)
+         (defer-lazy-image element window))
         (t
          (setf (getf (node-plist element) :image-state) :loading)
          (let ((delays (and (in-main-document-p element)
                             (string/= (window-ready-state window) "complete")
-                            (not (ascii-equal (or (get-attribute element "loading") "") "lazy")))))
+                            (not (lazy-loading-p element)))))
            (when delays
              (setf (wdata :images-delaying-load window)
                    (1+ (or (wdata :images-delaying-load window) 0))))
@@ -795,6 +812,82 @@ load its image, then fire load or error."
                              (finish (or url "") width height))
                            (when delays (image-stopped-delaying-load window)))
                          window))))))))))
+
+;;; As Chrome: the margins around the viewport (and around each scroll
+;;; container the image is in) within which a lazy image is fetched.
+(defparameter *lazy-image-margin-y* 1250)
+(defparameter *lazy-image-margin-x* 625)
+
+(defun lazy-loading-p (element)
+  (ascii-equal (or (get-attribute element "loading") "") "lazy"))
+
+(defun defer-lazy-image (element window)
+  "The lazy img ELEMENT waits to come near the viewport.  (An image that is
+not in the document never does, as in Chrome.)"
+  (setf (getf (node-plist element) :lazy-deferred) t)
+  (when (and window (in-main-document-p element))
+    (unless (member element (wdata :lazy-images window))
+      (push element (wdata :lazy-images window)))
+    (schedule-lazy-image-check window)))
+
+(defun release-lazy-image (element)
+  "The lazy img ELEMENT came near the viewport (or is no longer lazy): it loads."
+  (setf (getf (node-plist element) :lazy-released) t)
+  (update-image-data element))
+
+(defun schedule-lazy-image-check (window)
+  "After layout or scrolling: the lazy images that wait are looked at in a task."
+  (when (and window (wdata :lazy-images window) (not (wdata :lazy-check-queued window)))
+    (setf (wdata :lazy-check-queued window) t)
+    (queue-task #'check-lazy-images window)))
+
+(defun check-lazy-images ()
+  (setf (wdata :lazy-check-queued) nil)
+  (let ((waiting (wdata :lazy-images)))
+    (when waiting
+      (flush-layout)
+      (dolist (element waiting)
+        (cond ((not (getf (node-plist element) :lazy-deferred))
+               (setf (wdata :lazy-images) (remove element (wdata :lazy-images))))
+              ((not (in-main-document-p element))
+               ;; (connecting it again puts it back: IMAGE-CONNECTED)
+               (setf (wdata :lazy-images) (remove element (wdata :lazy-images))))
+              ((not (lazy-loading-p element))
+               (release-lazy-image element))
+              ((lazy-image-near-viewport-p element)
+               (release-lazy-image element)))))))
+
+(defun lazy-image-near-viewport-p (element)
+  "True when ELEMENT has a box within the margins of the viewport and of the
+scroll containers it is in (as an intersection observer, edges included)."
+  (when (element-box element)
+    (let ((host (window-host *window*))
+           (mx *lazy-image-margin-x*)
+           (my *lazy-image-margin-y*))
+      (multiple-value-bind (x y w h) (funcall (host-element-rect host) element)
+        (let ((x0 x) (y0 y) (x1 (+ x w)) (y1 (+ y h)))
+          (flet ((clip (cx cy cw ch)
+                   (setf x0 (max x0 (- cx mx)) y0 (max y0 (- cy my))
+                         x1 (min x1 (+ cx cw mx)) y1 (min y1 (+ cy ch my)))
+                   (and (<= x0 x1) (<= y0 y1))))
+            (and
+             ;; the scroll containers it is in
+             (do ((node (node-parent element)))
+                 ((or (null node) (document-p node)) t)
+               (cond ((document-fragment-p node)
+                      (setf node (document-fragment-host node)))
+                     (t
+                      (let ((style (and (element-p node) (element-style node))))
+                        (when (and style (element-box node)
+                                   (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
+                                             (eq (svref style clairn.css:+overflow-y+) :visible))))
+                          (multiple-value-bind (cx cy cw ch) (funcall (host-element-rect host) node)
+                            (unless (clip cx cy cw ch) (return nil)))))
+                      (setf node (node-parent node)))))
+             ;; the viewport
+             (multiple-value-bind (sx sy) (funcall (host-scroll-position host))
+               (multiple-value-bind (vw vh) (funcall (host-viewport-size host))
+                 (clip sx sy vw vh))))))))))
 
 (defun image-stopped-delaying-load (window)
   (when (and (zerop (decf (wdata :images-delaying-load window)))

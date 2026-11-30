@@ -826,6 +826,8 @@ are reversed and mirrored here."
          ;; no image: the alt text
          (let* ((node (box-node box))
                 (alt (and (clairn.dom:element-p node) (null (box-pseudo box))
+                          ;; (a lazy image that is not fetched yet: nothing)
+                          (not (getf (clairn.dom:node-plist node) :lazy-deferred))
                           (clairn.dom:get-attribute node "alt"))))
            (when (and alt (plusp (length alt)) (> cw 4) (> ch 4))
              (let ((font (style-font style)))

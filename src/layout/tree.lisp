@@ -608,7 +608,9 @@ to PARENT."
           ((and (html-element-named element "img")
                 (eq display :inline)
                 (null (and *image-source* (funcall *image-source* element)))
-                (plusp (length (or (get-attribute element "alt") ""))))
+                (plusp (length (or (get-attribute element "alt") "")))
+                ;; (as Chrome: a lazy image that is not fetched yet shows nothing)
+                (not (getf (clairn.dom:node-plist element) :lazy-deferred)))
            ;; an image that could not be loaded is shown as its alt text
            (let ((box (make-box :inline element style)))
              (setf (element-box element) box)

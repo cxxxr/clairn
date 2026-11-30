@@ -174,7 +174,9 @@ may be NIL."
       ((html-element-named node "img" "input")
        ;; an image that is not loaded: the size of its alt text, or nothing
        (let ((alt (get-attribute node "alt")))
-         (if (and alt (plusp (length alt)) (not (getf (box-plist box) :loading)))
+         (if (and alt (plusp (length alt)) (not (getf (box-plist box) :loading))
+                  ;; (a lazy image that is not fetched yet: nothing, as Chrome)
+                  (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
              (let ((font (style-font (box-style box))))
                (values (min 400d0 (clairn.platform:text-width font alt))
                        (font-line-height (box-style box) font)

@@ -173,7 +173,7 @@
     (:sheets (setf (page-sheets-dirty page) t)
      (remf (page-data page) :selector-attributes)
      (remf (page-data page) :sheet-features))
-    ((:text :control) (setf (page-layout-dirty page) t))
+    ((:text :control :image) (setf (page-layout-dirty page) t)) ; (:image: a lazy one is fetched)
     (:tree (note-restyle-root page kind node)
      (setf (page-layout-dirty page) t))
     ((:attribute :state :style)

@@ -1693,6 +1693,7 @@ True when the page took the key (the window should not use it)."
 (defun notify-scroll (window)
   (with-window (window)
     (fire-event (window-document window) "scroll" :bubbles t)
+    (schedule-lazy-image-check window)
     (js-entry (call-helper "layoutChanged"))))
 
 (defun notify-resize (window)
@@ -1704,6 +1705,7 @@ True when the page took the key (the window should not use it)."
 (defun notify-layout-done (window)
   "Layout was done again: the observers of sizes and intersections look."
   (with-window (window)
+    (schedule-lazy-image-check window)
     (js-entry (call-helper "layoutChanged"))))
 
 (defun manual-scroll-restoration-p (window)

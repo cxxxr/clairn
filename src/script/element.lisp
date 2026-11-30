@@ -130,6 +130,7 @@ element whose overflow is visible."
 then a scrollend event go to it in a task, once however many times it was
 scrolled before that."
   (when window
+    (schedule-lazy-image-check window)
     (let ((pending (wdata :scrolled-elements window)))
       (unless (member element pending)
         (unless pending
