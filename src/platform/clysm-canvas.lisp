@@ -510,16 +510,31 @@
   // that fontconfig gives for it at WEIGHT and STYLE) with the OpenType
   // features SETTINGS (canvas text has no font-feature-settings).  GENERIC:
   // FAMILY is a fontconfig name that stands for another family.
-  async featureFace(alias, family, weight, style, settings, generic) {
+  async featureFace(alias, family, weight, style, settings, generic, variations) {
     try {
       const faces = [];
+      settings = settings || 'normal';
+      // VARIATIONS: lines of a tag and its value, none for the default of
+      // the axis (font-optical-sizing: none)
+      const wanted = (variations || '').split('\\n').filter((l) => l.length >= 4)
+                       .map((l) => [l.slice(0, 4), l.slice(4)]);
+      const variationSettings = (axes) => {
+        const parts = [];
+        for (const [tag, value] of wanted) {
+          const axis = axes.find((a) => a.tag === tag);
+          if (value !== '') parts.push(\"'\" + tag + \"' \" + Number(value));
+          else if (axis) parts.push(\"'\" + tag + \"' \" + axis.def);
+        }
+        return parts.length ? parts.join(', ') : 'normal';
+      };
       const web = this.webFaces[family.toLowerCase()];
       if (web) {
         for (const f of web)
           faces.push(new FontFace(alias, f.bytes, { weight: f.weight, style: f.style,
                                                     unicodeRange: f.unicodeRange,
                                                     sizeAdjust: f.sizeAdjust,
-                                                    featureSettings: settings }));
+                                                    featureSettings: settings,
+                                                    variationSettings: variationSettings(f.axes || []) }));
       } else {
         const fcWeight = weight <= 150 ? 0 : weight <= 250 ? 40 : weight <= 350 ? 50 : weight <= 450 ? 80
                        : weight <= 550 ? 100 : weight <= 650 ? 180 : weight <= 750 ? 200 : weight <= 850 ? 205 : 210;
@@ -534,7 +549,8 @@
         const src = [out[1], out[2]].filter((n) => n).map((n) => 'local(\"' + n.replace(/\"/g, '') + '\")');
         if (!src.length) return false;
         faces.push(new FontFace(alias, src.join(', '), { weight: String(weight), style,
-                                                         featureSettings: settings }));
+                                                         featureSettings: settings,
+                                                         variationSettings: variationSettings([]) }));
       }
       for (const face of faces) { await face.load(); document.fonts.add(face); }
       return true;
@@ -657,10 +673,29 @@ fontconfig gives for a name it does not know, as on SBCL."
   (format nil "~{~A~^, ~}"
           (mapcar (lambda (f) (format nil "\"~A\" ~D" (car f) (cdr f))) features)))
 
-(defun feature-families (families weight italic features)
-  "FAMILIES with each family replaced by one that applies FEATURES, where
-the host could make one."
-  (let ((settings (feature-settings-string features))
+(defun variations-string (variations)
+  "VARIATIONS, a list of (tag . value), for featureFace: a line of each tag
+and its value (none: the default of the axis)."
+  (with-output-to-string (out)
+    (dolist (v variations)
+      (when (and (= (length (car v)) 4)
+                 (notany (lambda (c) (member c '(#\Newline #\" #\' #\\))) (car v)))
+        (write-string (car v) out)
+        (let ((value (cdr v)))
+          (cond ((null value))
+                ((integerp value) (format out "~D" value))
+                (t (let ((n (round (* value 1000))))
+                     ;; (up to three decimals)
+                     (when (minusp n) (write-char #\- out))
+                     (multiple-value-bind (whole fraction) (floor (abs n) 1000)
+                       (format out "~D.~3,'0D" whole fraction))))))
+        (terpri out)))))
+
+(defun feature-families (families weight italic features &optional variations)
+  "FAMILIES with each family replaced by one that applies FEATURES and
+VARIATIONS, where the host could make one."
+  (let ((settings (concatenate 'string (feature-settings-string features) "|"
+                               (variations-string variations)))
         (style (if italic "italic" "normal")))
     (mapcar
      (lambda (family)
@@ -677,25 +712,30 @@ the host could make one."
                                    (let ((alias (format nil "clairn features ~D"
                                                         (incf *feature-family-count*))))
                                      (if (eq (js:await (js:call (gfx) "featureFace" alias name
-                                                                (round weight) style settings
-                                                                (not (stringp family))))
+                                                                (round weight) style
+                                                                (feature-settings-string features)
+                                                                (not (stringp family))
+                                                                (variations-string variations)))
                                              t)
                                          alias
                                          :none)))))))
          (if (stringp made) made family)))
      families)))
 
-(defun open-font (families size weight italic &optional features)
+(defun open-font (families size weight italic &optional features variations)
   "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
-OpenType features to apply, a list of (tag . value) (font-feature-settings)."
+OpenType features to apply, a list of (tag . value) (font-feature-settings).
+VARIATIONS: the axes of variable fonts to set, a list of (tag . value), the
+last of a tag winning; a value of NIL is the default of the axis."
   (let* ((size (coerce size 'double-float))
-         (key (if features
-                  (list families size weight italic features)
+         (key (if (or features variations)
+                  (list families size weight italic features variations)
                   (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
-              (let* ((css (css-font-string (if features
-                                               (feature-families families weight italic features)
+              (let* ((css (css-font-string (if (or features variations)
+                                               (feature-families families weight italic features
+                                                                 variations)
                                                families)
                                            size weight italic))
                      (metrics (js:call (gfx) "metrics" css))

@@ -205,20 +205,24 @@ min default max), or NIL when it is not one."
                                          (fixed 8) (fixed 16) (fixed 24))))))
             (%ft-done-mm-var (ft-library) mm)))))))
 
-(defun face-variation-coords (face size weight)
+(defun face-variation-coords (face size weight &optional variations)
   "The design coordinates for FACE (a variable web font) at SIZE px and
 WEIGHT, as Chrome sets them: wght the weight (within the weights of the
 @font-face), opsz the size (font-optical-sizing: auto), the others their
-default.  NIL when FACE is not a variable font."
+default; VARIATIONS (a list of (tag . value), the last of a tag winning, a
+value of NIL the default) before these.  NIL when FACE is not a variable
+font."
   (and (face-axes face)
        (mapcar (lambda (axis)
                  (destructuring-bind (tag min default max) axis
                    (flet ((clamp (value) (max min (min max (coerce value 'double-float)))))
-                     (cond ((and (string= tag "wght") weight)
+                     (let ((given (find tag variations :key #'car :test #'string= :from-end t)))
+                      (cond (given (if (cdr given) (clamp (cdr given)) default))
+                           ((and (string= tag "wght") weight)
                             (clamp (max (face-weight-min face)
                                         (min (face-weight-max face) weight))))
                            ((string= tag "opsz") (clamp size))
-                           (t default)))))
+                           (t default))))))
                (face-axes face))))
 
 (defvar *faces* (make-hash-table :test 'equal) "(file . index) -> FACE")
@@ -271,11 +275,11 @@ default.  NIL when FACE is not a variable font."
         (%ft-set-char-size pointer 0 (round (* (sized-face-size sized) 64)) 72 72)
         (%ft-select-size pointer 0))))
 
-(defun make-sized (face size &optional weight italic)
+(defun make-sized (face size &optional weight italic variations)
   (let* ((flags (cffi:mem-ref (face-pointer face) :long 24))    ; style_flags
          ;; (size-adjust scales the glyphs and the metrics of a web font)
          (size (* size (face-size-adjust face)))
-         (coords (face-variation-coords face size weight))
+         (coords (face-variation-coords face size weight variations))
          (sized (make-sized-face :face face :size size :coords coords
                                  :oblique (and italic (not (logtest flags 1)))
                                  :embolden (and weight (>= weight 600)
@@ -442,7 +446,10 @@ bitmap face, an error)."
   (shapes (make-hash-table :test 'equal))   ; string -> its SHAPED glyphs
   weight italic
   ;; the OpenType features (font-feature-settings): a list of (tag . value)
-  (features '()))
+  (features '())
+  ;; the variation axes to set (font-variation-settings ...): see
+  ;; FACE-VARIATION-COORDS
+  (variations '()))
 
 (defvar *fonts* (make-hash-table :test 'equal))
 
@@ -465,8 +472,16 @@ bitmap face, an error)."
                      (* scale (table-short os2 94))))
             ((and (not (cffi:null-pointer-p hhea))
                   (or (/= 0 (table-short hhea 8)) (/= 0 (table-short hhea 10))))
-             (values (* scale (table-short hhea 8)) (* scale (- (table-short hhea 10)))
-                     (* scale (table-short hhea 12))))
+             (if (face-axes face)
+                 ;; (a variable font: FreeType moves the ascender and the
+                 ;; descender of the face that hhea gave by the MVAR deltas
+                 ;; of the typo values, as Chrome does)
+                 (let ((ascender (cffi:mem-ref pointer :int16 138))
+                       (descender (cffi:mem-ref pointer :int16 140)))
+                   (values (* scale ascender) (* scale (- descender))
+                           (* scale (- (cffi:mem-ref pointer :int16 142) ascender (- descender)))))
+                 (values (* scale (table-short hhea 8)) (* scale (- (table-short hhea 10)))
+                         (* scale (table-short hhea 12)))))
             (t
              (values (* scale (cffi:mem-ref pointer :int16 138))
                      (* scale (- (cffi:mem-ref pointer :int16 140)))
@@ -557,30 +572,34 @@ before it, its own and those of its family."
            (face (open-face (second m) (third m))))
       (values face (append ordered (list (cons face nil)))))))
 
-(defun open-font (families size weight italic &optional features)
+(defun open-font (families size weight italic &optional features variations)
   "The FONT for the computed font-family FAMILIES at SIZE px.  FEATURES:
-OpenType features to apply, a list of (tag . value) (font-feature-settings)."
+OpenType features to apply, a list of (tag . value) (font-feature-settings).
+VARIATIONS: the axes of variable fonts to set, a list of (tag . value), the
+last of a tag winning; a value of NIL is the default of the axis."
   (let* ((size (coerce size 'double-float))
-         (key (if features
-                  (list families size weight italic features)
+         (key (if (or features variations)
+                  (list families size weight italic features variations)
                   (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
               (multiple-value-bind (match entries) (font-family-faces families weight italic)
                (let* ((ordered (mapcar (lambda (entry)
                                          (let ((sized (make-sized (car entry) size weight
-                                                                  italic)))
+                                                                  italic variations)))
                                            (setf (sized-face-ranges sized) (cdr entry))
                                            sized))
                                        entries))
                       (sized (or (find match ordered :key #'sized-face-face)
-                                 (make-sized match size weight italic)))
+                                 (make-sized match size weight italic variations)))
                       (data (make-font-data :faces (list sized)
                                             :ordered (and (rest ordered) ordered)
                                             :weight weight :italic italic
-                                            :features features))
+                                            :features features :variations variations))
                      (font (make-font :key key :families families :size size :weight weight
                                       :italic italic :data data)))
+                ;; (a variable font: its metrics at the coordinates, by MVAR)
+                (set-face-size sized)
                 (multiple-value-bind (ascent descent gap)
                     ;; (the size of the face: with the size-adjust of a web font)
                     (face-vertical-metrics match (sized-face-size sized))
@@ -625,7 +644,7 @@ faces of FONT yet; NIL when fontconfig knows none.  With COLOR, a color
          (plusp (%ft-get-char-index (face-pointer face) code))
          (or (find face (font-data-faces data) :key #'sized-face-face)
              (let ((sized (make-sized face (font-size font) (font-data-weight data)
-                                      (font-data-italic data))))
+                                      (font-data-italic data) (font-data-variations data))))
                (setf (font-data-faces data) (append (font-data-faces data) (list sized)))
                sized)))))
 
