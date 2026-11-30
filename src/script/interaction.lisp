@@ -503,6 +503,15 @@ browser), only display: none counts."
                      "week" "time" "datetime-local")
                    :test #'string=))))
 
+(defun selection-control-p (element)
+  "True when ELEMENT is a text field or a textarea (read-only ones too): when
+it has the focus, the selection of the document is in it."
+  (or (html-named-p element "textarea")
+      (and (html-named-p element "input")
+           (member (input-type element)
+                   '("text" "search" "tel" "url" "email" "password" "number")
+                   :test #'string=))))
+
 (defun commit-change (element)
   "Fire change on the text control ELEMENT when its value changed since the last commit."
   (when (and (text-control-p element) (connected-p element))
@@ -556,6 +565,8 @@ user last focused something with the pointer (and pressed no key since)."
                       (if visible clairn.css:+state-focus-visible+ 0)))
         (when (text-control-p element)
           (setf (getf (node-plist element) :committed-value) (control-value element)))
+        (when (selection-control-p element)
+          (selection-enter-control element))
         (when (editing-host-p element)
           (focus-editing-host element (wdata :pointer-focus window)))
         (invalidate :state element)
@@ -1175,6 +1186,7 @@ True unless canceled."
   (remf (node-plist element) :caret-upstream)
   ;; the user moved the caret: a textarea scrolls to show it (once laid out)
   (setf (getf (node-plist element) :reveal-caret) t)
+  (control-selection-changed element)
   (invalidate :control element))
 
 (defun extend-selection (element anchor moving)

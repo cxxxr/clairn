@@ -1909,6 +1909,29 @@ var c = rg(a, 2, 3).getClientRects();
 JSON.stringify([sel(w, 0, 10), sel(a, 1, 2), sel(a, 2, 3), sel(a, 0, 2), sel(d, 0, 3)])"))))
 
 #-clysm
+(deftest the-selection-is-in-the-focused-text-control
+  ;; as Chrome: when a text field or a textarea has the focus (or its
+  ;; selection changes while it has), the selection of the document is
+  ;; collapsed at the place of the control and its text is what the
+  ;; control has selected; it stays there after a blur until the document
+  ;; selection is changed; select() focuses the control
+  (let ((browser (open-test-browser
+                  "<body><p id=p>before text</p><div id=d><span>x</span><input id=i value='hello world'><textarea id=t>abc def</textarea></div>")))
+    (is-equal "before text,Range,P0|,Caret,DIV1|hello,Range,DIV1,true|def,Range,DIV2|def|before text,Range,P0|el,Range,DIV1|hello world,i|,Caret,DIV1"
+              (browser-js browser "var s = getSelection(), out = [];
+function d() { return [s.toString(), s.type, s.anchorNode.nodeName + s.anchorOffset].join(); }
+s.selectAllChildren(p); out.push(d());
+i.focus(); out.push(d());
+i.setSelectionRange(0, 5); out.push(d() + ',' + s.isCollapsed);
+t.focus(); t.setSelectionRange(4, 7); out.push(d());
+t.blur(); out.push(s.toString());
+i.focus(); s.selectAllChildren(p); out.push(d());
+i.setSelectionRange(1, 3); out.push(d());
+i.blur(); s.selectAllChildren(p); i.select(); out.push(s.toString() + ',' + document.activeElement.id);
+i.remove(); out.push(d());
+out.join('|')"))))
+
+#-clysm
 (deftest the-wait-command-fires-later-timers
   ;; `wait MS` lets that time pass for the scripts: a timer due more than
   ;; a second ahead fires (the loop left those, so wait 5000 never saw a

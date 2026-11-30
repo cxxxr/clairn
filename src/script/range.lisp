@@ -568,7 +568,10 @@ viewport point X, Y, or NIL."
 
 (defstruct selection-state
   (range nil)
-  (direction "none"))
+  (direction "none")
+  ;; the text control the selection is in (as Chrome: the range is where
+  ;; the control is, and the text is what is selected in the control)
+  (control nil))
 
 (defun selection-object ()
   (or (wdata :selection)
@@ -594,8 +597,31 @@ changes before it runs give one event)."
   (let ((r (make-live-range node offset)))
     (range-set-end r end-node end-offset)
     (setf (selection-state-range s) r
-          (selection-state-direction s) direction)
+          (selection-state-direction s) direction
+          (selection-state-control s) nil)
     (selection-changed s)))
+
+(defun selection-enter-control (element)
+  "The selection of the text control ELEMENT changed while it has the
+focus (or it got the focus): as Chrome, the selection of the document
+goes to the place of ELEMENT, and its text is what ELEMENT has selected."
+  (let ((parent (node-parent element)))
+    (when (and parent (in-main-document-p element))
+      (let ((s (unwrap (selection-object))))
+        (setf (selection-state-range s) (make-live-range parent (node-index element))
+              (selection-state-direction s) "none"
+              (selection-state-control s) element)
+        (selection-changed s)))))
+
+(defun control-selection-changed (element)
+  "The selection (or the value) of the text control ELEMENT changed."
+  (when (and *window* (eq element (window-focus *window*)))
+    (selection-enter-control element)))
+
+(defun selection-control (s)
+  "The text control that the selection S is in, or NIL."
+  (let ((control (selection-state-control s)))
+    (and control (connected-p control) (selection-state-range s) control)))
 
 (defun selection-set-base-and-extent (s anchor ao focus fo)
   "Select from the anchor (ANCHOR, AO) to the focus (FOCUS, FO): backward
@@ -614,7 +640,8 @@ when the focus is before the anchor."
 
 (defun selection-clear (s)
   (when (selection-state-range s)
-    (setf (selection-state-range s) nil)
+    (setf (selection-state-range s) nil
+          (selection-state-control s) nil)
     (selection-changed s)))
 
 (defun selection-backward-p (s)
@@ -642,8 +669,13 @@ when the focus is before the anchor."
   (:get "isCollapsed" :bool (s)
     (let ((r (selection-state-range s))) (or (null r) (range-collapsed-p r))))
   (:get "type" :str (s)
-    (let ((r (selection-state-range s)))
-      (cond ((null r) "None") ((range-collapsed-p r) "Caret") (t "Range"))))
+    (let ((r (selection-state-range s)) (control (selection-control s)))
+      (cond ((null r) "None")
+            (control
+             (multiple-value-bind (start end) (selection-range control)
+               (if (= start end) "Caret" "Range")))
+            ((range-collapsed-p r) "Caret")
+            (t "Range"))))
   (:get "direction" :str (s) (selection-state-direction s))
   (:method "getRangeAt" :any (s index)
     (let ((r (selection-state-range s)))
@@ -655,7 +687,8 @@ when the focus is before the anchor."
       (unless (dom-range-p r) (js-type-error "addRange: the argument is not a Range"))
       (unless (selection-state-range s)
         (setf (selection-state-range s) r
-              (selection-state-direction s) "forward")
+              (selection-state-direction s) "forward"
+              (selection-state-control s) nil)
         (selection-changed s))))
   (:method "removeRange" :void (s range)
     (let ((r (unwrap range)))
@@ -1007,9 +1040,9 @@ is in R, and whether the start of R is in it."
 (defun selection-text (s)
   "The text of the selection S as Chrome gives it: the text as it is
 rendered (white space collapsed, line breaks between blocks), as innerText."
-  (let ((r (selection-state-range s)))
+  (let ((r (selection-state-range s)) (control (selection-control s)))
     (if (or (null r) (range-collapsed-p r))
-        ""
+        (if control (control-selected-text control) "")
         (let ((common (range-common-ancestor (dom-range-start-node r) (dom-range-end-node r))))
           (loop while (and common (not (element-p common)))
                 do (setf common (node-parent common)))
