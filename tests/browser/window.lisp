@@ -3635,3 +3635,25 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (is (< (abs (- (clairn.layout:box-width (box "d")) (clairn.layout:box-width (box "c")) 10)) 0.01))
       (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
       (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))
+
+#-clysm
+(deftest textarea-columns-and-select-lines
+  ;; a textarea is as wide as cols average characters of its own font (and
+  ;; a scroll bar); a drop-down list of Japanese text sits on the line as one
+  ;; of Latin text (fallback fonts do not lower its baseline), and is as
+  ;; wide as its text rounded up
+  (let* ((browser (open-test-browser
+                   "<body style='margin:0;font:16px sans-serif'>
+<textarea id=a style='font:16px sans-serif'></textarea><textarea id=b style='font:16px sans-serif' cols=10></textarea><br>
+<select id=s><option>日本語</select><select id=e><option>English</select>"))
+         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
+    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+      (let ((width (clairn.platform:text-area-width (clairn.layout::style-font
+                                                     (clairn.layout:box-style (box "a")))
+                                                    20)))
+        ;; (Chrome: 193 px; half an em a character would be 175)
+        (is (< 185 width 200))
+        (is (< (abs (- (clairn.layout:box-width (box "a")) width 6)) 0.01)))
+      (is (< (clairn.layout:box-width (box "b")) (clairn.layout:box-width (box "a"))))
+      (is (< (abs (- (clairn.layout:box-y (box "s")) (clairn.layout:box-y (box "e")))) 0.01))
+      (is-equal (clairn.layout:box-width (box "s")) (fround (clairn.layout:box-width (box "s")))))))

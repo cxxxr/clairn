@@ -57,6 +57,20 @@
     this.inputProbe.size = size;
     return this.inputProbe.getBoundingClientRect().width;
   },
+  areaWidth(font, cols) {
+    // the width of a textarea of COLS columns without padding and border
+    // (with the room of its scroll bar): the host's own
+    if (typeof document === 'undefined' || !document.body) return -1;
+    if (!this.areaProbe) {
+      const area = document.createElement('textarea');
+      area.style.cssText = 'position:absolute;visibility:hidden;left:-9999px;top:0;padding:0;border:0;box-sizing:content-box';
+      document.body.appendChild(area);
+      this.areaProbe = area;
+    }
+    this.areaProbe.style.font = font;
+    this.areaProbe.cols = cols;
+    return this.areaProbe.getBoundingClientRect().width;
+  },
   extent(font, text) {
     // ascent and descent of a line of TEXT: larger than the font's own
     // when fallback fonts draw it.  The page's own text layout gives them:
@@ -1303,6 +1317,14 @@ characters of FONT."
     (if (and (realp width) (plusp width))
         (coerce width 'double-float)
         (* (font-size font) (+ (* size 0.6d0) 1.275d0)))))
+
+(defun text-area-width (font cols)
+  "The content width in px of a textarea of COLS columns of FONT (with the
+room of a scroll bar)."
+  (let ((width (js:call (gfx) "areaWidth" (font-data-css (font-data font)) cols)))
+    (if (and (realp width) (plusp width))
+        (coerce width 'double-float)
+        (+ (* (font-size font) cols 0.5d0) 15d0))))
 
 (defun text-extent (font string &optional (start 0) (end (length string)))
   "How far the glyphs of STRING[START,END) reach above and below the

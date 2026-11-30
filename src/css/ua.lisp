@@ -525,11 +525,9 @@ ELEMENT."
       (when (is "pre")
         (when (attr "wrap") (add "white-space" :pre-wrap) (add "text-wrap-mode" :wrap)))
       (when (is "textarea")
-        ;; cols and rows give the size: characters of the (monospace) font
-        ;; plus room for a scroll bar, and lines
-        (let ((cols (or (and (attr "cols") (parse-integer (attr "cols") :junk-allowed t)) 20))
-              (rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
-          (add "width" (make-calc (list :+ (make-dim (max 1 cols) :ch) 15d0)))
+        ;; rows give the height: lines (the width of cols characters is
+        ;; an intrinsic width, in the layout)
+        (let ((rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
           (add "height" (make-dim (max 1 rows) :lh))))
       ;; (the width of a text input comes from its size attribute and its
       ;; font: an intrinsic width, in the layout)

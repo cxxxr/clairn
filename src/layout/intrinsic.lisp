@@ -124,9 +124,12 @@ its height, and its width under inline-size.)"
                       (block-children-intrinsic box :max)))))))
 
 (defun text-field-width (box)
-  "The intrinsic content width of the text field BOX."
-  (clairn.platform:text-control-width (style-font (box-style box))
-                                      (getf (box-plist box) :field-size)))
+  "The intrinsic content width of the text field or the textarea BOX."
+  (if (getf (box-plist box) :field-area)
+      (clairn.platform:text-area-width (style-font (box-style box))
+                                       (getf (box-plist box) :field-size))
+      (clairn.platform:text-control-width (style-font (box-style box))
+                                          (getf (box-plist box) :field-size))))
 
 (defun ensure-intrinsic (box)
   (unless (box-min-content box)

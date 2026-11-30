@@ -423,7 +423,8 @@ white space as its white-space property says."
                      (setf (part-trim part) trim)
                      ;; text of other scripts may be drawn with fonts that
                      ;; are taller: with line-height normal the line grows
-                     (when (eq (sref style +line-height+) :normal)
+                     (when (and (eq (sref style +line-height+) :normal)
+                                (not *primary-font-only*))
                        (multiple-value-bind (ascent descent)
                            (fallback-extent font out part-start end)
                          (when ascent
@@ -655,9 +656,16 @@ with a margin of -1px before it and 1em after it."
          (push (make-segment :kind :block :box child) *segments*)
          (setf *after-space* t *last-char* nil))))
 
+(defvar *primary-font-only* nil
+  "True while the segments of a drop-down list are collected: as Chrome,
+glyphs of fallback fonts do not make its line taller.")
+
 (defun collect-segments (box cb-width)
   "The segments of the inline content of the block container BOX."
-  (let ((*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
+  (let ((*primary-font-only* (and (null (box-pseudo box))
+                                  (html-element-named (box-node box) "select")
+                                  (not (listbox-rows (box-node box)))))
+        (*segments* '()) (*word-parts* nil) (*word-has-text* nil) (*last-char* nil)
         (*last-autospace* nil) (*autospace-box* nil) (*autospace-off* nil)
         (*autospace-item* nil) (*hyphen-in-word* nil) (*regional-odd* nil)
         (*after-space* t) (*word-wrap* t) (*word-splittable* nil) (*word-breakable* t)

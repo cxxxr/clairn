@@ -13,7 +13,8 @@
            #:font-x-height #:font-cap-height #:font-underline-offset #:font-underline-thickness #:font-data
            #:font-families #:font-weight #:font-italic #:font-space-width
            #:open-font #:text-width #:char-width #:default-font-family
-           #:register-web-font #:text-extent #:text-control-width #:font-stretch-score
+           #:register-web-font #:text-extent #:text-control-width #:text-area-width
+           #:font-stretch-score
            ;; images
            #:image #:image-p #:image-width #:image-height #:image-data #:decode-image
            #:make-image

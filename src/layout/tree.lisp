@@ -690,9 +690,14 @@ to PARENT."
                        (if (and size (plusp size)) size 20))
                  (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
                    (setf *focused-field* box))))
-             (when (and (html-element-named element "textarea")
-                        (logtest (clairn.dom:element-state element) clairn.css:+state-focus+))
-               (setf *focused-field* box))
+             (when (html-element-named element "textarea")
+               ;; as wide as COLS characters
+               (let ((cols (let ((c (get-attribute element "cols")))
+                             (and c (parse-integer c :junk-allowed t)))))
+                 (setf (getf (box-plist box) :field-size) (if (and cols (plusp cols)) cols 20)
+                       (getf (box-plist box) :field-area) t))
+               (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
+                 (setf *focused-field* box)))
              (cond
                ((and control-text (html-element-named element "input")
                      (string= (control-input-type element) "file"))
@@ -730,8 +735,10 @@ to PARENT."
                                               (clairn.dom:text-content d))))))))
                     ;; (under size containment: as if it had no options)
                     (when (size-contained-p box) (setf widest 0d0))
-                    (setf (box-min-content box) (+ widest 17d0)
-                          (box-max-content box) (+ widest 17d0)))))
+                    ;; (as Chrome: the width of the text rounded up)
+                    (let ((width (+ (fceiling (- widest 1d-4)) 16d0)))
+                      (setf (box-min-content box) width
+                            (box-max-content box) width)))))
                (t
                 (let ((rows (listbox-rows element)))
                   (when rows (setf (getf (box-plist box) :listbox-rows) rows)))

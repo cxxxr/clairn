@@ -952,15 +952,13 @@ SHAPED.  FEATURES: OpenType features, a list of (tag . value)."
 (Chrome's kFontFamiliesWithInvalidCharWidth, compared case-sensitively with
 the first family that font-family names).")
 
-(defun text-control-width (font size)
-  "The content width in px of a one-line text field that shows SIZE
-characters of FONT, as Chrome sizes it: SIZE average characters (OS/2
-xAvgCharWidth) and the difference between the widest and the average one
-(the head table's xMax - xMin, rounded), rounded up to a whole px.  The
-average counts as rounded when that makes it larger (Chrome's widths at
-each font size from 8 to 40px fit this).  Fonts whose average is that of
-full-width characters (CJK fonts), and the families that Chrome lists in
-*families-without-average-width*, count the width of \"0\" instead."
+(defun control-character-width (font)
+  "The width of a character of FONT that the size of a text field counts
+in: the average (OS/2 xAvgCharWidth, as rounded when that makes it larger),
+or the width of \"0\" for fonts whose average is that of full-width
+characters (CJK fonts) and the families that Chrome lists in
+*families-without-average-width*.  The second value is true for the
+average; the third, the scale of the font's units."
   (let* ((face (sized-face-face (first (font-data-faces (font-data font)))))
          (pointer (face-pointer face))
          (os2 (%ft-get-sfnt-table pointer 2))
@@ -975,14 +973,33 @@ full-width characters (CJK fonts), and the families that Chrome lists in
             (let ((family (first (font-families font))))
               (and (stringp family)
                    (member family *families-without-average-width* :test #'string=))))
-        (fceiling (* size zero))
-        (let ((average (max average (fround average)))
-              (widest (fround (* scale (- (cffi:mem-ref pointer :long 120)
-                                          (cffi:mem-ref pointer :long 104))))))
+        (values zero nil scale)
+        (values (max average (fround average)) t scale))))
+
+(defun text-control-width (font size)
+  "The content width in px of a one-line text field that shows SIZE
+characters of FONT, as Chrome sizes it: SIZE average characters
+(CONTROL-CHARACTER-WIDTH) and the difference between the widest and the
+average one (the head table's xMax - xMin, rounded), rounded up to a whole
+px (Chrome's widths at each font size from 8 to 40px fit this).  Without
+the average, SIZE times the width of \"0\"."
+  (multiple-value-bind (average averagep scale) (control-character-width font)
+    (if (not averagep)
+        (fceiling (* size average))
+        (let* ((pointer (face-pointer (sized-face-face
+                                       (first (font-data-faces (font-data font))))))
+               (widest (fround (* scale (- (cffi:mem-ref pointer :long 120)
+                                           (cffi:mem-ref pointer :long 104))))))
           (fceiling (- (if (plusp widest)
                            (+ (* (1- size) average) widest)
                            (* size average))
                        1d-4))))))
+
+(defun text-area-width (font cols)
+  "The content width in px of a textarea of COLS columns of FONT, as
+Chrome sizes it: COLS characters (CONTROL-CHARACTER-WIDTH), rounded up,
+and the room of a scroll bar."
+  (+ (fceiling (- (* cols (control-character-width font)) 1d-4)) 15d0))
 
 (defun text-extent (font string &optional (start 0) (end (length string)))
   "How far the glyphs of STRING[START,END) reach above and below the
