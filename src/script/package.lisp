@@ -49,7 +49,7 @@
    #:window #:window-p #:make-window #:window-document #:window-realm #:window-loop
    #:window-host #:window-errors #:window-url #:*window* #:with-window
    #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr*
-   #:window-data #:destroy-window
+   #:window-data #:destroy-window #:freeze-window #:thaw-window
    ;; the host interface
    #:host #:make-host #:host-p
    #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric

@@ -862,6 +862,38 @@ its workers and frames."
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))
 
+;;; ---- the back/forward cache
+
+(defun freeze-window (window)
+  "The page of WINDOW is left and kept in the back/forward cache.  As
+HTML: pagehide (persisted), then freeze on the document; then its tasks,
+timers and the work that finishes wait until THAW-WINDOW."
+  (with-window (window)
+    (handler-case
+        (progn
+          (fire-event window "pagehide" :iface "PageTransitionEvent"
+                                        :fields (list "persisted" t))
+          (when (window-document window)
+            (fire-event (window-document window) "freeze"))
+          (microtask-checkpoint window))
+      (js-condition (c) (report-js-condition c))))
+  (setf (clairn.loop:event-loop-frozen (window-loop window)) t))
+
+(defun thaw-window (window)
+  "The page of WINDOW comes back from the back/forward cache: resume on
+the document, then pageshow (persisted); then what waited runs."
+  (setf (clairn.loop:event-loop-frozen (window-loop window)) nil)
+  (with-window (window)
+    (handler-case
+        (progn
+          (when (window-document window)
+            (fire-event (window-document window) "resume"))
+          (fire-event window "pageshow" :iface "PageTransitionEvent"
+                                        :fields (list "persisted" t))
+          (microtask-checkpoint window))
+      (js-condition (c) (report-js-condition c))))
+  (clairn.platform:schedule-tick 0))
+
 (defun install-realm-hooks (window)
   (let ((realm (window-realm window)))
     (setf (realm-hook realm :uncaught-exception)

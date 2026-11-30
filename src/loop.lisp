@@ -11,7 +11,7 @@
   (:use :cl :clairn.util)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
            #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
-           #:next-delay #:loop-in-flight #:loop-after-task))
+           #:next-delay #:loop-in-flight #:loop-after-task #:event-loop-frozen))
 
 (in-package :clairn.loop)
 
@@ -23,7 +23,9 @@
   (tasks '())                ; functions to run at the next RUN-READY, oldest first
   (next-id 1)
   (in-flight 0)              ; asynchronous works not finished yet
-  (after-task nil))          ; called after each task (the microtask checkpoint)
+  (after-task nil)           ; called after each task (the microtask checkpoint)
+  (frozen nil))              ; true while its page is in the back/forward cache:
+                             ; the work that finishes waits in TASKS
 
 (defvar *loop* nil "The event loop of the page whose code runs.")
 
@@ -60,9 +62,13 @@ page); then CALLBACK is called with its values in the main flow."
    (lambda (&rest values)
      ;; (posted: RUN-READY of whatever loop is current calls this)
      (decf (event-loop-in-flight loop))
-     (let ((*loop* loop))
-       (apply callback values)
-       (when (event-loop-after-task loop) (funcall (event-loop-after-task loop))))))
+     (if (event-loop-frozen loop)
+         ;; the page is in the back/forward cache: when it is shown again
+         (setf (event-loop-tasks loop)
+               (append (event-loop-tasks loop) (list (lambda () (apply callback values)))))
+         (let ((*loop* loop))
+           (apply callback values)
+           (when (event-loop-after-task loop) (funcall (event-loop-after-task loop)))))))
   nil)
 
 (defun run-task (loop function)

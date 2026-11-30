@@ -313,8 +313,10 @@
 #-clysm
 (deftest history-length-while-the-page-loads
   ;; as Chrome: the scripts of a page that loads see the entries of the
-  ;; session before it and its own, also after a pushState (it was 1)
-  (let ((browser (open-test-browser "<p>first</p>"))
+  ;; session before it and its own, also after a pushState (it was 1).
+  ;; (Without the back/forward cache.)
+  (let* ((clairn.browser::*page-cache-limit* 0)
+         (browser (open-test-browser "<p>first</p>"))
         (clairn.script:*console-to-stderr* nil)
         (lengths "[L1, L2, L3, history.length].join(' ')"))
     (clairn.browser:browser-navigate
@@ -677,8 +679,9 @@
   ;; as Chrome: the history entry that is left keeps the values of the form
   ;; controls; going back loads the page again and gives them back after
   ;; DOMContentLoaded, without events.  Not passwords, hidden inputs, nor
-  ;; with autocomplete=off.
-  (let ((browser (open-test-browser
+  ;; with autocomplete=off.  (Without the back/forward cache.)
+  (let* ((clairn.browser::*page-cache-limit* 0)
+         (browser (open-test-browser
                   "<form><input name=q id=q value=ab><input type=password id=pw><input id=ac autocomplete=off><input type=checkbox id=c><input type=radio name=r id=r1 checked><input type=radio name=r id=r2><select id=s><option>a<option>b</select><select id=m multiple><option selected>x<option>y</select><textarea id=t>t</textarea><input type=hidden id=h value=h0></form><form autocomplete=off><input id=fo></form><script>V = () => [q.value, pw.value, ac.value, c.checked, r2.checked, s.value, [...m.selectedOptions].map(o => o.value).join('+'), t.value, h.value, fo.value].join('|'); document.addEventListener('DOMContentLoaded', () => { D = V() }); q.oninput = q.onchange = () => { E = 1 }; E = 0</script>")))
     (browser-js browser "q.value = 'zz'; pw.value = 'p'; ac.value = 'a'; c.checked = true; r2.checked = true; s.value = 'b'; m.options[1].selected = true; t.value = 'l1\\nl2'; h.value = 'h1'; fo.value = 'f'; 1")
     (clairn.browser:browser-navigate browser "data:text/html,other")
@@ -689,6 +692,49 @@
     (is-equal "zz|||true|true|b|x+y|l1\\nl2|h0|"
               (browser-js browser "JSON.stringify(V()).slice(1, -1)"))
     (is-equal "0" (browser-js browser "E"))))
+
+#-clysm
+(deftest going-back-shows-the-page-from-the-back-forward-cache
+  ;; as Chrome: the page left is kept, its scripts frozen; going back shows
+  ;; it as it was (the fields, also with autocomplete=off, the focus, the
+  ;; state of the scripts), with pagehide and pageshow persisted and no
+  ;; load.  Its timers do not run meanwhile.
+  (let ((browser (open-test-browser
+                  "<input id=ac autocomplete=off><a id=l href='data:text/html,b'>b</a><script>L = 0; E = []; onload = () => L++; onpagehide = e => { E.push('hide ' + e.persisted); if (e.persisted) setTimeout(() => { T = 1 }, 0) }; onpageshow = e => E.push('show ' + e.persisted + ' ' + typeof T); document.addEventListener('freeze', () => E.push('freeze')); document.addEventListener('resume', () => E.push('resume'))</script>")))
+    (browser-js browser "ac.value = 'typed'; l.focus(); X = {k: 1}; 1")
+    (clairn.browser:browser-navigate browser "data:text/html,other")
+    (clairn.browser::browser-wait browser 100)
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "typed l 1 1 1" (browser-js browser "[ac.value, document.activeElement.id, X.k, L, T].join(' ')"))
+    ;; (the timer set as the page was left ran only when it came back)
+    (is-equal "show false undefined,hide true,freeze,resume,show true undefined"
+              (browser-js browser "E.join(',')"))
+    (is-equal 2 (length (clairn.browser::browser-history browser)))
+    (is-equal 0 (clairn.browser::browser-index browser))
+    ;; forward: the other page also comes from the cache
+    (let ((other (clairn.browser::browser-cached browser)))
+      (clairn.browser:browser-forward browser)
+      (is (eq (first other) (clairn.browser:browser-page browser))))))
+
+#-clysm
+(deftest the-back-forward-cache-keeps-a-few-pages
+  ;; the pages that no entry refers to (a navigation from the middle of the
+  ;; history, a replacing one) are let go of, and those beyond the limit
+  (let ((browser (open-test-browser "<p>0</p>")))
+    (loop for i from 1 to 5
+          do (clairn.browser:browser-navigate browser (test-data-url (format nil "<p>~D</p>" i))))
+    (is-equal clairn.browser::*page-cache-limit* (length (clairn.browser::browser-cached browser)))
+    (is-equal nil (fourth (aref (clairn.browser::browser-history browser) 0)))
+    (clairn.browser:browser-back browser)
+    (clairn.browser:browser-back browser)
+    (clairn.browser:browser-navigate browser (test-data-url "<p>n</p>"))
+    (is-equal 5 (length (clairn.browser::browser-history browser)))
+    (is (every (lambda (page) (find page (clairn.browser::browser-history browser) :key #'fourth))
+               (clairn.browser::browser-cached browser)))
+    (let ((before (length (clairn.browser::browser-cached browser))))
+      (clairn.browser:browser-navigate browser (test-data-url "<p>r</p>") :replace t)
+      (is-equal before (length (clairn.browser::browser-cached browser))))))
 
 #-clysm
 (deftest push-state-before-the-page-has-its-entry-acts-on-its-own-entry

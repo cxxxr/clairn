@@ -29,7 +29,15 @@
   (downloads '())            ; the paths of the files saved, newest first
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
-  (pending nil))             ; what scripts asked for: (:navigate url . keys) or (:go delta)
+  (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta)
+  (cached '()))              ; the pages left that history entries keep (the back/forward cache)
+
+(defparameter *page-cache-limit* 3
+  "How many pages that were left the back/forward cache keeps (Chrome: 6).")
+
+(defvar *cache-left-page* t
+  "False while a navigation replaces the current entry: the page left has
+no entry to come back to.")
 
 (defun browser-url (browser)
   (let ((page (browser-page browser)))
@@ -148,7 +156,8 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
            (vector-push-extend (list url (browser-scroll-y browser) state page
                                      (browser-scroll-x browser) nil)
                                history)
-           (setf (browser-index browser) (1- (length history)))))
+           (setf (browser-index browser) (1- (length history)))
+           (trim-page-cache browser)))
     (setf (browser-url-text browser) (browser-url browser))))
 
 (defun adopt-load-history (browser)
@@ -196,6 +205,100 @@ target.  Nothing changes when there is no target."
     (when (and target window)
       (clairn.script:focus-fragment-target window target))))
 
+;;; ---- the back/forward cache
+;;;
+;;; As Chrome, a page that is left stays in its history entries (the
+;;; fourth of the entry), its scripts frozen; going back or forward shows
+;;; it as it was: the values of its fields, the focus, the state of its
+;;; scripts.  BROWSER-CACHED lists these pages; TRIM-PAGE-CACHE lets go of
+;;; those that no entry refers to and of the farthest beyond the limit.
+
+(defun page-cacheable-p (page)
+  "As Chrome: not a page sent with Cache-Control: no-store.  (Listeners for
+unload do not keep a page out, as in Chrome since unload is deprecated: the
+pages of Yahoo! JAPAN have one, from their advertisements.)"
+  (let* ((response (page-response page))
+         (control (and response (clairn.net:response-header response "cache-control"))))
+    (not (and control (search "no-store" (ascii-downcase control))))))
+
+(defun forget-page (browser page)
+  "PAGE is not kept: its scripts stop; going back to its entries loads it again."
+  (when (page-window page)
+    (clairn.script:destroy-window (page-window page)))
+  (setf (browser-cached browser) (remove page (browser-cached browser)))
+  (loop for entry across (browser-history browser)
+        do (when (eq (fourth entry) page)
+             (setf (fourth entry) nil))))
+
+(defun leave-page (browser page)
+  "PAGE is no longer shown: it goes to the back/forward cache when it can,
+else its scripts stop."
+  (let* ((index (browser-index browser))
+         (history (browser-history browser))
+         (entry (and (<= 0 index (1- (length history))) (aref history index))))
+    (when (and entry (page-window page) (eq (fourth entry) page))
+      ;; the history entry that is left keeps the values of the form
+      ;; controls (the sixth of the entry), for when it is loaded again
+      (setf (sixth entry) (clairn.script:save-form-state (page-window page))))
+    (cond ((and *cache-left-page* (plusp *page-cache-limit*)
+                (find page history :key #'fourth) (page-cacheable-p page))
+           (setf (getf (page-data page) :cached-entry) entry)
+           (when (page-window page)
+             (clairn.script:freeze-window (page-window page)))
+           (pushnew page (browser-cached browser)))
+          (t (forget-page browser page)))))
+
+(defun trim-page-cache (browser)
+  "Let go of the pages left that no history entry refers to, and of the
+farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
+  (let ((history (browser-history browser))
+        (index (browser-index browser))
+        (kept '()))
+    (dolist (page (browser-cached browser))
+      (let ((distance nil))
+        (loop for entry across history
+              for i from 0
+              do (when (eq (fourth entry) page)
+                   (let ((d (abs (- i index))))
+                     (when (or (null distance) (< d distance)) (setf distance d)))))
+        (if (and distance (not (eq page (browser-page browser))))
+            (push (cons distance page) kept)
+            (forget-page browser page))))
+    (let ((sorted (stable-sort (nreverse kept) #'< :key #'car)))
+      (loop for (nil . page) in (nthcdr *page-cache-limit* sorted)
+            do (forget-page browser page)))))
+
+(defun restore-cached-page (browser index)
+  "Show again the page of the entry INDEX, from the back/forward cache."
+  (let* ((entry (aref (browser-history browser) index))
+         (page (fourth entry))
+         (current (browser-page browser)))
+    (when current (leave-page browser current))
+    (setf (browser-cached browser) (remove page (browser-cached browser))
+          (browser-page browser) page
+          (browser-index browser) index
+          (browser-error browser) nil
+          (browser-hover browser) nil)
+    (unless (and (= (page-width page) (browser-width browser))
+                 (= (page-height page) (page-area-height browser)))
+      (prepare-page browser page))
+    ;; where the page was scrolled: no scroll event, as Chrome
+    (setf (browser-scroll-y browser) (min (page-scroll-y page) (max-scroll browser))
+          (browser-scroll-x browser) (min (page-scroll-x page) (max-scroll-x browser)))
+    (let ((parsed (clairn.url:parse-url (first entry)))
+          (window (page-window page)))
+      (when parsed (setf (page-url page) parsed))
+      (when window
+        (clairn.script:thaw-window window)
+        (unless (eq entry (getf (page-data page) :cached-entry))
+          ;; another entry of the document than the one that was left
+          (clairn.script:notify-popstate window (first entry) (third entry))
+          (set-scroll browser (second entry) (or (fifth entry) 0d0))))
+      (remf (page-data page) :cached-entry))
+    (setf (browser-url-text browser) (browser-url browser))
+    (trim-page-cache browser)
+    t))
+
 (defun browser-load (browser url-string scroll-y &rest request)
   "Show the page at URL-STRING.  True when it could be loaded.  REQUEST:
 :method, :body and :content-type of a form submission, :referrer (the URL
@@ -224,21 +327,7 @@ of the page that navigates)."
              (when (and (clairn.url:url-fragment url)
                         (null (clairn.url:url-fragment (page-url page))))
                (setf (clairn.url:url-fragment (page-url page)) (clairn.url:url-fragment url)))
-             (when (and current (page-window current))
-               ;; the history entry that is left keeps the values of the
-               ;; form controls (the sixth of the entry)
-               (let ((index (browser-index browser))
-                     (history (browser-history browser)))
-                 (when (and (<= 0 index (1- (length history)))
-                            (eq (fourth (aref history index)) current))
-                   (setf (sixth (aref history index))
-                         (clairn.script:save-form-state (page-window current)))))
-               (clairn.script:destroy-window (page-window current)))
-             ;; the page that is left is not kept: going back loads it again
-             (when current
-               (loop for entry across (browser-history browser)
-                     do (when (eq (fourth entry) current)
-                          (setf (fourth entry) nil))))
+             (when current (leave-page browser current))
              (setf (browser-page browser) page)
              ;; as Chrome: the fragment of the URL that the scripts gave the
              ;; page while it loaded (replaceState, pushState)
@@ -296,7 +385,8 @@ of the page that navigates)."
   (remember-scroll browser)
   (when (let* ((index (browser-index browser))
                (new (if (and replace (>= index 0)) index (1+ index)))
-               (*load-history-position* (cons (1+ new) new)))
+               (*load-history-position* (cons (1+ new) new))
+               (*cache-left-page* (not (and replace (>= index 0)))))
           (apply #'browser-load browser url-string nil
                  (loop for (k v) on request by #'cddr
                        unless (eq k :replace) append (list k v))))
@@ -308,6 +398,7 @@ of the page that navigates)."
              (setf (fill-pointer history) (1+ (browser-index browser)))
              (vector-push-extend entry history)
              (setf (browser-index browser) (1- (length history)))))
+      (trim-page-cache browser)
       (adopt-load-history browser))
     t))
 
@@ -335,6 +426,8 @@ of the page that navigates)."
                    (scroll-to-fragment browser fragment)
                    (set-scroll browser (second entry) (or (fifth entry) 0d0)))))
            t)
+          ((and (fourth entry) (member (fourth entry) (browser-cached browser)))
+           (restore-cached-page browser index))
           ((let ((*load-history-position* (cons (length history) index))
                  (*restore-form-state* (sixth entry)))
              (browser-load browser (first entry) (second entry)))
@@ -342,6 +435,7 @@ of the page that navigates)."
                  (fourth entry) (browser-page browser))
            (when (fifth entry)
              (set-scroll browser (browser-scroll-y browser) (fifth entry)))
+           (trim-page-cache browser)
            (adopt-load-history browser)
            t))))))
 
