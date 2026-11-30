@@ -214,16 +214,19 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                "easing" (js-string (clairn.css:easing-string (clairn.css:anim-easing a))))))
 
 (defnative "animKeyframes" (id)
+  ;; (the order of the fields of Chrome: offset, easing, composite, the
+  ;; properties, computedOffset)
   (let ((a (anim-of id)))
     (js-list (mapcar (lambda (frame)
-                       (destructuring-bind (offset easing values) frame
+                       (destructuring-bind (offset easing composite values) frame
                          (let ((o (js-object "offset" (js-number offset)
-                                             "computedOffset" (js-number offset)
                                              "easing" (js-string easing)
-                                             "composite" (js-string "auto"))))
-                           (dolist (pair values o)
+                                             "composite" (js-string composite))))
+                           (dolist (pair values)
                              (setf (property o (camel-case-name (car pair)))
-                                   (js-string (cdr pair)))))))
+                                   (js-string (cdr pair))))
+                           (setf (property o "computedOffset") (js-number offset))
+                           o)))
                      (clairn.css:animation-keyframes-for-script a)))))
 
 (defun camel-case-name (name)

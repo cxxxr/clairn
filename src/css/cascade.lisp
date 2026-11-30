@@ -1626,12 +1626,46 @@ features by tag, each with its value unless it is 1."
                           (stable-sort (nreverse features) #'string< :key #'car))
                   ", ")))
 
+;; the names of the transform functions as Chrome prints them
+(defparameter *transform-function-names*
+  '((:translatex . "translateX") (:translatey . "translateY") (:translatez . "translateZ")
+    (:scalex . "scaleX") (:scaley . "scaleY") (:scalez . "scaleZ")
+    (:rotatex . "rotateX") (:rotatey . "rotateY") (:rotatez . "rotateZ")
+    (:skewx . "skewX") (:skewy . "skewY")))
+
+(defun transform-list-string (value)
+  "The computed transform VALUE (a list of (function arg ...)) as text:
+translateX(10px) rotate(10deg), as Chrome prints the computed value."
+  (join-strings
+   (mapcar (lambda (f)
+             (let* ((kind (car f))
+                    (name (or (cdr (assoc kind *transform-function-names*))
+                              (string-downcase (symbol-name kind))))
+                    ;; (a bare number is a length, but in the functions that
+                    ;; take numbers)
+                    (numbers (member kind '(:scale :scalex :scaley :scalez :scale3d
+                                            :matrix :matrix3d :rotate3d))))
+               (format nil "~A(~{~A~^, ~})" name
+                       (mapcar (lambda (arg)
+                                 (cond ((and (consp arg) (eq (car arg) :deg))
+                                        (concat (format-px (cdr arg)) "deg"))
+                                       ((realp arg)
+                                        (if numbers (format-px arg) (concat (format-px arg) "px")))
+                                       (t (serialize-value arg))))
+                               (if (and (eq kind :skew) (null (cddr f)))
+                                   ;; (skew(x) as skew(x, 0deg))
+                                   (list (second f) (cons :deg 0))
+                                   (cdr f))))))
+           value)
+   " "))
+
 (defun computed-value-string (style prop &optional parent-style)
   "The computed value of PROP (a PROP) in STYLE as getComputedStyle prints
 it.  PARENT-STYLE decides what an automatic minimum size resolves to."
   (let ((value (svref style (prop-index prop)))
         (name (prop-name prop)))
     (cond
+      ((and (string= name "transform") (consp value)) (transform-list-string value))
       ((string= name "font-family")
        (join-strings (mapcar (lambda (f)
                                (if (keywordp f)

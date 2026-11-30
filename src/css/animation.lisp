@@ -999,6 +999,10 @@ value."
                 (make-element-vars (nreverse chosen) (svref style +custom-properties+))))))))
 
 (defun apply-anim (a style engine element parent-style entries base now)
+  ;; (the values of the keyframes of a CSS animation, for getKeyframes(),
+  ;; also before it starts)
+  (when (eq (anim-kind a) :css-animation)
+    (keyframe-values a engine element parent-style entries base))
   (let ((time (anim-sample-time a now)))
     ;; (the key that update-animations compares: one that is not shown has
     ;; not changed, or the page would be restyled every frame)
@@ -1493,27 +1497,68 @@ FRAMES, a list of (offset easing decls).  TIMING: the keys :delay :end-delay
              (clairn.dom:element-style target)))))
 
 (defun animation-keyframes-for-script (a)
-  "The keyframes of A for getKeyframes(): a list of (offset easing ((name . text) ...))."
-  (let ((target (anim-target a))
-         (values (cdr (anim-cache a))))
-    (loop for kf in (anim-frames a)
-          for i from 0
-          collect (list (keyframe-offset kf)
-                        (easing-string (or (keyframe-easing kf) (anim-keyframe-easing a) :linear))
-                        (let ((computed (third (nth i values))))
-                          (mapcar (lambda (pair)
-                                    (let* ((index (prop-index (car pair)))
-                                           (value (cdr (assoc index computed))))
-                                      (cons (prop-name (car pair))
-                                            (if (and value target)
-                                                (computed-value-string
-                                                 (let ((s (copy-seq (or (anim-target-style a)
-                                                                        (initial-style)))))
-                                                   (setf (svref s index) value)
-                                                   s)
-                                                 (car pair))
-                                                ""))))
-                                  (keyframe-decls kf)))))))
+  "The keyframes of A for getKeyframes(): a list of (offset easing composite
+((name . text) ...)).  As Chrome, a property that the keyframes at 0 or 1
+do not give takes there the value of the element without the animation: in
+the keyframe at that offset, or in one added (composite replace)."
+  (let* ((cache (anim-cache a))
+         (base (or (car cache) (anim-target-style a)))
+         (values (cdr cache))
+         (default-easing (easing-string (or (anim-keyframe-easing a) :linear)))
+         (names '()))
+    (labels ((text (prop value)
+               (if (and value base (anim-target a))
+                   (let ((s (copy-seq base)))
+                     (setf (svref s (prop-index prop)) value)
+                     (computed-value-string s prop))
+                   ""))
+             (underlying (prop)
+               (text prop (and base (resolve-current-color (prop-index prop)
+                                                           (svref base (prop-index prop))
+                                                           base)))))
+      (let ((frames
+              (loop for kf in (anim-frames a)
+                    for i from 0
+                    collect (list (keyframe-offset kf)
+                                  (easing-string (or (keyframe-easing kf)
+                                                     (anim-keyframe-easing a) :linear))
+                                  "auto"
+                                  (let ((computed (third (nth i values))))
+                                    (mapcar (lambda (pair)
+                                              (pushnew (car pair) names)
+                                              (cons (car pair)
+                                                    (text (car pair)
+                                                          (cdr (assoc (prop-index (car pair))
+                                                                      computed)))))
+                                            (keyframe-decls kf))))))
+            (props (remove-if (lambda (prop) (discrete-index-p* (prop-index prop)))
+                              (nreverse names))))
+        (flet ((fill-end (offset at-end)
+                 (let ((frame (if at-end
+                                   (find offset frames :key #'first :test #'= :from-end t)
+                                   (find offset frames :key #'first :test #'=)))
+                        (missing (remove-if (lambda (prop)
+                                              (some (lambda (f)
+                                                      (and (= (first f) offset)
+                                                           (assoc prop (fourth f))))
+                                                    frames))
+                                            props)))
+                   (when missing
+                     (let ((added (mapcar (lambda (prop) (cons prop (underlying prop)))
+                                          missing)))
+                       (if frame
+                           (setf (fourth frame) (append (fourth frame) added))
+                           (let ((new (list offset default-easing "replace" added)))
+                             (setf frames (if at-end
+                                              (append frames (list new))
+                                              (cons new frames))))))))))
+          (fill-end 0d0 nil)
+          (fill-end 1d0 t))
+        (mapcar (lambda (f)
+                  (list (first f) (second f) (third f)
+                        (mapcar (lambda (pair) (cons (prop-name (car pair)) (cdr pair)))
+                                (fourth f))))
+                frames)))))
 
 (defun animation-current-values (a)
   "The animated values that A gives its target now: ((name . text) ...)."
