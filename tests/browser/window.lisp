@@ -1846,9 +1846,16 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; those of the scripts once played again (replaced); an animation
   ;; without a timeline stays pending at its hold time; updateTiming() of a
   ;; transition.  As in Chrome.  getAnimations({pseudoElement}) as the
-  ;; spec (and WPT) say: Chrome does not know the option
-  (let ((browser (open-live-test-browser
-                  "<style>@keyframes k{to{opacity:.5}}#c::before{content:'x';animation:k 10s}#c{animation:k 1ms forwards;transition:color 1ms}</style><div id=c>c</div><script>var log=[];
+  ;; spec (and WPT) say: Chrome does not know the option.
+  ;; The timeline's clock is the test's: the 1 ms transition is not over
+  ;; before getAnimations() looks for it (a GC in between made it fail), and
+  ;; the animations end when the clock is moved on, not as the time passes
+  (let* ((browser (open-live-test-browser
+                   "<style>@keyframes k{to{opacity:.5}}#c::before{content:'x';animation:k 10s}#c{animation:k 1ms forwards;transition:color 1ms}</style><div id=c>c</div><script>var log=[]</script>"))
+         (engine (clairn.browser:page-engine (clairn.browser:browser-page browser)))
+         (now (clairn.css::timeline-time engine)))
+    (setf (clairn.css:engine-clock engine) (lambda () now))
+    (browser-js browser "
 log.push(c.getAnimations().length+' '+c.getAnimations({pseudoElement:'::before'}).length+' '+c.getAnimations({pseudoElement:':before'})[0].effect.pseudoElement+' '+c.getAnimations({pseudoElement:'::after'}).length);
 try{c.getAnimations({pseudoElement:''})}catch(e){log.push(e.name)}
 var n=new Animation(new KeyframeEffect(c,{opacity:[0,1]},1000),null);n.play();log.push('null '+n.timeline+' '+n.pending+' '+n.playState+' '+n.currentTime);
@@ -1856,8 +1863,13 @@ var a=c.getAnimations()[0];c.style.animationName='none';log.push('css '+a.playSt
 c.style.color='red';var t=c.getAnimations().find(x=>x.transitionProperty);t.effect.updateTiming({fill:'forwards'});log.push('tr '+t.effect.getTiming().fill);c.style.transitionProperty='none';log.push('tr '+t.playState);t.play();
 var s=c.animate({opacity:1,color:'blue'},{duration:1,fill:'forwards'});
 s.finished.then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{log.push('fin '+a.replaceState+' '+t.replaceState+' '+s.replaceState+' '+n.pending+' '+n.currentTime+' '+c.getAnimations().length);
-n.timeline=document.timeline;log.push('back '+n.pending)})));</script>")))
-    (clairn.browser::browser-wait browser 400)
+n.timeline=document.timeline;log.push('back '+n.pending)})));0")
+    ;; the frames start the animations at NOW; then they all end
+    (clairn.browser::browser-wait browser 50)
+    (incf now 100)
+    (loop repeat 100
+          until (search "back" (browser-js browser "log.join()"))
+          do (clairn.browser::browser-wait browser 50))
     (is-equal "1 1 ::before 0,SyntaxError,null null true running 0,css idle,tr forwards,tr idle,fin removed removed active true 0 2,back true"
               (browser-js browser "log.join()"))))
 

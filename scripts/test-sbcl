@@ -3,7 +3,10 @@
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$here")" || exit 1
 system=${1:-clairn/app-tests}
-exec sbcl --noinform --non-interactive --no-userinit \
+# SBCL's default heap (1 GB here) is too small: every test together keeps
+# about 700 MB after a GC, and a GC that runs out of room ends SBCL with
+# "Heap exhausted, game over" (#281)
+exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
   --eval '(setf sb-impl::*default-external-format* :utf-8)' \
   --load "$here/sbcl-load.lisp" \
   --eval "(let ((*standard-output* (make-broadcast-stream))) (ql:quickload \"$system\" :silent t))" \
