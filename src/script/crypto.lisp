@@ -253,5 +253,5 @@
     (let ((octets (and (notany (lambda (c) (or (char= c #\=) (char= c #\+) (char= c #\/)
                                                (> (char-code c) 127)))
                                string)
-                       (clairn.net::base64-decode codes))))
+                       (clairn/net/fetch::base64-decode codes))))
       (if octets (octets-object octets) :null))))

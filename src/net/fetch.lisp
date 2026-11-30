@@ -1,6 +1,28 @@
 ;;;; Fetching: redirects, cookies, and the decoding of documents to strings.
 
-(in-package :clairn.net)
+(defpackage :clairn/net/fetch
+  (:use :cl :clairn.util)
+  (:import-from :clairn/url
+                #:url #:parse-url #:url-string #:copy-url #:url-scheme #:url-username
+                #:url-password #:url-host #:url-fragment #:url-path-string #:url-origin
+                #:percent-decode #:percent-decode-to-string)
+  (:import-from :clairn/net/http
+                #:response #:make-response #:response-status #:response-body #:response-url
+                #:response-header #:response-headers-all #:http-error #:http-request)
+  (:import-from :clairn/net/profile
+                #:profile-changed #:profile-directory #:read-records #:register-profile-part
+                #:write-records)
+  (:import-from :clairn/net/public-suffix-data #:*public-suffix-rules*)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn.platform)
+  (:export #:fetch #:fetch-text #:decode-document
+           #:prescan-meta-charset #:content-type-charset #:content-type-mime
+           #:*cookie-jar* #:clear-cookies
+           #:response-encoding #:cookie-header-for #:store-cookie
+           #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
+           #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
+           #:*http-transport*))
+(in-package :clairn/net/fetch)
 
 ;;; ---- cookies (RFC 6265 and 6265bis, as Chrome does them)
 

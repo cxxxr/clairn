@@ -16,7 +16,7 @@
 (register-system-packages "clairn/core" '(:clairn.platform))
 
 (defsystem "clairn/core"
-  :description "Utilities, URL, encodings, HTTP, the platform layer and the DOM"
+  :description "The platform layer, the DOM and the event loop"
   :depends-on ((:feature :sbcl "cl+ssl")
                (:feature :sbcl "cffi")
                (:feature :sbcl "sb-bsd-sockets")
@@ -40,17 +40,11 @@
                              (:file "sbcl-window" :if-feature :sbcl)
                              (:file "clysm" :if-feature :clysm)
                              (:file "clysm-canvas" :if-feature :clysm)))
-               (:module "net"
-                :serial t
-                :components ((:file "http")
-                             (:file "profile")
-                             (:file "public-suffix-data")
-                             (:file "fetch")))
                (:file "dom")
                (:file "loop")))
 
 (defsystem "clairn/core-tests"
-  :depends-on ("clairn/core")
+  :depends-on ("clairn/core" "clairn/net")
   :pathname "tests/"
   :serial t
   :components ((:file "url")
@@ -254,8 +248,8 @@
 
 (defsystem "clairn/script"
   :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/js" "clairn/canvas"
-               "clairn/crypto")
+  :depends-on ("clairn/core" "clairn/net" "clairn/html" "clairn/css" "clairn/js"
+               "clairn/canvas" "clairn/crypto")
   :pathname "src/script/"
   :serial t
   :components ((:file "package")
@@ -301,8 +295,8 @@
   :description "A web browser written from scratch in Common Lisp"
   :class :package-inferred-system
   :license "MIT"
-  :depends-on ("clairn/core" "clairn/html" "clairn/css" "clairn/layout" "clairn/paint"
-               "clairn/script")
+  :depends-on ("clairn/core" "clairn/net" "clairn/html" "clairn/css" "clairn/layout"
+               "clairn/paint" "clairn/script")
   :pathname "src/"
   :serial t
   :components ((:module "browser"

@@ -8,7 +8,14 @@
 ;;;; loads its file when it is first used and says that it changed with
 ;;;; PROFILE-CHANGED; SAVE-PROFILE writes the parts that changed.
 
-(in-package :clairn.net)
+(defpackage :clairn/net/profile
+  (:use :cl :clairn.util)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn.platform)
+  (:export #:*profile-directory* #:profile-directory #:default-profile-directory
+           #:register-profile-part #:profile-changed #:save-profile
+           #:write-records #:read-records))
+(in-package :clairn/net/profile)
 
 (defvar *profile-directory* :unknown
   "The directory (a string ending in /) where the profile is kept, or NIL.")

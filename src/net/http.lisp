@@ -1,23 +1,18 @@
 ;;;; HTTP/1.1 (RFC 9112): requests are serialized and responses parsed here.
 ;;;; The connection itself (TCP, TLS) is CLAIRN.PLATFORM:EXCHANGE.
 
-(defpackage :clairn.net
-  (:use :cl :clairn.util :clairn.url)
+(defpackage :clairn/net/http
+  (:use :cl :clairn.util)
+  (:import-from :clairn/url
+                #:url #:url-string #:url-scheme #:url-host #:url-port #:url-effective-port
+                #:url-request-target)
+  (:import-from :clairn/compress)
+  (:import-from :clairn.platform)
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-header #:response-headers-all
-           #:http-error #:serialize-request #:parse-response
-           #:http-request #:fetch #:fetch-text #:decode-document
-           #:prescan-meta-charset #:content-type-charset #:content-type-mime
-           #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
-           #:response-encoding #:cookie-header-for #:store-cookie
-           #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
-           #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
-           #:*http-transport*
-           #:*profile-directory* #:profile-directory #:default-profile-directory
-           #:register-profile-part #:profile-changed #:save-profile
-           #:write-records #:read-records))
-
-(in-package :clairn.net)
+           #:http-error #:serialize-request #:parse-response #:http-request
+           #:*user-agent* #:*accept-language*))
+(in-package :clairn/net/http)
 
 (define-condition http-error (error)
   ((message :initarg :message :reader http-error-message))

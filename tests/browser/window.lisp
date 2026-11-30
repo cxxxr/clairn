@@ -3100,7 +3100,7 @@ function op() { return [a, b, u, v, e, x, m, r, z].map(i => (+getComputedStyle(i
   "Run BODY with the network of ROUTES (FAKE-SITE-TRANSPORT) and an empty
 cookie jar.  The variables are set, not bound: frames load in other threads."
   (let ((symbols '(clairn.net:*http-transport* clairn.net:*cookie-jar*
-                   clairn.net::*cookies-loaded-from* clairn.net::*profile-directory*))
+                   clairn/net/fetch::*cookies-loaded-from* clairn.net::*profile-directory*))
         (saved (gensym)))
     `(let* ((,log (list '()))
             (,saved (mapcar #'symbol-value ',symbols))
@@ -3109,7 +3109,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
             (progn
               (setf clairn.net:*http-transport* (fake-site-transport ,routes ,log)
                     clairn.net:*cookie-jar* '()
-                    clairn.net::*cookies-loaded-from* t
+                    clairn/net/fetch::*cookies-loaded-from* t
                     clairn.net::*profile-directory* nil)
               (clairn.browser:clear-resource-cache)
               (clrhash clairn.browser::*image-cache*)

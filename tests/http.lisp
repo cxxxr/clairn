@@ -73,14 +73,14 @@
     (is-equal nil (cookie-header-for (cookie-url "https://other.org/")))))
 
 (deftest cookie-dates
-  (is-equal 1445412480 (clairn.net::parse-cookie-date "Wed, 21 Oct 2015 07:28:00 GMT"))
-  (is-equal 784111777 (clairn.net::parse-cookie-date "Sunday, 06-Nov-94 08:49:37 GMT"))
-  (is-equal 784111777 (clairn.net::parse-cookie-date "Sun Nov  6 08:49:37 1994"))
-  (is-equal 0 (clairn.net::parse-cookie-date "Thu, 01 Jan 1970 00:00:00 GMT"))
-  (is-equal 951782400 (clairn.net::parse-cookie-date "29 Feb 2000 00:00:00"))
-  (is-equal nil (clairn.net::parse-cookie-date "tomorrow"))
-  (is-equal nil (clairn.net::parse-cookie-date "Wed, 32 Oct 2015 07:28:00 GMT"))
-  (is-equal nil (clairn.net::parse-cookie-date "Wed, 21 Oct 2015 25:28:00 GMT")))
+  (is-equal 1445412480 (clairn/net/fetch::parse-cookie-date "Wed, 21 Oct 2015 07:28:00 GMT"))
+  (is-equal 784111777 (clairn/net/fetch::parse-cookie-date "Sunday, 06-Nov-94 08:49:37 GMT"))
+  (is-equal 784111777 (clairn/net/fetch::parse-cookie-date "Sun Nov  6 08:49:37 1994"))
+  (is-equal 0 (clairn/net/fetch::parse-cookie-date "Thu, 01 Jan 1970 00:00:00 GMT"))
+  (is-equal 951782400 (clairn/net/fetch::parse-cookie-date "29 Feb 2000 00:00:00"))
+  (is-equal nil (clairn/net/fetch::parse-cookie-date "tomorrow"))
+  (is-equal nil (clairn/net/fetch::parse-cookie-date "Wed, 32 Oct 2015 07:28:00 GMT"))
+  (is-equal nil (clairn/net/fetch::parse-cookie-date "Wed, 21 Oct 2015 25:28:00 GMT")))
 
 (deftest cookie-expires-and-max-age
   (let ((*cookie-jar* '())
@@ -89,10 +89,10 @@
     (store-cookie url "b=2; Max-Age=3600")
     (store-cookie url "c=3; Expires=Wed, 21 Oct 2099 07:28:00 GMT")
     (is-equal "a=1; b=2; c=3" (cookie-header-for url))
-    (is-equal nil (clairn.net::cookie-expiry (find "a" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
+    (is-equal nil (clairn/net/fetch::cookie-expiry (find "a" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=)))
     ;; (capped at 400 days)
-    (is (<= (clairn.net::cookie-expiry (find "c" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=))
-            (+ (clairn.net::cookie-now) (* 400 86400))))
+    (is (<= (clairn/net/fetch::cookie-expiry (find "c" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=))
+            (+ (clairn/net/fetch::cookie-now) (* 400 86400))))
     ;; an Expires in the past removes the cookie
     (store-cookie url "a=; Expires=Thu, 01 Jan 1970 00:00:01 GMT")
     (is-equal "b=2; c=3" (cookie-header-for url))
@@ -103,10 +103,10 @@
     (is-equal "b=2" (cookie-header-for url))
     ;; a bad Max-Age is ignored
     (store-cookie url "d=6; Max-Age=soon")
-    (is-equal nil (clairn.net::cookie-expiry (find "d" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
+    (is-equal nil (clairn/net/fetch::cookie-expiry (find "d" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=)))
     ;; when the time comes the cookie is no longer sent
-    (setf (clairn.net::cookie-expiry (find "b" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=))
-          (1- (clairn.net::cookie-now)))
+    (setf (clairn/net/fetch::cookie-expiry (find "b" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=))
+          (1- (clairn/net/fetch::cookie-now)))
     (is-equal "d=6" (cookie-header-for url))))
 
 (deftest cookie-path-and-domain
@@ -171,9 +171,9 @@
     ;; http and https are different sites
     (is-equal "none=1; y=1"
               (cookie-header-for url :site-for-cookies (cookie-url "http://www.example.com/")))
-    (is (clairn.net::same-site-p (cookie-url "https://a.example.co.jp/")
+    (is (clairn/net/fetch::same-site-p (cookie-url "https://a.example.co.jp/")
                                  (cookie-url "https://b.example.co.jp/")))
-    (is (not (clairn.net::same-site-p (cookie-url "https://a.co.jp/")
+    (is (not (clairn/net/fetch::same-site-p (cookie-url "https://a.co.jp/")
                                       (cookie-url "https://b.co.jp/"))))))
 
 ;;; a fake network: *HTTP-TRANSPORT* answers from a table and keeps the requests
@@ -332,7 +332,7 @@
 (deftest cookies-are-kept-in-the-profile
   (let* ((dir (temporary-profile))
          (*profile-directory* dir)
-         (clairn.net::*cookies-loaded-from* nil)
+         (clairn/net/fetch::*cookies-loaded-from* nil)
          (*cookie-jar* '())
          (url (clairn.url:parse-url "https://www.example.com/a/b")))
     (store-cookie url "sid=abc; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600")
@@ -340,16 +340,16 @@
     (store-cookie url "session=1; Path=/")
     (save-profile)
     ;; a new run: the jar is empty until it is used; session cookies are gone
-    (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
+    (setf *cookie-jar* '() clairn/net/fetch::*cookies-loaded-from* nil)
     (is-equal "x=1; sid=abc" (cookie-header-for url))
     ;; (Secure, HttpOnly and SameSite were kept)
     (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://www.example.com/a/c")))
     (is-equal "x=1" (cookie-header-for url :from-script t))
     (is-equal nil (cookie-header-for url :site-for-cookies
                                      (clairn.url:parse-url "https://other.org/")))
-    (let ((sid (find "sid" *cookie-jar* :key #'clairn.net::cookie-name :test #'string=)))
-      (is-equal :strict (clairn.net::cookie-same-site sid))
-      (is (<= (- (clairn.net::cookie-expiry sid) (clairn.net::cookie-now)) 3600)))
+    (let ((sid (find "sid" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=)))
+      (is-equal :strict (clairn/net/fetch::cookie-same-site sid))
+      (is (<= (- (clairn/net/fetch::cookie-expiry sid) (clairn/net/fetch::cookie-now)) 3600)))
     ;; a cookie set again replaces the kept one; one removed is gone after saving
     (store-cookie url "x=2; Domain=example.com; Max-Age=60")
     (store-cookie url "sid=; Path=/; Secure; Max-Age=0")
@@ -357,7 +357,7 @@
     (store-cookie url "y=1; Max-Age=60")
     (store-cookie url "y=2")
     (save-profile)
-    (setf *cookie-jar* '() clairn.net::*cookies-loaded-from* nil)
+    (setf *cookie-jar* '() clairn/net/fetch::*cookies-loaded-from* nil)
     (is-equal "x=2" (cookie-header-for url))
     ;; without a profile nothing is read or written
     (let ((*profile-directory* nil) (*cookie-jar* '()))
