@@ -3291,3 +3291,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   "eval log.join(' ')"))))
     (is-equal '("F.mousemove@fp F.mousedown@fp F.mousemove@fp F.mousemove@HTML F.mouseup@HTML F.click@HTML T.mousemove@t")
               (remove "" lines :test #'string=))))
+
+#-clysm
+(deftest a-selection-dragged-below-the-text-goes-to-the-end-of-its-last-line
+  ;; as Chrome (#189): below the content of the document, or below the
+  ;; last line of a block (in its padding), the selection goes to the end
+  ;; of the last line, not to the place under the pointer in it
+  (flet ((focus-after-drag (html y)
+           (remove "" (script-output
+                       (test-data-url html)
+                       (list "mouse-down 5 46" (format nil "mouse-move 30 ~D" y)
+                             (format nil "mouse-up 30 ~D" y)
+                             "eval [getSelection().focusNode.data, getSelection().focusOffset].join()"))
+                   :test #'string=)))
+    (is-equal '("second line,11")
+              (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>first line</p><p style='margin:0'>second line</p>" 300))
+    (is-equal '("second line,11")
+              (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif;padding-bottom:200px'><p style='margin:0'>first line</p><p style='margin:0'>second line</p>" 300))
+    (is-equal '("more words,10")
+              (focus-after-drag "<!doctype html><body style='margin:0;font:16px/20px sans-serif'><p style='margin:0'>first line</p><div style='padding-bottom:200px'>second line<br>more words</div><p style='margin:0'>third</p>" 186))))

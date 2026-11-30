@@ -614,13 +614,15 @@ double click selects the line break in Chrome)."
                       ((or (null n) (and (element-p n) (element-box n))) n))))
     (loop repeat 6
           while element
-          do (let ((best nil) (best-box nil) (best-fx 0d0) (best-dy 0d0) (best-dx 0d0))
+          do (let ((best nil) (best-box nil) (best-fx 0d0) (best-fy 0d0) (best-dy 0d0) (best-dx 0d0)
+                   (above nil))
                (do-boxes (box (element-box element))
                  (when (selectable-text-box-p box)
                    (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
                      (dolist (frag (box-fragments box))
                        (when (eq (frag-kind frag) :text)
                          (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
+                           (when (< y (+ fy fh)) (setf above t))
                            ;; (on the bottom edge of a line: below it, in the next)
                            (let ((dy (cond ((< y fy) (- fy y))
                                            ((>= y (+ fy fh)) (+ (- y (+ fy fh)) 1d-3))
@@ -629,8 +631,26 @@ double click selects the line break in Chrome)."
                                            (t 0d0))))
                              (when (or (null best) (< dy best-dy)
                                        (and (= dy best-dy) (< dx best-dx)))
-                               (setf best frag best-box box best-fx fx best-dy dy
-                                     best-dx dx)))))))))
+                               (setf best frag best-box box best-fx fx best-fy fy
+                                     best-dy dy best-dx dx)))))))))
+               (when (and best (not above))
+                 ;; below all the text there (after its last line): as Chrome,
+                 ;; the end of the last line (the fragment of it that ends furthest right)
+                 (let ((top best-fy) (bottom (+ best-fy (frag-height best)))
+                       (right (+ best-fx (frag-width best))))
+                   (do-boxes (box (element-box element))
+                     (when (selectable-text-box-p box)
+                       (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+                         (dolist (frag (box-fragments box))
+                           (when (eq (frag-kind frag) :text)
+                             (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
+                               (when (and (< fy bottom) (> (+ fy fh) top)
+                                          (> (+ fx fw) right))
+                                 (setf best frag best-box box best-fx fx
+                                       right (+ fx fw)))))))))
+                   (return (values (box-node best-box)
+                                   (aref (text-offset-map best-box) (frag-end best))
+                                   nil))))
                (when best
                  (let ((index (frag-offset-at best-box best x best-fx)))
                    (return (values (box-node best-box)
