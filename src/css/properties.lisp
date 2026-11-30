@@ -772,16 +772,20 @@ list (x y)."
     (and v (if (eq (value-keyword v) :auto) :auto (parse-color v)))))
 
 (defun p-container-type (values)
-  "normal | [ size | inline-size ] || scroll-state  (scroll-state is not kept)"
+  "normal | [ size | inline-size ] || scroll-state : :normal, :size,
+:inline-size, :scroll-state, or (:size :scroll-state), (:inline-size
+:scroll-state)."
   (let ((keys (mapcar #'value-keyword values)))
     (cond ((member nil keys) nil)
           ((equal keys '(:normal)) :normal)
-          ((equal keys '(:scroll-state)) :normal)
+          ((equal keys '(:scroll-state)) :scroll-state)
           (t (let ((size (remove :scroll-state keys)))
                (and (= (length size) 1)
                     (<= (count :scroll-state keys) 1)
                     (member (first size) '(:size :inline-size))
-                    (first size)))))))
+                    (if (member :scroll-state keys)
+                        (list (first size) :scroll-state)
+                        (first size))))))))
 
 (defun p-container-name (values)
   "none | <custom-ident>+ : :NONE or a list of the names (strings)."

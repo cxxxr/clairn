@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-containment</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+img, iframe, video { display: block; background: #ccc; margin-bottom: 4px; }
+.box { margin-bottom: 6px; background: #eee; }
+.box > div { background: #6c6; }
+</style></head><body>
+<!-- replaced elements: no natural size in the contained axes, no ratio -->
+<img id="i0" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC">
+<img id="i1" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC" style="container-type: size">
+<img id="i2" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC" style="container-type: inline-size">
+<img id="i3" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC" style="container-type: size; width: 100px">
+<img id="i4" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC" style="container-type: inline-size; height: 60px">
+<img id="i5" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAS0lEQVR4nO3PQQ0AMBDDsPInvZE4qY9aCoA4L5mqfwAMDAwMDAw8U/8AGBgYGBgYeKb+ATAwMDAwMPBM/QNgYGBgYGDgmfoHwMCnff0gdDV86tpfAAAAAElFTkSuQmCC" style="container-type: size; width: 20px; aspect-ratio: 2">
+<iframe id="f1" style="container-type: size"></iframe>
+<video id="v1" style="container-type: inline-size"></video>
+<!-- flex and grid: the automatic height of a size container is as if empty -->
+<div class="box" id="fx1" style="display: flex; container-type: size; padding: 3px"><div style="height: 50px; width: 20px"></div></div>
+<div class="box" id="fx2" style="display: flex; flex-direction: column; container-type: size"><div style="height: 50px"></div></div>
+<div class="box" id="g1" style="display: grid; container-type: size; padding: 2px"><div style="height: 50px"></div></div>
+<div class="box" id="g2" style="display: inline-grid; container-type: inline-size"><div style="height: 30px; width: 60px"></div></div>
+<div class="box" id="fx4" style="display: inline-flex; container-type: size"><div style="height: 30px; width: 60px"></div></div>
+<div class="box" id="t1" style="display: table; container-type: size"><div style="height: 20px; width: 60px"></div></div>
+<!-- form controls -->
+<div style="margin-top: 60px">
+<input id="n1" style="container-type: size">
+<input id="n2" style="container-type: inline-size">
+<button id="b1" style="container-type: size">Button</button>
+<button id="b2" style="container-type: inline-size">Two words</button>
+<select id="s1" style="container-type: size"><option>Option text</option></select>
+<select id="s2" style="container-type: inline-size"><option>Option text</option></select>
+<textarea id="ta" style="container-type: size"></textarea>
+</div>
+</body></html>

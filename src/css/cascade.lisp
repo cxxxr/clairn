@@ -16,7 +16,8 @@
           computed-value-string property-value-string
           stylesheet-import-rules font-face-rules keyframes-rules
           style-display style-none-p used-color
-          update-container-sizes restyle-containers engine-containers))
+          update-container-sizes update-container-scroll-states restyle-containers
+          engine-containers))
 
 ;;; ---- the index of rules
 
@@ -51,6 +52,8 @@
   (containers (make-hash-table :test 'eq))
   ;; the containers that a container query or a cq unit has looked at
   (queried (make-hash-table :test 'eq))
+  ;; scroll-state containers: element -> its scroll state (container.lisp)
+  (scroll-states (make-hash-table :test 'eq))
   (width 1280d0)
   (height 720d0)
   (scripting nil)
@@ -1019,24 +1022,21 @@ of the nearest ancestor that is not display: contents."
 
 (defun find-container (element include-self test)
   "The nearest ancestor of ELEMENT (or ELEMENT itself with INCLUDE-SELF)
-that is a query container and whose style satisfies TEST, a function of
-the style and the container type."
+whose style satisfies TEST, a function of the style and the container
+type (any element is a container for style())."
   (let ((node (if include-self element (flat-tree-parent element))))
     (loop while node
           do (let ((style (clairn.dom:element-style node)))
-               (when style
-                 (let ((type (svref style +container-type+)))
-                   (when (and (not (eq type :normal)) (funcall test style type))
-                     (return node)))))
+               (when (and style (funcall test style (svref style +container-type+)))
+                 (return node)))
              (setf node (flat-tree-parent node)))))
 
 (defun query-container (element query include-self)
   "The query container of ELEMENT for the container query QUERY, or NIL."
-  (let ((name (container-query-name query))
-        (block (member :block (container-query-axes query))))
+  (let ((name (container-query-name query)))
     (find-container element include-self
                     (lambda (style type)
-                      (and (or (not block) (eq type :size))
+                      (and (container-supports-query-p query type (svref style +writing-mode+))
                            (or (null name)
                                (let ((names (svref style +container-name+)))
                                  (and (consp names)
@@ -1047,25 +1047,35 @@ the style and the container type."
   (every (lambda (query)
            (let ((container (query-container element query include-self)))
              (and container
-                  (let ((style (clairn.dom:element-style container)))
-                    (setf (gethash container (engine-queried engine)) t)
+                  (let ((style (clairn.dom:element-style container))
+                        (parent (flat-tree-parent container)))
+                    (when (or (container-query-axes query) (container-query-scroll-state-p query))
+                      (setf (gethash container (engine-queried engine)) t))
                     (container-condition-matches-p
                      query (gethash container (engine-containers engine))
-                     (svref style +container-type+) (svref style +font-size+))))))
+                     (svref style +container-type+) (svref style +font-size+)
+                     :style style
+                     :parent-style (and parent (clairn.dom:element-style parent))
+                     :scroll-state (gethash container (engine-scroll-states engine)))))))
          conditions))
 
 (defun cq-container-size (engine element axis include-self)
-  "The size along AXIS (:width or :height) of the container that the cq
-units of ELEMENT refer to, or NIL (the viewport's is used)."
-  (let ((container (find-container element include-self
-                                   (lambda (style type)
-                                     (declare (ignore style))
-                                     (or (eq axis :width) (eq type :size))))))
+  "The size along AXIS (:width, :height, or :inline, :block in the
+container's writing mode) of the container that the cq units of ELEMENT
+refer to, or NIL (the viewport's is used)."
+  (let* ((physical nil)
+         (container (find-container element include-self
+                                    (lambda (style type)
+                                      (let ((axis (physical-axis axis
+                                                                 (svref style +writing-mode+))))
+                                        (when (member axis (container-known-axes
+                                                            type (svref style +writing-mode+)))
+                                          (setf physical axis)))))))
     (and container
          (progn
            (setf (gethash container (engine-queried engine)) t)
            (let ((size (gethash container (engine-containers engine))))
-             (and size (if (eq axis :width) (car size) (cdr size))))))))
+             (and size (if (eq physical :width) (car size) (cdr size))))))))
 
 (defun note-container (engine element style)
   "Keep the query containers of the engine up to date with ELEMENT's STYLE."
@@ -1088,13 +1098,38 @@ again."
     (maphash (lambda (element old)
                (let ((style (clairn.dom:element-style element)))
                  (if (or (null style) (eq (svref style +container-type+) :normal))
-                     (progn (remhash element table) (remhash element queried))
-                     (let ((new (funcall size-of element)))
-                       (unless (equal old new)
-                         (setf (gethash element table) new)
-                         (when (gethash element queried)
-                           (push element changed)))))))
+                     (progn (remhash element table) (remhash element queried)
+                            (remhash element (engine-scroll-states engine)))
+                     (when (container-size-type (svref style +container-type+))
+                       (let ((new (funcall size-of element)))
+                         (unless (equal old new)
+                           (setf (gethash element table) new)
+                           (when (gethash element queried)
+                             (push element changed))))))))
              table)
+    changed))
+
+(defun update-container-scroll-states (engine state-of)
+  "Record the scroll states of the scroll-state containers, after a layout
+or a scroll.  STATE-OF gives the scroll state of an element (a plist, see
+container.lisp).  Returns the containers whose state changed and that a
+container query looked at, as UPDATE-CONTAINER-SIZES."
+  (let ((changed '())
+        (states (engine-scroll-states engine))
+        (queried (engine-queried engine)))
+    (maphash (lambda (element size)
+               (declare (ignore size))
+               (let ((style (clairn.dom:element-style element)))
+                 (when (and style (container-scroll-state-type-p (svref style +container-type+)))
+                   (let ((old (gethash element states))
+                         (new (funcall state-of element)))
+                     (unless (equal old new)
+                       (if new
+                           (setf (gethash element states) new)
+                           (remhash element states))
+                       (when (gethash element queried)
+                         (push element changed)))))))
+             (engine-containers engine))
     changed))
 
 (defun restyle-containers (engine containers)
@@ -1470,6 +1505,7 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
       ((and (string= name "clip") (consp value))
        (format nil "rect(~{~A~^, ~})" (mapcar #'serialize-value (rest value))))
       ((and (string= name "container-name") (consp value)) (join-strings value " "))
+      ((and (string= name "container-type") (consp value)) (format nil "~{~(~A~)~^ ~}" value))
       ((and (eq value :auto) (member name '("min-width" "min-height") :test #'string=)
             (not (and parent-style
                       (member (svref parent-style +display+)

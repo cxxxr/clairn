@@ -702,6 +702,8 @@ to PARENT."
                                     font (collapse-ascii-whitespace
                                           (or (get-attribute d "label")
                                               (clairn.dom:text-content d))))))))
+                    ;; (under size containment: as if it had no options)
+                    (when (size-contained-p box) (setf widest 0d0))
                     (setf (box-min-content box) (+ widest 17d0)
                           (box-max-content box) (+ widest 17d0)))))
                (t

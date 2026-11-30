@@ -195,10 +195,16 @@
 (deftest container-query-parsing
   (let ((q (prelude-query "card (width > 400px)")))
     (is-equal "card" (container-query-name q))
-    (is-equal '(:inline) (container-query-axes q)))
+    (is-equal '(:width) (container-query-axes q)))
   (let ((q (prelude-query "(400px <= inline-size <= 800px) and (orientation: portrait)")))
     (is (null (container-query-name q)))
-    (is (and (member :inline (container-query-axes q)) (member :block (container-query-axes q)))))
+    (is (null (container-query-scroll-state-p q)))
+    (is (and (member :inline (container-query-axes q)) (member :width (container-query-axes q))
+             (member :height (container-query-axes q)))))
+  ;; style() and scroll-state() have no size features
+  (let ((q (prelude-query "style(--width: 1) and scroll-state(stuck: top)")))
+    (is (null (container-query-axes q)))
+    (is (container-query-scroll-state-p q)))
   (is (null (prelude-query "none (width > 1px)")))
   (is (null (prelude-query "")))
   (is (null (prelude-query "a b (width > 1px)")))
@@ -256,6 +262,106 @@
       (is-equal "rgb(0, 0, 0)" (cv d "m" "color"))
       ;; the same sizes again: nothing to do
       (is (null (update-container-sizes engine #'size-of))))))
+
+(deftest container-style-queries
+  ;; the values of Chrome (any element is a container for style(); only
+  ;; custom properties can be queried)
+  (let* ((d (doc "<!doctype html><div id=a><i id=t1></i><i id=t2></i><i id=t3></i><i id=t4></i><i id=t5></i><i id=t6></i><i id=t7></i><i id=t8></i><i id=t9></i><i id=t10></i><i id=t11></i><i id=t12></i><i id=t13></i><i id=t14></i><i id=t15></i><i id=t16></i><i id=t17></i><i id=self></i><div id=t18><i id=t18i></i></div></div><div id=n><p><i id=n1></i><i id=n2></i><i id=n3></i></p></div>"))
+         (engine (make-style-engine
+                  d :author-sheets
+                  (list (parse-stylesheet
+                         ":root { --one: 1 }
+                          #a { --x: 1; --y: foo bar; --z: calc(1px + 2px) }
+                          #n { container-name: card; --w: 5 }
+                          #self { --s: 1 }
+                          @container style(--x: 1) { #t1 { color: red } }
+                          @container style(--x:   1  ) { #t2 { color: red } }
+                          @container style(--x: 2) { #t3 { color: red } }
+                          @container style(--x) { #t4 { color: red } }
+                          @container style(--nope) { #t5 { color: red } }
+                          @container not style(--nope) { #t6 { color: red } }
+                          @container style((--x: 1) and (--y: foo bar)) { #t7 { color: red } }
+                          @container style((--x: 2) or (--y: foo bar)) { #t8 { color: red } }
+                          @container style(not (--x: 2)) { #t9 { color: red } }
+                          @container style(color: red) { #t10 { color: red } }
+                          @container not style(color: red) { #t11 { color: red } }
+                          @container style(--x: var(--one)) { #t12 { color: red } }
+                          @container style(--z: calc(1px + 2px)) { #t13 { color: red } }
+                          @container style(--x: 1) and (width > 0px) { #t14 { color: red } }
+                          @container style(--x: initial) { #t15 { color: red } }
+                          @container style(--nope: initial) { #t16 { color: red } }
+                          @container style(--x: 1 !important) { #t17 { color: red } }
+                          @container style(--s: 1) { #self { color: red } }
+                          @container style(--x: 1) { #a > #t18 { --x: 2 } #t18i { color: red } }
+                          @container card style(--w: 5) { #n1 { color: red } }
+                          @container card { #n2 { color: red } }
+                          @container other { #n3 { color: red } }")))))
+    (style-document engine)
+    (dolist (case '(("t1" t) ("t2" t) ("t3" nil) ("t4" t) ("t5" nil) ("t6" t) ("t7" t) ("t8" t)
+                    ("t9" t) ("t10" nil) ("t11" nil) ("t12" t) ("t13" t) ("t14" nil) ("t15" nil)
+                    ("t16" t) ("t17" t) ("self" nil) ("t18i" nil) ("n1" t) ("n2" t) ("n3" nil)))
+      (is-equal (list (first case) (if (second case) "rgb(255, 0, 0)" "rgb(0, 0, 0)"))
+                (list (first case) (cv d (first case) "color"))))))
+
+(deftest container-scroll-state-queries
+  (let* ((d (doc "<!doctype html><div id=s><i id=a></i><i id=b></i><i id=c></i><i id=e></i><i id=f></i><i id=g></i><i id=h></i></div><div id=z><i id=y></i></div>"))
+         (engine (make-style-engine
+                  d :author-sheets
+                  (list (parse-stylesheet
+                         "#s { container-type: scroll-state }
+                          #z { container-type: inline-size scroll-state }
+                          @container scroll-state(scrollable: top) { #a { color: red } }
+                          @container scroll-state(scrollable: y) { #b { color: red } }
+                          @container scroll-state(scrollable: none) { #c { color: red } }
+                          @container scroll-state(stuck: block-start) { #e { color: red } }
+                          @container scroll-state(snapped: none) { #f { color: red } }
+                          @container scroll-state((scrollable: inline-end) or (stuck: x)) { #g { color: red } }
+                          @container not scroll-state(scrollable) { #h { color: red } }
+                          @container scroll-state(scrollable: bottom) { #y { color: red } }")))))
+    (style-document engine)
+    (is-equal "scroll-state" (cv d "s" "container-type"))
+    (is-equal "inline-size scroll-state" (cv d "z" "container-type"))
+    ;; no state recorded: it cannot be scrolled and is not stuck
+    (is-equal "rgb(0, 0, 0)" (cv d "a" "color"))
+    (is-equal "rgb(255, 0, 0)" (cv d "c" "color"))
+    (is-equal "rgb(255, 0, 0)" (cv d "f" "color"))
+    (is-equal "rgb(255, 0, 0)" (cv d "h" "color"))
+    (flet ((state-of (element)
+             (cond ((eq element (clairn.dom:get-element-by-id d "s"))
+                    (list :scrollable '(:top :right) :stuck '(:top)))
+                   ((eq element (clairn.dom:get-element-by-id d "z"))
+                    (list :scrollable '(:bottom)))
+                   (t nil))))
+      (let ((changed (update-container-scroll-states engine #'state-of)))
+        (is (member (clairn.dom:get-element-by-id d "s") changed))
+        (is (restyle-containers engine changed)))
+      (dolist (case '(("a" t) ("b" t) ("c" nil) ("e" t) ("f" t) ("g" t) ("h" nil) ("y" t)))
+        (is-equal (list (first case) (if (second case) "rgb(255, 0, 0)" "rgb(0, 0, 0)"))
+                  (list (first case) (cv d (first case) "color"))))
+      (is (null (update-container-scroll-states engine #'state-of))))))
+
+(deftest container-writing-mode
+  ;; the inline axis of a vertical container is its height
+  (let* ((d (doc "<!doctype html><div id=v><i id=a></i></div><div id=h><i id=b></i></div>"))
+         (engine (make-style-engine
+                  d :author-sheets
+                  (list (parse-stylesheet
+                         "#v { container-type: inline-size; writing-mode: vertical-rl }
+                          #h { container-type: inline-size }
+                          @container (inline-size > 200px) { i { color: red } }
+                          @container (width > 50px) { i { background-color: blue } }
+                          i { margin-left: 10cqi }")))))
+    (style-document engine)
+    (flet ((size-of (element)
+             (declare (ignore element))
+             (cons 100d0 300d0)))
+      (restyle-containers engine (update-container-sizes engine #'size-of)))
+    (is-equal "rgb(255, 0, 0)" (cv d "a" "color"))
+    (is-equal "rgba(0, 0, 0, 0)" (cv d "a" "background-color"))
+    (is-equal "30px" (cv d "a" "margin-left"))
+    (is-equal "rgb(0, 0, 0)" (cv d "b" "color"))
+    (is-equal "rgb(0, 0, 255)" (cv d "b" "background-color"))
+    (is-equal "10px" (cv d "b" "margin-left"))))
 
 (deftest ua-defaults
   (let ((d (styled "<!doctype html><body id=body><h1 id=h>t</h1><pre id=pre>x</pre><a id=a href=x>l</a><table id=t><tr><td id=td>c</td></table><ul id=ul><li id=li>i</ul><font id=f color=red size=5>f</font>")))

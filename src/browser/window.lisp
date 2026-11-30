@@ -92,7 +92,9 @@ position changed."
                 (page-scroll-x page) new-x)
           ;; boxes with position: sticky follow the scrolling
           (when (and (page-boxes page)
-                     (clairn.layout:apply-sticky-positions (page-boxes page) new new-x))
+                     (or (clairn.layout:apply-sticky-positions (page-boxes page) new new-x)
+                         ;; (or what scroll-state() says changes)
+                         (refresh-scroll-states page)))
             (paint-page page))
           (when (page-window page)
             (clairn.script:notify-scroll (page-window page)))))

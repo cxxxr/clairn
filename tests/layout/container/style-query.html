@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-style-query</title>
+<style>
+body { margin: 8px; font: 16px/1.4 sans-serif; }
+.card { margin-bottom: 8px; padding: 4px; background: #eee; }
+.card .title { height: 20px; background: #888; }
+.card .badge { display: none; width: 40px; height: 10px; background: #e66; }
+.dark { --theme: dark; }
+.wide { --layout: wide; container-name: board; }
+@container style(--theme: dark) { .title { background: #222; height: 30px; } .badge { display: block; } }
+@container not style(--theme) { .title { width: 50%; } }
+@container board style(--layout: wide) { .item { display: inline-block; width: 30%; height: 16px; background: #6c6; } }
+@container style((--theme: dark) and (--size: big)) { .title { height: 50px; } }
+@container style(color: red) { .title { height: 90px; } }
+.big { --size: big; }
+</style></head><body>
+<div class="card"><div class="title"></div><div class="badge"></div></div>
+<div class="card dark"><div class="title"></div><div class="badge"></div></div>
+<div class="card dark"><div class="big"><div class="title"></div></div></div>
+<div class="dark big"><div class="card"><div class="title"></div></div></div>
+<div class="wide"><div><span class="item"></span><span class="item"></span></div></div>
+<div><div><span class="item">x</span></div></div>
+</body></html>

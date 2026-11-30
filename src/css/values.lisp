@@ -287,13 +287,14 @@ QUIRK: a unitless number is px (presentational attributes, quirks mode)."
 (defvar *vw* 1280d0 "The viewport's width, in px.")
 (defvar *vh* 720d0 "The viewport's height, in px.")
 (defvar *container-size* nil
-  "NIL, or a function of :width or :height that returns the size in px of
+  "NIL, or a function of :width, :height, :inline or :block (the axes of
+the container's writing mode) that returns the size in px of
 the query container that the cq units of the element being computed refer
 to (NIL when there is none: they then refer to the viewport).")
 
 (defun cq-size (axis)
   (or (and *container-size* (funcall *container-size* axis))
-      (if (eq axis :width) *vw* *vh*)))
+      (if (member axis '(:width :inline)) *vw* *vh*)))
 
 (defvar *line-height-px* 19.2d0
   "What the lh unit refers to: px, or a function that returns them (called
@@ -318,8 +319,10 @@ only when the unit is used).")
       ((:vh :svh :lvh :dvh :vb :svb :lvb :dvb) (* v *vh* 0.01d0))
       ((:vmin :svmin :lvmin :dvmin) (* v (min *vw* *vh*) 0.01d0))
       ((:vmax :svmax :lvmax :dvmax) (* v (max *vw* *vh*) 0.01d0))
-      ((:cqw :cqi) (* v (cq-size :width) 0.01d0))
-      ((:cqh :cqb) (* v (cq-size :height) 0.01d0))
+      (:cqw (* v (cq-size :width) 0.01d0))
+      (:cqh (* v (cq-size :height) 0.01d0))
+      (:cqi (* v (cq-size :inline) 0.01d0))
+      (:cqb (* v (cq-size :block) 0.01d0))
       (:cqmin (* v (min (cq-size :width) (cq-size :height)) 0.01d0))
       (:cqmax (* v (max (cq-size :width) (cq-size :height)) 0.01d0))
       (:cm (* v (/ 96d0 2.54d0)))

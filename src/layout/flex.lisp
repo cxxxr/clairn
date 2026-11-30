@@ -337,6 +337,8 @@ content heights; it returns the height of the content."
            (final (clamp-height box (cond (height)
                                           (ratio-height
                                            (ratio-final-height box ratio-height content-height))
+                                          ;; (size containment: as if empty)
+                                          ((size-contained-p box t) 0d0)
                                           (t content-height))
                                 cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))

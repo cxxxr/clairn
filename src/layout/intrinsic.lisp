@@ -74,15 +74,28 @@ width with padding, border and margins, or its fixed width."
              (setf widest (max widest (outer-intrinsic-width child which))))))
     widest))
 
+(defun contained-axes (style)
+  "The physical axes (:width, :height) in which the size containment of
+the container-type of STYLE applies: both for size, the inline axis for
+inline-size (the height in a vertical writing mode)."
+  (container-known-axes (sref style +container-type+) (sref style +writing-mode+)))
+
 (defun size-contained-p (box &optional block)
-  "True when the size of BOX does not depend on its content: its
-container-type is inline-size or size (only size with BLOCK, for the
-height)."
+  "True when the size of BOX in the inline direction (the height with
+BLOCK) does not depend on its content: its container-type is size, or
+inline-size on that axis.  (A replaced box has no natural size instead:
+REPLACED-NATURAL-SIZE.  As Chrome, a text field keeps its size, and a select
+its height, and its width under inline-size.)"
   (let ((style (box-style box)))
     (and style
          (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
-         (let ((type (sref style +container-type+)))
-           (if block (eq type :size) (member type '(:size :inline-size)))))))
+         (not (eq (sref style +container-type+) :normal))
+         (not (getf (box-plist box) :field-size))
+         (member (if block :height :width) (contained-axes style))
+         (not (and (html-element-named (box-node box) "select")
+                   (or block (not (eq (container-size-type (sref style +container-type+))
+                                      :size)))))
+         t)))
 
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."
@@ -141,7 +154,18 @@ height)."
 
 (defun replaced-natural-size (box)
   "The natural width, height and aspect ratio of the replaced BOX; each
-may be NIL."
+may be NIL.  Under size containment (container-type) it has no aspect
+ratio, and a natural size of 0 in the contained axes."
+  (multiple-value-bind (w h ratio) (uncontained-replaced-natural-size box)
+    (let ((style (box-style box)))
+      (if (or (null style) (eq (sref style +container-type+) :normal))
+          (values w h ratio)
+          (let ((axes (contained-axes style)))
+            (if axes
+                (values (if (member :width axes) 0d0 w) (if (member :height axes) 0d0 h) nil)
+                (values w h ratio)))))))
+
+(defun uncontained-replaced-natural-size (box)
   (let ((node (box-node box))
         (image (box-image box)))
     (cond

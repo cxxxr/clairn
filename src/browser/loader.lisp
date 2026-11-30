@@ -751,6 +751,80 @@ NIL for a URL that the user gave."
          (cons (clairn.layout:box-content-width box)
                (clairn.layout:box-content-height box)))))
 
+(defun container-scroll-state (page element)
+  "The scroll state of the scroll-state container ELEMENT, as
+clairn.css:update-container-scroll-states takes it: the edges toward which
+it can be scrolled (the root element: the viewport), and those it sticks to
+(position: sticky).  NIL when neither."
+  (let ((box (clairn.dom:element-box element))
+        (root (eq element (clairn.dom:document-element (page-document page))))
+        (scrollable '())
+        (stuck '()))
+    (flet ((edges (x y max-x max-y)
+             (let ((edges '()))
+               (when (> y 0.5d0) (push :top edges))
+               (when (< y (- max-y 0.5d0)) (push :bottom edges))
+               (when (> x 0.5d0) (push :left edges))
+               (when (< x (- max-x 0.5d0)) (push :right edges))
+               edges)))
+      (cond (root
+             (let ((boxes (page-boxes page)))
+               (when boxes
+                 (setf scrollable
+                       (edges (page-scroll-x page) (page-scroll-y page)
+                              (- (clairn.layout:box-scroll-width boxes) (page-width page))
+                              (- (clairn.layout:box-scroll-height boxes) (page-height page)))))))
+            ((and box (clairn.layout:box-style box)
+                  (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
+                  (not (member (svref (clairn.layout:box-style box) clairn.css:+overflow-x+)
+                               '(:visible :clip))))
+             (let ((client-width (- (clairn.layout:box-width box)
+                                    (clairn.layout:box-border-left box)
+                                    (clairn.layout:box-border-right box)))
+                   (client-height (- (clairn.layout:box-height box)
+                                     (clairn.layout:box-border-top box)
+                                     (clairn.layout:box-border-bottom box))))
+               (multiple-value-bind (x y) (clairn.layout:box-scroll-offset box)
+                 (multiple-value-bind (extent-x extent-y) (clairn.layout:box-scroll-extent box)
+                   (setf scrollable
+                         (edges x y
+                                (- (max client-width (clairn.layout:box-scroll-width box) extent-x)
+                                   client-width)
+                                (- (max client-height (clairn.layout:box-scroll-height box)
+                                        extent-y)
+                                   client-height))))))))
+      (when (and box (clairn.layout:box-style box)
+                 (eq (svref (clairn.layout:box-style box) clairn.css:+position+) :sticky))
+        (let ((dy (getf (clairn.layout:box-plist box) :sticky-dy 0d0))
+              (dx (getf (clairn.layout:box-plist box) :sticky-dx 0d0)))
+          (when (> dy 0.01d0) (push :top stuck))
+          (when (< dy -0.01d0) (push :bottom stuck))
+          (when (> dx 0.01d0) (push :left stuck))
+          (when (< dx -0.01d0) (push :right stuck)))))
+    (append (and scrollable (list :scrollable scrollable))
+            (and stuck (list :stuck stuck)))))
+
+(defun page-container-changes (page)
+  "The query containers of PAGE whose size or scroll state changed since
+they were last recorded, and that container queries look at."
+  (let ((engine (page-engine page)))
+    (append (clairn.css:update-container-sizes engine #'container-box-size)
+            (clairn.css:update-container-scroll-states
+             engine (lambda (element) (container-scroll-state page element))))))
+
+(defun refresh-scroll-states (page)
+  "After PAGE was scrolled: when that changes what the scroll-state()
+queries of its containers say, compute the styles again and lay out the
+page again.  True when it did."
+  (let ((engine (page-engine page)))
+    (when (and engine (page-boxes page)
+               (plusp (hash-table-count (clairn.css:engine-containers engine))))
+      (let ((changed (clairn.css:update-container-scroll-states
+                      engine (lambda (element) (container-scroll-state page element)))))
+        (when (and changed (clairn.css:restyle-containers engine changed))
+          (layout-page page)
+          t)))))
+
 (defparameter *container-query-passes* 4
   "How many times a page is laid out again because the sizes of its query
 containers changed the styles of their contents.")
@@ -766,7 +840,13 @@ out again (a few times at most)."
                                                   :width (page-width page)
                                                   :height (page-height page))))
     (loop repeat *container-query-passes*
-          do (let ((changed (clairn.css:update-container-sizes engine #'container-box-size)))
+          do (let ((changed
+                     (when (plusp (hash-table-count (clairn.css:engine-containers engine)))
+                       ;; (the scroll state of a sticky box is where it sticks)
+                       (setf (getf (page-data page) :boxes) viewport)
+                       (clairn.layout:apply-sticky-positions
+                        viewport (page-scroll-y page) (page-scroll-x page))
+                       (page-container-changes page))))
                (unless (and changed (clairn.css:restyle-containers engine changed))
                  (return))
                (load-images page)
@@ -1214,6 +1294,8 @@ file; NIL for none (svg-paint.lisp).")
   (unless (page-boxes page) (layout-page page))
   ;; a scroll container may have scrolled: the sticky boxes in it follow
   (clairn.layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))
+  ;; (and what scroll-state() says)
+  (refresh-scroll-states page)
   (setf (page-paint-dirty page) nil)
   (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
          (clairn.paint:*image-for-url* #'cached-image)

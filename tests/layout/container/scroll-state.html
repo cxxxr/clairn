@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>container-scroll-state</title>
+<style>
+html { container-type: scroll-state; }
+body { margin: 8px; font: 16px/1.4 sans-serif; height: 2000px; }
+.top-link { height: 20px; width: 100px; background: #e66; }
+@container scroll-state(scrollable: top) { .top-link { width: 300px; } }
+@container scroll-state(scrollable: bottom) { .top-link { height: 40px; } }
+.scroller { container-type: scroll-state; overflow: auto; height: 100px; width: 300px; background: #eee; }
+.scroller .hint { height: 10px; width: 50px; background: #888; }
+@container scroll-state(scrollable: block-end) { .hint { width: 200px; } }
+@container scroll-state(scrollable: x) { .hint { height: 30px; } }
+.sticky { position: sticky; top: 30px; container-type: scroll-state; background: #ccf; }
+.sticky .label { height: 20px; width: 40px; background: #66e; }
+@container scroll-state(stuck: top) { .label { width: 250px; } }
+@container scroll-state(stuck: bottom) { .label { height: 50px; } }
+@container scroll-state(snapped: none) { .label { margin-left: 10px; } }
+</style></head><body>
+<div class="sticky"><div class="label"></div></div>
+<div class="top-link"></div>
+<div class="scroller"><div class="hint"></div><div style="height: 300px"></div></div>
+<div class="scroller"><div class="hint"></div><div style="height: 30px"></div></div>
+</body></html>

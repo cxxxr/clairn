@@ -12,6 +12,15 @@
 MEDIA-FEATURE-VALUE returns it): container queries evaluate their size
 features with it instead of the viewport's media features.")
 
+(defvar *query-function* nil
+  "When true, a function that evaluates a function in a condition (such as
+style() of a container query): T, NIL or :UNKNOWN.  Otherwise a function is
+general-enclosed, unknown.")
+
+(defvar *query-in-parens* nil
+  "When true, a function that evaluates the contents of ( ... ) in a
+condition, instead of EVAL-MEDIA-FEATURE (the conditions in style()).")
+
 (defvar *query-em* 16d0 "What em in a query's lengths is, in px.")
 
 (defun media-length (value)
@@ -185,17 +194,21 @@ unknown under not, and a query that is unknown does not match)."
                (cond ((ident-is v "and") (setf op :and))
                      ((ident-is v "or") (setf op :or))
                      ((and (consp v) (eq (car v) :block) (eql (cadr v) #\())
-                      (let ((value (eval-media-feature (cddr v))))
+                      (let ((value (if *query-in-parens*
+                                       (funcall *query-in-parens* (cddr v))
+                                       (eval-media-feature (cddr v)))))
                         (setf result (cond (first value)
                                            ((eq op :or) (media-or result value))
                                            (t (media-and result value)))
                               first nil)))
                      ((fn-p v)
-                      ;; general-enclosed, e.g. selector(): unknown
-                      (setf result (cond (first :unknown)
-                                         ((eq op :or) (media-or result :unknown))
-                                         (t (media-and result :unknown)))
-                            first nil))
+                      ;; general-enclosed, e.g. selector(): unknown (container
+                      ;; queries know style() and scroll-state())
+                      (let ((value (if *query-function* (funcall *query-function* v) :unknown)))
+                        (setf result (cond (first value)
+                                           ((eq op :or) (media-or result value))
+                                           (t (media-and result value)))
+                              first nil)))
                      (t (return :unknown)))))))))
 
 (defun eval-media-query (values)
