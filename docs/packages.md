@@ -57,16 +57,15 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | html | `clairn/html`(nickname `clairn.html`) | 従来のシステム `clairn/html` は消した(package-inferred の入口がその名前になる)。`clairn.dom` と `clairn.stages` は `"clairn/core"` に登録。`gen-html-entities.py` が `defpackage` を出す |
 | canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
 | media | `clairn/media`(nickname `clairn.media`) | 新しく package-inferred で書いた(WebM と MP4 の demuxer)。`clairn/script` が依存する
+| css | `clairn/css`(nickname `clairn.css`) | 従来のシステム `clairn/css` は消した(`register-system-packages` は残す)。循環を切るため先にコードを動かした(a8ef5c8): `p-position` を `properties` から `values` へ、カスタムプロパティと `var()` を `cascade` から新しい `vars.lisp` へ、要素のスタイルの計算を `cascade` から新しい `style.lisp` へ、スクリプトのアニメーションと一覧とフレームを `animation` から新しい `animation-api.lisp` へ(`registered-properties` は `cascade` に残す)。`clairn.dom:`、`clairn.platform:`、`clairn.stages:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く。ファイルの途中の `(export ...)` は消して `defpackage` の `:export` に移した(古い export の `complex` は `cl:complex` なので落とした)。`defprops` は `+名前+` の定数を自分で export する。部品の外の `clairn.css::`(script、canvas、layout、paint、tests と browser の 1 か所)は定義しているファイルのパッケージで書く |
 
-## 次の部品(css)の注意
+## 次の部品(layout)の注意
 
-- ファイルの間に循環がある。先に読むファイルが後のファイルの関数を呼んでいるので、そのままではファイルごとのパッケージにできない。
-  - `container.lisp` が `cascade.lisp` の `substitute-vars`、`substitute-var-text`、`style-custom-property`、
-    `style-custom-property-source-text` を使い、`cascade.lisp` は `container.lisp` の `parse-container-prelude` などを使う。
-  - `cascade.lisp` が `animation.lisp` の `animated-element-p`、`animate-element-style`、`element-anims`、
-    `anim-kind`、`anim-pseudo`、`cancel-anim` を使い、`animation.lisp` は `cascade.lisp` を使う。
-  - 先にコードを動かすコミットで循環を切る(例: カスタムプロパティの置き換えを先に読むファイルへ出す)。
-- 部品の外が `clairn.css::` で中の名前を使っている(script に約 30、canvas に約 30、tests に約 10、browser に 1)。
-  script、canvas、tests は定義しているファイルのパッケージの名前に直す。browser は触らないので、入口が import して残す(net の `as-url` と同じ)。
-- `export` の形が各ファイルに散らばっている(`container.lisp`、`media.lisp`、`ua.lisp`、`values.lisp`、`selector.lisp`、`animation.lisp`)。
-- ほかの担当がよく変える部品なので、短い時間で移して push する。
+- ファイルの間の相互再帰が多い。関数を動かすだけでは循環を切れないので、css と違うやり方が要る
+  (呼ぶ側を引数や総称関数、`defvar` に入れた関数で受け取る、または相互再帰するファイルを一つのパッケージにまとめるなど)。
+  - `block` が `inline`、`intrinsic`、`table`、`flex`、`grid`、`dump`、`stacking` の関数を使う。
+  - `box` が `block` の `fixed-containing-block-p` を使う。`tree` が `block` の `*quirks*`、`intrinsic`、`table` を使う。
+  - `inline` が `intrinsic`、`table`、`flex` を使い、`intrinsic` が `table`、`flex`、`grid` を使う。`flex` が `grid` を、`dump` が `stacking` を使う。
+- 循環の候補は、各ファイルの定義(`defun`、`defvar`、`defstruct` の関数と `:conc-name`、`:include`)を集め、
+  ほかのファイルが使う名前のうち後に読むファイルで定義しているものを拾うと出せる(局所変数の名前の誤検出に注意)。
+- `/tmp` が一杯のとき `scripts/check-layout-tests` は全部 FAIL になる(Chrome が書けない)。`TMPDIR` をほかのボリュームに向けて走らせる。

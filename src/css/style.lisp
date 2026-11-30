@@ -2,7 +2,26 @@
 ;;;; animations, for a document, a subtree or a pseudo-element, and what
 ;;;; changed.
 
-(in-package :clairn.css)
+(defpackage :clairn/css/style
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn.stages)
+  (:import-from :clairn/css/selector #:*quirks-mode* #:*shadow-host* #:csel-pseudo-element
+                #:*ancestor-filters* #:make-ancestor-filters)
+  (:import-from :clairn/css/properties #:+display+ #:+opacity+ #:+transform+ #:+translate+
+                #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+)
+  (:import-from :clairn/css/vars #:same-style-p)
+  (:import-from :clairn/css/cascade #:entry #:entry-csel #:entry-conditions #:engine-document
+                #:engine-generation #:*starting-style* #:*before-change-style* #:ensure-index
+                #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
+                #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
+                #:entry< #:cascade-and-compute #:container-conditions-hold-p #:note-container)
+  (:import-from :clairn/css/animation #:anim-kind #:anim-pseudo #:element-anims #:cancel-anim
+                #:animated-element-p #:animate-element-style)
+  (:export #:restyle-containers #:compute-element-style #:pseudo-style #:*style-changes*
+           #:paint-only-change-p #:animated-pseudo-elements #:style-document #:style-subtree
+           #:element-computed-style))
+(in-package :clairn/css/style)
 
 (defun restyle-containers (engine containers)
   "Compute again the styles under the CONTAINERS (whose sizes changed).
@@ -192,7 +211,6 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
 
 (defvar *style-changes* :none
   "A list to record the changes of styles on (see above), or :NONE.")
-(export '*style-changes*)
 
 (defun note-style-change (element old old-pseudo new)
   "Record on *STYLE-CHANGES* how the style of ELEMENT went from OLD to NEW."
@@ -226,14 +244,12 @@ containing block of the fixed boxes inside it only when it is not none)."
          (unless (or (member i *paint-only-indices*)
                      (equalp (svref old i) (svref new i)))
            (return nil)))))
-(export 'paint-only-change-p)
 
 (defun animated-pseudo-elements (element)
   "The pseudo-elements of ELEMENT that have animations."
   (let ((found '()))
     (dolist (a (getf (clairn.dom:node-plist element) :animations) found)
       (when (anim-pseudo a) (pushnew (anim-pseudo a) found)))))
-(export 'animated-pseudo-elements)
 
 (defun style-document (engine)
   "Compute the style of every element of the engine's document.  The
@@ -355,7 +371,6 @@ True when a style (or the set of rules for a pseudo-element) changed."
                                 (clairn.dom:next-skipping-children node element)
                                 (clairn.dom:next-in-tree node element))))))
     changed))
-(export 'style-subtree)
 
 (defun clear-descendant-styles (element)
   (clairn.dom:do-descendants (d element)

@@ -1,13 +1,20 @@
 ;;;; Media queries and @supports conditions.
 
-(in-package :clairn.css)
-
-(export '(media-matches-p supports-condition-p *media-width* *media-height*
-          *device-pixel-ratio*))
+(defpackage :clairn/css/media
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
+                #:token-number-p #:token-dimension-p #:strip-ws #:split-on-comma #:split-on-ws)
+  (:import-from :clairn/css/selector #:*supports-selector* #:parse-selector-list)
+  (:import-from :clairn/css/values #:*device-pixel-ratio* #:value-keyword #:parse-length
+                #:math-function-p #:*em* #:*rem* #:*vw* #:*vh* #:compute-length)
+  (:import-from :clairn/css/properties #:parse-property-value)
+  (:export #:*media-width* #:*media-height* #:*query-feature* #:*query-function*
+           #:*query-in-parens* #:*query-em* #:eval-media-condition #:media-matches-p
+           #:supports-condition-p))
+(in-package :clairn/css/media)
 
 (defvar *media-width* 1280d0 "The viewport's width in px, for media queries.")
 (defvar *media-height* 720d0)
-
 
 (defvar *query-feature* nil
   "When true, a function from a feature name to its value (as

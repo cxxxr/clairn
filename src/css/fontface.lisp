@@ -1,12 +1,22 @@
 ;;;; @font-face rules: their descriptors.
 
-(in-package :clairn.css)
-
-(export '(font-face font-face-p font-face-family font-face-sources font-face-weight-min
-          font-face-weight-max font-face-italic font-face-ranges font-face-covers-p font-face-referrer
-          font-face-size-adjust font-face-weight-auto font-face-stretch
-          font-stretch-percent
-          parse-font-face engine-font-faces))
+(defpackage :clairn/css/fontface
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css/syntax #:name-char-p #:ident-p #:ident-name #:ident-is #:fn-p
+                #:fn-name #:fn-args #:token-number-p #:token-percentage-p #:token-dimension-p
+                #:strip-ws #:split-on-comma #:split-on-ws #:serialize-string
+                #:serialize-component-values #:stylesheet-url #:stylesheet-referrer #:rule
+                #:rule-sheet #:decl #:decl-name #:decl-value #:decl-important
+                #:at-rule-declarations)
+  (:import-from :clairn/css/values #:pct-p #:pct-value #:css-url-string #:*base-url* #:keyword-of
+                #:value-keyword #:*angle-units* #:parse-url-value)
+  (:import-from :clairn/css/cascade #:font-face-rules)
+  (:export #:font-face #:font-face-p #:font-face-family #:font-face-sources #:font-face-weight-min
+           #:font-face-weight-max #:font-face-weight-auto #:font-face-italic #:font-face-stretch
+           #:font-face-ranges #:font-face-size-adjust #:font-face-referrer #:font-stretch-percent
+           #:parse-font-face #:font-face-covers-p #:engine-font-faces
+           #:font-face-descriptor-entries))
+(in-package :clairn/css/fontface)
 
 (defstruct font-face
   (family "" :type string)
@@ -126,8 +136,6 @@ percentage); 100 when it is neither."
   (remove nil (mapcar #'parse-font-face (font-face-rules engine))))
 
 ;;; ---- cssText of an @font-face rule (as Chrome: invalid descriptors are dropped)
-
-(export '(font-face-descriptor-entries))
 
 (defparameter *generic-family-names*
   '("serif" "sans-serif" "cursive" "fantasy" "monospace" "system-ui" "math" "emoji"

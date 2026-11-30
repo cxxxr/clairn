@@ -12,13 +12,23 @@
 ;;;; a size container that knows the size on their axis, scroll-state()
 ;;;; a scroll-state container, style() any element.
 
-(in-package :clairn.css)
-
-(export '(container-query container-query-p container-query-name container-query-condition
-          container-query-axes container-query-scroll-state-p parse-container-prelude
-          container-condition-matches-p container-size-type container-scroll-state-type-p
-          vertical-writing-mode-p container-known-axes container-supports-query-p
-          physical-axis))
+(defpackage :clairn/css/container
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css/syntax #:css-whitespace-p #:ident-p #:ident-name #:ident-is #:fn-p
+                #:fn-name #:fn-args #:strip-ws #:split-on-ws)
+  (:import-from :clairn/css/values #:value-keyword)
+  (:import-from :clairn/css/properties #:+custom-properties+ #:style-ref #:+direction+
+                #:+writing-mode+ #:contains-var-p)
+  (:import-from :clairn/css/media #:*query-feature* #:*query-function* #:*query-in-parens*
+                #:*query-em* #:eval-media-condition)
+  (:import-from :clairn/css/vars #:substitute-vars #:style-custom-property #:substitute-var-text
+                #:style-custom-property-source-text)
+  (:export #:container-query #:container-query-p #:container-query-name
+           #:container-query-condition #:container-query-axes #:container-query-scroll-state-p
+           #:container-size-type #:container-scroll-state-type-p #:vertical-writing-mode-p
+           #:physical-axis #:container-known-axes #:container-supports-query-p
+           #:parse-container-prelude #:container-condition-matches-p))
+(in-package :clairn/css/container)
 
 (defstruct (container-query (:constructor make-container-query
                                 (name condition axes scroll-state-p &optional texts)))

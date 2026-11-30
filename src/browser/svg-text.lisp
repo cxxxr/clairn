@@ -249,7 +249,7 @@ REFERENCE), or NIL."
                                                         nil))))
                               fn))
                         parsed)))
-             (clairn.css::transform-list-matrix list)))
+             (clairn/css/animation::transform-list-matrix list)))
           (t nil))))
 
 (defun svg-element-transform (element &optional (viewport '(300d0 150d0)))

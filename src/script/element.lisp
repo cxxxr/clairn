@@ -427,7 +427,7 @@ whose children are clones of the shadow root's (DOM Standard, clone a node)."
           (getf (node-plist r) :adopted-css-sheets)
           (loop for o in (handler-case (js-array-to-list v) (error () nil))
                 for sheet = (unwrap o)
-                when (clairn.css::stylesheet-p sheet) collect sheet))
+                when (clairn/css/syntax::stylesheet-p sheet) collect sheet))
     (when (in-main-document-p r) (invalidate :sheets nil)))
   (:method "getSelection" :any (r) :null)
   (:method "elementFromPoint" :node (r (x :num) (y :num)) (element-from-point r x y))

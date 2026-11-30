@@ -5,15 +5,89 @@
 ;;;; +display+).  Slot 0 holds the custom properties, slot 1 is for the
 ;;;; cascade's own use.
 
-(in-package :clairn.css)
-
-(export '(prop prop-p prop-name prop-index prop-inherited prop-initial prop-parser
-          prop-compute find-prop *props* +prop-count+ style-ref
-          expand-declaration css-wide-keyword-p
-          pending pending-p pending-values pending-shorthand pending-longhand
-          pending-base-url pending-referrer
-          parse-property-value shorthand-longhands property-known-p
-          +custom-properties+ +style-flags+))
+(defpackage :clairn/css/properties
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
+                #:token-number-p #:token-percentage-p #:token-dimension-p #:split-on-comma
+                #:split-on-ws #:decl #:decl-name #:decl-value #:decl-parsed)
+  (:import-from :clairn/css/values #:make-dim #:dim-unit #:make-pct #:pct-p #:pct-value #:calc-p
+                #:calc-tree #:color #:*url-referrer* #:+transparent+ #:+black+ #:*base-url*
+                #:keyword-of #:value-keyword #:*angle-units* #:*time-units* #:dimension-value
+                #:parse-length #:parse-length-percentage #:parse-number-value
+                #:parse-integer-value #:dim-px #:eval-calc-tree #:parse-color #:p-position
+                #:parse-image #:format-px #:serialize-value)
+  (:export #:prop #:prop-p #:prop-name #:prop-index #:prop-inherited #:prop-initial #:prop-parser
+           #:prop-compute #:*aliases* #:find-prop #:property-known-p #:+custom-properties+
+           #:+style-flags+ #:style-ref #:pending #:pending-p #:pending-values #:pending-shorthand
+           #:pending-longhand #:pending-base-url #:pending-referrer #:single #:p-font-family
+           #:origin-x #:origin-y #:origin-z #:aspect-ratio-number #:p-transform
+           #:transform-list-string #:individual-transform-functions #:transformed-style-p
+           #:parse-easing #:easing-string #:+display+ #:+position+ #:+top+ #:+right+ #:+bottom+
+           #:+left+ #:+float+ #:+clear+ #:+z-index+ #:+box-sizing+ #:+width+ #:+height+
+           #:+min-width+ #:+min-height+ #:+max-width+ #:+max-height+ #:+margin-top+
+           #:+margin-right+ #:+margin-bottom+ #:+margin-left+ #:+padding-top+ #:+padding-right+
+           #:+padding-bottom+ #:+padding-left+ #:+border-top-width+ #:+border-right-width+
+           #:+border-bottom-width+ #:+border-left-width+ #:+border-top-style+
+           #:+border-right-style+ #:+border-bottom-style+ #:+border-left-style+
+           #:+border-top-color+ #:+border-right-color+ #:+border-bottom-color+
+           #:+border-left-color+ #:+border-top-left-radius+ #:+border-top-right-radius+
+           #:+border-bottom-right-radius+ #:+border-bottom-left-radius+ #:+overflow-x+
+           #:+overflow-y+ #:+overflow-anchor+ #:+scrollbar-gutter+ #:+scrollbar-width+
+           #:+visibility+ #:+opacity+ #:+aspect-ratio+ #:+color+ #:+font-family+ #:+font-size+
+           #:+font-weight+ #:+font-style+ #:+font-variant-caps+ #:+font-stretch+
+           #:+font-size-adjust+ #:+line-height+ #:+text-align+ #:+text-align-last+ #:+text-indent+
+           #:+text-transform+ #:+text-decoration-line+ #:+text-decoration-color+
+           #:+text-decoration-style+ #:+text-decoration-thickness+ #:+text-underline-offset+
+           #:+letter-spacing+ #:+word-spacing+ #:+white-space+ #:+word-break+ #:+overflow-wrap+
+           #:+line-break+ #:+text-spacing-trim+ #:+text-autospace+ #:+text-overflow+
+           #:+text-box-trim+ #:+text-box-edge+ #:+vertical-align+ #:+direction+ #:+unicode-bidi+
+           #:+writing-mode+ #:+text-orientation+ #:+text-combine-upright+ #:+tab-size+ #:+hyphens+
+           #:+font-feature-settings+ #:+font-variation-settings+ #:+text-shadow+ #:+ruby-position+
+           #:+ruby-align+ #:+background-color+ #:+background-image+ #:+background-position+
+           #:+background-size+ #:+background-repeat+ #:+background-attachment+
+           #:+background-origin+ #:+background-clip+ #:+list-style-type+ #:+list-style-position+
+           #:+list-style-image+ #:+border-collapse+ #:+border-spacing+ #:+caption-side+
+           #:+table-layout+ #:+empty-cells+ #:+flex-direction+ #:+flex-wrap+ #:+flex-grow+
+           #:+flex-shrink+ #:+flex-basis+ #:+justify-content+ #:+align-items+ #:+align-self+
+           #:+align-content+ #:+justify-items+ #:+justify-self+ #:+order+ #:+row-gap+
+           #:+column-gap+ #:+grid-template-columns+ #:+grid-template-rows+ #:+grid-template-areas+
+           #:+grid-auto-flow+ #:+grid-auto-columns+ #:+grid-auto-rows+ #:+grid-row-start+
+           #:+grid-row-end+ #:+grid-column-start+ #:+grid-column-end+ #:+cursor+ #:+outline-width+
+           #:+outline-style+ #:+outline-color+ #:+outline-offset+ #:+box-shadow+ #:+transform+
+           #:+translate+ #:+transform-origin+ #:+transform-style+ #:+content+ #:+counter-reset+
+           #:+counter-increment+ #:+counter-set+ #:+quotes+ #:+object-fit+ #:+object-position+
+           #:+pointer-events+ #:+user-select+ #:+appearance+ #:+resize+ #:+filter+ #:+clip-path+
+           #:+clip+ #:+mask-image+ #:+mask-position+ #:+mask-size+ #:+mask-repeat+ #:+mask-origin+
+           #:+mask-clip+ #:+mask-mode+ #:+mask-composite+ #:+will-change+ #:+contain+
+           #:+perspective+ #:+perspective-origin+ #:+backface-visibility+ #:+container-type+
+           #:+container-name+ #:+isolation+ #:+mix-blend-mode+ #:+column-count+ #:+column-width+
+           #:+transition-property+ #:+transition-duration+ #:+transition-delay+
+           #:+transition-timing-function+ #:+transition-behavior+ #:+animation-name+
+           #:+animation-duration+ #:+animation-delay+ #:+animation-iteration-count+
+           #:+animation-direction+ #:+animation-fill-mode+ #:+animation-play-state+
+           #:+animation-timing-function+ #:+animation-composition+ #:+animation-timeline+
+           #:+animation-range-start+ #:+animation-range-end+ #:+scroll-timeline-name+
+           #:+scroll-timeline-axis+ #:+view-timeline-name+ #:+view-timeline-axis+
+           #:+view-timeline-inset+ #:+timeline-scope+ #:+scroll-behavior+ #:+scroll-margin-top+
+           #:+scroll-margin-right+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
+           #:+scroll-padding-top+ #:+scroll-padding-right+ #:+scroll-padding-bottom+
+           #:+scroll-padding-left+ #:+caret-color+ #:+accent-color+ #:+color-scheme+
+           #:+content-visibility+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+
+           #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+ #:+stroke-opacity+ #:+fill-rule+
+           #:+stroke-linecap+ #:+stroke-linejoin+ #:+backdrop-filter+ #:+scrollbar-color+
+           #:+touch-action+ #:+rotate+ #:+scale+ #:+offset-path+ #:+paint-order+
+           #:+overscroll-behavior-x+ #:+overscroll-behavior-y+ #:+scroll-snap-type+
+           #:+scroll-snap-align+ #:+shape-outside+ #:+background-blend-mode+
+           #:+text-emphasis-style+ #:+text-emphasis-color+ #:+text-emphasis-position+
+           #:+font-kerning+ #:+font-variant-ligatures+ #:+font-variant-numeric+
+           #:+font-optical-sizing+ #:+text-rendering+ #:+hyphenate-character+ #:+font-palette+
+           #:+forced-color-adjust+ #:+print-color-adjust+ #:+image-rendering+ #:+zoom+
+           #:+-clairn-quirky-margins+ #:+-clairn-author-decorated+ #:+-clairn-generation+
+           #:+-clairn-inline-positioned+ #:+prop-count+ #:*props* #:shorthand-longhands
+           #:parse-longhand #:css-wide-keyword-p #:contains-var-p #:parse-property-value
+           #:expand-declaration #:logical-property-name-p #:logical-longhand-name #:logical-target
+           #:logical-physical-prop))
+(in-package :clairn/css/properties)
 
 (defstruct prop
   (name "" :type simple-string)
@@ -313,7 +387,6 @@ or (:xyz x y z) when z is not 0."
   "The z (px) of a value of transform-origin: 0 when it has none."
   (if (and (consp origin) (eq (car origin) :xyz)) (fourth origin) 0d0))
 
-
 (defun p-bg-size (values)
   (let ((keys (mapcar #'value-keyword values)))
     (cond ((equal keys '(:cover)) :cover)
@@ -470,7 +543,6 @@ border, padding and content are the boxes."
       (let ((ratio (if (eq (first value) :auto) (rest value) value)))
         (/ (first ratio) (second ratio)))
       :auto))
-(export 'aspect-ratio-number)
 
 (defun p-alignment (&rest allowed)
   "justify-content, align-items ...: one keyword, with optional safe/unsafe
@@ -592,15 +664,11 @@ rotation first.  NIL for none or what cannot be read."
                 (sz (if (third values) (num (third values)) 1d0)))
            (list (list :scale3d sx sy sz))))))))
 
-(export 'individual-transform-functions)
-
 (defun transformed-style-p (style)
   "True when STYLE has a transform: the transform, translate, rotate or
 scale property is not none."
   (or (consp (style-ref style +transform+)) (consp (style-ref style +translate+))
       (consp (style-ref style +rotate+)) (consp (style-ref style +scale+))))
-
-(export '(transformed-style-p origin-x origin-y origin-z))
 
 (defun p-track-size (v)
   (cond ((eq (value-keyword v) :auto) :auto)

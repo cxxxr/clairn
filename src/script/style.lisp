@@ -109,31 +109,31 @@ declaration (1234.5678 -> 1234.57)."
 (defun specified-calc (fn)
   "calc() of absolute lengths and numbers as one length in px (calc(1px +
 2px) -> calc(3px)), as Chrome simplifies it; else NIL."
-  (let ((tree (clairn.css::parse-calc-function fn)))
+  (let ((tree (clairn/css/values::parse-calc-function fn)))
     (and tree
-         (clairn.css::calc-tree-has tree #'clairn.css::dim-p)
-         (not (clairn.css::calc-tree-has
+         (clairn/css/values::calc-tree-has tree #'clairn/css/values::dim-p)
+         (not (clairn/css/values::calc-tree-has
                tree (lambda (x)
                       (not (or (realp x)
-                               (and (clairn.css::dim-p x)
-                                    (member (clairn.css::dim-unit x)
+                               (and (clairn/css/values::dim-p x)
+                                    (member (clairn/css/values::dim-unit x)
                                             '(:px :cm :mm :q :in :pt :pc))))))))
          (labels ((simple (x)
                     (or (atom x)
                         (and (member (car x) '(:+ :- :* :/))
                              (every #'simple (rest x))))))
            (simple tree))
-         (let ((v (clairn.css::eval-calc-tree tree nil)))
+         (let ((v (clairn/css/values::eval-calc-tree tree nil)))
            (and v
                 (list :fn "calc" (list* :dimension (six-digit-number v) "px")))))))
 
 (defun hash-color-values (hash)
   "The component values of rgb() for the hex color HASH (a :hash token),
 or NIL."
-  (let ((color (handler-case (clairn.css::parse-color hash) (error () nil))))
-    (and (clairn.css::color-p color)
-         (clairn.css::component-values-from-string
-          (clairn.css::color-string color)))))
+  (let ((color (handler-case (clairn/css/values::parse-color hash) (error () nil))))
+    (and (clairn/css/values::color-p color)
+         (clairn/css/syntax::component-values-from-string
+          (clairn/css/values::color-string color)))))
 
 (defun normalize-specified-values (name values)
   "The component VALUES of the declaration NAME as Chrome writes them in
@@ -182,7 +182,7 @@ significant digits and a space after commas.  A value with var() is kept."
                       (let ((low (ascii-downcase (cadr v))))
                         (or (and (string= low "calc") (specified-calc v))
                             (let ((name (or (and transform
-                                                 (find low (mapcar #'cdr clairn.css::*transform-function-names*)
+                                                 (find low (mapcar #'cdr clairn/css/properties::*transform-function-names*)
                                                        :key #'ascii-downcase :test #'string=))
                                             low))
                                   (keep (or keep (member low *names-keeping-functions*
@@ -259,7 +259,7 @@ significant digits and a space after commas.  A value with var() is kept."
 
 (defun time-word-p (word)
   (let ((token (single-token word)))
-    (and (clairn.css::token-dimension-p token)
+    (and (clairn/css/syntax::token-dimension-p token)
          (word-member (ascii-downcase (cddr token)) '("s" "ms")))))
 
 (defun zero-time-p (word)
@@ -271,12 +271,12 @@ significant digits and a space after commas.  A value with var() is kept."
       (some (lambda (f) (string-prefix-p f word)) '("cubic-bezier(" "steps(" "linear("))))
 
 (defun number-word-p (word)
-  (clairn.css::token-number-p (single-token word)))
+  (clairn/css/syntax::token-number-p (single-token word)))
 
 (defun length-word-p (word)
   (let ((token (single-token word)))
-    (or (clairn.css::token-number-p token)
-        (clairn.css::token-dimension-p token)
+    (or (clairn/css/syntax::token-number-p token)
+        (clairn/css/syntax::token-dimension-p token)
         (string-prefix-p "calc(" word))))
 
 (defun length-or-percentage-word-p (word)
@@ -295,7 +295,7 @@ significant digits and a space after commas.  A value with var() is kept."
               "color-mix(" "light-dark(" "#"))
       (let ((token (single-token word)))
         (and (consp token) (eq (car token) :ident)
-             (handler-case (clairn.css::parse-color token) (error () nil))
+             (handler-case (clairn/css/values::parse-color token) (error () nil))
              t))))
 
 (defun image-word-p (word)
@@ -1292,7 +1292,7 @@ Chrome keeps them (CANONICAL-ENTRIES).")
     (:rule
      (let ((rule (style-decl-owner sd)))
        (clairn.css:style-rule-declarations rule)        ; parse it first
-       (setf (clairn.css::style-rule-%declarations rule)
+       (setf (clairn/css/syntax::style-rule-%declarations rule)
              (clairn.css:parse-declaration-list (entries-to-text entries)))
        (rule-changed rule)))
     (:computed
@@ -1403,7 +1403,7 @@ longhands are there (NIL when it cannot be written)."
                      ;; properties of the element, the initial values of the others)
                      (and own
                           (handler-case
-                              (clairn.css::cascade-and-compute engine element own '() t)
+                              (clairn/css/cascade::cascade-and-compute engine element own '() t)
                             (error () nil))))))
           (if (and style (eq pseudo :backdrop))
               (backdrop-style style)
@@ -1417,12 +1417,12 @@ blockified."
   (let ((position (svref style clairn.css:+position+))
         (display (svref style clairn.css:+display+)))
     (if (and (member position '(:absolute :fixed))
-             (eq display (clairn.css::blockify display)))
+             (eq display (clairn/css/cascade::blockify display)))
         style
         (let ((s (copy-seq style)))
           (unless (member position '(:absolute :fixed))
             (setf (svref s clairn.css:+position+) :absolute))
-          (setf (svref s clairn.css:+display+) (clairn.css::blockify display))
+          (setf (svref s clairn.css:+display+) (clairn/css/cascade::blockify display))
           s))))
 
 (defun px-string (x)
@@ -1465,15 +1465,15 @@ as Chrome does (1234.56px, 26.6641px)."
 
 (defun single-token (string)
   "The one token of STRING, or NIL."
-  (let ((tokens (handler-case (clairn.css::tokenize string) (error () nil))))
+  (let ((tokens (handler-case (clairn/css/syntax::tokenize string) (error () nil))))
     (and tokens (= (length tokens) 1) (svref tokens 0))))
 
 (defun px-value (string)
   "The number of the length STRING in px (\"-1.5px\", \"0\"), or NIL."
   (let ((token (single-token string)))
-    (cond ((clairn.css::token-dimension-p token)
+    (cond ((clairn/css/syntax::token-dimension-p token)
            (and (string= (ascii-downcase (cddr token)) "px") (cadr token)))
-          ((clairn.css::token-number-p token)
+          ((clairn/css/syntax::token-number-p token)
            (and (zerop (cdr token)) 0))
           (t nil))))
 
@@ -1488,7 +1488,7 @@ as Chrome does (1234.56px, 26.6641px)."
 (defun percentage-value (string)
   "The number of the percentage STRING (\"50%\", \"10.5%\"), or NIL."
   (let ((token (single-token string)))
-    (and (clairn.css::token-percentage-p token) (cdr token))))
+    (and (clairn/css/syntax::token-percentage-p token) (cdr token))))
 
 (defun computed-longhand (sd style name)
   "The resolved value of the longhand NAME, as getComputedStyle gives it."
@@ -2071,7 +2071,7 @@ the element under :SHEET-CACHE as (key . sheet)."
     (and array (js-object-p array)
          (loop for o in (handler-case (js-array-to-list array) (error () nil))
                for sheet = (unwrap o)
-               when (clairn.css::stylesheet-p sheet) collect sheet))))
+               when (clairn/css/syntax::stylesheet-p sheet) collect sheet))))
 
 (defun adopted-sheets-changed (document)
   (when (main-document-p document) (invalidate :sheets nil)))
@@ -2432,7 +2432,7 @@ are dropped from the sheet)."
         ((clairn.css:style-rule-p rule)
          (let* ((rules (clairn.css:style-rule-children rule))
                 (kept (without-invalid-rules rules)))
-           (unless (eq kept rules) (setf (clairn.css::style-rule-%children rule) kept))
+           (unless (eq kept rules) (setf (clairn/css/syntax::style-rule-%children rule) kept))
            kept))
         (t
          (let* ((rules (clairn.css:at-rule-rules rule))
@@ -2443,7 +2443,7 @@ are dropped from the sheet)."
 (defun keyframes-name-text (rule)
   "The name of the @keyframes RULE as cssText has it (an identifier)."
   (let ((name (or (clairn.css:keyframes-rule-name rule) "")))
-    (with-output-to-string (out) (clairn.css::css-escape-ident name out))))
+    (with-output-to-string (out) (clairn/css/syntax::css-escape-ident name out))))
 
 (defun rule-css-text (rule)
   (cond
@@ -2628,7 +2628,7 @@ are dropped from the sheet)."
   (:get "parentStyleSheet" :any (r)
     (let ((sheet (rule-top-sheet r))) (if sheet (sheet-wrapper sheet) :null)))
   (:get "parentRule" :any (r)
-    (let ((parent (clairn.css::rule-parent r))) (if parent (rule-wrapper parent) :null))))
+    (let ((parent (clairn/css/syntax::rule-parent r))) (if parent (rule-wrapper parent) :null))))
 
 (defmacro define-grouping-rule (name)
   `(definterface ,name (:parent "CSSRule" :type clairn.css:rule)
@@ -2688,7 +2688,7 @@ are dropped from the sheet)."
   (:get "length" :num (r) (length (clairn.css:keyframe-rules r)))
   (:get "name" :str (r) (or (clairn.css:keyframes-rule-name r) ""))
   (:set "name" (r (v :str))
-    (let ((value (clairn.css::single (clairn.css:component-values-from-string v))))
+    (let ((value (clairn/css/properties::single (clairn.css:component-values-from-string v))))
       ;; an identifier when the name is one, else a string
       (setf (clairn.css:at-rule-prelude r)
             (list (if (and (clairn.css:ident-p value) (string= (clairn.css:ident-name value) v))

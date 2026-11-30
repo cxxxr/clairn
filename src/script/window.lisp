@@ -710,8 +710,8 @@ NIL for one that is not given."
 
 (defnative "mediaMatches" ((query :str))
   (multiple-value-bind (width height) (viewport-size)
-    (let ((clairn.css::*media-width* (coerce width 'double-float))
-          (clairn.css::*media-height* (coerce height 'double-float)))
+    (let ((clairn/css/media::*media-width* (coerce width 'double-float))
+          (clairn/css/media::*media-height* (coerce height 'double-float)))
       (jbool (handler-case
               (clairn.css:media-matches-p (clairn.css:component-values-from-string query)) (error () nil))))))
 
@@ -727,7 +727,7 @@ NIL for one that is not given."
 
 (defnative "cssRegisterProperty" ((name :str) (syntax :str) (inherits :bool) &optional initial)
   ;; CSS.registerProperty(): kept in the plist of the document, where
-  ;; CLAIRN.CSS::REGISTERED-PROPERTIES finds it (above @property)
+  ;; clairn/css/cascade::registered-properties finds it (above @property)
   (let ((document (window-document *window*)))
     (unless (string-prefix-p "--" name)
       (dom-throw "SyntaxError" "The name provided is not a custom property name."))

@@ -4,19 +4,28 @@
 ;;;; of compounds, the subject first; each compound has the combinator that
 ;;;; relates it to the compound on its right (NIL for the subject).
 
-(in-package :clairn.css)
-
-(export '(element-directionality parse-selector-list selector-list-from-string complex csel-p
-          csel-compounds csel-specificity csel-pseudo-element csel-part-names csel-part-tests
-          csel-part-pseudo-element csel-part-copies copy-csel
-          compound compound-tag compound-id compound-classes compound-tests
-          compound-combinator
-          matches-csel-p matches-selector-list-p rule-selectors
-          query-selector query-selector-all element-closest
-          +state-hover+ +state-active+ +state-focus+ +state-target+ set-target-element
-          +state-focus-visible+ +state-checked+ +state-visited+ +state-focus-within+
-          *quirks-mode* *scope-element* make-specificity
-          csel-key))
+(defpackage :clairn/css/selector
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn/bidi)
+  (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
+                #:parse-component-values #:component-values-from-string #:strip-ws
+                #:split-on-comma #:serialize-component-values #:stylesheet-rules
+                #:stylesheet-tokens #:rule #:rule-sheet #:rule-parent #:style-rule-p
+                #:style-rule-selector-tokens #:style-rule-selectors #:at-rule-p #:at-rule-name
+                #:at-rule-prelude)
+  (:export #:+state-hover+ #:+state-active+ #:+state-focus+ #:+state-target+
+           #:+state-focus-visible+ #:+state-checked+ #:+state-visited+ #:+state-focus-within+
+           #:set-target-element #:*quirks-mode* #:*scope-element* #:*shadow-host* #:compound
+           #:compound-tag #:compound-id #:compound-classes #:compound-tests #:compound-combinator
+           #:csel #:csel-p #:copy-csel #:csel-compounds #:csel-specificity #:csel-pseudo-element
+           #:csel-part-names #:csel-part-tests #:csel-part-pseudo-element #:csel-part-copies
+           #:make-specificity #:*supports-selector* #:parse-selector-list
+           #:selector-list-from-string #:rule-selectors #:matches-csel-p #:matches-selector-list-p
+           #:*ancestor-filters* #:make-ancestor-filters #:ancestor-filter
+           #:ancestor-filter-admits-p #:csel-key #:query-selector-all #:query-selector
+           #:element-closest #:dir-attribute-state #:element-directionality))
+(in-package :clairn/css/selector)
 
 (defconstant +state-hover+ 1)
 (defconstant +state-active+ 2)
@@ -52,7 +61,6 @@ ignoring ASCII case.")
 (defvar *shadow-host* nil
   "While the rules of a shadow tree are matched: its host, which :host
 matches and whose children ::slotted() matches.")
-(export '*shadow-host*)
 
 (defun selector-parent (element)
   "The parent of ELEMENT for combinators: inside the shadow tree of
@@ -1132,7 +1140,6 @@ table mapping elements to their ancestor filters, valid while
 
 (defun make-ancestor-filters ()
   (cons *shadow-host* (make-hash-table :test 'eq)))
-(export '(*ancestor-filters* make-ancestor-filters))
 
 (defun name-filter-bits (name)
   "The two bits of the ancestor filter that stand for the string NAME."

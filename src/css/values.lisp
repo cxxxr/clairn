@@ -15,24 +15,28 @@
 ;;;;   url                CSS-URL
 ;;;;   gradient           GRADIENT
 
-(in-package :clairn.css)
-
-(export '(dim dim-p make-dim dim-value dim-unit
-          pct pct-p make-pct pct-value
-          calc calc-p calc-tree
-          color color-p make-color color-r color-g color-b color-a
-          +transparent+ +black+ +white+ parse-color color-string color-equal
-          light-dark light-dark-p make-light-dark light-dark-light light-dark-dark
-          resolve-scheme light-color
-          css-url css-url-p css-url-string css-url-referrer make-css-url *url-referrer*
-          css-url-resolution *device-pixel-ratio*
-          gradient gradient-p make-gradient gradient-kind gradient-repeating gradient-args gradient-stops
-          gradient-interpolation
-          parse-length parse-length-percentage parse-number-value parse-integer-value
-          parse-calc parse-image
-          compute-value compute-length resolve-lp resolve-lp-or-zero lp-auto-p lp-definite-p
-          *em* *rem* *vw* *vh* *line-height-px* *base-url*
-          keyword-of value-keyword serialize-value format-px))
+(defpackage :clairn/css/values
+  (:use :cl :clairn.util)
+  (:import-from :clairn/url)
+  (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
+                #:token-number-p #:token-percentage-p #:token-dimension-p #:strip-ws
+                #:split-on-comma #:split-on-ws #:serialize-number #:serialize-component-values)
+  (:export #:dim #:make-dim #:dim-p #:dim-value #:dim-unit #:pct #:make-pct #:pct-p #:pct-value
+           #:calc #:make-calc #:calc-p #:calc-tree #:color #:make-color #:color-p #:color-r
+           #:color-g #:color-b #:color-a #:*url-referrer* #:*device-pixel-ratio* #:css-url
+           #:make-css-url #:css-url-p #:css-url-referrer #:css-url-string #:css-url-resolution
+           #:gradient #:make-gradient #:gradient-p #:gradient-kind #:gradient-repeating
+           #:gradient-args #:gradient-stops #:gradient-interpolation #:light-dark
+           #:make-light-dark #:light-dark-p #:light-dark-light #:light-dark-dark #:resolve-scheme
+           #:light-color #:+transparent+ #:+black+ #:+white+ #:color-equal #:*base-url*
+           #:keyword-of #:value-keyword #:*angle-units* #:*time-units* #:dimension-value
+           #:parse-length #:parse-length-percentage #:parse-number-value #:parse-integer-value
+           #:math-function-p #:parse-calc #:*em* #:*rem* #:*vw* #:*vh* #:*container-size*
+           #:*line-height-px* #:dim-px #:eval-calc-tree #:compute-length #:compute-value
+           #:lp-auto-p #:resolve-lp #:resolve-lp-or-zero #:lp-definite-p #:*named-colors*
+           #:clamp-byte #:parse-hex-color #:parse-color #:color-string #:resolve-css-url
+           #:parse-url-value #:p-position #:parse-image #:format-px #:raw-string #:serialize-value))
+(in-package :clairn/css/values)
 
 (defstruct (dim (:constructor make-dim (value unit)))
   (value 0 :type real)

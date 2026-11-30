@@ -6,18 +6,76 @@
 ;;;; stores it in (clairn.dom:element-style element): a simple-vector
 ;;;; indexed by property, e.g. (style-ref style +display+).
 
-(in-package :clairn.css)
-
-(export '(*minimum-logical-font-size* timeline-offset-px style-engine make-style-engine style-engine-p engine-document engine-sheets
-          engine-width engine-height engine-resolution engine-scripting engine-author-sheets
-          engine-set-author-sheets engine-set-viewport engine-invalidate
-          style-document compute-element-style element-computed-style
-          pseudo-style style-custom-property initial-style
-          computed-value-string property-value-string
-          stylesheet-import-rules font-face-rules keyframes-rules
-          style-display style-none-p used-color
-          update-container-sizes update-container-scroll-states restyle-containers
-          engine-containers engine-scroll-progress))
+(defpackage :clairn/css/cascade
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/css/syntax #:ident-is #:fn-p #:fn-name #:fn-args #:token-number-p
+                #:strip-ws #:split-on-comma #:split-on-ws #:serialize-component-values
+                #:stylesheet-rules #:stylesheet-url #:stylesheet-referrer #:stylesheet-origin
+                #:stylesheet-disabled #:stylesheet-media #:rule #:rule-sheet #:rule-order #:decl
+                #:decl-name #:decl-value #:decl-important #:decl-text #:decl-parsed #:style-rule-p
+                #:style-rule-has-nested #:at-rule-p #:at-rule-name #:at-rule-prelude
+                #:at-rule-prelude-texts #:at-rule-has-block #:at-rule-rules #:style-rule-children
+                #:style-rule-declarations #:parse-stylesheet #:parse-declaration-list)
+  (:import-from :clairn/css/selector #:*quirks-mode* #:*shadow-host* #:csel #:copy-csel
+                #:csel-specificity #:csel-pseudo-element #:csel-part-names #:csel-part-tests
+                #:csel-part-pseudo-element #:csel-part-copies #:rule-selectors #:matches-csel-p
+                #:ancestor-filter #:ancestor-filter-admits-p #:csel-key)
+  (:import-from :clairn/css/values #:dim-p #:dim-unit #:pct #:pct-p #:pct-value #:calc-p
+                #:calc-tree #:color #:color-p #:*url-referrer* #:*device-pixel-ratio*
+                #:resolve-scheme #:+black+ #:+white+ #:*base-url* #:parse-length #:*em* #:*rem*
+                #:*vw* #:*vh* #:*container-size* #:*line-height-px* #:eval-calc-tree
+                #:compute-length #:compute-value #:resolve-lp #:parse-color #:color-string
+                #:format-px #:raw-string #:serialize-value)
+  (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:prop-inherited
+                #:prop-initial #:prop-compute #:*aliases* #:find-prop #:+custom-properties+
+                #:+style-flags+ #:pending #:pending-p #:pending-values #:pending-shorthand
+                #:pending-longhand #:pending-base-url #:pending-referrer #:transform-list-string
+                #:easing-string #:+display+ #:+position+ #:+float+ #:+margin-top+
+                #:+margin-bottom+ #:+border-top-width+ #:+border-right-width+
+                #:+border-bottom-width+ #:+border-left-width+ #:+border-top-style+
+                #:+border-right-style+ #:+border-bottom-style+ #:+border-left-style+
+                #:+border-top-color+ #:+border-right-color+ #:+border-bottom-color+
+                #:+border-left-color+ #:+overflow-x+ #:+overflow-y+ #:+color+ #:+font-family+
+                #:+font-size+ #:+font-weight+ #:+font-style+ #:+line-height+ #:+text-align+
+                #:+direction+ #:+writing-mode+ #:+background-color+ #:+background-image+
+                #:+outline-width+ #:+outline-style+ #:+appearance+ #:+container-type+
+                #:+container-name+ #:+color-scheme+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+
+                #:+-clairn-quirky-margins+ #:+-clairn-author-decorated+
+                #:+-clairn-inline-positioned+ #:+prop-count+ #:*props* #:parse-property-value
+                #:expand-declaration #:logical-property-name-p #:logical-target)
+  (:import-from :clairn/css/media #:*media-width* #:*media-height* #:media-matches-p
+                #:supports-condition-p)
+  (:import-from :clairn/css/vars #:registered-name #:registered-inherits #:registered-initial
+                #:registered-initial-text #:parse-property-rule #:lookup-var #:substitute-vars
+                #:make-element-vars #:compute-registered-vars #:style-custom-property
+                #:style-custom-property-source-text)
+  (:import-from :clairn/css/container #:container-query-name #:container-query-axes
+                #:container-query-scroll-state-p #:container-size-type
+                #:container-scroll-state-type-p #:physical-axis #:container-known-axes
+                #:container-supports-query-p #:parse-container-prelude
+                #:container-condition-matches-p)
+  (:import-from :clairn/css/ua #:*ua-stylesheet-source* #:*noscript-source*
+                #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*
+                #:presentational-hints)
+  (:export #:entry #:entry-csel #:entry-conditions #:index-keyframes #:style-engine
+           #:style-engine-p #:engine-document #:engine-author-sheets #:engine-containers
+           #:engine-width #:engine-height #:engine-resolution #:engine-scripting
+           #:engine-root-font-size #:engine-generation #:engine-animations #:engine-animation-ids
+           #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
+           #:engine-scroll-progress #:engine-keyframes-cache #:*animated-custom-properties*
+           #:make-style-engine #:engine-sheets #:engine-invalidate #:engine-set-author-sheets
+           #:engine-set-viewport #:*starting-style* #:*before-change-style*
+           #:stylesheet-import-rules #:ensure-index #:*shadow-scope-index* #:shadow-root-index
+           #:element-shadow-root #:host-scoped-entries #:assigned-slot-style #:part-entries
+           #:font-face-rules #:keyframes-rules #:matching-entries #:entry< #:registered-properties
+           #:initial-style #:*minimum-logical-font-size* #:cascade-and-compute
+           #:color-scheme-dark-p #:flat-tree-parent #:container-conditions-hold-p #:note-container
+           #:update-container-sizes #:update-container-scroll-states #:style-display
+           #:style-none-p #:used-color #:timeline-offset-px #:computed-value-string
+           #:property-value-string #:author-declarations))
+(in-package :clairn/css/cascade)
 
 ;;; ---- the index of rules
 
@@ -988,7 +1046,6 @@ colors: it allows dark and not light (the preferred scheme is light)."
   (and (consp scheme)
        (member "dark" scheme :test #'string=)
        (not (member "light" scheme :test #'string=))))
-(export 'color-scheme-dark-p)
 
 (defun blockify (display)
   (case display
@@ -1536,4 +1593,3 @@ rasterizer)."
           (if (decl-important decl) (push pair important) (push pair normal)))))
     (nconc (nreverse normal) (nreverse important))))
 
-(export 'author-declarations)

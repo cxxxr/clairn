@@ -2,7 +2,33 @@
 ;;;; made by scripts (getKeyframes), the listing (getAnimations) and the
 ;;;; frames (UPDATE-ANIMATIONS).
 
-(in-package :clairn.css)
+(defpackage :clairn/css/animation-api
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:pending #:easing-string
+                #:+display+ #:*props*)
+  (:import-from :clairn/css/cascade #:engine-document #:engine-animations #:engine-animations-live
+                #:computed-value-string)
+  (:import-from :clairn/css/animation #:+forever+ #:forever-p #:dfloat #:make-keyframe
+                #:keyframe-offset #:keyframe-easing #:keyframe-logical #:keyframe-decls-for
+                #:resolve-current-color #:anim-id #:anim-kind #:anim-engine #:anim-target
+                #:anim-pseudo #:anim-name #:anim-position #:anim-frames #:anim-keyframe-easing
+                #:anim-property #:anim-from #:anim-to #:anim-delay #:anim-end-delay
+                #:anim-duration #:anim-iterations #:anim-iteration-start #:anim-direction
+                #:anim-fill #:anim-easing #:anim-rate #:anim-pending #:anim-composite
+                #:anim-timeline #:anim-replace-state #:anim-cache #:anim-last-phase
+                #:anim-last-iteration #:anim-last-sample #:anim-finish-notified #:anim-class
+                #:timeline-time #:progress-timeline-p #:new-anim #:anim-active-duration
+                #:animation-effect-end #:animation-current-time #:animation-play-state
+                #:anim-timing #:anim-sample-key #:all-element-anims #:element-anims
+                #:unregister-anim #:*pending-animation-events* #:cancel-anim #:forget-anim
+                #:discrete-index-p* #:custom-transition-text #:pseudo-element-absent-p
+                #:resolve-pending #:animation-relevant-p)
+  (:import-from :clairn/css/style #:pseudo-style)
+  (:export #:make-script-animation #:set-animation-frames #:set-animation-timing
+           #:animation-keyframes-for-script #:animation-current-values #:element-animations
+           #:document-animations #:scroll-timeline-changes #:update-animations))
+(in-package :clairn/css/animation-api)
 
 ;;; ---- animations made by scripts
 

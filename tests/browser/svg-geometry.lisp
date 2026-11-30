@@ -98,7 +98,7 @@
     (multiple-value-bind (text x y w h) (clairn.browser::svg-css-mask-markup u 100 50)
       (is-equal '(5d0 6d0 20d0 30d0) (list x y w h))
       (is (search "matrix(100.000000 0 0 50.000000 0 0)" text))))
-  (let ((clairn.css::*base-url* (clairn.url:parse-url "https://example.com/a/b.html")))
-    (is-equal "#m" (clairn.css:css-url-string (clairn.css::resolve-css-url "#m")))
+  (let ((clairn/css/values::*base-url* (clairn.url:parse-url "https://example.com/a/b.html")))
+    (is-equal "#m" (clairn.css:css-url-string (clairn/css/values::resolve-css-url "#m")))
     (is-equal "https://example.com/a/c.png"
-              (clairn.css:css-url-string (clairn.css::resolve-css-url "c.png")))))
+              (clairn.css:css-url-string (clairn/css/values::resolve-css-url "c.png")))))

@@ -565,8 +565,8 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
   (flet ((args (text)
            (clairn.css:gradient-args
             (clairn.css:parse-image
-             (first (clairn.css::parse-component-values
-                     (clairn.css::tokenize
+             (first (clairn/css/syntax::parse-component-values
+                     (clairn/css/syntax::tokenize
                       (concatenate 'string "radial-gradient(" text ", red, blue)"))))))))
     (is-equal (list 100d0 50d0 (* 100 (sqrt 2d0)) (* 50 (sqrt 2d0)))
               (clairn.paint::radial-gradient-geometry (args "ellipse") 200d0 100d0))
@@ -722,8 +722,8 @@ div { width: 100px; height: 100px }
   (flet ((args (text)
            (clairn.css:gradient-args
             (clairn.css:parse-image
-             (first (clairn.css::parse-component-values
-                     (clairn.css::tokenize
+             (first (clairn/css/syntax::parse-component-values
+                     (clairn/css/syntax::tokenize
                       (concatenate 'string "conic-gradient(" text "red, blue)"))))))))
     (is-equal 0d0 (first (args "")))
     (is-equal 45d0 (first (args "from 45deg, ")))

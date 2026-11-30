@@ -19,7 +19,7 @@ SCROLL-TEXT-AREA).")
   "The style of an anonymous box inside a box with PARENT-STYLE."
   (or (gethash parent-style *anonymous-styles*)
       (setf (gethash parent-style *anonymous-styles*)
-            (clairn.css::inherit-style parent-style))))
+            (clairn/css/cascade::inherit-style parent-style))))
 
 (defun make-box (kind node style &optional pseudo)
   (%make-box :kind kind :node node :style style :pseudo pseudo))
@@ -199,7 +199,7 @@ digits, then the icon)."
   "Give the date or time input BOX (of ELEMENT) its fields, each in an
 anonymous inline box with 1px of padding on each side (as Chrome's
 ::-webkit-datetime-edit-*-field), and the separators between them."
-  (let ((field-style (clairn.css::inherit-style style)))
+  (let ((field-style (clairn/css/cascade::inherit-style style)))
     (setf (sref field-style +padding-left+) 1d0
           (sref field-style +padding-right+) 1d0)
     (loop for (field separator) on (date-input-fields (date-input-type element)

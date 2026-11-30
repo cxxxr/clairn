@@ -1,10 +1,17 @@
 ;;;; The user-agent style sheet (after the "Rendering" section of the HTML
 ;;;; Standard and Chromium's html.css) and presentational hints.
 
-(in-package :clairn.css)
-
-(export '(*ua-stylesheet-source* *quirks-stylesheet-source* *noscript-source*
-          *json-document-source* json-mime-type-p presentational-hints))
+(defpackage :clairn/css/ua
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn/css/syntax #:parse-css-float #:component-values-from-string #:split-on-ws)
+  (:import-from :clairn/css/selector #:dir-attribute-state #:element-directionality)
+  (:import-from :clairn/css/values #:make-dim #:make-pct #:color #:make-color #:keyword-of
+                #:*named-colors* #:parse-hex-color #:resolve-css-url)
+  (:import-from :clairn/css/properties #:prop-name #:find-prop #:p-font-family #:parse-longhand)
+  (:export #:*ua-stylesheet-source* #:*noscript-source* #:*json-document-source*
+           #:json-mime-type-p #:*quirks-stylesheet-source* #:presentational-hints))
+(in-package :clairn/css/ua)
 
 (defparameter *ua-stylesheet-source* "
 @namespace url(http://www.w3.org/1999/xhtml);

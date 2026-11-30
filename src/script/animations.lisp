@@ -112,7 +112,7 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
 (defun js-time (x)
   (cond ((null x) :null)
         ((>= x 1d99) (property (window-js *window*) "Infinity"))
-        (t (js-number (clairn.css::dfloat x)))))
+        (t (js-number (clairn/css/animation::dfloat x)))))
 
 (defnative "animNew" (target frames timing)
   (let* ((element (and (not (nullish target)) (unwrap-node target)))
@@ -127,13 +127,13 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
 frame (to be replaced, or to finish), unless it is idle or removed."
   (unless (or (eq (clairn.css:animation-play-state a) :idle)
               (eq (clairn.css:anim-replace-state a) :removed))
-    (clairn.css::register-anim a)))
+    (clairn/css/animation::register-anim a)))
 
 (defnative "animSetEffect" (id target frames timing)
   (let ((a (anim-of id))
         (element (and (not (nullish target)) (unwrap-node target))))
     (restyle-animation-target a)
-    (clairn.css::unregister-anim a)
+    (clairn/css/animation::unregister-anim a)
     (setf (clairn.css:anim-target a) (and (element-p element) element))
     (clairn.css:set-animation-frames a (keyframe-arguments frames))
     (apply #'clairn.css:set-animation-timing a (timing-arguments timing))
@@ -148,7 +148,7 @@ frame (to be replaced, or to finish), unless it is idle or removed."
     (apply #'clairn.css:set-animation-timing a keys)
     (loop for key in keys by #'cddr
           do (pushnew key (clairn.css:anim-timing-overrides a)))
-    (setf (clairn.css::anim-cache a) nil)
+    (setf (clairn/css/animation::anim-cache a) nil)
     (reregister-animation a)
     (restyle-animation-target a)
     :undefined))
@@ -169,7 +169,7 @@ frame (to be replaced, or to finish), unless it is idle or removed."
          ;; nothing: they stay as they are, not pending)
          ;; (one time for play() and the pending that follows: a pending
          ;; animation holds the time it was played at, 0 for a new one)
-         (now (clairn.css::anim-now a))
+         (now (clairn/css/animation::anim-now a))
          (result (cond ((string= op "play")
                         (or (clairn.css:animation-play a now)
                             (unless (and (eq state :running) (not pending))
@@ -182,8 +182,8 @@ frame (to be replaced, or to finish), unless it is idle or removed."
                        ((string= op "finish") (clairn.css:animation-finish a))
                        ;; (the Animation object knows it is cancelled)
                        ((string= op "cancel")
-                        (clairn.css::cancel-anim a :events t)
-                        (clairn.css::drop-queued-anim-event a :cancel))
+                        (clairn/css/animation::cancel-anim a :events t)
+                        (clairn/css/animation::drop-queued-anim-event a :cancel))
                        ((string= op "reverse") (clairn.css:animation-reverse a))
                        (t nil))))
     (restyle-animation-target a)
@@ -322,6 +322,6 @@ frame (to be replaced, or to finish), unless it is idle or removed."
                        :bubbles t :composed t
                        :fields (list (if (eq kind :css-transition) "propertyName" "animationName")
                                      (js-string name)
-                                     "elapsedTime" (js-number (clairn.css::dfloat elapsed))
+                                     "elapsedTime" (js-number (clairn/css/animation::dfloat elapsed))
                                      "pseudoElement" (let ((p (clairn.css:anim-pseudo a)))
                                                        (if p (js-pseudo p) (js-string "")))))))))))

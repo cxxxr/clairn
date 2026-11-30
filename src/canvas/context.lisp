@@ -53,8 +53,8 @@
     (and values (null (cdr values))
          (let ((color (clairn.css:light-color
                        (handler-case (clairn.css:parse-color (first values)) (error () nil)))))
-           (cond ((eq color :currentcolor) (clairn.css::make-color 0 0 0 1))
-                 ((clairn.css::color-p color) color)
+           (cond ((eq color :currentcolor) (clairn/css/values::make-color 0 0 0 1))
+                 ((clairn/css/values::color-p color) color)
                  (t nil))))))
 
 (defun gradient-add-stop (gradient offset color-string)
@@ -65,10 +65,10 @@
           (t
            (setf (canvas-gradient-stops gradient)
                  (stable-sort (append (canvas-gradient-stops gradient)
-                                      (list (list offset (clairn.css::color-r color)
-                                                  (clairn.css::color-g color)
-                                                  (clairn.css::color-b color)
-                                                  (clairn.css::color-a color))))
+                                      (list (list offset (clairn/css/values::color-r color)
+                                                  (clairn/css/values::color-g color)
+                                                  (clairn/css/values::color-b color)
+                                                  (clairn/css/values::color-a color))))
                               #'< :key #'first)
                  (canvas-gradient-table gradient) nil)
            nil))))
@@ -118,30 +118,30 @@
 
 (defun color-style-string (color)
   "A color as fillStyle gives it back: #rrggbb, or rgba() when not opaque."
-  (if (>= (clairn.css::color-a color) 1)
-      (format nil "#~(~2,'0X~2,'0X~2,'0X~)" (clairn.css::color-r color)
-              (clairn.css::color-g color) (clairn.css::color-b color))
-      (format nil "rgba(~D, ~D, ~D, ~A)" (clairn.css::color-r color) (clairn.css::color-g color)
-              (clairn.css::color-b color)
-              (let ((a (clairn.css::color-a color)))
-                (if (zerop a) "0" (clairn.css::format-alpha a))))))
+  (if (>= (clairn/css/values::color-a color) 1)
+      (format nil "#~(~2,'0X~2,'0X~2,'0X~)" (clairn/css/values::color-r color)
+              (clairn/css/values::color-g color) (clairn/css/values::color-b color))
+      (format nil "rgba(~D, ~D, ~D, ~A)" (clairn/css/values::color-r color) (clairn/css/values::color-g color)
+              (clairn/css/values::color-b color)
+              (let ((a (clairn/css/values::color-a color)))
+                (if (zerop a) "0" (clairn/css/values::format-alpha a))))))
 
 (defun style-string (style)
   "The string of a color style, or NIL for a gradient or a pattern."
-  (and (clairn.css::color-p style) (color-style-string style)))
+  (and (clairn/css/values::color-p style) (color-style-string style)))
 
 ;;; ---- state
 
 (defstruct (state (:copier copy-state))
   (transform (identity-transform))
-  (fill-style (clairn.css::make-color 0 0 0 1))
-  (stroke-style (clairn.css::make-color 0 0 0 1))
+  (fill-style (clairn/css/values::make-color 0 0 0 1))
+  (stroke-style (clairn/css/values::make-color 0 0 0 1))
   (line-width 1d0) (line-cap :butt) (line-join :miter) (miter-limit 10d0)
   (dashes #()) (dash-offset 0d0)
   (global-alpha 1d0) (composite :source-over)
   (font "10px sans-serif") (font-spec nil)
   (text-align :start) (text-baseline :alphabetic) (direction :ltr)
-  (shadow-blur 0d0) (shadow-color (clairn.css::make-color 0 0 0 0))
+  (shadow-blur 0d0) (shadow-color (clairn/css/values::make-color 0 0 0 0))
   (shadow-offset-x 0d0) (shadow-offset-y 0d0)
   (smoothing t)
   (filter "none") (filter-steps nil)          ; as set, and parsed (PARSE-CANVAS-FILTER)
@@ -207,20 +207,20 @@ are the initial ones."
 compute, and as it is given back; NIL when it is not one."
   (let ((values (handler-case (clairn.css:component-values-from-string string)
                   (error () nil))))
-    (when (and values (null (cdr values)) (clairn.css::token-dimension-p (first values)))
-      (let ((length (handler-case (clairn.css::parse-length (first values) t)
+    (when (and values (null (cdr values)) (clairn/css/syntax::token-dimension-p (first values)))
+      (let ((length (handler-case (clairn/css/values::parse-length (first values) t)
                       (error () nil))))
         (when length
           (values length
                   (with-output-to-string (out)
-                    (clairn.css::serialize-number (cadr (first values)) out)
+                    (clairn/css/syntax::serialize-number (cadr (first values)) out)
                     (write-string (ascii-downcase (cddr (first values))) out))))))))
 
 (defun spacing-px (length font-size)
   "The spacing LENGTH in px for text of FONT-SIZE px (em is the font size)."
   (if (realp length)
       (coerce length 'double-float)
-      (let ((px (let ((clairn.css::*em* font-size) (clairn.css::*rem* 16d0))
+      (let ((px (let ((clairn/css/values::*em* font-size) (clairn/css/values::*rem* 16d0))
                   (handler-case (clairn.css:compute-length length) (error () 0d0)))))
         (if (realp px) (coerce px 'double-float) 0d0))))
 
@@ -531,13 +531,13 @@ texel centers at half pixels), clamped to its edges."
 
 (defun style-paint (context style)
   "The paint of STYLE with the current transform, or NIL for nothing."
-  (cond ((clairn.css::color-p style) (color-paint style 1))
+  (cond ((clairn/css/values::color-p style) (color-paint style 1))
         ((canvas-gradient-p style)
          (let ((stops (canvas-gradient-stops style)))
            (if (and stops (null (cdr stops)) (not (eq (canvas-gradient-kind style) :conic)))
                ;; one stop: its color everywhere
                (let ((stop (first stops)))
-                 (color-paint (clairn.css::make-color (second stop) (third stop) (fourth stop)
+                 (color-paint (clairn/css/values::make-color (second stop) (third stop) (fourth stop)
                                                       (fifth stop))
                               1))
                (gradient-paint style (context-transform context)))))
@@ -548,7 +548,7 @@ texel centers at half pixels), clamped to its edges."
 ;;; ---- drawing a mask
 
 (defun shadow-visible-p (state)
-  (and (plusp (clairn.css::color-a (state-shadow-color state)))
+  (and (plusp (clairn/css/values::color-a (state-shadow-color state)))
        (or (plusp (state-shadow-blur state))
            (/= 0 (state-shadow-offset-x state)) (/= 0 (state-shadow-offset-y state)))))
 
@@ -706,7 +706,7 @@ SH into DX DY DW DH."
 pictures that Clairn draws itself."
   (let ((mask (polygon-mask polygons rule (bitmap-width bitmap) (bitmap-height bitmap))))
     (when mask
-      (composite bitmap mask (color-paint (apply #'clairn.css::make-color color) 1)
+      (composite bitmap mask (color-paint (apply #'clairn/css/values::make-color color) 1)
                  :source-over 255 nil))))
 
 ;;; ---- image data
@@ -724,23 +724,23 @@ pictures that Clairn draws itself."
 or NIL when it is not one."
   (let* ((values (handler-case (clairn.css:component-values-from-string string) (error () nil)))
          (parsed (and values
-                      (not (clairn.css::contains-var-p values))
-                      (handler-case (clairn.css::parse-property-value "font" values) (error () nil)))))
+                      (not (clairn/css/properties::contains-var-p values))
+                      (handler-case (clairn/css/properties::parse-property-value "font" values) (error () nil)))))
     (flet ((value (name)
-             (cdr (assoc (clairn.css::find-prop name) parsed))))
+             (cdr (assoc (clairn/css/properties::find-prop name) parsed))))
       (let ((size (value "font-size"))
             (families (value "font-family"))
             (weight (value "font-weight"))
             (style (value "font-style")))
         (when (and parsed (consp families))
           (let ((px (cond ((keywordp size)
-                           (let ((entry (assoc size clairn.css::*font-size-keywords*)))
+                           (let ((entry (assoc size clairn/css/cascade::*font-size-keywords*)))
                              (cond (entry (* (cdr entry) 16d0))
                                    ((eq size :larger) 12d0)
                                    ((eq size :smaller) 8.333333d0)
                                    (t nil))))
-                          ((clairn.css::pct-p size) (* (clairn.css::pct-value size) 0.1d0))
-                          (t (let ((clairn.css::*em* 10d0) (clairn.css::*rem* 16d0))
+                          ((clairn/css/values::pct-p size) (* (clairn/css/values::pct-value size) 0.1d0))
+                          (t (let ((clairn/css/values::*em* 10d0) (clairn/css/values::*rem* 16d0))
                                (let ((v (handler-case (clairn.css:compute-length size) (error () nil))))
                                  (and (realp v) v)))))))
             (when (and px (>= px 0))

@@ -181,25 +181,6 @@
 
 ;;; ---- CSS: syntax, selectors, the cascade and computed styles
 
-(defsystem "clairn/css"
-  :description "CSS syntax, selectors, the cascade and computed styles"
-  :depends-on ("clairn/core")
-  :pathname "src/css/"
-  :serial t
-  :components ((:file "syntax")
-               (:file "selector")
-               (:file "values")
-               (:file "properties")
-               (:file "media")
-               (:file "vars")
-               (:file "container")
-               (:file "ua")
-               (:file "cascade")
-               (:file "animation")
-               (:file "style")
-               (:file "animation-api")
-               (:file "fontface")))
-
 (defsystem "clairn/css-tests"
   :depends-on ("clairn/css" "clairn/html")
   :pathname "tests/css/"

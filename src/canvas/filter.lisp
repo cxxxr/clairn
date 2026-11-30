@@ -15,27 +15,27 @@
 
 (defun filter-length (value em allow-negative)
   "The length VALUE in px (em relative to EM), or NIL."
-  (let ((length (handler-case (clairn.css::parse-length value allow-negative) (error () nil))))
+  (let ((length (handler-case (clairn/css/values::parse-length value allow-negative) (error () nil))))
     (and length
-         (let ((px (let ((clairn.css::*em* em) (clairn.css::*rem* 16d0))
+         (let ((px (let ((clairn/css/values::*em* em) (clairn/css/values::*rem* 16d0))
                      (handler-case (clairn.css:compute-length length) (error () nil)))))
            (and (realp px) (or allow-negative (>= px 0)) (coerce px 'double-float))))))
 
 (defun filter-amount (value)
   "The number or percentage VALUE (not negative) as a number, or NIL."
-  (cond ((clairn.css::token-number-p value)
+  (cond ((clairn/css/syntax::token-number-p value)
          (and (>= (cdr value) 0) (coerce (cdr value) 'double-float)))
-        ((clairn.css::token-percentage-p value)
+        ((clairn/css/syntax::token-percentage-p value)
          (and (>= (cdr value) 0) (/ (cdr value) 100d0)))
         (t nil)))
 
 (defun filter-angle (value)
   "The angle VALUE in degrees (a plain 0 too), or NIL."
-  (cond ((clairn.css::token-number-p value) (and (zerop (cdr value)) 0d0))
-        ((clairn.css::token-dimension-p value)
-         (let ((unit (clairn.css::keyword-of (cddr value))))
+  (cond ((clairn/css/syntax::token-number-p value) (and (zerop (cdr value)) 0d0))
+        ((clairn/css/syntax::token-dimension-p value)
+         (let ((unit (clairn/css/values::keyword-of (cddr value))))
            (and (member unit '(:deg :rad :grad :turn))
-                (clairn.css::dim-px (clairn.css::make-dim (cadr value) unit)))))
+                (clairn/css/values::dim-px (clairn/css/values::make-dim (cadr value) unit)))))
         (t nil)))
 
 (defun saturate-matrix (s)
@@ -74,9 +74,9 @@ matrix of the color, (:linear slope intercept) of the color channels,
 (nothing to do: url())."
   (cond
     ((and (consp value) (eq (car value) :url)) nil)
-    ((clairn.css::fn-p value)
-     (let* ((name (ascii-downcase (clairn.css::fn-name value)))
-            (args (remove :ws (clairn.css::fn-args value)))
+    ((clairn/css/syntax::fn-p value)
+     (let* ((name (ascii-downcase (clairn/css/syntax::fn-name value)))
+            (args (remove :ws (clairn/css/syntax::fn-args value)))
             (arg (first args)))
        (flet ((amount (default clamp)
                 (cond ((null args) default)
@@ -118,15 +118,15 @@ matrix of the color, (:linear slope intercept) of the color channels,
                           (push length lengths))
                          ((and (null color) (not (eq color :after)))
                           (let ((c (handler-case (clairn.css:parse-color a) (error () nil))))
-                            (cond ((eq c :currentcolor) (setf c (clairn.css::make-color 0 0 0 1)))
-                                  ((not (clairn.css::color-p c)) (setf ok nil c nil)))
+                            (cond ((eq c :currentcolor) (setf c (clairn/css/values::make-color 0 0 0 1)))
+                                  ((not (clairn/css/values::color-p c)) (setf ok nil c nil)))
                             ;; a color after the lengths ends them
                             (when (and c lengths (< (length lengths) 2)) (setf ok nil))
                             (setf color c)))
                          (t (setf ok nil)))))
                (setf lengths (nreverse lengths))
                (and ok (<= 2 (length lengths) 3)
-                    (list :drop-shadow (or color (clairn.css::make-color 0 0 0 1))
+                    (list :drop-shadow (or color (clairn/css/values::make-color 0 0 0 1))
                           (first lengths) (second lengths)
                           (/ (or (third lengths) 0d0) 2)))))
             (t nil))
@@ -139,7 +139,7 @@ is one (else the filter does not change)."
   (let ((values (remove :ws (handler-case (clairn.css:component-values-from-string string)
                               (error () nil)))))
     (cond ((null values) (values nil nil))
-          ((and (null (cdr values)) (clairn.css::ident-is (first values) "none"))
+          ((and (null (cdr values)) (clairn/css/syntax::ident-is (first values) "none"))
            (values nil t))
           (t
            (let ((steps '()))

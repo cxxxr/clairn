@@ -1853,7 +1853,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let* ((browser (open-live-test-browser
                    "<style>@keyframes k{to{opacity:.5}}#c::before{content:'x';animation:k 10s}#c{animation:k 1ms forwards;transition:color 1ms}</style><div id=c>c</div><script>var log=[]</script>"))
          (engine (clairn.browser:page-engine (clairn.browser:browser-page browser)))
-         (now (clairn.css::timeline-time engine)))
+         (now (clairn/css/animation::timeline-time engine)))
     (setf (clairn.css:engine-clock engine) (lambda () now))
     (browser-js browser "
 log.push(c.getAnimations().length+' '+c.getAnimations({pseudoElement:'::before'}).length+' '+c.getAnimations({pseudoElement:':before'})[0].effect.pseudoElement+' '+c.getAnimations({pseudoElement:'::after'}).length);
@@ -2479,7 +2479,7 @@ String(n)"))))
            (items (clairn.paint:paint-document boxes)))
       (flet ((position-of (test)
                (position-if (lambda (item)
-                              (some (lambda (v) (and (typep v 'clairn.css::color) (funcall test v)))
+                              (some (lambda (v) (and (typep v 'clairn/css/values::color) (funcall test v)))
                                     item))
                             items)))
         (let ((thumb (position-of (lambda (c) (= (clairn.css:color-r c) (clairn.css:color-g c) 120))))
@@ -4081,7 +4081,7 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
       (flet ((shape (kind)
                (find-if (lambda (item)
                           (and (eq (svref item 0) kind)
-                               (typep (svref item 5) 'clairn.css::color)
+                               (typep (svref item 5) 'clairn/css/values::color)
                                (= (clairn.css:color-r (svref item 5)) 255)))
                         items)))
         (let ((disc (shape :rrect)) (circle (shape :ring)) (square (shape :rect)))

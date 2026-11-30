@@ -579,8 +579,8 @@
 (deftest gradient-hints-and-color-spaces
   (flet ((text (css)
            (let ((g (clairn.css:parse-image
-                     (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
-             (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+                     (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
+             (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
     (is-equal "linear-gradient(to right in oklch, rgb(255, 0, 0), rgb(0, 0, 255))"
               (text "linear-gradient(to right in oklch, red, blue)"))
     (is-equal "linear-gradient(in hsl longer hue, rgb(255, 0, 0), 30%, rgb(0, 0, 255))"
@@ -603,8 +603,8 @@
   ;; a -webkit-radial-gradient() does not
   (flet ((text (css)
            (let ((g (clairn.css:parse-image
-                     (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
-             (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+                     (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
+             (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
     (is-equal "conic-gradient(rgb(255, 0, 0) 10deg, rgb(0, 0, 255) 180deg)"
               (text "conic-gradient(red 10deg, blue 0.5turn)"))
     (is-equal "conic-gradient(from 360deg, rgb(255, 0, 0) 0deg, 25%, rgb(0, 0, 255) 1.8deg)"
@@ -614,10 +614,10 @@
     (is-equal "-webkit-linear-gradient(top, rgb(255, 0, 0), rgb(0, 0, 255))"
               (text "-webkit-linear-gradient(in oklch, red, blue)"))
     (is-equal '(:oklch . :shorter)
-              (clairn.css::gradient-interpolation
+              (clairn/css/values::gradient-interpolation
                (clairn.css:parse-image
-                (first (clairn.css::parse-component-values
-                        (clairn.css::tokenize "-webkit-linear-gradient(left in oklch, red, blue)"))))))
+                (first (clairn/css/syntax::parse-component-values
+                        (clairn/css/syntax::tokenize "-webkit-linear-gradient(left in oklch, red, blue)"))))))
     (is-equal "-webkit-linear-gradient(left, rgb(255, 0, 0), rgb(0, 0, 255))"
               (text "-webkit-linear-gradient(left in oklch, red, blue)"))
     (is-equal "-webkit-repeating-linear-gradient(0deg, rgb(255, 0, 0), rgb(0, 0, 255) 20px)"
@@ -635,10 +635,10 @@
   ;; position and a shape and size separated by commas
   (flet ((gradient (css)
            (clairn.css:parse-image
-            (first (clairn.css::parse-component-values (clairn.css::tokenize css))))))
+            (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
     (flet ((text (css)
              (let ((g (gradient css)))
-               (and (clairn.css:gradient-p g) (clairn.css::gradient-string g)))))
+               (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
       (is-equal 90d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(0deg, red, blue)")))
       (is-equal 45d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(45deg, red, blue)")))
       (is-equal 180d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(-90deg, red, blue)")))
@@ -736,8 +736,8 @@
   (let ((d (styled "<!doctype html><div id=a style='rotate:30deg;scale:50% 2'></div><div id=b style='rotate:y 0.25turn'></div><div id=c style='rotate:1 1 0 45deg;scale:2 1 3;translate:1px 2px 3px'></div><div id=d style='rotate:bogus 1deg'></div>")))
     (flet ((fns (id)
              (let ((style (clairn.dom:element-style (clairn.dom:get-element-by-id d id))))
-               (individual-transform-functions (clairn.css::style-ref style +rotate+)
-                                               (clairn.css::style-ref style +scale+)))))
+               (individual-transform-functions (clairn/css/properties::style-ref style +rotate+)
+                                               (clairn/css/properties::style-ref style +scale+)))))
       (is-equal '((:rotate3d 0 0 1 (:deg . 30d0)) (:scale3d 0.5d0 2d0 1d0)) (fns "a"))
       (is-equal '((:rotate3d 0 1 0 (:deg . 90d0))) (fns "b"))
       (is-equal '((:rotate3d 1d0 1d0 0d0 (:deg . 45d0)) (:scale3d 2d0 1d0 3d0)) (fns "c"))
@@ -757,7 +757,7 @@
   (flet ((vars (parent &rest pairs)
            (let ((table (make-hash-table :test 'equal)))
              (loop for (k v) on pairs by #'cddr do (setf (gethash k table) v))
-             (clairn.css::make-vars table parent nil)))
+             (clairn/css/vars::make-vars table parent nil)))
          (style (vars color)
            (let ((style (make-array 3 :initial-element nil)))
              (setf (svref style 0) color (svref style 1) vars)
@@ -776,7 +776,7 @@
       (dotimes (twice 2)
         (dolist (pair pairs)
           (is-equal (equalp (car pair) (cdr pair))
-                    (clairn.css::same-style-p (car pair) (cdr pair))))))))
+                    (clairn/css/vars::same-style-p (car pair) (cdr pair))))))))
 
 ;;; ---- namespaces and XML documents (#272)
 

@@ -22,28 +22,67 @@
 ;;;;
 ;;;; Times are double-floats (ms); "forever" is +FOREVER+ (no infinities).
 
-(in-package :clairn.css)
-
-(export '(anim anim-p anim-id anim-kind anim-target anim-name anim-property
-          anim-engine anim-duration anim-delay anim-end-delay anim-iterations
-          anim-iteration-start anim-direction anim-fill anim-easing anim-rate
-          anim-start-time anim-hold-time anim-frames
-          timeline-time engine-animations engine-animation-hook engine-animations-live
-          engine-time-origin engine-clock engine-animation-ids
-          parse-easing easing-string apply-easing +forever+
-          make-script-animation set-animation-frames set-animation-timing
-          animation-play animation-pause animation-finish animation-cancel
-          animation-make-pending animation-persist anim-pending anim-replace-state anim-pseudo
-          animation-reverse animation-set-rate animation-set-current-time
-          animation-set-start-time animation-current-time animation-play-state
-          animation-computed-timing animation-relevant-p animation-effect-end
-          element-animations document-animations animation-by-id anim-scripted
-          anim-markup anim-timing-overrides anim-time-offset animation-set-timeline
-          animation-keyframes-for-script animation-current-values
-          keyframes-rule-p keyframe-rule-p keyframe-rules keyframes-rule-name
-          keyframe-rule-percentages keyframe-rule-key-text set-keyframe-rule-key
-          keyframe-key-percentages parse-keyframe-rule
-          update-animations interpolate-property scroll-timeline-changes))
+(defpackage :clairn/css/animation
+  (:use :cl :clairn.util)
+  (:import-from :clairn.dom)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:token-percentage-p
+                #:parse-component-values #:component-values-from-string #:split-on-comma
+                #:split-on-ws #:stylesheet-rules #:stylesheet-url #:stylesheet-referrer
+                #:stylesheet-tokens #:rule #:rule-sheet #:rule-parent #:decl-name #:decl-value
+                #:decl-important #:decl-text #:style-rule-p #:style-rule-selector-tokens
+                #:style-rule-selectors #:style-rule-%declarations #:at-rule-p #:at-rule-name
+                #:at-rule-prelude #:at-rule-rules #:at-rule-body #:parse-rule-list
+                #:style-rule-declarations #:parse-stylesheet)
+  (:import-from :clairn/css/values #:make-pct #:pct-p #:pct-value #:make-calc #:calc-p #:calc-tree
+                #:make-color #:color-p #:color-r #:color-g #:color-b #:color-a #:*url-referrer*
+                #:+transparent+ #:*base-url* #:*em* #:*rem* #:*vw* #:*vh* #:clamp-byte #:format-px)
+  (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:*aliases* #:find-prop
+                #:+custom-properties+ #:pending #:single #:parse-easing #:+display+ #:+z-index+
+                #:+visibility+ #:+opacity+ #:+color+ #:+font-size+ #:+direction+ #:+writing-mode+
+                #:+text-shadow+ #:+order+ #:+box-shadow+ #:+transform+ #:+content+
+                #:+column-count+ #:+transition-property+ #:+transition-duration+
+                #:+transition-delay+ #:+transition-timing-function+ #:+transition-behavior+
+                #:+animation-name+ #:+animation-duration+ #:+animation-delay+
+                #:+animation-iteration-count+ #:+animation-direction+ #:+animation-fill-mode+
+                #:+animation-play-state+ #:+animation-timing-function+ #:+animation-composition+
+                #:+animation-timeline+ #:+animation-range-start+ #:+animation-range-end+
+                #:+content-visibility+ #:+fill-opacity+ #:+stroke-opacity+ #:+-clairn-generation+
+                #:+prop-count+ #:*props* #:shorthand-longhands #:expand-declaration
+                #:logical-property-name-p #:logical-longhand-name #:logical-physical-prop)
+  (:import-from :clairn/css/vars #:registered-syntax #:registered-text-values #:registered-compute
+                #:registered-value-text #:vars #:lookup-var #:make-element-vars)
+  (:import-from :clairn/css/cascade #:entry #:index-keyframes #:engine-width #:engine-height
+                #:engine-root-font-size #:engine-generation #:engine-animations
+                #:engine-animation-ids #:engine-animation-hook #:engine-animations-live
+                #:engine-time-origin #:engine-clock #:engine-scroll-progress
+                #:engine-keyframes-cache #:*animated-custom-properties* #:*before-change-style*
+                #:ensure-index #:*shadow-scope-index* #:registered-properties
+                #:cascade-and-compute #:flat-tree-parent)
+  (:export #:+forever+ #:forever-p #:dfloat #:apply-easing #:easing-from-string #:make-keyframe
+           #:keyframe-offset #:keyframe-easing #:keyframe-logical #:note-logical-pairs
+           #:keyframe-decls-for #:keyframes-rule-name #:keyframe-key-percentages
+           #:keyframe-rule-percentages #:keyframe-rule-key-text #:set-keyframe-rule-key
+           #:keyframes-rule-p #:keyframe-rule-p #:keyframe-rules #:parse-keyframe-rule
+           #:interpolate-property #:resolve-current-color #:anim #:anim-p #:anim-id #:anim-kind
+           #:anim-engine #:anim-target #:anim-pseudo #:anim-name #:anim-position #:anim-frames
+           #:anim-keyframe-easing #:anim-property #:anim-from #:anim-to #:anim-delay
+           #:anim-end-delay #:anim-duration #:anim-iterations #:anim-iteration-start
+           #:anim-direction #:anim-fill #:anim-easing #:anim-start-time #:anim-hold-time
+           #:anim-rate #:anim-pending #:anim-composite #:anim-timeline #:anim-time-offset
+           #:anim-replace-state #:anim-cache #:anim-last-phase #:anim-last-iteration
+           #:anim-last-sample #:anim-finish-notified #:anim-scripted #:anim-markup
+           #:anim-timing-overrides #:anim-class #:timeline-time #:progress-timeline-p
+           #:animation-by-id #:new-anim #:anim-active-duration #:animation-effect-end
+           #:animation-current-time #:animation-play-state #:anim-timing #:anim-sample-key
+           #:all-element-anims #:element-anims #:unregister-anim #:*pending-animation-events*
+           #:cancel-anim #:forget-anim #:discrete-index-p* #:custom-transition-text
+           #:pseudo-element-absent-p #:animated-element-p #:animate-element-style #:animation-play
+           #:animation-pause #:animation-finish #:animation-make-pending #:resolve-pending
+           #:animation-persist #:animation-cancel #:animation-reverse #:animation-set-rate
+           #:animation-set-current-time #:animation-set-start-time #:animation-set-timeline
+           #:animation-computed-timing #:animation-relevant-p))
+(in-package :clairn/css/animation)
 
 (defparameter +forever+ 1d100 "An unending time or iteration count.")
 
@@ -154,7 +193,6 @@ BEFORE: the before flag of the step functions."
   "The easing function of the CSS text STRING, or NIL when it is not one."
   (let ((values (split-on-ws (component-values-from-string string))))
     (and values (null (rest values)) (parse-easing (first values)))))
-(export 'easing-from-string)
 
 ;;; ---- @keyframes
 
@@ -173,7 +211,6 @@ NAME expanded to the (PROP . value) PAIRS."
     (setf logical (remove (car pair) logical :key #'car))
     (let ((longhand (and (logical-property-name-p name) (logical-longhand-name (car pair)))))
       (when longhand (push (cons (car pair) longhand) logical)))))
-(export 'note-logical-pairs)
 
 (defun keyframe-decls-for (kf style)
   "The (PROP . value) entries of KF for an element of the computed STYLE:

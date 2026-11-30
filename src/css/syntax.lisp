@@ -15,29 +15,26 @@
 ;;;; tokens above, except that blocks and functions are grouped:
 ;;;;   (:block #\{ . values)    (:fn "name" . values)
 
-(defpackage :clairn.css
+(defpackage :clairn/css/syntax
   (:use :cl :clairn.util)
-  (:export
-   ;; tokens and component values
-   #:tokenize #:parse-component-values #:component-values-from-string
-   #:ident-p #:ident-name #:ident-is #:serialize-tokens #:serialize-component-values
-   #:strip-ws #:split-on-comma #:split-on-ws #:fn-p #:fn-name #:fn-args
-   #:token-number-p #:token-dimension-p #:token-percentage-p
-   ;; style sheets
-   #:stylesheet #:make-stylesheet #:stylesheet-rules #:stylesheet-url #:stylesheet-origin
-   #:stylesheet-referrer
-   #:stylesheet-tokens #:stylesheet-disabled #:stylesheet-media #:stylesheet-owner
-   #:stylesheet-data #:style-rule-body #:at-rule-body
-   #:parse-stylesheet #:parse-declaration-list
-   #:rule #:style-rule #:style-rule-p #:style-rule-selectors #:style-rule-selector-tokens
-   #:style-rule-declarations #:style-rule-children #:style-rule-parent
-   #:at-rule #:at-rule-p #:at-rule-name #:at-rule-prelude #:at-rule-rules
-   #:at-rule-declarations #:at-rule-has-block #:rule-sheet #:rule-order
-   #:decl #:make-decl #:decl-name #:decl-value #:decl-text
-   #:decl-important #:decl-parsed
-   #:css-escape-ident))
-
-(in-package :clairn.css)
+  (:import-from :clairn.stages)
+  (:import-from :clairn/url)
+  (:export #:name-char-p #:css-whitespace-p #:tokenize #:parse-css-float #:ident-p #:ident-name
+           #:ident-is #:fn-p #:fn-name #:fn-args #:token-number-p #:token-percentage-p
+           #:token-dimension-p #:parse-component-values #:component-values-from-string #:strip-ws
+           #:split-on-comma #:split-on-ws #:css-escape-ident #:serialize-number #:serialize-string
+           #:serialize-component-values #:serialize-tokens #:stylesheet #:make-stylesheet
+           #:stylesheet-rules #:stylesheet-url #:stylesheet-referrer #:stylesheet-origin
+           #:stylesheet-tokens #:stylesheet-disabled #:stylesheet-media #:stylesheet-owner
+           #:stylesheet-data #:rule #:rule-sheet #:rule-parent #:rule-order #:decl #:make-decl
+           #:decl-name #:decl-value #:decl-important #:decl-text #:decl-parsed #:style-rule
+           #:style-rule-p #:style-rule-parent #:style-rule-selector-tokens #:style-rule-selectors
+           #:style-rule-body #:style-rule-%declarations #:style-rule-has-nested #:at-rule
+           #:at-rule-p #:at-rule-name #:at-rule-prelude #:at-rule-prelude-texts
+           #:at-rule-has-block #:at-rule-rules #:at-rule-body #:parse-rule-list
+           #:style-rule-children #:style-rule-declarations #:at-rule-declarations
+           #:parse-stylesheet #:parse-declaration-list))
+(in-package :clairn/css/syntax)
 
 ;;; ---- tokenizer
 

@@ -1,7 +1,26 @@
 ;;;; Custom properties and var(): the custom properties of an element and
 ;;;; the substitution of var() in the values of properties.
 
-(in-package :clairn.css)
+(defpackage :clairn/css/vars
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css/syntax #:tokenize #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name
+                #:fn-args #:token-percentage-p #:token-dimension-p #:parse-component-values
+                #:strip-ws #:split-on-comma #:split-on-ws #:serialize-component-values #:rule
+                #:decl #:decl-name #:decl-value #:at-rule-prelude #:at-rule-declarations)
+  (:import-from :clairn/css/values #:make-dim #:pct #:pct-p #:pct-value #:calc-p #:calc-tree
+                #:color-p #:keyword-of #:*angle-units* #:*time-units* #:parse-length
+                #:parse-length-percentage #:parse-number-value #:*em* #:*rem* #:*vw* #:*vh*
+                #:dim-px #:eval-calc-tree #:compute-length #:parse-color #:color-string
+                #:format-px)
+  (:import-from :clairn/css/properties #:+custom-properties+ #:style-ref #:p-transform
+                #:transform-list-string #:contains-var-p)
+  (:export #:registered-property-p #:registered-name #:registered-syntax #:registered-inherits
+           #:registered-initial #:registered-initial-text #:build-registered-property
+           #:parse-property-rule #:registered-text-values #:registered-compute
+           #:registered-value-text #:vars #:lookup-var #:substitute-vars #:make-element-vars
+           #:compute-registered-vars #:same-style-p #:style-custom-property
+           #:style-custom-property-text #:substitute-var-text #:style-custom-property-source-text))
+(in-package :clairn/css/vars)
 
 ;;; ---- custom properties and var()
 
@@ -500,8 +519,6 @@ known (not set, or made with var())."
                               (let ((text (gethash name (vars-texts vars))))
                                 (and (stringp text) text))))))
              (setf vars (vars-parent vars)))))
-(export '(style-custom-property-text style-custom-property-source-text
-          build-registered-property registered-property-p registered-name))
 
 ;;; The text of a custom property with var() replaced, as Chrome keeps it
 ;;; (the container queries' style() compare it): the text as written, with
