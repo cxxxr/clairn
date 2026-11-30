@@ -456,3 +456,57 @@ sequence), in visual order (left to right)."
                                   (setf i j))
                                 (incf i)))))))
     order))
+
+;;; ---- drawing right-to-left text
+
+(defun rtl-runs (string start end)
+  "Cut STRING[START,END), text at a right-to-left level, into runs for
+drawing: a list of (START END STRONG), where STRONG runs (right-to-left
+letters and their marks) are drawn right to left by the font's shaping,
+and the others (spaces, punctuation) must be reversed (REVERSED-RUN)."
+  (let ((runs '()) (run-start start) (run-strong nil))
+    (loop for i from start below end
+          do (let* ((c (bidi-class (char-code (char string i))))
+                    (strong (cond ((or (= c +bc-r+) (= c +bc-al+)) t)
+                                  ((or (= c +bc-nsm+) (= c +bc-bn+)) (if (= i start) nil run-strong))
+                                  (t nil))))
+               (when (and (> i run-start) (not (eq strong run-strong)))
+                 (push (list run-start i run-strong) runs)
+                 (setf run-start i))
+               (setf run-strong strong)))
+    (when (> end run-start)
+      (push (list run-start end run-strong) runs))
+    (nreverse runs)))
+
+(defun reversed-run (string start end)
+  "STRING[START,END) in reverse order, with the mirrored glyphs of
+characters that have them (a bracket faces the other way); a mark stays
+after its base."
+  (let ((out (make-string (- end start))) (o 0) (i (1- end)))
+    (loop while (>= i start)
+          do (let ((base i))
+               ;; the marks after the base character
+               (loop while (and (> base start)
+                                (= (bidi-class (char-code (char string base))) +bc-nsm+))
+                     do (decf base))
+               (loop for j from base to i
+                     do (let* ((code (char-code (char string j)))
+                               (mirror (and (= j base) (bidi-mirror code))))
+                          (setf (char out o) (if mirror (code-char mirror) (char string j)))
+                          (incf o)))
+               (setf i (1- base))))
+    out))
+
+(defun visual-string (string paragraph-level)
+  "STRING (one line) in visual order in a paragraph of PARAGRAPH-LEVEL,
+with the characters at right-to-left levels mirrored.  For short text
+drawn on its own, such as a list marker."
+  (let* ((codes (map 'vector #'char-code string))
+         (levels (bidi-levels codes paragraph-level))
+         (order (bidi-visual-order levels))
+         (out (make-string (length string))))
+    (dotimes (k (length string) out)
+      (let* ((i (svref order k))
+             (code (svref codes i))
+             (mirror (and (oddp (svref levels i)) (bidi-mirror code))))
+        (setf (char out k) (code-char (or mirror code)))))))

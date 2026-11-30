@@ -157,14 +157,27 @@ block whose content box spans LEFT..RIGHT (BFC coordinates)."
         (scan (fc-right fctx))))
     best))
 
+(defun physical-side (value box)
+  "VALUE of float or clear on BOX with inline-start and inline-end made
+:LEFT or :RIGHT by the direction of BOX's containing block."
+  (if (member value '(:inline-start :inline-end))
+      (let* ((parent (box-parent box))
+             (rtl (eq (sref (if (and parent (box-style parent))
+                                (box-style parent)
+                                (box-style box))
+                            +direction+)
+                      :rtl)))
+        (if (eq (eq value :inline-start) (not rtl)) :left :right))
+      value))
+
 (defun clear-y (fctx clear y)
   "Y moved below the floats that CLEAR names."
   (when (and fctx (not (eq clear :none)))
     (flet ((below (list)
              (dolist (f list)
                (when (> (fourth f) y) (setf y (fourth f))))))
-      (when (member clear '(:left :both :inline-start)) (below (fc-left fctx)))
-      (when (member clear '(:right :both :inline-end)) (below (fc-right fctx)))))
+      (when (member clear '(:left :both)) (below (fc-left fctx)))
+      (when (member clear '(:right :both)) (below (fc-right fctx)))))
   y)
 
 (defun floats-bottom (fctx)
@@ -193,11 +206,11 @@ band BFC-LEFT..BFC-RIGHT and record it in FCTX.  The box's position is set
 relative to its container, whose content box origin is at
 CONTAINER-BFC-X, CONTAINER-BFC-Y."
   (let* ((style (box-style box))
-         (side (if (member (sref style +float+) '(:right :inline-end)) :right :left))
+         (side (if (eq (physical-side (sref style +float+) box) :right) :right :left))
          (width (+ (box-width box) (box-margin-left box) (box-margin-right box)))
          (height (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))
          (y (max y (fc-last-y fctx)))
-         (y (clear-y fctx (sref style +clear+) y)))
+         (y (clear-y fctx (physical-side (sref style +clear+) box) y)))
     (multiple-value-bind (fy left right)
         (fit-beside-floats fctx y width (max height 0.01d0) bfc-left bfc-right)
       (let ((x (if (eq side :left) left (- right width))))
@@ -393,13 +406,18 @@ flow (CSS 2.1, 10.3.3).  The edges must have been resolved."
            ;; (-webkit-center and <center>)
            (let* ((parent (box-parent box))
                   (align (and parent (box-style parent)
-                              (sref (box-style parent) +text-align+))))
-             (when (> free 0)
-               (case align
-                 (:-webkit-center (setf (box-margin-left box)
-                                        (+ (box-margin-left box) (/ free 2))))
-                 (:-webkit-right (setf (box-margin-left box)
-                                       (+ (box-margin-left box) free))))))))))
+                              (sref (box-style parent) +text-align+)))
+                  (rtl (and parent (box-style parent)
+                            (eq (sref (box-style parent) +direction+) :rtl))))
+             (cond ((and (> free 0) (eq align :-webkit-center))
+                    (setf (box-margin-left box) (+ (box-margin-left box) (/ free 2))))
+                   ((and (> free 0) (eq align :-webkit-right))
+                    (setf (box-margin-left box) (+ (box-margin-left box) free)))
+                   ((and (> free 0) (eq align :-webkit-left)))
+                   ;; in a right-to-left container the left margin gives
+                   ;; way: the box is against the right edge
+                   (rtl
+                    (setf (box-margin-left box) (+ (box-margin-left box) free)))))))))
 
 (defun layout-block-level (box cb-width cb-height fctx bfc-x bfc-y)
   "Lay out the block-level BOX, whose border box's top is at BFC-Y and
@@ -566,7 +584,11 @@ Returns the height of the content."
         ((getf (box-plist child) :rendered-legend))   ; on the border of a fieldset
         ((member (sref (box-style child) +position+) '(:absolute :fixed))
          (note-positioned child (+ content-x 0d0)
-                          (+ content-y y (margin-value pending))))
+                          (+ content-y y (margin-value pending)))
+         ;; right to left: the box would be against the right edge
+         (when (eq (sref (box-style box) +direction+) :rtl)
+           (setf (getf (box-plist child) :static-alignment)
+                 (list :end :start content-width nil))))
         ((not (eq (sref (box-style child) +float+) :none))
          (layout-float child content-width definite-height)
          (place-float child fctx (+ cy y (if at-top 0d0 (margin-value pending)))
@@ -574,7 +596,7 @@ Returns the height of the content."
                       (- cx content-x) (- cy content-y)))
         (t
          (let* ((style (box-style child))
-                (clear (sref style +clear+))
+                (clear (physical-side (sref style +clear+) child))
                 (top (collapsed-top-margin child content-width (and at-top quirky)))
                 (offset (if (and at-top collapse-top)
                             0d0
@@ -715,7 +737,8 @@ its height."
 ;;; ---- list markers
 
 (defun place-outside-marker (box)
-  "Position the outside marker of the list item BOX left of its first line."
+  "Position the outside marker of the list item BOX left of its first line
+(right of it when the item is right to left)."
   (let ((marker (find :marker (box-children box) :key #'box-kind)))
     (when (and marker (not (getf (box-plist marker) :inside)))
       (let* ((style (box-style marker))
@@ -730,7 +753,9 @@ its height."
               (box-width marker) width
               (box-height marker) (+ (clairn.platform:font-ascent font)
                                      (clairn.platform:font-descent font))
-              (box-x marker) (- (box-content-x box) width)
+              (box-x marker) (if (eq (sref (box-style box) +direction+) :rtl)
+                                 (+ (box-content-x box) (box-content-width box))
+                                 (- (box-content-x box) width))
               (box-y marker) (- baseline (clairn.platform:font-ascent font))
               (box-baseline marker) (clairn.platform:font-ascent font))))))
 

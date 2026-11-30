@@ -742,7 +742,8 @@ result are those of LAYOUT-FLEX-CONTENTS."
          (cols (grid-cols grid)) (rows (grid-rows grid))
          (col-gap (grid-col-gap grid)) (row-gap (grid-row-gap grid))
          (justify-content (sref style +justify-content+))
-         (align-content (sref style +align-content+)))
+         (align-content (sref style +align-content+))
+         (rtl (eq (sref style +direction+) :rtl)))
     (setf (box-lines box) '()
           (box-baseline box) nil)
     ;; columns
@@ -826,7 +827,9 @@ result are those of LAYOUT-FLEX-CONTENTS."
                         (t (setf dx (case justify
                                       (:center (/ free-x 2))
                                       (:end free-x)
-                                      (t 0d0)))))
+                                      (t 0d0)))
+                           ;; right to left: start is on the right
+                           (when rtl (setf dx (- free-x dx)))))
                   (cond ((or mt-auto mb-auto)
                          (when (> free-y 0)
                            (cond ((and mt-auto mb-auto)
@@ -839,7 +842,10 @@ result are those of LAYOUT-FLEX-CONTENTS."
                                       (t 0d0)))))
                   (setf (box-margin-left child) (gi-ml gi) (box-margin-right child) (gi-mr gi)
                         (box-margin-top child) (gi-mt gi) (box-margin-bottom child) (gi-mb gi)
-                        (box-x child) (+ (box-content-x box) area-x dx (gi-ml gi))
+                        (box-x child) (+ (box-content-x box)
+                                         ;; right to left: the first column is on the right
+                                         (if rtl (- content-width area-x area-width) area-x)
+                                         dx (gi-ml gi))
                         (box-y child) (+ (box-content-y box) area-y dy (gi-mt gi)))))))))
       ;; absolutely positioned children: the static position is that of
       ;; an item whose area is the padding box
@@ -854,7 +860,10 @@ result are those of LAYOUT-FLEX-CONTENTS."
                        ((:end :flex-end) :end)
                        (t :start)))))
             (setf (getf (box-plist child) :static-alignment)
-                  (list (mode +justify-self+ +justify-items+) (mode +align-self+ +align-items+)
+                  (list (let ((h (mode +justify-self+ +justify-items+)))
+                          ;; right to left: start is on the right
+                          (if rtl (case h (:start :end) (:end :start) (t h)) h))
+                        (mode +align-self+ +align-items+)
                         (+ content-width (box-padding-left box) (box-padding-right box))
                         (+ container-height (box-padding-top box)
                            (box-padding-bottom box)))))))

@@ -257,6 +257,10 @@ absolutely positioned CHILD of the flex container BOX."
                     (:end :end)
                     (:start :start)
                     (t (if wrap-reverse :end :start))))))
+    ;; right to left: the horizontal start is on the right
+    (when (eq (sref style +direction+) :rtl)
+      (flet ((flip (mode) (case mode (:start :end) (:end :start) (t mode))))
+        (if row (setf main (flip main)) (setf cross (flip cross)))))
     (if row (values main cross) (values cross main))))
 
 (defun gap-px (value basis)
@@ -608,6 +612,11 @@ of the content."
          (wrap (sref style +flex-wrap+))
          (multi (not (eq wrap :nowrap)))
          (wrap-reverse (eq wrap :wrap-reverse))
+         ;; right to left: a row starts on the right, and the columns
+         ;; are put from the right
+         (rtl (eq (sref style +direction+) :rtl))
+         (flip-main (if (and row rtl) (not main-reverse) main-reverse))
+         (flip-cross (if (and (not row) rtl) (not wrap-reverse) wrap-reverse))
          (main-gap (gap-px (sref style (if row +column-gap+ +row-gap+))
                            (if row content-width definite-height)))
          (cross-gap (gap-px (sref style (if row +row-gap+ +column-gap+))
@@ -780,11 +789,11 @@ of the content."
           (let* ((child (fi-box fi))
                  (outer-main (fi-outer-target fi row))
                  (outer-cross (+ (fi-cross fi) (fi-cross-margins fi row)))
-                 (main (if main-reverse
+                 (main (if flip-main
                            (- inner-main (fi-main-pos fi) outer-main)
                            (fi-main-pos fi)))
                  (cross (let ((c (+ (fl-pos line) (fi-cross-pos fi))))
-                          (if wrap-reverse
+                          (if flip-cross
                               (- container-cross c outer-cross)
                               c))))
             (setf (box-margin-left child) (fi-ml fi) (box-margin-right child) (fi-mr fi)

@@ -1,12 +1,16 @@
 ;;;; Tests of right-to-left text: the dir attribute, direction, the
 ;;;; logical properties and the placement of right-to-left lines.
+;;;; SBCL only: the pages are laid out, which needs the fonts of the host
+;;;; canvas, and Node (scripts/test-clysm) has none.
 
 (in-package :clairn.browser.tests)
 
+#-clysm
 (defun computed (browser id property)
   (browser-js browser (format nil "getComputedStyle(document.getElementById('~A')).~A"
                               id property)))
 
+#-clysm
 (deftest logical-properties-follow-direction
   (let ((browser (open-test-browser
                   "<meta charset=utf-8>
@@ -29,6 +33,7 @@
     (is-equal "40px" (computed browser "u" "paddingRight"))
     (is-equal "0px" (computed browser "u" "paddingLeft"))))
 
+#-clysm
 (deftest dir-auto-takes-the-first-strong-character
   (let ((browser (open-test-browser
                   "<meta charset=utf-8>
@@ -47,3 +52,26 @@
     (is-equal "isolate" (computed browser "a" "unicodeBidi"))
     (is-equal "6" (browser-js browser "document.querySelectorAll(':dir(rtl)').length"))
     (is-equal "true" (browser-js browser "f.matches(':dir(rtl)') && b.matches(':dir(ltr)')"))))
+
+#-clysm
+(defun left-of (browser id)
+  (browser-js browser (format nil "Math.round(document.getElementById('~A').getBoundingClientRect().left)" id)))
+
+#-clysm
+(deftest right-to-left-boxes-start-on-the-right
+  ;; (the viewport is 800 wide)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0' dir=rtl>
+<div id=a style='width:100px;height:5px;margin-left:30px'></div>
+<div style='width:400px'><div id=b style='float:inline-start;width:50px;height:5px'></div></div>
+<div style='display:flex;width:300px'><div id=c style='width:50px;height:5px'></div><div id=d style='width:60px;height:5px'></div></div>
+<table style='width:300px;border-spacing:0'><tr><td id=e style='padding:0'>a</td><td id=f style='padding:0'>b</td></tr></table>
+<p style='width:300px'><span id=g>abc</span> <span id=h>שלום</span></p>")))
+    ;; an over-constrained block is against the right edge
+    (is-equal "700" (left-of browser "a"))
+    (is-equal "750" (left-of browser "b"))
+    ;; a flex row, table columns and the text of a line run from the right
+    (is-equal "750" (left-of browser "c"))
+    (is-equal "690" (left-of browser "d"))
+    (is (< (parse-integer (left-of browser "f")) (parse-integer (left-of browser "e"))))
+    (is (< (parse-integer (left-of browser "h")) (parse-integer (left-of browser "g"))))))

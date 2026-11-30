@@ -23,7 +23,9 @@
   (trim nil)
   ;; of the hyphen shown where a line breaks at a soft hyphen: the string
   ;; drawn (START = END)
-  (text nil))
+  (text nil)
+  ;; of a text or atomic part: its bidi embedding level
+  (level 0 :type fixnum))
 
 (defstruct (segment (:conc-name seg-))
   (kind :word :type keyword) ; :word :space :break :float :positioned :block :marker
@@ -250,8 +252,12 @@ begin with that text, in the next word."
   "Resolve the edges of the inline BOX; returns the widths of its start
 and end edges (margin + border + padding)."
   (resolve-edges box cb-width)
-  (values (+ (box-margin-left box) (box-border-left box) (box-padding-left box))
-          (+ (box-margin-right box) (box-border-right box) (box-padding-right box))))
+  (let ((left (+ (box-margin-left box) (box-border-left box) (box-padding-left box)))
+        (right (+ (box-margin-right box) (box-border-right box) (box-padding-right box))))
+    ;; (a right-to-left box starts on the right)
+    (if (eq (sref (box-style box) +direction+) :rtl)
+        (values right left)
+        (values left right))))
 
 (defun collect-text (box)
   "Cut the text of the text BOX into parts and segments, collapsing
@@ -499,7 +505,128 @@ white space as its white-space property says."
     (dolist (child (box-children box))
       (collect-inline-child child cb-width))
     (flush-word)
-    (nreverse *segments*)))
+    (assign-bidi-levels box (nreverse *segments*))))
+
+;;; ---- bidi levels
+
+(defun bidi-controls (style)
+  "The code points that open and close (two values) the embedding or
+isolate that unicode-bidi in STYLE makes, as UAX #9 does with controls."
+  (let ((rtl (eq (sref style +direction+) :rtl)))
+    (case (sref style +unicode-bidi+)
+      (:embed (values (list (if rtl #x202B #x202A)) (list #x202C)))
+      (:isolate (values (list (if rtl #x2067 #x2066)) (list #x2069)))
+      (:bidi-override (values (list (if rtl #x202E #x202D)) (list #x202C)))
+      (:isolate-override (values (list (if rtl #x2067 #x2066) (if rtl #x202E #x202D))
+                                 (list #x202C #x2069)))
+      (:plaintext (values (list #x2068) (list #x2069)))
+      (t (values nil nil)))))
+
+(defun assign-bidi-levels (container segments)
+  "Give the text and atomic parts of SEGMENTS (the inline content of the
+block container CONTAINER) their bidi embedding levels, splitting the text
+parts where the level changes.  Notes the paragraph level in CONTAINER's
+plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
+  (let* ((style (box-style container))
+         (rtl (eq (sref style +direction+) :rtl))
+         (unicode-bidi (sref style +unicode-bidi+))
+         (need (or rtl (not (eq unicode-bidi :normal))))
+         (codes (make-array 64 :adjustable t :fill-pointer 0))
+         (entries '())          ; (part . index of its first code), newest first
+         (controlled '()))      ; inline boxes open with controls, innermost first
+    (setf (getf (box-plist container) :bidi-level) nil)
+    (flet ((add (code) (vector-push-extend code codes)))
+      (when (member unicode-bidi '(:bidi-override :isolate-override))
+        (add (if rtl #x202E #x202D)))
+      (dolist (segment segments)
+        (case (seg-kind segment)
+          ((:word :space :tab)
+           (dolist (part (seg-parts segment))
+             (push (cons part (fill-pointer codes)) entries)
+             (ecase (part-kind part)
+               (:text
+                (if (eq (seg-kind segment) :tab)
+                    (add 9)
+                    (let ((text (box-text (part-box part))))
+                      (when text
+                        (loop for i from (part-start part) below (part-end part)
+                              do (add (char-code (char text i))))))))
+               (:open
+                (let ((open (bidi-controls (box-style (part-box part)))))
+                  ;; (its start edge is on the right)
+                  (when (eq (sref (box-style (part-box part)) +direction+) :rtl)
+                    (setf need t))
+                  (when open
+                    (setf need t)
+                    (push (part-box part) controlled)
+                    (mapc #'add open))))
+               (:close
+                (when (member (part-box part) controlled)
+                  (setf controlled (remove (part-box part) controlled))
+                  (mapc #'add (nth-value 1 (bidi-controls (box-style (part-box part)))))))
+               (:atomic (add #xFFFC)))))
+          ((:break :block)
+           ;; a paragraph separator: the embeddings are closed before it and
+           ;; opened again after it (as in Chrome)
+           (dolist (box controlled)
+             (mapc #'add (nth-value 1 (bidi-controls (box-style box)))))
+           (add #x2029)
+           (dolist (box (reverse controlled))
+             (mapc #'add (bidi-controls (box-style box))))))))
+    (when (or need (bidi-may-need-levels-p codes))
+      (multiple-value-bind (levels paragraph-levels)
+          (bidi-levels codes (if (eq unicode-bidi :plaintext) nil (if rtl 1 0)))
+        (setf (getf (box-plist container) :bidi-level)
+              (if (plusp (length paragraph-levels)) (svref paragraph-levels 0) (if rtl 1 0)))
+        (let ((split (make-hash-table :test 'eq)))
+          (dolist (entry entries)
+            (let ((part (car entry)) (index (cdr entry)))
+              (case (part-kind part)
+                (:atomic (setf (part-level part) (svref levels index)))
+                (:text
+                 (let ((n (- (part-end part) (part-start part))))
+                   (cond
+                     ((or (part-text part) (<= n 1)
+                          (null (box-text (part-box part))))
+                      (when (< index (length levels))
+                        (setf (part-level part) (svref levels index))))
+                     ((loop for i from 1 below n
+                            always (= (svref levels (+ index i)) (svref levels index)))
+                      (setf (part-level part) (svref levels index)))
+                     (t
+                      ;; pieces of one level each
+                      (let* ((box (part-box part))
+                             (font (box-font box))
+                             (text (box-text box))
+                             (letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
+                             (pieces '())
+                             (start (part-start part)))
+                        (loop for i from 1 to n
+                              do (when (or (= i n)
+                                           (/= (svref levels (+ index i))
+                                               (svref levels (+ index i -1))))
+                                   (let* ((end (+ (part-start part) i))
+                                          (piece (make-part
+                                                  :text box start end
+                                                  (+ (clairn.platform:text-width
+                                                      font text start end)
+                                                     (* letter-spacing (- end start))))))
+                                     (setf (part-level piece) (svref levels (+ index i -1))
+                                           (part-ascent piece) (part-ascent part)
+                                           (part-descent piece) (part-descent part))
+                                     (push piece pieces)
+                                     (setf start end))))
+                        (setf (gethash part split) (nreverse pieces))))))))))
+          (when (plusp (hash-table-count split))
+            (dolist (segment segments)
+              (when (some (lambda (p) (gethash p split)) (seg-parts segment))
+                (setf (seg-parts segment)
+                      (loop for p in (seg-parts segment)
+                            append (or (gethash p split) (list p))))
+                (setf (seg-width segment)
+                      (let ((w 0d0))
+                        (dolist (p (seg-parts segment) w) (incf w (part-width p))))))))))))
+  segments)
 
 ;;; ---- atomic inlines
 
@@ -758,6 +885,8 @@ Returns the two pieces, or NIL when not even one character fits."
                                    (- (part-width part)
                                       (clairn.platform:text-width font text start end)
                                       (* letter-spacing (- end start)))))))
+               (setf (part-level first-piece) (part-level part)
+                     (part-level second-piece) (part-level part))
                (push first-piece head)
                (setf rest (if (< cut (part-end part))
                               (cons second-piece (rest rest))
@@ -821,7 +950,8 @@ hyphen part to show after it at the end of a line, or NIL."
                    (part (make-part :text box end end
                                     (+ (clairn.platform:text-width font hyphen)
                                        (px (sref (box-style box) +letter-spacing+) 0d0)))))
-              (setf (part-text part) hyphen)
+              (setf (part-text part) hyphen
+                    (part-level part) (part-level text))
               part)))))))
 
 (defun build-lines (box segments content-width fctx definite-height cx cy
@@ -1055,6 +1185,99 @@ down to a whole px (as Chrome does it)."
   "The part of the leading (2 x HALF) under the glyphs: the rest."
   (- (* 2 half) (ffloor half)))
 
+;;; ---- reordering a line (UAX #9 L2)
+
+;;; A BUNIT is a piece of a line that is reordered as a whole: a text or
+;;; atomic fragment, a tab (WIDTH px), or the place where an inline box
+;;; begins on the line (ANCHOR; it makes the box have a place even when it
+;;; is empty).
+(defstruct bunit
+  (frag nil)
+  (anchor nil)
+  (width 0d0 :type double-float)
+  (level nil)
+  (boxes '()))                  ; the inline boxes it is in, innermost first
+
+(defun whitespace-unit-p (unit)
+  (let ((frag (bunit-frag unit)))
+    (cond ((null frag) (null (bunit-anchor unit)))     ; a tab
+          ((not (eq (frag-kind frag) :text)) nil)
+          (t (let ((text (box-text (frag-box frag))))
+               (or (null text)
+                   (loop for i from (frag-start frag) below (frag-end frag)
+                         always (member (char text i) '(#\Space #\Tab)))))))))
+
+(defun reorder-line (units frags paragraph-level)
+  "Place the fragments of the line in visual order: UNITS (in logical
+order) have their levels; the inline boxes (their fragments are among
+FRAGS) span their units, with their start edge on the right when they
+are right to left.  Returns the width of the line."
+  (let* ((vector (coerce units 'simple-vector))
+         (n (length vector))
+         (levels (make-array n))
+         (inline-frags (make-hash-table :test 'eq))
+         (remaining (make-hash-table :test 'eq))
+         (pen 0d0))
+    (dolist (f frags)
+      (when (eq (frag-kind f) :inline)
+        (setf (gethash (frag-box f) inline-frags) f)))
+    ;; an anchor is where the first unit of its box is; an empty box is
+    ;; next to the unit before it
+    (dotimes (i n)
+      (let ((u (svref vector i)))
+        (setf (svref levels i)
+              (or (bunit-level u)
+                  (let ((box (bunit-anchor u)))
+                    (or (loop for j from (1+ i) below n
+                              for v = (svref vector j)
+                              when (and (bunit-level v) (member box (bunit-boxes v)))
+                                return (bunit-level v))
+                        (loop for j from (1- i) downto 0
+                              for v = (svref vector j)
+                              when (bunit-level v) return (bunit-level v))
+                        (loop for j from (1+ i) below n
+                              for v = (svref vector j)
+                              when (bunit-level v) return (bunit-level v))
+                        paragraph-level))))))
+    ;; L1: the white space at the end of the line is at the paragraph level
+    (loop for i from (1- n) downto 0
+          for u = (svref vector i)
+          do (cond ((bunit-anchor u))
+                   ((whitespace-unit-p u) (setf (svref levels i) paragraph-level))
+                   (t (return))))
+    (dotimes (i n)
+      (dolist (box (bunit-boxes (svref vector i)))
+        (incf (gethash box remaining 0))))
+    (let ((order (bidi-visual-order levels))
+          (entered (make-hash-table :test 'eq)))
+      (flet ((rtl-p (box) (eq (sref (box-style box) +direction+) :rtl))
+             (frag-of (box) (gethash box inline-frags)))
+        (dotimes (k n)
+          (let* ((u (svref vector (svref order k)))
+                 (boxes (bunit-boxes u)))
+            ;; enter the boxes not entered yet, the outermost first
+            (dolist (box (reverse boxes))
+              (unless (gethash box entered)
+                (setf (gethash box entered) t)
+                (let* ((f (frag-of box))
+                       (edge (and f (if (rtl-p box) (frag-last-p f) (frag-first-p f)))))
+                  (when edge (incf pen (box-margin-left box)))
+                  (when f (setf (frag-x f) pen))
+                  (when edge (incf pen (+ (box-border-left box) (box-padding-left box)))))))
+            (let ((frag (bunit-frag u)))
+              (cond (frag (setf (frag-x frag) pen)
+                          (incf pen (frag-width frag)))
+                    (t (incf pen (bunit-width u)))))
+            ;; leave the boxes whose units are all placed, the innermost first
+            (dolist (box boxes)
+              (when (zerop (decf (gethash box remaining)))
+                (let* ((f (frag-of box))
+                       (edge (and f (if (rtl-p box) (frag-first-p f) (frag-last-p f)))))
+                  (when edge (incf pen (+ (box-padding-right box) (box-border-right box))))
+                  (when f (setf (frag-width f) (- pen (frag-x f))))
+                  (when edge (incf pen (box-margin-right box))))))))))
+    pen))
+
 (defun make-line-from-segments (container segments x y available strut-font strut-height
                                 more-lines)
   "Make the LINE holding SEGMENTS at X, Y (relative to the content box of
@@ -1076,7 +1299,11 @@ CONTAINER): positions the fragments and aligns them."
          (top-aligned '()) (bottom-aligned '())
          (root-text nil) (text-parents '())
          (has-content nil)
-         (hyphen nil))
+         (hyphen nil)
+         ;; the paragraph's bidi level when the line may need reordering,
+         ;; and the line's units (BUNIT), newest first
+         (bidi-level (getf (box-plist container) :bidi-level))
+         (units '()))
     ;; drop collapsible spaces at the end of the line
     (let* ((reversed (reverse segments))
            ;; also those before a forced break
@@ -1120,18 +1347,22 @@ CONTAINER): positions the fragments and aligns them."
                           (null (frag-trim previous))
                           (= (frag-end previous) (part-start part))
                           (= (frag-height previous) (+ ascent descent))
+                          (= (frag-level previous) (part-level part))
                           (= (+ (frag-x previous) (frag-width previous)) pen))
                      ;; continue the previous fragment
                      (setf (frag-end previous) (part-end part)
                            (frag-width previous) (+ (frag-width previous) (part-width part)))
-                     (push (make-frag :kind :text :box box :x pen
-                                      :y (- (- shift) ascent)
-                                      :width (part-width part) :height (+ ascent descent)
-                                      :baseline (- shift)
-                                      :start (part-start part) :end (part-end part)
-                                      :font font :trim (part-trim part)
-                                      :text (part-text part))
-                           frags))
+                     (let ((frag (make-frag :kind :text :box box :x pen
+                                            :y (- (- shift) ascent)
+                                            :width (part-width part)
+                                            :height (+ ascent descent)
+                                            :baseline (- shift)
+                                            :start (part-start part) :end (part-end part)
+                                            :font font :trim (part-trim part)
+                                            :text (part-text part)
+                                            :level (part-level part))))
+                       (push frag frags)
+                       (note-unit frag nil 0d0 (part-level part))))
                  (incf pen (part-width part))))
              (open-box (box first-p)
                (let* ((bstyle (box-style box))
@@ -1144,6 +1375,7 @@ CONTAINER): positions the fragments and aligns them."
                  (when first-p
                    (incf pen (box-margin-left box)))
                  (push (list* box pen shift font first-p) open)
+                 (note-unit nil box 0d0 nil)
                  (when first-p
                    (incf pen (+ (box-border-left box) (box-padding-left box))))
                  ;; an inline box contributes its strut even when empty
@@ -1230,11 +1462,17 @@ CONTAINER): positions the fragments and aligns them."
                                below (max below (+ top outer-height (leading-under half)))))
                        (setf above (max above (- top))
                              below (max below (+ top outer-height)))))
-                 (push (make-frag :kind :atomic :box box :x pen :y (or top 0d0)
-                                  :width outer-width :height outer-height
-                                  :baseline 0d0)
-                       frags)
-                 (incf pen outer-width))))
+                 (let ((frag (make-frag :kind :atomic :box box :x pen :y (or top 0d0)
+                                        :width outer-width :height outer-height
+                                        :baseline 0d0 :level (part-level part))))
+                   (push frag frags)
+                   (note-unit frag nil 0d0 (part-level part)))
+                 (incf pen outer-width)))
+             (note-unit (frag anchor width level)
+               (when bidi-level
+                 (push (make-bunit :frag frag :anchor anchor :width width :level level
+                                   :boxes (mapcar #'first open))
+                       units))))
       ;; inline boxes that were opened on an earlier line continue here
       (dolist (box (reverse (getf (box-plist container) :open-inlines)))
         (open-box box nil))
@@ -1266,15 +1504,17 @@ CONTAINER): positions the fragments and aligns them."
                       (ascent (if flat 0d0 (clairn.platform:font-ascent font)))
                       (descent (if flat 0d0 (clairn.platform:font-descent font))))
                  (setf (box-fragments box) '())
-                 (push (make-frag :kind :text :box box :x pen :y (- ascent)
-                                  :width 0d0 :height (+ ascent descent) :baseline 0d0
-                                  :font font)
-                       frags)))))
+                 (let ((frag (make-frag :kind :text :box box :x pen :y (- ascent)
+                                        :width 0d0 :height (+ ascent descent) :baseline 0d0
+                                        :font font)))
+                   (push frag frags)
+                   (note-unit frag nil 0d0 (or bidi-level 0)))))))
           ((:word :space :tab)
            (dolist (part (seg-parts segment))
              (ecase (part-kind part)
                (:text (cond ((eq (seg-kind segment) :tab)
                              (setf has-content t root-text t)
+                             (note-unit nil nil (part-width part) (part-level part))
                              (incf pen (part-width part)))
                             ;; (the hyphen at the end of the line is
                             ;; outside the inline boxes, as in Chrome)
@@ -1289,6 +1529,9 @@ CONTAINER): positions the fragments and aligns them."
         (when hyphen (text-frag hyphen))
         ;; (also after a forced break: more of them follows)
         (setf (getf (box-plist container) :open-inlines) still-open)))
+    ;; right-to-left text: the units in visual order
+    (when units
+      (setf pen (reorder-line (nreverse units) frags bidi-level)))
     (when (and *quirks* root-text)
       (setf above (max above (+ strut-ascent (leading-over half-leading)))
             below (max below (+ strut-descent (leading-under half-leading)))))
@@ -1317,15 +1560,29 @@ CONTAINER): positions the fragments and aligns them."
       ;; horizontal alignment
       (let* ((align (sref style +text-align+))
              (free (max 0d0 (- available pen)))
-             (offset (case align
-                       ((:center :-webkit-center) (/ free 2))
-                       ((:right :end :-webkit-right) free)
-                       (t 0d0)))
+             (rtl (eq (sref style +direction+) :rtl))
+             (justified (and (eq align :justify) more-lines (> free 0)
+                             (< free (* 0.4d0 available))))
+             (offset (cond
+                       (justified 0d0)
+                       (t (case align
+                            ((:center :-webkit-center) (/ free 2))
+                            ((:right :-webkit-right) free)
+                            ((:left :-webkit-left) 0d0)
+                            (:end (if rtl 0d0 free))
+                            (:match-parent
+                             (let ((parent (box-parent container)))
+                               (if (and parent (box-style parent)
+                                        (eq (sref (box-style parent) +direction+) :rtl))
+                                   free
+                                   0d0)))
+                            ;; start, and justify on the last line
+                            (t (if rtl free 0d0))))))
              (line-x (+ x offset))
              (baseline-y (+ y above))
              (line (make-line :x line-x :y y :width pen :height height
                               :baseline (+ content-y baseline-y))))
-        (when (and (eq align :justify) more-lines (> free 0) (< free (* 0.4d0 available)))
+        (when justified
           (justify-fragments frags segments free)
           (setf (line-width line) (+ pen free)))
         ;; make the fragments absolute (relative to the container's border box)
@@ -1361,7 +1618,10 @@ CONTAINER): positions the fragments and aligns them."
   (let ((spaces (count :space segments :key #'seg-kind)))
     (when (plusp spaces)
       (let ((extra (/ free spaces))
-             (ordered (reverse frags))
+             ;; (left to right: the fragments of a reordered line by x)
+             (ordered (if (some (lambda (f) (plusp (frag-level f))) frags)
+                          (stable-sort (reverse frags) #'< :key #'frag-x)
+                          (reverse frags)))
              (shift 0d0))
         ;; a fragment moves right by the space added before it
         (dolist (f ordered)

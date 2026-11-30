@@ -627,6 +627,24 @@ of the table BOX is at X, Y)."
           (return))))
     result))
 
+(defun paint-rtl-text (box frag x y font color baseline)
+  "Draw the right-to-left text of FRAG from its right edge: its letters are
+shaped right to left by the font; the spaces and punctuation between them
+are reversed and mirrored here."
+  (let ((text (box-text box))
+        (right (+ x (frag-width frag)))
+        (letter-spacing (let ((v (sref (box-style box) +letter-spacing+))) (if (realp v) (float v 0d0) 0d0))))
+    (dolist (run (clairn.bidi:rtl-runs text (frag-start frag) (frag-end frag)))
+      (destructuring-bind (start end strong) run
+        (let ((w (+ (clairn.platform:text-width font text start end)
+                    (* letter-spacing (- end start)))))
+          (decf right w)
+          (if strong
+              (emit :text right y w (frag-height frag) text start end font color baseline)
+              (let ((reversed (clairn.bidi:reversed-run text start end)))
+                (emit :text right y w (frag-height frag)
+                      reversed 0 (length reversed) font color baseline))))))))
+
 (defun paint-text-fragment (frag ox oy)
   (let* ((box (frag-box frag))
          (style (box-style box)))
@@ -648,8 +666,11 @@ of the table BOX is at X, Y)."
                                                                 (frag-start frag)))))
                   (emit :text (- x (- w (frag-width frag))) y w (frag-height frag)
                         (box-text box) (frag-start frag) (frag-end frag) font color baseline))
-                (emit :text x y (frag-width frag) (frag-height frag)
-                      (box-text box) (frag-start frag) (frag-end frag) font color baseline)))
+                (if (oddp (frag-level frag))
+                    (paint-rtl-text box frag x y font color baseline)
+                    (emit :text x y (frag-width frag) (frag-height frag)
+                          (box-text box) (frag-start frag) (frag-end frag) font color
+                          baseline))))
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))
@@ -666,9 +687,13 @@ of the table BOX is at X, Y)."
 (defun paint-marker (box x y)
   (let ((style (box-style box)))
     (when (and (box-font box) (box-text box) (visible-p style))
-      (emit :text x y (box-width box) (box-height box)
-            (box-text box) 0 (length (box-text box)) (box-font box) (sref style +color+)
-            (+ y (or (box-baseline box) 0d0))))))
+      (let ((text (if (eq (sref style +direction+) :rtl)
+                      ;; ("1. " is drawn " .1")
+                      (clairn.bidi:visual-string (box-text box) 1)
+                      (box-text box))))
+        (emit :text x y (box-width box) (box-height box)
+              text 0 (length text) (box-font box) (sref style +color+)
+              (+ y (or (box-baseline box) 0d0)))))))
 
 ;;; ---- replaced content
 

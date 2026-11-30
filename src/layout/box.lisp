@@ -10,7 +10,7 @@
 ;;;; Lengths are double-floats in CSS px.
 
 (defpackage :clairn.layout
-  (:use :cl :clairn.util :clairn.css)
+  (:use :cl :clairn.util :clairn.css :clairn.bidi)
   (:import-from :clairn.dom #:element-p #:text-p #:node-parent #:element-style
                 #:element-local-name #:get-attribute #:element-box)
   (:export
@@ -25,7 +25,7 @@
    #:line #:line-y #:line-height #:line-baseline #:line-fragments #:line-x #:line-width
    #:frag #:frag-kind #:frag-box #:frag-x #:frag-y #:frag-width #:frag-height
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
-   #:frag-font
+   #:frag-font #:frag-level
    #:layout-document #:*frame-hit-test* #:apply-sticky-positions #:box-paint-transform #:box-transform-matrix #:build-box-tree #:box-absolute-position #:box-absolute-rect
    #:element-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
@@ -110,7 +110,10 @@
   (font nil)
   (first-p t)                        ; of an inline fragment: has the box's left edge
   (last-p t)
-  (trim nil))                        ; :open or :close: a punctuation set half-width
+  (trim nil)                         ; :open or :close: a punctuation set half-width
+  ;; of a text or atomic fragment: its bidi embedding level (odd: right to
+  ;; left)
+  (level 0 :type fixnum))
 
 (defvar *viewport-width* 1280d0)
 (defvar *viewport-height* 720d0)
