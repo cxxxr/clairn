@@ -103,3 +103,7 @@ Yahoo! JAPAN changes its ads and news feed on every load. Ads are excluded (`--i
 | `src/platform/` | Implementation- and host-specific code (`sbcl*.lisp` and `clysm*.lisp` define the same functions) |
 | `electron/` | A minimal Electron shell that only opens the window for the clysm build |
 | `tests/`, `scripts/` | Tests and comparison with Chrome |
+
+## License
+
+MIT. See [LICENSE](LICENSE).
