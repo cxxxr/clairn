@@ -404,12 +404,6 @@ NIL when they are wrong (a RangeError)."
 
 ;;; ---- paints
 
-(defun color-paint (color alpha-factor)
-  "A premultiplied #(r g b a) of COLOR."
-  (let ((a (floor (+ 1/2 (* 255 (max 0 (min 1 (* alpha-factor (clairn.css::color-a color)))))))))
-    (vector (div255 (* (clairn.css::color-r color) a)) (div255 (* (clairn.css::color-g color) a))
-            (div255 (* (clairn.css::color-b color) a)) a)))
-
 (defun gradient-paint (gradient transform)
   "A function of a pixel giving the premultiplied color of GRADIENT
 there, or NIL when it paints nothing."

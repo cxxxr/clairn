@@ -172,6 +172,12 @@ part X0..X1 x Y0..Y1 of them.  No compositing: the pixels are replaced."
                      (setf (aref out (+ i 3)) a)))))
     out))
 
+(defun color-paint (color alpha-factor)
+  "A premultiplied #(r g b a) of COLOR."
+  (let ((a (floor (+ 1/2 (* 255 (max 0 (min 1 (* alpha-factor (clairn.css::color-a color)))))))))
+    (vector (div255 (* (clairn.css::color-r color) a)) (div255 (* (clairn.css::color-g color) a))
+            (div255 (* (clairn.css::color-b color) a)) a)))
+
 (defun display-factor (bitmap)
   "By how much the image that shows BITMAP is smaller than it (1: not)."
   (let ((w (bitmap-width bitmap)) (h (bitmap-height bitmap)))
