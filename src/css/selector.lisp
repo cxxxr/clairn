@@ -80,7 +80,8 @@ has none."
   (part-names '())           ; ::part(): the part names (strings)
   (part-tests '())           ; ::part(): the tests of the pseudo-classes after it
   (part-pseudo-element nil)  ; ::part(): the pseudo-element after it (:before ...), or NIL
-  (part-copies '()))         ; ::part(): the entries made of it for the shadow tree (cascade)
+  (part-copies '())          ; ::part(): the entries made of it for the shadow tree (cascade)
+  (ancestor-cache :unknown)) ; the bits an ancestor filter must have (CSEL-ANCESTOR-BITS)
 
 (declaim (inline make-specificity))
 (defun make-specificity (a b c)
@@ -1030,6 +1031,109 @@ to ANCHOR by COMBINATOR."
                (when (and (clairn.dom:element-p d) (matches-csel-p complex d))
                  (return-from matches-has-p t))))
            (when (eq combinator :next) (return))))))))
+
+;;; ---- the ancestor filter
+;;;
+;;; While the styles of a tree are computed, each element gets a Bloom
+;;; filter of the tag names, ids and classes of its ancestors (as
+;;; SELECTOR-PARENT sees them).  A selector whose compounds on the left of a
+;;; child or descendant combinator name one that no ancestor has cannot
+;;; match, and is rejected without walking up the tree.  The filter of an
+;;; element is made from that of its parent, so a tree costs a filter per
+;;; element.
+
+(defconstant +ancestor-filter-bits+ 1024)
+
+(defvar *ancestor-filters* nil
+  "While the styles of a tree are computed: (shadow-host . table), the
+table mapping elements to their ancestor filters, valid while
+*SHADOW-HOST* is that host and the tree does not change.")
+
+(defun make-ancestor-filters ()
+  (cons *shadow-host* (make-hash-table :test 'eq)))
+(export '(*ancestor-filters* make-ancestor-filters))
+
+(defun name-filter-bits (name)
+  "The two bits of the ancestor filter that stand for the string NAME."
+  (declare (string name))
+  (let ((h 5381))
+    (declare (type (integer 0 #xFFFFFF) h))
+    (dotimes (i (length name))
+      (setf h (logand (+ (* h 33) (char-code (char name i))) #xFFFFFF)))
+    (values (logand h (1- +ancestor-filter-bits+))
+            (logand (ash h -10) (1- +ancestor-filter-bits+)))))
+
+(defun csel-ancestor-bits (csel)
+  "The bits (a list of indices) that the ancestor filter of an element must
+have for CSEL to match it: of the tags, ids and classes of the compounds
+that are ancestors of the subject (left of a child or descendant
+combinator; those only left of sibling combinators are siblings)."
+  (let ((bits (csel-ancestor-cache csel)))
+    (if (eq bits :unknown)
+        (setf (csel-ancestor-cache csel)
+              (let ((result '()) (ancestor nil))
+                (flet ((add (name)
+                         (multiple-value-bind (a b) (name-filter-bits name)
+                           (pushnew a result)
+                           (pushnew b result))))
+                  (dolist (compound (rest (csel-compounds csel)))
+                    (when (member (compound-combinator compound) '(:child :descendant))
+                      (setf ancestor t))
+                    (when ancestor
+                      (when (compound-tag compound) (add (compound-tag compound)))
+                      (when (compound-id compound) (add (compound-id compound)))
+                      (dolist (c (compound-classes compound)) (add c)))))
+                result))
+        bits)))
+
+(defun add-element-filter-bits (filter element)
+  (declare (type (simple-array (unsigned-byte 8) (*)) filter))
+  (flet ((add (name)
+           (multiple-value-bind (a b) (name-filter-bits name)
+             (setf (aref filter (ash a -3)) (logior (aref filter (ash a -3)) (ash 1 (logand a 7)))
+                   (aref filter (ash b -3)) (logior (aref filter (ash b -3)) (ash 1 (logand b 7)))))))
+    (let ((name (clairn.dom:element-local-name element)))
+      ;; (selectors match the names of foreign elements ignoring case)
+      (add (if (eq (clairn.dom:element-namespace element) :html) name (ascii-downcase name))))
+    (let ((id (clairn.dom:element-id element)))
+      (when id (add id)))
+    (dolist (c (clairn.dom:element-class-list element))
+      (add c))))
+
+(defun ancestor-filter (element)
+  "The ancestor filter of ELEMENT, or NIL when there is none to use."
+  (let ((filters *ancestor-filters*))
+    (when (and filters (eq (car filters) *shadow-host*) (not *quirks-mode*))
+      (let ((table (cdr filters)) (chain '()) (node element) (found nil))
+        ;; up to an element whose filter is known, or to the top
+        (loop
+          (let ((known (gethash node table)))
+            (when known (setf found known) (return)))
+          (push node chain)
+          (let ((parent (selector-parent node)))
+            (unless (clairn.dom:element-p parent) (setf node nil) (return))
+            (setf node parent)))
+        ;; and down: the filter of a child is that of its parent and the parent
+        (let ((parent node) (filter found))
+          (dolist (child chain filter)
+            (let ((f (if parent
+                         (copy-seq filter)
+                         (make-array (ash +ancestor-filter-bits+ -3)
+                                     :element-type '(unsigned-byte 8) :initial-element 0))))
+              (when parent (add-element-filter-bits f parent))
+              (setf (gethash child table) f
+                    parent child
+                    filter f))))))))
+
+(declaim (inline ancestor-filter-admits-p))
+(defun ancestor-filter-admits-p (filter csel)
+  "False when FILTER shows that CSEL cannot match (FILTER NIL: no filter)."
+  (or (null filter)
+      (let ((filter filter))
+        (declare (type (simple-array (unsigned-byte 8) (*)) filter))
+        (dolist (bit (csel-ancestor-bits csel) t)
+          (unless (logbitp (logand bit 7) (aref filter (ash bit -3)))
+            (return nil))))))
 
 (defun csel-key (complex)
   "How to index COMPLEX by its subject compound: (:id . id), (:class . c),

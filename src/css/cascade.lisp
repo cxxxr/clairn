@@ -433,11 +433,13 @@ one (and lose to them when important)."
 
 (defun matching-entries (index element)
   "The entries whose selector matches ELEMENT (any pseudo-element), unsorted."
-  (let ((result '()))
+  (let ((result '()) (filter (ancestor-filter element)))
     (flet ((try (entries)
              (dolist (entry entries)
-               (when (matches-csel-p (entry-csel entry) element)
-                 (push entry result)))))
+               (let ((csel (entry-csel entry)))
+                 (when (and (ancestor-filter-admits-p filter csel)
+                            (matches-csel-p csel element))
+                   (push entry result))))))
       (declare (inline try))
       (let ((id (clairn.dom:element-id element)))
         (when id
@@ -1540,7 +1542,8 @@ descendants of display:none elements get no style."
 
 (defun style-document-1 (engine)
   (let* ((document (engine-document engine))
-         (root (clairn.dom:document-element document)))
+         (root (clairn.dom:document-element document))
+         (*ancestor-filters* (make-ancestor-filters)))
     (when root
       (let ((node root))
         (loop while node
@@ -1575,7 +1578,9 @@ descendants of display:none elements get no style."
 from the host and see only the rules of their own tree."
   (let ((node (clairn.dom:node-first-child shadow-root))
         (*shadow-scope-index* (shadow-root-index engine shadow-root))
-        (*shadow-host* (clairn.dom:document-fragment-host shadow-root)))
+        (*shadow-host* (clairn.dom:document-fragment-host shadow-root))
+        (*ancestor-filters* nil))
+    (setf *ancestor-filters* (make-ancestor-filters))
     (loop while node
           do (let ((skip nil))
                (when (clairn.dom:element-p node)
@@ -1607,6 +1612,7 @@ True when a style (or the set of rules for a pseudo-element) changed."
          (host (and (clairn.dom:document-fragment-p root) (clairn.dom:document-fragment-host root)))
          (*shadow-scope-index* (and host (shadow-root-index engine root)))
          (*shadow-host* host)
+         (*ancestor-filters* (make-ancestor-filters))
          (node element))
     (flet ((parent-style-of (node)
              (let ((p (clairn.dom:node-parent node)))

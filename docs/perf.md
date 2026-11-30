@@ -33,6 +33,27 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
   `performance.now`(経過時間)。それでも機械が混むと CPU 自体が遅くなる。改善の前後は続けて測って比べる。
 - 単位は ms。数字は 1〜3 割揺れるので、数 % の差は差とみなさない。
 
+## 2026-11-30 祖先の Bloom filter でセレクタを先に振り落とす
+
+`matching-entries` は右端の複合セレクタで引いた規則のすべてについて、祖先をたどって照合していた
+(github では `.foo .bar` の形の規則が多く、style の段階の大半)。今はスタイルを計算する走査
+(`style-document`、`style-subtree`、shadow tree)の間、要素ごとに祖先のタグ名、id、クラスの
+Bloom filter(1024 ビット、名前ごとに 2 ビット)を親のものから作り、子孫・子の結合子の左にある
+名前が祖先にない規則を照合せずに捨てる。偽陽性は照合するだけなので答えは変わらない(github、nhk、
+zenn、wikipedia-ja、yahoo-jp の全要素で、filter のありなしの照合結果が一致した)。quirks mode と
+`:host` などで shadow host が変わる照合では使わない。
+
+全体のスタイルの計算(`style-document`)を同じプロセスで交互に測った中央値(SBCL、ms):
+
+| page | style-document |
+|---|---|
+| github-clysm | 425 → 155 |
+| wikipedia-ja | 88 → 59 |
+| nhk | 50 → 44 |
+
+bench の style の段階(機械の負荷が大きく、前後で 2 倍ほど揺れたので script の段階との比で見る):
+github-clysm の style/script は SBCL で 1.57 → 0.64、clysm で 1.48 → 0.50。
+
 ## 2026-11-30 スタイルを比べるとき、カスタムプロパティの表を一度だけ比べる
 
 スタイルを計算し直すたびに、前のスタイルと `equalp` で比べている。カスタムプロパティ(`vars`)は

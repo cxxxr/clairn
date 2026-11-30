@@ -185,6 +185,28 @@
     (is-equal "rgba(0, 128, 0, 0.5)" (cv d "c" "color"))
     (is-equal "none" (cv d "h" "display"))))
 
+(deftest cascade-ancestor-filter
+  ;; the ancestor filter rejects only selectors that cannot match: the
+  ;; compounds left of > and descendant are ancestors, those only left of
+  ;; + and ~ are siblings; foreign elements match ignoring case
+  (let ((d (styled "<!doctype html><body><main id=m class='k l'><section><p id=a>a</p><i></i><p id=b>b</p></section></main>
+                    <div><p id=c>c</p></div><svg><foreignObject><p id=f>f</p></foreignObject></svg>"
+                   :css "#m .nothing p, nav p { color: red }
+                         main.k.l > section > p { font-size: 30px }
+                         #m p ~ p { color: blue }
+                         .k p + i + p { width: 7px }
+                         div p { color: green }
+                         p + p + p { color: red }
+                         foreignobject p { width: 9px }")))
+    (is-equal "rgb(0, 0, 0)" (cv d "a" "color"))
+    (is-equal "30px" (cv d "a" "font-size"))
+    (is-equal "30px" (cv d "b" "font-size"))
+    (is-equal "rgb(0, 0, 255)" (cv d "b" "color"))
+    (is-equal "7px" (cv d "b" "width"))
+    (is-equal "rgb(0, 128, 0)" (cv d "c" "color"))
+    (is-equal "16px" (cv d "c" "font-size"))
+    (is-equal "9px" (cv d "f" "width"))))
+
 (deftest cascade-letter-spacing-normal
   ;; Chrome prints a zero letter-spacing as normal; word-spacing stays 0px
   (let ((d (styled "<!doctype html><p id=a>a</p><p id=b>b</p><p id=c>c</p><p id=d>d</p>"
