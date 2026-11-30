@@ -233,6 +233,12 @@ positioning area (the padding box), when it differs."
                     (mapcar (lambda (r) (if (plusp r) (max 0d0 (+ r spread)) 0d0)) radii)
                     blur (list x y w h radii)))))))))
 
+(defvar *later-scrollbars* '()
+  "The scroll containers of the current stacking context that are not
+stacking contexts themselves and clip some of its layers (with z-index 0
+or more): their thumbs are painted over those layers, after the last of
+them (PAINT-LAYERS), not with the box.")
+
 (defvar *outlines* nil
   "The outlines of the boxes painted in the current PAINT-ATOMIC, waiting
 to be painted over its content: a list of (x y w h style), newest first.")
@@ -1011,17 +1017,48 @@ relative to the border box of its container: x0 y0 x1 y1."
           (values (- x0 margin) (- y0 margin) (+ x1 margin) (+ y1 margin))
           (values 0d0 0d0 0d0 0d0)))))
 
+(defun later-scrollbars (layers context)
+  "The scroll containers that clip some of the LAYERS of the stacking
+context CONTEXT and are not stacking contexts: *LATER-SCROLLBARS*."
+  (let ((found '()))
+    (dolist (layer layers found)
+      (multiple-value-bind (dx dy clips) (layer-placement layer context)
+        (declare (ignore dx dy))
+        (dolist (clip clips)
+          (let ((clipper (first clip)))
+            (when (and (box-scrollable-p clipper) (not (stacking-context-p clipper)))
+              (pushnew clipper found))))))))
+
 (defun paint-layers (layers context x y)
   "Paint the LAYERS of the stacking context CONTEXT, whose border box is
-at X, Y, each inside the boxes that clip it."
-  (dolist (layer layers)
-    (multiple-value-bind (dx dy clips) (layer-placement layer context)
-      (let ((ends (mapcar (lambda (clip)
-                            (destructuring-bind (clipper cx cy) clip
-                              (emit-clip clipper (+ x cx) (+ y cy))))
-                          clips)))
-        (paint-atomic layer (+ x dx) (+ y dy))
-        (dolist (end (reverse ends)) (emit end))))))
+at X, Y, each inside the boxes that clip it.  After the last layer that a
+box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
+  (let ((placements (mapcar (lambda (layer)
+                              (multiple-value-list (layer-placement layer context)))
+                            layers))
+        ;; (scroll container . the placement of the last layer it clips)
+        (last '()))
+    (dolist (placement placements)
+      (dolist (clip (third placement))
+        (when (member (first clip) *later-scrollbars*)
+          (let ((entry (assoc (first clip) last)))
+            (if entry
+                (setf (cdr entry) placement)
+                (push (cons (first clip) placement) last))))))
+    (loop for layer in layers
+          for placement in placements
+          do (destructuring-bind (dx dy clips) placement
+               (let ((ends (mapcar (lambda (clip)
+                                     (destructuring-bind (clipper cx cy) clip
+                                       (emit-clip clipper (+ x cx) (+ y cy))))
+                                   clips)))
+                 (paint-atomic layer (+ x dx) (+ y dy))
+                 (loop for (clipper cx cy) in (reverse clips)
+                       for end in (reverse ends)
+                       do (when (eq (cdr (assoc clipper last)) placement)
+                            (paint-scrollbar clipper (+ x cx) (+ y cy)
+                                             (nth-value 1 (box-scroll-offset clipper))))
+                          (emit end)))))))
 
 (defun paint-atomic (box x y)
   "Paint BOX and everything in it; its border box is at X, Y.  When it
@@ -1033,7 +1070,8 @@ the border box of its container.)"
          (fixed (and style (viewport-fixed-p box)))
          (opacity (and style (sref style +opacity+)))
          (translucent nil) (masked nil) (scaled nil) (scrollbar nil) (clip-rect nil)
-         (*outlines* '()) (own-outline '()))
+         (*outlines* '()) (own-outline '())
+         (*later-scrollbars* *later-scrollbars*))
     (when (or (and (realp opacity) (<= opacity 0)) (box-backface-hidden-p box))
       (return-from paint-atomic nil))
     (when fixed (emit :fixed))
@@ -1056,6 +1094,8 @@ the border box of its container.)"
         (emit :clip (+ x cx) (+ y cy) cw ch)))
     (multiple-value-bind (negative others)
         (if context (stacking-layers box) (values '() '()))
+      (when context
+        (setf *later-scrollbars* (later-scrollbars others box)))
       (when (and (realp opacity) (< opacity 1) (not (eq (box-kind box) :viewport)))
         ;; the box and everything in it are drawn with the opacity
         (setf translucent t)
@@ -1099,7 +1139,9 @@ the border box of its container.)"
                      (paint-contents box x y :inline))))
             (when clip
               (paint-outlines (shiftf *outlines* '())))
-            (when (and clip (box-scrollable-p box))
+            (when (and clip (box-scrollable-p box)
+                       ;; (or over the layers inside it: PAINT-LAYERS)
+                       (not (member box *later-scrollbars*)))
               (setf scrollbar sy)))
           (when end
             (if (and scrollbar others)

@@ -1645,3 +1645,30 @@ String(n)"))))
   (let ((browser (open-test-browser "<body style='margin:0'><div id=a style='width:400px;aspect-ratio:4/1'></div><div id=b style='width:400px;aspect-ratio:4/1;padding:10px;box-sizing:border-box'></div><div id=c style='height:50px;aspect-ratio:2;float:left'></div><div style='display:flex;width:600px;clear:both'><span id=d style='flex:1;max-width:max-content'>abc</span><span id=e style='flex:1'>x</span></div>")))
     (is-equal "100 100 100 true"
               (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetWidth, d.offsetWidth < 100].join(' ')"))))
+
+#-clysm
+(deftest scrollbar-thumb-over-layers-inside
+  ;; the thumb of a scroll container that is not a stacking context is
+  ;; painted over the positioned boxes inside it (and only once); with a
+  ;; layer of z-index 1 inside, over that one too
+  (dolist (html '("<body style='margin:0'><div style='overflow:auto;width:200px;height:100px'><div style='position:relative;height:300px;background:rgb(255,0,0)'></div><div style='position:relative;height:10px;background:rgb(0,0,255)'></div></div><div style='position:relative;height:10px;background:rgb(0,255,0)'></div>"
+                  "<body style='margin:0'><div style='position:relative;overflow:auto;width:200px;height:100px'><div style='position:absolute;width:100px;height:300px;background:rgb(255,0,0)'></div><div style='position:relative;z-index:1;height:10px;background:rgb(0,0,255)'></div></div>"))
+    (let* ((browser (open-test-browser html))
+           (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser)))
+           (items (clairn.paint:paint-document boxes)))
+      (flet ((position-of (test)
+               (position-if (lambda (item)
+                              (some (lambda (v) (and (typep v 'clairn.css::color) (funcall test v)))
+                                    item))
+                            items)))
+        (let ((thumb (position-of (lambda (c) (= (clairn.css:color-r c) (clairn.css:color-g c) 120))))
+              (red (position-of (lambda (c) (= (clairn.css:color-r c) 255))))
+              (blue (position-of (lambda (c) (= (clairn.css:color-b c) 255))))
+              (green (position-of (lambda (c) (= (clairn.css:color-g c) 255)))))
+          (is (and thumb red blue (< red thumb) (< blue thumb)))
+          ;; (and under what comes after the scroll container)
+          (is (or (null green) (< thumb green)))
+          (is (= 1 (count-if (lambda (item)
+                               (and (eq (svref item 0) :rrect)
+                                    (= (clairn.css:color-r (svref item 5)) 120)))
+                             items))))))))
