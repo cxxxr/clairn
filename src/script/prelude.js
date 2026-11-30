@@ -48,6 +48,14 @@
     Object.defineProperty(DOMException.prototype, k, { value: constNames[k], enumerable: true });
   }
   def("DOMException", DOMException);
+  // a DOMException of any realm
+  const isDOMException = (v) => {
+    for (let p = Object.getPrototypeOf(v); p; p = Object.getPrototypeOf(p)) {
+      const c = Object.getOwnPropertyDescriptor(p, "constructor");
+      if (Object.getOwnPropertyDescriptor(p, "DATA_CLONE_ERR") && c && typeof c.value === "function" && c.value.name === "DOMException") return true;
+    }
+    return false;
+  };
 
   // ---- helpers for the bindings
   helpers.newPromise = () => {
@@ -1456,6 +1464,7 @@
     s._state = "writable"; s._storedError = undefined; s._writer = undefined; s._controller = undefined;
     s._inFlightWriteRequest = undefined; s._closeRequest = undefined; s._inFlightCloseRequest = undefined;
     s._pendingAbortRequest = undefined; s._writeRequests = []; s._backpressure = false;
+    s._realm = streamRealm;
   };
   class WritableStream {
     constructor(sink = undefined, strategy = undefined) {
@@ -1776,19 +1785,20 @@
     if (shuttingDown) return d.promise;
     pthen(reader._closed.promise, () => { if (!shuttingDown) sourceClosed(); }, (e) => { if (!shuttingDown) sourceErrored(e); });
     pthen(writer._closed.promise, undefined, (e) => { if (!shuttingDown && writer._stream) destErrored(e); });
-    const step = () => {
-      if (shuttingDown) return;
-      pthen(writer._ready.promise, () => {
-        if (shuttingDown || !reader._stream) return;
-        defaultReaderRead(reader, {
-          // (a microtask: enqueue() must not call the sink's write synchronously)
-          chunk: (chunk) => G.queueMicrotask(() => { currentWrite = pthen(writerWrite(writer, chunk), noop, noop); step(); }),
-          close: noop,
-          error: noop,
-        });
-      }, noop);
+    const read = () => {
+      if (shuttingDown || !reader._stream) return;
+      defaultReaderRead(reader, {
+        // (a microtask: enqueue() must not call the sink's write synchronously)
+        chunk: (chunk) => G.queueMicrotask(() => { currentWrite = pthen(writerWrite(writer, chunk), noop, noop); step(); }),
+        close: noop,
+        error: noop,
+      });
     };
-    step();
+    const step = () => { if (!shuttingDown) pthen(writer._ready.promise, read, noop); };
+    // (the first read is at once when the destination has room, as in
+    // Chrome: a source that starts later is pulled only once)
+    const size = writerGetDesiredSize(writer);
+    if (size !== null && size > 0) read(); else step();
     return d.promise;
   };
 
@@ -2485,7 +2495,9 @@
   // mark in its place (in plain objects and arrays), which the receiver
   // replaces (helpers.receiveMessage)
   const portMark = "\u0000clairn-port";
-  const transferKind = (t) => (isPort(t) ? "port" : null);
+  const isTS = (x) => hasOwn(x, "_readable") && hasOwn(x, "_writable") && isRS(x._readable);
+  const transferKind = (t) => (isPort(t) ? "port" : isRS(t) ? "rs" : isWS(t) ? "ws" : isTS(t) ? "ts" : null);
+  const kindName = { port: "MessagePort", rs: "ReadableStream", ws: "WritableStream", ts: "TransformStream" };
   // (an object of another realm too: a frame posts its objects)
   const isPlainObject = (v) => { const p = Object.getPrototypeOf(v); return p === null || Object.getPrototypeOf(p) === null; };
   const markPorts = (value, items, seen) => {
@@ -2493,7 +2505,7 @@
     const kind = transferKind(value);
     if (kind !== null) {
       const i = items.indexOf(value);
-      if (i < 0) throw dataCloneError("Failed to execute 'postMessage': A MessagePort could not be cloned because it was not transferred.");
+      if (i < 0) throw dataCloneError("Failed to execute 'postMessage': A " + kindName[kind] + " could not be cloned because it was not transferred.");
       return { [portMark]: i };
     }
     if (seen.has(value)) return seen.get(value);
@@ -2521,19 +2533,114 @@
       const kind = isObj(t) ? transferKind(t) : null;
       if (kind === null) { buffers.push(t); return; }
       if (items.includes(t)) throw dataCloneError("Failed to execute 'postMessage': Message port at index " + i + " is a duplicate of an earlier port.");
-      if (t._detached) throw dataCloneError("Failed to execute 'postMessage': Port at index " + i + " is already neutered.");
+      if (kind === "port" && t._detached) throw dataCloneError("Failed to execute 'postMessage': Port at index " + i + " is already neutered.");
+      if ((kind === "rs" || kind === "ts") && (kind === "rs" ? t : t._readable)._reader !== undefined
+          || (kind === "ws" || kind === "ts") && (kind === "ws" ? t : t._writable)._writer !== undefined)
+        throw dataCloneError("Failed to execute 'postMessage': A " + kindName[kind] + " could not be cloned because it was locked");
       items.push(t);
     });
     const marked = items.length ? markPorts(message, items, new Map()) : message;
     const data = Reflect.apply(nativeClone, undefined, [marked, { transfer: buffers }]);
-    return [data, items.map((t) => ({ kind: "port", port: detachPort(t) }))];
+    // (a stream is transferred by the code of its realm)
+    // (transferring a TransformStream locks its streams: they may be in the
+    // list too)
+    const out = (stream, kind) => {
+      if ((kind === "rs" ? stream._reader : stream._writer) !== undefined)
+        throw dataCloneError("Failed to execute 'postMessage': A " + kindName[kind] + " could not be cloned because it was locked");
+      return (stream._realm || streamRealm).transfer(stream, kind);
+    };
+    return [data, items.map((t) => {
+      const kind = transferKind(t);
+      if (kind === "port") return { kind, port: detachPort(t) };
+      if (kind === "ts") return { kind, readable: out(t._readable, "rs"), writable: out(t._writable, "ws") };
+      return { kind, port: out(t, kind) };
+    })];
+  };
+  // -- transferable streams: a stream that is transferred is piped to (or
+  // from) a stream of its realm that sends its chunks over a MessageChannel;
+  // the receiver makes a stream of its realm for the other port (Streams:
+  // the cross-realm transform streams)
+  const packAndPost = (port, type, value) => {
+    const target = port._other;
+    if (!target) return;
+    const message = Object.create(null);
+    message.type = type; message.value = value;
+    const [data, sent] = prepareMessage(message, []);
+    deliverToPort(target, { data, sent });
+  };
+  const sendError = (port, e) => { try { packAndPost(port, "error", e); } catch (e2) {} };
+  // null, or { error } after sending it
+  const packAndPostHandlingError = (port, type, value) => {
+    try { packAndPost(port, type, value); return null; } catch (e) { sendError(port, e); return { error: e }; }
+  };
+  // ON-MESSAGE (data, error) for each message of PORT; ERROR when it could
+  // not be deserialized
+  const listenPort = (port, onMessage) => {
+    port._receive = (p, record) => {
+      let r;
+      try { r = helpers.receiveMessage(record.data, record.sent); }
+      catch (e) { onMessage(null, dataCloneError("Failed to deserialize the message of a transferred stream")); return; }
+      onMessage(r[0], null);
+    };
+    port.start();
+  };
+  const crossRealmReadable = (port) => {
+    let c;
+    const s = rsCreate((ctl) => { c = ctl; },
+      () => { packAndPost(port, "pull", undefined); return resolved(undefined); },
+      (reason) => { const r = packAndPostHandlingError(port, "error", reason); disentangle(port); return r ? rejected(r.error) : resolved(undefined); },
+      0);
+    listenPort(port, (data, err) => {
+      if (err) { sendError(port, err); rsdcError(c, err); disentangle(port); return; }
+      const type = data.type, value = data.value;
+      if (type === "chunk") rsdcEnqueue(c, value);
+      else if (type === "close") { rsdcClose(c); disentangle(port); }
+      else if (type === "error") { rsdcError(c, value); disentangle(port); }
+    });
+    return s;
+  };
+  const crossRealmWritable = (port) => {
+    let c, backpressure = deferred();
+    const relieve = () => { if (backpressure) { backpressure.resolve(undefined); backpressure = undefined; } };
+    const s = wsCreate((ctl) => { c = ctl; },
+      (chunk) => {
+        const wait = backpressure ? backpressure.promise : resolved(undefined);
+        return pthen(wait, () => {
+          backpressure = deferred();
+          const r = packAndPostHandlingError(port, "chunk", chunk);
+          if (r) { disentangle(port); throw r.error; }
+        });
+      },
+      () => { packAndPost(port, "close", undefined); disentangle(port); return resolved(undefined); },
+      (reason) => { const r = packAndPostHandlingError(port, "error", reason); disentangle(port); return r ? rejected(r.error) : resolved(undefined); });
+    listenPort(port, (data, err) => {
+      if (err) { sendError(port, err); wsdcErrorIfNeeded(c, err); disentangle(port); return; }
+      if (data.type === "pull") relieve();
+      else if (data.type === "error") { wsdcErrorIfNeeded(c, data.value); relieve(); }
+    });
+    return s;
+  };
+  // the transfer steps of a stream of this realm: the holder of the port
+  // that is sent
+  streamRealm.transfer = (t, kind) => {
+    const mc = new MessageChannel();
+    if (kind === "rs") markHandled(rsPipeTo(t, crossRealmWritable(mc.port1), false, false, false, undefined));
+    else markHandled(rsPipeTo(crossRealmReadable(mc.port1), t, false, false, false, undefined));
+    return detachPort(mc.port2);
   };
   // StructuredDeserializeWithTransfer in this realm: [the copy, the ports]
   helpers.receiveMessage = (data, sent) => {
     const items = [], ports = [];
     for (const s of sent) {
-      const p = adoptPort(s.port);
-      items.push(p); ports.push(p);
+      if (s.kind === "port") { const p = adoptPort(s.port); items.push(p); ports.push(p); }
+      else if (s.kind === "rs") items.push(crossRealmReadable(adoptPort(s.port)));
+      else if (s.kind === "ws") items.push(crossRealmWritable(adoptPort(s.port)));
+      else {
+        const ts = Object.create(TransformStream.prototype);
+        ts._readable = crossRealmReadable(adoptPort(s.readable));
+        ts._writable = crossRealmWritable(adoptPort(s.writable));
+        items.push(ts);
+      }
     }
     const copy = Reflect.apply(nativeClone, undefined, [data]);
     return [items.length ? unmarkPorts(copy, items, new Set()) : copy, Object.freeze(ports)];
@@ -3091,6 +3198,13 @@
       return b;
     }
     if (v instanceof FileList) return helpers.fileList(Array.from(v, (f) => helpers.cloneSerializable(f)));
+    if (isDOMException(v)) {
+      const get = (k) => { const d = Object.getOwnPropertyDescriptor(v, k); return d && "value" in d ? String(d.value) : ""; };
+      const e = new DOMException(get("message"), get("name"));
+      const stack = Object.getOwnPropertyDescriptor(v, "stack");
+      if (stack && typeof stack.value === "string") Object.defineProperty(e, "stack", { value: stack.value, writable: true, configurable: true });
+      return e;
+    }
     return undefined;
   };
   const useKey = (key, alg, usage) => {

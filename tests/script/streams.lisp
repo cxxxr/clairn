@@ -148,3 +148,19 @@
     *streams-helpers* "x"
     "const f = document.querySelector('iframe'); const ts = new frames[0].TransformStream(); const rp = ts.readable.getReader().read(); const w = ts.writable.getWriter(); f.remove(); Promise.all([w.write('A'), rp]).then(([, r]) => out.push(r.value)); 'x'" "x"
     "out.join()" "A"))
+
+(deftest streams-transferred
+  ;; a transferred stream is a stream of the receiver that sends its chunks
+  ;; over a MessageChannel; errors keep their DOMException
+  (js-all "<!doctype html><body><iframe></iframe></body>"
+    *streams-helpers* "x"
+    "const rs = new ReadableStream({ start(c) { c.enqueue('a'); c.enqueue('b'); c.close(); } }); const t = structuredClone(rs, { transfer: [rs] }); const locked = rs.locked; collect(t).then(v => out.push(v + ',' + locked + ',' + (t instanceof ReadableStream))); 'x'" "x"
+    "out.join()" "a|b,true,true"
+    "out = []; const got = []; const ws = new WritableStream({ write(c) { got.push(c); }, close() { out.push(got.join()); } }); const w2 = structuredClone(ws, { transfer: [ws] }); const wr = w2.getWriter(); wr.write('x'); wr.write('y'); wr.close(); 'x'" "x"
+    "out.join()" "x,y"
+    "out = []; const ts = new TransformStream({ transform(c, ctl) { ctl.enqueue(c.toUpperCase()); } }); addEventListener('message', (m) => { const t2 = m.data; const w = t2.writable.getWriter(); w.write('q'); w.close(); collect(t2.readable).then(v => out.push(v)); }, { once: true }); postMessage(ts, '*', [ts]); 'x'" "x"
+    "out.join()" "Q"
+    "const e = []; const r2 = new ReadableStream(); r2.getReader(); try { structuredClone(r2, { transfer: [r2] }); } catch (x) { e.push(x.name); } const r3 = new ReadableStream(); try { structuredClone(r3); } catch (x) { e.push(x.name); } e.join()" "DataCloneError,DataCloneError"
+    "out = []; const r4 = new ReadableStream({ start(c) { c.enqueue(() => 1); } }); const t4 = structuredClone(r4, { transfer: [r4] }); t4.getReader().read().catch(x => out.push(x.name + (x instanceof DOMException))); 'x'" "x"
+    "out.join()" "DataCloneErrortrue"
+    "const d = structuredClone(new frames[0].DOMException('m', 'AbortError')); [d instanceof DOMException, d.name, d.message, d.code].join()" "true,AbortError,m,20"))
