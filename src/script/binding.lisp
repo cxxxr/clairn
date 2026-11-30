@@ -98,7 +98,7 @@ or its parent); else the current window."
 
 (defstruct iface
   name parent type (members '()) constructor
-  get set has delete own-keys override (global t))
+  get set has delete own-keys override set-prototype-of prevent-extensions (global t))
 
 (defvar *ifaces* (make-hash-table :test 'equal))
 (defvar *iface-types* (make-hash-table :test 'equal)
@@ -125,6 +125,8 @@ or its parent); else the current window."
                  (:delete (setf (iface-delete iface) value))
                  (:own-keys (setf (iface-own-keys iface) value))
                  (:override (setf (iface-override iface) value))
+                 (:set-prototype-of (setf (iface-set-prototype-of iface) value))
+                 (:prevent-extensions (setf (iface-prevent-extensions iface) value))
                  (:hidden (setf (iface-global iface) nil)))))
     iface))
 
@@ -259,7 +261,8 @@ and the call came from another window (a frame and its parent)."
   "Define (or extend) the interface NAME.  OPTIONS: :parent NAME, :type
 LISP-TYPE (of the data of its instances; checked on each call),
 :constructor (lambda (new-target args)), the hooks :get :set :has :delete
-:own-keys and :override of DEFINE-HOST-CLASS, :hidden T (no global).
+:own-keys :override :set-prototype-of and :prevent-extensions of
+DEFINE-HOST-CLASS, :hidden T (no global).
 MEMBERS:
   (:get NAME RET (THIS) BODY...)        RET: :any :str :node :bool :num :void
   (:set NAME (THIS (VALUE TYPE)) BODY...)
@@ -305,7 +308,9 @@ with *METHOD-WINDOW* WINDOW."
                       :constructor (iface-constructor iface)
                       :get (iface-get iface) :set (iface-set iface)
                       :has (iface-has iface) :delete (iface-delete iface)
-                      :own-keys (iface-own-keys iface) :override (iface-override iface)))
+                      :own-keys (iface-own-keys iface) :override (iface-override iface)
+                      :set-prototype-of (iface-set-prototype-of iface)
+                      :prevent-extensions (iface-prevent-extensions iface)))
              (proto (host-class-prototype class))
              (ctor (host-class-constructor class)))
         (setf (gethash name classes) class)

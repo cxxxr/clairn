@@ -203,6 +203,33 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
     (when (element-p target)
       (focus-fragment-target *window* target))))
 
+;; (as Chrome: a page that navigates or changes its history in a loop
+;; would make the browser hang; after 200 in 10 s, the others are ignored
+;; until 10 s have passed since the first)
+(defconstant +navigation-limit+ 200)
+(defconstant +navigation-limit-interval+ 10000)
+
+(defun navigation-allowed-p (&optional (window *window*))
+  "Count a navigation or a change of the history of WINDOW (a frame counts
+its own); false when it goes over the limit, and it is ignored."
+  (let ((count (setf (wdata :navigation-count window)
+                     (1+ (or (wdata :navigation-count window) 0)))))
+    (when (= count 1)
+      (setf (wdata :navigation-count-start window) (now-ms)))
+    (cond ((<= count +navigation-limit+) t)
+          ((> (- (now-ms) (wdata :navigation-count-start window))
+              +navigation-limit-interval+)
+           (setf (wdata :navigation-count-start window) (now-ms)
+                 (wdata :navigation-count window) 1
+                 (wdata :navigation-limit-reported window) nil)
+           t)
+          (t
+           (unless (wdata :navigation-limit-reported window)
+             (setf (wdata :navigation-limit-reported window) t)
+             (with-window (window)
+               (console-output :warn "Throttling navigation to prevent the browser from hanging.")))
+           nil))))
+
 (defun navigate-to (string &key replace download)
   "location.href = STRING and the like.  DOWNLOAD: the download attribute of
 the link followed (the file is saved, the document stays)."
@@ -211,6 +238,7 @@ the link followed (the file is saved, the document stays)."
          (url (and resolved (clairn.url:parse-url resolved))))
     (cond
       ((null url) nil)
+      ((not (navigation-allowed-p window)) nil)
       ((string= (clairn.url:url-scheme url) "javascript")
        (queue-task (lambda () (run-javascript-url resolved))))
       (download
@@ -245,7 +273,14 @@ not a URL throws a SyntaxError."
       (dom-throw "SyntaxError" (format nil "'~A' is not a valid URL." string)))
     (navigate-to url :replace replace)))
 
-(definterface "Location" (:type window)
+;; (HTML: Location is exotic; its prototype cannot be changed, and it
+;; cannot be made non-extensible)
+(definterface "Location" (:type window
+                          :set-prototype-of (lambda (object prototype)
+                                              (eq prototype (object-prototype object)))
+                          :prevent-extensions (lambda (object)
+                                                (declare (ignore object))
+                                                nil))
   (:get "href" :str (w) (current-url-string))
   (:set "href" (w (v :str)) (location-navigate v))
   (:get "origin" :str (w) (url-component (let ((u (current-url))) (and (not (stringp u)) u))
@@ -305,17 +340,50 @@ not a URL throws a SyntaxError."
   (:method "back" :void (w) (funcall (host-history-go (window-host w)) -1))
   (:method "forward" :void (w) (funcall (host-history-go (window-host w)) 1))
   (:method "go" :void (w &optional (delta :int))
-    (if (zerop delta)
-        (funcall (host-navigate (window-host w)) (current-url-string) :replace t)
-        (funcall (host-history-go (window-host w)) delta))))
+    (check-fully-active w)
+    (cond ((not (navigation-allowed-p w)))
+          ((zerop delta)
+           (funcall (host-navigate (window-host w)) (current-url-string) :replace t))
+          (t (funcall (host-history-go (window-host w)) delta)))))
+
+(defun url-rewritable-p (document-url target)
+  "HTML, can have its URL rewritten: the URL of a document can become TARGET
+(URLs) with pushState."
+  (flet ((u (x) (if (stringp x) (clairn.url:parse-url x) x)))
+    (let ((d (u document-url)) (n (u target)))
+      (cond ((or (null d) (null n)) nil)
+            ;; (about:srcdoc and about:blank documents resolve against the base
+            ;; of their parent: they are left as they were)
+            ((not (member (clairn.url:url-scheme d) '("http" "https" "file") :test #'string=)) t)
+            ((not (and (string= (clairn.url:url-scheme d) (clairn.url:url-scheme n))
+                       (string= (clairn.url:url-username d) (clairn.url:url-username n))
+                       (string= (clairn.url:url-password d) (clairn.url:url-password n))
+                       (equal (clairn.url:url-host d) (clairn.url:url-host n))
+                       (eql (clairn.url:url-port d) (clairn.url:url-port n))))
+             nil)
+            ((member (clairn.url:url-scheme d) '("http" "https") :test #'string=) t)
+            ;; (file: only the query and fragment may change)
+            (t (equal (clairn.url:url-path-string d) (clairn.url:url-path-string n)))))))
+
+(defun check-fully-active (window)
+  "HTML: the history of a window whose frame went (its document is no longer
+fully active) throws."
+  (when (window-closed window)
+    (dom-throw "SecurityError" "The document is not fully active.")))
 
 (defun history-set-state (window state url replace)
+  (check-fully-active window)
   (let ((state (call-function (property (window-js window) "structuredClone") :undefined state))
         (new (if (nullish url) (current-url-string) (resolve-url (str url)))))
     (unless new (dom-throw "SecurityError" "The URL is not valid"))
-    (setf (wdata :history-state window) state)
-    (set-current-url new)
-    (funcall (host-history-push (window-host window)) new replace state)))
+    (unless (url-rewritable-p (current-url-string) new)
+      (dom-throw "SecurityError"
+                 (format nil "A history state object with URL '~A' cannot be created in a document with URL '~A'."
+                         new (current-url-string))))
+    (when (navigation-allowed-p window)
+      (setf (wdata :history-state window) state)
+      (set-current-url new)
+      (funcall (host-history-push (window-host window)) new replace state))))
 
 ;;; ---- storage
 ;;;

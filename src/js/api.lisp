@@ -57,7 +57,8 @@
 ;;;;
 ;;;; HOST OBJECTS (the wrappers of DOM nodes and the like).
 ;;;;   (define-host-class realm name &key parent constructor get set has delete
-;;;;                                       own-keys override)  -> HOST-CLASS
+;;;;                                       own-keys override set-prototype-of
+;;;;                                       prevent-extensions)  -> HOST-CLASS
 ;;;;        Makes the constructor function NAME (a global is not defined:
 ;;;;        do (setf (property (global-object realm) name) (host-class-constructor c)))
 ;;;;        and its prototype object, which inherits from the prototype of
@@ -71,6 +72,10 @@
 ;;;;          HAS      (lambda (object key)) -> boolean
 ;;;;          DELETE   (lambda (object key)) -> boolean, or :ABSENT
 ;;;;          OWN-KEYS (lambda (object)) -> list of keys, listed before the others
+;;;;          SET-PROTOTYPE-OF (lambda (object prototype)) -> boolean: [[SetPrototypeOf]]
+;;;;                   (PROTOTYPE an object or :NULL; false makes
+;;;;                   Object.setPrototypeOf throw)
+;;;;          PREVENT-EXTENSIONS (lambda (object)) -> boolean: [[PreventExtensions]]
 ;;;;        For an integer KEY the hooks come first.  For a string KEY the
 ;;;;        ordinary properties (own and inherited) come first and the hooks
 ;;;;        serve the names that are not otherwise defined (the named
@@ -328,7 +333,7 @@ SETTER: (lambda (this value)) or NIL."
 
 (defstruct (host-class (:constructor %make-host-class))
   name prototype constructor parent vtable
-  get set has delete own-keys override)
+  get set has delete own-keys override set-prototype-of prevent-extensions)
 
 (defun host-key (key)
   "The key given to the hooks: an integer, or a string for a string key; NIL for a symbol."
@@ -431,6 +436,9 @@ SETTER: (lambda (this value)) or NIL."
          (if (eq r :absent)
              (ordinary-delete object key)
              (and r t))))
+     ;; (NIL: the ordinary ones)
+     :set-prototype-of (host-class-set-prototype-of class)
+     :prevent-extensions (host-class-prevent-extensions class)
      :own-keys
      (lambda (object)
        (let* ((own-keys (host-class-own-keys class))
@@ -448,7 +456,8 @@ SETTER: (lambda (this value)) or NIL."
       (progn (ordinary-store object key value +attr-default+) t)
       (set-on-receiver receiver key value)))
 
-(defun define-host-class (realm name &key parent constructor get set has delete own-keys override)
+(defun define-host-class (realm name &key parent constructor get set has delete own-keys override
+                                          set-prototype-of prevent-extensions)
   "Define a class of host objects; see the head of this file."
   (let* ((*realm* realm)
          (name (js-string name))
@@ -457,7 +466,9 @@ SETTER: (lambda (this value)) or NIL."
                                  (realm-object-prototype realm))))
          (class (%make-host-class :name name :prototype proto :parent parent
                                   :get get :set set :has has :delete delete
-                                  :own-keys own-keys :override override))
+                                  :own-keys own-keys :override override
+                                  :set-prototype-of set-prototype-of
+                                  :prevent-extensions prevent-extensions))
          (ctor (make-native-constructor
                 name 0
                 (lambda (fn new-target argc a0 a1 a2 a3 rest)
@@ -473,7 +484,7 @@ SETTER: (lambda (this value)) or NIL."
                            (realm-function-prototype realm)))))
     (put proto *symbol-to-string-tag* name +attr-configurable+)
     (setf (host-class-constructor class) ctor)
-    (when (or get set has delete own-keys)
+    (when (or get set has delete own-keys set-prototype-of prevent-extensions)
       (setf (host-class-vtable class) (make-host-vtable class)))
     class))
 

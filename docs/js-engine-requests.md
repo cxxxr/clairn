@@ -158,7 +158,10 @@ new TextDecoder("utf-16le").decode(new Uint8Array([0x41, 0]))   // RangeError; �
 new TextDecoder("ascii").encoding                                 // RangeError; 期待 "windows-1252"
 ```
 
-## 11. ホストオブジェクトの `[[SetPrototypeOf]]` と `[[PreventExtensions]]` をフックしたい
+## 11. (解決済み)ホストオブジェクトの `[[SetPrototypeOf]]` と `[[PreventExtensions]]` をフックしたい
+
+`define-host-class` と `definterface` に `:set-prototype-of` と `:prevent-extensions` を加えた。
+Location が使う(`src/script/window.lisp`)。
 
 HTML の Location(と WindowProxy)は exotic なオブジェクトで、`Object.setPrototypeOf(location, x)` は
 今のプロトタイプと同じ値でなければ TypeError、`Reflect.setPrototypeOf` は false を返す。

@@ -255,6 +255,40 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     "w.location = \"data:text/html,<script>parent.postMessage('assign', '*')<\\/script>\"; 'x'" "x"
     "got.slice(1).join()" "href,replace,assign"))
 
+(deftest location-keeps-its-prototype-and-stays-extensible
+  ;; HTML (WPT location-prototype-setting-same-origin,
+  ;; location-prevent-extensions): its prototype can be set only to the one
+  ;; it has, and it cannot be made non-extensible
+  (js-all "<p>x</p>"
+    "Reflect.setPrototypeOf(location, {}) + ' ' + Reflect.setPrototypeOf(location, Location.prototype) + ' ' + (Object.getPrototypeOf(location) === Location.prototype)"
+    "false true true"
+    "try { Object.setPrototypeOf(location, null); 'no' } catch (e) { e.constructor.name }"
+    "TypeError"
+    "try { location.__proto__ = {}; 'no' } catch (e) { e.constructor.name }"
+    "TypeError"
+    "Reflect.preventExtensions(location) + ' ' + Object.isExtensible(location)"
+    "false true"
+    "try { Object.preventExtensions(location); 'no' } catch (e) { e.constructor.name }"
+    "TypeError"))
+
+(deftest too-many-navigations-are-ignored
+  ;; as Chrome (WPT history_*_too_many_calls): after 200 changes of the
+  ;; history or navigations in 10 s, the others do nothing
+  (js-all "<p>x</p>"
+    "var n = 0; for (let i = 0; i < 300; i++) { history.replaceState(i, '', '#r' + i); if (history.state === i) n++ } n + ' ' + location.hash"
+    "200 #r199"
+    "location.hash = 'h'; history.pushState(1, ''); location.hash + ' ' + history.state"
+    "#r199 199"))
+
+(deftest push-state-checks-the-url-and-the-document
+  ;; HTML: a URL of another origin cannot be pushed; the history of a frame
+  ;; that was removed throws
+  (js-all "<!doctype html><body></body>"
+    "['https://other.example/', 'http://example.com/', 'https://example.com:8443/', '/other?q#f'].map(u => { try { history.pushState(1, '', u); return location.pathname } catch (e) { return e.name } }).join()"
+    "SecurityError,SecurityError,SecurityError,/other"
+    "var f = document.createElement('iframe'); document.body.appendChild(f); var h = f.contentWindow.history; f.remove(); ['pushState', 'replaceState'].map(m => { try { h[m](1, ''); return 'ok' } catch (e) { return e.name } }).join()"
+    "SecurityError,SecurityError"))
+
 (deftest location-protocol-setter-checks-the-scheme
   ;; as Chrome (WPT location-protocol-setter): a value that does not begin
   ;; with a scheme throws a SyntaxError; a scheme that is not HTTP(S), or
