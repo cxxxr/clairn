@@ -714,21 +714,33 @@ replaces the window that the frame had."
     (when old
       (destroy-window old)
       (setf (wdata :frames parent) (remove old (wdata :frames parent))))
-    ;; the frame navigates itself; it has no history or title of its own
+    ;; the frame navigates itself; its pushState, fragments and navigations
+    ;; are entries of the joint session history, which the top-level page
+    ;; keeps (HOST-FRAME-HISTORY); it has no title of its own
     (setf (host-navigate host)
-          (lambda (url &rest keys &key download &allow-other-keys)
+          (lambda (url &rest keys &key download replace &allow-other-keys)
             (unless (window-closed parent)
               (if download
                   ;; (a link with the download attribute: as Chrome, the
                   ;; browser saves the file and the frame stays)
                   (apply (host-navigate (window-host parent)) url keys)
-                  (with-window (parent) (load-frame-url element url)))))
+                  (with-window (parent)
+                    (load-frame-url element url nil (if replace :replace :push))))))
           (host-history-push host) (lambda (url replace state)
-                                     (declare (ignore url replace state)))
-          (host-history-go host) (lambda (delta) (declare (ignore delta)))
+                                     (let ((window (getf (node-plist element) :content-window)))
+                                       (when (and window (eq (window-host window) host))
+                                         (frame-history-step window url replace state))))
+          (host-history-go host) (lambda (delta)
+                                   (unless (window-closed parent)
+                                     (funcall (host-history-go (window-host parent)) delta)))
+          (host-frame-history host) (lambda (&rest arguments)
+                                      (unless (window-closed parent)
+                                        (apply (host-frame-history (window-host parent))
+                                               arguments)))
           (host-title-changed host) (lambda ()))
     (let ((window (make-window document :host host :loop (window-loop parent)
-                                        :url (document-url document) :parent parent)))
+                                        :url (document-url document) :parent parent))
+          (traversal (getf (node-plist element) :frame-traversal)))
       (setf (wdata :frame-element window) element)
       ;; the name of the browsing context: the name attribute of the iframe,
       ;; and it stays when the frame navigates (a safeframe of ads reads
@@ -736,6 +748,17 @@ replaces the window that the frame had."
       (setf (wdata :name window)
             (if old (or (wdata :name old) "") (or (get-attribute element "name") "")))
       (setf (getf (node-plist element) :content-window) window)
+      ;; the document of a history entry that the user went back or forward
+      ;; to (TRAVERSE-FRAME) is that entry's, with its state; any other is new
+      (cond ((and traversal (= (third traversal)
+                               (getf (node-plist element) :frame-generation 0)))
+             (remf (node-plist element) :frame-traversal)
+             (setf (getf (node-plist element) :frame-key) (first traversal)
+                   (wdata :history-state window) (second traversal)))
+            (t (setf (getf (node-plist element) :frame-key) (list :document))))
+      (setf (wdata :frame-entry window)
+            (list (clairn.url:url-string (document-url document))
+                  (or (wdata :history-state window) :null)))
       (funcall (host-window-created host) window)
       (sync-frame-properties parent)
       window)))
@@ -765,9 +788,38 @@ replaces the window that the frame had."
           (setf (window-ready-state window) "complete")
           window))))
 
-(defun load-frame-document (element html url)
-  "Parse HTML as the new document of the iframe ELEMENT and run its scripts."
+(defun frame-history-step (window url replace state)
+  "The frame WINDOW changed the URL or state of its entry (REPLACE) or added
+one: the joint session history is told, with the entry before."
+  (let* ((element (wdata :frame-element window))
+         (old (or (wdata :frame-entry window) (list url :null)))
+         (key (getf (node-plist element) :frame-key)))
+    (setf (wdata :frame-entry window) (list url state))
+    (funcall (host-frame-history (window-host window))
+             element url replace state key (first old) (second old) key)))
+
+(defun frame-navigation-history (element history)
+  "How the navigation of the iframe ELEMENT to a new document goes into the
+session history: HISTORY (:push, :replace or NIL, none) as asked; as HTML,
+a frame that shows its initial about:blank, or one whose document has not
+loaded, is replaced."
+  (let ((old (getf (node-plist element) :content-window)))
+    (cond ((or (null history) (null old) (window-closed old)) nil)
+          ((or (not (equal (window-ready-state old) "complete"))
+               (string= (clairn.url:url-string (document-url (window-document old)))
+                        "about:blank"))
+           :replace)
+          (t history))))
+
+(defun load-frame-document (element html url &optional history)
+  "Parse HTML as the new document of the iframe ELEMENT and run its scripts.
+HISTORY: :push or :replace, the new document goes into the session history
+(FRAME-NAVIGATION-HISTORY)."
   (let* ((parent *window*)
+         (history (frame-navigation-history element history))
+         (old (getf (node-plist element) :content-window))
+         (old-entry (and old (wdata :frame-entry old)))
+         (old-key (getf (node-plist element) :frame-key))
          (document (make-document :url url))
          (window (progn
                    ;; relative URLs of about:srcdoc go by the base URL of the parent
@@ -775,6 +827,12 @@ replaces the window that the frame had."
                          (document-base (window-document parent))
                          (getf (node-plist document) :creator-origin) (window-origin parent))
                    (make-frame-window element document))))
+    (when (and history old-entry)
+      ;; (before its scripts run: their pushState comes after)
+      (funcall (host-frame-history (window-host parent))
+               element (clairn.url:url-string url) (eq history :replace) :null
+               (getf (node-plist element) :frame-key)
+               (first old-entry) (second old-entry) old-key))
     (handler-case (load-document-with-scripts window html)
       (js-condition (c) (report-js-condition c)))
     window))
@@ -787,11 +845,12 @@ replaces the window that the frame had."
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
   "The headers of the request for the document of an iframe.")
 
-(defun load-frame-url (element url-string &optional initial)
+(defun load-frame-url (element url-string &optional initial history)
   "Navigate the iframe ELEMENT of the current window to URL-STRING.
 INITIAL: the iframe was just inserted; then about:blank fires the load
 event at once, as in Chrome (a script that inserts an iframe and then sets
-onload and src is not told of the about:blank document)."
+onload and src is not told of the about:blank document).  HISTORY: :push
+or :replace, the document loaded goes into the session history."
   (let ((parent *window*)
          (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
          (generation (incf (getf (node-plist element) :frame-generation 0))))
@@ -839,7 +898,8 @@ onload and src is not told of the about:blank document)."
                          element html
                          (or (handler-case (clairn.url:parse-url (or final url-string))
                                (error () nil))
-                             url)))
+                             url)
+                         history))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
                        (:download (frame-window element))
@@ -872,8 +932,27 @@ text) response is parsed as HTML; anything else shows nothing."
             ((and src (plusp (length (strip-ascii-whitespace src))))
              (let ((url (resolve-url src (node-owner element))))
                ;; (a src that is not a URL loads about:blank later)
-               (load-frame-url element (or url "about:blank") (and url initial))))
+               (load-frame-url element (or url "about:blank") (and url initial)
+                               ;; (as Chrome: a src set later is a new entry)
+                               (and url (not initial) :push))))
             (t (load-frame-url element "about:blank" initial))))))
+
+(defun traverse-frame (element url state key)
+  "The user went back or forward to the entry URL, STATE of the iframe
+ELEMENT, whose document KEY names: within the document the frame shows, its
+scripts are told (popstate); otherwise the frame loads URL as the entry's
+document, with its state.  Nothing when the frame is gone."
+  (let* ((window (getf (node-plist element) :content-window))
+         (parent (and window (wdata :parent-window window))))
+    (when (and window parent (not (window-closed parent)) (not (window-closed window)))
+      (cond ((eq key (getf (node-plist element) :frame-key))
+             (setf (wdata :frame-entry window) (list url state))
+             (notify-popstate window url state))
+            (t
+             ;; (LOAD-FRAME-URL counts the generation up by one)
+             (setf (getf (node-plist element) :frame-traversal)
+                   (list key state (1+ (getf (node-plist element) :frame-generation 0))))
+             (with-window (parent) (load-frame-url element url)))))))
 
 (defun frame-connected (element)
   (unless (getf (node-plist element) :frame-started)

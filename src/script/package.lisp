@@ -54,7 +54,7 @@
    #:host #:make-host #:host-p
    #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric
    #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
-   #:host-navigate #:host-history-push #:host-history-go #:host-history-length
+   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:traverse-frame
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
@@ -169,6 +169,13 @@ nothing, so that a window works without a browser."
   (history-push (lambda (url replace state) (declare (ignore url replace state))))
   (history-go (lambda (delta) (declare (ignore delta))))
   (history-length (lambda () 1))
+  ;; (iframe-element url-string replace state key old-url old-state old-key) :
+  ;; a frame (of any depth) pushed or replaced an entry of the joint session
+  ;; history: pushState, a fragment, a navigation to another document.  KEY
+  ;; names the document of the entry (FRAME-DOCUMENT-KEY); the OLD- ones are
+  ;; the frame's entry before (TRAVERSE-FRAME takes them back)
+  (frame-history (lambda (element url replace state key old-url old-state old-key)
+                   (declare (ignore element url replace state key old-url old-state old-key))))
   (alert (lambda (message) (declare (ignore message))))
   (confirm (lambda (message) (declare (ignore message)) t))
   (prompt (lambda (message default) (declare (ignore message)) default))

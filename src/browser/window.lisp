@@ -14,7 +14,9 @@
 
 (defstruct browser
   (page nil)
-  (history (make-array 8 :adjustable t :fill-pointer 0))   ; entries: (url-string scroll-y state page scroll-x form-state)
+  ;; entries: (url-string scroll-y state page scroll-x form-state frame-step);
+  ;; FRAME-STEP: an entry that a frame of the page added (see FRAME-HISTORY-STEP)
+  (history (make-array 8 :adjustable t :fill-pointer 0))
   (index -1)
   (scroll-x 0d0)
   (scroll-y 0d0)
@@ -147,7 +149,11 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
           (when (eq page (browser-page browser))
             (history-push-state browser page url replace state)))
         (getf (page-hooks page) :history-length)
-        (lambda () (length (browser-history browser)))))
+        (lambda () (length (browser-history browser)))
+        (getf (page-hooks page) :frame-history)
+        (lambda (&rest arguments)
+          (when (eq page (browser-page browser))
+            (apply #'frame-history-step browser page arguments)))))
 
 (defun history-push-state (browser page url replace state)
   "pushState, replaceState or a new fragment: the URL changes, the document stays."
@@ -155,8 +161,13 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
         (parsed (clairn.url:parse-url url)))
     (when parsed (setf (page-url page) parsed))
     (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
-           (let ((entry (aref history (browser-index browser))))
-             (setf (first entry) url (third entry) state (fourth entry) page)))
+           ;; (the entries that frames added after it are of the same entry
+           ;; of the page)
+           (loop with top = (top-entry-index browser (browser-index browser))
+                 for i from top below (length history)
+                 for entry = (aref history i)
+                 while (or (= i top) (and (seventh entry) (eq (fourth entry) page)))
+                 do (setf (first entry) url (third entry) state (fourth entry) page)))
           (t
            (remember-scroll browser)
            (setf (fill-pointer history) (1+ (browser-index browser)))
@@ -215,6 +226,81 @@ target.  Nothing changes when there is no target."
         (window (browser-window browser)))
     (when (and target window)
       (clairn.script:focus-fragment-target window target))))
+
+;;; ---- the entries of frames
+;;;
+;;; As HTML (the joint session history), the pushState, fragments and
+;;; navigations of the iframes of the page shown are entries of the session
+;;; history, after the page's own.  Such an entry has the URL, state and
+;;; scroll of the page's entry before it, and in its seventh a frame step:
+;;; (iframe-element url state key), the entry of the frame (KEY names its
+;;; document: CLAIRN.SCRIPT:FRAME-DOCUMENT-KEY).  Where a frame was before
+;;; its first step is kept with the page (:FRAME-INITIAL of its data).
+;;; Going back or forward among the entries of the page takes each frame
+;;; whose entry differs to its entry (CLAIRN.SCRIPT:TRAVERSE-FRAME).
+
+(defun top-entry-index (browser index)
+  "The index of the page's own entry that the entry INDEX belongs to: INDEX,
+or the one before the entries that frames added."
+  (let ((history (browser-history browser)))
+    (loop while (and (plusp index) (seventh (aref history index))
+                     (eq (fourth (aref history index)) (fourth (aref history (1- index)))))
+          do (decf index))
+    index))
+
+(defun frame-history-step (browser page element url replace state key old-url old-state old-key)
+  "A frame of PAGE (the iframe ELEMENT) added an entry URL, STATE of its
+document KEY, or replaced its entry with it (REPLACE).  OLD-URL, OLD-STATE
+and OLD-KEY: the frame's entry before."
+  (let* ((history (browser-history browser))
+         (index (browser-index browser))
+         (current (and (<= 0 index (1- (length history))) (aref history index))))
+    (when (and current (eq (fourth current) page))
+      (cond
+        (replace
+         (let ((step (loop for i from index downto 0
+                           for entry = (aref history i)
+                           while (eq (fourth entry) page)
+                           do (when (and (seventh entry) (eq (first (seventh entry)) element))
+                                (return (seventh entry))))))
+           (cond (step (setf (rest step) (list url state key)))
+                 (t (let ((initial (assoc element (getf (page-data page) :frame-initial))))
+                      (when initial (setf (rest initial) (list url state key))))))))
+        (t
+         (unless (assoc element (getf (page-data page) :frame-initial))
+           (push (list element old-url old-state old-key)
+                 (getf (page-data page) :frame-initial)))
+         (remember-scroll browser)
+         (setf (fill-pointer history) (1+ index))
+         (vector-push-extend (list (first current) (second current) (third current) page
+                                   (fifth current) nil (list element url state key))
+                             history)
+         (setf (browser-index browser) (1- (length history)))
+         (trim-page-cache browser))))))
+
+(defun frame-entry-at (browser page element index)
+  "(url state key): the entry of the frame ELEMENT of PAGE at the entry INDEX."
+  (let ((history (browser-history browser)))
+    (or (loop for i from index downto 0
+              for entry = (aref history i)
+              while (eq (fourth entry) page)
+              do (when (and (seventh entry) (eq (first (seventh entry)) element))
+                   (return (rest (seventh entry)))))
+        (rest (assoc element (getf (page-data page) :frame-initial))))))
+
+(defun traverse-frames (browser page from to)
+  "The entry of PAGE shown goes from FROM to TO: each frame that added an
+entry between them goes to its entry at TO."
+  (let ((history (browser-history browser))
+        (elements '()))
+    (loop for i from (1+ (min from to)) to (max from to)
+          for step = (seventh (aref history i))
+          do (when step (pushnew (first step) elements)))
+    (dolist (element (nreverse elements))
+      (let ((entry (frame-entry-at browser page element to)))
+        (when entry
+          (destructuring-bind (url state key) entry
+            (clairn.script:traverse-frame element url state key)))))))
 
 ;;; ---- the back/forward cache
 ;;;
@@ -303,8 +389,13 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
         (clairn.script:thaw-window window)
         (unless (eq entry (getf (page-data page) :cached-entry))
           ;; another entry of the document than the one that was left
-          (clairn.script:notify-popstate window (first entry) (third entry))
-          (set-scroll browser (second entry) (or (fifth entry) 0d0))))
+          (let ((from (position (getf (page-data page) :cached-entry)
+                                (browser-history browser))))
+            (when (or (null from)
+                      (/= (top-entry-index browser from) (top-entry-index browser index)))
+              (clairn.script:notify-popstate window (first entry) (third entry))
+              (set-scroll browser (second entry) (or (fifth entry) 0d0)))
+            (when from (traverse-frames browser page from index)))))
       (remf (page-data page) :cached-entry))
     (setf (browser-url-text browser) (browser-url browser))
     (trim-page-cache browser)
@@ -423,19 +514,23 @@ of the page that navigates)."
         (cond
           ((and page (page-window page) (eq (fourth entry) page))
            ;; an entry of the document that is shown: the scripts are told
-           (setf (browser-index browser) index)
-           (let ((parsed (clairn.url:parse-url (first entry))))
-             (when parsed (setf (page-url page) parsed)))
-           (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
-           (setf (browser-url-text browser) (browser-url browser))
-           ;; scroll restoration "auto": as Chrome, an entry with a fragment
-           ;; whose target is there goes to the target; otherwise to where the
-           ;; entry was scrolled when it was left
-           (unless (clairn.script:manual-scroll-restoration-p (page-window page))
-             (let ((fragment (clairn.url:url-fragment (page-url page))))
-               (if (and fragment (fragment-target browser fragment))
-                   (scroll-to-fragment browser fragment)
-                   (set-scroll browser (second entry) (or (fifth entry) 0d0)))))
+           (let ((from (browser-index browser)))
+             (setf (browser-index browser) index)
+             ;; (not when only the entries of frames differ)
+             (when (/= (top-entry-index browser from) (top-entry-index browser index))
+               (let ((parsed (clairn.url:parse-url (first entry))))
+                 (when parsed (setf (page-url page) parsed)))
+               (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
+               (setf (browser-url-text browser) (browser-url browser))
+               ;; scroll restoration "auto": as Chrome, an entry with a fragment
+               ;; whose target is there goes to the target; otherwise to where the
+               ;; entry was scrolled when it was left
+               (unless (clairn.script:manual-scroll-restoration-p (page-window page))
+                 (let ((fragment (clairn.url:url-fragment (page-url page))))
+                   (if (and fragment (fragment-target browser fragment))
+                       (scroll-to-fragment browser fragment)
+                       (set-scroll browser (second entry) (or (fifth entry) 0d0))))))
+             (traverse-frames browser page from index))
            t)
           ((and (fourth entry) (member (fourth entry) (browser-cached browser)))
            (restore-cached-page browser index))

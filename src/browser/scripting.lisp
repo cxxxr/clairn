@@ -778,6 +778,11 @@ scrolls smoothly is put back and goes there in the next frames
                    (let ((f (hook :history-go)))
                      (when f (funcall f delta))))
      :history-length (lambda () (page-history-length page))
+     :frame-history (lambda (&rest arguments)
+                      ;; (while the page loads it has no history entry: the
+                      ;; frames' entries replace theirs)
+                      (let ((f (hook :frame-history)))
+                        (when f (apply f arguments))))
      :alert (lambda (message)
               (when *script-log* (format *error-output* "~&[alert] ~A~%" message)))
      :confirm (lambda (message)
@@ -862,8 +867,8 @@ content box; NIL when the frame has no document of its own."
             (page-sheets-dirty page) t
             (getf (page-data page) :parent-page) parent
             ;; history.length of a frame is that of the joint session
-            ;; history: the top-level page's (a frame's own pushState and
-            ;; navigations are not in the session history)
+            ;; history: the top-level page's (the window of the frame
+            ;; sends its pushState and navigations there)
             ;; the frame is painted in the display list of its parent
             (page-hooks page) (list :redraw (lambda ()
                                               (setf (page-paint-dirty parent) t)

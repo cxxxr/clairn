@@ -2206,3 +2206,74 @@ String(n)"))))
     (clairn.browser::browser-run-loop browser)
     (is-equal "2||A|B|a|true"
               (browser-js browser "[k, n.value, q.value, q2.value, s0.value, s.options[1].selected].join('|')"))))
+
+#-clysm
+(deftest frame-push-state-is-in-the-session-history
+  ;; as Chrome (the joint session history): pushState in an iframe adds an
+  ;; entry; going back and forward gives the frame its entries (popstate in
+  ;; the frame), the page keeps its URL.  The frame's history.back() goes
+  ;; back too.  (They were not in the history: back left the page.)
+  (let ((browser (open-test-browser
+                  "<iframe id=f srcdoc=\"<script>addEventListener('popstate', e => { parent.pops = (parent.pops || '') + JSON.stringify(e.state) })</script>\"></iframe>")))
+    (clairn.browser::browser-run-loop browser)
+    (let ((top (clairn.browser:browser-url browser)))
+      (browser-js browser "f.contentWindow.history.pushState({n: 1}, '', '#one'); 1")
+      (browser-js browser "f.contentWindow.history.pushState({n: 2}, '', '#two'); 1")
+      (is-equal "3" (browser-js browser "history.length"))
+      (is-equal "3" (browser-js browser "f.contentWindow.history.length"))
+      (clairn.browser:browser-back browser)
+      (clairn.browser::browser-run-loop browser)
+      (is-equal top (clairn.browser:browser-url browser))
+      (is-equal "{\"n\":1} #one {\"n\":1}"
+                (browser-js browser "pops + ' ' + f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
+      (browser-js browser "f.contentWindow.history.back(); 1")
+      (clairn.browser::browser-settle browser)
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "{\"n\":1}null  null"
+                (browser-js browser "pops + ' ' + f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
+      (clairn.browser:browser-forward browser)
+      (clairn.browser:browser-forward browser)
+      (clairn.browser::browser-run-loop browser)
+      (is-equal "#two {\"n\":2}"
+                (browser-js browser "f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
+      (is-equal top (clairn.browser:browser-url browser)))))
+
+#-clysm
+(deftest frame-navigation-is-in-the-session-history
+  ;; as Chrome: a frame that goes to another document (a src set later, a
+  ;; link in it) adds an entry; back loads the frame's document before, and
+  ;; the page stays (it went to the page before)
+  (let ((browser (open-test-browser "<p>first</p>")))
+    (clairn.browser:browser-navigate
+     browser (test-data-url "<iframe id=f src='data:text/html,<p>A'></iframe>"))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "A" (browser-js browser "f.contentDocument.body.textContent"))
+    (browser-js browser "f.src = 'data:text/html,<p>B'; 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "B" (browser-js browser "f.contentDocument.body.textContent"))
+    (is-equal "3" (browser-js browser "history.length"))
+    (browser-js browser "window.mark = 1; 1")
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "A 1" (browser-js browser "f.contentDocument.body.textContent + ' ' + window.mark"))
+    (clairn.browser:browser-forward browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "B 3" (browser-js browser "f.contentDocument.body.textContent + ' ' + history.length"))
+    (clairn.browser:browser-back browser)
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "first" (browser-js browser "document.body.textContent"))))
+
+#-clysm
+(deftest frame-in-a-frame-navigation-is-in-the-session-history
+  ;; as Chrome (WPT joint-session-history-only-fully-active): a link
+  ;; followed in a frame of a frame, then one in the frame: two entries;
+  ;; back gives the frame its first document again.  (Its frame is loaded
+  ;; anew: Chrome gives it its last entry.)
+  (let ((browser (open-test-browser
+                  "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (!top.doneG) { top.doneG = 1; onload = () => setTimeout(() => m.click(), 10) }</script>'></iframe><script>if (!top.doneF) { top.doneF = 1; setTimeout(() => l.click(), 500) }</script>\"></iframe>")))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "3 F2" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent"))
+    (clairn.browser:browser-back browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "3 x" (browser-js browser "history.length + ' ' + f.contentDocument.body.textContent.slice(0, 1)"))))
