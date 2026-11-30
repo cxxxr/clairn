@@ -2412,6 +2412,14 @@ String(n)"))))
               (browser-js browser "[a.offsetHeight, b.offsetHeight, c.offsetWidth, d.offsetWidth < 100].join(' ')"))))
 
 #-clysm
+(deftest aspect-ratio-intrinsic-keyword-width
+  ;; with a definite height, the min-content and max-content widths are
+  ;; the width that the ratio gives (also with content wider than that)
+  (let ((browser (open-test-browser "<body style='margin:0'><div id=a style='display:flex;aspect-ratio:4/1;height:50px;width:max-content'></div><div id=b style='aspect-ratio:4/1;height:20px;width:max-content'>some long text that is wider</div><div style='float:left'><div id=c style='aspect-ratio:4/1;height:50px'></div></div>")))
+    (is-equal "200 80 200"
+              (browser-js browser "[a.offsetWidth, b.offsetWidth, c.parentNode.offsetWidth].join(' ')"))))
+
+#-clysm
 (deftest scrollbar-thumb-over-layers-inside
   ;; the thumb of a scroll container that is not a stacking context is
   ;; painted over the positioned boxes inside it (and only once); with a

@@ -100,6 +100,11 @@ its height, and its width under inline-size.)"
   (when (size-contained-p box)
     ;; inline-size containment: sized as if it were empty
     (return-from compute-intrinsic-widths (values 0d0 0d0)))
+  ;; aspect-ratio with a definite height: both are the width that the ratio
+  ;; gives (as Chrome; the content does not widen it)
+  (let ((w (and (box-aspect-ratio box) (ratio-width box nil))))
+    (when w
+      (return-from compute-intrinsic-widths (values w w))))
   (case (box-kind box)
     ((:replaced :inline-replaced)
      (let ((w (replaced-intrinsic-width box)))
