@@ -345,7 +345,8 @@
                (:file "xml-documents")
                (:file "borders")
                (:file "small-caps")
-               (:file "image-alt")))
+               (:file "image-alt")
+               (:file "quirks")))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.

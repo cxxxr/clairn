@@ -420,6 +420,10 @@ it is alone on has no height, and margins collapse through it."
 
 (defvar *quirks* nil "True when the document being laid out is in quirks mode.")
 
+(defvar *quirky-html-content-height* nil
+  "While the children of the root are laid out in quirks mode: the height
+of its content box when it fills the viewport (or its specified height).")
+
 (defun quirky-container-p (box)
   "In quirks mode the default margins of the first and last child of
 body and of table cells are ignored."
@@ -719,10 +723,14 @@ below the legend; the border is drawn through its middle, around it)."
                    (box-content-y box)
                    (+ bfc-y shift (box-content-y box))))
            (content-height
-             (layout-block-contents box content-width
-                                    (let ((h (or height ratio-height)))
-                                      (and h (clamp-height box h cb-height)))
-                                    own-fctx cx cy)))
+             (let ((*quirky-html-content-height*
+                     (and *quirks* (element-p (box-node box))
+                          (clairn.dom:document-p (clairn.dom:node-parent (box-node box)))
+                          (or height (and (null ratio-height) (quirky-fill-height box))))))
+               (layout-block-contents box content-width
+                                      (let ((h (or height ratio-height)))
+                                        (and h (clamp-height box h cb-height)))
+                                      own-fctx cx cy))))
       (when new-bfc
         ;; a BFC root grows to contain its floats
         (setf content-height (max content-height (- (floats-bottom own-fctx)
@@ -731,7 +739,8 @@ below the legend; the border is drawn through its middle, around it)."
                                            (ratio-height
                                             (ratio-final-height box ratio-height content-height))
                                            ((size-contained-p box t) 0d0)
-                                           (t (one-line-control-height box content-height)))
+                                           (t (max (one-line-control-height box content-height)
+                                                   (quirky-fill-height box))))
                                  cb-height)))
         (setf (box-height box) (+ final (vertical-edges box))
               (box-scroll-height box) (max content-height final))
@@ -739,6 +748,29 @@ below the legend; the border is drawn through its middle, around it)."
       (when (eq (sref style +display+) :list-item)
         (place-outside-marker box)))
     shift))
+
+;;; The html element fills the viewport and the body element fills the html
+;;; element (Quirks Mode Standard 3.6, 3.7): in quirks mode, an in-flow
+;;; root (and its body child) with an auto height is at least as tall as
+;;; the viewport (the html element's content box) less its own margins.
+
+(defun quirky-fill-height (box)
+  "The least content height of the block BOX (laid out in flow, its height
+auto) that the fills-the-viewport quirks give; 0 when they do not apply."
+  (let ((element (box-node box)))
+    (if (and *quirks* (element-p element) (eq (box-kind box) :block)
+             (eq (sref (box-style box) +float+) :none))
+        (let ((parent (clairn.dom:node-parent element))
+              (margins (+ (box-margin-top box) (box-margin-bottom box))))
+          (cond ((clairn.dom:document-p parent)
+                 (max 0d0 (- *viewport-height* margins (vertical-edges box))))
+                ((and *quirky-html-content-height*
+                      (html-element-named element "body")
+                      (element-p parent)
+                      (clairn.dom:document-p (clairn.dom:node-parent parent)))
+                 (max 0d0 (- *quirky-html-content-height* margins (vertical-edges box))))
+                (t 0d0)))
+        0d0)))
 
 (defvar *line-clamp* nil
   "While the lines of a box with -webkit-line-clamp are laid out (also in
