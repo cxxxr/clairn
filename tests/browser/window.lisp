@@ -2807,6 +2807,27 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                                      "https://cdn.test/i.png")))))))
 
 #-clysm
+(deftest urls-from-variables-and-cssom-have-the-sheet-as-referrer
+  ;; as Chrome (#170): a url() that var() puts into a declaration is of the
+  ;; declaration's sheet (its URL resolves it and is the Referer), wherever
+  ;; the variable was set; a rule that insertRule puts into a sheet is of
+  ;; that sheet, one of a constructed sheet of the document
+  (with-fake-sites (log `(("https://a.test/dir/p.html" "text/html"
+                           "<link rel=stylesheet href='/css/v.css'><style>:root { --x: url(x.png) } .b { background-image: var(--u) }</style><div class=b>b</div><div class=i>i</div><div class=e>e</div><div class=f>f</div><script>onload = function () { document.styleSheets[0].insertRule('.e { background-image: url(e.png) }', 0); var c = new CSSStyleSheet(); c.replaceSync('.f { background-image: url(f.png) }'); document.adoptedStyleSheets = [c] }</script>")
+                          ("https://a.test/css/v.css" "text/css"
+                           ":root { --u: url(u.png) } .i { background-image: var(--x) }")))
+    (let ((browser (clairn.browser:make-browser :width 800 :height 600 :scripting t)))
+      (clairn.browser:browser-navigate browser "https://a.test/dir/p.html")
+      (clairn.browser::browser-run-loop browser)
+      (flet ((referer (url)
+               (let ((request (first (requests-for log url))))
+                 (if request (request-header request "Referer") :none))))
+        (is-equal '("https://a.test/dir/p.html" "https://a.test/css/v.css"
+                    "https://a.test/css/v.css" "https://a.test/dir/p.html")
+                  (mapcar #'referer '("https://a.test/dir/u.png" "https://a.test/css/x.png"
+                                      "https://a.test/css/e.png" "https://a.test/dir/f.png")))))))
+
+#-clysm
 (deftest back-and-reload-send-the-referer-again
   ;; as Chrome: going back to a page, or reloading it, requests it with the
   ;; Referer it had; a page that another site led to has no Strict cookie

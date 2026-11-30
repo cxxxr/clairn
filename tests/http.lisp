@@ -243,6 +243,30 @@
     (is-equal :opaque (frame-site-for-cookies "https://a.example.com/" "https://other.org/f"))
     (is-equal :opaque (frame-site-for-cookies :opaque "https://a.example.com/f"))))
 
+(deftest same-site-cookies-through-redirects
+  ;; as Chrome (#170): each request of the redirects of a top-level
+  ;; navigation is judged by the initiator and its URL alone; another site
+  ;; on the way does not keep the Strict cookies back (Chrome does not look
+  ;; at the chain: its CookieSameSiteConsidersRedirectChain is off)
+  (let* ((*cookie-jar* '())
+         (log (list '()))
+         (*http-transport*
+           (fake-transport '(("https://www.example.com/r" 302 ("location" . "https://other.org/r"))
+                             ("https://other.org/r" 302 ("location" . "https://www.example.com/end"))
+                             ("https://www.example.com/s" 302 ("location" . "https://www.example.com/end")))
+                           log))
+         (url (cookie-url "https://www.example.com/")))
+    (store-cookie url "lax=1")
+    (store-cookie url "strict=1; SameSite=Strict")
+    (flet ((cookie (start &rest keys)
+             (setf (car log) '())
+             (apply #'fetch start keys)
+             (logged-header log "https://www.example.com/end" "Cookie")))
+      (is-equal "lax=1; strict=1" (cookie "https://www.example.com/r"
+                                          :initiator "https://www.example.com/a"))
+      (is-equal "lax=1; strict=1" (cookie "https://www.example.com/r"))
+      (is-equal "lax=1" (cookie "https://www.example.com/s" :initiator "https://other.org/a")))))
+
 (deftest origin-is-null-after-a-redirect-from-another-origin
   ;; (Fetch) a request redirected from a URL of another origin than the
   ;; document's has a tainted origin: Origin: null; the Referer stays

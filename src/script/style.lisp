@@ -1012,7 +1012,9 @@ rejected (EncodingError) when it is broken or has no source."
   "The rule of the CSS TEXT, to be put into SHEET."
   (let* ((url (clairn.css:stylesheet-url sheet))
          (parsed (let ((clairn.css:*base-url* url))
-                   (clairn.css:parse-stylesheet text :url url)))
+                   ;; (the url()s of the rule have the Referer of the sheet)
+                   (clairn.css:parse-stylesheet
+                    text :url url :referrer (clairn.css:stylesheet-referrer sheet))))
          (rules (clairn.css:stylesheet-rules parsed)))
     (unless (and rules (null (rest rules)))
       (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))

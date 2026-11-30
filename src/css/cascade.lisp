@@ -854,9 +854,12 @@ below the important ones (the values of a keyframe of an animation)."
                                        (result (if (eq values :invalid)
                                                    nil
                                                    (let ((*base-url*
-                                                           (and document
-                                                                (clairn.dom:document-url
-                                                                 document))))
+                                                           (or (pending-base-url pending)
+                                                               (and document
+                                                                    (clairn.dom:document-url
+                                                                     document))))
+                                                         (*url-referrer*
+                                                           (pending-referrer pending)))
                                                      (parse-property-value name values)))))
                                   (push (cons pending result) pending-cache)
                                   result)))

@@ -11,6 +11,7 @@
           prop-compute find-prop *props* +prop-count+ style-ref
           expand-declaration css-wide-keyword-p
           pending pending-p pending-values pending-shorthand pending-longhand
+          pending-base-url pending-referrer
           parse-property-value shorthand-longhands property-known-p
           +custom-properties+ +style-flags+))
 
@@ -38,11 +39,18 @@
 
 (defmacro style-ref (style index) `(svref ,style ,index))
 
-;;; A value with var() that is parsed once the variables are known.
-(defstruct (pending (:constructor make-pending (values &optional shorthand longhand)))
+;;; A value with var() that is parsed once the variables are known.  The
+;;; url()s it gets from the variables are of the declaration's style sheet
+;;; (as Chrome: its URL resolves them and is their Referer), wherever the
+;;; variables were set.
+(defstruct (pending (:constructor make-pending
+                        (values &optional shorthand longhand
+                         &aux (base-url *base-url*) (referrer *url-referrer*))))
   values                     ; component values with var()
   shorthand                  ; name of the shorthand the declaration was for, or NIL
-  longhand)                  ; name of the longhand this entry stands for
+  longhand                   ; name of the longhand this entry stands for
+  base-url                   ; *BASE-URL* of the declaration
+  referrer)                  ; *URL-REFERRER* of the declaration
 
 ;;; ---- parser helpers
 ;;;
