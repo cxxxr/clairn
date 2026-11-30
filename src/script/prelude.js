@@ -3748,7 +3748,6 @@
       $host.queueTask(() => fire(a, "remove", { currentTime, timelineTime }, AnimationPlaybackEvent));
     } else if (type === "cancel") {
       if (a._finishedState !== "resolved") a._canceled();
-      if (a instanceof CSSAnimation || a instanceof CSSTransition) animObjects.delete(id);
     }
   };
   G.Element.prototype.animate = function (keyframes, options) {

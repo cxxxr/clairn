@@ -247,6 +247,7 @@ TIMING of the prelude (numbers in ms; Infinity is passed as 1e100)."
                    collect (js-list (list (js-string name) (js-string value)))))))
 
 (defun animation-entry (a)
+  (setf (clairn.css:anim-scripted a) t)
   (js-list (list (js-number (clairn.css:anim-id a))
                  (js-string (string-downcase (symbol-name (clairn.css:anim-kind a))))
                  (js-string (clairn.css:anim-name a))

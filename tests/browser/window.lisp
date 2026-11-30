@@ -1878,6 +1878,16 @@ shown as they end."
               (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).marginLeft"))))
 
 #-clysm
+(deftest css-transition-object-outlives-its-end
+  ;; the Animation object of a CSS transition that getAnimations() gave
+  ;; still works after the transition ends (its finish threw
+  ;; InvalidStateError: The animation is gone).  As in Chrome
+  (let ((browser (open-live-test-browser
+                  "<style>#b{width:100px;transition:width .1s}</style><div id=b>b</div><script>var log=[];window.onerror=e=>log.push('err '+e);addEventListener('unhandledrejection',e=>log.push('rej '+e.reason));requestAnimationFrame(()=>requestAnimationFrame(()=>{b.style.width='300px';var t=b.getAnimations()[0];t.finished.then(()=>log.push('fin '+t.playState+' '+b.getAnimations().length));b.addEventListener('transitionend',()=>setTimeout(()=>log.push('end '+t.playState+' '+t.currentTime+' '+t.replaceState),0))}))</script>")))
+    (clairn.browser::browser-wait browser 500)
+    (is-equal "fin finished 0,end finished 100 active" (browser-js browser "log.join()"))))
+
+#-clysm
 (deftest animation-composite-adds-to-underlying-value
   ;; composite add puts the keyframe value on top of the value under it
   ;; (lengths are summed, transform lists appended); accumulate combines

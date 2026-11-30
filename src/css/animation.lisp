@@ -37,7 +37,7 @@
           animation-reverse animation-set-rate animation-set-current-time
           animation-set-start-time animation-current-time animation-play-state
           animation-computed-timing animation-relevant-p animation-effect-end
-          element-animations document-animations animation-by-id
+          element-animations document-animations animation-by-id anim-scripted
           animation-keyframes-for-script animation-current-values
           keyframes-rule-p keyframe-rule-p keyframe-rules keyframes-rule-name
           keyframe-rule-percentages keyframe-rule-key-text set-keyframe-rule-key
@@ -668,7 +668,10 @@ nearer one)."
   ;; bookkeeping
   (cache nil)                ; (base-style . keyframe values)
   (last-phase :idle) (last-iteration nil) (last-sample nil) (finish-notified nil)
-  (registered nil))
+  (registered nil)
+  ;; true once the scripts have its Animation object (getAnimations()): its
+  ;; id stays known after it ends or is cancelled, as the object does
+  (scripted nil))
 
 (defun timeline-time (engine)
   "The current time of ENGINE's document timeline (ms)."
@@ -883,7 +886,13 @@ live, else the end (:SKIP for an animation that repeats forever)."
           (anim-last-phase a) :idle (anim-last-iteration a) nil (anim-finish-notified a) nil)
     (unregister-anim a)
     (unless (eq (anim-kind a) :script)
-      (remhash (anim-id a) (engine-animation-ids (anim-engine a))))))
+      (forget-anim a))))
+
+(defun forget-anim (a)
+  "Drop the id of the CSS animation or transition A that has gone, unless
+the scripts hold its Animation object."
+  (unless (anim-scripted a)
+    (remhash (anim-id a) (engine-animation-ids (anim-engine a)))))
 
 ;;; ---- values of keyframe animations
 
@@ -1813,7 +1822,7 @@ and the ms until it should be called again (NIL: when an animation starts)."
                  ;; a transition that has ended is gone
                  ((and (eq (anim-kind a) :css-transition) (eq phase :after))
                   (unregister-anim a)
-                  (remhash (anim-id a) (engine-animation-ids engine))
+                  (forget-anim a)
                   (when target (pushnew target changed)))
                  ;; an animation of a script that has finished without a fill
                  ((and (eq (anim-kind a) :script) (anim-finish-notified a)
