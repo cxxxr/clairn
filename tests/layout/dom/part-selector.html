@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- ::part() from the outer tree: the height of MDN's Theme button (#171)
+     and the label hidden next to the Log in icon (#175) -->
+<style>
+  body { margin: 8px; font: 16px sans-serif; }
+  .bar { display: flex; height: 30px; background: #eee; margin-bottom: 4px; }
+  .bar x-button::part(button) { height: 100%; }
+  .login::part(label) { height: 0; width: 0; overflow: hidden; position: absolute; }
+  x-button::part(nope) { height: 80px; }
+  .host { display: inline-flex; vertical-align: middle; }
+</style>
+<div class="bar"><x-button class="host" id="theme"><template shadowrootmode="open"><style>.button { display: flex; align-items: center; box-sizing: border-box; padding: 2px; border: 1px solid #888; } .icon { display: block; width: 18px; height: 18px; background: #99c; }</style><a class="button" part="button"><span class="icon"></span><span class="label" part="label"><slot></slot></span></a></template>Theme</x-button></div>
+<div class="bar"><x-button class="host login" id="login"><template shadowrootmode="open"><style>.button { display: flex; align-items: center; padding: 8px; } .icon { display: block; width: 18px; height: 18px; background: #99c; } .label { padding: 2px 1px; }</style><a class="button" part="button"><span class="icon"></span><span class="label" part="label"><slot></slot></span></a></template>Log in</x-button><span id="after">after</span></div>
