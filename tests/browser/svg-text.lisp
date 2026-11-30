@@ -323,3 +323,49 @@ ones), with how many there are; NIL when there are none."
     (is-equal #x00ff00 (logand (svg-pixel browser 25 25) #xffffff))
     (is-equal #x00ff00 (logand (svg-pixel browser 53 25) #xffffff))
     (is-equal #xffffff (logand (svg-pixel browser 60 25) #xffffff))))
+
+#-clysm
+(deftest svg-text-stroke
+  ;; stroke and stroke-width outline the glyphs (only the fill was drawn)
+  (flet ((red-p (p) (and (> (ldb (byte 8 16) p) 200) (< (ldb (byte 8 8) p) 100)))
+         (blue-p (p) (and (> (ldb (byte 8 0) p) 200) (< (ldb (byte 8 16) p) 100))))
+    (let* ((outline (svg-file-image "width='100' height='60'><text x='10' y='45' font-size='40' fill='none' stroke='#f00' stroke-width='2'>O</text></svg>"))
+           (box (inked-box outline #'red-p)))
+      (is box)
+      (when box
+        ;; the inside of the O is not painted
+        (let ((cx (floor (+ (first box) (third box)) 2))
+              (cy (floor (+ (second box) (fourth box)) 2)))
+          (is-equal 0 (ldb (byte 8 24) (image-pixel outline cx cy))))))
+    (let ((filled (inked-box (svg-file-image "width='100' height='60'><text x='10' y='45' font-size='40' fill='#00f'>I</text></svg>")
+                             #'blue-p))
+          (stroked (inked-box (svg-file-image "width='100' height='60'><text x='10' y='45' font-size='40' fill='#00f' stroke='#f00' stroke-width='6'>I</text></svg>")
+                              #'red-p)))
+      (is (and filled stroked))
+      (when (and filled stroked)
+        ;; the stroke reaches 3 px out of the glyph
+        (is (<= 2 (- (first filled) (first stroked)) 4))
+        (is (<= 2 (- (third stroked) (third filled)) 4))))))
+
+#-clysm
+(deftest svg-text-percentage-positions
+  ;; x, y, dx and dy in % of the viewport (the text was put at 0)
+  (let ((box (inked-box (svg-file-image "width='200' height='100'><text x='50%' y='50%' dx='5%' dy='10%' font-size='20'>I</text></svg>"))))
+    (is box)
+    (when box
+      (is (<= 110 (first box) 114))
+      (is (<= 55 (fourth box) 61)))))
+
+#-clysm
+(deftest svg-css-transform-property
+  ;; the CSS transform property of shapes and text (only the attribute
+  ;; was read); it wins over the attribute
+  (let ((browser (open-svg-page "<body style='margin:0'><style>.m { transform: translate(50px, 0) } .s { transform: rotate(90deg); transform-box: fill-box; transform-origin: center }</style><svg width=200 height=100 style='display:block'><rect class=m width=20 height=20 fill='#00f' /><rect transform='translate(0 40)' style='transform: none' width=20 height=20 fill='#0f0' /><rect class=s x=100 y=40 width=40 height=10 fill='#f00' /><text class=m x=0 y=90 font-size=20 fill='#00f'>I</text></svg>")))
+    (is-equal #x0000ff (logand (svg-pixel browser 60 10) #xffffff))
+    ;; transform: none: the attribute does not count either
+    (is-equal #x00ff00 (logand (svg-pixel browser 10 10) #xffffff))
+    (is-equal #xffffff (logand (svg-pixel browser 10 50) #xffffff))
+    ;; turned about its center: 10 wide and 40 high around 120,45
+    (is-equal #xff0000 (logand (svg-pixel browser 120 30) #xffffff))
+    (is-equal #xffffff (logand (svg-pixel browser 105 45) #xffffff))
+    (is-equal "true" (svg-js browser "(r => String(r.x >= 49 && r.x < 52))(document.querySelector('text').getBoundingClientRect())"))))

@@ -15,7 +15,8 @@
     "stroke-dashoffset" "opacity" "color" "display" "visibility" "stop-color"
     "stop-opacity" "flood-color" "flood-opacity" "font-family" "font-size" "font-weight"
     "font-style" "text-anchor" "filter" "clip-path" "clip-rule" "mask"
-    "color-interpolation-filters")
+    "color-interpolation-filters" "transform" "transform-origin" "transform-box"
+    "paint-order")
   "The properties of SVG elements that are taken from style sheets.")
 
 (defun svg-css-resolved (engine element name value)
@@ -69,14 +70,29 @@ computed when its rules may have changed)."
   "The style attribute of ELEMENT with the properties of the style sheets
 written before its own declarations (which win); NIL when neither has
 any."
-  (let ((declarations (svg-css-declarations element))
+  (let ((declarations (remove-if (lambda (pair) (svg-transform-property-p (car pair)))
+                                  (svg-css-declarations element)))
         (own (clairn.dom:get-attribute element "style")))
+    ;; (the transform is written as an attribute: svg-markup)
+    (when (and own (search "transform" own))
+      (setf own (with-output-to-string (out)
+                  (dolist (declaration (split-string own #\;))
+                    (let ((colon (position #\: declaration)))
+                      (unless (and colon
+                                   (svg-transform-property-p
+                                    (ascii-downcase (strip-ascii-whitespace
+                                                     (subseq declaration 0 colon)))))
+                        (write-string declaration out)
+                        (write-char #\; out)))))))
     (if (null declarations)
         own
         (with-output-to-string (out)
           (dolist (pair declarations)
             (format out "~A:~A;" (car pair) (cdr pair)))
           (when own (write-string own out))))))
+
+(defun svg-transform-property-p (name)
+  (member name '("transform" "transform-origin" "transform-box") :test #'string=))
 
 (defun svg-style-elements (element)
   "The <style> elements of the SVG ELEMENT."

@@ -101,11 +101,6 @@ has no segment."
 
 ;;; ---- user spaces
 
-(defun svg-element-transform (element)
-  "The matrix of the transform of ELEMENT, or NIL when it has none."
-  (let ((v (clairn.dom:get-attribute element "transform")))
-    (and v (svg-transform v))))
-
 (defun svg-nested-viewport (element viewport)
   "For the nested <svg> ELEMENT in the VIEWPORT (w h): the matrix from its
 content's user space to its parent's (x and y, then the viewBox; its
@@ -132,7 +127,7 @@ transform not included), and the viewport (w h) of its content."
   "The matrix from the user space of the content of ELEMENT to that of
 its parent (its transform, and for a nested <svg> its viewport), and the
 viewport (w h) of its content, ELEMENT being in VIEWPORT."
-  (let ((transform (or (svg-element-transform element) +svg-identity+)))
+  (let ((transform (or (svg-element-transform element viewport) +svg-identity+)))
     (if (string= (clairn.dom:element-local-name element) "svg")
         (multiple-value-bind (inner content) (svg-nested-viewport element viewport)
           (values (svg-multiply transform inner) content))
@@ -168,9 +163,11 @@ namespace) down to ELEMENT."
 ;;; ---- bounding boxes
 
 (defun svg-text-element-glyphs (text style viewport)
-  "The glyphs of the <text> TEXT of STYLE, laid out."
-  (declare (ignore viewport))
-  (let ((glyphs (svg-text-glyphs text style)))
+  "The glyphs of the <text> TEXT of STYLE, laid out, in VIEWPORT (w h)."
+  (let* ((style (let ((copy (copy-svg-text-style style)))
+                  (setf (svg-ts-viewport copy) viewport)
+                  copy))
+         (glyphs (svg-text-glyphs text style)))
     (when (plusp (length glyphs))
       (svg-measure-glyphs glyphs)
       (svg-apply-text-length text glyphs)

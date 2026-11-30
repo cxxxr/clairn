@@ -199,8 +199,7 @@ the matrices in the user space of ELEMENT's parent."
                (stroke-width (let ((v (svg-length (svg-inherited-property element "stroke-width")
                                                   16d0)))
                                (if (and v (>= v 0)) (coerce v 'double-float) 1d0)))
-               (transform (let ((v (clairn.dom:get-attribute element "transform")))
-                            (if v (svg-transform v) +svg-identity+)))
+               (transform (or (svg-element-transform element) +svg-identity+))
                (last (1- (length vertices)))
                (placements '()))
           (loop for vertex in vertices

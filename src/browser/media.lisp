@@ -190,9 +190,19 @@ SEGMENT number, only the shapes of that segment are written."
     (values
      (with-output-to-string (out)
        (labels ((attributes (node &optional skip)
+                  ;; the transform as a matrix (it may come from CSS, which
+                  ;; rasterizers do not read)
+                  (unless (member "transform" skip :test #'string=)
+                    (let ((transform (svg-element-transform
+                                      node (list viewport-width viewport-height))))
+                      (when transform
+                        (format out " transform=\"matrix(~{~,6F~^ ~})\""
+                                (mapcar (lambda (x) (coerce x 'double-float)) transform)))))
                   (dolist (a (clairn.dom:element-attributes node))
                     (unless (or (member (clairn.dom:attr-name a) skip :test #'string=)
-                                (string= (clairn.dom:attr-name a) "style"))
+                                (member (clairn.dom:attr-name a)
+                                        '("style" "transform" "transform-origin" "transform-box")
+                                        :test #'string=))
                       (write-char #\Space out)
                       (write-string (clairn.dom:attr-name a) out)
                       (write-string "=\"" out)
@@ -276,11 +286,12 @@ SEGMENT number, only the shapes of that segment are written."
                   (let ((v (svg-viewport-length (clairn.dom:get-attribute node name) reference)))
                     (if (and v (>= v 0)) v reference)))
                 (transformed (node thunk)
-                  ;; THUNK, with the transform attribute of NODE applied to MATRIX
-                  (let ((transform (clairn.dom:get-attribute node "transform"))
+                  ;; THUNK, with the transform of NODE applied to MATRIX
+                  (let ((transform (svg-element-transform
+                                    node (list viewport-width viewport-height)))
                         (saved matrix))
                     (when transform
-                      (setf matrix (svg-multiply matrix (svg-transform transform))))
+                      (setf matrix (svg-multiply matrix transform)))
                     (funcall thunk)
                     (setf matrix saved)))
                 (emit (node depth)
@@ -296,10 +307,15 @@ SEGMENT number, only the shapes of that segment are written."
                             (target-name (clairn.dom:element-local-name target))
                             (symbol (string= target-name "symbol"))
                             (saved matrix))
-                       (format out "<g transform=\"translate(~F ~F)\"" x y)
-                       (setf matrix (svg-multiply matrix (list 1d0 0d0 0d0 1d0
-                                                               (coerce x 'double-float)
-                                                               (coerce y 'double-float))))
+                       ;; its transform, then its x and y
+                       (let ((local (svg-multiply
+                                     (or (svg-element-transform
+                                          node (list viewport-width viewport-height))
+                                         +svg-identity+)
+                                     (list 1d0 0d0 0d0 1d0
+                                           (coerce x 'double-float) (coerce y 'double-float)))))
+                         (format out "<g transform=\"matrix(~{~,6F~^ ~})\"" local)
+                         (setf matrix (svg-multiply matrix local)))
                        (dolist (name '("fill" "stroke" "class" "style"))
                          (let ((v (if (string= name "style")
                                       (svg-style-attribute-with-css node)
@@ -356,8 +372,9 @@ SEGMENT number, only the shapes of that segment are written."
                        (setf filter (list (svg-filter-target node)
                                           (svg-multiply
                                            matrix
-                                           (svg-transform
-                                            (or (clairn.dom:get-attribute node "transform") "")))))
+                                           (or (svg-element-transform
+                                                node (list viewport-width viewport-height))
+                                               +svg-identity+))))
                        (new-segment outer)
                        (emit node depth)
                        (setf filter nil)
