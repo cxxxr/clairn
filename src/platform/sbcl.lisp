@@ -74,6 +74,13 @@ return every octet the server sends until it closes the connection."
 
 (defun run-main (function)
   "Call FUNCTION where waiting for the network is allowed."
+  ;; A page with scripts keeps a few hundred MB alive while it loads (the
+  ;; DOM, the trees of its scripts) and makes about 1 GB of garbage: with
+  ;; the default nursery (5% of the heap) every collection copies the live
+  ;; data again (a third of the time of github.com was the GC).  A fifth of
+  ;; the heap collects about half as often.
+  (setf (sb-ext:bytes-consed-between-gcs)
+        (max (sb-ext:bytes-consed-between-gcs) (floor (sb-ext:dynamic-space-size) 5)))
   (funcall function))
 
 (defun exit (&optional (code 0))
