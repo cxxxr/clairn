@@ -1,0 +1,249 @@
+# ネイティブ GUI エンジン
+
+Clairn のコアを、ブラウザとしてだけでなく、**ネイティブのデスクトップアプリケーションの画面を描くエンジン**としても使う。
+この文書は、そのゴール、決めた前提、構成、Clairn と clysm に入れる変更、進める段階を定める。
+ここに書いた作業は人間の指示によるもの(CLAUDE.md の「アプリの機能は人間の指示なしに足さない」の指示にあたる)。
+
+- 作成日: 2026-12-02
+- 関わるリポジトリ: Clairn(`~/src/clairn`)、clysm(`~/src/clysm`)、Lem の fork(`~/src/lem`、`frontends/clysm/`)。どれも持ち主が同じで、必要なら自由に変えてよい。
+- `~/src/clgui` はこの計画と無関係である。参照しない。
+
+## 1. ゴール
+
+**Zed や Figma のデスクトップアプリのような、速くて見た目の良いネイティブアプリを Common Lisp で作れること。**
+
+- 画面の枠組み(メニュー、ツールバー、サイドバー、タブ、コマンドパレット、インスペクタ、ダイアログ、フォーム)は HTML と CSS で書き、CSS で見た目を自由に変えられる。
+- 重い中身(エディタの本文、デザインのキャンバス、大きな表)は、専用の描画の道を持ち、枠組みと同じ画面に合成される。
+- 配布物は 1 つの実行ファイルで、Node.js も Electron も要らない(clysm のネイティブ版、`clysm build --target native`)。
+
+速さの目安(段階を進めるときに測る):
+
+| 項目 | 目安 |
+|---|---|
+| 1 フレーム | 8.3 ms 以内(120 Hz)。少なくとも 16.6 ms(60 Hz) |
+| 入力から画面まで | 次のフレームで反映される |
+| スクロール、キャンバスのパンとズーム、CSS のアニメーション | スタイル、レイアウト、描画をやり直さず、合成だけで済む |
+| 1 文字打ったとき | 変わった行だけをスタイル、レイアウト、描画し直す |
+
+### ブラウザのゴールとの関係
+
+`docs/tech-stack.md` のゴール(実際のサイトが見られること)と前提は変えない。この計画はコアのもう一つの使い道である。
+
+- コアに入れる変更は、ブラウザのマイルストーン(`scripts/check-m4` 〜 `check-m7`、`check-layout-tests`)を壊さない。
+- コアの変更は clysm と SBCL の両方で動く書き方にする(tech-stack.md 2.4)。GPU の描画のようにホストに依存するものは `src/platform/` に置く。
+- GPU で描くことは tech-stack.md 2.1(ペイントは自作する)に反しない。表示リストを作るところまでがコアで、表示リストを画素にする部分は clysm 版がすでに Canvas 2D に任せているのと同じく、ホストの側である。
+
+## 2. 前提(決めたこと)
+
+| 項目 | 決めたこと |
+|---|---|
+| 配布する形 | clysm のネイティブ版の実行ファイル。SDL(ウィンドウ、入力、GPU)、FreeType、HarfBuzz を CFFI で呼ぶ |
+| 開発する形 | clysm の WebAssembly 版。REPL で動いているアプリを変えられる(ネイティブ版には REPL がない) |
+| アプリを書く層 | clysm の GUI フレームワーク `ui`(`~/src/clysm/ui/`、CAPI と CLIM に倣ったもの)。新しく Clairn 用のバックエンドを書く |
+| 見た目 | アプリの CSS とテーマ(`--ui-*` のカスタムプロパティ)。ユーザーが CSS で上書きできるようにする |
+| JavaScript | GUI では既定で切る。Lisp から DOM を直接操作する。切ったまま動くことを前提にする |
+| 重い中身 | 「ネイティブの要素」(5.6)。CSS のレイアウトで決まった矩形の中に、Lisp が表示リストを直接出す |
+| 描画 | 最終的に GPU(5.5)。今のソフトウェアラスタライザは、テストと比較の基準として残す |
+| 最初に実際に使う題材 | Lem。clysm 版のフロントエンドが `ui` の上にあり、clairn-backend ができればほぼそのまま動く(7 節) |
+
+## 3. 構成
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ アプリ: ui:define-interface、モデル、コマンド                        │
+│         ＋ アプリの CSS とテーマ(ユーザーが上書きできる)                │
+│         ＋ ネイティブの要素(<editor>、<design-canvas> …)              │
+├──────────────────────────────────────────────────────────────┤
+│ clysm の ui(バックエンドとの境界は総称関数の集まり)                    │
+├──────────────────────────────────────────────────────────────┤
+│ clairn-backend(新規): ui の操作を Clairn の DOM の操作にする          │
+├──────────────────────────────────────────────────────────────┤
+│ Clairn のコア                                                   │
+│   DOM → スタイル → レイアウト(flex、grid) → 表示リスト                 │
+│   → 層の木 → 合成                                               │
+├──────────────────────────────────────────────────────────────┤
+│ 描画: GPU(新規) / ソフトウェアラスタライザ(今の sbcl-canvas.lisp)       │
+├──────────────────────────────────────────────────────────────┤
+│ clysm のネイティブ版 ＋ CFFI: SDL、FreeType、HarfBuzz                 │
+└──────────────────────────────────────────────────────────────┘
+```
+
+同じアプリは、ブラウザや Electron の上で `ui` の `dom-backend`(Chromium が描く)でも動く。
+これを Clairn で描いたものと比べる基準に使える(8 節)。
+
+## 4. 今あるもの(2026-12-02 に調べたこと)
+
+### Clairn(f2ff3f5)
+
+- **DOM は Lisp の構造体**(`src/dom.lisp`)。`make-element`、`set-attribute`、`insert-before`、`remove-node`、
+  `set-text-content` を Lisp から直接呼べる。変更は `document-mutation-hook`(`notify`、`src/dom.lisp:222`)で知らされ、
+  変わった部分だけスタイルを計算し直す仕組み(`docs/perf.md` の 2026-11-30 の項)につながる。
+- **組み込みの単位は `browser`**(`src/browser/window.lisp`)。入力は `browser-page-event`(`:2542`。
+  `(:mouse-down x y button)` のようなリスト)、描画は `browser-draw-page`(`:1657`。canvas のページの領域に描く)。
+  アプリへの問い合わせは `embedder` のクロージャを通す(`src/browser/embedder.lisp`、`docs/architecture.md`)。
+- **表示リストは平らなベクタ**(`src/paint/paint.lisp` の先頭の説明)。`#(:rect …)`、`#(:rrect …)`、`#(:border …)`、
+  `#(:text …)`、`#(:image …)`、`#(:shadow …)`、`#(:gradient …)` と、対になった `:layer`/`:unlayer`、`:clip`/`:unclip`、
+  `:transform`/`:untransform`、`:fixed`/`:unfixed` など。描くのは `render-display-list`(`:2086`)。
+  GPU で描くときも、この種類のまとまりが描画の単位になる。
+- **描画は 2 つ**。SBCL とネイティブ版は自前のソフトウェアラスタライザ(`src/platform/sbcl-canvas.lisp`)、
+  clysm の Wasm 版は Canvas 2D(`src/platform/clysm-canvas.lisp`)。
+- **入力欄、選択範囲、キャレット、編集、`<select>`** は実装済み(`src/script/editing.lisp`、`interaction.lisp` など)。
+  **SVG**(`src/browser/svg-*.lisp`)と **`<canvas>` の 2D**(`src/script/canvas.lisp`)もある。
+- **ネイティブ版は動く**(`scripts/native-build`、`scripts/clairn-native`、`src/platform/native.lisp`)。ウィンドウ、フォント、
+  描画は SBCL 版と同じファイルを使う。clysm の CI(`.github/workflows/clairn.yml`)が Linux と macOS でテストと M4〜M7 を確かめている。
+- **速さの記録**(`docs/perf.md`、SBCL): cl-net で render 32 ms、なめらかなスクロールの 1 フレーム 35 ms。
+  ページを開く速さが中心で、GUI のような「操作 → 次のフレーム」の記録は TodoMVC の `click-on`、`key`、`type` だけ。
+  ネイティブ版の速さの記録はない。
+
+### clysm(df0d595)
+
+- **`ui` のバックエンドとの境界**は `ui/ui.lisp:136` 〜 `:232` の総称関数(`make-element-node`、`make-text-node`、
+  `set-property`、`remove-property`、`set-listener`、`insert-node`、`remove-node`、`replace-node`、`request-flush`、
+  `event-get`、`event-target-get`、`overlay-container`、`set-global-listener`、`viewport-size`、`write-clipboard` など)。
+  実装は `dom-backend`(`ui/dom.lisp`)、`desktop-backend`(`ui/desktop.lisp`)、`sexp-backend`(`ui/sexp.lisp`)。
+  新しいバックエンドを書くときは、ブラウザを前提にしない `sexp-backend` がお手本になる。
+- **`ui` の本体(`ui.lisp`、`pane.lisp`)は `js:` を使わない。** JavaScript に触れるのは `dom.lisp` と `desktop.lisp` だけ。
+  処理系に依存するのは `clysm-mop`(`ui/ui.lisp:365`、`:412`)。
+- **`ui` は ASDF のシステムではない。** ビルドのスクリプト(`tools/build-ui-dev.sh` など)がファイルを順にコンパイルする。
+- **ネイティブ版**(`docs/NATIVE.md`):
+  - CFFI が動く(cl-sdl2、cl+ssl、Clairn の platform 層がそのまま動く)。**構造体の値渡しはない**(cffi-libffi がない)。
+  - スレッドは green thread で、一度に 1 つだけ動く。待つとき(ロック、`sleep`、ソケットなど)に切り替わる。
+  - REPL、実行中のコンパイル、ヒープイメージ、JavaScript の FFI はない。
+  - GC は物を動かさない mark-and-sweep(世代つき)。保守的にスタックを走査する。
+
+### Lem(`~/src/lem/frontends/clysm/`)
+
+- フロントエンドは `ui` で書かれている。Lem の画面の 1 行が `(column width text style)` の区切りの並びになり、
+  行ごとの部品として描かれる。1 文字打つと、ページの 1 行だけが変わる(`src/display.lisp` の先頭の説明)。
+  見た目は `lem.css`。
+
+### まだ確かめていないこと
+
+- JavaScript を切った `browser` で、イベントの配送(`dispatch-event`、`src/script/events.lisp:647`)がどこまで動くか。
+  配送は `clairn.script` の中にあり、`*window*`(JavaScript の文脈)を前提にしている。
+- `ui.css` と `lem.css` を Clairn が Chrome と同じに描くか。
+- ネイティブ版のソフトウェアラスタライザの速さが SBCL 版と比べてどうか。
+- SDL3 の GPU の API のうち、使う関数がすべて構造体をポインタで渡すか。
+
+## 5. 設計
+
+### 5.1 clairn-backend
+
+`ui` の総称関数を、Clairn の DOM の操作として実装する。
+
+- 置き場所: Clairn の `ui-backend/`(システム `clairn/ui-backend`)。`app/` と同じく、コアの外に置き、依存は
+  「ui-backend → コア」の一方向だけにする。`scripts/lint` の依存の検査に加える。
+  clysm の `ui` に依存するので、clysm(Wasm 版とネイティブ版)でだけ読む。
+- 前もって clysm の `ui` を ASDF のシステムにする(6 節)。
+- `set-property` は `dom-backend` の決まり(`ui/dom.lisp` の先頭の説明)に合わせる。`:class` は `class` 属性、
+  `:style` と `-` を含む名前は属性、それ以外は要素の状態(`value`、`checked`、`disabled` など)。
+- 1 つのアプリは 1 つの `browser` を持ち、`embedder` でアプリのウィンドウにつなぐ。ウィンドウのイベントループは
+  Clairn の `app/window.lisp` を参考に、ui-backend の側に書く(ブラウザのアプリとは分ける)。
+
+### 5.2 コアに足す入口
+
+- **Lisp の関数をリスナーにする。** `call-listener`(`src/script/events.lisp:611`)は今、JavaScript の関数(`callable-p`)と
+  `handleEvent` を持つオブジェクトしか呼ばない。`functionp` のときに Lisp の関数を Clairn の `event` 構造体を引数に呼ぶ分岐を足す。
+  JavaScript を切っていても配送が動くようにする(4 節の「まだ確かめていないこと」を先に確かめる)。
+- **Lisp で作った文書を表示する。** `browser-navigate` は URL を取る。ネットワークを通さずに、Lisp で組み立てた
+  `document` とスタイルシートを `browser` に渡す入口(仮に `browser-show-document`)を足す。
+- **アプリのスタイルシート**を文書に足す・差し替える入口。差し替えたときは、今のシートの一覧の扱い(`page-load-sheets`)に合わせて
+  計算し直す。
+
+### 5.3 フレームの進め方
+
+- 入力をまとめて受け、垂直同期ごとに「アプリの更新 → スタイル → レイアウト → 表示リスト → 合成 → 表示」を 1 回だけ回す。
+- 変わったところだけを処理する。スタイルはすでに部分的に計算し直せる。レイアウトにも、変わった箱に印を付け、
+  大きさの決まった箱(`contain: size layout`、大きさを固定したペイン)の外へは広げない仕組みを入れる。
+- 表示リストも、変わった箱の部分だけ作り直せるように、箱ごと(少なくとも層ごと)に持つ。
+
+### 5.4 層の木と合成
+
+- スクロールする領域、`transform`、`opacity`、`will-change`、ネイティブの要素を層にする。
+- スクロール、キャンバスのパンとズーム、`transform` と `opacity` のアニメーションは、層の位置と行列を変えて合成し直すだけにする。
+  ネイティブ版は一度に 1 つのスレッドしか動かないので、このフレームを安く保つことが特に大事である。
+- 合成の結果は、ソフトウェアラスタライザでも作れるようにする(テストと比較のため)。
+
+### 5.5 GPU の描画
+
+- 表示リストの項目を、少数の種類の図形に分けて、まとめて描く(Firefox の WebRender、Zed の GPUI と同じ考え方)。
+  - 矩形、角丸の矩形、枠: 1 つのシェーダで距離関数を使って描く
+  - 影: ぼかしを計算式で描く
+  - 文字: FreeType でグリフをアトラス(テクスチャ)に焼き、四角形として描く。HarfBuzz のシェーピングの結果をキャッシュする
+  - 画像: テクスチャ
+  - グラデーション、マスク、クリップ、パス(SVG)
+- GPU の API は **SDL3 の GPU API** を第一の候補にする。Metal、Vulkan、D3D12 を 1 つの C の API で使え、Clairn はすでに SDL を使っている。
+  SDL2 から SDL3 へ移ることになる(高 DPI と IME の扱いも良くなる)。シェーダはバックエンドごとの形式が要る(SDL_shadercross など)。
+- 今のソフトウェアラスタライザは残す。GPU の結果と画素を比べる基準になり、GPU のない環境(CI の Xvfb)でも動く。
+
+### 5.6 ネイティブの要素
+
+- Lisp のオブジェクトを要素として DOM に置ける。大きさと位置は CSS のレイアウトで決まる。
+- 要素は自分の矩形の中に表示リストの項目を直接出し(`#(:text …)`、`#(:rect …)` など)、イベントを受け取る。
+  ブラウザの `<canvas>` に近いが、別の画像に描いて貼るのではなく、同じ表示リストと合成に入る。
+  だから、ネイティブの要素の上に CSS で書いたポップアップを重ねても自然に描ける。
+- エディタの本文、デザインのキャンバス、大きな表はこの上に作る。
+- Figma のオートレイアウトはほぼ flexbox なので、デザインする文書の中身のレイアウトにも Clairn の flex と grid を使える。
+
+### 5.7 裏で動く処理
+
+Zed も画面の更新は 1 つのスレッドで行い、構文解析、検索、LSP、ファイルの読み書きを裏のスレッドで行う。
+
+- 当面: 裏の処理を別のプロセス(または隔離した実行単位)に出し、メッセージでやり取りする。
+  画面のスレッドの処理は、1 フレームの予算を超えないように区切る。
+- その後: clysm のネイティブ版に OS のスレッドを入れる(6 節)。
+
+### 5.8 見た目をユーザーに開く
+
+- アプリの CSS を外のファイルに置き、ユーザーが上書きできるようにする。
+- `--ui-*` のカスタムプロパティをテーマの公開の入口として固定する。
+
+## 6. clysm に入れる変更
+
+| 変更 | 理由 |
+|---|---|
+| `ui` を ASDF のシステムにする(`ui` の本体、`sexp-backend` などを部品に分ける) | Clairn の `ui-backend` が `--system` で依存できるようにする |
+| ネイティブ版のビルドに、自分で書いた C のファイルを含められるようにする | GPU の API の値渡しの構造体や、細かい呼び出しを C の小さな中継で済ませる |
+| CFFI での構造体の値渡し | ネイティブ版は関数の型ごとに C を書き出すので、その延長で足せるはず。上の C の中継で足りるなら後回し |
+| OS のスレッド | 裏の処理を本当に並列に動かす。スレッドごとの割り当て領域、全スレッドを止める点(セーフポイント)、GC のスタックの走査をスレッドごとに |
+
+## 7. 段階
+
+各段階の終わりに、ブラウザのマイルストーンの検査(`scripts/check-m4` 〜 `check-m7`、`check-layout-tests`)も通す。
+
+| 段階 | 内容 | 終わりの条件 |
+|---|---|---|
+| 0 測る | GUI のための測り方(8 節)と、Zed を模した題材の画面を作る | 題材で、1 フレームの段階ごとの時間と、入力から画面までの時間が出る |
+| 1 動かす | 5.1、5.2、6 節の `ui` の ASDF 化 | `ui` の `examples/todo/` と Lem のフロントエンドが、clairn-backend でネイティブ版として動く |
+| 2 部分だけ | 5.3、5.4 | スクロールが合成だけで済む。1 文字打ったとき、変わった行だけを処理する |
+| 3 GPU | 5.5(SDL3 へ移る、グリフのアトラス) | 題材の画面の 1 フレームが 8.3 ms 以内。ソフトウェアラスタライザとの画素の差が決めた範囲に収まる |
+| 4 ネイティブの要素 | 5.6。Lem の本文をネイティブの要素で描く | Lem を普段使いできる |
+| 5 裏の処理 | 5.7、6 節の OS のスレッド | 構文解析や検索をしている間も入力が止まらない |
+
+### 進み具合
+
+- [x] 設計(この文書)
+- [ ] 段階 0
+- [ ] 段階 1
+- [ ] 段階 2
+- [ ] 段階 3
+- [ ] 段階 4
+- [ ] 段階 5
+
+## 8. 測り方と確かめ方
+
+- **測る**: `docs/perf.md` の `clairn.stages` の段階(style、layout、paint、render)を、1 フレームごとに出す。
+  入力のイベントを受けてから、そのフレームを出し終えるまでの時間も出す。ネイティブ版、SBCL 版、Wasm 版で比べる。
+- **題材**: Zed を模した画面。5000 項目のツリー、タブ、1 万行の本文、絞り込みのあるコマンドパレット。
+  操作は「1 文字打つ」「パレットで 1 文字絞る」「本文をスクロールする」「ツリーを開く」。
+- **見た目を確かめる**: 同じ `ui` のアプリを Chrome(`dom-backend`)と Clairn で描き、`scripts/layout-diff` と同じ方法で
+  全要素の矩形を比べる。GPU の描画は、ソフトウェアラスタライザの画像と比べる。
+- 速さの記録は `docs/perf.md` に、これまでと同じ書き方で足す。
+
+## 9. 決めていないこと
+
+- GPU の API: SDL3 の GPU API(第一の候補)か、wgpu-native か。シェーダをどう書いて変換するか。
+- clairn-backend のウィンドウのイベントループを、Clairn の `app/window.lisp` とどこまで共有するか。
+- Lem のフロントエンドの置き場所: 今の `frontends/clysm/` に Clairn 用の起動を足すか、別のフロントエンドにするか。
+- OS のスレッドを入れる時期と、clysm の green thread との関係。
+- GUI で JavaScript を使える道を残すか(プラグイン、HTML のヘルプを表示するなど)。

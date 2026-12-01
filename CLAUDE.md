@@ -1,6 +1,7 @@
 # Clairn
 
 Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`。
+コアをネイティブの GUI アプリの画面を描くエンジンとしても使う計画(clysm の `ui` と組み合わせる)は `docs/gui-engine.md`。
 
 ## 動かし方
 
