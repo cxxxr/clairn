@@ -15,7 +15,7 @@
                 #:style-rule-selector-tokens #:style-rule-selectors #:at-rule-p #:at-rule-name
                 #:at-rule-prelude)
   (:export #:+state-hover+ #:+state-active+ #:+state-focus+ #:+state-target+
-           #:children-structural-p
+           #:children-structural-p #:*matching-subject*
            #:+state-focus-visible+ #:+state-checked+ #:+state-visited+ #:+state-focus-within+
            #:set-target-element #:*quirks-mode* #:*scope-element* #:*shadow-host* #:compound
            #:compound-tag #:compound-id #:compound-classes #:compound-tests #:compound-combinator
@@ -1077,20 +1077,35 @@ to PARENT (CSS Nesting)."
 ;;; matching notes it on the parent (as Chrome's childrenAffectedBy... flags;
 ;;; whatever the answer, and never forgotten).
 
+;;; It is :CONTEXT when the element looked at is not the one whose style is
+;;; computed (*MATCHING-SUBJECT*: an ancestor or a sibling of an ancestor of
+;;; it, .a:first-child .b): the place of a child of the parent then counts
+;;; for other elements than the children.
+
+(defvar *matching-subject* nil
+  "The element whose style is being computed, or NIL (other matching: any
+element looked at counts as :CONTEXT).")
+
+(defun note-structure (node element)
+  (let ((level (if (and *matching-subject* (eq element *matching-subject*)) t :context))
+        (old (getf (clairn.dom:node-plist node) :children-structural)))
+    (unless (or (eq old :context) (eq old level))
+      (setf (getf (clairn.dom:node-plist node) :children-structural) level))))
+
 (defun note-sibling-dependence (element)
   "A selector looked at the siblings of ELEMENT."
   (let ((parent (clairn.dom:node-parent element)))
-    (when (and parent (not (getf (clairn.dom:node-plist parent) :children-structural)))
-      (setf (getf (clairn.dom:node-plist parent) :children-structural) t))))
+    (when parent (note-structure parent element))))
 
 (defun note-children-dependence (element)
   "A selector looked at the children of ELEMENT (:empty)."
-  (unless (getf (clairn.dom:node-plist element) :children-structural)
-    (setf (getf (clairn.dom:node-plist element) :children-structural) t)))
+  ;; (its siblings may depend on it: as an element looked at from elsewhere)
+  (note-structure element nil))
 
 (defun children-structural-p (element)
   "True when a selector looked at the children of ELEMENT, or at the
-siblings of one of them (see above)."
+siblings of one of them (see above): :CONTEXT when that counted for an
+element other than the children."
   (getf (clairn.dom:node-plist element) :children-structural))
 
 (defun match-rest (compounds element)

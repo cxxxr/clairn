@@ -294,6 +294,189 @@ and their index: (uses . index)), :siblings, :focus-within."
               (list :known t :has (and uses (cons uses (has-index uses)))
                     :siblings siblings :focus-within focus-within)))))
 
+;;; ---- what the selectors look at above their subject
+;;;
+;;; A change of an element (a class, an attribute, a state) can change the
+;;; rules that its descendants match only if a selector looks at it in a
+;;; compound that is not the last one (.open .item, [aria-expanded] > ul),
+;;; or in a selector inside :is() ... of the last one (.item:is(.open *)).
+;;; CONTEXT-FEATURES collects the classes, ids, attributes and pseudo-classes
+;;; of those places, from the tokens of the sheets (conservatively: all of
+;;; the preludes of nested rules and of the rules around them).
+
+(defstruct (context-features (:conc-name cf-))
+  (classes (make-hash-table :test 'equal))
+  (ids (make-hash-table :test 'equal))
+  (attributes (make-hash-table :test 'equal))
+  (pseudos (make-hash-table :test 'equal)))
+
+(defun context-features (page)
+  "The CONTEXT-FEATURES of the sheets of PAGE (made when first needed after
+the sheets changed)."
+  (or (getf (page-data page) :context-features)
+      (setf (getf (page-data page) :context-features)
+            (let ((cf (make-context-features)))
+              (dolist (sheet (clairn.css:engine-sheets (page-engine page)))
+                (context-features-of-tokens cf (clairn.css:stylesheet-tokens sheet)))
+              cf))))
+
+(defun cf-add-range (cf tokens start end)
+  "Add the classes, ids, attributes and pseudo-classes of the tokens START
+to END to CF."
+  (loop for i from start below end
+        do (let ((token (svref tokens i))
+                 (next (and (< (1+ i) end) (svref tokens (1+ i)))))
+             (cond ((and (eql token #\.) (consp next) (eq (car next) :ident))
+                    (setf (gethash (cdr next) (cf-classes cf)) t
+                          (gethash (ascii-downcase (cdr next)) (cf-classes cf)) t))
+                   ((and (consp token) (member (car token) '(:id :hash)) (stringp (cdr token)))
+                    (setf (gethash (cdr token) (cf-ids cf)) t
+                          (gethash (ascii-downcase (cdr token)) (cf-ids cf)) t))
+                   ((eql token #\[)
+                    (when (eq next :ws)
+                      (setf next (and (< (+ i 2) end) (svref tokens (+ i 2)))))
+                    (when (and (consp next) (eq (car next) :ident))
+                      (setf (gethash (ascii-downcase (cdr next)) (cf-attributes cf)) t)))
+                   ((and (eql token #\:) (consp next) (member (car next) '(:ident :function))
+                         (stringp (cdr next)))
+                    (setf (gethash (ascii-downcase (cdr next)) (cf-pseudos cf)) t))))))
+
+(defun open-token-p (token)
+  (or (eql token #\() (eql token #\[) (and (consp token) (eq (car token) :function))))
+
+(defun close-token-p (token)
+  (or (eql token #\)) (eql token #\])))
+
+(defun combinator-token-p (token)
+  (member token '(#\> #\+ #\~)))
+
+(defun cf-add-selector (cf tokens start end)
+  "Add to CF what the complex selector in the tokens START to END looks at
+above its subject."
+  ;; the compounds: split at the combinators and white space at depth 0
+  (let ((last-start start) (depth 0) (pending nil))
+    (flet ((new-compound (i)
+             ;; the compound before is above the subject
+             (cf-add-range cf tokens last-start i)
+             (setf last-start i pending nil)))
+      (loop for i from start below end
+            do (let ((token (svref tokens i)))
+                 (cond ((open-token-p token) (incf depth)
+                        (when pending (new-compound i)))
+                       ((close-token-p token) (decf depth))
+                       ((and (zerop depth) (or (eq token :ws) (combinator-token-p token)))
+                        (setf pending t))
+                       ((and (zerop depth) pending)
+                        (new-compound i))))))
+    ;; the last compound: the selectors in its pseudo-classes that have
+    ;; combinators (or :has()) look above (or below) it
+    (let ((i last-start))
+      (loop while (< i end)
+            do (let ((token (svref tokens i)))
+                 (if (and (consp token) (eq (car token) :function))
+                     (let ((close (let ((d 1) (j (1+ i)))
+                                    (loop while (and (< j end) (plusp d))
+                                          do (let ((x (svref tokens j)))
+                                               (cond ((open-token-p x) (incf d))
+                                                     ((close-token-p x) (decf d))))
+                                             (incf j))
+                                    j)))
+                       (when (or (equal (cdr token) "has")
+                                 (loop for j from (1+ i) below close
+                                       thereis (let ((x (svref tokens j)))
+                                                 (or (combinator-token-p x)
+                                                     (and (eq x :ws)
+                                                          (< (1+ j) close)
+                                                          (not (member (svref tokens (1+ j))
+                                                                       '(#\, #\))))
+                                                          (> j (1+ i))
+                                                          (not (eql (svref tokens (1- j)) #\,)))))))
+                         (cf-add-range cf tokens (1+ i) close))
+                       (setf i close))
+                     (incf i)))))))
+
+(defun context-features-of-tokens (cf tokens)
+  (let ((prelude-start 0)
+        (stack '()))                    ; (kind start . end) of the blocks around
+    (loop for i from 0 below (length tokens)
+          do (let ((token (svref tokens i)))
+               (cond ((eql token #\{)
+                      (let* ((first (loop for j from prelude-start below i
+                                          for x = (svref tokens j)
+                                          unless (eq x :ws) return x))
+                             (at (and (consp first) (eq (car first) :at))))
+                        (unless at
+                          (if (find :style stack :key #'car)
+                              ;; a nested rule: all of it, and of the rules around
+                              (progn
+                                (cf-add-range cf tokens prelude-start i)
+                                (dolist (b stack)
+                                  (when (eq (car b) :style)
+                                    (cf-add-range cf tokens (cadr b) (cddr b)))))
+                              ;; the selectors, at the commas
+                              (let ((part-start prelude-start) (depth 0))
+                                (loop for j from prelude-start to i
+                                      do (let ((x (if (< j i) (svref tokens j) #\,)))
+                                           (cond ((open-token-p x) (incf depth))
+                                                 ((close-token-p x) (decf depth))
+                                                 ((and (zerop depth) (eql x #\,))
+                                                  (cf-add-selector cf tokens part-start j)
+                                                  (setf part-start (1+ j)))))))))
+                        (push (list* (if at :at :style) prelude-start i) stack)
+                        (setf prelude-start (1+ i))))
+                     ((eql token #\})
+                      (pop stack)
+                      (setf prelude-start (1+ i)))
+                     ((eql token #\;)
+                      (setf prelude-start (1+ i))))))))
+
+(defparameter *inherited-attribute-names* '("lang" "dir" "disabled" "slot" "xml:lang")
+  "Attributes that the matching of the descendants looks at whatever the
+selectors (:lang(), :dir(), :disabled, the slots).")
+
+(defparameter *context-elements*
+  '("html" "body" "table" "thead" "tbody" "tfoot" "tr" "col" "colgroup" "ol" "ul" "menu"
+    "dir" "details" "select" "optgroup" "fieldset" "frameset" "map")
+  "Elements whose attributes may count for their descendants beyond the
+selectors (presentational hints of cells, list items, link colors ...).")
+
+(defparameter *non-state-pseudo-classes*
+  '("first-child" "last-child" "only-child" "nth-child" "nth-last-child" "first-of-type"
+    "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type" "empty" "root" "not"
+    "is" "where" "matches" "-webkit-any" "-moz-any" "lang" "dir" "host" "scope"
+    "before" "after" "marker" "placeholder" "selection" "first-line" "first-letter"
+    "backdrop" "part" "slotted")
+  "Pseudo-classes (and pseudo-elements) that no change of a state makes match.")
+
+(defun context-change-p (page kind node detail old)
+  "True when the change KIND of NODE (see PAGE-INVALIDATE) may change the
+rules that descendants of NODE match (see CONTEXT-FEATURES)."
+  (or (not (clairn.dom:element-p node))
+      (not (eq (clairn.dom:element-namespace node) :html))
+      (member (clairn.dom:element-local-name node) *context-elements* :test #'string=)
+      (let ((cf (context-features page)))
+        (ecase kind
+          (:style (gethash "style" (cf-attributes cf)))
+          (:state (loop for name being the hash-keys of (cf-pseudos cf)
+                        thereis (not (member name *non-state-pseudo-classes* :test #'string=))))
+          (:attribute
+           (let ((name (ascii-downcase detail)))
+             (or (member name *inherited-attribute-names* :test #'string=)
+                 (gethash name (cf-attributes cf))
+                 (and (string= name "class")
+                      (let ((new (clairn.dom:element-class-list node))
+                            (old (and old (split-ascii-whitespace old))))
+                        (or (some (lambda (c) (and (not (member c old :test #'string=))
+                                                   (gethash c (cf-classes cf))))
+                                  new)
+                            (some (lambda (c) (and (not (member c new :test #'string=))
+                                                   (gethash c (cf-classes cf))))
+                                  old))))
+                 (and (string= name "id")
+                      (or (and old (gethash old (cf-ids cf)))
+                          (let ((id (clairn.dom:element-id node)))
+                            (and id (gethash id (cf-ids cf)))))))))))))
+
 (defun has-lower (name)
   (if (find-if (lambda (c) (char<= #\A c #\Z)) name) (ascii-downcase name) name))
 
@@ -415,7 +598,9 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                               ((clairn.dom:document-fragment-p parent) node)
                               (t nil)))
                       node)))
-           (note (root)
+           (note (root &optional propagate)
+             (when (and root (not propagate))
+               (pushnew root (getf (page-data page) :restyle-full)))
              (cond ((or (null root) (page-style-dirty page)
                         (eq root (clairn.dom:document-element document))
                         (>= (length (getf (page-data page) :restyle-roots))
@@ -427,31 +612,40 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                    (t (pushnew root (getf (page-data page) :restyle-roots))))))
       (unless (and (eq kind :tree) features (not (eq anchors :all))
                    (child-change-restyle page node detail))
-        (note (root-of node kind)))
+        (note (root-of node kind)
+              (and features (member kind '(:attribute :state :style))
+                   (not (context-change-p page kind node detail old)))))
       (when (listp anchors)
         (dolist (anchor anchors)
           ;; (the anchor's style, and those of the siblings after it)
           (note (root-of anchor :attribute)))))))
 
 (defun child-change-restyle (page parent child)
-  "When CHILD was inserted in (or removed from) the element PARENT and no
-selector looked at the siblings of PARENT's children or at whether it is
-empty (CLAIRN.CSS:CHILDREN-STRUCTURAL-P), only CHILD's subtree needs styles:
-note it (nothing when CHILD went), and return true.  Otherwise false: the
-subtree of PARENT is to be styled again."
-  (when (and child
-             (clairn.dom:element-p parent)
-             (not (clairn.css:children-structural-p parent))
-             (not (page-style-dirty page))
-             (< (length (getf (page-data page) :restyle-roots)) *restyle-roots-limit*)
-             ;; (the children of details are in its ::details-content slot
-             ;; but its first summary; those of a shadow host are in slots)
-             (not (and (eq (clairn.dom:element-namespace parent) :html)
-                       (string= (clairn.dom:element-local-name parent) "details")))
-             (not (getf (clairn.dom:node-plist parent) :shadow-root)))
-    (when (and (clairn.dom:element-p child) (eq (clairn.dom:node-parent child) parent))
-      (pushnew child (getf (page-data page) :restyle-roots)))
-    t))
+  "When CHILD was inserted in (or removed from) the element PARENT, only
+CHILD's subtree needs styles when no selector looked at the siblings of
+PARENT's children or at whether it is empty (CLAIRN.CSS:CHILDREN-STRUCTURAL-P);
+when one did, but for the children only (not :CONTEXT), the
+children of PARENT too (STYLE-SUBTREE with :PROPAGATE).  Note them (CHILD
+not when it went), and return true.  Otherwise false: the subtree of PARENT
+is to be styled again."
+  (let ((structural (and (clairn.dom:element-p parent)
+                         (clairn.css:children-structural-p parent))))
+    (when (and child
+               (clairn.dom:element-p parent)
+               (not (eq structural :context))
+               (not (page-style-dirty page))
+               (< (length (getf (page-data page) :restyle-roots)) *restyle-roots-limit*)
+               ;; (the children of details are in its ::details-content slot
+               ;; but its first summary; those of a shadow host are in slots)
+               (not (and (eq (clairn.dom:element-namespace parent) :html)
+                         (string= (clairn.dom:element-local-name parent) "details")))
+               (not (getf (clairn.dom:node-plist parent) :shadow-root)))
+      (when structural
+        (pushnew parent (getf (page-data page) :restyle-roots)))
+      (when (and (clairn.dom:element-p child) (eq (clairn.dom:node-parent child) parent))
+        (pushnew child (getf (page-data page) :restyle-roots))
+        (pushnew child (getf (page-data page) :restyle-full)))
+      t)))
 
 (defun restyle-roots (page)
   "Compute again the styles under the recorded roots.  True when a style changed."
@@ -460,10 +654,12 @@ subtree of PARENT is to be styled again."
 
 (defun restyle-roots-1 (page)
   (let ((roots (getf (page-data page) :restyle-roots))
-        (set (make-hash-table :test 'eq))
+        (set (make-hash-table :test 'eq))       ; the roots whose whole subtree is styled
+        (full (getf (page-data page) :restyle-full))
         (document (page-document page))
         (changed nil))
-    (setf (getf (page-data page) :restyle-roots) nil)
+    (setf (getf (page-data page) :restyle-roots) nil
+          (getf (page-data page) :restyle-full) nil)
     (flet ((in-document-p (node)
              (loop
                (let ((root (clairn.dom:node-root node)))
@@ -476,11 +672,14 @@ subtree of PARENT is to be styled again."
              (do ((p (clairn.dom:node-parent node) (clairn.dom:node-parent p)))
                  ((null p) nil)
                (when (gethash p set) (return t)))))
-      (dolist (root roots)
+      (dolist (root full)
         (setf (gethash root set) t))
+      ;; (a root inside another whose descendants are styled only when
+      ;; their parent's style changed is styled on its own)
       (dolist (root roots)
         (when (and (in-document-p root) (not (inside-other-p root)))
-          (when (clairn.css:style-subtree (page-engine page) root)
+          (when (clairn.css:style-subtree (page-engine page) root
+                                          :propagate (not (gethash root set)))
             (setf changed t)))))
     (when *verify-incremental-restyle*
       (let ((before '()))
@@ -566,7 +765,8 @@ subtree of PARENT is to be styled again."
                       (string= (clairn.dom:element-local-name node) "link")))
        (setf (getf (page-data page) :sheet-rules-changed) t))
      (remf (page-data page) :selector-attributes)
-     (remf (page-data page) :sheet-features))
+     (remf (page-data page) :sheet-features)
+     (remf (page-data page) :context-features))
     ((:text :control :image) (setf (page-layout-dirty page) t)) ; (:image: a lazy one is fetched)
     (:tree (note-restyle-root page kind node detail)
      (setf (page-layout-dirty page) t))
@@ -799,7 +999,8 @@ scripts that change those make the styles be computed again)."
                                      (not sheets-dirty)
                                      (paint-only-restyle-possible-p page))))
                 (setf (page-style-dirty page) nil
-                      (getf (page-data page) :restyle-roots) nil)
+                      (getf (page-data page) :restyle-roots) nil
+                      (getf (page-data page) :restyle-full) nil)
                 (remf (page-data page) :style-dirty-by-roots)
                 (let ((start (clairn.platform:current-time-ms))
                       (clairn.css:*style-changes* (if paint-only '() :none)))

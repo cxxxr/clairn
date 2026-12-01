@@ -6,7 +6,7 @@
   (:use :cl :clairn.util)
   (:import-from :clairn.dom)
   (:import-from :clairn.stages)
-  (:import-from :clairn/css/selector #:*quirks-mode* #:*shadow-host* #:csel-pseudo-element
+  (:import-from :clairn/css/selector #:*matching-subject* #:*quirks-mode* #:*shadow-host* #:csel-pseudo-element
                 #:*ancestor-filters* #:make-ancestor-filters)
   (:import-from :clairn/css/properties #:+display+ #:+opacity+ #:+transform+ #:+translate+
                 #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+)
@@ -42,7 +42,8 @@ True when a style changed."
 
 (defun compute-element-style (engine element parent-style)
   "Compute and store the style of ELEMENT.  Returns the style."
-  (let* ((index (or *shadow-scope-index* (ensure-index engine)))
+  (let* ((*matching-subject* element)
+         (index (or *shadow-scope-index* (ensure-index engine)))
          (*quirks-mode* (eq (clairn.dom:document-mode (engine-document engine)) :quirks))
          (parent (clairn.dom:node-parent element))
          (slotted (and (clairn.dom:element-p parent) (element-shadow-root parent)))
@@ -358,10 +359,15 @@ from the host and see only the rules of their own tree."
                               (clairn.dom:next-skipping-children node shadow-root)
                               (clairn.dom:next-in-tree node shadow-root)))))))
 
-(defun style-subtree (engine element)
+(defun style-subtree (engine element &key propagate)
   "Compute again the styles of ELEMENT and of its descendants (those of
 shadow trees included), the styles of its ancestors being up to date.
-True when a style (or the set of rules for a pseudo-element) changed."
+True when a style (or the set of rules for a pseudo-element) changed.
+PROPAGATE: what changed matches no selector of a descendant (a class
+that only the last compound of a selector looks at ...): the children of
+ELEMENT are styled again, and the children of a descendant only when its
+style changed (a style depends on the matched rules and the parent's
+style)."
   (let* ((changed nil)
          (parent (clairn.dom:node-parent element))
          (root (clairn.dom:node-root element))
@@ -381,7 +387,7 @@ True when a style (or the set of rules for a pseudo-element) changed."
                  (null (parent-style-of element)))
         (return-from style-subtree nil))
       (loop while node
-            do (let ((skip nil))
+            do (let ((skip nil) (changed-here nil))
                  (when (clairn.dom:element-p node)
                    (let ((old (clairn.dom:element-style node))
                           (old-pseudo (getf (clairn.dom:node-plist node) :pseudo-entries))
@@ -392,12 +398,17 @@ True when a style (or the set of rules for a pseudo-element) changed."
                                   ;; (an animation of a pseudo-element of it may move it)
                                   (notany #'anim-pseudo
                                           (getf (clairn.dom:node-plist node) :animations)))
-                       (setf changed t)
+                       (setf changed t changed-here t)
                        (unless (eq *style-changes* :none)
                          (note-style-change node old old-pseudo style)))
                      (cond ((eq (svref style +display+) :none)
                             (setf skip t)
                             (clear-descendant-styles node))
+                           ((and propagate (not (eq node element)) (not changed-here)
+                                 ;; (the children of display: contents are laid
+                                 ;; out in the box of the parent)
+                                 (not (eq (svref style +display+) :contents)))
+                            (setf skip t))
                            ((and (clairn.dom:node-plist node)
                                  (getf (clairn.dom:node-plist node) :shadow-root))
                             (unless (eq *style-changes* :none)

@@ -72,3 +72,50 @@ document, and whether the colors are those of a whole restyle."
       (check "a.appendChild(document.createElement('i'))" '(("b" . "rgb(0, 0, 0)")))
       (check "c.removeChild(s); o.appendChild(document.createElement('em')).className = 'on'"
              '(("c" . "rgb(0, 0, 0)"))))))
+
+;;; Restyling without :has(): a change that no selector looks at above its
+;;; subject restyles the children of the element only where a parent's
+;;; style changed; a child inserted where only the children's places count
+;;; restyles the children of the parent.
+
+(defparameter *context-restyle-sheet*
+  "<style>
+.red { color: rgb(9, 9, 9) }
+.ctx .in { color: rgb(0, 128, 0) }
+.wrap > :first-child .deep { color: rgb(0, 0, 255) }
+li:first-child { color: rgb(1, 2, 3) }
+[data-c] span { color: rgb(4, 5, 6) }
+</style>")
+
+#-(and clysm (not clysm-native))
+(deftest context-restyle-matches-the-whole-restyle
+  (let ((clairn.script:*console-to-stderr* nil)
+        (body "<div id=d><span id=ds>t</span></div>
+<div id=c><p class=in id=cin>x</p></div>
+<div class=wrap id=wr><div id=w1><i class=deep id=deep1>a</i></div><div id=w2><i class=deep id=deep2>b</i></div></div>
+<ul id=ul><li id=li1>1</li><li id=li2>2</li></ul>
+<div id=a><span id=as>s</span></div>"))
+    (flet ((check (script expected-colors)
+             (let ((page (clairn.browser:load-page
+                          (test-data-url (clairn.util:concat *context-restyle-sheet* body))
+                          :width 400 :height 300 :scripting t)))
+               (clairn.browser::page-flush page)
+               (multiple-value-bind (partial same colors) (has-restyle-check page script)
+                 (is partial)
+                 (is same)
+                 (loop for (id . color) in expected-colors
+                       do (is-equal color (cdr (assoc id colors :test #'string=))))))))
+      ;; a class of the subject only: the children inherit
+      (check "d.className = 'red'" '(("d" . "rgb(9, 9, 9)") ("ds" . "rgb(9, 9, 9)")))
+      ;; a class above the subject
+      (check "c.className = 'ctx'" '(("cin" . "rgb(0, 128, 0)")))
+      ;; an attribute above the subject
+      (check "a.setAttribute('data-c', '1')" '(("as" . "rgb(4, 5, 6)")))
+      ;; the place of a child counts for its descendants
+      (check "wr.insertBefore(document.createElement('div'), w1)"
+             '(("deep1" . "rgb(0, 0, 0)") ("deep2" . "rgb(0, 0, 0)")))
+      (check "wr.removeChild(w1)" '(("deep2" . "rgb(0, 0, 255)")))
+      ;; the place of a child counts for itself
+      (check "ul.insertBefore(document.createElement('li'), li1)"
+             '(("li1" . "rgb(0, 0, 0)") ("li2" . "rgb(0, 0, 0)")))
+      (check "ul.removeChild(li1)" '(("li2" . "rgb(1, 2, 3)"))))))
