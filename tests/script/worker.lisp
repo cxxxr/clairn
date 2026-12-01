@@ -323,3 +323,53 @@ its scope."
     (let ((other (fetch-sw-window :url "https://other.example/")))
       (is-equal "x" (js other "var log = []; caches.keys().then(k => log.push(k.length)); 'x'"))
       (is-equal "0" (js other "log.join()")))))
+
+(defparameter *clients-service-worker-script*
+  "self.addEventListener('message', e => {
+  const reply = (v) => e.source.postMessage(v);
+  if (e.data === 'who') reply(e.constructor.name + ' ' + e.source.constructor.name + ' ' + e.source.type + ' ' + e.source.frameType + ' ' + new URL(e.source.url).pathname + ' ' + e.origin);
+  else if (e.data === 'claim') e.waitUntil(clients.claim().then(() => reply('claimed')));
+  else if (e.data === 'list') e.waitUntil(Promise.all([clients.matchAll(), clients.matchAll({includeUncontrolled: true}), clients.get(e.source.id)]).then(([a, b, c]) => reply(a.length + ' ' + b.map(c => new URL(c.url).pathname).join(' ') + ' ' + (c.id === e.source.id))));
+});")
+
+(deftest service-worker-clients
+  ;; as Chrome: the message event of the worker is an ExtendableMessageEvent
+  ;; whose source is the WindowClient of the page; clients.matchAll() gives
+  ;; the pages it controls (includeUncontrolled: all of the origin);
+  ;; clients.claim() makes it control the pages under its scope
+  ;; (controllerchange); Client.postMessage() posts to
+  ;; navigator.serviceWorker, whose source is the ServiceWorker
+  (let ((clairn.script::*service-worker-registrations* '())
+        (clairn.script::*service-workers-loaded-from* nil)
+        (clairn.net:*profile-directory* nil)
+        (clairn.script:*console-to-stderr* nil)
+        (script *fetch-service-worker-script*))
+    ;; (set, not bound: the script is fetched in another thread)
+    (setf clairn.script::*service-worker-clients* '()
+          *fetch-service-worker-script* *clients-service-worker-script*)
+    (let ((page (fetch-sw-window))
+          (other (fetch-sw-window :url "https://example.com/a/other.html")))
+      ;; (a page is a client once it uses navigator.serviceWorker, or when
+      ;; its origin has registrations: the list keeps them until they go)
+      (is-equal "null" (js other "String(navigator.serviceWorker.controller)"))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = []; navigator.serviceWorker.onmessage = e => log.push(e.data + ' ' + (e.source === reg.active) + ' ' + e.origin); navigator.serviceWorker.oncontrollerchange = () => log.push('change ' + navigator.serviceWorker.controller.state); var reg; navigator.serviceWorker.register('sw.js').then(r => reg = r); 'x'"))
+        (is-equal "null" (run "String(navigator.serviceWorker.controller)"))
+        (is-equal "x" (run "reg.active.postMessage('who'); 'x'"))
+        (is-equal "ExtendableMessageEvent WindowClient window top-level /a/page.html https://example.com true https://example.com"
+                  (run "log.join('|')"))
+        (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
+        (is-equal "0 /a/page.html /a/other.html true true https://example.com" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; reg.active.postMessage('claim'); 'x'"))
+        (is-equal "change activated|claimed true https://example.com" (run "log.sort().join('|')"))
+        (is-equal "activated" (js other "navigator.serviceWorker.controller.state"))
+        (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
+        (is-equal "2 /a/page.html /a/other.html true true https://example.com" (run "log.join('|')"))
+        (fetch-sw-window :url "https://example.com/b.html")
+        (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
+        (is-equal "2 /a/page.html /a/other.html /b.html true true https://example.com"
+                  (run "log.join('|')"))))
+    (dolist (reg clairn.script::*service-worker-registrations*)
+      (clairn.script::make-redundant (clairn.script::registration-active reg)))
+    (setf clairn.script::*service-worker-clients* '()
+          *fetch-service-worker-script* script)))

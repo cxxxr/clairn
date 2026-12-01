@@ -174,9 +174,10 @@ that calls its callback with ARGS (Lisp strings become JavaScript strings)."
   "A task of the shared WORKER: the connect event of its global, with PORT."
   (deliver-to-worker worker :null (list port) "connect"))
 
-(defun deliver-to-worker (worker data ports &optional (type "message"))
+(defun deliver-to-worker (worker data ports &optional (type "message") source)
   "A task of the worker: the message event (or TYPE) of its global, with a
-copy of DATA (cloned in the page) made in the worker's realm."
+copy of DATA (cloned in the page) made in the worker's realm.  SOURCE: the
+CLIENT-INFO of the window that posted to a service worker."
   (let ((window (worker-window worker)))
     (queue-task
      (lambda ()
@@ -190,12 +191,16 @@ copy of DATA (cloned in the page) made in the worker's realm."
                (fire-event window "messageerror" :iface "MessageEvent")
                (let* ((received (js-array-to-vector received))
                       (ports (svref received 1)))
-                 (fire-event window type :iface "MessageEvent"
-                                         :fields (list* "data" (svref received 0)
-                                                        "ports" ports
-                                                        (and (string= type "connect")
-                                                             (list "source"
-                                                                   (property ports "0"))))))))))
+                 (if source
+                     ;; (an ExtendableMessageEvent, whose source is a Client)
+                     (call-helper "serviceWorkerMessageEvent" (svref received 0) ports
+                                  (client-info-js source) (js-string (sixth source)))
+                     (fire-event window type :iface "MessageEvent"
+                                             :fields (list* "data" (svref received 0)
+                                                            "ports" ports
+                                                            (and (string= type "connect")
+                                                                 (list "source"
+                                                                       (property ports "0")))))))))))
      window)))
 
 (defun exception-text (value)
@@ -323,6 +328,12 @@ loop does not share it)."
   (removed nil))             ; unregistered
 
 (defvar *service-worker-registrations* '())
+
+(defvar *service-worker-clients* '()
+  "The windows (not workers) that may be clients of service workers.")
+
+(defvar *service-worker-client-count* 0
+  "The windows made so far: the order of the clients of service workers.")
 
 (defvar *service-worker-count* 0 "The ids of service workers (all windows share them).")
 
@@ -563,15 +574,16 @@ when it called skipWaiting(), or when the active one controls no window."
         (with-window ((worker-window waiting))
           (js-entry (call-helper "serviceWorkerActivate")))))))
 
-(defun set-window-controller (window worker)
-  "WORKER now controls WINDOW (its controllerchange event)."
+(defun set-window-controller (window worker &optional always)
+  "WORKER now controls WINDOW (its controllerchange event, when WINDOW had
+a controller or ALWAYS)."
   (let ((old (wdata :controller window)))
     (unless (eq old worker)
       (when old
         (setf (worker-controlled old) (remove window (worker-controlled old))))
       (setf (wdata :controller window) worker)
       (when worker (pushnew window (worker-controlled worker)))
-      (when old
+      (when (or old always)
         (queue-task (lambda () (js-entry (call-helper "controllerChanged"))) window)))))
 
 (defun service-worker-activated (worker)
@@ -605,6 +617,7 @@ redundant once no window is controlled by them."
 (defun service-worker-client-gone (window)
   "WINDOW, which a service worker may control, went: a waiting version may
 now activate; the version of a registration that went becomes redundant."
+  (setf *service-worker-clients* (remove window *service-worker-clients*))
   (let ((worker (wdata :controller window)))
     (when worker
       (setf (worker-controlled worker) (remove window (worker-controlled worker)))
@@ -617,6 +630,7 @@ now activate; the version of a registration that went becomes redundant."
 
 (defnative "serviceWorkerRegister" ((url :str) (scope :str) (callback :fn))
   ;; register the script URL for SCOPE; CALLBACK follows the registration
+  (note-service-worker-client)
   (let* ((window *window*)
          (reg (or (window-registration scope)
                   (let ((new (make-sw-registration :origin (window-origin window) :scope scope)))
@@ -635,6 +649,7 @@ now activate; the version of a registration that went becomes redundant."
 (defnative "serviceWorkerWatch" ((scope :str) (callback :fn))
   ;; -> [installing, waiting, active] of the registration of SCOPE, which
   ;; CALLBACK now follows, or null
+  (note-service-worker-client)
   (let ((reg (window-registration scope)))
     (cond (reg (watch-registration reg callback)
                (js-list (mapcar #'info-js (registration-snapshot reg))))
@@ -642,6 +657,7 @@ now activate; the version of a registration that went becomes redundant."
 
 (defnative "serviceWorkerScopes" ()
   ;; -> the scopes registered for the origin of this window
+  (note-service-worker-client)
   (ensure-service-workers-loaded)
   (let ((origin (window-origin)))
     (js-list (loop for reg in *service-worker-registrations*
@@ -677,12 +693,13 @@ now activate; the version of a registration that went becomes redundant."
       (let ((ports (if (js-object-p ports) (js-array-to-list ports) '())))
         (ensure-service-worker-running worker (window-host *window*))
         (if (worker-started worker)
-            (deliver-to-worker worker data ports)
+            (deliver-to-worker worker data ports "message" (client-info *window*))
             (push (cons data ports) (worker-pending worker))))))
   :undefined)
 
 (defnative "serviceWorkerController" ()
   ;; -> [id, url, state] of the service worker that controls this window, or null
+  (note-service-worker-client)
   (let ((worker (wdata :controller)))
     (if (and worker (not (string= (worker-state worker) "redundant")))
         (info-js (worker-info worker))
@@ -743,9 +760,24 @@ https: URL), or NIL."
                                (string= (clairn.url:url-scheme url) "about")))
                          (wdata :controller parent))
                     *navigation-controller*)))
+    (setf (wdata :client-order window) (incf *service-worker-client-count*))
+    ;; only the windows of origins with registrations, and those that use
+    ;; navigator.serviceWorker (NOTE-SERVICE-WORKER-CLIENT): the list holds
+    ;; its windows until they go
+    (when (or worker
+              (let ((origin (window-origin window)))
+                (some (lambda (reg) (equal (registration-origin reg) origin))
+                      *service-worker-registrations*)))
+      (push window *service-worker-clients*))
     (when worker
       (setf (wdata :controller window) worker)
       (pushnew window (worker-controlled worker)))))
+
+(defun note-service-worker-client (&optional (window *window*))
+  "WINDOW (a page, not a worker) uses navigator.serviceWorker: it may become
+a client of a service worker of its origin (clients.claim, matchAll)."
+  (unless (or (wdata :worker window) (window-closed window))
+    (pushnew window *service-worker-clients*)))
 
 (defun window-client-id (&optional (window *window*))
   "The id of WINDOW as a client of service workers."
@@ -890,3 +922,84 @@ answer in time).  Signals an error when it gives a network error."
           (t (destructuring-bind (status reason headers body final) result
                (clairn.net:make-response :status status :reason reason :headers headers
                                          :body body :url (clairn.url:parse-url final)))))))
+
+;;; ---- clients
+;;;
+;;; The clients of a service worker are the windows of its origin (pages
+;;; and frames; not workers): clients.matchAll() gives those it controls
+;;; (or all of them), clients.claim() makes it the controller of those
+;;; under its scope, Client.postMessage() posts to navigator.serviceWorker
+;;; of the window.
+
+(defun client-info (window)
+  "WINDOW as a client: (id url frame-type focused visibility origin)."
+  (list (window-client-id window)
+        (let ((url (current-url window)))
+          (cond ((null url) "about:blank")
+                ((stringp url) url)
+                (t (clairn.url:url-string url))))
+        (if (window-parent-window window) "nested" "top-level")
+        (eq (focused-window window) window)
+        "visible"
+        (window-origin window)))
+
+(defun client-info-js (info)
+  "INFO (of CLIENT-INFO), made in the realm of *WINDOW*: [id, url,
+frameType, focused, visibilityState]."
+  (js-list (list (js-string (first info)) (js-string (second info)) (js-string (third info))
+                 (and (fourth info) t) (js-string (fifth info)))))
+
+(defun worker-clients-of (worker &optional all)
+  "The windows of the origin of the service WORKER, oldest first: those it
+controls, or ALL of them."
+  (let ((origin (registration-origin (worker-registration worker))))
+    (remove-if-not (lambda (w)
+                     (and (not (window-closed w))
+                          (or all (eq (wdata :controller w) worker))
+                          (equal (window-origin w) origin)))
+                   (sort (copy-list *service-worker-clients*) #'<
+                         :key (lambda (w) (or (wdata :client-order w) 0))))))
+
+(defun find-client (worker id)
+  (find id (worker-clients-of worker t) :key #'window-client-id :test #'string=))
+
+(defnative "serviceWorkerClients" (all)
+  ;; -> [[id, url, frameType, focused, visibilityState] ...]: the clients
+  ;; this worker controls, or ALL those of its origin
+  (let ((worker (this-service-worker)))
+    (js-list (and worker
+                  (mapcar (lambda (w) (client-info-js (client-info w)))
+                          (worker-clients-of worker (value-to-boolean all)))))))
+
+(defnative "serviceWorkerClientGet" ((id :str))
+  (let* ((worker (this-service-worker))
+         (window (and worker (find-client worker id))))
+    (if window (client-info-js (client-info window)) :null)))
+
+(defnative "serviceWorkerClaim" ()
+  ;; -> false when this worker is not the active version
+  (let* ((worker (this-service-worker))
+         (reg (and worker (worker-registration worker))))
+    (when (and reg (eq (registration-active reg) worker)
+               (member (worker-state worker) '("activating" "activated") :test #'string=))
+      (dolist (window (worker-clients-of worker t))
+        (let ((url (current-url window)))
+          (when (and url (not (stringp url))
+                     (eq (matching-registration (clairn.url:url-string url)) reg))
+            (set-window-controller window worker t))))
+      t)))
+
+(defnative "serviceWorkerClientPost" ((id :str) data ports)
+  ;; post DATA (cloned here) to navigator.serviceWorker of the client ID
+  (let* ((worker (this-service-worker))
+         (window (and worker (find-client worker id)))
+         (info (and worker (worker-info worker))))
+    (when window
+      (queue-task (lambda ()
+                    (unless (window-closed window)
+                      (js-entry (call-helper "serviceWorkerMessage" data
+                                             (if (js-object-p ports) ports (js-list '()))
+                                             (info-js info)
+                                             (js-string (window-origin (worker-window worker)))))))
+                  window)))
+  :undefined)

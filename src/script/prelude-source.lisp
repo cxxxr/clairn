@@ -2107,7 +2107,7 @@ if (this._stream) {
 if (this._stream.locked) return Promise.reject(new TypeError(\"body stream is locked\"));
 p = readAllBytes(this._stream);
 } else {
-this._used = true;
+if (this._bytes !== null && this._bytes !== undefined) this._used = true;
 p = Promise.resolve(this._bytes || new Uint8Array(0));
 }
 return p.then((b) => new Promise((resolve) => $host.queueTask(() => resolve(b))));
@@ -2849,6 +2849,27 @@ this._extend(promise);
 }
 }
 def(\"ExtendableEvent\", ExtendableEvent);
+class ExtendableMessageEvent extends ExtendableEvent {
+constructor(type, init) {
+super(type, init);
+const i = init || {};
+this._data = i.data === undefined ? null : i.data;
+this._origin = i.origin === undefined ? \"\" : String(i.origin);
+this._lastEventId = i.lastEventId === undefined ? \"\" : String(i.lastEventId);
+this._source = i.source === undefined ? null : i.source;
+this._ports = Object.freeze(i.ports === undefined ? [] : Array.from(i.ports));
+}
+get data() { return this._data; }
+get origin() { return this._origin; }
+get lastEventId() { return this._lastEventId; }
+get source() { return this._source; }
+get ports() { return this._ports; }
+}
+def(\"ExtendableMessageEvent\", ExtendableMessageEvent);
+helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
+const event = new ExtendableMessageEvent(\"message\", { data, ports, origin, source: makeClient(info) });
+extend(event).catch(noop);
+};
 const extend = (event, after) => new Promise((resolve, reject) => {
 let pending = 0, failed = false, dispatching = true;
 const settle = () => { event._extend = null; if (failed) reject(); else resolve(); };
@@ -2921,8 +2942,52 @@ const registration = { scope, installing: null, waiting: null, active: null, upd
 update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
 showNotification: () => Promise.reject(new TypeError(\"No notification permission has been granted for this origin.\")),
 getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
-const clients = { matchAll: () => Promise.resolve([]), get: () => Promise.resolve(undefined), claim: () => Promise.resolve(),
-openWindow: () => Promise.reject(new DOMException(\"Not allowed to open a window.\", \"InvalidAccessError\")) };
+const clientToken = {};
+class Client {
+constructor(token) { if (token !== clientToken) illegal(); }
+get id() { return this._info[0]; }
+get url() { return this._info[1]; }
+get frameType() { return this._info[2]; }
+get type() { return \"window\"; }
+postMessage(message, transfer) {
+const [data, ports] = prepareMessage(message, transferList(transfer, \"Client\"));
+$host.serviceWorkerClientPost(this._info[0], data, ports);
+}
+}
+class WindowClient extends Client {
+get focused() { return this._info[3]; }
+get visibilityState() { return this._info[4]; }
+get ancestorOrigins() { return Object.freeze([]); }
+focus() { return Promise.reject(new DOMException(\"Failed to execute 'focus' on 'WindowClient': Not allowed to focus a window.\", \"InvalidAccessError\")); }
+navigate() { return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': Cannot navigate a client.\")); }
+}
+const makeClient = (info) => { const c = new WindowClient(clientToken); c._info = info; return c; };
+helpers.serviceWorkerClient = makeClient;
+class Clients {
+constructor(token) { if (token !== clientToken) illegal(); }
+get(id) {
+if (arguments.length === 0) return Promise.reject(new TypeError(\"Failed to execute 'get' on 'Clients': 1 argument required, but only 0 present.\"));
+const info = $host.serviceWorkerClientGet(String(id));
+return new Promise((resolve) => $host.queueTask(() => resolve(info === null ? undefined : makeClient(info))));
+}
+matchAll(options) {
+const o = options === undefined || options === null ? {} : options;
+const type = o.type === undefined ? \"window\" : String(o.type);
+if (![\"window\", \"worker\", \"sharedworker\", \"all\"].includes(type)) return Promise.reject(new TypeError(\"Failed to execute 'matchAll' on 'Clients': The provided value '\" + type + \"' is not a valid enum value of type ClientType.\"));
+const infos = type === \"window\" || type === \"all\" ? $host.serviceWorkerClients(!!o.includeUncontrolled) : [];
+return new Promise((resolve) => $host.queueTask(() => resolve(infos.map(makeClient))));
+}
+claim() {
+if (!$host.serviceWorkerClaim()) return Promise.reject(new DOMException(\"Failed to execute 'claim' on 'Clients': Only the active worker can claim clients.\", \"InvalidStateError\"));
+return Promise.resolve();
+}
+openWindow() { return Promise.reject(new DOMException(\"Failed to execute 'openWindow' on 'Clients': Not allowed to open a window.\", \"InvalidAccessError\")); }
+}
+for (const [name, C] of [[\"Client\", Client], [\"WindowClient\", WindowClient], [\"Clients\", Clients]]) {
+Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
+def(name, C);
+}
+const clients = new Clients(clientToken);
 const skipWaiting = () => { $host.serviceWorkerSkipWaiting(); return Promise.resolve(); };
 for (const [name, value] of [[\"registration\", registration], [\"clients\", clients], [\"skipWaiting\", skipWaiting]])
 Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: true });
@@ -3091,6 +3156,11 @@ for (const p of pending) p.resolve(reg);
 if (reg.active) swContainer._registrationActive(reg);
 };
 helpers.controllerChanged = () => fire(swContainer, \"controllerchange\");
+helpers.serviceWorkerMessage = (data, sent, info, origin) => {
+let r;
+try { r = helpers.receiveMessage(data, Array.from(sent)); } catch (e) { fire(swContainer, \"messageerror\", { data: null, ports: [], origin }, G.MessageEvent); return; }
+fire(swContainer, \"message\", { data: r[0], ports: r[1], origin, source: swObject(info) }, G.MessageEvent);
+};
 class ServiceWorkerContainer extends EventTarget {
 constructor(token) {
 if (token !== swToken) throw new TypeError(\"Illegal constructor\");
