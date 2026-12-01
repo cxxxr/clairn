@@ -8,10 +8,10 @@
   (:use)
   (:import-from :clairn/bidi/bidi
                 #:bidi-class #:bidi-levels #:bidi-visual-order #:bidi-mirror
-                #:bidi-may-need-levels-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
+                #:bidi-may-need-levels-p #:bidi-rtl-free-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
                 #:+bc-l+ #:+bc-r+ #:+bc-al+ #:+bc-en+ #:+bc-an+ #:+bc-nsm+ #:+bc-ws+ #:+bc-on+)
   (:import-from :clairn/bidi/data #:*arabic-forms* #:*arabic-lam-alef*)
   (:export #:bidi-class #:bidi-levels #:bidi-visual-order #:bidi-mirror
-           #:bidi-may-need-levels-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
+           #:bidi-may-need-levels-p #:bidi-rtl-free-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
            #:+bc-l+ #:+bc-r+ #:+bc-al+ #:+bc-en+ #:+bc-an+ #:+bc-nsm+ #:+bc-ws+ #:+bc-on+
            #:*arabic-forms* #:*arabic-lam-alef*))

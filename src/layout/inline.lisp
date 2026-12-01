@@ -725,7 +725,9 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
   (let* ((style (box-style container))
          (rtl (eq (sref style +direction+) :rtl))
          (unicode-bidi (sref style +unicode-bidi+))
-         (need (or rtl (not (eq unicode-bidi :normal))))
+         ;; (without right-to-left text, controls and embeddings: the
+         ;; levels are even, and the lines are in logical order)
+         (need rtl)
          (codes (make-array 64 :adjustable t :fill-pointer 0))
          (entries '())          ; (part . index of its first code), newest first
          (controlled '()))      ; inline boxes open with controls, innermost first
@@ -752,7 +754,6 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
                   (when (eq (sref (box-style (part-box part)) +direction+) :rtl)
                     (setf need t))
                   (when open
-                    (setf need t)
                     (push (part-box part) controlled)
                     (mapc #'add open))))
                (:close
@@ -768,7 +769,7 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
            (add #x2029)
            (dolist (box (reverse controlled))
              (mapc #'add (bidi-controls (box-style box))))))))
-    (when (or need (bidi-may-need-levels-p codes))
+    (when (or need (not (bidi-rtl-free-p codes)))
       (multiple-value-bind (levels paragraph-levels)
           (bidi-levels codes (if (eq unicode-bidi :plaintext) nil (if rtl 1 0)))
         (setf (getf (box-plist container) :bidi-level)

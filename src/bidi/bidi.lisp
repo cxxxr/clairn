@@ -10,7 +10,7 @@
   (:use :cl)
   (:import-from :clairn/bidi/data #:*bidi-class-ranges* #:*bidi-mirrors* #:*bidi-brackets*)
   (:export #:bidi-class #:bidi-levels #:bidi-visual-order #:bidi-mirror
-           #:bidi-may-need-levels-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
+           #:bidi-may-need-levels-p #:bidi-rtl-free-p #:strong-direction #:rtl-runs #:reversed-run #:visual-string
            #:+bc-l+ #:+bc-r+ #:+bc-al+ #:+bc-en+ #:+bc-an+ #:+bc-nsm+ #:+bc-ws+ #:+bc-on+))
 (in-package :clairn/bidi/bidi)
 
@@ -121,6 +121,20 @@ left-to-right paragraph: they have right-to-left characters or controls."
             (when (or (= c +bc-r+) (= c +bc-al+) (= c +bc-an+)
                       (<= +bc-lre+ c +bc-pdi+))
               (return t))))))))
+
+(defun bidi-rtl-free-p (codes)
+  "Whether the code points CODES have no right-to-left character and no
+control that starts a right-to-left embedding, override or isolate: in a
+left-to-right paragraph all their levels are then even (0, or 2 ... inside
+left-to-right embeddings and isolates), and their order is that of CODES."
+  (let ((n (length codes)))
+    (dotimes (i n t)
+      (let ((code (aref codes i)))
+        (when (>= code #x590)
+          (let ((c (bidi-class code)))
+            (when (or (= c +bc-r+) (= c +bc-al+) (= c +bc-an+)
+                      (= c +bc-rle+) (= c +bc-rlo+) (= c +bc-rli+))
+              (return nil))))))))
 
 (defun first-strong-direction (classes start end matching-pdi)
   "P2: 0 (L), 1 (R or AL) or NIL for the first strong character of
