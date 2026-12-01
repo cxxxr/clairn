@@ -1934,7 +1934,7 @@ the page."
          (*viewport-left* 0d0)
          (*positioned* '())
          (*engine* engine)
-         (*anonymous-styles* (make-hash-table :test 'eq))
+         (*anonymous-styles* (anonymous-style-cache))
          (*quote-depth* 0)
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
          (*focused-field* nil)

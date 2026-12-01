@@ -32,25 +32,72 @@ caches of properties found on prototypes must miss."
 
 ;;; ---- lookup
 
+(defstruct (chain-table (:constructor make-chain-table (hash owner)))
+  ;; The table of the shapes that are not dictionaries: key -> info of the
+  ;; keys of the chain of OWNER, shared by the shapes of that chain (OWNER and
+  ;; its ancestors).  On a chain the slot index of a key is its place, so a
+  ;; shape has a key of the table when the index is below its count.  (Built
+  ;; one property at a time, an object of N properties made a table for each
+  ;; shape it went through.)
+  hash
+  owner)
+
+(defun shape-ancestor-p (ancestor shape)
+  "True when ANCESTOR is SHAPE or one of its parents."
+  (let ((count (shape-count ancestor)))
+    (loop for s = shape then (shape-parent s)
+          while (and s (> (shape-count s) count))
+          finally (return (eq s ancestor)))))
+
 (defun shape-build-table (shape)
-  (let ((table (make-hash-table :test 'eq :size (* 2 (shape-count shape)))))
+  "Give SHAPE (not a dictionary) a CHAIN-TABLE; returns its hash table."
+  (let ((above (loop for s = (shape-parent shape) then (shape-parent s)
+                     while s
+                     when (shape-table s) return s)))
+    (if above
+        (let ((table (shape-table above)))
+          (cond ((shape-ancestor-p shape (chain-table-owner table))
+                 ;; a shape between ABOVE and the owner
+                 (setf (shape-table shape) table))
+                ((eq (chain-table-owner table) above)
+                 ;; extend the table of ABOVE with the keys from SHAPE up to it
+                 (let ((hash (chain-table-hash table)))
+                   (loop for s = shape then (shape-parent s)
+                         until (eq s above)
+                         do (setf (gethash (shape-key s) hash) (shape-info s)
+                                  (shape-table s) table))
+                   (setf (chain-table-owner table) shape)))
+                (t (shape-build-new-table shape))))
+        (shape-build-new-table shape))
+    (chain-table-hash (shape-table shape))))
+
+(defun shape-build-new-table (shape)
+  (let ((hash (make-hash-table :test 'eq :size (* 2 (shape-count shape)))))
     (loop for s = shape then (shape-parent s)
           while (shape-parent s)
-          do (setf (gethash (shape-key s) table) (shape-info s)))
-    (setf (shape-table shape) table)))
+          do (setf (gethash (shape-key s) hash) (shape-info s)))
+    (setf (shape-table shape) (make-chain-table hash shape))))
+
+(declaim (inline shape-chain-lookup))
+(defun shape-chain-lookup (shape hash key)
+  (let ((info (gethash key hash -1)))
+    (declare (fixnum info))
+    (if (and (>= info 0) (< (info-index info) (shape-count shape))) info -1)))
 
 (declaim (ftype (function (t t) fixnum) shape-lookup))
 (defun shape-lookup (shape key)
   "The info of KEY in SHAPE, or -1."
   (declare (optimize speed))
   (let ((table (shape-table shape)))
-    (cond (table (the fixnum (gethash key table -1)))
-          ((<= (shape-count shape) 6)
-           (loop
-             (when (eq (shape-key shape) key) (return (shape-info shape)))
-             (setf shape (shape-parent shape))
-             (when (null shape) (return -1))))
-          (t (the fixnum (gethash key (shape-build-table shape) -1))))))
+    (cond ((null table)
+           (if (<= (shape-count shape) 6)
+               (loop
+                 (when (eq (shape-key shape) key) (return (shape-info shape)))
+                 (setf shape (shape-parent shape))
+                 (when (null shape) (return -1)))
+               (shape-chain-lookup shape (shape-build-table shape) key)))
+          ((shape-dict shape) (the fixnum (gethash key table -1)))
+          (t (shape-chain-lookup shape (chain-table-hash table) key)))))
 
 (defun shape-key-list (shape)
   (if (shape-dict shape)

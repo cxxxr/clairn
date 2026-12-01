@@ -15,6 +15,17 @@ SCROLL-TEXT-AREA).")
 
 (defvar *anonymous-styles* nil "Cache: parent style -> style of its anonymous boxes.")
 
+(defvar *anonymous-style-cache* (make-hash-table :test 'eq)
+  "The *ANONYMOUS-STYLES* of every layout: a computed style is not changed
+after it is made (a new style is a new vector), so the anonymous style of a
+style stays right from one layout to the next.  Emptied when it grows large
+(the styles of elements that went or were restyled stay in it until then).")
+
+(defun anonymous-style-cache ()
+  (when (> (hash-table-count *anonymous-style-cache*) 20000)
+    (clrhash *anonymous-style-cache*))
+  *anonymous-style-cache*)
+
 (defun anonymous-style (parent-style)
   "The style of an anonymous box inside a box with PARENT-STYLE."
   (or (gethash parent-style *anonymous-styles*)
