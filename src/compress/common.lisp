@@ -14,7 +14,7 @@
            #:%make-decoder #:decoder-done-p #:decoder-step #:decoder-format #:decoder-phase
            #:decoder-out #:decoder-out-len #:decoder-window #:decoder-crc-hi #:decoder-crc-lo
            #:decoder-adler-a #:decoder-adler-b #:decoder-final #:decoder-lit #:decoder-dist
-           #:decoder-remaining #:decoder-brotli
+           #:decoder-remaining #:decoder-brotli #:decoder-pos #:decoder-end
            #:output-position #:read-bits #:read-long-bits #:align-to-byte #:input-left-p
            #:read-aligned-byte #:emit-byte #:copy-back #:update-check
            #:make-huff #:huff-single #:huff-symbols #:reverse-bits #:build-huff #:single-huff
@@ -32,37 +32,74 @@
 
 ;;; ---- checksums
 
-(defun make-crc-tables ()
-  "The CRC-32 table (polynomial #xEDB88320) as two vectors of 16-bit halves."
-  (let ((hi (make-array 256 :element-type '(unsigned-byte 16)))
-        (lo (make-array 256 :element-type '(unsigned-byte 16))))
-    (dotimes (n 256)
-      (let ((h 0) (l n))
-        (dotimes (k 8)
-          (if (logbitp 0 l)
-              (setf l (logxor #x8320 (logior (ash l -1) (ash (logand h 1) 15)))
-                    h (logxor #xEDB8 (ash h -1)))
-              (setf l (logior (ash l -1) (ash (logand h 1) 15))
-                    h (ash h -1))))
-        (setf (aref hi n) h (aref lo n) l)))
-    (values hi lo)))
+;;; The register is kept as two 16-bit halves (a fixnum of clysm).  Four
+;;; tables (slicing by 4) let the loop take four bytes at a time: table K
+;;; is the register after the byte N and K zero bytes.
 
-(defvar *crc-hi*)
-(defvar *crc-lo*)
-(multiple-value-setq (*crc-hi* *crc-lo*) (make-crc-tables))
+(deftype crc-table () '(simple-array (unsigned-byte 16) (256)))
+
+(defun make-crc-tables ()
+  "The CRC-32 tables (polynomial #xEDB88320): a vector of four (high
+halves . low halves)."
+  (let ((tables (make-array 4)))
+    (let ((hi (make-array 256 :element-type '(unsigned-byte 16)))
+          (lo (make-array 256 :element-type '(unsigned-byte 16))))
+      (dotimes (n 256)
+        (let ((h 0) (l n))
+          (dotimes (k 8)
+            (if (logbitp 0 l)
+                (setf l (logxor #x8320 (logior (ash l -1) (ash (logand h 1) 15)))
+                      h (logxor #xEDB8 (ash h -1)))
+                (setf l (logior (ash l -1) (ash (logand h 1) 15))
+                      h (ash h -1))))
+          (setf (aref hi n) h (aref lo n) l)))
+      (setf (svref tables 0) (cons hi lo)))
+    (loop for k from 1 below 4
+          do (let ((ph (car (svref tables (1- k)))) (pl (cdr (svref tables (1- k))))
+                   (h0 (car (svref tables 0))) (l0 (cdr (svref tables 0)))
+                   (hi (make-array 256 :element-type '(unsigned-byte 16)))
+                   (lo (make-array 256 :element-type '(unsigned-byte 16))))
+               (dotimes (n 256)
+                 (let ((h (aref ph n)) (l (aref pl n)))
+                   (setf (aref lo n) (logxor (logior (ash l -8) (ash (logand h 255) 8))
+                                             (aref l0 (logand l 255)))
+                         (aref hi n) (logxor (ash h -8) (aref h0 (logand l 255))))))
+               (setf (svref tables k) (cons hi lo))))
+    tables))
+
+(defvar *crc-tables* (make-crc-tables))
 
 (defun crc32-update (hi lo octets start end)
   "The CRC-32 register (its two 16-bit halves, inverted) after OCTETS from
 START to END."
-  (let ((th *crc-hi*) (tl *crc-lo*) (hi hi) (lo lo))
-    (declare (type (simple-array (unsigned-byte 16) (256)) th tl)
+  (let* ((tables *crc-tables*)
+         (h0 (car (svref tables 0))) (l0 (cdr (svref tables 0)))
+         (h1 (car (svref tables 1))) (l1 (cdr (svref tables 1)))
+         (h2 (car (svref tables 2))) (l2 (cdr (svref tables 2)))
+         (h3 (car (svref tables 3))) (l3 (cdr (svref tables 3)))
+         (hi hi) (lo lo))
+    (declare (type crc-table h0 l0 h1 l1 h2 l2 h3 l3)
              (type (unsigned-byte 16) hi lo))
-    (macrolet ((run (octets)
-                 `(loop for i of-type fixnum from start below end
-                        do (let ((x (logand (logxor lo (aref ,octets i)) 255)))
-                             (setf lo (logxor (logior (ash lo -8) (ash (logand hi 255) 8))
-                                              (aref tl x))
-                                   hi (logxor (ash hi -8) (aref th x)))))))
+    (macrolet ((one (octets i)
+                 `(let ((x (logand (logxor lo (aref ,octets ,i)) 255)))
+                    (setf lo (logxor (logior (ash lo -8) (ash (logand hi 255) 8)) (aref l0 x))
+                          hi (logxor (ash hi -8) (aref h0 x)))))
+               (run (octets)
+                 `(let ((i start))
+                    (declare (type fixnum i))
+                    (loop while (<= (+ i 4) end)
+                          do (let ((x (logxor lo (logior (aref ,octets i)
+                                                         (ash (aref ,octets (+ i 1)) 8))))
+                                   (y (logxor hi (logior (aref ,octets (+ i 2))
+                                                         (ash (aref ,octets (+ i 3)) 8)))))
+                               (let ((a (logand x 255)) (b (ash x -8))
+                                     (c (logand y 255)) (e (ash y -8)))
+                                 (setf lo (logxor (aref l3 a) (aref l2 b) (aref l1 c) (aref l0 e))
+                                       hi (logxor (aref h3 a) (aref h2 b) (aref h1 c) (aref h0 e)))))
+                             (incf i 4))
+                    (loop while (< i end)
+                          do (one ,octets i)
+                             (incf i)))))
       (if (typep octets 'octets)
           (let ((octets octets))
             (declare (type octets octets) (type fixnum start end))
@@ -142,7 +179,9 @@ START to END."
 
 (defun read-bits (d n)
   "The next N (at most 16) bits."
+  (declare (type (integer 0 16) n))
   (let ((bits (decoder-bits d)) (nbits (decoder-nbits d)))
+    (declare (type (unsigned-byte 24) bits) (type (integer 0 23) nbits))
     (loop while (< nbits n)
           do (setf bits (logior bits (ash (next-byte d) nbits)))
              (incf nbits 8))
@@ -152,6 +191,8 @@ START to END."
 
 (defun read-long-bits (d n)
   "The next N bits, any number of them."
+  (when (<= n 16)
+    (return-from read-long-bits (read-bits d n)))
   (let ((value 0) (shift 0))
     (loop while (> n 0)
           do (let ((k (min n 16)))
@@ -196,9 +237,11 @@ START to END."
   "Copy LENGTH bytes from DISTANCE bytes back (DISTANCE at most OUT-LEN)."
   (reserve-output d length)
   (let* ((out (decoder-out d)) (o (decoder-out-len d)) (s (- o distance)))
-    (declare (type octets out) (type fixnum o s))
-    (dotimes (i length)
-      (setf (aref out (+ o i)) (aref out (+ s i))))
+    (declare (type octets out) (type fixnum o s length))
+    (if (>= distance length)
+        (replace out out :start1 o :start2 s :end2 (+ s length))
+        (dotimes (i length)
+          (setf (aref out (+ o i)) (aref out (+ s i)))))
     (setf (decoder-out-len d) (+ o length))))
 
 (defun update-check (d)
@@ -231,6 +274,9 @@ START to END."
   (single nil)                          ; the one symbol of a code of no bits
   (count (make-array 16 :initial-element 0) :type simple-vector)
   (symbols #() :type simple-vector)     ; by code length, then by value
+  ;; by the next TABLE-BITS bits: (symbol << 4) | length, or 0 when the
+  ;; code is longer
+  (table-bits 8 :type fixnum)
   (table (make-array 256 :initial-element 0) :type simple-vector))
 
 (defun reverse-bits (code length)
@@ -256,9 +302,11 @@ other than a single code of one bit, and when STRICT, any incomplete one."
                (when (< left 0) (corrupt "over-subscribed prefix code")))
       (when (and (> left 0) (or strict (and deflate (> max-length 1))))
         (corrupt "incomplete prefix code")))
-    (let ((offsets (make-array 16 :initial-element 0))
-          (symbols (make-array total))
-          (table (make-array 256 :initial-element 0)))
+    (let* ((offsets (make-array 16 :initial-element 0))
+           (symbols (make-array total))
+           (table-bits (max 1 (min 10 max-length)))
+           (size (ash 1 table-bits))
+           (table (make-array size :initial-element 0)))
       (loop for l from 1 below 15
             do (setf (svref offsets (1+ l)) (+ (svref offsets l) (svref count l))))
       (dotimes (s n)
@@ -269,14 +317,14 @@ other than a single code of one bit, and when STRICT, any incomplete one."
       (let ((code 0) (i 0))
         (loop for l from 1 to 15
               do (dotimes (k (svref count l))
-                   (when (<= l 8)
+                   (when (<= l table-bits)
                      (let ((entry (logior (ash (svref symbols i) 4) l)))
-                       (loop for j from (reverse-bits code l) below 256 by (ash 1 l)
+                       (loop for j from (reverse-bits code l) below size by (ash 1 l)
                              do (setf (svref table j) entry))))
                    (incf code)
                    (incf i))
                  (setf code (ash code 1))))
-      (make-huff :count count :symbols symbols :table table))))
+      (make-huff :count count :symbols symbols :table-bits table-bits :table table))))
 
 (defun single-huff (symbol)
   (make-huff :single symbol))
@@ -299,13 +347,18 @@ other than a single code of one bit, and when STRICT, any incomplete one."
       (return-from decode-symbol single)))
   (let ((bits (decoder-bits d)) (nbits (decoder-nbits d))
         (buf (decoder-buf d)) (pos (decoder-pos d)) (end (decoder-end d)))
-    (declare (type fixnum bits nbits pos end) (type octets buf))
-    (loop while (and (< nbits 8) (< pos end))
+    (declare (type (unsigned-byte 24) bits) (type (integer 0 23) nbits)
+             (type fixnum pos end) (type octets buf))
+    ;; (at most 23 bits ahead: they stay a fixnum of clysm)
+    (loop while (and (< nbits 16) (< pos end))
           do (setf bits (logior bits (ash (aref buf pos) nbits)))
              (incf pos)
              (incf nbits 8))
     (setf (decoder-pos d) pos)
-    (let* ((e (svref (huff-table h) (logand bits 255))) (l (logand e 15)))
+    (let* ((tb (huff-table-bits h))
+           (e (svref (huff-table h) (logand bits (1- (ash 1 tb)))))
+           (l (logand e 15)))
+      (declare (type (integer 1 10) tb))
       (declare (type fixnum e l))
       (cond ((and (/= e 0) (<= l nbits))
              (setf (decoder-bits d) (ash bits (- l))

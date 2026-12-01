@@ -11,7 +11,7 @@
                 #:output-position #:read-bits #:align-to-byte #:input-left-p
                 #:read-aligned-byte #:emit-byte #:copy-back #:update-check
                 #:make-huff #:huff-single #:huff-symbols #:build-huff #:decode-symbol
-                #:wait-for-input)
+                #:wait-for-input #:decoder-pos #:decoder-end)
   (:export #:inflate-step #:fixed-lengths
            #:*code-length-order* #:*length-base* #:*length-extra*
            #:*distance-base* #:*distance-extra*))
@@ -162,20 +162,26 @@
       (wait-for-input)))
 
 (defun codes-step (d)
-  (let ((sym (decode-symbol d (decoder-lit d))))
-    (cond ((< sym 256) (emit-byte d sym))
-          ((= sym 256) (end-of-block d))
-          ((> sym 285) (corrupt "invalid literal/length code"))
-          (t
-           (let* ((k (- sym 257))
-                  (length (+ (svref *length-base* k) (read-bits d (svref *length-extra* k))))
-                  (dsym (decode-symbol d (decoder-dist d))))
-             (when (>= dsym 30) (corrupt "invalid distance code"))
-             (let ((distance (+ (svref *distance-base* dsym)
-                                (read-bits d (svref *distance-extra* dsym)))))
-               (when (> distance (output-position d))
-                 (corrupt "invalid distance too far back"))
-               (copy-back d distance length)))))))
+  ;; symbols one after another while the input surely holds the next one
+  ;; (at most 48 bits): an underflow then can only come in the first, and
+  ;; DECODER-RUN takes the step again from it
+  (loop
+    (let ((sym (decode-symbol d (decoder-lit d))))
+      (cond ((< sym 256) (emit-byte d sym))
+            ((= sym 256) (end-of-block d) (return))
+            ((> sym 285) (corrupt "invalid literal/length code"))
+            (t
+             (let* ((k (- sym 257))
+                    (length (+ (svref *length-base* k) (read-bits d (svref *length-extra* k))))
+                    (dsym (decode-symbol d (decoder-dist d))))
+               (when (>= dsym 30) (corrupt "invalid distance code"))
+               (let ((distance (+ (svref *distance-base* dsym)
+                                  (read-bits d (svref *distance-extra* dsym)))))
+                 (when (> distance (output-position d))
+                   (corrupt "invalid distance too far back"))
+                 (copy-back d distance length))))))
+    (when (< (- (decoder-end d) (decoder-pos d)) 8)
+      (return))))
 
 (defun inflate-step (d)
   (ecase (decoder-phase d)

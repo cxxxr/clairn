@@ -9,7 +9,8 @@
                 #:decoder-remaining #:decoder-brotli
                 #:output-position #:read-bits #:read-long-bits #:align-to-byte #:input-left-p
                 #:read-aligned-byte #:emit-byte #:copy-back
-                #:build-huff #:single-huff #:decode-symbol #:wait-for-input)
+                #:build-huff #:single-huff #:decode-symbol #:wait-for-input
+                #:decoder-pos #:decoder-end)
   (:import-from :clairn/compress/brotli-data
                 #:*brotli-dictionary-hex* #:*brotli-transform-source*)
   (:export #:make-brotli #:brotli-step
@@ -413,18 +414,32 @@
           ((zerop (brotli-mlen b))
            (corrupt "the insert length exceeds the meta-block"))
           (t
-           (let* ((out (decoder-out d)) (n (decoder-out-len d))
-                  (p1 (if (> n 0) (aref out (- n 1)) 0))
-                  (p2 (if (> n 1) (aref out (- n 2)) 0))
-                  (type (svref (brotli-btype b) 0))
-                  (context (literal-context (svref (brotli-cmodes b) type) p1 p2))
-                  (tree (svref (brotli-lit-trees b)
-                               (svref (brotli-lit-map b) (+ (* 64 type) context))))
-                  (literal (decode-symbol d tree)))
-             (emit-byte d literal)
-             (decf (svref blen 0))
-             (decf (brotli-insert b))
-             (decf (brotli-mlen b)))))))
+           ;; literals one after another while the block, the insert and
+           ;; the meta-block go on and the input surely holds the next one
+           ;; (at most 15 bits): an underflow then can only come in the
+           ;; first, and DECODER-RUN takes the step again from it
+           (let* ((type (svref (brotli-btype b) 0))
+                  (mode (svref (brotli-cmodes b) type))
+                  (trees (brotli-lit-trees b)) (map (brotli-lit-map b))
+                  (base (* 64 type))
+                  (insert (brotli-insert b)) (mlen (brotli-mlen b)) (left (svref blen 0)))
+             (declare (type fixnum insert mlen left base))
+             (loop
+               (let* ((out (decoder-out d)) (n (decoder-out-len d))
+                      (p1 (if (> n 0) (aref out (- n 1)) 0))
+                      (p2 (if (> n 1) (aref out (- n 2)) 0))
+                      (context (literal-context mode p1 p2))
+                      (tree (svref trees (svref map (+ base context))))
+                      (literal (decode-symbol d tree)))
+                 (declare (type octets out) (type fixnum n))
+                 (emit-byte d literal)
+                 (decf left)
+                 (decf insert)
+                 (decf mlen)
+                 (when (or (zerop left) (zerop insert) (zerop mlen)
+                           (< (- (decoder-end d) (decoder-pos d)) 4))
+                   (return))))
+             (setf (svref blen 0) left (brotli-insert b) insert (brotli-mlen b) mlen))))))
 
 (defun ring-distance (b code)
   "The distance of the distance CODE below 16, from the last distances."
@@ -478,7 +493,8 @@
 
 (defun distance-step (d)
   (let* ((b (decoder-brotli d)) (blen (brotli-blen b))
-         (copy (brotli-copy b)) (code 0) distance)
+         (copy (brotli-copy b)) (code 0) (distance 0))
+    (declare (type fixnum copy code))
     (cond ((brotli-implicit b)
            (setf distance (ring-distance b 0)))
           ((zerop (svref blen 2))
@@ -491,6 +507,7 @@
                                (svref (brotli-dist-map b) (+ (* 4 type) context))))
                   (s (decode-symbol d tree))
                   (ndirect (brotli-ndirect b)) (npostfix (brotli-npostfix b)))
+             (declare (type fixnum s ndirect) (type (integer 0 3) npostfix))
              (setf code s
                    distance
                    (cond ((< s 16) (ring-distance b s))
