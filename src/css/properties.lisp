@@ -19,7 +19,8 @@
   (:export #:prop #:prop-p #:prop-name #:prop-index #:prop-inherited #:prop-initial #:prop-parser
            #:prop-compute #:*aliases* #:find-prop #:property-known-p #:+custom-properties+
            #:+style-flags+ #:style-ref #:pending #:pending-p #:pending-values #:pending-shorthand
-           #:pending-longhand #:pending-base-url #:pending-referrer #:single #:p-font-family
+           #:pending-longhand #:pending-base-url #:pending-referrer #:pending-memo
+           #:single #:p-font-family
            #:origin-x #:origin-y #:origin-z #:aspect-ratio-number #:p-transform
            #:transform-list-string #:individual-transform-functions #:transformed-style-p
            #:parse-easing #:easing-string #:+display+ #:+position+ #:+top+ #:+right+ #:+bottom+
@@ -124,7 +125,11 @@
   shorthand                  ; name of the shorthand the declaration was for, or NIL
   longhand                   ; name of the longhand this entry stands for
   base-url                   ; *BASE-URL* of the declaration
-  referrer)                  ; *URL-REFERRER* of the declaration
+  referrer                   ; *URL-REFERRER* of the declaration
+  ;; (custom-properties document . expansion): the last expansion, for
+  ;; the elements that have the same custom properties (a table is shared
+  ;; by the elements that inherit it)
+  (memo nil))
 
 ;;; ---- parser helpers
 ;;;

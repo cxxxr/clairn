@@ -31,7 +31,8 @@
   (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:prop-inherited
                 #:prop-initial #:prop-compute #:*aliases* #:find-prop #:+custom-properties+
                 #:+style-flags+ #:pending #:pending-p #:pending-values #:pending-shorthand
-                #:pending-longhand #:pending-base-url #:pending-referrer #:transform-list-string
+                #:pending-longhand #:pending-base-url #:pending-referrer #:pending-memo
+                #:transform-list-string
                 #:easing-string #:+display+ #:+position+ #:+float+ #:+margin-top+
                 #:+margin-bottom+ #:+border-top-width+ #:+border-right-width+
                 #:+border-bottom-width+ #:+border-left-width+ #:+border-top-style+
@@ -854,12 +855,13 @@ below the important ones (the values of a keyframe of an animation)."
                        (presentational-hints element)))))
         (if hints
             (cascade-and-compute-1 engine element parent entries pseudo extra hints)
+            ;; (the elements share the style: a computed style is not
+            ;; changed after it is made, the animations change a copy)
             (let ((cached (matched-cache-lookup engine element parent entries)))
-              (if cached
-                  (copy-seq cached)
+              (or cached
                   (let ((style (cascade-and-compute-1 engine element parent entries pseudo
                                                       extra nil)))
-                    (matched-cache-add engine element parent entries (copy-seq style))
+                    (matched-cache-add engine element parent entries style)
                     style)))))
       (cascade-and-compute-1 engine element parent entries pseudo extra :compute)))
 
@@ -993,11 +995,15 @@ below the important ones (the values of a keyframe of an animation)."
                    ;; substitute var() and parse; the value for PROP or :unset
                    (let* ((name (or (pending-shorthand pending) (pending-longhand pending)))
                           (cached (assoc pending pending-cache))
+                          (vars (svref style +custom-properties+))
+                          (memo (pending-memo pending))
                           (expanded
-                            (if cached
-                                (cdr cached)
-                                (let* ((values (substitute-vars (pending-values pending)
-                                                                (svref style +custom-properties+)))
+                            (cond
+                              (cached (cdr cached))
+                              ((and memo (eq (car memo) vars) (eq (cadr memo) document))
+                               (cddr memo))
+                              (t
+                                (let* ((values (substitute-vars (pending-values pending) vars))
                                        (result (if (eq values :invalid)
                                                    nil
                                                    (let ((*base-url*
@@ -1009,7 +1015,8 @@ below the important ones (the values of a keyframe of an animation)."
                                                            (pending-referrer pending)))
                                                      (parse-property-value name values)))))
                                   (push (cons pending result) pending-cache)
-                                  result)))
+                                  (setf (pending-memo pending) (list* vars document result))
+                                  result))))
                           ;; (the longhand the value was for: a logical
                           ;; property may have been put on the other side)
                           (pair (assoc (or (and (pending-longhand pending)
