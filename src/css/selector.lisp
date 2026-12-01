@@ -82,6 +82,10 @@ has none."
   (id nil)                   ; string or NIL
   (classes '())              ; interned strings
   (tests '())                ; functions of an element
+  (attributes '())           ; the names (interned, lowercase) of the attributes
+                             ; that its attribute selectors need
+  (keys '())                 ; keys of CSEL-KEY, one of which an element must have
+                             ; (from :root, :is() ...), or NIL
   (combinator nil))          ; relation to the compound on the right:
                              ; :descendant :child :next :subsequent, or NIL
 
@@ -299,14 +303,17 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
                         (lambda (e) (let ((v (attr e))) (and v (search value v) t)))))))))
 
 (defun parse-attribute-selector (values)
-  "The test function for the contents of [ ... ], or NIL when invalid."
+  "The test function for the contents of [ ... ], or NIL when invalid; and
+the name of the attribute that an element must have to pass it (interned,
+lowercase), or NIL."
   (let ((values (strip-ws values))
-        (name nil) (operator nil) (value nil) (flag nil))
+        (name nil) (operator nil) (value nil) (flag nil) (prefixed nil))
     ;; optional namespace prefix:  ns|name  *|name  |name
     (when (and (or (ident-p (first values)) (eql (first values) #\*))
                (eql (second values) #\|) (ident-p (third values)))
-      (setf values (cddr values)))
+      (setf values (cddr values) prefixed t))
     (when (and (eql (first values) #\|) (ident-p (second values)))
+      (setf prefixed t)
       (pop values))
     (unless (ident-p (first values)) (return-from parse-attribute-selector nil))
     (setf name (ident-name (pop values)))
@@ -331,7 +338,8 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
                 ((ident-is f "s") (setf flag :s))
                 (t (return-from parse-attribute-selector nil)))))
       (when (strip-ws values) (return-from parse-attribute-selector nil)))
-    (make-attribute-test name operator value flag)))
+    (values (make-attribute-test name operator value flag)
+            (and (not prefixed) (clairn.dom:intern-name (ascii-downcase name))))))
 
 (defparameter *structural-pseudo-classes*
   '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
@@ -509,7 +517,8 @@ pseudo-element PREVIOUS, as Chrome."
   (part-names '()) (part-tests '())
   (slotted nil)              ; true after ::slotted(): only a pseudo-element may follow
   (after-part nil)           ; the pseudo-element after ::part() (:before ...), or NIL
-  (last-pseudo nil))         ; the name of the last pseudo-element, or NIL
+  (last-pseudo nil)          ; the name of the last pseudo-element, or NIL
+  (keys nil))                ; the keys of the last pseudo-class (see COMPOUND-KEYS)
 
 (defun parse-pseudo-class (name args argsp state)
   "The test for the pseudo-class NAME; adds to the specificity in STATE.
@@ -524,6 +533,7 @@ NIL when it is not known or malformed."
          ((or (string= name "is") (string= name "where") (string= name "matches")
               (string= name "-webkit-any") (string= name "-moz-any"))
           (let ((list (parse-selector-list args :forgiving t :parent (sp-parent state))))
+            (setf (sp-keys state) (selector-list-keys list))
             (unless (string= name "where")
               (let ((s (max-specificity list)))
                 (incf (sp-a state) (ldb (byte 8 20) s))
@@ -616,6 +626,7 @@ NIL when it is not known or malformed."
        (simple (lambda (e) (and (link-element-p e) t))))
       ((string= name "visited") (simple (constantly nil)))
       ((string= name "root")
+       (setf (sp-keys state) (list :root))
        (simple (lambda (e) (clairn.dom:document-p (clairn.dom:node-parent e)))))
       ((string= name "scope")
        (simple (lambda (e)
@@ -760,8 +771,9 @@ Returns the compound and the remaining values; NIL when malformed."
             ((and (consp v) (eq (car v) :block) (eql (cadr v) #\[))
              (pop values)
              (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
-             (let ((test (parse-attribute-selector (cddr v))))
+             (multiple-value-bind (test name) (parse-attribute-selector (cddr v))
                (unless test (fail))
+               (when name (push name (compound-attributes compound)))
                (add-test test))
              (incf (sp-b state))
              (setf seen t))
@@ -774,6 +786,8 @@ Returns the compound and the remaining values; NIL when malformed."
                         (incf (sp-a state) (ldb (byte 8 20) s))
                         (incf (sp-b state) (ldb (byte 10 10) s))
                         (incf (sp-c state) (ldb (byte 10 0) s)))
+                      (unless (compound-keys compound)
+                        (setf (compound-keys compound) (selector-list-keys parent)))
                       (add-test (lambda (e) (matches-selector-list-p parent e))))
                      (t (add-test (lambda (e)
                                     (if *scope-element*
@@ -874,12 +888,16 @@ Returns the compound and the remaining values; NIL when malformed."
                                          (sp-last-pseudo state) name
                                          (and fn (fn-args item)) fn))))
                       (fail))
+                    (setf (sp-keys state) nil)
                     (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
                       (unless test (fail))
                       (if (sp-last-pseudo state)
                           ;; e.g. ::-webkit-scrollbar:hover : never matches for us
                           (add-test (constantly nil))
-                          (add-test test)))))))
+                          (add-test test))
+                      (when (and (sp-keys state) (null (compound-keys compound))
+                                 (not (sp-last-pseudo state)))
+                        (setf (compound-keys compound) (sp-keys state))))))))
              (setf seen t))
             (t (return)))))
       (unless seen (fail))
@@ -1264,12 +1282,28 @@ combinator; those only left of sibling combinators are siblings)."
 
 (defun csel-key (complex)
   "How to index COMPLEX by its subject compound: (:id . id), (:class . c),
-(:tag . name) or :universal."
+(:tag . name), :root, (:any key ...) (the subject has one of the keys:
+:is(.a, .b)), (:attribute . name) or :universal."
   (let ((subject (first (csel-compounds complex))))
     (cond ((compound-id subject) (cons :id (compound-id subject)))
           ((compound-classes subject) (cons :class (first (compound-classes subject))))
           ((compound-tag subject) (cons :tag (compound-tag subject)))
+          ((compound-keys subject)
+           (let ((keys (compound-keys subject)))
+             (if (null (rest keys)) (first keys) (cons :any keys))))
+          ((compound-attributes subject) (cons :attribute (first (compound-attributes subject))))
           (t :universal))))
+
+(defun selector-list-keys (list)
+  "The keys (of CSEL-KEY, but :ANY) one of which an element matching a
+selector of LIST has; NIL when there are none (some selector has none)."
+  (let ((keys '()))
+    (dolist (complex list (nreverse keys))
+      (let ((key (csel-key complex)))
+        (cond ((eq key :universal) (return nil))
+              ((and (consp key) (eq (car key) :any))
+               (dolist (k (cdr key)) (pushnew k keys :test #'equal)))
+              (t (pushnew key keys :test #'equal)))))))
 
 ;;; ---- querySelector
 

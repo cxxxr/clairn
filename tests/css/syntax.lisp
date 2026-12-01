@@ -165,6 +165,22 @@
    (clairn.dom:element-style (clairn.dom:get-element-by-id document id))
    property))
 
+(deftest cascade-index-keys
+  ;; rules indexed by :root, the selectors of :is() / :where() / &, and attributes
+  (let ((d (styled "<!doctype html><html id=r><body><p id=a class='x y'>a</p><p id=b data-k=1>b</p><p id=c>c</p></body></html>"
+                   :css ":root { color: red } :is(.x, .y) { margin-left: 3px }
+                         :where(.x, .y):is(.y, .x) { margin-left: 4px }
+                         .x { & { padding-left: 2px } } [data-k] { padding-top: 5px }
+                         :is(#a, p, [data-k]):where(.y) { padding-bottom: 6px }")))
+    (is-equal "rgb(255, 0, 0)" (cv d "r" "color"))
+    (is-equal "4px" (cv d "a" "margin-left"))
+    (is-equal "0px" (cv d "c" "margin-left"))
+    (is-equal "2px" (cv d "a" "padding-left"))
+    (is-equal "5px" (cv d "b" "padding-top"))
+    (is-equal "0px" (cv d "c" "padding-top"))
+    (is-equal "6px" (cv d "a" "padding-bottom"))
+    (is-equal "0px" (cv d "b" "padding-bottom"))))
+
 (deftest cascade-basics
   (let ((d (styled "<!doctype html><body><div id=a class=x style='margin-left: 2em'><p id=b>t <b id=c>b</b></p><span id=h hidden></span></div>"
                    :css "div { color: red; font-size: 20px } .x { color: blue } #a { padding: 10% }

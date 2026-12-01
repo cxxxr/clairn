@@ -87,7 +87,8 @@
   (origin 0 :type fixnum)    ; 0 user agent, 1 user, 2 presentational hints, 3 author,
                              ; 4 author from outside the shadow tree (::part())
   (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
-  (position 0 :type fixnum)) ; order of appearance
+  (position 0 :type fixnum)  ; order of appearance
+  (shared nil))              ; true when it is under several keys of the index
 
 (defconstant +unlayered+ 1000000)
 
@@ -95,6 +96,8 @@
   (ids (make-hash-table :test 'equal))
   (classes (make-hash-table :test 'eq))
   (tags (make-hash-table :test 'eq))
+  (attributes (make-hash-table :test 'eq))  ; by an attribute the subject must have
+  (root '())                                ; :root
   (universal '())
   (count 0 :type fixnum)
   (layers (make-hash-table :test 'equal))   ; layer name -> rank
@@ -202,12 +205,18 @@ those with the values of its animations.")
           (split-on-comma prelude)))
 
 (defun add-entry (index entry)
-  (let ((key (csel-key (entry-csel entry))))
-    (cond ((eq key :universal) (push entry (index-universal index)))
-          (t (ecase (car key)
-               (:id (push entry (gethash (cdr key) (index-ids index))))
-               (:class (push entry (gethash (cdr key) (index-classes index))))
-               (:tag (push entry (gethash (cdr key) (index-tags index)))))))))
+  (labels ((add (key)
+             (cond ((eq key :universal) (push entry (index-universal index)))
+                   ((eq key :root) (push entry (index-root index)))
+                   (t (ecase (car key)
+                        (:id (push entry (gethash (cdr key) (index-ids index))))
+                        (:class (push entry (gethash (cdr key) (index-classes index))))
+                        (:tag (push entry (gethash (cdr key) (index-tags index))))
+                        (:attribute (push entry (gethash (cdr key) (index-attributes index))))
+                        (:any
+                         (setf (entry-shared entry) t)
+                         (mapc #'add (cdr key))))))))
+    (add (csel-key (entry-csel entry)))))
 
 (defvar *rule-conditions* '()
   "The container queries of the @container rules around the rules being
@@ -507,6 +516,8 @@ one (and lose to them when important)."
              (dolist (entry entries)
                (let ((csel (entry-csel entry)))
                  (when (and (ancestor-filter-admits-p filter csel)
+                            (or (not (entry-shared entry))
+                                (not (member entry result :test #'eq)))
                             (matches-csel-p csel element))
                    (push entry result))))))
       (declare (inline try))
@@ -525,6 +536,11 @@ one (and lose to them when important)."
         (let ((lower (ascii-downcase (clairn.dom:element-local-name element))))
           (unless (eq lower (clairn.dom:element-local-name element))
             (try (gethash (clairn.dom:intern-name lower) (index-tags index))))))
+      (when (plusp (hash-table-count (index-attributes index)))
+        (dolist (a (clairn.dom:element-attributes element))
+          (try (gethash (clairn.dom:attr-name a) (index-attributes index)))))
+      (when (and (index-root index) (clairn.dom:document-p (clairn.dom:node-parent element)))
+        (try (index-root index)))
       (try (index-universal index)))
     result))
 
