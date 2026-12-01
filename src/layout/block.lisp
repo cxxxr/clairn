@@ -2026,8 +2026,8 @@ the page."
 
 (defun relayout-candidate-p (box)
   "True when BOX can be laid out again alone: an in-flow block (or flex or
-grid container) of a block container, with the arguments of its last
-layout."
+grid container) of a block container, or an item of a flex or grid
+container (not of a subgrid), with the arguments of its last layout."
   (let ((parent (box-parent box))
         (element (box-node box))
         (style (box-style box)))
@@ -2035,17 +2035,49 @@ layout."
          (element-p element)
          (null (box-pseudo box))
          (not (html-element-named element "html" "body"))
-         (getf (box-plist box) :flow-args)
          (not (getf (box-plist box) :top-layer))
          style
          (eq (sref style +position+) :static)
          (eq (sref style +float+) :none)
          parent
-         (eq (box-kind parent) :block)
          (element-p (box-node parent))
-         (not (has-inline-content-p parent))
          (eq (sref (box-style parent) +writing-mode+) :horizontal-tb)
-         (eq (sref style +writing-mode+) :horizontal-tb))))
+         (eq (sref style +writing-mode+) :horizontal-tb)
+         (case (box-kind parent)
+           (:block (and (getf (box-plist box) :flow-args)
+                        (not (has-inline-content-p parent))))
+           ((:flex :grid)
+            (and (getf (box-plist box) :item-args)
+                 (not (getf (box-plist box) :subgrid-cols))
+                 (not (getf (box-plist box) :subgrid-rows))
+                 (not (getf (box-plist parent) :subgrid-cols))
+                 (not (getf (box-plist parent) :subgrid-rows))))))))
+
+(defun item-place-p (old new)
+  "True when the flex or grid item NEW, laid out as OLD was, answers what
+its container asked OLD as OLD did (the heights it measured, its size,
+margins and baseline)."
+  (let ((ic (getf (box-plist old) :item-cache)))
+    (and ic
+         (every (lambda (entry)
+                  ;; ((width height-key cbw cbh) . height): see LAYOUT-ITEM
+                  (destructuring-bind ((width height cbw cbh) . answer) entry
+                    (and (realp width)
+                         (let ((args (getf (box-plist old) :item-args)))
+                           (= answer (measure-item new width height
+                                                   (or cbw (third args)) (or cbh (fourth args))))))))
+                (ic-measures ic))
+         (destructuring-bind (width height cb-width cb-height) (getf (box-plist old) :item-args)
+           (layout-item new width height cb-width cb-height)
+           t)
+         (= (box-width old) (box-width new))
+         (= (box-height old) (box-height new))
+         (= (box-margin-top old) (box-margin-top new))
+         (= (box-margin-right old) (box-margin-right new))
+         (= (box-margin-bottom old) (box-margin-bottom new))
+         (= (box-margin-left old) (box-margin-left new))
+         (equal (box-baseline old) (box-baseline new))
+         (equal (box-first-baseline old) (box-first-baseline new)))))
 
 (defun relayout-part-of (node)
   "The box of the smallest block around NODE that can be laid out again
@@ -2113,23 +2145,33 @@ change."
                (return nil)))))))
 
 (defun forget-box-elements (box)
-  "The elements of the subtree of BOX lose their boxes (it is replaced)."
-  (let ((stack (list box)))
+  "The elements of the subtree of BOX lose their boxes (it is replaced).
+Returns the elements and their boxes, for RESTORE-BOX-ELEMENTS."
+  (let ((stack (list box)) (forgotten '()))
     (loop while stack
           do (let ((b (pop stack)))
                (when (and (element-p (box-node b)) (eq (element-box (box-node b)) b))
+                 (push (cons (box-node b) b) forgotten)
                  (setf (element-box (box-node b)) nil))
-               (dolist (child (box-children b)) (push child stack))))))
+               (dolist (child (box-children b)) (push child stack))))
+    forgotten))
+
+(defun restore-box-elements (forgotten)
+  "The elements FORGOTTEN (see FORGET-BOX-ELEMENTS) get their boxes again."
+  (loop for (element . box) in forgotten
+        do (setf (element-box element) box)))
 
 (defun relayout-part (old)
   "Build and lay out again the block OLD alone; replace it when its new box
-takes its place.  True when done."
+takes its place.  True when done; :OUTER when it does not take its place
+(nothing changed: the part around it may be laid out instead); else NIL."
   (unless (simple-subtree-p old)
     (return-from relayout-part nil))
   (let* ((parent (box-parent old))
          (element (box-node old))
-         (temporary (make-box :block nil (box-style parent))))
-    (forget-box-elements old)
+         (temporary (make-box :block nil (box-style parent)))
+         (forgotten '()))
+    (setf forgotten (forget-box-elements old))
     (build-element temporary element)
     (let ((new (first (box-children temporary))))
       (unless (and new (null (rest (box-children temporary)))
@@ -2138,15 +2180,34 @@ takes its place.  True when done."
                    (simple-subtree-p new))
         (return-from relayout-part nil))
       (setf (box-parent new) parent)
-      (destructuring-bind (cb-width cb-height x) (getf (box-plist old) :flow-args)
-        (let ((shift (layout-block-level new cb-width cb-height (make-float-context) 0d0 0d0)))
-          (unless (and (zerop shift) (null *positioned*) (not *floats-placed*)
-                       (= x (box-x new)))
-            (return-from relayout-part nil)))
-        (setf (box-x new) (box-x old))
-        (unless (same-place-p old new cb-width)
-          (return-from relayout-part nil))
-        (setf (getf (box-plist new) :flow-args) (getf (box-plist old) :flow-args)))
+      (if (eq (box-kind parent) :block)
+          (destructuring-bind (cb-width cb-height x) (getf (box-plist old) :flow-args)
+            (let ((shift (layout-block-level new cb-width cb-height (make-float-context) 0d0 0d0)))
+              (unless (and (zerop shift) (null *positioned*) (not *floats-placed*)
+                           (= x (box-x new)))
+                (return-from relayout-part nil)))
+            (setf (box-x new) (box-x old))
+            (unless (same-place-p old new cb-width)
+              (restore-box-elements forgotten)
+              (return-from relayout-part :outer))
+            (setf (getf (box-plist new) :flow-args) (getf (box-plist old) :flow-args)))
+          ;; (a flex or grid item)
+          (progn
+            (unless (and (null *positioned*) (not *floats-placed*))
+              (return-from relayout-part nil))
+            (unless (item-place-p old new)
+              (restore-box-elements forgotten)
+              (return-from relayout-part :outer))
+            (setf (box-x new) (box-x old))))
+      ;; (its own intrinsic widths, used around it, changed: the part
+      ;; around it)
+      (when (and (box-min-content old) (getf (box-plist old) :intrinsic-used)
+                 (let ((*intrinsic-depth* 1))
+                   (ensure-intrinsic new)
+                   (not (and (= (box-min-content old) (box-min-content new))
+                             (= (box-max-content old) (box-max-content new))))))
+        (restore-box-elements forgotten)
+        (return-from relayout-part :outer))
       (setf (box-y new) (box-y old)
             (box-children parent) (substitute new old (box-children parent)))
       (unless (intrinsic-change-harmless-p old new)
@@ -2158,6 +2219,7 @@ takes its place.  True when done."
           ((null b))
         (remf (box-plist b) :scroll-extent)
         (remf (box-plist b) :hit-extent)
+        (remf (box-plist b) :hit-index)
         (remf (box-plist b) :layer-lists))
       t)))
 
@@ -2193,9 +2255,17 @@ laid out again (LAYOUT-DOCUMENT)."
               (*quirks* nil)
               (*in-vertical-layout* nil)
               (*focused-field* nil))
+          ;; (the scroll containers may be others: NOTE-SCROLLER-ANCHORS)
+          (remf (box-plist viewport) :scrollers)
           (dolist (part parts t)
-            (unless (relayout-part part)
-              (return nil))))))))
+            (loop (let ((done (relayout-part part)))
+                    (cond ((eq done :outer)
+                           ;; (the part around it, if any)
+                           (setf part (and (box-parent part)
+                                           (relayout-part-of (box-node (box-parent part)))))
+                           (unless part (return-from relayout-parts nil)))
+                          (done (return))
+                          (t (return-from relayout-parts nil)))))))))))
 
 (defun note-viewport-extent (viewport)
   "Set how far the page of VIEWPORT (laid out) can be scrolled."

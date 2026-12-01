@@ -171,11 +171,13 @@
              (sleep 0.01))))
 
 (defun drawn-as-painted-p (browser)
-  "True when what BROWSER draws is what it draws after painting again."
+  "True when what BROWSER draws is what it draws after painting again all
+of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
   (let ((drawn (draw-pixels browser)))
     (setf (clairn.browser::page-paint-dirty (browser-page browser)) t)
     (browser-settle browser)
-    (clairn.browser::paint-page (browser-page browser))
+    (let ((clairn.paint::*ink-room* 1d6))
+      (clairn.browser::paint-page (browser-page browser)))
     (equalp drawn (draw-pixels browser))))
 
 (defparameter *scroll-sheet*
@@ -209,4 +211,57 @@
     (is (not (clairn.paint:scroll-layer-box-p (clairn.dom:element-box lines))))
     (scroll-with-wheel browser lines 150)
     (is (plusp (nth-value 1 (clairn.layout:box-scroll-offset (clairn.dom:element-box lines)))))
+    (is (drawn-as-painted-p browser))))
+
+(defparameter *app-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .app { display: grid; grid-template-rows: 30px 1fr auto; height: 300px }
+   .bar { display: flex; gap: 4px } .bar > span { flex: none }
+   .grow { display: flex } .grow > div { flex: 1 }")
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-of-flex-and-grid-items
+  ;; a status bar in a grid, the items of a flex row: laid out alone when
+  ;; they take the same room, as a whole when they do not
+  (let ((browser (partial-browser *app-sheet*
+                                  "<div class=app><div class=bar><span>a</span><span class=s>b</span></div>
+                                   <div class=grow><div class=g>x</div><div>y</div></div>
+                                   <footer>Ln 1, Col 1</footer></div>")))
+    (let ((before (partial-count browser)))
+      (clairn.dom:set-text-content (nth-element browser "footer" 0) "Ln 1, Col 2")
+      (browser-settle browser)
+      (is (> (partial-count browser) before))
+      (is (laid-out-as-whole-p browser)))
+    (let ((before (partial-count browser)))
+      (clairn.dom:set-text-content (nth-element browser ".g" 0) "z")
+      (browser-settle browser)
+      (is (> (partial-count browser) before))
+      (is (laid-out-as-whole-p browser)))
+    ;; wider or taller: the items around move
+    (clairn.dom:set-text-content (nth-element browser ".s" 0) "a longer span")
+    (browser-settle browser)
+    (is (laid-out-as-whole-p browser))
+    (set-html browser (nth-element browser "footer" 0) "two<br>lines")
+    (browser-settle browser)
+    (is (laid-out-as-whole-p browser))
+    (clairn.dom:set-text-content (nth-element browser ".g" 0) "a text that wraps in its half of the row, which is narrow enough")
+    (browser-settle browser)
+    (is (laid-out-as-whole-p browser))))
+
+#-(and clysm (not clysm-native))
+(deftest scroll-layer-is-painted-again-far-away
+  ;; what is far out of view is not painted: scrolled that far, it is
+  (let* ((browser (partial-browser *scroll-sheet* (lines-html 400)))
+         (lines (nth-element browser ".lines" 0))
+         (page (browser-page browser)))
+    (draw-pixels browser)
+    (let ((items (clairn.browser::page-display-list page)))
+      (is (< (length items) 600))       ; (not all of the 800 texts)
+      (dotimes (i 5) (scroll-with-wheel browser lines 1000))
+      (is (> (nth-value 1 (clairn.layout:box-scroll-offset (clairn.dom:element-box lines))) 3000))
+      (is (not (eq items (clairn.browser::page-display-list page)))))
+    (is (drawn-as-painted-p browser))
+    ;; a line changed there
+    (clairn.dom:set-text-content (nth-element browser ".t" 200) "changed")
+    (browser-settle browser)
     (is (drawn-as-painted-p browser))))

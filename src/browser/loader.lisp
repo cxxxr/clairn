@@ -1405,14 +1405,27 @@ width, height (its padding box)."
             (- w (clairn.layout:box-border-left box) (clairn.layout:box-border-right box))
             (- h (clairn.layout:box-border-top box) (clairn.layout:box-border-bottom box)))))
 
+(defun scrollable-boxes (viewport)
+  "The scroll containers among the boxes of VIEWPORT (laid out), found once."
+  (let ((cached (getf (clairn.layout:box-plist viewport) :scrollers)))
+    (if (and cached (eql (car cached) clairn.layout:*box-styles-generation*))
+        (cdr cached)
+        (let ((boxes '()))
+          (clairn.layout:do-boxes (box viewport)
+            (when (clairn.layout:box-scrollable-p box)
+              (push box boxes)))
+          (setf boxes (nreverse boxes))
+          (setf (getf (clairn.layout:box-plist viewport) :scrollers)
+                (cons clairn.layout:*box-styles-generation* boxes))
+          boxes))))
+
 (defun note-scroller-anchors (viewport)
   "The anchors of the scroll containers among the boxes of VIEWPORT that
 are scrolled down: a list of (element node y styles), Y the anchor's top
 relative to the scroll container's."
   (let ((anchors '()))
-    (clairn.layout:do-boxes (box viewport)
-      (when (and (clairn.layout:box-scrollable-p box)
-                 (plusp (nth-value 1 (clairn.layout:box-scroll-offset box)))
+    (dolist (box (scrollable-boxes viewport))
+      (when (and (plusp (nth-value 1 (clairn.layout:box-scroll-offset box)))
                  (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
                           :none)))
         (multiple-value-bind (vx vy vw vh) (scroller-view box)

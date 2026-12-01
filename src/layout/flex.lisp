@@ -152,6 +152,9 @@ HEIGHT: NIL (the height that the box's style gives), :AUTO (as if its
 height were auto) or the definite height of the border box.  CB-WIDTH and
 CB-HEIGHT are what percentages refer to.  Nothing is done when BOX already
 holds this layout.  Returns the height of the border box."
+  ;; (what RELAYOUT-PART lays it out with again: the last call is the
+  ;; layout that it holds)
+  (setf (getf (box-plist box) :item-args) (list width height cb-width cb-height))
   (let ((ic (item-cache box)))
     (multiple-value-bind (hkey auto-height cbw cbh) (item-keys box ic height cb-width cb-height)
       (unless (and (ic-valid ic)

@@ -47,6 +47,16 @@
 
 (defvar *items* nil "The display list being made (an adjustable vector).")
 
+(defvar *paint-cull* nil
+  "NIL, or the rectangle x0 y0 x1 y1 (a vector, in the coordinates of the
+items) outside of which what is inside a clipping box is not painted: what
+it shows, and some room around (PAINT-ATOMIC).")
+
+(defparameter *ink-room* 300d0
+  "How far what a box paints may go outside its extent (BOX-HIT-EXTENT):
+shadows, outlines, glyphs.")
+
+
 (defvar *image-for-url* nil
   "A function of a URL string that returns the decoded image, or NIL.")
 
@@ -1794,7 +1804,8 @@ the border box of its container.)"
           (multiple-value-bind (sx sy) (if (and clip (not layer))
                                            (box-scroll-offset box)
                                            (values 0d0 0d0))
-            (let ((x (- x sx)) (y (- y sy)))
+            (let ((x (- x sx)) (y (- y sy))
+                  (*paint-cull* (if clip (clip-cull box x y layer) *paint-cull*)))
               (cond ((member (box-kind box) '(:replaced :inline-replaced))
                      (paint-replaced box x y))
                     (inline
@@ -1900,9 +1911,56 @@ scroll position would be needed)."
           (setf (getf (box-plist box) :scroll-layer-ok) (cons *box-styles-generation* ok))
           ok))))
 
+(defun scroll-layer-room (length)
+  "How far past what a scroll layer LENGTH long shows its content is
+painted (it can scroll that far without being painted again)."
+  (max (* 2 length) 1500d0))
+
+(defun clip-cull (box x y layer)
+  "The *PAINT-CULL* inside the clipping box BOX (border box at X, Y in the
+coordinates of the items): what its padding box shows (where its content
+is now when LAYER, a scroll layer, with the room that it may scroll
+without painting, noted in its plist), within the one around."
+  (let ((x0 x) (y0 y) (x1 (+ x (box-width box))) (y1 (+ y (box-height box))))
+    (when layer
+      (multiple-value-bind (sx sy) (box-scroll-offset box)
+        (let ((rx (scroll-layer-room (box-width box))) (ry (scroll-layer-room (box-height box))))
+          (setf (getf (box-plist box) :scroll-painted)
+                (vector (- sx (- rx *ink-room*)) (- sy (- ry *ink-room*))
+                        (+ sx (- rx *ink-room*)) (+ sy (- ry *ink-room*))))
+          (setf x0 (- (+ x0 sx) rx) y0 (- (+ y0 sy) ry)
+                x1 (+ x1 sx rx) y1 (+ y1 sy ry)))))
+    (let ((outer *paint-cull*))
+      (if (and outer (not layer))
+          (vector (max x0 (svref outer 0)) (max y0 (svref outer 1))
+                  (min x1 (svref outer 2)) (min y1 (svref outer 3)))
+          ;; (a scroll layer is drawn moved: what is around does not cut it)
+          (vector x0 y0 x1 y1)))))
+
 (defun scroll-layer-box-p (box)
-  "True when the last painting painted the content of BOX as a scroll layer."
-  (getf (box-plist box) :scroll-layer))
+  "True when the last painting painted the content of BOX as a scroll layer
+and it can be drawn where it is scrolled now (it was painted that far)."
+  (and (getf (box-plist box) :scroll-layer)
+       (let ((painted (getf (box-plist box) :scroll-painted)))
+         (or (null painted)
+             (multiple-value-bind (sx sy) (box-scroll-offset box)
+               (and (<= (svref painted 0) sx (svref painted 2))
+                    (<= (svref painted 1) sy (svref painted 3))))))))
+
+(defun culled-p (x0 y0 x1 y1)
+  "True when nothing painted in the rectangle X0 Y0 X1 Y1 (and the room of
+ink around it) can be seen (*PAINT-CULL*)."
+  (let ((cull *paint-cull*))
+    (and cull
+         (or (< (+ x1 *ink-room*) (svref cull 0)) (< (+ y1 *ink-room*) (svref cull 1))
+             (> (- x0 *ink-room*) (svref cull 2)) (> (- y0 *ink-room*) (svref cull 3))))))
+
+(defun box-culled-p (box x y)
+  "True when nothing that BOX (border box at X, Y) paints, but for its
+layers, can be seen."
+  (and *paint-cull*
+       (multiple-value-bind (x0 y0 x1 y1) (box-hit-extent box)
+         (culled-p (+ x x0) (+ y y0) (+ x x1) (+ y y1)))))
 
 (defun paint-contents (box x y phase)
   "Paint one PHASE of the contents of BOX (border box at X, Y)."
@@ -1915,6 +1973,10 @@ scroll position would be needed)."
   "CHILD is a box in the coordinates whose origin is at X, Y."
   (cond
     ((layered-box-p child))            ; a layer of the stacking context
+    ((and *paint-cull* (box-style child)
+          (not (member (box-kind child) '(:text :br :marker :inline)))
+          (not (inline-level-p child))
+          (box-culled-p child (+ x (box-x child)) (+ y (box-y child)))))
     ((member (box-kind child) '(:text :br)))
     ((eq (box-kind child) :marker)
      (when (and (eq phase :inline) (not (getf (box-plist child) :inside)))
@@ -1953,6 +2015,8 @@ scroll position would be needed)."
   "Paint the lines of BOX (border box at X, Y): the fragments that the
 inline box LAYER paints, or with LAYER NIL those that BOX paints."
   (dolist (line (box-lines box))
+   (unless (culled-p (+ x (line-x line)) (+ y (line-y line))
+                     (+ x (line-x line) (line-width line)) (+ y (line-y line) (line-height line)))
     ;; backgrounds and borders of inline boxes first, then text and atomics.
     ;; The line lists an inner box before the box around it: paint the
     ;; outer boxes first, so that an inner background shows over theirs.
@@ -1971,7 +2035,7 @@ inline box LAYER paints, or with LAYER NIL those that BOX paints."
         (:atomic
          (let ((atomic (frag-box frag)))
            (unless (layered-box-p atomic)
-             (paint-atomic atomic (+ x (box-x atomic)) (+ y (box-y atomic))))))))))
+             (paint-atomic atomic (+ x (box-x atomic)) (+ y (box-y atomic)))))))))))
 
 (defun paint-inline-fragment (frag ox oy)
   (let* ((box (frag-box frag))
@@ -2015,6 +2079,7 @@ when the root has none.  Returns the color and the box it came from."
   "The display list of the page whose box tree is VIEWPORT."
   (let ((*items* (make-array 256 :adjustable t :fill-pointer 0))
         (*propagated* nil)
+        (*paint-cull* nil)               ; (a frame's page within a page)
         (root (first (box-children viewport))))
     (when root
       (multiple-value-bind (style box) (canvas-background viewport)

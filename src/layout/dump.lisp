@@ -407,6 +407,76 @@ it goes.  True when the scroll position changed."
 the node of the frame's document that is there, or NIL.  (Set by the
 browser, which knows the documents of the frames.)")
 
+;;; ---- which children of a box can be at a point
+;;;
+;;; A box with many children one below the other (the lines of an editor)
+;;; has them indexed by their extents (BOX-HIT-EXTENT): the tops, which go
+;;; down, and the lowest bottom so far.  The children that can be at a
+;;; height are then those before the last one whose top is above it, back
+;;; to where no bottom reaches it.
+
+(defun hit-index (box)
+  "NIL, or the index of the paint children of BOX: a vector of the
+children, of their tops and of the lowest bottom up to each (relative to
+BOX's children's origin)."
+  (let ((cached (getf (box-plist box) :hit-index)))
+    (if (and cached (eql (car cached) *box-styles-generation*))
+        (cdr cached)
+        (let ((index (make-hit-index box)))
+          (setf (getf (box-plist box) :hit-index) (cons *box-styles-generation* index))
+          index))))
+
+(defun make-hit-index (box)
+  (let ((children (box-paint-children box)))
+    (when (nthcdr 64 children)
+      (let* ((n (length children))
+             (kids (make-array n))
+             (tops (make-array n :element-type 'double-float :initial-element 0d0))
+             (bottoms (make-array n :element-type 'double-float :initial-element 0d0))
+             (top most-negative-double-float)
+             (bottom most-negative-double-float))
+        (loop for child in children
+              for i from 0
+              do (setf (svref kids i) child)
+                 (cond ((or (member (box-kind child) '(:text :br :marker))
+                            (layered-box-p child)
+                            (and (inline-level-p child) (not (eq (box-kind child) :ruby-text))
+                                 (not (eq (box-kind child) :inline))))
+                        ;; (never found through the children)
+                        )
+                       ((or (eq (box-kind child) :inline) (eq (box-kind child) :ruby-text)
+                            (null (box-style child))
+                            (not (eq (sref (box-style child) +float+) :none)))
+                        (return-from make-hit-index nil))
+                       (t
+                        (multiple-value-bind (x0 y0 x1 y1) (box-hit-extent child)
+                          (declare (ignore x0 x1))
+                          (let ((ctop (+ (box-y child) y0)))
+                            (when (< ctop top) (return-from make-hit-index nil))
+                            (setf top ctop
+                                  bottom (max bottom (coerce (+ (box-y child) y1) 'double-float)))))))
+                 (setf (aref tops i) (coerce (max top -1d300) 'double-float)
+                       (aref bottoms i) bottom))
+        (vector kids tops bottoms)))))
+
+(defmacro do-hit-children ((child box y) &body body)
+  "Run BODY with CHILD each child of BOX that can be at the height Y
+(relative to the origin of its children), last painted first."
+  (let ((index (gensym)) (i (gensym)) (py (gensym)) (b (gensym)))
+    `(let* ((,b ,box) (,index (hit-index ,b)) (,py ,y))
+       (if ,index
+           (let ((kids (svref ,index 0)) (tops (svref ,index 1)) (bottoms (svref ,index 2)))
+             ;; (the last child whose top is at or above Y)
+             (let ((lo 0) (hi (length kids)))
+               (loop while (< lo hi)
+                     do (let ((mid (floor (+ lo hi) 2)))
+                          (if (<= (aref tops mid) ,py) (setf lo (1+ mid)) (setf hi mid))))
+               (loop for ,i from (1- lo) downto 0
+                     while (> (aref bottoms ,i) ,py)
+                     do (let ((,child (svref kids ,i))) ,@body))))
+           (dolist (,child (reverse (box-paint-children ,b)))
+             ,@body)))))
+
 (defun hit-test (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))
   "The DOM node drawn topmost at the page coordinates X, Y, or NIL, with
 the page scrolled by SCROLL-X, SCROLL-Y (the fixed boxes are drawn that
@@ -486,7 +556,7 @@ and the box itself (see STACKING-LAYERS)."
                ;; CX, CY: the origin of the coordinates of BOX's children.
                (or
                 (and (eq which :inline) (hit-lines box cx cy))
-                (dolist (child (reverse (box-paint-children box)) nil)
+                (do-hit-children (child box (- y cy))
                   (let ((found
                           (cond
                             ((member (box-kind child) '(:text :br :marker)) nil)
@@ -514,7 +584,7 @@ and the box itself (see STACKING-LAYERS)."
                                        (hit-phase child (- bx sx) (- by sy) which))
                                      (and (eq which :block) in (hittable child)
                                           (box-node child)))))))))
-                    (when found (return found))))))
+                    (when found (return-from hit-phase found))))))
              (in-hit-extent (box bx by)
                (multiple-value-bind (x0 y0 x1 y1) (box-hit-extent box)
                  (and (>= x (+ bx x0)) (< x (+ bx x1)) (>= y (+ by y0)) (< y (+ by y1)))))
