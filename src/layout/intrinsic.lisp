@@ -164,17 +164,31 @@ vertical), else NIL."
       (clairn.platform:text-control-width (style-font (box-style box))
                                           (getf (box-plist box) :field-size))))
 
+(defvar *intrinsic-depth* 0
+  "How many intrinsic widths are being computed (those of their children
+are asked for as parts of them).")
+
 (defun ensure-intrinsic (box)
   (unless (box-min-content box)
-    (multiple-value-bind (min max) (compute-intrinsic-widths box)
+    (multiple-value-bind (min max) (let ((*intrinsic-depth* (1+ *intrinsic-depth*)))
+                                     (compute-intrinsic-widths box))
       (setf (box-min-content box) min
             (box-max-content box) (max min max)))))
 
+(defun note-intrinsic-use (box)
+  ;; the layout itself (not the intrinsic widths of a container) uses the
+  ;; intrinsic widths of BOX: when they change, the layout does
+  ;; (RELAYOUT-PARTS)
+  (when (zerop *intrinsic-depth*)
+    (setf (getf (box-plist box) :intrinsic-used) t)))
+
 (defun min-content-width (box)
+  (note-intrinsic-use box)
   (ensure-intrinsic box)
   (box-min-content box))
 
 (defun max-content-width (box)
+  (note-intrinsic-use box)
   (ensure-intrinsic box)
   (box-max-content box))
 

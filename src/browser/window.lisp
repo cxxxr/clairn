@@ -196,7 +196,7 @@ position changed."
          (unless same
            (setf (page-style-dirty page) t)
            (remf (page-data page) :style-dirty-by-roots))
-         (setf (page-layout-dirty page) t)   ; (laid out again)
+         (note-layout-dirty page)   ; (laid out again)
          (page-flush page))
         (t
          (note-scroll-anchor page)
@@ -1273,7 +1273,8 @@ X, Y.  True when something scrolled."
                     (want (* content-range (/ (max 0d0 (min range (- py grab track-top))) range)))
                     (dy (- want (nth-value 1 (clairn.layout:box-scroll-offset box)))))
                (when (clairn.layout:scroll-box-by box 0d0 dy)
-                 (paint-page page)
+                 (unless (clairn.paint:scroll-layer-box-p box)
+                   (paint-page page))
                  ;; the element's scroll event
                  (when (page-window page)
                    (clairn.script:note-element-scroll (clairn.layout:box-node box)
@@ -2337,7 +2338,11 @@ or :fragment says how.  True when it moves."
                     scroller)))
       (multiple-value-bind (sx sy) (scroll-scroller-by browser real (- x cx) (- y cy))
         (unless (or (and (zerop sx) (zerop sy))
-                    (and (eq (first scroller) :viewport) (null (cddr scroller))))
+                    (and (eq (first scroller) :viewport) (null (cddr scroller)))
+                    ;; (a scroll layer is drawn where it is scrolled)
+                    (and (eq (first scroller) :box)
+                         (clairn.paint:scroll-layer-box-p (scroller-box scroller))
+                         (not (page-paint-dirty (browser-page browser)))))
           ;; (the page scrolled draws itself: SET-SCROLL)
           (paint-page (browser-page browser)))))))
 

@@ -386,6 +386,9 @@ Second value: true when it is the placeholder."
 ;;; ---- generated content
 
 (defvar *quote-depth* 0)
+(defvar *quotes-used* nil
+  "True once the content of a box had a quote, whose text depends on the
+quotes before it in the document (RELAYOUT-PARTS cannot build a part alone).")
 
 (defun content-text (items element)
   "The string for the items of a content property (images are skipped)."
@@ -393,9 +396,11 @@ Second value: true when it is the placeholder."
     (dolist (item items)
       (cond ((stringp item) (write-string item out))
             ((eq item :open-quote)
+             (setf *quotes-used* t)
              (write-string (if (evenp *quote-depth*) "“" "‘") out)
              (incf *quote-depth*))
             ((eq item :close-quote)
+             (setf *quotes-used* t)
              (setf *quote-depth* (max 0 (1- *quote-depth*)))
              (write-string (if (evenp *quote-depth*) "”" "’") out))
             ((and (consp item) (eq (car item) :attr))

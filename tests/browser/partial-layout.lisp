@@ -1,0 +1,212 @@
+;;;; Tests of laying out (and painting) only the parts of a page that changed
+;;;; (CLAIRN.LAYOUT:RELAYOUT-PARTS): after each change, the boxes of every
+;;;; element are where a whole layout puts them.  Laying out needs fonts:
+;;;; SBCL and the native program only.
+
+(defpackage :clairn.browser.partial-layout-tests
+  (:use :cl :clairn.test)
+  (:import-from :clairn.browser
+                #:make-browser #:browser-show-document #:browser-document #:browser-settle
+                #:make-blank-document #:browser-page))
+
+(in-package :clairn.browser.partial-layout-tests)
+
+(defun partial-browser (sheet html)
+  "A browser of 600x400 showing HTML (the body's inner HTML) styled by SHEET."
+  (let ((browser (make-browser :width 600 :height 400))
+        (document (make-blank-document)))
+    (browser-show-document browser document :app-sheets (list sheet))
+    (set-html browser (clairn.dom:document-body document) html)
+    (browser-settle browser)
+    browser))
+
+(defun set-html (browser element html)
+  (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
+    (clairn.script::set-inner-html element html)))
+
+(defun all-rects (document)
+  (let ((rects '()))
+    (clairn.dom:do-descendants (node document)
+      (when (clairn.dom:element-p node)
+        (push (multiple-value-list (clairn.layout:element-rect node)) rects)))
+    (nreverse rects)))
+
+(defun partial-count (browser)
+  (getf (clairn.browser::page-data (browser-page browser)) :partial-layouts 0))
+
+(defun laid-out-as-whole-p (browser)
+  "True when the boxes of BROWSER's page are where a whole layout puts them."
+  (let* ((page (browser-page browser))
+         (document (browser-document browser))
+         (partial (all-rects document)))
+    (clairn.browser::note-layout-dirty page)
+    (browser-settle browser)
+    (let ((whole (all-rects document)))
+      (or (equal partial whole)
+          (progn (format t "~&; partial ~S~%; whole   ~S~%"
+                         (find-if-not (lambda (r) (member r whole :test #'equal)) partial)
+                         (find-if-not (lambda (r) (member r partial :test #'equal)) whole))
+                 nil)))))
+
+(defun nth-element (browser selector n)
+  (nth n (clairn.css:query-selector-all (browser-document browser) selector)))
+
+(defparameter *lines-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .lines { height: 200px; overflow: auto }
+   .line { display: flex; white-space: pre; height: 20px }
+   .wrap { width: 100px }")
+
+(defun lines-html (n)
+  (with-output-to-string (out)
+    (write-string "<div class=lines>" out)
+    (dotimes (i n)
+      (format out "<div class=line><span class=n>~D</span><span class=t>line ~D</span></div>" i i))
+    (write-string "</div><div class=wrap><p>a b c</p></div>" out)))
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-of-a-changed-line
+  (let ((browser (partial-browser *lines-sheet* (lines-html 50))))
+    (let ((before (partial-count browser)))
+      (clairn.dom:set-text-content (nth-element browser ".t" 7) "a longer line of text")
+      (browser-settle browser)
+      (is (> (partial-count browser) before))
+      (is (laid-out-as-whole-p browser)))))
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-falls-back-when-sizes-change
+  (let ((browser (partial-browser *lines-sheet* (lines-html 10))))
+    ;; the paragraph wraps to more lines: what follows moves
+    (clairn.dom:set-text-content (nth-element browser "p" 0) "a b c d e f g h i j k l m n o p")
+    (browser-settle browser)
+    (is (laid-out-as-whole-p browser))
+    ;; a new line in the list
+    (let* ((document (browser-document browser))
+           (line (clairn.dom:make-element document "div")))
+      (clairn.dom:set-attribute line "class" "line")
+      (clairn.dom:set-text-content line "new")
+      (clairn.dom:append-child (nth-element browser ".lines" 0) line)
+      (browser-settle browser)
+      (is (laid-out-as-whole-p browser)))))
+
+(defparameter *shrink-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .box { display: inline-block; border: 1px solid }
+   .grid { display: grid; grid-template-columns: auto 1fr }
+   .flex { display: flex } .flex > div { flex: none }")
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-follows-intrinsic-widths
+  ;; containers whose widths are those of their content: a change of the
+  ;; width of the content changes them
+  (let ((browser (partial-browser *shrink-sheet*
+                                  "<div class=box><div class=a>abc</div><div>de</div></div>
+                                   <div class=grid><div><div class=b>xy</div></div><div>z</div></div>
+                                   <div class=flex><div><div class=c>12</div></div><div>3</div></div>")))
+    (dolist (selector '(".a" ".b" ".c"))
+      (clairn.dom:set-text-content (nth-element browser selector 0) "a much longer text")
+      (browser-settle browser)
+      (is (laid-out-as-whole-p browser))
+      (clairn.dom:set-text-content (nth-element browser selector 0) "x")
+      (browser-settle browser)
+      (is (laid-out-as-whole-p browser)))))
+
+(defun random-html (random depth)
+  "A random tree of blocks, flex and grid containers, inline-blocks and text."
+  (with-output-to-string (out)
+    (dotimes (i (1+ (funcall random 4)))
+      (let ((kind (funcall random (if (plusp depth) 6 2))))
+        (case kind
+          (0 (format out "<span>w~D ~A</span>" i (make-string (funcall random 12) :initial-element #\x)))
+          (1 (format out "<div>t~D</div>" i))
+          (2 (format out "<div style=\"display:flex\">~A</div>" (random-html random (1- depth))))
+          (3 (format out "<div style=\"display:grid;grid-template-columns:auto 1fr\">~A</div>"
+                     (random-html random (1- depth))))
+          (4 (format out "<div style=\"display:inline-block\">~A</div>" (random-html random (1- depth))))
+          (t (format out "<div style=\"margin:~Dpx 0\">~A</div>" (funcall random 10)
+                     (random-html random (1- depth)))))))))
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-of-random-changes
+  (let* ((seed 12345)
+         (random (lambda (n)
+                   (setf seed (mod (+ (* seed 1103515245) 12345) 2147483648))
+                   (mod (floor seed 65536) n))))
+    (dotimes (round 4)
+      (let ((browser (partial-browser "body { margin: 0; font: 16px/20px monospace } div { min-height: 4px }"
+                                      (random-html random 4))))
+        (dotimes (edit 12)
+          (let* ((document (browser-document browser))
+                 (elements (let ((list '()))
+                             (clairn.dom:do-descendants (node (clairn.dom:document-body document))
+                               (when (and (clairn.dom:element-p node)
+                                          (not (eq node (clairn.dom:document-body document))))
+                                 (push node list)))
+                             list)))
+            (when elements
+              (let ((element (nth (funcall random (length elements)) elements)))
+                (if (zerop (funcall random 3))
+                    (set-html browser element (random-html random 1))
+                    (clairn.dom:set-text-content
+                     element (make-string (funcall random 30) :initial-element #\y))))
+              (browser-settle browser)
+              (is (laid-out-as-whole-p browser)))))))))
+
+;;; ---- scroll layers (CLAIRN.PAINT:SCROLL-LAYER-BOX-P): scrolling a scroll
+;;; container draws its content where it is scrolled, without painting
+
+(defun draw-pixels (browser)
+  (let ((canvas (clairn.platform:make-canvas 600 400)))
+    (clairn.browser::browser-draw browser canvas)
+    (copy-seq (clairn.platform:canvas-pixels canvas))))
+
+(defun scroll-with-wheel (browser element dy)
+  (multiple-value-bind (x y) (clairn.browser::element-center browser element)
+    (clairn.browser::browser-event browser (list :mouse-move x y))
+    (clairn.browser::browser-event browser (list :wheel 0 dy))
+    (loop while (clairn.browser::browser-user-scrolls browser)
+          repeat 200
+          do (clairn.browser::browser-event browser '(:tick))
+             (browser-settle browser)
+             (sleep 0.01))))
+
+(defun drawn-as-painted-p (browser)
+  "True when what BROWSER draws is what it draws after painting again."
+  (let ((drawn (draw-pixels browser)))
+    (setf (clairn.browser::page-paint-dirty (browser-page browser)) t)
+    (browser-settle browser)
+    (clairn.browser::paint-page (browser-page browser))
+    (equalp drawn (draw-pixels browser))))
+
+(defparameter *scroll-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .lines { height: 200px; overflow: auto }
+   .line:nth-child(odd) { background: #c0e0ff }
+   .lines.positioned .line { position: relative }")
+
+#-(and clysm (not clysm-native))
+(deftest scroll-layer-scrolls-without-painting
+  (let* ((browser (partial-browser *scroll-sheet* (lines-html 40)))
+         (lines (nth-element browser ".lines" 0))
+         (page (browser-page browser)))
+    (draw-pixels browser)
+    (is (clairn.paint:scroll-layer-box-p (clairn.dom:element-box lines)))
+    (let ((items (clairn.browser::page-display-list page)))
+      (scroll-with-wheel browser lines 150)
+      (is (plusp (nth-value 1 (clairn.layout:box-scroll-offset (clairn.dom:element-box lines)))))
+      ;; (the same display list, drawn where the box is scrolled)
+      (is (eq items (clairn.browser::page-display-list page))))
+    (is (drawn-as-painted-p browser))))
+
+#-(and clysm (not clysm-native))
+(deftest scroll-container-with-layers-is-painted
+  ;; positioned boxes inside: painted again when it scrolls
+  (let* ((browser (partial-browser *scroll-sheet* (lines-html 40)))
+         (lines (nth-element browser ".lines" 0)))
+    (clairn.dom:set-attribute lines "class" "lines positioned")
+    (browser-settle browser)
+    (draw-pixels browser)
+    (is (not (clairn.paint:scroll-layer-box-p (clairn.dom:element-box lines))))
+    (scroll-with-wheel browser lines 150)
+    (is (plusp (nth-value 1 (clairn.layout:box-scroll-offset (clairn.dom:element-box lines)))))
+    (is (drawn-as-painted-p browser))))

@@ -312,7 +312,17 @@ BOX (BOX does not clip nor scroll it)."
   "The width and height of the content of the scroll container BOX,
 measured from the top left of its padding box without the gutters of
 scrollbar-gutter (the client area).  The end padding is added to the
-in-flow content only, not to absolutely positioned boxes (as Chrome)."
+in-flow content only, not to absolutely positioned boxes (as Chrome).
+Computed once for a laid out box (a layout makes new boxes): scrolling asks
+for it at each step."
+  (let ((cached (getf (box-plist box) :scroll-extent)))
+    (if cached
+        (values (car cached) (cdr cached))
+        (multiple-value-bind (width height) (compute-scroll-extent box)
+          (setf (getf (box-plist box) :scroll-extent) (cons width height))
+          (values width height)))))
+
+(defun compute-scroll-extent (box)
   (multiple-value-bind (gutter-left gutter-right) (box-gutter box)
   (let ((right 0d0) (bottom 0d0) (abs-right 0d0) (abs-bottom 0d0)
         (left-edge (+ (box-border-left box) gutter-left)) (top-edge (box-border-top box)))
@@ -492,6 +502,9 @@ and the box itself (see STACKING-LAYERS)."
                                   (not (eq (box-kind child) :ruby-text)))
                              ;; an atomic inline: reached through its line
                              nil)
+                            ((not (in-hit-extent child (+ cx (box-x child)) (+ cy (box-y child))))
+                             ;; (nothing of its subtree but its layers is there)
+                             nil)
                             (t
                              (let* ((bx (+ cx (box-x child))) (by (+ cy (box-y child)))
                                     (in (inside bx by (box-width child) (box-height child))))
@@ -502,6 +515,9 @@ and the box itself (see STACKING-LAYERS)."
                                      (and (eq which :block) in (hittable child)
                                           (box-node child)))))))))
                     (when found (return found))))))
+             (in-hit-extent (box bx by)
+               (multiple-value-bind (x0 y0 x1 y1) (box-hit-extent box)
+                 (and (>= x (+ bx x0)) (< x (+ bx x1)) (>= y (+ by y0)) (< y (+ by y1)))))
              (hit-layers (layers context bx by)
                ;; the LAYERS of CONTEXT (border box at BX, BY), last painted first
                (dolist (piece (reverse layers) nil)

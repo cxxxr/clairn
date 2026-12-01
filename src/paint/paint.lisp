@@ -40,7 +40,8 @@
   (:export #:paint-document #:render-display-list #:canvas-background
            #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image* #:*video-image*
            #:*image-at-scale*
-           #:*progress-phase* #:*painted-indeterminate-progress*))
+           #:*progress-phase* #:*painted-indeterminate-progress*
+           #:scroll-layer-box-p))
 
 (in-package :clairn.paint)
 
@@ -1784,9 +1785,15 @@ the border box of its container.)"
       (paint-layers negative box x y)
       (let ((clip (and style (not inline) (clips-p style) (not (eq (box-kind box) :viewport))
                        (not (getf (box-plist box) :no-clip)))))
-        (let ((end (and clip (emit-clip box x y))))
-          ;; the content of a scroll container is shifted by its scroll position
-          (multiple-value-bind (sx sy) (if clip (box-scroll-offset box) (values 0d0 0d0))
+        (let ((end (and clip (emit-clip box x y)))
+              (layer (and clip (box-scrollable-p box) (scroll-layer-p box))))
+          (setf (getf (box-plist box) :scroll-layer) layer)
+          (when layer (emit :scroll x y (box-width box) (box-height box) box))
+          ;; the content of a scroll container is shifted by its scroll
+          ;; position (a scroll layer's, when it is drawn)
+          (multiple-value-bind (sx sy) (if (and clip (not layer))
+                                           (box-scroll-offset box)
+                                           (values 0d0 0d0))
             (let ((x (- x sx)) (y (- y sy)))
               (cond ((member (box-kind box) '(:replaced :inline-replaced))
                      (paint-replaced box x y))
@@ -1806,10 +1813,11 @@ the border box of its container.)"
                      (paint-contents box x y :inline))))
             (when clip
               (paint-outlines (shiftf *outlines* '())))
+            (when layer (emit :unscroll))
             (when (and clip (box-scrollable-p box)
                        ;; (or over the layers inside it: PAINT-LAYERS)
                        (not (member box *later-scrollbars*)))
-              (setf scrollbar sy)))
+              (setf scrollbar (if layer :layer sy))))
           (when end
             (if (and scrollbar others)
                 ;; the layers inside go under the scroll bar
@@ -1830,9 +1838,10 @@ the border box of its container.)"
     (when scaled (emit scaled))
     (when fixed (emit :unfixed))))
 
-(defun paint-scrollbar (box x y scroll-y)
-  "A thumb at the right edge of the scroll container BOX when its content
-is taller than it."
+(defun scrollbar-thumb (box x y scroll-y)
+  "The rectangle x, y, width, height of the thumb at the right edge of the
+scroll container BOX (border box at X, Y) scrolled down by SCROLL-Y, or
+NIL when its content is not taller than it."
   (multiple-value-bind (content-width content-height) (box-scroll-extent box)
     (declare (ignore content-width))
     (let ((view (- (box-height box) (box-border-top box) (box-border-bottom box))))
@@ -1841,8 +1850,59 @@ is taller than it."
         (let* ((thumb (max 16d0 (* view (/ view content-height))))
                (top (+ y (box-border-top box)
                        (* (- view thumb) (/ scroll-y (- content-height view))))))
-          (emit :rrect (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb
-                (make-color 120 120 120 0.5d0) (list 2.5d0 2.5d0 2.5d0 2.5d0)))))))
+          (values (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb))))))
+
+(defparameter *thumb-color* (make-color 120 120 120 0.5d0))
+(defparameter *thumb-radii* (list 2.5d0 2.5d0 2.5d0 2.5d0))
+
+(defun paint-scrollbar (box x y scroll-y)
+  "A thumb at the right edge of the scroll container BOX when its content
+is taller than it.  SCROLL-Y :LAYER: where it is scrolled when it is drawn."
+  (if (eq scroll-y :layer)
+      (emit :scrollbar x y (box-width box) (box-height box) box)
+      (multiple-value-bind (tx ty tw th) (scrollbar-thumb box x y scroll-y)
+        (when tx
+          (emit :rrect tx ty tw th *thumb-color* *thumb-radii*)))))
+
+(defun scrollbar-item (item)
+  "The :rrect of the thumb that the :scrollbar ITEM draws now, or NIL."
+  (let ((box (svref item 5)))
+    (multiple-value-bind (tx ty tw th)
+        (scrollbar-thumb box (svref item 1) (svref item 2) (nth-value 1 (box-scroll-offset box)))
+      (and tx (vector :rrect tx ty tw th *thumb-color* *thumb-radii*)))))
+
+;;; ---- scroll layers
+;;;
+;;; The content of a scroll container with no layer inside (no positioned
+;;; box, no stacking context) is painted as if it were not scrolled,
+;;; between a :scroll item and an :unscroll: RENDER-ITEMS moves it by the
+;;; scroll position of the box when it draws it, and draws its thumb
+;;; (:scrollbar) there.  Scrolling it then needs no painting
+;;; (SCROLL-LAYER-BOX-P: the page asks whether a scroll was painted so).
+
+(defun scroll-layer-p (box)
+  "True when the content of the scroll container BOX is painted as a
+scroll layer: nothing in it is a layer (painted outside it, where its
+scroll position would be needed)."
+  (let ((cached (getf (box-plist box) :scroll-layer-ok)))
+    (if (and cached (eql (car cached) *box-styles-generation*))
+        (cdr cached)
+        (let ((ok (and (not (eq (box-kind box) :viewport))
+                       (let ((stack (copy-list (box-children box))))
+                         (loop while stack
+                               do (let ((b (pop stack)))
+                                    (when (and (box-node b) (box-style b)
+                                               (not (member (box-kind b) '(:text :br :marker)))
+                                               (layered-box-p b))
+                                      (return nil))
+                                    (dolist (child (box-children b)) (push child stack)))
+                               finally (return t))))))
+          (setf (getf (box-plist box) :scroll-layer-ok) (cons *box-styles-generation* ok))
+          ok))))
+
+(defun scroll-layer-box-p (box)
+  "True when the last painting painted the content of BOX as a scroll layer."
+  (getf (box-plist box) :scroll-layer))
 
 (defun paint-contents (box x y phase)
   "Paint one PHASE of the contents of BOX (border box at X, Y)."
@@ -2133,13 +2193,29 @@ be transformed)."
         (origins '())            ; what was outside the :origin items open
         ;; (ox oy sx sy) of the :scale items open, innermost first
         (scales (if (= zoom 1) '() (list (list 0d0 0d0 zoom zoom))))
+        (scrolls '())            ; what was outside the :scroll items open
         (index start))
     (declare (double-float dx dy))
     (loop while (< index end)
           do (let* ((item (svref items index))
                     (kind (svref item 0)))
                (incf index)
+               (when (eq kind :scrollbar)
+                 (setf item (scrollbar-item item)
+                       kind (if item :rrect :none)))
                (case kind
+                 (:none)
+                 ;; the content of a scroll layer: moved by where its box is
+                 ;; scrolled now
+                 (:scroll
+                  (push (list dx dy scroll-dx scroll-dy) scrolls)
+                  (multiple-value-bind (sx sy) (box-scroll-offset (svref item 5))
+                    (decf dx sx) (decf dy sy) (decf scroll-dx sx) (decf scroll-dy sy)))
+                 (:unscroll
+                  (let ((saved (pop scrolls)))
+                    (when saved
+                      (destructuring-bind (x y sx sy) saved
+                        (setf dx x dy y scroll-dx sx scroll-dy sy)))))
                  (:fixed (when (zerop fixed-depth) (setf dx fixed-dx dy fixed-dy))
                   (incf fixed-depth))
                  (:unfixed (decf fixed-depth)

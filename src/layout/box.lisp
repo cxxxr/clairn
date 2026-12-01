@@ -26,7 +26,7 @@
    #:frag #:frag-kind #:frag-box #:frag-x #:frag-y #:frag-width #:frag-height
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
    #:frag-font #:frag-level
-   #:layout-document #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect #:containing-block-chain
+   #:layout-document #:relayout-parts #:*box-styles-generation* #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect #:containing-block-chain
    #:element-rect #:element-layout-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
@@ -41,6 +41,11 @@
    #:option-chosen-p))
 
 (in-package :clairn.layout)
+
+(defvar *box-styles-generation* 0
+  "Counts the times the styles of laid out boxes were changed in place
+(RESTYLE-BOXES): what is computed from them once for a layout (the layers
+of a stacking context) is computed again.")
 
 (defstruct (box (:constructor %make-box))
   (kind :block :type keyword)

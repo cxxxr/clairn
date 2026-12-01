@@ -279,10 +279,24 @@ and their index: (uses . index)), :siblings, :focus-within."
   (or (getf (page-data page) :sheet-features)
       (let ((uses '()) (siblings nil) (focus-within nil))
         (dolist (sheet (clairn.css:engine-sheets (page-engine page)))
-          (let ((tokens (clairn.css:stylesheet-tokens sheet)))
+          (let ((tokens (clairn.css:stylesheet-tokens sheet))
+                ;; the functions and parentheses open: a + or ~ in one that
+                ;; takes no selectors (calc(), ...) is not a combinator
+                (open '()))
             (loop for i from 0 below (length tokens)
                   do (let ((token (svref tokens i)))
-                       (cond ((or (eql token #\+) (eql token #\~)) (setf siblings t))
+                       (cond ((eql token #\() (push nil open))
+                             ((eql token #\)) (pop open))
+                             ((and (consp token) (eq (car token) :function))
+                              (push (member (ascii-downcase (cdr token))
+                                            '("is" "where" "not" "has" "matches" "any"
+                                              "-webkit-any" "host" "host-context" "slotted"
+                                              "nth-child" "nth-last-child")
+                                            :test #'string=)
+                                    open)))
+                       (cond ((and (or (eql token #\+) (eql token #\~))
+                                   (or (null open) (first open)))
+                              (setf siblings t))
                              ((consp token)
                               (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
                                      (let ((use (parse-has-use tokens i)))
@@ -590,7 +604,10 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                (setf node (clairn.dom:document-fragment-host node)))
              (and features (not (eq anchors :all))
                   (clairn.dom:element-p node)
-                  (not (and (eq kind :state) (getf features :focus-within)))
+                  ;; (:focus-within: a change of the focus is seen by
+                  ;; the ancestors; a change of the hover state is not)
+                  (not (and (eq kind :state) (not (eq detail :hover))
+                            (getf features :focus-within)))
                   (if (and (not (member kind '(:tree :style))) (getf features :siblings))
                       ;; the siblings after it may depend on it
                       (let ((parent (clairn.dom:node-parent node)))
@@ -747,6 +764,18 @@ is to be styled again."
       (member name *rendered-attributes* :test #'string=)
       (gethash name (selector-attributes page))))
 
+(defun note-layout-dirty (page &optional node)
+  "PAGE is to be laid out again: only around NODE (a node whose text or
+children changed, see CLAIRN.LAYOUT:RELAYOUT-PARTS) when it is given and
+what changed before was such nodes too, else the whole document."
+  (let ((nodes (getf (page-data page) :layout-dirty-nodes)))
+    (setf (getf (page-data page) :layout-dirty-nodes)
+          (cond ((null node) :all)
+                ((not (page-layout-dirty page)) (list node))
+                ((listp nodes) (adjoin node nodes))
+                (t :all))))
+  (setf (page-layout-dirty page) t))
+
 (defun page-invalidate (page kind node &optional detail old)
   "The page changed (see the invalidate of CLAIRN.SCRIPT:HOST): note what is to be done again."
   (when (and (eq kind :attribute) (not (attribute-rendered-p page node detail)))
@@ -767,9 +796,10 @@ is to be styled again."
      (remf (page-data page) :selector-attributes)
      (remf (page-data page) :sheet-features)
      (remf (page-data page) :context-features))
-    ((:text :control :image) (setf (page-layout-dirty page) t)) ; (:image: a lazy one is fetched)
+    (:text (note-layout-dirty page node))
+    ((:control :image) (note-layout-dirty page)) ; (:image: a lazy one is fetched)
     (:tree (note-restyle-root page kind node detail)
-     (setf (page-layout-dirty page) t))
+     (note-layout-dirty page node))
     ((:attribute :state :style)
      (note-restyle-root page
                         (if (and (eq kind :attribute) (equal detail "style")
@@ -777,7 +807,12 @@ is to be styled again."
                             :style
                             kind)
                         node detail old))
-    (:scroll (setf (page-paint-dirty page) t)   ; a scroll container scrolled
+    (:scroll
+     ;; a scroll container scrolled: painted again, but for a scroll layer,
+     ;; which is drawn where it is scrolled (CLAIRN.PAINT:SCROLL-LAYER-BOX-P)
+     (unless (and (clairn.dom:element-p node) (clairn.dom:element-box node)
+                  (clairn.paint:scroll-layer-box-p (clairn.dom:element-box node)))
+       (setf (page-paint-dirty page) t))
      (note-scroll-timelines page))
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
     (t (setf (page-style-dirty page) t)
@@ -906,6 +941,10 @@ that it has, so that changes of styles may be given to them as they are."
   "The styles of PAGE changed as CHANGES says (clairn.css:*style-changes*):
 when only what painting does changed, give the boxes the new styles and
 return true; else NIL (the page is to be laid out again)."
+  ;; (no style changed: nothing to paint again, as when the pointer
+  ;; moved onto an element that no :hover rule matches)
+  (when (null changes)
+    (return-from restyle-boxes-for-paint t))
   (let ((styles (make-hash-table :test 'eq))
         (pseudo-elements (make-hash-table :test 'eq)))
     (dolist (change (reverse changes))
@@ -1008,7 +1047,7 @@ scripts that change those make the styles be computed again)."
                   (restyle-page page)
                   (unless (and paint-only
                                (restyle-boxes-for-paint page clairn.css:*style-changes*))
-                    (setf (page-layout-dirty page) t))
+                    (note-layout-dirty page))
                   (note-time page :style start))))
              ((getf (page-data page) :restyle-roots)
               (let ((start (clairn.platform:current-time-ms))
@@ -1018,7 +1057,7 @@ scripts that change those make the styles be computed again)."
                            (not (and (listp clairn.css:*style-changes*)
                                      (restyle-boxes-for-paint
                                       page clairn.css:*style-changes*))))
-                  (setf (page-layout-dirty page) t))
+                  (note-layout-dirty page))
                 (note-time page :style-part start))))
            (when (page-layout-dirty page)
              (setf (page-layout-dirty page) nil)
@@ -1643,7 +1682,7 @@ content box; NIL when the frame has no document of its own."
           (setf (page-width page) width (page-height page) height)
           (clairn.css:engine-set-viewport (page-engine page) width height)
           (setf (page-style-dirty page) t)))
-      (unless (page-boxes page) (setf (page-layout-dirty page) t))
+      (unless (page-boxes page) (note-layout-dirty page))
       (page-flush page)
       page)))
 

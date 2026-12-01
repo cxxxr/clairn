@@ -320,7 +320,8 @@
                (:file "image-alt")
                (:file "quirks")
                (:file "has-restyle")
-               (:file "lisp-document")))
+               (:file "lisp-document")
+               (:file "partial-layout")))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.

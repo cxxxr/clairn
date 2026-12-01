@@ -30,6 +30,9 @@ clamped string (text cut off by -webkit-line-clamp)"
                                 (+ (svref item 2) (svref item 4)))
                           clips))
                    ((:unclip :unlayer) (pop clips))
+                   ;; (a scroll layer: CHECK-PAGE looks at pages as loaded,
+                   ;; not scrolled)
+                   ((:scroll :unscroll :scrollbar))
                    (:text
                     (let ((rect (visible-rect (svref item 1) (svref item 2) (svref item 3)
                                               (svref item 4)))

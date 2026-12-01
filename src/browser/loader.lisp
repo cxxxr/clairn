@@ -1236,6 +1236,10 @@ layout."
   "How many times a page is laid out again because the sizes of its query
 containers changed the styles of their contents.")
 
+(defvar *partial-layout* t
+  "When true, a page whose changes are in a few blocks has only those laid
+out again (CLAIRN.LAYOUT:RELAYOUT-PARTS).")
+
 (defun layout-page (page)
   "Lay out PAGE for its viewport.  Returns the :viewport box.  When the
 sizes of query containers change what their container queries (and cq
@@ -1247,9 +1251,19 @@ out again (a few times at most)."
 (defun layout-page-1 (page)
   (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
          (engine (page-engine page))
-         (viewport (clairn.layout:layout-document (page-document page) engine
-                                                  :width (page-width page)
-                                                  :height (page-height page))))
+         (nodes (getf (page-data page) :layout-dirty-nodes))
+         (old (page-boxes page))
+         (viewport (if (and *partial-layout* old (listp nodes)
+                            (equal (getf (page-data page) :laid-out-size)
+                                   (cons (page-width page) (page-height page)))
+                            (zerop (hash-table-count (clairn.css:engine-containers engine)))
+                            (clairn.layout:relayout-parts old engine nodes))
+                       (progn (incf (getf (page-data page) :partial-layouts 0))
+                              old)
+                       (clairn.layout:layout-document (page-document page) engine
+                                                      :width (page-width page)
+                                                      :height (page-height page)))))
+    (remf (page-data page) :layout-dirty-nodes)
     (loop repeat *container-query-passes*
           do (let* ((changed
                       (when (plusp (hash-table-count (clairn.css:engine-containers engine)))

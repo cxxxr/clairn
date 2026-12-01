@@ -300,6 +300,10 @@ the floats; returns that y and the free left and right edges there."
             (setf y next)
             (return (values y l r)))))))
 
+(defvar *floats-placed* nil
+  "True once a float was placed in the layout (RELAYOUT-PARTS lays out a
+part without the floats around it).")
+
 (defun place-float (box fctx y bfc-left bfc-right container-bfc-x container-bfc-y)
   "Position the laid-out float BOX at or below Y (BFC coordinates) in the
 band BFC-LEFT..BFC-RIGHT and record it in FCTX.  The box's position is set
@@ -869,6 +873,10 @@ Returns the height of the content."
                        has-clearance t))))
            (let ((shift (layout-block-level child content-width definite-height fctx
                                             cx (+ cy child-y))))
+             ;; (what RELAYOUT-PARTS needs to lay it out again alone)
+             (setf (getf (box-plist child) :flow-args)
+                   (and (not *in-vertical-layout*) (zerop shift)
+                        (list content-width definite-height (box-x child))))
              (incf child-y shift)
              (setf (box-x child) (+ content-x (box-x child))
                    (box-y child) (+ content-y child-y))
@@ -1694,6 +1702,7 @@ animated, whose styles are computed again.  The boxes that share the old
 style of an element (its text) take the new one; those that a transform
 moves are moved again.  NIL when that is not enough: the boxes must be laid
 out again (some may have been changed meanwhile)."
+  (incf *box-styles-generation*)
   (let ((map (make-hash-table :test 'eq))
         (found '())
         (moved nil))
@@ -1936,6 +1945,8 @@ the page."
          (*engine* engine)
          (*anonymous-styles* (anonymous-style-cache))
          (*quote-depth* 0)
+         (*quotes-used* nil)
+         (*floats-placed* nil)
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
          (*focused-field* nil)
          (viewport (build-box-tree document))
@@ -1966,21 +1977,7 @@ the page."
                  (dolist (box batch)
                    (layout-positioned box))))
       (when *focused-field*
-        (let* ((element (box-node *focused-field*))
-               (value (or (if (html-element-named element "textarea")
-                              (script-control-value element (clairn.dom:text-content element))
-                              (control-value-string element))
-                          ""))
-               (plist (clairn.dom:node-plist element))
-               (end (getf plist :selection-end))
-               (index (if (and (integerp end) (<= 0 end (length value))) end (length value))))
-          (cond ((not (html-element-named element "textarea"))
-                 (scroll-text-field *focused-field* value index))
-                ;; a textarea scrolls when its caret moved (the user may
-                ;; scroll it away from the caret)
-                ((getf plist :reveal-caret)
-                 (remf (clairn.dom:node-plist element) :reveal-caret)
-                 (scroll-text-area *focused-field* value index)))))
+        (reveal-focused-field *focused-field*))
       (apply-relative-positions viewport)
       (apply-transform-translations viewport)
       (apply-sticky-positions viewport 0d0)
@@ -1989,8 +1986,216 @@ the page."
       ;; overflow of the root element (or else of body) is the viewport's:
       ;; those boxes do not clip, and what overflows them scrolls with the page
       (mark-viewport-overflow root)
-      (note-viewport-extent viewport))
+      (note-viewport-extent viewport)
+      (setf (getf (box-plist viewport) :whole-layout-only)
+            (or *quotes-used* *floats-placed* *quirks*)
+            (getf (box-plist viewport) :geometry)
+            (list *viewport-width* *viewport-height* *viewport-left*)))
     viewport))
+
+(defun reveal-focused-field (field)
+  "The text field FIELD (a box, laid out) has the focus: scroll its text to its caret."
+  (let* ((element (box-node field))
+         (value (or (if (html-element-named element "textarea")
+                        (script-control-value element (clairn.dom:text-content element))
+                        (control-value-string element))
+                    ""))
+         (plist (clairn.dom:node-plist element))
+         (end (getf plist :selection-end))
+         (index (if (and (integerp end) (<= 0 end (length value))) end (length value))))
+    (cond ((not (html-element-named element "textarea"))
+           (scroll-text-field field value index))
+          ;; a textarea scrolls when its caret moved (the user may
+          ;; scroll it away from the caret)
+          ((getf plist :reveal-caret)
+           (remf (clairn.dom:node-plist element) :reveal-caret)
+           (scroll-text-area field value index)))))
+
+;;; ---- laying out only the parts that changed (docs/gui-engine.md, stage 2)
+;;;
+;;; When what changed in the document since its layout is in a few blocks
+;;; (the text of a line, the children of an element), the boxes of the
+;;; smallest block around each change are built and laid out again alone,
+;;; with what their container gave them the last time (:FLOW-ARGS).  When
+;;; the new box takes the same place as the old one (its size, its margins
+;;; and what collapses through them, its baseline, its intrinsic widths),
+;;; nothing around it changes: it replaces the old box.  Else the whole
+;;; document is laid out again.  Floats, positioned boxes, layers and
+;;; quotes in a part (or around: floats and quotes anywhere) make a whole
+;;; layout.
+
+(defun relayout-candidate-p (box)
+  "True when BOX can be laid out again alone: an in-flow block (or flex or
+grid container) of a block container, with the arguments of its last
+layout."
+  (let ((parent (box-parent box))
+        (element (box-node box))
+        (style (box-style box)))
+    (and (member (box-kind box) '(:block :flex :grid))
+         (element-p element)
+         (null (box-pseudo box))
+         (not (html-element-named element "html" "body"))
+         (getf (box-plist box) :flow-args)
+         (not (getf (box-plist box) :top-layer))
+         style
+         (eq (sref style +position+) :static)
+         (eq (sref style +float+) :none)
+         parent
+         (eq (box-kind parent) :block)
+         (element-p (box-node parent))
+         (not (has-inline-content-p parent))
+         (eq (sref (box-style parent) +writing-mode+) :horizontal-tb)
+         (eq (sref style +writing-mode+) :horizontal-tb))))
+
+(defun relayout-part-of (node)
+  "The box of the smallest block around NODE that can be laid out again
+alone, or NIL."
+  (do ((n (if (element-p node) node (clairn.dom:node-parent node)) (clairn.dom:node-parent n)))
+      ((not (element-p n)) nil)
+    (let ((box (element-box n)))
+      (when (and box (relayout-candidate-p box))
+        (return box)))))
+
+(defun simple-subtree-p (box)
+  "True when the subtree of BOX has no float, positioned box or layer (it
+is laid out within BOX alone and painted with it)."
+  (let ((stack (list box)))
+    (loop while stack
+          do (let ((b (pop stack)))
+               (let ((style (box-style b)))
+                 (when (and style (not (member (box-kind b) '(:text :br :marker))))
+                   (when (or (not (eq (sref style +float+) :none))
+                             (and (not (eq b box)) (box-node b) (layered-box-p b))
+                             (and (eq b box) (stacking-context-p b)))
+                     (return-from simple-subtree-p nil))))
+               (dolist (child (box-children b)) (push child stack))))
+    t))
+
+(defun same-margin-p (a b)
+  (or (and (null a) (null b))
+      (and a b (= (margin-positive a) (margin-positive b))
+           (= (margin-negative a) (margin-negative b)))))
+
+(defun same-place-p (old new cb-width)
+  "True when the laid out box NEW takes the place of OLD for its container."
+  (and (= (box-x old) (box-x new))
+       (= (box-width old) (box-width new))
+       (= (box-height old) (box-height new))
+       (= (box-margin-top old) (box-margin-top new))
+       (= (box-margin-right old) (box-margin-right new))
+       (= (box-margin-bottom old) (box-margin-bottom new))
+       (= (box-margin-left old) (box-margin-left new))
+       (equal (box-baseline old) (box-baseline new))
+       (same-margin-p (getf (box-plist old) :bottom-margin) (getf (box-plist new) :bottom-margin))
+       (same-margin-p (collapsed-top-margin old cb-width) (collapsed-top-margin new cb-width))
+       (eq (empty-block-p old) (empty-block-p new))))
+
+(defun intrinsic-change-harmless-p (old new)
+  "NEW has replaced OLD in the box tree: true when the layout around it
+used no intrinsic width that this changes.  The intrinsic widths of the
+ancestors that had them are computed again, up to one that does not
+change."
+  (when (null (box-min-content old))
+    (return-from intrinsic-change-harmless-p t))
+  (setf (getf (box-plist new) :intrinsic-used) (getf (box-plist old) :intrinsic-used))
+  (let ((*intrinsic-depth* 1))
+    (do ((was old (box-parent was))
+         (box new (box-parent box)))
+        ((or (null box) (eq (box-kind box) :viewport)) t)
+      (let ((min (box-min-content was)) (max (box-max-content was)))
+        (unless (eq box new)
+          (unless min (return t))       ; (no one asked for them)
+          (setf (box-min-content box) nil (box-max-content box) nil))
+        (ensure-intrinsic box)
+        (cond ((and (= min (box-min-content box)) (= max (box-max-content box)))
+               (return t))
+              ((getf (box-plist box) :intrinsic-used)
+               (return nil)))))))
+
+(defun forget-box-elements (box)
+  "The elements of the subtree of BOX lose their boxes (it is replaced)."
+  (let ((stack (list box)))
+    (loop while stack
+          do (let ((b (pop stack)))
+               (when (and (element-p (box-node b)) (eq (element-box (box-node b)) b))
+                 (setf (element-box (box-node b)) nil))
+               (dolist (child (box-children b)) (push child stack))))))
+
+(defun relayout-part (old)
+  "Build and lay out again the block OLD alone; replace it when its new box
+takes its place.  True when done."
+  (unless (simple-subtree-p old)
+    (return-from relayout-part nil))
+  (let* ((parent (box-parent old))
+         (element (box-node old))
+         (temporary (make-box :block nil (box-style parent))))
+    (forget-box-elements old)
+    (build-element temporary element)
+    (let ((new (first (box-children temporary))))
+      (unless (and new (null (rest (box-children temporary)))
+                   (eq (box-kind new) (box-kind old))
+                   (eq (element-box element) new)
+                   (simple-subtree-p new))
+        (return-from relayout-part nil))
+      (setf (box-parent new) parent)
+      (destructuring-bind (cb-width cb-height x) (getf (box-plist old) :flow-args)
+        (let ((shift (layout-block-level new cb-width cb-height (make-float-context) 0d0 0d0)))
+          (unless (and (zerop shift) (null *positioned*) (not *floats-placed*)
+                       (= x (box-x new)))
+            (return-from relayout-part nil)))
+        (setf (box-x new) (box-x old))
+        (unless (same-place-p old new cb-width)
+          (return-from relayout-part nil))
+        (setf (getf (box-plist new) :flow-args) (getf (box-plist old) :flow-args)))
+      (setf (box-y new) (box-y old)
+            (box-children parent) (substitute new old (box-children parent)))
+      (unless (intrinsic-change-harmless-p old new)
+        (return-from relayout-part nil))
+      (when *focused-field*
+        (reveal-focused-field *focused-field*))
+      ;; (what was computed once from the boxes around it)
+      (do ((b parent (box-parent b)))
+          ((null b))
+        (remf (box-plist b) :scroll-extent)
+        (remf (box-plist b) :hit-extent)
+        (remf (box-plist b) :layer-lists))
+      t)))
+
+(defun relayout-parts (viewport engine nodes)
+  "The nodes NODES of the document laid out in VIEWPORT changed: lay out
+again the blocks around them alone (see above).  True when that was
+enough; else VIEWPORT may be partly changed, and the document is to be
+laid out again (LAYOUT-DOCUMENT)."
+  (let ((geometry (getf (box-plist viewport) :geometry)))
+    (when (or (null nodes) (null geometry) (getf (box-plist viewport) :whole-layout-only))
+      (return-from relayout-parts nil))
+    (let ((parts '()))
+      (dolist (node nodes)
+        (let ((part (relayout-part-of node)))
+          (unless part (return-from relayout-parts nil))
+          (pushnew part parts)))
+      ;; (a part inside another is done with it)
+      (setf parts (remove-if (lambda (part)
+                               (do ((b (box-parent part) (box-parent b)))
+                                   ((null b) nil)
+                                 (when (member b parts) (return t))))
+                             parts))
+      (destructuring-bind (width height left) geometry
+        (let ((*viewport-width* width)
+              (*viewport-height* height)
+              (*viewport-left* left)
+              (*positioned* '())
+              (*engine* engine)
+              (*anonymous-styles* (anonymous-style-cache))
+              (*quote-depth* 0)
+              (*quotes-used* nil)
+              (*floats-placed* nil)
+              (*quirks* nil)
+              (*in-vertical-layout* nil)
+              (*focused-field* nil))
+          (dolist (part parts t)
+            (unless (relayout-part part)
+              (return nil))))))))
 
 (defun note-viewport-extent (viewport)
   "Set how far the page of VIEWPORT (laid out) can be scrolled."

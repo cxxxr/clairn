@@ -1426,9 +1426,10 @@ into it or leaves it).  True when the hover state of an element changed."
                        (dolist (e chain top)
                          (unless (member e other) (setf top e))))))
               (let ((a (top old-chain new-chain)) (b (top new-chain old-chain)))
-                (when a (invalidate :state a))
-                (when b (invalidate :state b))
-                (unless (or a b) (invalidate :state (or new old))))))
+                ;; (:hover: only that state changed, not the focus)
+                (when a (invalidate :state a :hover))
+                (when b (invalidate :state b :hover))
+                (unless (or a b) (invalidate :state (or new old) :hover)))))
           (flet ((boundary (type e related bubbles)
                    (dispatch-mouse-event window type e x y :related related :bubbles bubbles
                                                            :cancelable bubbles))

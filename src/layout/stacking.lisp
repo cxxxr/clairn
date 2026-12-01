@@ -124,7 +124,18 @@ inline that is a layer itself is painted by its own.)"
 (defun stacking-layer-lists (context)
   "The layers of the stacking context CONTEXT: those with negative
 z-index, and the others (two values, each list ordered by z-index, then
-tree order)."
+tree order).  Computed once for a laid out box (until the styles of the
+boxes change in place: *BOX-STYLES-GENERATION*); painting and each hit test
+ask for them."
+  (let ((cached (getf (box-plist context) :layer-lists)))
+    (if (and cached (eql (first cached) *box-styles-generation*))
+        (values (second cached) (third cached))
+        (multiple-value-bind (negative others) (compute-stacking-layer-lists context)
+          (setf (getf (box-plist context) :layer-lists)
+                (list *box-styles-generation* negative others))
+          (values negative others)))))
+
+(defun compute-stacking-layer-lists (context)
   (let ((found '())
         (stack (list (box-paint-children context))))
     ;; tree order without recursion: a stack of the lists of siblings to do
@@ -547,3 +558,47 @@ viewport, or a transformed box ...: FIXED-CONTAINING-BLOCK-P)."
       (if (eq (box-kind box) :inline)
           (values x y (nreverse clips))
           (values (+ x (box-x box)) (+ y (box-y box)) (nreverse clips))))))
+
+;;; ---- where the hit test can find something in a subtree
+
+(defun box-hit-extent (box)
+  "The rectangle x0, y0, x1, y1 (relative to the border box of BOX, which
+it contains) outside of which HIT-TEST finds nothing in BOX's subtree but
+for its layers (LAYERED-BOX-P, hit through their stacking contexts): its
+border box when it clips, else that and its lines and the extents of its
+children that are not layers.  Computed once for a laid out box."
+  (let ((cached (getf (box-plist box) :hit-extent)))
+    (if cached
+        (values (svref cached 0) (svref cached 1) (svref cached 2) (svref cached 3))
+        (let ((x0 0d0) (y0 0d0) (x1 (box-width box)) (y1 (box-height box)))
+          (labels ((note (ax ay bx by)
+                     (setf x0 (min x0 ax) y0 (min y0 ay) x1 (max x1 bx) y1 (max y1 by)))
+                   (note-box (child dx dy)
+                     (multiple-value-bind (a b c d) (box-hit-extent child)
+                       (note (+ dx a) (+ dy b) (+ dx c) (+ dy d))))
+                   (note-children (parent)
+                     ;; (the children of an inline box are placed relative
+                     ;; to the same container, as HIT-TEST's HIT-PHASE)
+                     (dolist (child (box-children parent))
+                       (cond ((member (box-kind child) '(:text :br :marker)))
+                             ((layered-box-p child))
+                             ((eq (box-kind child) :inline) (note-children child))
+                             ((and (inline-level-p child)
+                                   (not (eq (box-kind child) :ruby-text))
+                                   (or (null (box-style child))
+                                       (eq (sref (box-style child) +float+) :none))))
+                             (t (note-box child (box-x child) (box-y child)))))))
+            (unless (box-clips-p box)
+              (dolist (line (box-lines box))
+                (note (line-x line) (line-y line)
+                      (+ (line-x line) (line-width line)) (+ (line-y line) (line-height line)))
+                (dolist (frag (line-fragments line))
+                  (let ((fbox (frag-box frag)))
+                    (if (eq (frag-kind frag) :atomic)
+                        (note-box fbox (box-x fbox) (box-y fbox))
+                        (note (frag-x frag) (frag-y frag)
+                              (+ (frag-x frag) (frag-width frag))
+                              (+ (frag-y frag) (frag-height frag)))))))
+              (note-children box)))
+          (setf (getf (box-plist box) :hit-extent) (vector x0 y0 x1 y1))
+          (values x0 y0 x1 y1)))))
