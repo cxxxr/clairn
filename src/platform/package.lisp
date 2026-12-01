@@ -87,7 +87,26 @@ wider first."
 
 ;;; ---- images
 
-(defstruct image
+(defstruct (image (:constructor %make-image (width height %data decoder)))
   (width 0 :type fixnum)
   (height 0 :type fixnum)
-  data)                      ; platform data: pixels, or a host object
+  %data                      ; platform data: pixels, or a host object
+  ;; a function that returns the data, while it is not decoded yet (as
+  ;; Chrome, an image is decoded when it is first drawn: its size comes
+  ;; from the header of the file)
+  decoder)
+
+(defun make-image (&key (width 0) (height 0) data decoder)
+  (%make-image width height data decoder))
+
+(defun image-data (image)
+  "The platform data of IMAGE (decoding it the first time)."
+  (let ((decoder (image-decoder image)))
+    (when decoder
+      (setf (image-decoder image) nil
+            (image-%data image) (funcall decoder))))
+  (image-%data image))
+
+(defun (setf image-data) (data image)
+  (setf (image-decoder image) nil
+        (image-%data image) data))
