@@ -51,9 +51,15 @@ in SCOPE (in the scopes in it that are not function-like), in order."
 (defun make-offset-table (log start end skip)
   "The table node -> offset of the entries START to END of LOG but those in
 the ranges SKIP."
-  (let ((table (make-hash-table :test 'eq))
-        (entries (offset-log-entries log))
-        (i start))
+  (let* ((count (let ((n (- end start)))
+                  (declare (fixnum n))
+                  (dolist (range skip n)
+                    (decf n (- (min end (the fixnum (cdr range)))
+                               (max start (the fixnum (car range))))))))
+         ;; (sized for them all: no growing on the way)
+         (table (make-hash-table :test 'eq :size (max 8 count)))
+         (entries (offset-log-entries log))
+         (i start))
     (declare (fixnum i end) (simple-vector entries))
     (loop while (< i end)
           do (if (and skip (>= i (the fixnum (car (first skip)))))

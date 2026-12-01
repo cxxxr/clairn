@@ -1556,6 +1556,26 @@ down to a whole px (as Chrome does it)."
                    (loop for i from (frag-start frag) below (frag-end frag)
                          always (member (char text i) '(#\Space #\Tab)))))))))
 
+;;; The maps box -> value of REORDER-LINE: a list (alist) when the line has
+;;; few boxes (the most lines), else a hash table.
+
+(defun make-line-map (big)
+  (if big (make-hash-table :test 'eq) (list '())))
+
+(defun line-map-get (map key)
+  (if (consp map)
+      (cdr (assoc key (car map) :test #'eq))
+      (values (gethash key map))))
+
+(defun (setf line-map-get) (value map key)
+  (if (consp map)
+      (let ((cell (assoc key (car map) :test #'eq)))
+        (if cell
+            (setf (cdr cell) value)
+            (push (cons key value) (car map)))
+        value)
+      (setf (gethash key map) value)))
+
 (defun reorder-line (units frags paragraph-level)
   "Place the fragments of the line in visual order: UNITS (in logical
 order) have their levels; the inline boxes (their fragments are among
@@ -1564,12 +1584,13 @@ are right to left.  Returns the width of the line."
   (let* ((vector (coerce units 'simple-vector))
          (n (length vector))
          (levels (make-array n))
-         (inline-frags (make-hash-table :test 'eq))
-         (remaining (make-hash-table :test 'eq))
+         (big (> (length frags) 24))
+         (inline-frags (make-line-map big))
+         (remaining (make-line-map big))
          (pen 0d0))
     (dolist (f frags)
       (when (eq (frag-kind f) :inline)
-        (setf (gethash (frag-box f) inline-frags) f)))
+        (setf (line-map-get inline-frags (frag-box f)) f)))
     ;; an anchor is where the first unit of its box is; an empty box is
     ;; next to the unit before it
     (dotimes (i n)
@@ -1596,18 +1617,18 @@ are right to left.  Returns the width of the line."
                    (t (return))))
     (dotimes (i n)
       (dolist (box (bunit-boxes (svref vector i)))
-        (incf (gethash box remaining 0))))
+        (setf (line-map-get remaining box) (1+ (or (line-map-get remaining box) 0)))))
     (let ((order (bidi-visual-order levels))
-          (entered (make-hash-table :test 'eq)))
+          (entered (make-line-map big)))
       (flet ((rtl-p (box) (eq (sref (box-style box) +direction+) :rtl))
-             (frag-of (box) (gethash box inline-frags)))
+             (frag-of (box) (line-map-get inline-frags box)))
         (dotimes (k n)
           (let* ((u (svref vector (svref order k)))
                  (boxes (bunit-boxes u)))
             ;; enter the boxes not entered yet, the outermost first
             (dolist (box (reverse boxes))
-              (unless (gethash box entered)
-                (setf (gethash box entered) t)
+              (unless (line-map-get entered box)
+                (setf (line-map-get entered box) t)
                 (let* ((f (frag-of box))
                        (edge (and f (if (rtl-p box) (frag-last-p f) (frag-first-p f)))))
                   (when edge (incf pen (box-margin-left box)))
@@ -1619,7 +1640,8 @@ are right to left.  Returns the width of the line."
                     (t (incf pen (bunit-width u)))))
             ;; leave the boxes whose units are all placed, the innermost first
             (dolist (box boxes)
-              (when (zerop (decf (gethash box remaining)))
+              (when (zerop (setf (line-map-get remaining box)
+                                 (1- (line-map-get remaining box))))
                 (let* ((f (frag-of box))
                        (edge (and f (if (rtl-p box) (frag-first-p f) (frag-last-p f)))))
                   (when edge (incf pen (+ (box-padding-right box) (box-border-right box))))
