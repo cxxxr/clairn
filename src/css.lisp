@@ -136,6 +136,7 @@
                 #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*
                 #:presentational-hints)
   (:import-from :clairn/css/cascade #:style-engine #:style-engine-p #:engine-document
+                #:engine-anonymous-styles
                 #:engine-author-sheets #:engine-containers #:engine-width #:engine-height
                 #:engine-resolution #:engine-scripting #:engine-animations #:engine-animation-ids
                 #:engine-animation-hook #:engine-animations-live #:engine-time-origin
@@ -287,6 +288,7 @@
            #:container-condition-matches-p #:*ua-stylesheet-source* #:*noscript-source*
            #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*
            #:presentational-hints #:style-engine #:style-engine-p #:engine-document
+           #:engine-anonymous-styles
            #:engine-author-sheets #:engine-containers #:engine-width #:engine-height
            #:engine-resolution #:engine-scripting #:engine-animations #:engine-animation-ids
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock

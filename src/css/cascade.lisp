@@ -61,6 +61,7 @@
                 #:presentational-hints)
   (:export #:entry #:entry-csel #:entry-rule #:entry-conditions #:index-keyframes #:style-engine
            #:style-engine-p #:engine-document #:engine-author-sheets #:engine-containers
+           #:engine-anonymous-styles
            #:engine-width #:engine-height #:engine-resolution #:engine-scripting
            #:engine-root-font-size #:engine-generation #:engine-animations #:engine-animation-ids
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
@@ -112,6 +113,11 @@
   (ua-sheets '())
   (author-sheets '())
   (index nil)
+  ;; (generation . index): the index of the user agent sheets alone (for
+  ;; shadow trees without sheets)
+  (ua-only-index nil)
+  ;; the layout's cache: parent style -> style of its anonymous boxes
+  (anonymous-styles nil)
   ;; query containers: element -> the size of its content box, (width . height)
   ;; in px, at the last layout (NIL before it has been laid out)
   (containers (make-hash-table :test 'eq))
@@ -380,19 +386,17 @@ name if it has layer() (\"\" for an anonymous layer)."
                      +unlayered+ nil)))
     index))
 
-(defvar *ua-only-index* nil "(engine generation . index): the index of the user agent sheets alone.")
-
 (defun shadow-root-index (engine root)
   "The rule index for the shadow tree under ROOT (cached until its sheets
 or the engine change)."
   (let ((sheets (shadow-root-sheets root)))
     (if (null sheets)
-        (if (and *ua-only-index* (eq (first *ua-only-index*) engine)
-                 (eql (second *ua-only-index*) (engine-generation engine)))
-            (third *ua-only-index*)
-            (let ((index (build-rule-index engine (engine-ua-sheets engine))))
-              (setf *ua-only-index* (list engine (engine-generation engine) index))
-              index))
+        (let ((cache (engine-ua-only-index engine)))
+          (if (and cache (eql (car cache) (engine-generation engine)))
+              (cdr cache)
+              (let ((index (build-rule-index engine (engine-ua-sheets engine))))
+                (setf (engine-ua-only-index engine) (cons (engine-generation engine) index))
+                index)))
         (let ((cache (getf (clairn.dom:node-plist root) :shadow-index)))
           (if (and cache (eq (first cache) engine)
                    (eql (second cache) (engine-generation engine))

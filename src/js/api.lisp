@@ -528,7 +528,14 @@ they would keep a realm alive that the embedder has let go of."
     (fill (vm-stack vm) nil :start (min (max 0 (vm-depth vm)) (length (vm-stack vm))))
     (fill (vm-receivers vm) :undefined
           :start (min (max 0 (vm-depth vm)) (length (vm-receivers vm))))
+    ;; (the position of the running call stays: it is the current one; at
+    ;; depth 0 no call runs)
+    (let ((d (vm-depth vm)))
+      (fill (vm-positions vm) nil
+            :start (min (if (> d 0) (1+ d) 0) (length (vm-positions vm)))))
     (when (zerop (vm-depth vm))
+      (setf (vm-throw-value vm) nil
+            (vm-throw-position vm) nil)
       (setf (vm-exception vm) nil
             (vm-new-target vm) :undefined
             (vm-coroutine vm) nil))
