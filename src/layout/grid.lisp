@@ -918,9 +918,12 @@ width of its border box."
 (defun grid-row-contribution-1 (gi kind cb-height)
   (let ((box (gi-box gi)) (style (gi-style gi))
         (margins (+ (gi-mt gi) (gi-mb gi))))
+    ;; the minimum contribution of an item of an automatic height is its
+    ;; min-height when given (as for the columns), 0 for a scroll container
     (if (and (member kind '(:minimum :minimum-zero))
              (keywordp (sref style +height+))
              (or (eq kind :minimum-zero)
+                 (floatp (sref style +min-height+))
                  (not (member (sref style +overflow-y+) '(:visible :clip)))))
         (+ margins (vertical-edges box)
            (let ((min (sref style +min-height+)))
