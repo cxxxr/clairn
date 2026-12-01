@@ -286,6 +286,7 @@
                              (:file "scripting")
                              (:file "embedder")
                              (:file "window")
+                             (:file "document")
                              (:file "fonts")
                              (:file "media")
                              (:file "svg-text")
@@ -318,7 +319,8 @@
                (:file "small-caps")
                (:file "image-alt")
                (:file "quirks")
-               (:file "has-restyle")))
+               (:file "has-restyle")
+               (:file "lisp-document")))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.

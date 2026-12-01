@@ -629,6 +629,10 @@ handlers that belong to the window follow at once."
                                         (event-field event "colno" 0)
                                         (event-field event "error" :undefined))))
                   (when (eq r t) (setf (event-canceled event) t))))
+               ;; a listener of Lisp (ADD-LISP-LISTENER): called with the
+               ;; event itself, also when the scripts of the page do not run
+               ((functionp callback)
+                (funcall callback event))
                ((callable-p callback)
                 (let ((r (call-function callback this (event-js event))))
                   (when (and (listener-handler listener) (eq r nil))
@@ -640,6 +644,82 @@ handlers that belong to the window follow at once."
                       (js-type-error "handleEvent is not a function")))))
           (setf (wdata :current-event window) previous))))
     (setf (event-in-passive event) nil)))
+
+;;; ---- listeners of Lisp
+;;;
+;;; A program that builds the document in Lisp (a GUI drawn by Clairn,
+;;; docs/gui-engine.md) listens to its events with Lisp functions.  They go
+;;; through the same dispatch as those of the scripts (capture, target,
+;;; bubble, default actions), also in a window whose scripts do not run.
+
+(defun add-lisp-listener (window target type function &key capture)
+  "Call FUNCTION with the EVENT when an event of TYPE (a string, as
+\"click\") is dispatched at TARGET (a node of the document of WINDOW, or
+WINDOW) or passes it.  FUNCTION is a Lisp function of one argument; it
+reads the event with EVENT-PROPERTY, and EVENT-PREVENT-DEFAULT and
+EVENT-STOP-PROPAGATION act on it.  Returns FUNCTION."
+  (let ((*window* window))
+    (add-listener target type function capture nil nil))
+  function)
+
+(defun remove-lisp-listener (window target type function &key capture)
+  "Undo ADD-LISP-LISTENER."
+  (let ((*window* window)
+        (type (intern-name type)))
+    (dolist (l (listeners-of target))
+      (when (and (eq (listener-type l) type) (eq (listener-callback l) function)
+                 (eq (listener-capture l) capture))
+        (remove-listener-object target l)))))
+
+(defun lisp-value (value)
+  "VALUE of JavaScript as Lisp: a string as a Lisp string, null and
+undefined as NIL, false as NIL; numbers, true and objects as they are."
+  (cond ((member value '(:null :undefined)) nil)
+        ((or (stringp value) (clairn.js::rope-p value)) (lisp-string value))
+        (t value)))
+
+(defun event-property (event name)
+  "The property NAME (a string: \"type\", \"key\", \"clientX\",
+\"shiftKey\", \"button\"...) of EVENT as a Lisp value, NIL when it has none.
+\"target\" and \"currentTarget\" are the nodes."
+  (cond ((string= name "type") (event-type event))
+        ((string= name "target") (event-target event))
+        ((string= name "currentTarget") (event-current-target event))
+        ((string= name "defaultPrevented") (event-canceled event))
+        (t (lisp-value (event-field event name nil)))))
+
+(defun js-argument (value)
+  "The JavaScript value of the Lisp VALUE: a string as a JavaScript string,
+a node as its object; others as they are."
+  (cond ((stringp value) (js-string value))
+        ((node-p value) (wrap value))
+        (t value)))
+
+(defun dom-call (window target method &rest arguments)
+  "Call the method METHOD (a string: \"focus\", \"showModal\",
+\"scrollIntoView\"...) of the DOM interface of TARGET (a node of the
+document of WINDOW) as a script would, also when the scripts of the page do
+not run.  ARGUMENTS are Lisp values (JS-ARGUMENT).  Its value as Lisp."
+  (with-window (window)
+    (lisp-value (js-entry (apply #'invoke-method (wrap-target target) method
+                                 (mapcar #'js-argument arguments))))))
+
+(defun dom-property (window target name)
+  "The property NAME (a string: \"value\", \"checked\", \"selectedIndex\"...)
+of the DOM interface of TARGET, as Lisp (LISP-VALUE)."
+  (with-window (window)
+    (lisp-value (js-entry (property (wrap-target target) name)))))
+
+(defun set-dom-property (window target name value)
+  "Set the property NAME of the DOM interface of TARGET to the Lisp VALUE
+(JS-ARGUMENT; NIL is false), as a script would."
+  (with-window (window)
+    (js-entry (setf (property (wrap-target target) name) (js-argument value))))
+  value)
+
+(defun event-stop-propagation (event)
+  "No listener of the following targets of EVENT is called, nor any other of this one."
+  (setf (event-stop event) t (event-stop-now event) t))
 
 (defvar *activation-hooks* nil
   "Set by interaction.lisp: a list (activation-target-p pre-activate activate cancel).")

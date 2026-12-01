@@ -88,6 +88,10 @@
    ;; state of form controls
    #:control-value #:control-checked-p #:select-selected-option
    #:form-control-display-text
+   ;; listeners of Lisp
+   #:add-lisp-listener #:remove-lisp-listener #:event-property #:event-prevent-default
+   #:event-stop-propagation #:event-p #:event-type #:event-target #:event-current-target
+   #:dom-call #:dom-property #:set-dom-property
    ;; style sheets
    #:element-stylesheet #:document-adopted-stylesheets))
 

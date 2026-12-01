@@ -1,0 +1,94 @@
+;;;; Documents built in Lisp (docs/gui-engine.md 5.2).
+;;;;
+;;;; A program that draws its own screen with Clairn (a GUI) does not
+;;;; navigate: it builds a document with clairn.dom, shows it in a BROWSER
+;;;; (BROWSER-SHOW-DOCUMENT) and changes it in Lisp.  The page gets a window
+;;;; whose scripts do not run, so that what the user does goes through the
+;;;; same dispatch and default actions as on the Web; its listeners are
+;;;; Lisp functions (clairn.script:add-lisp-listener).  The changes of the
+;;;; tree mark the page dirty as those of scripts do, and BROWSER-SETTLE
+;;;; brings it up to date.
+;;;;
+;;;; The style sheets of the application (BROWSER-SET-APP-SHEETS) come before
+;;;; those of the document: a user's sheet given after them overrides them.
+
+(in-package :clairn.browser)
+
+(export '(browser-show-document browser-set-app-sheets browser-app-sheets
+          browser-document browser-window-of-page make-blank-document))
+
+(defun make-blank-document (&key (url "about:blank"))
+  "A new document in no-quirks mode with an empty head and body."
+  (let ((document (clairn.html:parse-html "<!DOCTYPE html><html><head></head><body></body></html>"
+                                          :url (if (stringp url) (clairn.url:parse-url url) url))))
+    document))
+
+(defun as-stylesheet (sheet)
+  (if (stringp sheet)
+      (clairn.css:parse-stylesheet sheet)
+      sheet))
+
+(defun page-app-sheets (page)
+  (getf (page-data page) :app-sheets))
+
+(defun browser-document (browser)
+  "The document shown in BROWSER, or NIL."
+  (let ((page (browser-page browser)))
+    (and page (page-document page))))
+
+(defun browser-window-of-page (browser)
+  "The clairn.script window of the page of BROWSER (for ADD-LISP-LISTENER), or NIL."
+  (let ((page (browser-page browser)))
+    (and page (page-window page))))
+
+(defun browser-app-sheets (browser)
+  "The style sheets of the application in the page of BROWSER."
+  (let ((page (browser-page browser)))
+    (and page (page-app-sheets page))))
+
+(defun browser-set-app-sheets (browser sheets)
+  "Make SHEETS (style sheets of clairn.css, or CSS texts, which are parsed)
+the style sheets of the application in the page of BROWSER, in place of
+those it had.  The styles are computed again at the next BROWSER-SETTLE.
+The parsed sheets."
+  (let ((page (browser-page browser))
+        (sheets (mapcar #'as-stylesheet sheets)))
+    (when page
+      (setf (getf (page-data page) :app-sheets) sheets
+            (page-sheets-dirty page) t)
+      (request-redraw page))
+    sheets))
+
+(defun browser-show-document (browser document &key (url "about:blank") app-sheets)
+  "Show DOCUMENT, a document of clairn.dom built by the program, in BROWSER
+in place of its page, without fetching anything (style sheets that it
+links to are fetched).  APP-SHEETS: the style sheets of the application
+(see BROWSER-SET-APP-SHEETS).  The history has this one entry.  The page."
+  (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
+         (sheets (mapcar #'as-stylesheet app-sheets))
+         (page (make-page :url url :document document :width (view-width browser)
+                          :height (view-height browser) :encoding "UTF-8"
+                          :data (list :app-sheets sheets))))
+    (setf (clairn.dom:document-url document) url)
+    (setf (page-engine page)
+          (clairn.css:make-style-engine document
+                                        :author-sheets (append sheets (collect-stylesheets document))
+                                        :width (page-width page) :height (page-height page)))
+    (let ((current (browser-page browser)))
+      (when current
+        (let ((*cache-left-page* nil))
+          (leave-page browser current))))
+    (attach-scriptless-window page)
+    (setf (page-sheets-dirty page) t)
+    (install-page-hooks browser page)
+    (setf (browser-page browser) page
+          (browser-scroll-x browser) 0d0
+          (browser-scroll-y browser) 0d0
+          (browser-error browser) nil
+          (browser-hover browser) nil)
+    (let ((history (browser-history browser)))
+      (setf (fill-pointer history) 0)
+      (vector-push-extend (list (clairn.url:url-string url) 0d0 nil page 0d0 nil) history)
+      (setf (browser-index browser) 0))
+    (prepare-page browser page)
+    page))
