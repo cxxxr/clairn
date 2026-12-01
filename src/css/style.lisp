@@ -12,7 +12,7 @@
                 #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+)
   (:import-from :clairn/css/vars #:same-style-p)
   (:import-from :clairn/css/syntax #:style-rule-declarations #:decl-name)
-  (:import-from :clairn/css/cascade #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
+  (:import-from :clairn/css/cascade #:*matched-cache* #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
                 #:engine-generation #:*starting-style* #:*before-change-style* #:ensure-index
                 #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
                 #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
@@ -298,7 +298,8 @@ descendants of display:none elements get no style."
 (defun style-document-1 (engine)
   (let* ((document (engine-document engine))
          (root (clairn.dom:document-element document))
-         (*ancestor-filters* (make-ancestor-filters)))
+         (*ancestor-filters* (make-ancestor-filters))
+         (*matched-cache* (list '())))
     (when root
       (let ((node root))
         (loop while node
@@ -368,6 +369,7 @@ True when a style (or the set of rules for a pseudo-element) changed."
          (*shadow-scope-index* (and host (shadow-root-index engine root)))
          (*shadow-host* host)
          (*ancestor-filters* (make-ancestor-filters))
+         (*matched-cache* (or *matched-cache* (list '())))
          (node element))
     (flet ((parent-style-of (node)
              (let ((p (clairn.dom:node-parent node)))

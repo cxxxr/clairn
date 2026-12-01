@@ -65,6 +65,7 @@
            #:engine-root-font-size #:engine-generation #:engine-animations #:engine-animation-ids
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
            #:engine-scroll-progress #:engine-keyframes-cache #:*animated-custom-properties*
+           #:*matched-cache*
            #:make-style-engine #:engine-sheets #:engine-invalidate #:engine-set-author-sheets
            #:engine-set-viewport #:*starting-style* #:*before-change-style*
            #:stylesheet-import-rules #:ensure-index #:*shadow-scope-index* #:shadow-root-index
@@ -775,12 +776,92 @@ the size before the minimum was applied."
   (let ((sheet (rule-sheet rule)))
     (and sheet (stylesheet-referrer sheet))))
 
+;;; ---- styles computed from the same rules
+;;;
+;;; Elements with the same matched rules, the same tag and the same parent
+;;; style (siblings in a list, the cells of a table ...) get the same style,
+;;; unless something of the element itself counts: the style attribute,
+;;; presentational hints, the root.  While a tree is styled, the last
+;;; results are kept (as Chrome's MatchedPropertiesCache).  Elements whose
+;;; parents differ but have equal styles share too, when there are no query
+;;; containers (cq units look at the ancestors) and the parent is not
+;;; display: contents (the layout parent is then further up).
+
+(defvar *matched-cache* nil
+  "NIL, or a cons whose car is a list of the recent results, each a vector
+#(parent entries local-name namespace root-font-size style), while
+STYLE-SUBTREE computes styles.")
+
+(defconstant +matched-cache-size+ 8)
+
+(defun same-entries-p (a b)
+  (loop (cond ((null a) (return (null b)))
+              ((or (null b) (not (eq (car a) (car b)))) (return nil)))
+        (setf a (cdr a) b (cdr b))))
+
+(defun eq-style-p (a b)
+  (declare (simple-vector a b))
+  (and (= (length a) (length b))
+       (dotimes (i (length a) t)
+         (unless (eq (svref a i) (svref b i)) (return nil)))))
+
+(defun matched-cache-lookup (engine element parent entries)
+  (let ((name (clairn.dom:element-local-name element))
+        (namespace (clairn.dom:element-namespace element))
+        (rfs (engine-root-font-size engine))
+        (cousins :unknown))
+    (dolist (r (car *matched-cache*) nil)
+      (let ((cached-parent (svref r 0)))
+        (when (and (eq (svref r 2) name) (eq (svref r 3) namespace)
+                   (eql (svref r 4) rfs)
+                   (same-entries-p (svref r 1) entries)
+                   (or (eq cached-parent parent)
+                       (and (if (eq cousins :unknown)
+                                (setf cousins
+                                      (and (zerop (hash-table-count (engine-containers engine)))
+                                           (not (eq (svref parent +display+) :contents))))
+                                cousins)
+                            (not (eq (svref cached-parent +display+) :contents))
+                            (eq-style-p parent cached-parent))))
+          (return (svref r 5)))))))
+
+(defun matched-cache-add (engine element parent entries style)
+  (let ((records (car *matched-cache*)))
+    (push (vector parent (copy-list entries) (clairn.dom:element-local-name element)
+                  (clairn.dom:element-namespace element) (engine-root-font-size engine)
+                  style)
+          records)
+    (when (> (length records) +matched-cache-size+)
+      (setf (cdr (nthcdr (1- +matched-cache-size+) records)) nil))
+    (setf (car *matched-cache*) records)))
+
 (defun cascade-and-compute (engine element parent entries pseudo &optional extra)
   "Compute a style from the matched ENTRIES (sorted for normal
 declarations).  PSEUDO: the style is for a pseudo-element (no style
 attribute or hints).  PARENT is the parent's computed style, or NIL.
 EXTRA: (PROP . specified value) entries above the normal declarations and
 below the important ones (the values of a keyframe of an animation)."
+  (if (and *matched-cache* engine parent (not pseudo) (null extra)
+           (null *animated-custom-properties*)
+           (not (clairn.dom:document-p (clairn.dom:node-parent element)))
+           (null (style-attribute-declarations element)))
+      (let ((hints (let ((document (clairn.dom:node-document element)))
+                     (let ((*base-url* (and document (clairn.dom:document-url document))))
+                       (presentational-hints element)))))
+        (if hints
+            (cascade-and-compute-1 engine element parent entries pseudo extra hints)
+            (let ((cached (matched-cache-lookup engine element parent entries)))
+              (if cached
+                  (copy-seq cached)
+                  (let ((style (cascade-and-compute-1 engine element parent entries pseudo
+                                                      extra nil)))
+                    (matched-cache-add engine element parent entries (copy-seq style))
+                    style)))))
+      (cascade-and-compute-1 engine element parent entries pseudo extra :compute)))
+
+(defun cascade-and-compute-1 (engine element parent entries pseudo extra hints)
+  "CASCADE-AND-COMPUTE; HINTS: the presentational hints of ELEMENT, or
+:COMPUTE."
   (declare (ignorable engine))
   (let ((cascaded *cascaded*) (cascaded-ua *cascaded-ua*)
         (order *cascaded-order*) (ua-order *cascaded-ua-order*) (counter 0)
@@ -822,9 +903,11 @@ below the important ones (the values of a keyframe of an animation)."
         (flet ((do-hints ()
                  (unless hints-done
                    (setf hints-done t)
-                   (dolist (pair (let ((*base-url* (and document
-                                                        (clairn.dom:document-url document))))
-                                   (presentational-hints element)))
+                   (dolist (pair (if (eq hints :compute)
+                                     (let ((*base-url* (and document
+                                                            (clairn.dom:document-url document))))
+                                       (presentational-hints element))
+                                     hints))
                      (set-value (car pair) (cdr pair) nil)))))
           (dolist (entry entries)
             (when (>= (entry-origin entry) 3) (do-hints))
