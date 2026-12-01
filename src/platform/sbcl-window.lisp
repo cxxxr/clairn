@@ -161,6 +161,13 @@
                                  (cffi:mem-ref e :uint8 12) 1
                                  (cffi:mem-ref e :int32 20) sym
                                  (cffi:mem-ref e :uint16 24) mods)))))
+      ((string= name "text")
+       ;; text STRING: what typing STRING gives (SDL_TEXTINPUT; up to 31 octets)
+       (let ((text (subseq step (min (length step) (+ (search "text" step) 5)))))
+         (push-sdl-event (lambda (e)
+                           (setf (cffi:mem-ref e :uint32 0) #x303)
+                           (cffi:lisp-string-to-foreign text (cffi:inc-pointer e 12) 32
+                                                        :encoding :utf-8)))))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))

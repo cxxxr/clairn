@@ -447,7 +447,7 @@ try {
     if (nojs) await send('Emulation.setScriptExecutionDisabled', { value: false }, sessionId);
     const { result, exceptionDetails } = await send('Runtime.evaluate',
       { expression: (liveAnimations ? '' : settleAnimations) + (scripts[command] || expression),
-        returnByValue: true }, sessionId);
+        returnByValue: true, awaitPromise: true }, sessionId);
     if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
     process.stdout.write(String(typeof result.value === 'string' ? result.value : JSON.stringify(result.value)) + '\n');
   }
