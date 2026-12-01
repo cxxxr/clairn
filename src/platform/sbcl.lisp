@@ -116,7 +116,9 @@ return every octet the server sends until it closes the connection."
 (setf clairn.stages:*clock*
       (lambda ()
         (multiple-value-bind (seconds nanoseconds)
-            (sb-unix:clock-gettime sb-unix:clock-thread-cputime-id)
+            ;; (SBCL on macOS has no constant for it: CLOCK_THREAD_CPUTIME_ID
+            ;; of <time.h> there)
+            (sb-unix:clock-gettime #+darwin 16 #-darwin sb-unix:clock-thread-cputime-id)
           (+ (* seconds 1000d0) (/ nanoseconds 1d6)))))
 
 (defvar *random-state-fallback* nil)
