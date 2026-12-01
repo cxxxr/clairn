@@ -16,9 +16,68 @@ undefined (compound statements start that way)."
   "The position (SOURCE . offset) where the statement NODE starts, or NIL
 when the parser did not record it."
   (let* ((source (ctx-source *ctx*))
-         (offsets (and source (source-offsets source)))
-         (offset (and offsets (gethash node offsets))))
+         (offset (and source (node-offset node))))
     (and offset (cons source offset))))
+
+(defun scope-offset-table (scope)
+  "The table node -> offset of the nodes of the function-like SCOPE but
+those of the functions in it (from the log of the parser: see
+OFFSET-LOG), or NIL when its node has no entries."
+  (or (scope-offsets scope)
+      (let* ((node (scope-node scope))
+             (plist (case (car node)
+                      (:function (nthcdr 4 node))
+                      (:program (cddr node)))))
+        (let ((log (getf plist :log)))
+          (when log
+            (setf (scope-offsets scope)
+                  (make-offset-table log (getf plist :log-start) (getf plist :log-end)
+                                     (inner-function-ranges scope log))))))))
+
+(defun inner-function-ranges (scope log)
+  "The ranges (start . end) of the entries of LOG of the functions directly
+in SCOPE (in the scopes in it that are not function-like), in order."
+  (let ((ranges '()) (stack (copy-list (scope-children scope))))
+    (loop while stack
+          do (let ((s (pop stack)))
+               (if (function-like-p s)
+                   (let* ((node (scope-node s))
+                          (plist (and (eq (car node) :function) (nthcdr 4 node))))
+                     (when (eq (getf plist :log) log)
+                       (push (cons (getf plist :log-start) (getf plist :log-end)) ranges)))
+                   (dolist (c (scope-children s)) (push c stack)))))
+    (sort ranges #'< :key #'car)))
+
+(defun make-offset-table (log start end skip)
+  "The table node -> offset of the entries START to END of LOG but those in
+the ranges SKIP."
+  (let ((table (make-hash-table :test 'eq))
+        (entries (offset-log-entries log))
+        (i start))
+    (declare (fixnum i end) (simple-vector entries))
+    (loop while (< i end)
+          do (if (and skip (>= i (the fixnum (car (first skip)))))
+                 (setf i (max i (the fixnum (cdr (pop skip)))))
+                 (let ((node (svref entries (* 3 i)))
+                       (offset (svref entries (1+ (* 3 i)))))
+                   (declare (fixnum offset))
+                   (if (minusp offset)
+                       (unless (nth-value 1 (gethash node table))
+                         (setf (gethash node table) (- -1 offset)))
+                       (setf (gethash node table) offset))
+                   (incf i))))
+    table))
+
+(defun node-offset (node)
+  "The offset that the parser recorded for NODE (see *PS-OFFSETS*), or NIL:
+in the tables of the function-like scopes around the code being compiled."
+  (do ((s *cscope* (scope-parent s)))
+      ((null s) nil)
+    (when (function-like-p s)
+      (let ((table (scope-offset-table s)))
+        (when table
+          (multiple-value-bind (offset found) (gethash node table)
+            (when found (return offset))))))))
 
 (defun compile-stmt (node)
   "The statement closure of NODE, or NIL when the statement does nothing.

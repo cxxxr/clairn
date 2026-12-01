@@ -46,20 +46,68 @@
 (defvar *ps-labels* '() "The labels in scope: (name . loop-p).")
 (defvar *ps-in-loop* nil)
 (defvar *ps-in-switch* nil)
+;;; The positions of the nodes.  The parser appends (node, offset, end of
+;;; the token before) to a log in the order the nodes are finished, which
+;;; is also the order of the ends; a function node gets the range of the
+;;; log its nodes are in (:LOG-START, :LOG-END), and the compiler makes a
+;;; table of the nodes of a function (not of those inside the functions in
+;;; it) when it compiles the function (see NODE-OFFSET).  Few functions of
+;;; a page run: most never need theirs.
+
+(defstruct (offset-log (:constructor make-offset-log ()))
+  (entries (make-array 768) :type simple-vector)   ; node, offset, last end, ...
+  (count 0 :type fixnum))                          ; the number of entries
+
 (defvar *ps-offsets* nil
-  "NIL, or an EQ hash table that receives the offset where each statement
-starts (and the expression body of each arrow function): see SOURCE-OFFSETS.")
+  "NIL, or the OFFSET-LOG that receives the offset where each statement
+starts (and the expression body of each arrow function, and the
+expressions that an exception names): see SOURCE-OFFSETS.")
+
+(defun offset-log-add (log node offset)
+  (let* ((n (offset-log-count log))
+         (entries (offset-log-entries log))
+         (i (* 3 n)))
+    (declare (fixnum n i) (simple-vector entries))
+    (when (>= (+ i 3) (length entries))
+      (let ((new (make-array (* 2 (length entries)))))
+        (replace new entries)
+        (setf (offset-log-entries log) new entries new)))
+    (setf (svref entries i) node
+          (svref entries (+ i 1)) offset
+          (svref entries (+ i 2)) *lx-last-end*
+          (offset-log-count log) (1+ n))
+    node))
+
+(defun offset-log-index-after (log position)
+  "The index of the first entry of LOG made after the token ending after
+POSITION was read (the first entry of a function starting at POSITION)."
+  (let ((entries (offset-log-entries log)) (lo 0) (hi (offset-log-count log)))
+    (declare (simple-vector entries) (fixnum lo hi))
+    (loop while (< lo hi)
+          do (let ((mid (floor (+ lo hi) 2)))
+               (if (> (the fixnum (svref entries (+ (* 3 mid) 2))) position)
+                   (setf hi mid)
+                   (setf lo (1+ mid)))))
+    lo))
+
+(defun offset-log-recent (log node)
+  "The offset of NODE among the last entries of LOG, or NIL."
+  (let ((entries (offset-log-entries log)) (n (offset-log-count log)))
+    (loop for i from (1- n) downto (max 0 (- n 64))
+          when (eq (svref entries (* 3 i)) node)
+            return (let ((o (svref entries (1+ (* 3 i))))) (if (minusp o) (- -1 o) o)))))
+
 (declaim (inline ps-note))
 (defun ps-note (node offset)
   "Record OFFSET as the position of NODE (see *PS-OFFSETS*); returns NODE."
-  (when *ps-offsets* (setf (gethash node *ps-offsets*) offset))
+  (when *ps-offsets* (offset-log-add *ps-offsets* node offset))
   node)
 
 (defun ps-note-start (node offset)
   "Record OFFSET, where the expression NODE starts, as its position unless it
 has one (for an exception that names the expression); returns NODE."
-  (when (and *ps-offsets* (not (nth-value 1 (gethash node *ps-offsets*))))
-    (setf (gethash node *ps-offsets*) offset))
+  ;; (a negative offset: kept only when there is none for the node)
+  (when *ps-offsets* (offset-log-add *ps-offsets* node (- -1 offset)))
   node)
 
 (defun ps-note-pattern (pattern offset)
@@ -709,7 +757,8 @@ The positions noted (*PS-OFFSETS*) are those where an exception is reported:
 the name of a member, the bracket of an index, and for a call that of its
 callee member, the start of its callee identifier or its parenthesis."
   (let ((chain nil)
-        (first e))
+        (first e)
+        (member nil) (member-at nil))   ; the last :member made here, and its position
     (loop
       (case *lx-tt*
         (:dot
@@ -718,14 +767,18 @@ callee member, the start of its callee identifier or its parenthesis."
                 (ps-reference-private *lx-tv* *lx-tstart*)
                 (setf e (list :private-member e *lx-tv*)))
                ((ps-name-token-p)
-                (setf e (ps-note (list :member e *lx-tv*) *lx-tstart*)))
+                (setf member-at *lx-tstart*
+                      member (ps-note (list :member e *lx-tv*) *lx-tstart*)
+                      e member))
                (t (ps-unexpected)))
          (lx-next))
         (:lparen
          (when no-call (return))
          (when (and (eq (car e) :id) (eq (second e) *js-s-eval*))
            (setf *ps-has-eval* t))
-         (let ((at (cond ((and *ps-offsets* (eq (car e) :member)) (gethash e *ps-offsets*))
+         (let ((at (cond ((and (eq e member) member-at))
+                         ((and *ps-offsets* (eq (car e) :member))
+                          (offset-log-recent *ps-offsets* e))
                          ((and start (eq e first) (eq (car e) :id)) start)
                          (t *lx-tstart*))))
            (setf e (ps-note (list :call e (ps-parse-arguments)) at))))

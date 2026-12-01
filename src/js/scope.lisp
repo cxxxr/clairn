@@ -56,7 +56,8 @@
   (annexb-skipped nil)  ; and those of them that could not be declared
   (body-scope nil)      ; functions with parameter expressions: the scope of the body
   (body-copies nil)     ; and its vars named like a parameter: list of (var . parameter)
-  (code nil))
+  (code nil)
+  (offsets nil))        ; function-like scopes: node -> offset, once made (NODE-OFFSET)
 
 (defstruct (var (:constructor %make-var (name kind scope)))
   name                  ; a PKEY

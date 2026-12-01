@@ -364,7 +364,7 @@ ARGS: a simple vector of the arguments of the constructor."
          (body (if (= n 0) "" (to-string (svref args (1- n)))))
          (realm *realm*))
     (multiple-value-bind (node text offsets)
-        (let ((*ps-offsets* (make-hash-table :test 'eq)))
+        (let ((*ps-offsets* (make-offset-log)))
           (multiple-value-bind (node text)
               (with-syntax-errors (parse-function-constructor kind params body))
             (values node text *ps-offsets*)))

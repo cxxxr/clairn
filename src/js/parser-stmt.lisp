@@ -44,12 +44,21 @@ function strict, the names that strict code may not bind."
         (dolist (name names)
           (ps-check-strict-name name pos))))))
 
+(defun ps-log-range (start)
+  "The plist that gives a node starting at START its entries in the log of
+the offsets (see OFFSET-LOG), or NIL."
+  (let ((log *ps-offsets*))
+    (and log
+         (list :log log
+               :log-start (offset-log-index-after log start)
+               :log-end (offset-log-count log)))))
+
 (defun ps-make-function (name params body kind generator async strict simple start end line)
   (list* :function name params body
          :kind kind :generator (and generator t) :async (and async t)
          :strict (and strict t) :simple (and simple t)
          :start start :end end :line line
-         (if *ps-has-eval* (list :eval t) '())))
+         (append (if *ps-has-eval* (list :eval t) '()) (ps-log-range start))))
 
 (defun ps-parse-formal-params (end)
   "Parse the formal parameters up to the token END (:RPAREN, after an
@@ -146,7 +155,7 @@ the parenthesis.  Returns the :function node."
                       (ps-parse-function-body simple)
                       (let ((start *lx-tstart*)
                             (ret (list :return (ps-parse-assign no-in))))
-                        (when *ps-offsets* (setf (gethash ret *ps-offsets*) start))
+                        (ps-note ret start)
                         (list ret)))))
         (ps-check-params params simple *ps-strict* outer-strict t start)
         (setf node (ps-make-function nil params body :arrow nil async *ps-strict* simple
@@ -707,8 +716,7 @@ single-statement body."
          (lx-error *lx-tstart* "Unexpected token export"))
         (t (ps-parse-expression-statement)))
     (decf *ps-depth*))))
-    (when *ps-offsets* (setf (gethash node *ps-offsets*) start))
-    node))
+    (ps-note node start)))
 
 ;;; ---- modules
 
@@ -921,7 +929,7 @@ offset."
       (lx-next)
       (let ((body (ps-parse-statement-list :eof :program)))
         (list* :program body :strict *ps-strict*
-               (if *ps-has-eval* (list :eval t) '()))))))
+               (append (if *ps-has-eval* (list :eval t) '()) (ps-log-range 0)))))))
 
 (defun parse-module (source)
   "Parse SOURCE as a Module.  Returns (:program body :strict t :module t)."
@@ -943,7 +951,7 @@ offset."
                     (:export (collect (ps-parse-export)))
                     (t (collect (ps-parse-statement nil))))))))
         (list* :program body :strict t :module t
-               (if *ps-has-eval* (list :eval t) '()))))))
+               (append (if *ps-has-eval* (list :eval t) '()) (ps-log-range 0)))))))
 
 (defun parse-function-constructor (kind params-source body-source)
   "CreateDynamicFunction: parse PARAMS-SOURCE as formal parameters and

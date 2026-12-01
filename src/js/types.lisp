@@ -165,14 +165,14 @@
   (text "")
   (name "")
   (line-starts nil)             ; a vector of the offsets where the lines start, once needed
-  (offsets nil)                 ; EQ hash table: statement node -> its offset (see *PS-OFFSETS*)
+  (offsets nil)                 ; the OFFSET-LOG of its nodes (see *PS-OFFSETS*)
   (realm nil)                   ; the realm whose code this is
   ;; where the text starts in its file (an inline script in its HTML): the
   ;; lines before it, and the columns before it on its first line
   (line-offset 0)
   (column-offset 0))
 
-(defun make-source-with-offsets (text name &optional (offsets (make-hash-table :test 'eq)))
+(defun make-source-with-offsets (text name &optional (offsets (make-offset-log)))
   "A source whose parse records the offsets of its statements (bind
 *PS-OFFSETS* to its SOURCE-OFFSETS around the parse)."
   (%make-source-with-offsets text name offsets))
