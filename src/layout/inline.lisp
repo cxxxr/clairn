@@ -238,7 +238,11 @@ CJK punctuation and symbols)."
   "True when a line may break between the characters PREVIOUS and NEXT
 (neither is a space)."
   (let ((p (char-code previous)) (n (char-code next)))
-    (cond ((= p #x200B) t)                        ; zero width space
+    (cond ;; (the most pairs: letters and digits of ASCII)
+          ((and (< p 128) (< n 128) (alphanumericp previous) (alphanumericp next)
+                (not (eq word-break :break-all)))
+           nil)
+          ((= p #x200B) t)                        ; zero width space
           ((or (= p #xA0) (= n #xA0) (= n #x200B) (= p #x2060) (= n #x2060)) nil)
           ;; not inside an emoji sequence: after a ZWJ, before what
           ;; continues one (ZWJ, variation selectors, the keycap mark, skin

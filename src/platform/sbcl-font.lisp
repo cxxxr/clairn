@@ -458,6 +458,11 @@ bitmap face, an error)."
 
 (defvar *fonts* (make-hash-table :test 'equal))
 
+(defvar *fonts-by-families* (make-hash-table :test 'eq)
+  "A cache in front of *FONTS*: the list of families (the same list for
+the styles that inherit or share it) -> a list of
+#(size weight italic features variations stretch font).")
+
 (defun table-short (table offset)
   (cffi:mem-ref table :int16 offset))
 
@@ -533,6 +538,7 @@ variable font takes any stretch).  True when the file could be used."
                                      stretch))))
            ;; fonts opened before may have used another face for this family
            (clrhash *fonts*)
+           (clrhash *fonts-by-families*)
            t))
         (t (cffi:foreign-free memory) nil)))))
 
@@ -594,10 +600,24 @@ VARIATIONS: the axes of variable fonts to set, a list of (tag . value), the
 last of a tag winning; a value of NIL is the default of the axis.
 STRETCH: the font-stretch, a percentage (it chooses among the faces of a
 web font and sets the wdth axis)."
-  (let* ((size (coerce size 'double-float))
-         (key (if (or features variations (/= stretch 100))
-                  (list families size weight italic features variations stretch)
-                  (list families size weight italic))))
+  (let ((size (coerce size 'double-float)))
+    (or (loop for entry in (gethash families *fonts-by-families*)
+              when (and (eql (svref entry 0) size) (eql (svref entry 1) weight)
+                        (eq (svref entry 2) italic) (equal (svref entry 3) features)
+                        (equal (svref entry 4) variations) (eql (svref entry 5) stretch))
+                return (svref entry 6))
+        (let ((font (open-font-1 families size weight italic features variations stretch))
+              (entries (gethash families *fonts-by-families*)))
+          ;; (a few sizes of a family: not those of an animated font-size)
+          (when (< (length entries) 32)
+            (setf (gethash families *fonts-by-families*)
+                  (cons (vector size weight italic features variations stretch font) entries)))
+          font))))
+
+(defun open-font-1 (families size weight italic features variations stretch)
+  (let ((key (if (or features variations (/= stretch 100))
+                 (list families size weight italic features variations stretch)
+                 (list families size weight italic))))
     (or (gethash key *fonts*)
         (setf (gethash key *fonts*)
               (multiple-value-bind (match entries) (font-family-faces families weight italic stretch)
