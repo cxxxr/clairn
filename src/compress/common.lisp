@@ -34,7 +34,8 @@
 
 (defun make-crc-tables ()
   "The CRC-32 table (polynomial #xEDB88320) as two vectors of 16-bit halves."
-  (let ((hi (make-array 256)) (lo (make-array 256)))
+  (let ((hi (make-array 256 :element-type '(unsigned-byte 16)))
+        (lo (make-array 256 :element-type '(unsigned-byte 16))))
     (dotimes (n 256)
       (let ((h 0) (l n))
         (dotimes (k 8)
@@ -43,7 +44,7 @@
                     h (logxor #xEDB8 (ash h -1)))
               (setf l (logior (ash l -1) (ash (logand h 1) 15))
                     h (ash h -1))))
-        (setf (svref hi n) h (svref lo n) l)))
+        (setf (aref hi n) h (aref lo n) l)))
     (values hi lo)))
 
 (defvar *crc-hi*)
@@ -53,11 +54,20 @@
 (defun crc32-update (hi lo octets start end)
   "The CRC-32 register (its two 16-bit halves, inverted) after OCTETS from
 START to END."
-  (let ((th *crc-hi*) (tl *crc-lo*))
-    (loop for i from start below end
-          do (let ((x (logand (logxor lo (aref octets i)) 255)))
-               (setf lo (logxor (logior (ash lo -8) (ash (logand hi 255) 8)) (svref tl x))
-                     hi (logxor (ash hi -8) (svref th x)))))
+  (let ((th *crc-hi*) (tl *crc-lo*) (hi hi) (lo lo))
+    (declare (type (simple-array (unsigned-byte 16) (256)) th tl)
+             (type (unsigned-byte 16) hi lo))
+    (macrolet ((run (octets)
+                 `(loop for i of-type fixnum from start below end
+                        do (let ((x (logand (logxor lo (aref ,octets i)) 255)))
+                             (setf lo (logxor (logior (ash lo -8) (ash (logand hi 255) 8))
+                                              (aref tl x))
+                                   hi (logxor (ash hi -8) (aref th x)))))))
+      (if (typep octets 'octets)
+          (let ((octets octets))
+            (declare (type octets octets) (type fixnum start end))
+            (run octets))
+          (run octets)))
     (values hi lo)))
 
 (defun crc32-value (hi lo)
@@ -69,12 +79,20 @@ START to END."
     (crc32-value hi lo)))
 
 (defun adler32-update (a b octets start end)
-  (loop for i from start below end
-        do (setf a (+ a (aref octets i)))
-           (when (>= a 65521) (setf a (- a 65521)))
-           (setf b (+ b a))
-           (when (>= b 65521) (setf b (- b 65521))))
-  (values a b))
+  (let ((a a) (b b))
+    (declare (type (integer 0 65520) a b))
+    (macrolet ((run (octets)
+                 `(loop for i of-type fixnum from start below end
+                        do (let ((na (+ a (aref ,octets i))))
+                             (setf a (if (>= na 65521) (- na 65521) na)))
+                           (let ((nb (+ b a)))
+                             (setf b (if (>= nb 65521) (- nb 65521) nb))))))
+      (if (typep octets 'octets)
+          (let ((octets octets))
+            (declare (type octets octets) (type fixnum start end))
+            (run octets))
+          (run octets)))
+    (values a b)))
 
 (defun adler32 (octets &key (start 0) (end (length octets)))
   "The Adler-32 of OCTETS (as in zlib)."
