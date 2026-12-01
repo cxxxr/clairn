@@ -141,7 +141,13 @@ keyword in lower case.")
                                    (lambda (e) (funcall function e))))
 
 (defmethod ui:set-global-listener ((backend clairn-backend) event function)
-  (clairn.script:add-lisp-listener (backend-window backend) (backend-document backend) event
+  ;; (the window's events, as "resize", at the window; the others at the
+  ;; document, which they reach)
+  (clairn.script:add-lisp-listener (backend-window backend)
+                                   (if (member event '("resize") :test #'string=)
+                                       (backend-window backend)
+                                       (backend-document backend))
+                                   event
                                    (lambda (e) (funcall function e))))
 
 ;;; ---- the tree
@@ -221,6 +227,9 @@ keyword in lower case.")
                   (clairn.script:dom-property window rect "width")
                   (clairn.script:dom-property window rect "height"))
           (values 0 0 0 0)))))
+
+(defmethod ui:node-rect ((backend clairn-backend) node)
+  (element-rect backend node))
 
 (defmethod ui:event-position ((backend clairn-backend) event)
   ;; the drawing is the svg element the event happened in, whose viewBox
