@@ -1198,7 +1198,18 @@ on white, as coverage octets."
 
 (defun decode-image (octets)
   "Decode the image file in OCTETS.  An IMAGE whose data is an ImageBitmap
-of the host, or NIL when it cannot be decoded."
+of the host, or NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
+  (or (lazy-decoded-image octets #'decode-image-now
+                          (lambda (w h)
+                            (make-image-data-from-rgba
+                             w h (make-array (* 4 w h) :element-type '(unsigned-byte 8)
+                                                       :initial-element 0))))
+      (decode-image-now octets)))
+
+(defun make-image-data-from-rgba (width height octets)
+  (js:call (gfx) "rgbaImage" width height (js:from-octets octets)))
+
+(defun decode-image-now (octets)
   (when (plusp (length octets))
     (let ((bitmap (handler-case
                    (js:await (js:call (gfx) "decode" (js:from-octets octets))) (error () nil))))

@@ -2370,8 +2370,17 @@ and invalid declarations."
 (defun logical-property-name-p (name)
   "True when the property NAME (a longhand or a shorthand) has logical sides
 or axes."
-  (or (search "inline" name) (search "block" name)
-      (string-prefix-p "border-start-" name) (string-prefix-p "border-end-" name)))
+  (declare (string name))
+  (flet ((contains-p (word)
+           (declare (simple-string word))
+           ;; (SEARCH on strings is generic: this is asked for every
+           ;; declaration that is applied)
+           (let ((n (length name)) (m (length word)) (c (schar word 0)))
+             (loop for i from 0 to (- n m)
+                     thereis (and (char= (char name i) c)
+                                  (string= name word :start1 i :end1 (+ i m)))))))
+    (or (contains-p "inline") (contains-p "block")
+        (string-prefix-p "border-start-" name) (string-prefix-p "border-end-" name))))
 
 (defvar *logical-longhands* (make-hash-table :test 'eq)
   "PROP (the side or axis in horizontal-tb and ltr) -> the logical longhand

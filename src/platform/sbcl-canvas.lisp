@@ -264,74 +264,17 @@ broken, as an image that cannot be decoded."
   "True when images and SVG can be decoded (SDL2_image is installed)."
   (ensure-sdl-image))
 
-(defvar *eager-image-decoding* nil
-  "True: DECODE-IMAGE decodes the pixels at once (to check IMAGE-HEADER-SIZE).")
-
-(defun image-header-size (octets)
-  "The width and height in the header of the PNG, GIF, JPEG or WebP file in
-OCTETS, or NIL (another kind of file, or a header not understood)."
-  (let ((n (length octets)))
-    (labels ((u8 (i) (if (< i n) (aref octets i) 0))
-             (be16 (i) (logior (ash (u8 i) 8) (u8 (1+ i))))
-             (le16 (i) (logior (u8 i) (ash (u8 (1+ i)) 8)))
-             (be32 (i) (logior (ash (be16 i) 16) (be16 (+ i 2))))
-             (le24 (i) (logior (le16 i) (ash (u8 (+ i 2)) 16)))
-             (tag-p (i string) (loop for c across string for j from i
-                                     always (= (u8 j) (char-code c))))
-             (good (w h) (and (plusp w) (plusp h) (<= (* w h) 100000000) (values w h))))
-      (cond ((< n 30) nil)
-            ((and (= (u8 0) #x89) (tag-p 1 "PNG") (tag-p 12 "IHDR"))
-             (good (be32 16) (be32 20)))
-            ((or (tag-p 0 "GIF87a") (tag-p 0 "GIF89a"))
-             (good (le16 6) (le16 8)))
-            ((and (tag-p 0 "RIFF") (tag-p 8 "WEBP"))
-             (cond ((tag-p 12 "VP8X") (good (1+ (le24 24)) (1+ (le24 27))))
-                   ((tag-p 12 "VP8L")
-                    (and (= (u8 20) #x2f)
-                         (let ((bits (logior (u8 21) (ash (u8 22) 8) (ash (u8 23) 16)
-                                             (ash (u8 24) 24))))
-                           (good (1+ (ldb (byte 14 0) bits)) (1+ (ldb (byte 14 14) bits))))))
-                   ((tag-p 12 "VP8 ")
-                    (and (= (u8 23) #x9d) (= (u8 24) #x01) (= (u8 25) #x2a)
-                         (good (logand (le16 26) #x3fff) (logand (le16 28) #x3fff))))))
-            ((and (= (u8 0) #xff) (= (u8 1) #xd8))
-             ;; JPEG: the first start of frame (SOF0..SOF15 but DHT, JPG,
-             ;; DAC).  (EXIF orientation: SDL_image does not turn the image
-             ;; either.)
-             (let ((i 2))
-               (loop
-                 (when (>= (+ i 9) n) (return nil))
-                 (unless (= (u8 i) #xff) (return nil))
-                 (let ((marker (u8 (1+ i))))
-                   (cond ((= marker #xff) (incf i))
-                         ((or (= marker #x01) (<= #xd0 marker #xd7)) (incf i 2))
-                         ((or (= marker #xd9) (= marker #xda)) (return nil))
-                         ((and (<= #xc0 marker #xcf) (/= marker #xc4) (/= marker #xc8)
-                               (/= marker #xcc))
-                          (return (good (be16 (+ i 7)) (be16 (+ i 5)))))
-                         (t (incf i (+ 2 (be16 (+ i 2))))))))))
-            (t nil)))))
-
 (defun decode-image (octets)
   "Decode the image file in OCTETS (PNG, JPEG, GIF, WebP, SVG ...).  An
 IMAGE whose data is a vector of #xAARRGGBB pixels (not premultiplied), or
-NIL when it cannot be decoded.  A PNG, GIF, JPEG or WebP file whose size
-is in its header is decoded when its data is first asked for (IMAGE-DATA;
-it is then transparent if it cannot be decoded)."
+NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
   (unless (ensure-sdl-image)
     (return-from decode-image nil))
-  (multiple-value-bind (w h) (and (not *eager-image-decoding*) (image-header-size octets))
-    (when w
-      (return-from decode-image
-        (make-image :width w :height h
-                    :decoder (lambda ()
-                               (let ((image (decode-image-now octets)))
-                                 (if (and image (= (image-width image) w)
-                                          (= (image-height image) h))
-                                     (image-data image)
-                                     (make-array (* w h) :element-type '(unsigned-byte 32)
-                                                         :initial-element 0))))))))
-  (decode-image-now octets))
+  (or (lazy-decoded-image octets #'decode-image-now
+                          (lambda (w h)
+                            (make-array (* w h) :element-type '(unsigned-byte 32)
+                                                :initial-element 0)))
+      (decode-image-now octets)))
 
 (defun decode-image-now (octets)
   (when (svg-octets-p octets)
