@@ -22,6 +22,7 @@
                 #:style-rule-declarations #:at-rule-declarations #:parse-stylesheet
                 #:parse-declaration-list)
   (:import-from :clairn/css/selector #:+state-hover+ #:+state-active+ #:+state-focus+
+                #:children-structural-p
                 #:+state-target+ #:+state-focus-visible+ #:+state-checked+ #:+state-visited+
                 #:+state-focus-within+ #:set-target-element #:*quirks-mode* #:*scope-element*
                 #:*shadow-host* #:compound #:compound-tag #:compound-id #:compound-classes
@@ -174,7 +175,7 @@
                 #:font-face-size-adjust #:font-face-referrer #:font-stretch-percent
                 #:parse-font-face #:font-face-covers-p #:engine-font-faces
                 #:font-face-descriptor-entries)
-  (:export #:tokenize #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
+  (:export #:children-structural-p #:tokenize #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
            #:token-number-p #:token-percentage-p #:token-dimension-p #:parse-component-values
            #:component-values-from-string #:strip-ws #:split-on-comma #:split-on-ws
            #:css-escape-ident #:serialize-component-values #:serialize-tokens #:stylesheet

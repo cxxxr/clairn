@@ -425,11 +425,33 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                       (setf (getf (page-data page) :style-dirty-by-roots) t))
                     (setf (page-style-dirty page) t))
                    (t (pushnew root (getf (page-data page) :restyle-roots))))))
-      (note (root-of node kind))
+      (unless (and (eq kind :tree) features (not (eq anchors :all))
+                   (child-change-restyle page node detail))
+        (note (root-of node kind)))
       (when (listp anchors)
         (dolist (anchor anchors)
           ;; (the anchor's style, and those of the siblings after it)
           (note (root-of anchor :attribute)))))))
+
+(defun child-change-restyle (page parent child)
+  "When CHILD was inserted in (or removed from) the element PARENT and no
+selector looked at the siblings of PARENT's children or at whether it is
+empty (CLAIRN.CSS:CHILDREN-STRUCTURAL-P), only CHILD's subtree needs styles:
+note it (nothing when CHILD went), and return true.  Otherwise false: the
+subtree of PARENT is to be styled again."
+  (when (and child
+             (clairn.dom:element-p parent)
+             (not (clairn.css:children-structural-p parent))
+             (not (page-style-dirty page))
+             (< (length (getf (page-data page) :restyle-roots)) *restyle-roots-limit*)
+             ;; (the children of details are in its ::details-content slot
+             ;; but its first summary; those of a shadow host are in slots)
+             (not (and (eq (clairn.dom:element-namespace parent) :html)
+                       (string= (clairn.dom:element-local-name parent) "details")))
+             (not (getf (clairn.dom:node-plist parent) :shadow-root)))
+    (when (and (clairn.dom:element-p child) (eq (clairn.dom:node-parent child) parent))
+      (pushnew child (getf (page-data page) :restyle-roots)))
+    t))
 
 (defun restyle-roots (page)
   "Compute again the styles under the recorded roots.  True when a style changed."

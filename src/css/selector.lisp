@@ -15,6 +15,7 @@
                 #:style-rule-selector-tokens #:style-rule-selectors #:at-rule-p #:at-rule-name
                 #:at-rule-prelude)
   (:export #:+state-hover+ #:+state-active+ #:+state-focus+ #:+state-target+
+           #:children-structural-p
            #:+state-focus-visible+ #:+state-checked+ #:+state-visited+ #:+state-focus-within+
            #:set-target-element #:*quirks-mode* #:*scope-element* #:*shadow-host* #:compound
            #:compound-tag #:compound-id #:compound-classes #:compound-tests #:compound-combinator
@@ -571,6 +572,7 @@ NIL when it is not known or malformed."
                   (incf (sp-b state) (ldb (byte 10 10) s))
                   (incf (sp-c state) (ldb (byte 10 0) s))))
               (lambda (e)
+                (note-sibling-dependence e)
                 (and (or (null selector) (matches-selector-list-p selector e))
                      (an+b-matches-p a b (element-index e :from-end from-end
                                                           :of-type of-type
@@ -620,19 +622,29 @@ NIL when it is not known or malformed."
                  (if *scope-element*
                      (eq e *scope-element*)
                      (clairn.dom:document-p (clairn.dom:node-parent e))))))
-      ((string= name "empty") (simple #'empty-element-p))
+      ((string= name "empty")
+       (simple (lambda (e) (note-children-dependence e) (empty-element-p e))))
       ((string= name "first-child")
-       (simple (lambda (e) (null (clairn.dom:previous-element-sibling e)))))
+       (simple (lambda (e)
+                 (note-sibling-dependence e)
+                 (null (clairn.dom:previous-element-sibling e)))))
       ((string= name "last-child")
-       (simple (lambda (e) (null (clairn.dom:next-element-sibling e)))))
+       (simple (lambda (e)
+                 (note-sibling-dependence e)
+                 (null (clairn.dom:next-element-sibling e)))))
       ((string= name "only-child")
-       (simple (lambda (e) (and (null (clairn.dom:previous-element-sibling e))
-                                (null (clairn.dom:next-element-sibling e))))))
+       (simple (lambda (e)
+                 (note-sibling-dependence e)
+                 (and (null (clairn.dom:previous-element-sibling e))
+                      (null (clairn.dom:next-element-sibling e))))))
       ((string= name "first-of-type")
-       (simple (lambda (e) (= 1 (element-index e :of-type t)))))
+       (simple (lambda (e) (note-sibling-dependence e) (= 1 (element-index e :of-type t)))))
       ((string= name "last-of-type")
-       (simple (lambda (e) (= 1 (element-index e :from-end t :of-type t)))))
-      ((string= name "only-of-type") (simple (lambda (e) (only-child-p e t))))
+       (simple (lambda (e)
+                 (note-sibling-dependence e)
+                 (= 1 (element-index e :from-end t :of-type t)))))
+      ((string= name "only-of-type")
+       (simple (lambda (e) (note-sibling-dependence e) (only-child-p e t))))
       ((string= name "checked") (simple #'checked-p))
       ((string= name "disabled") (simple #'disabled-p))
       ((string= name "enabled")
@@ -1038,6 +1050,31 @@ to PARENT (CSS Nesting)."
        (dolist (test (compound-tests compound) t)
          (unless (funcall (the function test) element) (return nil)))))
 
+;;; ---- what a style depends on besides the element (for the restyles)
+;;;
+;;; When a child comes into or goes from an element, only the new child's
+;;; subtree needs a style, unless a selector looked at the siblings (the
+;;; pseudo-classes :first-child ... :nth-of-type, the combinators + and ~)
+;;; of a child of the element, or at whether the element is :empty.  The
+;;; matching notes it on the parent (as Chrome's childrenAffectedBy... flags;
+;;; whatever the answer, and never forgotten).
+
+(defun note-sibling-dependence (element)
+  "A selector looked at the siblings of ELEMENT."
+  (let ((parent (clairn.dom:node-parent element)))
+    (when (and parent (not (getf (clairn.dom:node-plist parent) :children-structural)))
+      (setf (getf (clairn.dom:node-plist parent) :children-structural) t))))
+
+(defun note-children-dependence (element)
+  "A selector looked at the children of ELEMENT (:empty)."
+  (unless (getf (clairn.dom:node-plist element) :children-structural)
+    (setf (getf (clairn.dom:node-plist element) :children-structural) t)))
+
+(defun children-structural-p (element)
+  "True when a selector looked at the children of ELEMENT, or at the
+siblings of one of them (see above)."
+  (getf (clairn.dom:node-plist element) :children-structural))
+
 (defun match-rest (compounds element)
   "ELEMENT matched the compound before COMPOUNDS (to the right); match
 the remaining compounds leftwards from ELEMENT."
@@ -1058,11 +1095,13 @@ the remaining compounds leftwards from ELEMENT."
                         (match-rest (rest compounds) ancestor))
                (return t))))
           (:next
+           (note-sibling-dependence element)
            (let ((previous (clairn.dom:previous-element-sibling element)))
              (and previous
                   (matches-compound-p compound previous)
                   (match-rest (rest compounds) previous))))
           (:subsequent
+           (note-sibling-dependence element)
            (do ((sibling (clairn.dom:previous-element-sibling element)
                          (clairn.dom:previous-element-sibling sibling)))
                ((null sibling) nil)
