@@ -59,7 +59,7 @@
   (:import-from :clairn/css/ua #:*ua-stylesheet-source* #:*noscript-source*
                 #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*
                 #:presentational-hints)
-  (:export #:entry #:entry-csel #:entry-conditions #:index-keyframes #:style-engine
+  (:export #:entry #:entry-csel #:entry-rule #:entry-conditions #:index-keyframes #:style-engine
            #:style-engine-p #:engine-document #:engine-author-sheets #:engine-containers
            #:engine-width #:engine-height #:engine-resolution #:engine-scripting
            #:engine-root-font-size #:engine-generation #:engine-animations #:engine-animation-ids

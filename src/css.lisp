@@ -161,6 +161,7 @@
                 #:animation-set-current-time #:animation-set-start-time #:animation-set-timeline
                 #:animation-computed-timing #:animation-relevant-p)
   (:import-from :clairn/css/style #:restyle-containers #:compute-element-style #:pseudo-style
+                #:pseudo-may-show-images-p #:pseudo-may-have-content-p
                 #:*style-changes* #:paint-only-change-p #:animated-pseudo-elements
                 #:style-document #:style-subtree #:element-computed-style)
   (:import-from :clairn/css/animation-api #:make-script-animation #:set-animation-frames
@@ -308,7 +309,9 @@
            #:animation-cancel #:animation-reverse #:animation-set-rate
            #:animation-set-current-time #:animation-set-start-time #:animation-set-timeline
            #:animation-computed-timing #:animation-relevant-p #:restyle-containers
-           #:compute-element-style #:pseudo-style #:*style-changes* #:paint-only-change-p
+           #:compute-element-style #:pseudo-style #:pseudo-may-show-images-p
+           #:pseudo-may-have-content-p #:*style-changes*
+           #:paint-only-change-p
            #:animated-pseudo-elements #:style-document #:style-subtree #:element-computed-style
            #:make-script-animation #:set-animation-frames #:set-animation-timing
            #:animation-keyframes-for-script #:animation-current-values #:element-animations

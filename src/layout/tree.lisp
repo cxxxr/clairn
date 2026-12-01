@@ -422,6 +422,7 @@ counter-increment of the elements before it, in tree order)."
 (defun make-pseudo-box (element pseudo)
   "The box of the ::before or ::after pseudo-element of ELEMENT, or NIL."
   (let ((style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+                    (pseudo-may-have-content-p element pseudo)
                     (pseudo-style *engine* element pseudo))))
     (when style
       (let ((content (sref style +content+))

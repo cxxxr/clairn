@@ -11,7 +11,8 @@
   (:import-from :clairn/css/properties #:+display+ #:+opacity+ #:+transform+ #:+translate+
                 #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+)
   (:import-from :clairn/css/vars #:same-style-p)
-  (:import-from :clairn/css/cascade #:entry #:entry-csel #:entry-conditions #:engine-document
+  (:import-from :clairn/css/syntax #:style-rule-declarations #:decl-name)
+  (:import-from :clairn/css/cascade #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
                 #:engine-generation #:*starting-style* #:*before-change-style* #:ensure-index
                 #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
                 #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
@@ -19,6 +20,7 @@
   (:import-from :clairn/css/animation #:anim-kind #:anim-pseudo #:element-anims #:cancel-anim
                 #:animated-element-p #:animate-element-style)
   (:export #:restyle-containers #:compute-element-style #:pseudo-style #:*style-changes*
+           #:pseudo-may-show-images-p #:pseudo-may-have-content-p
            #:paint-only-change-p #:animated-pseudo-elements #:style-document #:style-subtree
            #:element-computed-style))
 (in-package :clairn/css/style)
@@ -197,6 +199,42 @@ ELEMENT that no entry of PSEUDO-ENTRIES styles any more."
                                                    sorted style pseudo)))))
           (push (cons pseudo style) (getf (clairn.dom:node-plist element) :pseudo-styles))
           style))))
+
+;;; The images of a pseudo-element come from the properties below of the
+;;; rules for it (list-style-image is inherited: from the element, whose
+;;; own style has the same image).  Its style is computed only when one of
+;;; them sets them: the rules of every element may have pseudo-elements
+;;; (*, ::before, ::after {box-sizing: ...}).
+
+(defun image-declaration-p (decl)
+  (let ((name (decl-name decl)))
+    (or (member name '("background" "background-image" "mask" "mask-image" "list-style"
+                       "list-style-image" "all")
+                :test #'string=)
+        (string-prefix-p "-webkit-mask" name))))
+
+(defun pseudo-declares-p (element pseudo test)
+  "True when a rule for the pseudo-element PSEUDO of ELEMENT has a
+declaration that satisfies TEST (or when its pseudo-elements are animated)."
+  (let ((plist (clairn.dom:node-plist element)))
+    (or (getf plist :pseudo-animated)
+        (dolist (entry (getf plist :pseudo-entries) nil)
+          (when (and (eq (csel-pseudo-element (entry-csel entry)) pseudo)
+                     (some test (style-rule-declarations (entry-rule entry))))
+            (return t))))))
+
+(defun pseudo-may-show-images-p (element pseudo)
+  "False when the style of the pseudo-element PSEUDO of ELEMENT cannot
+refer to an image that the element's style does not."
+  (pseudo-declares-p element pseudo #'image-declaration-p))
+
+(defun pseudo-may-have-content-p (element pseudo)
+  "False when no rule gives the pseudo-element PSEUDO (::before, ::after)
+of ELEMENT a content: it computes to none, and the pseudo-element has no
+box (content is not inherited: only `content: inherit' takes the element's)."
+  (pseudo-declares-p element pseudo
+                     (lambda (decl)
+                       (member (decl-name decl) '("content" "all") :test #'string=))))
 
 ;;; ---- what changed: painting again may be enough
 ;;;

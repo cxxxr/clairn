@@ -1657,7 +1657,8 @@ layout knows their sizes."
         ;; (and the images of its pseudo-elements)
         (when (getf (clairn.dom:node-plist node) :pseudo-entries)
           (dolist (pseudo '(:before :after :marker))
-            (let ((style (clairn.css:pseudo-style (page-engine page) node pseudo)))
+            (let ((style (and (clairn.css:pseudo-may-show-images-p node pseudo)
+                              (clairn.css:pseudo-style (page-engine page) node pseudo))))
               (when style
                 (dolist (url (style-image-urls style))
                   (pushnew url urls :test #'string= :key #'car)))))))))
