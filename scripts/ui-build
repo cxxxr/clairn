@@ -1,0 +1,31 @@
+#!/bin/sh
+# Build a program of clysm's ui (written for a page, mounting into "#app")
+# as a native program drawn by Clairn (docs/gui-engine.md):
+#   scripts/ui-build [--wasm] [--main FORM] OUT TITLE CSS-FILES FILE...
+# CSS-FILES: the style sheets of the program, separated by spaces ("" for
+# none), read when it is built.  --wasm first: a WebAssembly module instead
+# (run with clysm exec OUT.wasm).  --main: the form that runs the program in
+# place of opening its window (a measurement without a window).  The C compiler runs CLYSM_NATIVE_JOBS
+# at a time (default 8: each takes a few GB).
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+target="--target native"
+main=""
+while :; do
+  case $1 in
+    --wasm) target=""; shift ;;
+    --main) main=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
+out=$1; title=$2; css=$3; shift 3
+files=""
+for f in "$@"; do files="$files $(cd "$(dirname "$f")" && pwd)/$(basename "$f")"; done
+list=""
+for c in $css; do list="$list \"$(cd "$(dirname "$c")" && pwd)/$(basename "$c")\""; done
+mkdir -p "$(dirname "$out")"
+CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8} exec "$CLYSM" build $target --asd "$root/clairn.asd" \
+  --system clairn/ui-backend "$root/ui-backend/install.lisp" $files \
+  --eval "(clairn-ui/window:run-installed-application :title \"$title\" :css-files ($list) :main ${main:-nil})" \
+  -o "$out"

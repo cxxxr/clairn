@@ -1,0 +1,281 @@
+;;;; An application of clysm's ui drawn by Clairn: its window, its frames
+;;;; (docs/gui-engine.md 5.1, 5.3, 8).
+;;;;
+;;;; An APPLICATION is a BROWSER showing a blank document (styled by the
+;;;; framework's ui.css and the application's sheets) and the backend that
+;;;; puts the framework's nodes into it.  Each event of the window is one
+;;;; frame: the event goes to the page (the listeners of the application
+;;;; run), UI:FLUSH brings the display up to date with the state, the page
+;;;; is styled, laid out and painted (BROWSER-SETTLE), and drawn.  The time
+;;;; of each stage of the frame is noted (FRAME); CLAIRN_FRAME_LOG=FILE
+;;;; appends a line per frame to FILE.
+;;;;
+;;;; Without a window (tests, measurements) APPLICATION-EVENT does the same
+;;;; with the events given to it.
+
+(defpackage :clairn-ui/window
+  (:use :cl)
+  (:import-from :clairn-ui/backend
+                #:clairn-backend #:backend-browser #:backend-flush-requested
+                #:backend-take-title)
+  (:import-from :clairn.browser
+                #:make-browser #:browser-show-document #:browser-set-app-sheets
+                #:browser-page-event #:browser-settle #:browser-draw #:browser-resize
+                #:make-blank-document)
+  (:export #:application #:make-application #:application-backend #:application-browser
+           #:application-event #:application-draw #:application-frames
+           #:application-flush #:run-application #:with-application
+           #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
+           #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
+           #:install-application #:run-installed-application #:*installed-application*
+           #:print-rects))
+
+(in-package :clairn-ui/window)
+
+;;; ---- the framework's style sheet, read when this file is compiled
+
+(defmacro file-text (system name)
+  (let ((path (asdf:system-relative-pathname system name)))
+    (with-open-file (in path :element-type '(unsigned-byte 8))
+      (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+        (read-sequence octets in)
+        (clairn.encoding:decode-utf8 octets)))))
+
+(defparameter *ui-css* (file-text "clysm-ui" "ui.css")
+  "The look of the panes of clysm's ui (ui/ui.css).")
+
+(defparameter *base-css*
+  "html, body { margin: 0; height: 100%; }
+body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
+  "What the page of an application has besides ui.css.")
+
+;;; ---- frames
+
+(defstruct frame
+  event            ; the event that made it, as a list
+  (app 0d0)        ; ms in the listeners of the application and UI:FLUSH
+  (stages '())     ; plist: the time of each stage of clairn.stages (ms)
+  (total 0d0))     ; ms from the event to the frame drawn
+
+(defun stage-ms (frame stage)
+  (getf (frame-stages frame) stage 0d0))
+
+(defun frame-summary (frame)
+  "One line about FRAME: the event and where the time went."
+  (format nil "~(~A~) total ~,2F ms: app ~,2F style ~,2F layout ~,2F paint ~,2F render ~,2F other ~,2F"
+          (first (frame-event frame)) (frame-total frame) (frame-app frame)
+          (stage-ms frame :style) (stage-ms frame :layout) (stage-ms frame :paint)
+          (stage-ms frame :render) (stage-ms frame :other)))
+
+;;; ---- the application
+
+(defstruct (application (:constructor %make-application))
+  backend
+  (frames '())       ; the frames, newest first (up to FRAMES-LIMIT)
+  (frames-limit 10000)
+  (log nil)          ; the file of CLAIRN_FRAME_LOG, or NIL
+  (log-lines '()))   ; its lines, newest first
+
+(defun application-browser (application)
+  (backend-browser (application-backend application)))
+
+(defun application-sheets (application)
+  (clairn.browser:browser-app-sheets (application-browser application)))
+
+(defun set-application-sheets (application sheets)
+  "Use the style sheets SHEETS (CSS texts or sheets) after ui.css: the
+look of the application, which a user's sheet given last overrides."
+  (browser-set-app-sheets (application-browser application)
+                          (list* *ui-css* *base-css* sheets)))
+
+(defun make-application (&key (width 1024) (height 768) (sheets '()) (url "about:blank"))
+  "A new application of WIDTH x HEIGHT whose page has ui.css and SHEETS.
+UI:*BACKEND* is to be bound to its backend to mount into it.  Its body has
+an empty element of id app, where programs written for a page mount
+\(\"#app\")."
+  (let* ((browser (make-browser :width width :height height :live-animations t))
+         (backend (make-instance 'clairn-backend :browser browser))
+         (document (make-blank-document :url url))
+         (app (clairn.dom:make-element document "div")))
+    (clairn.dom:set-attribute app "id" "app")
+    (clairn.dom:append-child (clairn.dom:document-body document) app)
+    (browser-show-document browser document
+                           :url url :app-sheets (list* *ui-css* *base-css* sheets))
+    (%make-application :backend backend
+                       :log (clairn.platform:getenv "CLAIRN_FRAME_LOG"))))
+
+(defmacro with-application ((application) &body body)
+  "Evaluate BODY with UI:*BACKEND* the backend of APPLICATION."
+  `(let ((ui:*backend* (application-backend ,application)))
+     ,@body))
+
+(defun application-flush (application)
+  "Bring the display of the framework, then the page, up to date.  True
+when the page changed."
+  (with-application (application)
+    (let ((backend (application-backend application)))
+      (when (backend-flush-requested backend)
+        (setf (backend-flush-requested backend) nil)
+        (ui:flush))
+      (clairn-ui/backend::reveal-pending-selections backend)))
+  (browser-settle (application-browser application)))
+
+(defun note-frame (application frame)
+  (push frame (application-frames application))
+  (let ((frames (application-frames application)))
+    (when (> (length frames) (application-frames-limit application))
+      (setf (application-frames application)
+            (subseq frames 0 (floor (application-frames-limit application) 2)))))
+  (when (application-log application)
+    (push (frame-summary frame) (application-log-lines application))
+    (when (zerop (mod (length (application-log-lines application)) 50))
+      (write-frame-log application))))
+
+(defun write-frame-log (application)
+  "Write the lines of the frames to the file of CLAIRN_FRAME_LOG."
+  (let ((log (application-log application)))
+    (when log
+      (handler-case
+          (clairn.platform:write-file-octets
+           log (clairn.encoding:encode-utf8
+                (format nil "~{~A~%~}" (reverse (application-log-lines application)))))
+        (error (e) (format *error-output* "~&; cannot write ~A: ~A~%" log e))))))
+
+(defun application-event (application event &optional canvas)
+  "Handle EVENT (as the window gives it: (:mouse-down x y button), (:key
+name ctrl alt shift), (:text string), (:resize w h), (:tick)...) as one
+frame, drawn on CANVAS if given.  Two values: true when the page changed,
+and the FRAME."
+  (let ((start (clairn.stages:now-ms))
+        (browser (application-browser application))
+        (app 0d0))
+    (clairn.stages:reset-stage-times)
+    (let ((changed
+            (with-application (application)
+              (let ((app-start (clairn.stages:now-ms))
+                    (result (case (first event)
+                              (:resize (browser-resize browser (second event) (third event))
+                               t)
+                              (t (browser-page-event browser event)))))
+                (prog1 (let ((flushed (application-flush application)))
+                         (or flushed result))
+                  (setf app (- (clairn.stages:now-ms) app-start)))))))
+      (when (and changed canvas)
+        (application-draw application canvas))
+      (let* ((stages (clairn.stages:stage-times))
+             (frame (make-frame :event event
+                                :stages stages
+                                :app (max 0d0 (- app (getf stages :style 0d0)
+                                                 (getf stages :layout 0d0)
+                                                 (getf stages :paint 0d0)
+                                                 (getf stages :images 0d0)
+                                                 (getf stages :css 0d0)))
+                                :total (- (clairn.stages:now-ms) start))))
+        (when (or changed (not (member (first event) '(:tick :mouse-move))))
+          (note-frame application frame))
+        (values changed frame)))))
+
+(defun application-draw (application canvas)
+  "Draw the page of APPLICATION on CANVAS."
+  (browser-draw (application-browser application) canvas))
+
+;;; ---- the window
+
+(defun run-application (start &key (title "") (width 1024) (height 768) (sheets '())
+                                   application)
+  "Open a window for an application: START, a function of no arguments
+called with UI:*BACKEND* the backend (or NIL), mounts it (into the body:
+\(ui:mount (my-interface) nil) or (ui:display interface)).  APPLICATION:
+the APPLICATION to show, made by MAKE-APPLICATION before (else one of
+WIDTH x HEIGHT with SHEETS).  Handle the events of the window until it is
+closed.  The APPLICATION."
+  (let ((given application))
+    (clairn.platform:run-window
+     (lambda (event canvas)
+       (cond
+         ((eq (first event) :init)
+          (setf application
+                (or given (make-application :width width :height height :sheets sheets)))
+          (let ((browser (application-browser application)))
+            (unless (and (= (clairn.browser:browser-width browser) (clairn.platform:canvas-width canvas))
+                         (= (clairn.browser:browser-height browser) (clairn.platform:canvas-height canvas)))
+              (browser-resize browser (clairn.platform:canvas-width canvas)
+                              (clairn.platform:canvas-height canvas))))
+          (when start
+            (with-application (application)
+              (ui:with-error-dialog (funcall start))))
+          (application-flush application)
+          (application-draw application canvas)
+          (let ((new-title (backend-take-title (application-backend application))))
+            (clairn.platform:set-window-title (or new-title title)))
+          t)
+         ((eq (first event) :quit) :quit)
+         (t
+          (let ((changed (application-event application event canvas)))
+            (let ((new-title (backend-take-title (application-backend application))))
+              (when new-title (clairn.platform:set-window-title new-title)))
+            (and changed t)))))
+     :title title :width width :height height)
+    (when application (write-frame-log application))
+    application))
+
+;;; ---- a program written for a page
+;;;
+;;; A program of clysm's ui written for a page mounts its interface when it
+;;; is loaded (its toplevel forms), into "#app".  Built natively with this
+;;; backend, the system clairn/ui-backend makes an application when the
+;;; program starts, before those forms, and makes its backend UI:*BACKEND*;
+;;; the last form of the program opens its window:
+;;;   clysm build --target native --system clairn/ui-backend app.lisp \
+;;;     --eval '(clairn-ui/window:run-installed-application :title "App" :css-files ("app.css"))'
+
+(defvar *installed-application* nil
+  "The application of the program (INSTALL-APPLICATION), or NIL.")
+
+(defun install-application (&key (width 1024) (height 768))
+  "Make the application of the program and its backend UI:*BACKEND*.  The application."
+  (or *installed-application*
+      (let ((application (make-application :width width :height height)))
+        (setf *installed-application* application
+              ui:*backend* (application-backend application))
+        application)))
+
+(defun read-css-file (path)
+  (with-open-file (in path :element-type '(unsigned-byte 8))
+    (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
+      (read-sequence octets in)
+      (clairn.encoding:decode-utf8 octets))))
+
+(defmacro run-installed-application (&key (title "") (width 1024) (height 768) css-files main)
+  "Open the window of the application of the program (INSTALL-APPLICATION)
+and handle its events until it is closed.  CSS-FILES: the paths of its
+style sheets, read when this form is compiled.  MAIN: a form evaluated in
+place of opening the window (a measurement, a test)."
+  `(progn
+     (set-application-sheets (install-application)
+                             (list ,@(mapcar #'read-css-file css-files)))
+     ,(or main
+          `(run-application nil :application (install-application)
+                                :title ,title :width ,width :height ,height))))
+
+;;; ---- comparing with Chrome (docs/gui-engine.md 8)
+
+(defun print-rects (&key (application (install-application)) (width 1280) (height 720))
+  "Print the border box of every element of the page of APPLICATION, laid
+out at WIDTH x HEIGHT, as JSON lines: what the rects command prints for a
+page, which scripts/compare-rects.py compares with Chrome's (scripts/ui-compare)."
+  (let ((browser (application-browser application)))
+    (browser-resize browser width height)
+    (application-flush application)
+    (let ((index 0))
+      (clairn.dom:do-descendants (node (clairn.browser:browser-document browser))
+        (when (clairn.dom:element-p node)
+          (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+            (format t "{\"i\":~D,\"d\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
+                    index
+                    (loop for p = (clairn.dom:node-parent node) then (clairn.dom:node-parent p)
+                          while p count (clairn.dom:element-p p))
+                    (clairn.json:json-string (clairn::element-label node))
+                    (clairn::round-2 x) (clairn::round-2 y) (clairn::round-2 w) (clairn::round-2 h)))
+          (incf index))))
+    (finish-output)))

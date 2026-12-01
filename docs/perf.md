@@ -33,6 +33,37 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
   `performance.now`(経過時間)。それでも機械が混むと CPU 自体が遅くなる。改善の前後は続けて測って比べる。
 - 単位は ms。数字は 1〜3 割揺れるので、数 % の差は差とみなさない。
 
+## 2026-12-02 GUI の題材の基準(ネイティブ版、段階 0)
+
+`docs/gui-engine.md` の段階 0。clysm の `ui` で書いた Zed を模した画面(`ui-backend/examples/editor.lisp`:
+5000 項目のツリー、タブ、1 万行の本文、2000 のコマンドを絞り込むパレット)を、clairn-backend で
+ネイティブ版として動かし、ウィンドウなしで操作を送って 1 フレームごとに測る(`ui-backend/examples/bench.lisp`)。
+
+```sh
+scripts/ui-build --main '(clairn-ui/bench:run)' build/editor-bench "" ui-backend/examples/editor.css \
+  ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp && build/editor-bench
+```
+
+- 1 フレームは「イベントを受ける → アプリのリスナーと `ui:flush`(app)→ style → layout → paint →
+  1280x800 のキャンバスに描く(render)」。total はイベントを受けてから描き終えるまで。
+  ウィンドウで動かすときは `CLAIRN_FRAME_LOG=FILE` が同じ内訳をフレームごとに書く。
+- 時計はネイティブ版の経過時間(1 ms 単位)。中央値(max は最も遅いフレーム)。
+- 見た目は Chrome(clysm の DOM バックエンド)と同じ: `scripts/ui-compare` で 30115 の箱がすべて一致。
+
+| 操作 | total | app | style | layout | paint | render |
+|---|---|---|---|---|---|---|
+| 最初のフレーム | 643 | | | | | |
+| 本文に 1 文字打つ | 583 | 9 | 0 | 454 | 97 | 3 |
+| パレットを開く | 798 | 143 | 72 | 475 | 94 | 12 |
+| パレットで 1 文字絞る | 587 | 15 | 0 | 462 | 102 | 13 |
+| 本文をスクロールする | 78 | 75 | 0 | 0 | 0 | 3 |
+| ツリーのフォルダを開く・閉じる | 249 | 99 | 62 | 0 | 86 | 3 |
+
+- 目安(8.3 ms、少なくとも 16.6 ms)から 2 桁遠い。変わったのは 1 行でも、文書全体をレイアウトし(454 ms)、
+  表示リストを作り直している(97 ms)。段階 2(変わった箱だけ、合成だけのスクロール)の対象。
+- スクロールの 75 ms はレイアウトでも描画でもなく、ホイールのイベントを扱う部分(スクロールする要素を探す、
+  ホバーを当て直す)にかかっている。
+
 ## 2026-11-30 シートの一覧と表示の大きさが変わらないときは、文書全体のスタイルを計算し直さない
 
 github-clysm の読み込みでは文書全体のスタイルの計算が 4 回あり、そのうち 2 回は答えが変わらないものだった。

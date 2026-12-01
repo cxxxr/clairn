@@ -1,0 +1,106 @@
+;;;; Measures the frames of the subject (editor.lisp) without a window
+;;;; (docs/gui-engine.md 8): each operation is done several times as the
+;;;; window would send its events, and the time of each stage of its frames
+;;;; is printed (the median and the slowest of the frames that changed the
+;;;; page).
+;;;;
+;;;;   scripts/ui-build --main '(clairn-ui/bench:run)' build/editor-bench "" \
+;;;;     ui-backend/examples/editor.css ui-backend/examples/editor.lisp \
+;;;;     ui-backend/examples/bench.lisp && build/editor-bench
+
+(defpackage :clairn-ui/bench
+  (:use :cl)
+  (:import-from :clairn-ui/window
+                #:*installed-application* #:application-event #:application-browser
+                #:application-flush #:frame-total #:frame-stages #:frame-app)
+  (:export #:run))
+
+(in-package :clairn-ui/bench)
+
+(defvar *frames* '())
+(defvar *canvas* nil "The canvas the frames are drawn on, as in a window.")
+
+(defun send (event)
+  "EVENT as the window sends it; its frame is kept when it changed the page."
+  (multiple-value-bind (changed frame) (application-event *installed-application* event *canvas*)
+    (when changed (push frame *frames*))
+    changed))
+
+(defun element (selector)
+  (first (clairn.css:query-selector-all
+          (clairn.browser:browser-document (application-browser *installed-application*))
+          selector)))
+
+(defun center (selector)
+  (clairn.browser::element-center (application-browser *installed-application*) (element selector)))
+
+(defun note (format &rest arguments)
+  (format t "~&  ; ~?~%" format arguments)
+  (finish-output))
+
+(defun describe-node (node)
+  (if (clairn.dom:element-p node)
+      (format nil "<~A class=~S>" (clairn.dom:element-local-name node)
+              (clairn.dom:get-attribute node "class"))
+      (princ-to-string node)))
+
+(defun focused ()
+  (describe-node (clairn.script:focused-element
+                  (clairn.browser:browser-window-of-page (application-browser *installed-application*)))))
+
+(defun median (values)
+  (let ((sorted (sort (copy-list values) #'<)))
+    (if sorted (nth (floor (length sorted) 2) sorted) 0d0)))
+
+(defun report (name frames)
+  (flet ((column (key) (median (mapcar (lambda (f) (getf (frame-stages f) key 0d0)) frames))))
+    (format t "~&~24A ~3D frames  median ~7,2F ms  max ~7,2F ms  | app ~6,2F style ~6,2F layout ~6,2F paint ~6,2F render ~6,2F~%"
+            name (length frames)
+            (median (mapcar #'frame-total frames))
+            (reduce #'max (mapcar #'frame-total frames) :initial-value 0d0)
+            (median (mapcar #'frame-app frames))
+            (column :style) (column :layout) (column :paint) (column :render))
+    (finish-output)))
+
+(defmacro measure ((name &key (times 10)) &body body)
+  `(let ((*frames* '()))
+     (dotimes (i ,times) ,@body)
+     (report ,name *frames*)))
+
+(defun run ()
+  (let* ((application *installed-application*)
+         (canvas (clairn.platform:make-canvas 1280 800))
+         (*canvas* canvas)
+         (start (clairn.stages:now-ms)))
+    (clairn.browser:browser-resize (application-browser application) 1280 800)
+    (application-flush application)
+    (clairn.browser:browser-draw (application-browser application) canvas)
+    (format t "~&first frame: ~,1F ms (~D lines, ~D folders)~%"
+            (- (clairn.stages:now-ms) start)
+            (length clairn-ui/editor:*lines*) (length clairn-ui/editor:*folders*))
+    (measure ("type in the body")
+      (send '(:key :x)))
+    (note "focus: ~A" (focused))
+    (measure ("open the palette" :times 1)
+      (send '(:key :p t nil nil)))
+    (note "palette open: ~A, focus: ~A" clairn-ui/editor:*palette-open* (focused))
+    (measure ("type in the palette" :times 4)
+      (send (list :text (string (char "save" i)))))
+    (note "palette text: ~S, ~D matches" clairn-ui/editor:*palette-text*
+          (length (clairn-ui/editor:palette-matches)))
+    (send '(:key :escape))
+    (note "palette open after Escape: ~A, focus: ~A" clairn-ui/editor:*palette-open* (focused))
+    (multiple-value-bind (x y) (center ".body")
+      (send (list :mouse-move x y))
+      (measure ("scroll the body")
+        (send '(:wheel 0 100))))
+    ;; (the first folder, opened and closed: a folder further down would be
+    ;; below the part of the tree that is shown once one is open)
+    (measure ("open/close a folder" :times 6)
+      (multiple-value-bind (x y) (center ".folder:nth-child(1) > .folder-name")
+        (when (zerop i)
+          (note "click at ~A, ~A: ~A" x y
+                (describe-node (clairn.browser::node-at (application-browser *installed-application*) x y))))
+        (send (list :mouse-down x y 1))
+        (send (list :mouse-up x y 1))))
+    (note "open folders: ~D" (count-if #'clairn-ui/editor:folder-open clairn-ui/editor:*folders*))))

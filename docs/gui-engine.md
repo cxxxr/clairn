@@ -5,7 +5,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 ここに書いた作業は人間の指示によるもの(CLAUDE.md の「アプリの機能は人間の指示なしに足さない」の指示にあたる)。
 
 - 作成日: 2026-12-02
-- 関わるリポジトリ: Clairn(`~/src/clairn`)、clysm(`~/src/clysm`)、Lem の fork(`~/src/lem`、`frontends/clysm/`)。どれも持ち主が同じで、必要なら自由に変えてよい。
+- 関わるリポジトリ: Clairn(`~/src/clairn`)、clysm(`~/src/clysm`)、Lem の fork(`~/src/clysm-lem`、`frontends/clysm/`)。どれも持ち主が同じで、必要なら自由に変えてよい。
 - `~/src/clgui` はこの計画と無関係である。参照しない。
 
 ## 1. ゴール
@@ -111,7 +111,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
   - REPL、実行中のコンパイル、ヒープイメージ、JavaScript の FFI はない。
   - GC は物を動かさない mark-and-sweep(世代つき)。保守的にスタックを走査する。
 
-### Lem(`~/src/lem/frontends/clysm/`)
+### Lem(`~/src/clysm-lem/frontends/clysm/`)
 
 - フロントエンドは `ui` で書かれている。Lem の画面の 1 行が `(column width text style)` の区切りの並びになり、
   行ごとの部品として描かれる。1 文字打つと、ページの 1 行だけが変わる(`src/display.lisp` の先頭の説明)。
@@ -223,12 +223,31 @@ Zed も画面の更新は 1 つのスレッドで行い、構文解析、検索�
 ### 進み具合
 
 - [x] 設計(この文書)
-- [ ] 段階 0
-- [ ] 段階 1
+- [x] 段階 0(2026-12-02): 題材 `ui-backend/examples/editor.lisp`、窓なしで測る `ui-backend/examples/bench.lisp`、
+  ウィンドウでのフレームごとの記録 `CLAIRN_FRAME_LOG`。基準の数字は `docs/perf.md` の 2026-12-02 の項
+- [ ] 段階 1: できたもの(2026-12-02)は下の「段階 1 の進み具合」
 - [ ] 段階 2
 - [ ] 段階 3
 - [ ] 段階 4
 - [ ] 段階 5
+
+### 段階 1 の進み具合
+
+- clysm: `ui` は ASDF のシステム `clysm-ui`(`ui/clysm-ui.asd`、`clysm-ui/sexp`、`clysm-ui/dom`、`clysm-ui/desktop`)。
+  アプリが実行をまたいで持つテキストの総称関数 `ui:stored-text`、`ui:store-text` を足し、`examples/todo` は
+  `js:` を使わなくなった(clysm の PR #160、#162)。
+- Clairn のコア(5.2): `browser-show-document`、`browser-set-app-sheets`(`src/browser/document.lisp`)、
+  Lisp の関数のリスナー `clairn.script:add-lisp-listener`、スクリプトを動かさないページで DOM のメソッドと
+  プロパティを使う `dom-call`、`dom-property`、`set-dom-property`。テストは `tests/browser/lisp-document.lisp`。
+- clairn-backend(5.1): `ui-backend/backend.lisp`、ウィンドウとフレーム `ui-backend/window.lisp`。
+  テストは `scripts/test-native clairn/ui-backend-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
+- ページ向けに書いた `ui` のプログラム(`"#app"` に mount するもの)をそのままネイティブ版にする:
+  `scripts/ui-build OUT TITLE CSS FILE...`(`ui-backend/install.lisp` がプログラムの前に application を作る)。
+  実行をまたぐテキストは `$CLAIRN_UI_DATA`(既定 `~/.local/share/clairn-ui/`)のファイル。
+- `examples/todo` はネイティブ版で動く(追加、チェック、保存と次の起動での読み込み。1 フレーム約 10 ms)。
+- Chrome との比較: `scripts/ui-compare CSS FILE...`。題材は 30115 の箱、todo は 19 の箱がすべて一致。
+- 残り: Lem のフロントエンド(`js:` を 80 か所使う。タイマーと待ち、文字の幅の測り方、クリップボード、
+  そして Lem 全体を 1 つのネイティブのプログラムとしてビルドすること)。
 
 ## 8. 測り方と確かめ方
 
