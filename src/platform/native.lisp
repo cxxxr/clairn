@@ -94,13 +94,14 @@ return every octet the server sends until it closes the connection."
                      (write-sequence request stream)
                      (finish-output stream)
                      (prog1 (read-all-tls stream fd)
-                       (ignore-errors (cffi:foreign-funcall "SSL_free"
-                                                            :pointer (cl+ssl::ssl-stream-handle stream)
-                                                            :void))))
+                       (handler-case (cffi:foreign-funcall "SSL_free"
+                                                           :pointer (cl+ssl::ssl-stream-handle stream)
+                                                           :void)
+                         (error () nil))))
                    (progn
                      (sys::%tcp-write fd request)
                      (read-all-plain fd))))
-          (ignore-errors (sys::%tcp-close fd))))
+          (handler-case (sys::%tcp-close fd) (error () nil))))
     (network-error (e) (error e))
     (error (e)
       (error 'network-error :message (format nil "~A:~D: ~A" host port e)))))
