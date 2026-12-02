@@ -1093,6 +1093,23 @@ browser may then start a selection)."
                                   proceed)))
              proceed)))))))
 
+(defun user-wheel (window node x y dx dy &key ctrl shift alt meta)
+  "The user turned the wheel by DX, DY (px; positive DY is down) with the
+pointer at NODE (viewport coordinates X, Y): a wheel event there, which
+bubbles and which the page may cancel (as Chrome: then nothing scrolls).
+True unless canceled."
+  (with-window (window)
+    (let ((target (event-target-element node)))
+      (or (null target) (inert-p target)
+          (dispatch-event
+           target
+           (make-js-event "WheelEvent" "wheel"
+                          :bubbles t :cancelable t :composed t
+                          :fields (append (mouse-event-fields target x y :ctrl ctrl :shift shift
+                                                              :alt alt :meta meta)
+                                          (list "deltaX" (jnum dx) "deltaY" (jnum dy)
+                                                "deltaZ" 0 "deltaMode" 0))))))))
+
 (defun common-inclusive-ancestor (a b)
   "The nearest element that is A or an ancestor of A and B or an ancestor of B."
   (let ((chain (loop for n = a then (node-parent n) while n collect n)))
