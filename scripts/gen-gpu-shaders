@@ -18,19 +18,26 @@ python3 - "$tmp" "$root/src/platform/gpu-shaders.lisp" <<'PY'
 import sys
 tmp, out = sys.argv[1], sys.argv[2]
 def octets(path):
+    # (hexadecimal in strings: clysm does not take vector constants of more
+    # than some thousand elements)
     data = open(path, 'rb').read()
-    lines = []
-    for i in range(0, len(data), 24):
-        lines.append(' '.join(str(b) for b in data[i:i+24]))
-    return '\n    '.join(lines)
+    return '\n    '.join('"%s"' % data[i:i+48].hex() for i in range(0, len(data), 48))
 def lisp_string(path):
     return open(path).read().replace('\\', '\\\\').replace('"', '\\"')
 with open(out, 'w') as f:
     f.write(';;;; The shaders of the GPU drawing (gpu.lisp), compiled from gpu/quad.vert\n')
     f.write(';;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.\n\n')
     f.write('(in-package :clairn.platform)\n\n')
+    f.write('''(defun hex-octets (strings)
+  "The octets written in hexadecimal in the list STRINGS."
+  (let* ((hex (format nil "~{~A~}" strings))
+         (octets (make-array (floor (length hex) 2) :element-type '(unsigned-byte 8))))
+    (dotimes (i (length octets) octets)
+      (setf (aref octets i) (parse-integer hex :start (* 2 i) :end (+ 2 (* 2 i)) :radix 16)))))
+
+''')
     for name, stage in (('vertex', 'vert'), ('fragment', 'frag')):
-        f.write('(defparameter *%s-spirv*\n  (coerce #(%s)\n          \'(simple-array (unsigned-byte 8) (*))))\n\n'
+        f.write('(defparameter *%s-spirv*\n  (hex-octets\n   \'(%s)))\n\n'
                 % (name, octets(f'{tmp}/quad.{stage}.spv')))
         f.write('(defparameter *%s-msl*\n  "%s")\n\n' % (name, lisp_string(f'{tmp}/quad.{stage}.msl')))
 PY
