@@ -311,8 +311,13 @@ that the window goes on drawing frames meanwhile).")
                 :on-keydown (lambda (e)
                               (when (equal (event-get *backend* e "key") "Escape")
                                 (close-palette))))
-        (:ul :class "commands"
-          (mapcar (lambda (command) (:li :class "command" command)) (palette-matches)))))))
+        ;; (only the rows in view are made: 2000 commands would take a
+        ;; frame of their own to lay out)
+        (virtual-list (palette-matches)
+                      (lambda (command i)
+                        (declare (ignore i))
+                        (:li :class "command" command))
+                      :class "commands" :body-tag "ul" :row-height 24)))))
 
 (defcomponent status ()
   (:footer :class "status"
