@@ -693,13 +693,13 @@ user last focused something with the pointer (and pressed no key since)."
                (not (logtest (element-state element) clairn.css:+state-focus-visible+)))
       (setf (element-state element)
             (logior (element-state element) clairn.css:+state-focus-visible+))
-      (invalidate :state element))
+      (invalidate :state element :focus))
     (unless (eq old element)
       (when old
         (setf (element-state old)
               (logandc2 (element-state old)
                         (logior clairn.css:+state-focus+ clairn.css:+state-focus-visible+)))
-        (when (in-main-document-p old) (invalidate :state old))
+        (when (in-main-document-p old) (invalidate :state old :focus))
         (set-focus-ancestors window nil)
         ;; as Chrome: a text field that loses the focus shows the start of
         ;; its value again
@@ -725,7 +725,7 @@ user last focused something with the pointer (and pressed no key since)."
           (selection-enter-control element))
         (when (editing-host-p element)
           (focus-editing-host element (wdata :pointer-focus window)))
-        (invalidate :state element)
+        (invalidate :state element :focus)
         (fire-event element "focus" :iface "FocusEvent" :composed t
                                     :fields (list "relatedTarget" (wrap old)))
         (fire-event element "focusin" :iface "FocusEvent" :bubbles t :composed t
@@ -806,7 +806,7 @@ ring now, and so do those that scripts focus."
   (let ((focus (focused-element window)))
     (when (and focus (not (logtest (element-state focus) clairn.css:+state-focus-visible+)))
       (setf (element-state focus) (logior (element-state focus) clairn.css:+state-focus-visible+))
-      (when (in-main-document-p focus) (invalidate :state focus)))))
+      (when (in-main-document-p focus) (invalidate :state focus :focus)))))
 
 (defun focus-element (window element)
   (with-window (window) (focus-if-focusable element)))
@@ -1214,7 +1214,7 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
     (dolist (e chain)
       (setf (element-state e) (logior (element-state e) clairn.css:+state-active+)))
     (setf (wdata :active-chain window) chain)
-    (when chain (invalidate :state target))))
+    (dolist (e chain) (invalidate :state e :active))))
 
 (defun clear-active-chain (window)
   (let ((chain (wdata :active-chain window)))
@@ -1222,7 +1222,8 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
       (dolist (e chain)
         (setf (element-state e) (logandc2 (element-state e) clairn.css:+state-active+)))
       (setf (wdata :active-chain window) nil)
-      (when (connected-p (first chain)) (invalidate :state (first chain))))))
+      (dolist (e chain)
+        (when (connected-p e) (invalidate :state e :active))))))
 
 (defun choose-option (select option)
   "The user chooses OPTION of SELECT: input and change when it is another one."
@@ -1416,23 +1417,16 @@ into it or leaves it).  True when the hover state of an element changed."
           (dolist (e old-chain)
             (unless (member e new-chain)
               (setf (element-state e) (logandc2 (element-state e) clairn.css:+state-hover+))
-              (setf changed t)))
+              (push e changed)))
           (dolist (e new-chain)
             (unless (logtest (element-state e) clairn.css:+state-hover+)
               (setf (element-state e) (logior (element-state e) clairn.css:+state-hover+))
-              (setf changed t)))
+              (push e changed)))
           (setf (wdata :hover window) new)
-          (when changed
-            ;; the topmost element of each branch whose state changed
-            (flet ((top (chain other)
-                     (let ((top nil))
-                       (dolist (e chain top)
-                         (unless (member e other) (setf top e))))))
-              (let ((a (top old-chain new-chain)) (b (top new-chain old-chain)))
-                ;; (:hover: only that state changed, not the focus)
-                (when a (invalidate :state a :hover))
-                (when b (invalidate :state b :hover))
-                (unless (or a b) (invalidate :state (or new old) :hover)))))
+          ;; each element whose state changed (:hover: only that state
+          ;; changed, not the focus)
+          (dolist (e changed)
+            (when (connected-p e) (invalidate :state e :hover)))
           (flet ((boundary (type e related bubbles)
                    (dispatch-mouse-event window type e x y :related related :bubbles bubbles
                                                            :cancelable bubbles))

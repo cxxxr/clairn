@@ -361,10 +361,15 @@ Second value: true when it is the placeholder."
          (concat (counter-text ordinal type) "、"))
         (t (concat (counter-text ordinal type) ". "))))
 
-(defun list-item-ordinal (element)
-  "The number of the list item ELEMENT in its list."
-  (let* ((list (node-parent element))
-         (reversed (and (html-element-named list "ol")
+(defvar *list-ordinals* nil
+  "During a layout (LAYOUT-DOCUMENT, RELAYOUT-PARTS), a hash table: list
+element -> hash table of its items -> their numbers, computed once for all
+the items of the list (each item scanning those before it is quadratic).")
+
+(defun list-ordinals (list)
+  "A hash table: the list items of LIST (the children whose display is
+list-item) -> their numbers."
+  (let* ((reversed (and (html-element-named list "ol")
                         (clairn.dom:has-attribute list "reversed")))
          (items (and (element-p list)
                      (remove-if-not
@@ -375,14 +380,30 @@ Second value: true when it is the placeholder."
          (start (let ((v (and (html-element-named list "ol") (get-attribute list "start"))))
                   (or (and v (parse-integer v :junk-allowed t))
                       (if reversed (length items) 1))))
-         (value start))
-    (dolist (item items value)
+         (value start)
+         (table (make-hash-table :test 'eq)))
+    (dolist (item items (progn (setf (gethash :end table) value) table))
       (let ((explicit (and (html-element-named item "li")
                            (let ((v (get-attribute item "value")))
                              (and v (parse-integer v :junk-allowed t))))))
         (when explicit (setf value explicit))
-        (when (eq item element) (return value))
+        (setf (gethash item table) value)
         (if reversed (decf value) (incf value))))))
+
+(defun list-item-ordinal (element)
+  "The number of the list item ELEMENT in its list."
+  (let* ((list (node-parent element))
+         (table (if *list-ordinals*
+                    (or (gethash list *list-ordinals*)
+                        (setf (gethash list *list-ordinals*) (list-ordinals list)))
+                    (list-ordinals list))))
+    ;; (not a list item: the number after the last one)
+    (or (gethash element table) (gethash :end table))))
+
+(defun marker-ordinal-p (type)
+  "True when a marker of list-style-type TYPE shows the number of its item."
+  (not (or (stringp type) (eq type :none)
+           (member type '(:disc :circle :square :disclosure-closed :disclosure-open)))))
 
 ;;; ---- generated content
 
@@ -804,8 +825,10 @@ to PARENT."
                                              (pseudo-style *engine* element :marker))
                                         (anonymous-style style)))
                       (image (sref style +list-style-image+))
-                      (text (marker-text (sref style +list-style-type+)
-                                         (list-item-ordinal element))))
+                      (text (let ((type (sref style +list-style-type+)))
+                              (marker-text type (if (marker-ordinal-p type)
+                                                    (list-item-ordinal element)
+                                                    1)))))
                  (declare (ignorable image))
                  (when (and text (plusp (length text)))
                    (let ((marker (make-box :marker element marker-style :marker)))

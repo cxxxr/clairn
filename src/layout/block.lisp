@@ -1947,6 +1947,7 @@ the page."
          (*quote-depth* 0)
          (*quotes-used* nil)
          (*counters-used* nil)
+         (*list-ordinals* (make-hash-table :test 'eq))
          (*floats-placed* nil)
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
          (*focused-field* nil)
@@ -2370,7 +2371,8 @@ done; else NIL."
       (unless (and (lay-out-positioned new)
                    (not *floats-placed*) (not *quotes-used*) (not *counters-used*))
         (return-from relayout-positioned nil))
-      (forget-computed-around parent)
+      (replace-scrollers parent old new)
+      (forget-computed-around parent :scrollers nil)
       t)))
 
 (defun placed-by-insets-p (style)
@@ -2427,7 +2429,8 @@ box (laid out), remove those of the others, and return true.  Else NIL
         (return-from positioned-children-change nil))
       (dolist (b gone)
         (forget-box-elements b)
-        (setf (box-children box) (remove b (box-children box))))
+        (setf (box-children box) (remove b (box-children box)))
+        (replace-scrollers box b nil))
       (dolist (child (reverse came))
         (let ((temporary (make-box :block nil (box-style box))))
           (build-element temporary child)
@@ -2459,8 +2462,9 @@ box (laid out), remove those of the others, and return true.  Else NIL
                   (getf (box-plist new) :static-y) 0d0
                   (getf (box-plist new) :static-right) nil)
             (unless (lay-out-positioned new)
-              (return-from positioned-children-change nil)))))
-      (forget-computed-around box)
+              (return-from positioned-children-change nil))
+            (replace-scrollers box nil new))))
+      (forget-computed-around box :scrollers nil)
       t)))
 
 (defun positioned-children-change-possible-p (element)
@@ -2570,8 +2574,7 @@ takes its place.  True when done; :OUTER when it does not take its place
         (return-from relayout-part nil))
       (when *focused-field*
         (reveal-focused-field *focused-field*))
-      (when (or (scroller-inside-p old) (scroller-inside-p new))
-        (forget-scrollers parent))
+      (replace-scrollers parent old new)
       ;; (no layer in OLD or NEW: the layers around stay; the extents of
       ;; the boxes around stay when NEW reaches as far as OLD did)
       (let ((layers (not (and (subtree-without-layers-p old)
@@ -2583,12 +2586,12 @@ takes its place.  True when done; :OUTER when it does not take its place
                       (dolist (key '(:hit-extent :hit-index :scroll-extent))
                         (remf (box-plist parent) key))
                       (equal container-done (multiple-value-list (box-hit-extent parent)))))
-               (forget-computed-around parent :layers layers :extents nil))
+               (forget-computed-around parent :layers layers :extents nil :scrollers nil))
               ((or moved container-item (not (same-extent-p old new)))
-               (forget-computed-around parent :layers layers))
+               (forget-computed-around parent :layers layers :scrollers nil))
               (t
                (forget-computed-around parent :layers layers :extents nil
-                                              :replaced (cons old new)))))
+                                              :replaced (cons old new) :scrollers nil))))
       t)))
 
 (defun same-extent-p (old new)
@@ -2596,11 +2599,33 @@ takes its place.  True when done; :OUTER when it does not take its place
     (multiple-value-bind (a1 b1 c1 d1) (box-hit-extent new)
       (and (= a0 a1) (= b0 b1) (= c0 c1) (= d0 d1)))))
 
-(defun scroller-inside-p (box)
-  "True when there is a scroll container in the subtree of BOX."
-  (do-boxes (b box)
-    (when (box-scrollable-p b) (return-from scroller-inside-p t)))
-  nil)
+(defun subtree-scrollers (box)
+  "The scroll containers in the subtree of BOX (NIL: none), in tree order."
+  (let ((list '()))
+    (when box
+      (do-boxes (b box)
+        (when (box-scrollable-p b) (push b list))))
+    (nreverse list)))
+
+(defun replace-scrollers (parent old new)
+  "NEW took the place of OLD, a child of PARENT (either may be NIL: one
+went or came): the scroll containers of the page that were found (in
+the plist of the viewport, :scrollers) are those of OLD's subtree
+replaced with those of NEW's."
+  (let ((old-list (subtree-scrollers old))
+        (new-list (subtree-scrollers new)))
+    (when (or old-list new-list)
+      (do ((b parent (box-parent b)))
+          ((null b))
+        (when (eq (box-kind b) :viewport)
+          (let ((cached (getf (box-plist b) :scrollers)))
+            (when cached
+              (let ((gone (make-hash-table :test 'eq)))
+                (dolist (s old-list) (setf (gethash s gone) t))
+                (setf (getf (box-plist b) :scrollers)
+                      (cons (car cached)
+                            (append (remove-if (lambda (s) (gethash s gone)) (cdr cached))
+                                    new-list)))))))))))
 
 (defun forget-scrollers (box)
   "The scroll containers of the page of BOX may be others."
@@ -2609,12 +2634,14 @@ takes its place.  True when done; :OUTER when it does not take its place
     (when (eq (box-kind b) :viewport)
       (remf (box-plist b) :scrollers))))
 
-(defun forget-computed-around (box &key (layers t) (extents t) replaced)
+(defun forget-computed-around (box &key (layers t) (extents t) replaced (scrollers layers))
   "What was computed once from the boxes around BOX and BOX's (its subtree
 changed): the items they painted, their extents (unless EXTENTS is NIL),
-the layers of their stacking contexts (unless LAYERS is NIL).  REPLACED:
-(old . new), the child of BOX that NEW replaced (where it is indexed)."
-  (when layers (forget-scrollers box))
+the layers of their stacking contexts (unless LAYERS is NIL), the scroll
+containers of the page (unless SCROLLERS is NIL: the caller keeps them
+right).  REPLACED: (old . new), the child of BOX that NEW replaced (where
+it is indexed)."
+  (when scrollers (forget-scrollers box))
   (do ((b box (box-parent b)))
       ((null b))
     (remf (box-plist b) :paint-kept)
@@ -2624,6 +2651,7 @@ the layers of their stacking contexts (unless LAYERS is NIL).  REPLACED:
       (remf (box-plist b) :hit-index))
     (when layers
       (remf (box-plist b) :layer-lists)
+      (remf (box-plist b) :no-stacking-layers)
       (remf (box-plist b) :scroll-layer-ok)
       (remf (box-plist b) :no-layers)))
   (when (and replaced (not extents))
@@ -2687,6 +2715,7 @@ laid out again (LAYOUT-DOCUMENT)."
               (*quote-depth* 0)
               (*quotes-used* nil)
               (*counters-used* nil)
+              (*list-ordinals* (make-hash-table :test 'eq))
               (*floats-placed* nil)
               (*quirks* nil)
               (*in-vertical-layout* nil)
