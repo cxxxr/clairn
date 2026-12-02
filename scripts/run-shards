@@ -1,0 +1,34 @@
+#!/bin/sh
+# Run a program of the tests in JOBS processes side by side:
+#   scripts/run-shards JOBS COMMAND...
+# Each gets CLAIRN_TEST_SHARD=I/JOBS (clairn.test:run-tests-and-exit then
+# runs every JOBS-th test from the I-th) and a TMPDIR of its own (the
+# processes start from the same random state, and the tests name their
+# temporary files with it).  The output is theirs one after the other; the
+# last line adds up their counts.  The status is 0 when every test passed.
+jobs=$1; shift
+dir=$(mktemp -d "${TMPDIR:-/tmp}/clairn-test-XXXXXX") || exit 1
+trap 'rm -rf "$dir"' EXIT
+i=0
+while [ $i -lt "$jobs" ]; do
+  mkdir "$dir/tmp-$i"
+  CLAIRN_TEST_SHARD="$i/$jobs" TMPDIR="$dir/tmp-$i" "$@" > "$dir/$i.out" 2>&1 &
+  i=$((i + 1))
+done
+status=0
+wait || status=1
+counts='^[0-9]* tests, [0-9]* checks, [0-9]* failures$'
+i=0; tests=0; checks=0; failures=0
+while [ $i -lt "$jobs" ]; do
+  grep -v "$counts" "$dir/$i.out"
+  line=$(grep "$counts" "$dir/$i.out" | tail -1)
+  if [ -z "$line" ]; then
+    echo "  CRASH: shard $i of $jobs ended without its counts"; failures=$((failures + 1))
+  else
+    set -- $line
+    tests=$((tests + $1)); checks=$((checks + $3)); failures=$((failures + $5))
+  fi
+  i=$((i + 1))
+done
+echo "$tests tests, $checks checks, $failures failures"
+[ "$failures" -eq 0 ] && [ $status -eq 0 ]

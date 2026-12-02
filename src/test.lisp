@@ -57,5 +57,25 @@ from 0): scripts/test-sbcl runs the shards in processes side by side."
   #+clysm-native (progn (finish-output) (sys::%exit code))
   #-(or sbcl clysm) (error "exit ~D" code))
 
+(defun shard-variable ()
+  "The value of CLAIRN_TEST_SHARD, or NIL."
+  #+sbcl (sb-ext:posix-getenv "CLAIRN_TEST_SHARD")
+  #+(and clysm (not clysm-native))
+  (let ((value (js:get (js:get (js:global "process") "env") "CLAIRN_TEST_SHARD")))
+    (and (stringp value) value))
+  #+clysm-native (sys::%getenv "CLAIRN_TEST_SHARD")
+  #-(or sbcl clysm) nil)
+
+(defun environment-shard ()
+  "The shard of the tests this process runs, from CLAIRN_TEST_SHARD (\"I/N\",
+set by scripts/run-shards): (values I N), or NIL."
+  (let* ((text (shard-variable))
+         (slash (and text (position #\/ text))))
+    (when slash
+      (values (parse-integer text :end slash) (parse-integer text :start (1+ slash))))))
+
 (defun run-tests-and-exit (&rest args)
+  (multiple-value-bind (shard shards) (environment-shard)
+    (when (and shards (not (getf args :shards)))
+      (setf args (list* :shard shard :shards shards args))))
   (exit (if (apply #'run-tests args) 0 1)))
