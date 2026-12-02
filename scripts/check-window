@@ -9,7 +9,7 @@ mkdir -p "$out"
 [ $# = 0 ] && set -- sbcl clysm
 for impl in "$@"; do
   echo "== $impl"
-  steps="shot $out/$impl-1-top.png; wheel 2; wait 300; shot $out/$impl-2-scrolled.png; click 450 422; wait 300; shot $out/$impl-3-article.png; key left alt; wait 300; shot $out/$impl-4-back.png"
+  steps="shot $out/$impl-1-top.png; wheel 2; wait 300; shot $out/$impl-2-scrolled.png; click 500 396; wait 300; shot $out/$impl-3-article.png; key left alt; wait 300; shot $out/$impl-4-back.png"
   if [ "$impl" != clysm ]; then
     SDL_VIDEO_DRIVER="${SDL_VIDEO_DRIVER:-${SDL_VIDEODRIVER:-dummy}}" CLAIRN_WINDOW_TEST="$steps" "$here/clairn-$impl" open https://text.npr.org/
   else
