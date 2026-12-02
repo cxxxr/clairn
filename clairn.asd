@@ -371,4 +371,5 @@
   :depends-on ("clairn/ui-backend" "clairn/core")
   :pathname "tests/ui-backend/"
   :serial t
-  :components ((:file "backend")))
+  :components ((:file "backend")
+               (:file "lifecycle")))

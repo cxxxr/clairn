@@ -23,7 +23,8 @@
                 #:browser-height)
   (:export #:clairn-backend #:backend-browser #:backend-window #:backend-document
            #:backend-flush-requested #:backend-title #:backend-take-title
-           #:backend-errors #:backend-root))
+           #:backend-errors #:backend-root #:backend-ended #:backend-main-interface
+           #:apply-window-options))
 
 (in-package :clairn-ui/backend)
 
@@ -37,7 +38,12 @@
    ;; the clipboard when the platform has none
    (clipboard :initform nil :accessor backend-clipboard)
    ;; the messages of the errors that no restart was chosen for, newest first
-   (errors :initform '() :accessor backend-errors))
+   (errors :initform '() :accessor backend-errors)
+   ;; true when the application has ended (UI:QUIT-APPLICATION): the window closes
+   (ended :initform nil :accessor backend-ended)
+   ;; the main interface (UI:INTERFACE-DISPLAYED), whose size, minimum size
+   ;; and icon the window has
+   (main-interface :initform nil :accessor backend-main-interface))
   (:documentation "The backend of clysm's ui whose display is the document of
 a Clairn BROWSER."))
 
@@ -300,9 +306,101 @@ keyword in lower case.")
 
 (defmethod ui:choose-file ((backend clairn-backend) continuation &key accept)
   (declare (ignore accept))
-  ;; (no file dialog yet)
-  (ui:with-error-dialog (funcall continuation nil nil))
+  (ui:choose-file-name backend
+                       (lambda (path)
+                         (funcall continuation path (and path (ui:read-file path))))
+                       :operation :open)
   nil)
+
+;;; ---- the window of the application: its end, its size and icon, the
+;;; dialogs of the system for files
+
+(defmethod ui:end-application ((backend clairn-backend))
+  ;; (the window loop sees it after the event: RUN-APPLICATION)
+  (setf (backend-ended backend) t))
+
+(defmethod ui:interface-displayed ((backend clairn-backend) interface container)
+  ;; the interface shown in the page ("#app" or the body) is the main one
+  (when (member container '(nil "#app" "body") :test #'equal)
+    (setf (backend-main-interface backend) interface)
+    (apply-window-options backend)
+    t))
+
+(defun apply-window-options (backend)
+  "Give the window (if it is open) the size, minimum size and icon of the
+main interface of BACKEND.  (Called again when the window opens.)"
+  (let ((interface (backend-main-interface backend)))
+    (when (and interface (clairn.platform:window-open-p))
+      (let ((width (ui:interface-best-width interface))
+            (height (ui:interface-best-height interface))
+            (min-width (ui:pane-min-width interface))
+            (min-height (ui:pane-min-height interface))
+            (icon (ui:interface-icon interface)))
+        (when (and (integerp width) (integerp height))
+          (clairn.platform:set-window-size width height))
+        (when (or (integerp min-width) (integerp min-height))
+          (clairn.platform:set-window-minimum-size (if (integerp min-width) min-width 0)
+                                                   (if (integerp min-height) min-height 0)))
+        (when icon
+          (let ((octets (handler-case (clairn.platform:read-file-octets (namestring icon))
+                          (error () nil))))
+            (unless (and octets (clairn.platform:set-window-icon octets))
+              (format *error-output* "~&; ui: no icon from ~A~%" icon))))))))
+
+(defun file-dialog-filters (filters)
+  ;; (name extension...): the extensions without their dot
+  (mapcar (lambda (filter)
+            (cons (first filter)
+                  (mapcar (lambda (extension)
+                            (string-left-trim "." (string extension)))
+                          (rest filter))))
+          filters))
+
+(defmethod ui:choose-file-name ((backend clairn-backend) continuation
+                                &key operation title filters directory default-name many)
+  ;; the dialog of the system (SDL's: on Linux the desktop portal), else
+  ;; (CLAIRN_FILE_DIALOG=builtin, or no portal) a dialog that asks for the path
+  (flet ((answer (value)
+           (let ((ui:*backend* backend))
+             (ui:with-error-dialog (funcall continuation value))))
+         (ask ()
+           (let ((ui:*backend* backend))
+             (ui:prompt-for-file-name :continuation continuation :operation operation :title title
+                                      :directory directory :default-name default-name :many many))))
+    (let* ((dir (and directory (plusp (length directory))
+                     (if (clairn.util:string-suffix-p "/" directory)
+                         directory
+                         (clairn.util:concat directory "/"))))
+           (location (if (and (eq operation :save) default-name)
+                         (clairn.util:concat (or dir "") default-name)
+                         dir)))
+      (unless (and (not (equal (clairn.platform:getenv "CLAIRN_FILE_DIALOG") "builtin"))
+                   (clairn.platform:show-file-dialog
+                    (ecase operation (:open :open) (:save :save) (:directory :directory))
+                    (lambda (paths)
+                      (if (eq (first paths) :error)
+                          (progn
+                            (format *error-output* "~&; ui: no file dialog of the system: ~A~%"
+                                    (second paths))
+                            (ask))
+                          (answer (if many paths (first paths)))))
+                    :title title :filters (file-dialog-filters filters)
+                    :location location :many many))
+        (ask))))
+  nil)
+
+;;; ---- files: UTF-8
+
+(defmethod ui:backend-read-file ((backend clairn-backend) path)
+  (and (clairn.platform:file-exists-p path)
+       (handler-case (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets path))
+         (error () nil))))
+
+(defmethod ui:backend-write-file ((backend clairn-backend) path text)
+  (handler-case
+      (progn (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text))
+             nil)
+    (error (e) (princ-to-string e))))
 
 ;;; ---- errors
 

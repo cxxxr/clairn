@@ -17,7 +17,8 @@
   (:use :cl)
   (:import-from :clairn-ui/backend
                 #:clairn-backend #:backend-browser #:backend-flush-requested
-                #:backend-take-title)
+                #:backend-take-title #:backend-ended #:backend-main-interface
+                #:apply-window-options)
   (:import-from :clairn.browser
                 #:make-browser #:browser-show-document #:browser-set-app-sheets
                 #:browser-page-event #:browser-settle #:browser-draw #:browser-resize
@@ -252,7 +253,14 @@ called with UI:*BACKEND* the backend (or NIL), mounts it (into the body:
 the APPLICATION to show, made by MAKE-APPLICATION before (else one of
 WIDTH x HEIGHT with SHEETS).  Handle the events of the window until it is
 closed.  The APPLICATION."
-  (let ((given application))
+  (let* ((given application)
+         ;; the size of the main interface displayed before (INSTALL-APPLICATION)
+         (main (and given (backend-main-interface (application-backend given))))
+         (width (or (and main (integerp (ui:interface-best-width main)) (ui:interface-best-width main))
+                    width))
+         (height (or (and main (integerp (ui:interface-best-height main))
+                          (ui:interface-best-height main))
+                     height)))
     (clairn.platform:run-window
      (lambda (event canvas)
        (cond
@@ -271,16 +279,27 @@ closed.  The APPLICATION."
           (application-draw application canvas)
           (let ((new-title (backend-take-title (application-backend application))))
             (clairn.platform:set-window-title (or new-title title)))
+          (apply-window-options (application-backend application))
           ;; (the ticks of what polls: asked before the window was open)
           (when *pollers* (clairn.platform:schedule-tick 16))
-          t)
+          (if (backend-ended (application-backend application)) :quit t))
          ((eq (first event) :quit) :quit)
          (t
-          (let ((changed (application-event application event canvas)))
+          (let ((changed (if (eq (first event) :close-requested)
+                             ;; the close button of the window: the application
+                             ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
+                             (with-application (application)
+                               (ui:with-error-dialog (ui:quit-application :confirm t))
+                               (when (application-flush application)
+                                 (application-draw application canvas)
+                                 t))
+                             (application-event application event canvas))))
             (let ((new-title (backend-take-title (application-backend application))))
               (when new-title (clairn.platform:set-window-title new-title)))
-            (and changed t)))))
-     :title title :width width :height height)
+            (if (backend-ended (application-backend application))
+                :quit
+                (and changed t))))))
+     :title title :width width :height height :confirm-close t)
     (when application (write-frame-log application))
     application))
 

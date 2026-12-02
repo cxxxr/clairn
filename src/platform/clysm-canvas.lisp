@@ -1278,12 +1278,35 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
   (list (and (js:get e "ctrlKey") t) (and (js:get e "shiftKey") t)
         (and (js:get e "altKey") t) (and (js:get e "metaKey") t)))
 
-(defun run-window (handler &key (title "Clairn") (width 1280) (height 800))
+(defun window-open-p ()
+  "(the window of the Electron shell: no size, icon or dialog of its own here)"
+  nil)
+
+(defun set-window-size (width height)
+  "(the window of the Electron shell keeps its size)"
+  (declare (ignore width height))
+  nil)
+
+(defun set-window-minimum-size (width height)
+  (declare (ignore width height))
+  nil)
+
+(defun set-window-icon (octets)
+  (declare (ignore octets))
+  nil)
+
+(defun show-file-dialog (kind continuation &key title filters location many)
+  "(the Electron shell has no dialog here: NIL, CONTINUATION is not called)"
+  (declare (ignore kind continuation title filters location many))
+  nil)
+
+(defun run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)
   "Show the window of the Electron shell and call HANDLER with each event
 and the canvas to draw on: (funcall handler event canvas).  The first
 event is (:init).  When HANDLER returns :QUIT the window closes.  Returns
-when the window is closed."
-  (declare (ignorable width height))
+when the window is closed.  (CONFIRM-CLOSE: the shell closes its window
+without asking.)"
+  (declare (ignorable width height confirm-close))
   (let* ((host (or (host) (error "RUN-WINDOW needs the Electron shell (scripts/clairn-clysm open)")))
          (window (js:global "window"))
          (screen (js:get host "screen"))
