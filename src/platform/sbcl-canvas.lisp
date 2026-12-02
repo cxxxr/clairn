@@ -575,7 +575,12 @@ left out (a border ring, or the box that casts a shadow)."
                 (multiple-value-setq (itl itr ibr ibl) (clamp-radii jw jh jradii)))))
           (let ((solid (logior (ash r 16) (ash g 8) b))
                 (rmax (max rtl rtr rbr rbl))
-                (inside-alpha (round opacity)))
+                (inside-alpha (round opacity))
+                ;; the alpha of each column in the rows where it depends
+                ;; on the column only (-1 until known): where INNER
+                ;; leaves out what is inside it, and where it does not
+                ;; reach (or there is none)
+                (cols-in nil) (cols-out nil))
             (declare (type (unsigned-byte 24) solid) (double-float rmax)
                      (type (integer 0 255) inside-alpha))
             (flet ((put (index alpha)
@@ -627,8 +632,30 @@ left out (a border ring, or the box that casts a shadow)."
                          ;; (where both distances are those of the row, the
                          ;; alpha is the same along it: kept for each half
                          ;; of each rectangle, -1 until known)
-                         (let ((same-ll -1) (same-lr -1) (same-rl -1) (same-rr -1))
-                           (declare (fixnum same-ll same-lr same-rl same-rr))
+                         (let ((same-ll -1) (same-lr -1) (same-rl -1) (same-rr -1)
+                               ;; (away from the corners, where the cover
+                               ;; that the distance to the row gives is 1,
+                               ;; the distance that counts is that to the
+                               ;; column, the same in each such row: the
+                               ;; alpha of a column is too.  So with
+                               ;; INNER, where its cover that the row gives
+                               ;; is 0, or 1 at least half a px past it)
+                               (cols
+                                 (when (and (<= lq 0d0) (<= rq 0d0)
+                                            (>= (- 0.5d0 (/ (- lq lr) soft)) 1d0)
+                                            (>= (- 0.5d0 (/ (- rq rr) soft)) 1d0))
+                                   (flet ((cols () (make-array (- x1 x0) :element-type 'fixnum
+                                                                         :initial-element -1)))
+                                     (cond ((or (not has-inner)
+                                                (and (> ilq 0d0) (> irq 0d0)
+                                                     (>= (- ilq ilr) 0.5d0) (>= (- irq irr) 0.5d0)))
+                                            (or cols-out (setf cols-out (cols))))
+                                           ((and (<= ilq 0d0) (<= irq 0d0)
+                                                 (<= (- ilq ilr) -0.5d0) (<= (- irq irr) -0.5d0))
+                                            (or cols-in (setf cols-in (cols))))
+                                           (t nil))))))
+                           (declare (fixnum same-ll same-lr same-rl same-rr)
+                                    (type (or null (simple-array fixnum (*))) cols))
                          (flet ((edge (px)
                                   (declare (fixnum px))
                                   (let* ((fx (+ px 0.5d0))
@@ -641,11 +668,12 @@ left out (a border ring, or the box that casts a shadow)."
                                          (ir (if ileft ilr irr)) (iqy (if ileft ilq irq))
                                          (isame (or (not has-inner)
                                                     (<= (- (abs idx) (- ihw ir)) (min iqy 0d0))))
-                                         (known (if (and same isame)
-                                                    (if left
-                                                        (if ileft same-ll same-lr)
-                                                        (if ileft same-rl same-rr))
-                                                    -1)))
+                                         (known (cond (cols (aref cols (- px x0)))
+                                                      ((and same isame)
+                                                       (if left
+                                                           (if ileft same-ll same-lr)
+                                                           (if ileft same-rl same-rr)))
+                                                      (t -1))))
                                     (declare (double-float fx dx r qy idx ir iqy) (fixnum known))
                                     (if (>= known 0)
                                         (put (+ (* py width) px) known)
@@ -668,6 +696,7 @@ left out (a border ring, or the box that casts a shadow)."
                                           (when (plusp coverage)
                                             (setf alpha (round (* coverage opacity)))
                                             (put (+ (* py width) px) alpha))
+                                          (when cols (setf (aref cols (- px x0)) alpha))
                                           (when (and same isame)
                                             (if left
                                                 (if ileft (setf same-ll alpha) (setf same-lr alpha))
