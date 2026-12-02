@@ -439,6 +439,9 @@ the global object, else NIL."
         ((node-p data) (wrap data))
         ((window-p data) (window-js data))
         ((target-p data) (or (target-js data) :null))
+        ;; (an object of JavaScript that a DOM method gave: DOM-PROPERTY
+        ;; reads it, as the rect of getBoundingClientRect)
+        ((clairn.js::js-object-p data) data)
         (t :null)))
 
 ;;; ---- DOMException

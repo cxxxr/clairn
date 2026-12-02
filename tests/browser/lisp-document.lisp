@@ -160,3 +160,17 @@
     (is-equal "" (clairn.dom:get-attribute dialog "open"))
     (clairn.script:dom-call window dialog "close")
     (is-equal nil (clairn.dom:get-attribute dialog "open"))))
+
+#-(and clysm (not clysm-native))
+(deftest lisp-reads-the-objects-that-dom-methods-give
+  ;; (the rect of getBoundingClientRect, read with DOM-PROPERTY)
+  (let* ((browser (lisp-browser "body { margin: 0 } #a { margin: 10px; width: 50px; height: 20px }"))
+         (div (add-box browser "a"))
+         (window (browser-window-of-page browser)))
+    (browser-settle browser)
+    (let ((rect (clairn.script:dom-call window div "getBoundingClientRect")))
+      (is rect)
+      (is-equal 10 (clairn.script:dom-property window rect "x"))
+      (is-equal 10 (clairn.script:dom-property window rect "y"))
+      (is-equal 50 (clairn.script:dom-property window rect "width"))
+      (is-equal 20 (clairn.script:dom-property window rect "height")))))
