@@ -13,7 +13,7 @@
                 #:+outline-width+ #:+outline-style+ #:+outline-color+ #:+outline-offset+)
   (:import-from :clairn/css/vars #:same-style-p)
   (:import-from :clairn/css/syntax #:style-rule-declarations #:decl-name)
-  (:import-from :clairn/css/cascade #:*matched-cache* #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
+  (:import-from :clairn/css/cascade #:*matched-cache* #:*sibling-matches* #:shared-matching-entries #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
                 #:engine-generation #:engine-root-font-size #:*starting-style* #:*before-change-style* #:ensure-index
                 #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
                 #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
@@ -56,7 +56,7 @@ for tests and measurements of what a change restyles.")
          (parent-style (or (and slotted (assigned-slot-style parent element))
                            (details-content-style engine parent element)
                            parent-style))
-         (entries (append (matching-entries index element)
+         (entries (append (shared-matching-entries index element)
                           ;; :host rules of its own shadow tree, ::slotted() rules
                           ;; of the shadow tree of its parent
                           (and (element-shadow-root element)
@@ -308,7 +308,8 @@ descendants of display:none elements get no style."
   (let* ((document (engine-document engine))
          (root (clairn.dom:document-element document))
          (*ancestor-filters* (make-ancestor-filters))
-         (*matched-cache* (list '())))
+         (*matched-cache* (list '()))
+         (*sibling-matches* (list '())))
     (when root
       (let ((node root))
         (loop while node
@@ -344,7 +345,8 @@ from the host and see only the rules of their own tree."
   (let ((node (clairn.dom:node-first-child shadow-root))
         (*shadow-scope-index* (shadow-root-index engine shadow-root))
         (*shadow-host* (clairn.dom:document-fragment-host shadow-root))
-        (*ancestor-filters* nil))
+        (*ancestor-filters* nil)
+        (*sibling-matches* (list '())))
     (setf *ancestor-filters* (make-ancestor-filters))
     (loop while node
           do (let ((skip nil))
@@ -385,6 +387,7 @@ changed (what changed is seen by ELEMENT's own selectors only)."
          (*shadow-host* host)
          (*ancestor-filters* (make-ancestor-filters))
          (*matched-cache* (or *matched-cache* (list '())))
+         (*sibling-matches* (list '()))
          (rem (engine-root-font-size engine))
          (node element))
     (flet ((parent-style-of (node)

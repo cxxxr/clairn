@@ -2311,7 +2311,9 @@ the template TT: the height of the content, or NIL when it does not fit."
                  (let ((height (layout-inline-content-1 box content-width definite-height
                                                         fctx cx cy)))
                    (unless (tt-line tt)
-                     (note-text-template tt box text content-width height))
+                     (note-text-template tt box text content-width height)
+                     (when (tt-line tt)
+                       (setf *last-template* (cons box tt))))
                    height))
                 (*verify-inline-templates*
                  (let ((copied (inline-content-state box))
@@ -2320,8 +2322,10 @@ the template TT: the height of the content, or NIL when it does not fit."
                    (unless (and (eql full height) (equalp copied (inline-content-state box)))
                      (error "The line of ~S made from a template differs: ~S instead of ~S"
                             box copied (inline-content-state box)))
+                   (setf *last-template* (cons box tt))
                    full))
-                (t height)))
+                (t (setf *last-template* (cons box tt))
+                   height)))
         (layout-inline-content-1 box content-width definite-height fctx cx cy))))
 
 (defun layout-inline-content-1 (box content-width definite-height fctx cx cy)

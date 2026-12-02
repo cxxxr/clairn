@@ -453,7 +453,15 @@ line</pre>last")
                   (30 20 70 50 (20 20 20 20) 1 0d0 nil)
                   (30.5 20.5 70 50 (0 5 20 35) 0.5 12.5d0 nil)
                   (5 5 110 70 (0 0 0 0) 1 0d0 (6 6 108 68 (0 0 0 0)))
-                  (40 30 10 10 (5 5 5 5) 1 3d0 (41 31 8 8 (4 4 4 4)))))
+                  (40 30 10 10 (5 5 5 5) 1 3d0 (41 31 8 8 (4 4 4 4)))
+                  ;; tall shadows: the columns of the rows away from the
+                  ;; corners (a box over the shadow, moved down; inside it)
+                  (30 22 80 70 (8 8 8 8) 0.3 16d0 (30 10 80 70 (8 8 8 8)))
+                  (25.5 12.25 90 76 (4 12 0 20) 0.6 10.5d0 (27 8 84 60 (6 10 3 0)))
+                  (20 10 100 80 (0 0 0 0) 1 7d0 (24 14 92 72 (0 0 0 0)))
+                  (20 10 100 80 (9 9 9 9) 0.8 5d0 (24.5 30.5 60 30 (12 12 12 12)))
+                  (35 15 70 75 (30 30 30 30) 0.5 20d0 nil)
+                  (12.75 9.5 110 82 (2 3 4 5) 1 2d0 nil)))
     (destructuring-bind (x y w h radii a blur inner) case
       (let ((fast (clairn.platform:make-canvas 140 100))
             (slow (clairn.platform:make-canvas 140 100)))
@@ -462,3 +470,125 @@ line</pre>last")
         (clairn.platform:canvas-fill-rounded-rect fast x y w h radii 10 20 30 a blur inner)
         (reference-rounded-rect slow x y w h radii 10 20 30 a blur inner)
         (is (equalp (clairn.platform:canvas-pixels fast) (clairn.platform:canvas-pixels slow)))))))
+
+(defparameter *repeat-sheet*
+  "body { margin: 0; font: 14px sans-serif }
+   ul { list-style: none; margin: 0; padding: 4px 0; width: 300px }
+   li { padding: 3px 12px }
+   .m li { margin: 6px 0 -2px }
+   .mh li { min-height: 30px }
+   .b li { border-top: 2px solid; border-left: 5px solid }
+   .ind li { text-indent: 20px }
+   .ctr li { text-align: center }
+   .dot { list-style: disc inside }
+   .dot2 { list-style: square outside }
+   .bef li::before { content: '> ' }
+   .wide li { white-space: normal }
+   .fl::before { content: ''; float: left; width: 40px; height: 50px }
+   .cl li:nth-child(3) { clear: both }
+   .ovf li { overflow: hidden }
+   .x { color: red; padding-left: 30px }
+   .h { height: 10px }
+   .pct li { width: 50% }
+   .ab li { margin: 0 auto; width: 120px }
+   .neg li { margin-top: -5px }
+   .emp li:empty { margin: 9px }
+   .fl.ovf::before { width: 60px; height: 200px }
+   .fl.cl::before { height: 20px }
+   .fl.cl li { clear: left }
+   .btn button { display: block; width: 100px; padding: 0 }
+   .btn button:nth-child(3) { padding: 9px 0 }")
+
+(defun repeat-lists-html ()
+  (with-output-to-string (out)
+    (dolist (class '("" "m" "mh" "b" "ind" "ctr" "dot" "dot2" "bef" "wide" "fl" "cl" "ovf"
+                     "pct" "ab" "neg" "emp" "fl ovf" "fl cl"))
+      (format out "<ul class='~A'>" class)
+      (loop for i below 12
+            do (format out "<li~A>~A</li>"
+                       (case i (4 " class=x") (6 " class=h") (t ""))
+                       (case i
+                         (2 "")
+                         (5 "a text much too long for the width of the list, which may wrap or not")
+                         (8 "two <b>words</b>")
+                         (t (format nil "item ~D" i)))))
+      (format out "</ul>"))
+    (format out "<div class=btn>~{<button>b ~D</button>~}</div>" '(1 2 3 4 5))))
+
+#-(and clysm (not clysm-native))
+(deftest repeated-blocks-are-laid-out-as-in-full
+  ;; a block like the block before it copies its layout (REPEAT-MODEL):
+  ;; the same rectangles as laying out every block in full, with margins
+  ;; that collapse, min-height, borders, markers, floats, clearance, BFCs,
+  ;; other classes, empty and wrapping items
+  (let* ((browser (editor-browser *repeat-sheet* (repeat-lists-html)))
+         (copied (page-snapshot browser))
+         (page (browser-page browser)))
+    (is (not (null (clairn.layout:element-rect (first-match browser "li")))))
+    (let ((clairn.layout::*repeat-blocks* nil))
+      (clairn.browser::note-layout-dirty page)
+      (browser-settle browser)
+      (is (equalp copied (page-snapshot browser))))
+    ;; and under *VERIFY-INLINE-TEMPLATES* (each copy compared with the
+    ;; full layout of its block: an error when they differ)
+    (let ((clairn.layout::*verify-inline-templates* t))
+      (clairn.browser::note-layout-dirty page)
+      (browser-settle browser)
+      (is (equalp copied (page-snapshot browser))))))
+
+#-(and clysm (not clysm-native))
+(deftest repeated-blocks-are-copied
+  ;; the items of a long list are copied, not laid out one by one
+  (let ((browser (editor-browser *repeat-sheet*
+                                (format nil "<ul>~{<li>command ~D</li>~}</ul>"
+                                        (loop for i below 100 collect i))))
+        (before clairn.layout::*repeated-blocks*))
+    (clairn.browser::note-layout-dirty (browser-page browser))
+    (browser-settle browser)
+    (is (>= (- clairn.layout::*repeated-blocks* before) 90))))
+
+;;; RENDER-ITEMS skips what is outside the clips open: what it draws is
+;;; what the canvas keeps of drawing everything.
+
+(defparameter *clip-page*
+  "<style>
+   body { margin: 0; font: 14px sans-serif }
+   .s { height: 120px; width: 200px; overflow: auto; margin: 10px; border: 2px solid }
+   .s p { margin: 0; line-height: 6px; font-size: 24px }
+   .h { overflow: hidden; height: 40px; width: 150px; position: relative }
+   .sh { box-shadow: 0 0 20px 4px rgb(0,0,80); margin: 30px; height: 20px }
+   .rot { transform: rotate(20deg); width: 80px; height: 30px; background: rgb(200,0,0) }
+   .big { font-size: 60px; line-height: 10px; font-style: italic }
+   .r { border-radius: 9px; background: rgb(0,150,0); height: 16px }
+   .hx { overflow: hidden; position: relative; width: 150px; height: 300px; margin-left: 100px }
+   .hx span { position: absolute; font: italic 60px serif; line-height: 60px }
+   </style>
+   <div class=s id=a>~{<p>line ~D gjÅ</p>~}<div class=sh>shadow</div><div class=rot>rot</div></div>
+   <div class=h><div class=big>Ågjy big</div><div style='margin-top: 50px' class=big>Åbelow</div>
+   <div class=r style='margin-top:-60px'></div></div>
+   <div class=s id=b style='overflow: hidden'><div class=sh>x</div>~{<p class=r>~D</p>~}</div>
+   <div class=hx>~:{<span style='top: ~Dpx; right: calc(100% + ~Dpx)'>ffy</span>~}</div>")
+
+#-(and clysm (not clysm-native))
+(deftest render-skips-what-clips-leave-out
+  (let* ((html (format nil *clip-page* (loop for i below 60 collect i) (loop for i below 30 collect i)
+                      (loop for i from 0 for d in '(1 2 3 4 6 8) collect (list (* i 45) d))))
+         (browser (make-browser :width 400 :height 400))
+         (document (clairn.html:parse-html html)))
+    (browser-show-document browser document)
+    (browser-settle browser)
+    (dolist (scroll '(0 37 155 400))
+      (dolist (id '("a" "b"))
+        (setf (getf (clairn.dom:node-plist (clairn.dom:get-element-by-id document id)) :scroll)
+              (cons 0d0 (coerce scroll 'double-float))))
+      (clairn.browser::note-layout-dirty (browser-page browser))
+      (browser-settle browser)
+      (let ((culled (clairn.platform:make-canvas 400 400))
+            (whole (clairn.platform:make-canvas 400 400))
+            (before clairn.paint::*culled-items*))
+        (clairn.browser:browser-draw browser culled)
+        (is (> clairn.paint::*culled-items* before))
+        (let ((clairn.paint::*cull-clipped* nil))
+          (clairn.browser:browser-draw browser whole))
+        (is (equalp (clairn.platform:canvas-pixels culled)
+                    (clairn.platform:canvas-pixels whole)))))))

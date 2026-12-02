@@ -21,7 +21,8 @@
   (:import-from :clairn/css/selector #:*quirks-mode* #:*shadow-host* #:csel #:copy-csel
                 #:csel-specificity #:csel-pseudo-element #:csel-part-names #:csel-part-tests
                 #:csel-part-pseudo-element #:csel-part-copies #:rule-selectors #:matches-csel-p
-                #:ancestor-filter #:ancestor-filter-admits-p #:csel-key)
+                #:ancestor-filter #:ancestor-filter-admits-p #:csel-key #:csel-subject-pure-p
+                #:*scope-element*)
   (:import-from :clairn/css/values #:dim-p #:dim-unit #:pct #:pct-p #:pct-value #:calc-p
                 #:calc-tree #:color #:color-p #:*url-referrer* #:*device-pixel-ratio*
                 #:resolve-scheme #:+black+ #:+white+ #:*base-url* #:parse-length #:*em* #:*rem*
@@ -67,7 +68,7 @@
            #:engine-root-font-size #:engine-generation #:engine-animations #:engine-animation-ids
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
            #:engine-scroll-progress #:engine-keyframes-cache #:*animated-custom-properties*
-           #:*matched-cache*
+           #:*matched-cache* #:*sibling-matches* #:shared-matching-entries
            #:make-style-engine #:engine-sheets #:engine-invalidate #:engine-set-author-sheets
            #:engine-set-viewport #:*starting-style* #:*before-change-style*
            #:stylesheet-import-rules #:ensure-index #:*shadow-scope-index* #:shadow-root-index
@@ -91,7 +92,8 @@
                              ; 4 author from outside the shadow tree (::part())
   (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
   (position 0 :type fixnum)  ; order of appearance
-  (shared nil))              ; true when it is under several keys of the index
+  (shared nil)               ; true when it is under several keys of the index
+  (pure :unknown))           ; CSEL-SUBJECT-PURE-P of its selector, once known
 
 (defconstant +unlayered+ 1000000)
 
@@ -515,17 +517,28 @@ one (and lose to them when important)."
 
 ;;; ---- matching
 
+(defun entry-subject-pure-p (entry)
+  (let ((pure (entry-pure entry)))
+    (if (eq pure :unknown)
+        (setf (entry-pure entry) (and (csel-subject-pure-p (entry-csel entry)) t))
+        pure)))
+
 (defun matching-entries (index element)
-  "The entries whose selector matches ELEMENT (any pseudo-element), unsorted."
-  (let ((result '()) (filter (ancestor-filter element)))
+  "The entries whose selector matches ELEMENT (any pseudo-element), unsorted.
+Second value: true when every entry that was tested is pure
+(CSEL-SUBJECT-PURE-P): an element with the same parent, name and attributes
+gets the same entries."
+  (let ((result '()) (filter (ancestor-filter element)) (pure t))
     (flet ((try (entries)
              (dolist (entry entries)
                (let ((csel (entry-csel entry)))
-                 (when (and (ancestor-filter-admits-p filter csel)
-                            (or (not (entry-shared entry))
-                                (not (member entry result :test #'eq)))
-                            (matches-csel-p csel element))
-                   (push entry result))))))
+                 (when (ancestor-filter-admits-p filter csel)
+                   (when (and pure (not (entry-subject-pure-p entry)))
+                     (setf pure nil))
+                   (when (and (or (not (entry-shared entry))
+                                  (not (member entry result :test #'eq)))
+                              (matches-csel-p csel element))
+                     (push entry result)))))))
       (declare (inline try))
       (let ((id (clairn.dom:element-id element)))
         (when id
@@ -548,7 +561,66 @@ one (and lose to them when important)."
       (when (and (index-root index) (clairn.dom:document-p (clairn.dom:node-parent element)))
         (try (index-root index)))
       (try (index-universal index)))
-    result))
+    (values result pure)))
+
+;;; ---- sharing the matched entries between siblings
+;;;
+;;; The items of a list (2,000 <li class="command">) have the same parent,
+;;; name and attributes.  When every rule that could match one of them is
+;;; pure (it looks at the element's name and attributes and at its
+;;; ancestors only, and the state bits: not at its siblings or children), the next one
+;;; matches the same rules: they are not matched again.  The records live
+;;; while a tree is styled (the tree does not change meanwhile).
+
+(defvar *sibling-matches* nil
+  "NIL, or a cons whose car is a list of the recent pure results, each a
+vector #(index parent element entries quirks shadow-host), while the styles
+of a tree are computed.")
+
+(defconstant +sibling-matches-size+ 4)
+
+(defun same-attributes-p (a b)
+  "True when the elements A and B have the same name, attributes and state
+(the bits of :hover ..., the marks of :popover-open and :modal)."
+  (and (eq (clairn.dom:element-local-name a) (clairn.dom:element-local-name b))
+       (= (clairn.dom:element-state a) (clairn.dom:element-state b))
+       (let ((pa (clairn.dom:node-plist a)) (pb (clairn.dom:node-plist b)))
+         (and (eq (and (getf pa :popover-open) t) (and (getf pb :popover-open) t))
+              (eq (and (getf pa :modal) t) (and (getf pb :modal) t))))
+       (eq (clairn.dom:element-namespace a) (clairn.dom:element-namespace b))
+       (equal (clairn.dom:element-prefix a) (clairn.dom:element-prefix b))
+       (let ((as (clairn.dom:element-attributes a)) (bs (clairn.dom:element-attributes b)))
+         (and (= (length as) (length bs))
+              (dolist (attr as t)
+                (let ((other (find (clairn.dom:attr-name attr) bs
+                                   :key #'clairn.dom:attr-name :test #'eq)))
+                  (unless (and other
+                               (eq (clairn.dom:attr-namespace attr)
+                                   (clairn.dom:attr-namespace other))
+                               (string= (clairn.dom:attr-value attr)
+                                        (clairn.dom:attr-value other)))
+                    (return nil))))))))
+
+(defun shared-matching-entries (index element)
+  "MATCHING-ENTRIES, or the entries of a sibling of ELEMENT with the same
+name and attributes when they were all pure (*SIBLING-MATCHES*)."
+  (let ((parent (clairn.dom:node-parent element)))
+    (if (or (null *sibling-matches*) (null parent) (eq element *shadow-host*)
+            *scope-element*)
+        (matching-entries index element)
+        (let ((records (car *sibling-matches*)))
+          (dolist (r records)
+            (when (and (eq (svref r 1) parent) (eq (svref r 0) index)
+                       (eq (svref r 4) *quirks-mode*) (eq (svref r 5) *shadow-host*)
+                       (same-attributes-p (svref r 2) element))
+              (return-from shared-matching-entries (svref r 3))))
+          (multiple-value-bind (entries pure) (matching-entries index element)
+            (when pure
+              (push (vector index parent element entries *quirks-mode* *shadow-host*) records)
+              (when (> (length records) +sibling-matches-size+)
+                (setf (cdr (nthcdr (1- +sibling-matches-size+) records)) nil))
+              (setf (car *sibling-matches*) records))
+            entries)))))
 
 (defun entry< (a b)
   (let ((oa (entry-origin a)) (ob (entry-origin b)))
