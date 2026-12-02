@@ -382,24 +382,206 @@ it goes.  True when the scroll position changed."
           (setf (getf (clairn.dom:node-plist (box-node box)) :scroll) (cons nx ny))
           t)))))
 
+;;; ---- where SCROLL-CONTAINER-AT can find something in a subtree
+;;;
+;;; The scroll reach of a box: a rectangle (relative to the origin it is
+;;; placed at: its border box, or for an inline box the origin of its
+;;; container's children) outside of which no scroll container of its
+;;; subtree is found, or NIL when none can be.  A box that clips reaches
+;;; its border box (when there is a scroll container in it or it is one);
+;;; one that does not, as far as its children do.  Kept on the box
+;;; (:scroll-reach) with the children that reach somewhere and their
+;;; rectangles, indexed by their tops when they go down as the lines of an
+;;; editor: what is at a point is then found without going over the page.
+;;;
+;;; Its position is in its parent's: a box that moves without a new layout
+;;; reaches everywhere in its parent's (position: sticky, moved when
+;;; scrolling), or its parents' are forgotten (FORGET-SCROLL-REACH: a
+;;; transform moved by RESTYLE-BOXES, a part laid out again).  A box that
+;;; does not clip but is scrolled (its scroll offset is kept on its element)
+;;; reaches everywhere when there is a scroll container in it.
+
+(defconstant +reach-far+ 1d300)
+
+(defun scroll-reach-leaf-p (box)
+  (member (box-kind box) '(:text :br)))
+
+(defun scroll-reach-moves-p (box)
+  "True when BOX can move in its parent without a new layout (sticky)."
+  (let ((style (box-style box)))
+    (and style (eq (sref style +position+) :sticky)
+         (not (member (box-kind box) '(:text :marker :inline :viewport))))))
+
+(defun scroll-reach-scrolled-p (box)
+  "True when the content of BOX, which does not clip, can be scrolled."
+  (or (getf (box-plist box) :no-clip)
+      (let ((node (box-node box)))
+        (and node (null (box-pseudo box)) (element-p node)
+             (getf (clairn.dom:node-plist node) :scroll)))))
+
+(defun ensure-scroll-reach (root)
+  "Compute the scroll reaches of ROOT and of the boxes under it that have
+none (those of the children first, with a stack)."
+  (let ((stack (list root)))
+    (loop while stack
+          do (let ((box (first stack)) (pending nil))
+               (if (getf (box-plist box) :scroll-reach)
+                   (pop stack)
+                   (progn
+                     (dolist (child (box-children box))
+                       (unless (or (scroll-reach-leaf-p child)
+                                   (getf (box-plist child) :scroll-reach))
+                         (push child stack)
+                         (setf pending t)))
+                     (unless pending
+                       (pop stack)
+                       (setf (getf (box-plist box) :scroll-reach)
+                             (make-scroll-reach box)))))))))
+
+(defun scroll-reach-entry (box)
+  "The cached scroll reach of BOX: #(reach kids rects tops bottoms)."
+  (or (getf (box-plist box) :scroll-reach)
+      (progn (ensure-scroll-reach box)
+             (getf (box-plist box) :scroll-reach))))
+
+(defun scroll-reach (box)
+  "NIL, or the scroll reach of BOX: #(x0 y0 x1 y1)."
+  (unless (scroll-reach-leaf-p box)
+    (svref (scroll-reach-entry box) 0)))
+
+(defun scroll-reach-in-parent (child)
+  "NIL, or the rectangle x0 y0 x1 y1 (a list) that CHILD reaches in the
+coordinates of its parent's children (not scrolled)."
+  (let ((reach (and (not (scroll-reach-leaf-p child)) (scroll-reach child))))
+    (when reach
+      (if (scroll-reach-moves-p child)
+          (list (- +reach-far+) (- +reach-far+) +reach-far+ +reach-far+)
+          (let ((dx (if (eq (box-kind child) :inline) 0d0 (box-x child)))
+                (dy (if (eq (box-kind child) :inline) 0d0 (box-y child))))
+            (list (+ dx (svref reach 0)) (+ dy (svref reach 1))
+                  (+ dx (svref reach 2)) (+ dy (svref reach 3))))))))
+
+(defun make-scroll-reach (box)
+  (let ((kids '()) (rects '()) (n 0)
+        (x0 +reach-far+) (y0 +reach-far+) (x1 (- +reach-far+)) (y1 (- +reach-far+)))
+    (dolist (child (box-children box))
+      (let ((rect (scroll-reach-in-parent child)))
+        (when rect
+          (push child kids)
+          (push rect rects)
+          (incf n)
+          (destructuring-bind (a b c d) rect
+            (setf x0 (min x0 a) y0 (min y0 b) x1 (max x1 c) y1 (max y1 d))))))
+    (let* ((inline (eq (box-kind box) :inline))
+           (border (vector 0d0 0d0 (coerce (box-width box) 'double-float)
+                           (coerce (box-height box) 'double-float)))
+           (reach
+             (cond ((and (not inline) (box-clips-p box))
+                    (and (or kids (box-scrollable-p box)) border))
+                   ((null kids) (and (not inline) (box-scrollable-p box) border))
+                   ((scroll-reach-scrolled-p box)
+                    (vector (- +reach-far+) (- +reach-far+) +reach-far+ +reach-far+))
+                   (t
+                    (if (and (not inline) (box-scrollable-p box))
+                        (vector (min x0 0d0) (min y0 0d0)
+                                (max x1 (svref border 2)) (max y1 (svref border 3)))
+                        (vector x0 y0 x1 y1)))))
+           (kid-vector (make-array n))
+           (rect-vector (make-array (* 4 n) :element-type 'double-float :initial-element 0d0))
+           (tops nil) (bottoms nil))
+      (loop for kid in (nreverse kids)
+            for rect in (nreverse rects)
+            for i from 0
+            do (setf (svref kid-vector i) kid)
+               (loop for v in rect
+                     for j from 0
+                     do (setf (aref rect-vector (+ (* 4 i) j)) (coerce v 'double-float))))
+      ;; (many children whose tops go down: indexed)
+      (when (and (> n 32)
+                 (loop for i from 1 below n
+                       always (<= (aref rect-vector (+ (* 4 (1- i)) 1))
+                                  (aref rect-vector (+ (* 4 i) 1)))))
+        (setf tops (make-array n :element-type 'double-float :initial-element 0d0)
+              bottoms (make-array n :element-type 'double-float :initial-element 0d0))
+        (let ((bottom (- +reach-far+)))
+          (dotimes (i n)
+            (setf bottom (max bottom (aref rect-vector (+ (* 4 i) 3)))
+                  (aref tops i) (aref rect-vector (+ (* 4 i) 1))
+                  (aref bottoms i) bottom))))
+      (vector reach kid-vector rect-vector tops bottoms))))
+
+(defmacro do-scroll-reach-children ((child box x y) &body body)
+  "Run BODY with CHILD each child of BOX whose scroll reach has the point
+X, Y (relative to the origin of BOX's children, not scrolled), the last
+in tree order first."
+  (let ((entry (gensym)) (kids (gensym)) (rects (gensym)) (tops (gensym))
+        (bottoms (gensym)) (px (gensym)) (py (gensym)) (i (gensym)) (hi (gensym))
+        (lo (gensym)) (mid (gensym)) (k (gensym)))
+    `(let* ((,entry (scroll-reach-entry ,box))
+            (,kids (svref ,entry 1)) (,rects (svref ,entry 2))
+            (,tops (svref ,entry 3)) (,bottoms (svref ,entry 4))
+            (,px ,x) (,py ,y)
+            (,hi (length ,kids)))
+       (when ,tops
+         ;; (after the last child whose top is at or above PY: none)
+         (let ((,lo 0) (,k ,hi))
+           (loop while (< ,lo ,k)
+                 do (let ((,mid (floor (+ ,lo ,k) 2)))
+                      (if (<= (aref ,tops ,mid) (+ ,py 1d-3))
+                          (setf ,lo (1+ ,mid))
+                          (setf ,k ,mid))))
+           (setf ,hi ,lo)))
+       (loop for ,i from (1- ,hi) downto 0
+             while (or (null ,tops) (> (+ (aref ,bottoms ,i) 1d-3) ,py))
+             do (when (and (<= (- (aref ,rects (* 4 ,i)) 1d-3) ,px)
+                           (<= (- (aref ,rects (+ (* 4 ,i) 1)) 1d-3) ,py)
+                           (< ,px (+ (aref ,rects (+ (* 4 ,i) 2)) 1d-3))
+                           (< ,py (+ (aref ,rects (+ (* 4 ,i) 3)) 1d-3)))
+                  (let ((,child (svref ,kids ,i))) ,@body))))))
+
+(defun forget-scroll-reach (box &optional replaced)
+  "BOX's subtree changed: the scroll reaches of BOX and of the boxes around
+it are forgotten.  REPLACED: (old . new), the child of BOX that NEW
+replaced; when it reaches as far as OLD did, only BOX's index has NEW in
+place of OLD."
+  (let ((entry (getf (box-plist box) :scroll-reach)))
+    (unless (and replaced entry
+                 (equal (scroll-reach-in-parent (car replaced))
+                        (scroll-reach-in-parent (cdr replaced)))
+                 (progn (nsubstitute (cdr replaced) (car replaced) (svref entry 1))
+                        t))
+      (do ((b box (box-parent b)))
+          ((null b))
+        (remf (box-plist b) :scroll-reach)))))
+
 (defun scroll-container-at (viewport x y)
-  "The scroll containers at the page coordinates X, Y, innermost first."
+  "The scroll containers at the page coordinates X, Y, innermost first:
+those whose border box is there among the boxes reached from VIEWPORT (the
+children of a box that clips only when it is there; an inline box's always),
+each child where the layout put it, moved by the scroll offset of its parent
+(not by transforms nor by the page's scroll for a fixed box), the later in
+tree order first.  Only the children whose SCROLL-REACH is there are
+looked at."
   (let ((found '())
-        (x (coerce x 'double-float)) (y (coerce y 'double-float)))
-    (labels ((walk (box ox oy)
+        (x (coerce x 'double-float)) (y (coerce y 'double-float))
+        ;; (box origin-x origin-y): the boxes to look at, the next on top
+        (stack (list (list viewport 0d0 0d0))))
+    (ensure-scroll-reach viewport)
+    (loop while stack
+          do (destructuring-bind (box ox oy) (pop stack)
                (let* ((inline (eq (box-kind box) :inline))
                       (bx (if inline ox (+ ox (box-x box))))
-                      (by (if inline oy (+ oy (box-y box)))))
-                 (unless (member (box-kind box) '(:text :br))
-                   (let ((inside (or inline
-                                     (and (>= x bx) (< x (+ bx (box-width box)))
-                                          (>= y by) (< y (+ by (box-height box)))))))
-                     (when (and inside (box-scrollable-p box)) (push box found))
-                     (when (or inside (not (box-clips-p box)))
-                       (multiple-value-bind (sx sy) (box-scroll-offset box)
-                         (dolist (child (box-children box))
-                           (walk child (- bx sx) (- by sy))))))))))
-      (walk viewport 0d0 0d0))
+                      (by (if inline oy (+ oy (box-y box))))
+                      (inside (or inline
+                                  (and (>= x bx) (< x (+ bx (box-width box)))
+                                       (>= y by) (< y (+ by (box-height box)))))))
+                 (when (and inside (box-scrollable-p box)) (push box found))
+                 (when (or inside (not (box-clips-p box)))
+                   (multiple-value-bind (sx sy) (box-scroll-offset box)
+                     (let ((cx (- bx sx)) (cy (- by sy)))
+                       ;; (the last first: the first child is on top)
+                       (do-scroll-reach-children (child box (- x cx) (- y cy))
+                         (push (list child cx cy) stack))))))))
     found))
 
 (defvar *frame-hit-test* nil

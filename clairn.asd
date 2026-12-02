@@ -328,6 +328,7 @@
                (:file "native-element")
                (:file "partial-layout")
                (:file "editor-frames")
+               (:file "scroll-container-at")
                (:file "gpu" :if-feature (:or :sbcl :clysm-native))))
 
 ;;; The application (docs/architecture.md): the window with its tabs and

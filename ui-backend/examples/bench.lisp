@@ -155,7 +155,13 @@ what the browser writes there).")
         (send (list :mouse-up (+ x0 230) (+ y0 200) 1))
         (when clairn-ui/editor::*native-body*
           (note "selection: ~S" (clairn-ui/editor::body-view-selection
-                                 clairn-ui/editor::*body-view*)))))
+                                 clairn-ui/editor::*body-view*))))
+      ;; (a click, a press and its release, at the center of the body and
+      ;; 40 px below it in turn: no double click)
+      (measure ("click in the body")
+        (let ((y (+ y (* 40 (mod i 2)))))
+          (send (list :mouse-down x y 1))
+          (send (list :mouse-up x y 1)))))
     ;; (the first folder, opened and closed: a folder further down would be
     ;; below the part of the tree that is shown once one is open)
     (measure ("open/close a folder" :times 6)
