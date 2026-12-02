@@ -293,6 +293,10 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   OS のスレッド、clysm #164)。題材の Ctrl+F が 1 万行の検索を裏で動かし(70〜120 ms)、その間に打つフレームは
   中央値 2 ms、最大 4 ms(ネイティブの本文)、要素の木の本文でも中央値 5 ms、最大 11 ms
 
+- [x] 終わりの検査(2026-12-03): `check-m4` 〜 `check-m7` が SBCL、ネイティブ版、clysm(Electron、Xvfb の上)で通り、
+  `check-layout-tests` は 304 件すべて通る。M6 の news.ycombinator.com は clysm の 1 回目だけ取得したページが
+  1 箱になり、`layout-diff --clysm` でやり直すと 99.7 % 一致
+
 ### 段階 1 の進み具合
 
 - clysm: `ui` は ASDF のシステム `clysm-ui`(`ui/clysm-ui.asd`、`clysm-ui/sexp`、`clysm-ui/dom`、`clysm-ui/desktop`)。
