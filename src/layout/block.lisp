@@ -1989,7 +1989,8 @@ the page."
       (mark-viewport-overflow root)
       (note-viewport-extent viewport)
       (setf (getf (box-plist viewport) :whole-layout-only)
-            (or *quotes-used* *counters-used* *floats-placed* *quirks*)
+            (cond (*quotes-used* :quotes) (*counters-used* :counters)
+                  (*floats-placed* :floats) (*quirks* :quirks))
             (getf (box-plist viewport) :geometry)
             (list *viewport-width* *viewport-height* *viewport-left*)))
     viewport))
@@ -2613,6 +2614,16 @@ the layers of their stacking contexts (unless LAYERS is NIL).  REPLACED:
       (when (and index (cdr index))
         (nsubstitute (cdr replaced) (car replaced) (svref (cdr index) 0))))))
 
+(defvar *trace-partial-layout* nil
+  "When true, why a partial layout was given up is printed.")
+
+(defun give-up-parts (reason &optional node)
+  "NIL (the page is laid out whole), after printing REASON when
+*TRACE-PARTIAL-LAYOUT*."
+  (when *trace-partial-layout*
+    (format *error-output* "~&; partial layout given up: ~(~A~)~@[ at ~A~]~%" reason node))
+  nil)
+
 (defun relayout-parts (viewport engine nodes)
   "The nodes NODES of the document laid out in VIEWPORT changed: lay out
 again the blocks around them alone (see above).  True when that was
@@ -2620,12 +2631,14 @@ enough; else VIEWPORT may be partly changed, and the document is to be
 laid out again (LAYOUT-DOCUMENT)."
   (let ((geometry (getf (box-plist viewport) :geometry)))
     (when (or (null nodes) (null geometry) (getf (box-plist viewport) :whole-layout-only))
-      (return-from relayout-parts nil))
+      (return-from relayout-parts
+        (give-up-parts (or (getf (box-plist viewport) :whole-layout-only)
+                           (if nodes :no-geometry :no-nodes)))))
     (let ((root (first (box-children viewport))))
       (unless (and root (element-p (box-node root))
                    (equal (getf (box-plist viewport) :top-layer-elements)
                           (clairn.dom:top-layer (clairn.dom:node-document (box-node root)))))
-        (return-from relayout-parts nil)))
+        (return-from relayout-parts (give-up-parts :top-layer))))
     (let ((parts '()) (changed-children '()))
       ;; (the elements whose positioned children came or went first: the
       ;; nodes in those are then laid out with them)
@@ -2638,7 +2651,7 @@ laid out again (LAYOUT-DOCUMENT)."
                     (not (clairn.dom:connected-p node))
                     (inside-new-positioned-p node changed-children))
           (let ((part (relayout-part-of node)))
-            (unless part (return-from relayout-parts nil))
+            (unless part (return-from relayout-parts (give-up-parts :no-part node)))
             (pushnew part parts))))
       ;; (a part inside another is done with it)
       (setf parts (remove-if (lambda (part)
@@ -2663,16 +2676,17 @@ laid out again (LAYOUT-DOCUMENT)."
               (*top-layer* (getf (box-plist viewport) :top-layer-elements)))
           (dolist (element changed-children)
             (unless (positioned-children-change element)
-              (return-from relayout-parts nil)))
+              (return-from relayout-parts (give-up-parts :positioned-children element))))
           (dolist (part parts t)
             (loop (let ((done (relayout-part part)))
                     (cond ((eq done :outer)
                            ;; (the part around it, if any)
                            (setf part (and (box-parent part)
                                            (relayout-part-of (box-node (box-parent part)))))
-                           (unless part (return-from relayout-parts nil)))
+                           (unless part (return-from relayout-parts (give-up-parts :outer))))
                           (done (return))
-                          (t (return-from relayout-parts nil)))))))))))
+                          (t (return-from relayout-parts
+                               (give-up-parts :part (box-node part)))))))))))))
 
 (defun note-viewport-extent (viewport)
   "Set how far the page of VIEWPORT (laid out) can be scrolled."

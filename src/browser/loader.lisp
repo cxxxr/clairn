@@ -1299,6 +1299,15 @@ in the environment.)")
                 (and at (< at (length fresh))
                      (let ((item (aref fresh at))) (subseq item 0 (min 8 (length item))))))))))
 
+(defvar *trace-partial-layout* (and (clairn.platform:getenv "CLAIRN_TRACE_PARTIAL") t)
+  "When true, why a page is laid out whole instead of in parts is printed.
+(CLAIRN_TRACE_PARTIAL in the environment.)")
+
+(defun trace-whole-layout (reason)
+  (when *trace-partial-layout*
+    (format *error-output* "~&; partial layout given up: ~(~A~)~%" reason))
+  nil)
+
 (defun layout-page (page)
   "Lay out PAGE for its viewport.  Returns the :viewport box.  When the
 sizes of query containers change what their container queries (and cq
@@ -1312,11 +1321,15 @@ out again (a few times at most)."
          (engine (page-engine page))
          (nodes (getf (page-data page) :layout-dirty-nodes))
          (old (page-boxes page))
-         (viewport (if (and *partial-layout* old (listp nodes)
-                            (equal (getf (page-data page) :laid-out-size)
-                                   (cons (page-width page) (page-height page)))
-                            (zerop (hash-table-count (clairn.css:engine-containers engine)))
-                            (clairn.layout:relayout-parts old engine nodes))
+         (viewport (if (and *partial-layout* old
+                            (or (listp nodes) (trace-whole-layout :all-nodes))
+                            (or (equal (getf (page-data page) :laid-out-size)
+                                       (cons (page-width page) (page-height page)))
+                                (trace-whole-layout :size))
+                            (or (zerop (hash-table-count (clairn.css:engine-containers engine)))
+                                (trace-whole-layout :container-queries))
+                            (let ((clairn.layout::*trace-partial-layout* *trace-partial-layout*))
+                              (clairn.layout:relayout-parts old engine nodes)))
                        (progn (incf (getf (page-data page) :partial-layouts 0))
                               (if *verify-partial-layout*
                                   (verify-partial-layout page old)
