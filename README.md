@@ -41,6 +41,10 @@ Headless commands (the same for `scripts/clairn-sbcl` and `scripts/clairn-clysm`
 | `eval URL EXPR` | Load the page, then evaluate a JavaScript expression |
 | `open URL COMMAND...` | Drive the browser without a window (`click X Y`, `click-on SELECTOR`, `type TEXT`, `key Enter`, `scroll DY`, `back`, `forward`, `eval EXPR`, `screenshot FILE`, `print-url`, ...) |
 
+## Desktop applications
+
+Programs written with clysm's GUI framework `ui` can be built into one executable drawn by Clairn, with no browser, Electron or Node.js at run time: `bin/clairn-ui new`, `run --watch`, `build` and `package`. See [docs/desktop-apps.md](docs/desktop-apps.md) (Japanese) and chapter 18 of clysm's ui guide.
+
 ## Testing
 
 ```sh
