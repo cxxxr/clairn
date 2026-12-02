@@ -42,6 +42,7 @@
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
   (partial-redraw nil)       ; true: the canvas keeps what BROWSER-DRAW drew last, nothing else draws on it
   (drawn nil)                ; what BROWSER-DRAW drew last (a DRAWN), when PARTIAL-REDRAW
+  (space-key nil)            ; true: the last event was the space key (see BROWSER-PAGE-EVENT)
   (context nil))             ; its clairn.script browsing context (window.open, window.name)
 
 (defparameter *page-cache-limit* 3
@@ -2709,7 +2710,16 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
   ;; as Chrome: an arrow key scrolls 40 px (of the window: fewer CSS px
   ;; when the page is zoomed in), a page 87.5 % of the view
   (let ((line (/ 40d0 (browser-zoom browser)))
-        (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float)))
+        (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float))
+        (after-space (browser-space-key browser)))
+    ;; the space key types a space (see USER-KEY); the window of SDL also
+    ;; reports the text of the same press, (:text " "), which is not typed
+    ;; again (the Electron shell reports the key only).  A space typed
+    ;; otherwise (an input method) comes without the key.
+    (unless (eq (first event) :tick)
+      (setf (browser-space-key browser)
+            (and (eq (first event) :key) (eq (second event) :space)
+                 (not (third event)) (not (fourth event)))))
     (when (member (first event) '(:mouse-move :mouse-down :mouse-up :drop-files))
       ;; (from here on positions are those of the view: see VIEW-POINT)
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
@@ -2775,8 +2785,12 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
        (destructuring-bind (x y paths) (rest event)
          (browser-drop-files browser x y paths)))
       (:text
-       (when (ensure-input-window browser)
-         (clairn.script:user-type-text (key-window browser) (second event))))
+       (let ((text (if (and after-space (plusp (length (second event)))
+                            (char= (char (second event) 0) #\Space))
+                       (subseq (second event) 1)
+                       (second event))))
+         (when (and (plusp (length text)) (ensure-input-window browser))
+           (clairn.script:user-type-text (key-window browser) text))))
       (:key
        ;; (:key name ctrl alt shift), NAME a keyword
        (destructuring-bind (name &optional ctrl alt shift) (rest event)

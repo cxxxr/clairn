@@ -398,7 +398,18 @@ white space as its white-space property says."
          (raw (let ((node (box-node box)))
                 (transform-text (if (and node (text-p node) (null (box-pseudo box)))
                                     (clairn.dom:text-data node)
-                                    (or (box-text box) ""))
+                                    ;; the text given to the box (generated
+                                    ;; content, the value of a form control):
+                                    ;; BOX-TEXT becomes the text after
+                                    ;; white-space processing below, and the
+                                    ;; box may be laid out again (a flex item
+                                    ;; measured, a partial layout), so the
+                                    ;; given text is kept (else the line
+                                    ;; breaks of a textarea went)
+                                    (let ((plist (box-plist box)))
+                                      (or (getf plist :source-text)
+                                          (setf (getf (box-plist box) :source-text)
+                                                (or (box-text box) "")))))
                                 (sref style +text-transform+))))
          (font (style-font style))
          ;; font-variant-caps: small capitals, synthesized as Chrome does

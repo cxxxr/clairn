@@ -466,3 +466,76 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
     (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
     (is (drawn-as-painted-p browser))
     (is (laid-out-as-whole-p browser))))
+
+;;; the value of a textarea keeps its line breaks however often its box is
+;;; laid out: its text box was given the value, then held the text after
+;;; white-space processing (the line breaks out), and a second layout of
+;;; the same box made one line of that.  A flex item whose height comes
+;;; from its content is laid out twice (measured, then at its size), as
+;;; the textarea in the columns and rows of clysm's ui.
+
+(defparameter *textarea-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .column { display: flex; flex-direction: column; height: 300px }
+   .column > div { display: flex; flex: 1; min-height: 0 }
+   .column > div > div { display: flex; flex-direction: column; flex: 1; min-width: 0 }
+   textarea { height: 100%; min-width: 0; min-height: 0 }")
+
+(defun textarea-browser (&optional (sheet *textarea-sheet*))
+  "A browser showing a textarea in nested flex containers, whose value,
+set as a script sets it, has three lines; and the textarea."
+  (let* ((browser (partial-browser sheet "<div class=column><div><div></div></div></div>"))
+         (document (browser-document browser))
+         (textarea (clairn.dom:make-element document "textarea")))
+    (clairn.script:set-dom-property (clairn.browser:browser-window-of-page browser) textarea
+                                    "value" (format nil "one~%two~%three"))
+    (clairn.dom:append-child (nth-element browser ".column > div > div" 0) textarea)
+    (browser-settle browser)
+    (values browser textarea)))
+
+(defun textarea-line-count (textarea)
+  (length (clairn.layout::box-lines (clairn.dom:element-box textarea))))
+
+#-(and clysm (not clysm-native))
+(deftest textarea-keeps-its-line-breaks-in-a-flex-column
+  (multiple-value-bind (browser textarea) (textarea-browser)
+    (declare (ignore browser))
+    (is-equal 3 (textarea-line-count textarea))))
+
+#-(and clysm (not clysm-native))
+(deftest textarea-keeps-its-line-breaks-when-the-sheets-change
+  ;; first the textarea fills the column (laid out once); the new sheets
+  ;; (another theme) give it the height of the column: it is measured
+  (let ((fill (concatenate 'string *textarea-sheet* " textarea { height: auto; flex: 1 }")))
+    (multiple-value-bind (browser textarea) (textarea-browser fill)
+      (is-equal 3 (textarea-line-count textarea))
+      (clairn.browser:browser-set-app-sheets
+       browser (list (concatenate 'string *textarea-sheet* " body { color: #333 }")))
+      (browser-settle browser)
+      (is-equal 3 (textarea-line-count textarea)))))
+
+#-(and clysm (not clysm-native))
+(deftest textarea-keeps-its-line-breaks-when-an-overlay-goes
+  ;; a dialog over the page comes and goes, and a heading comes before the
+  ;; textarea and changes: what changed is laid out again
+  (multiple-value-bind (browser textarea) (textarea-browser)
+    (let* ((document (browser-document browser))
+           (dialog (clairn.dom:make-element document "div"))
+           (column (nth-element browser ".column > div > div" 0))
+           (heading (clairn.dom:make-element document "div")))
+      (clairn.dom:set-attribute dialog "style" "position: fixed; top: 10px; left: 10px; width: 100px")
+      (clairn.dom:set-text-content dialog "dialog")
+      (clairn.dom:append-child (clairn.dom:document-body document) dialog)
+      (browser-settle browser)
+      (is-equal 3 (textarea-line-count textarea))
+      (clairn.dom:remove-node dialog)
+      (browser-settle browser)
+      (is-equal 3 (textarea-line-count textarea))
+      (clairn.dom:set-text-content heading "heading")
+      (clairn.dom:insert-before column heading textarea)
+      (browser-settle browser)
+      (is-equal 3 (textarea-line-count textarea))
+      (clairn.dom:set-text-content heading "a longer heading")
+      (browser-settle browser)
+      (is-equal 3 (textarea-line-count textarea))
+      (is (laid-out-as-whole-p browser)))))
