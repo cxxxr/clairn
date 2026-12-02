@@ -60,6 +60,13 @@
             (reduce #'max (mapcar #'frame-total frames) :initial-value 0d0)
             (median (mapcar #'frame-app frames))
             (column :style) (column :layout) (column :paint) (column :render))
+    ;; (and what the slowest one did)
+    (let ((slowest (first (sort (copy-list frames) #'> :key #'frame-total))))
+      (when (and slowest (cdr frames))
+        (format t "~&  ; slowest: app ~,2F~{ ~(~A~) ~,2F~}~%"
+                (frame-app slowest)
+                (loop for (key value) on (frame-stages slowest) by #'cddr
+                      when (> value 0.5) append (list key value)))))
     (finish-output)))
 
 (defmacro measure ((name &key (times 10)) &body body)

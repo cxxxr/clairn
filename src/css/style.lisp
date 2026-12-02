@@ -9,7 +9,8 @@
   (:import-from :clairn/css/selector #:*matching-subject* #:*quirks-mode* #:*shadow-host* #:csel-pseudo-element
                 #:*ancestor-filters* #:make-ancestor-filters)
   (:import-from :clairn/css/properties #:+display+ #:+opacity+ #:+transform+ #:+translate+
-                #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+)
+                #:+transform-origin+ #:+rotate+ #:+scale+ #:+-clairn-generation+
+                #:+outline-width+ #:+outline-style+ #:+outline-color+ #:+outline-offset+)
   (:import-from :clairn/css/vars #:same-style-p)
   (:import-from :clairn/css/syntax #:style-rule-declarations #:decl-name)
   (:import-from :clairn/css/cascade #:*matched-cache* #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
@@ -263,6 +264,8 @@ box (content is not inherited: only `content: inherit' takes the element's)."
 
 (defparameter *paint-only-indices*
   (list +opacity+ +transform+ +translate+ +rotate+ +scale+ +transform-origin+
+        ;; (the outline: the focus ring that :focus-visible draws)
+        +outline-width+ +outline-style+ +outline-color+ +outline-offset+
         +-clairn-generation+)
   "The properties whose changes need only painting again (with the
 condition of PAINT-ONLY-CHANGE-P).  None of them is inherited.")

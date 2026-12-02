@@ -393,3 +393,28 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
       (set-html browser (nth-element browser ".t" 5) "two<br>lines")
       (browser-settle browser)
       (is (drawn-as-painted-p browser)))))
+
+#-(and clysm (not clysm-native))
+(deftest focus-ring-is-only-painted
+  ;; the first key shows the focus ring of what a script focused (as
+  ;; Chrome): an outline, only painted
+  (let* ((browser (partial-browser *lines-sheet*
+                                   (concatenate 'string "<div class=box tabindex=0>"
+                                                (lines-html 30) "</div>")))
+         (page (browser-page browser))
+         (box (nth-element browser ".box" 0)))
+    ;; (focused by a click: no ring until a key)
+    (multiple-value-bind (x y) (clairn.browser::element-center browser box)
+      (clairn.browser:browser-event browser (list :mouse-down x y 1))
+      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
+    (browser-settle browser)
+    (is (eq box (clairn.script:focused-element (clairn.browser:browser-window-of-page browser))))
+    (draw-pixels browser)
+    (let ((restyles (getf (clairn.browser::page-data page) :paint-only-restyles 0))
+          (boxes (clairn.browser::page-boxes page)))
+      (clairn.browser:browser-event browser (list :key :x))
+      (browser-settle browser)
+      (is (> (getf (clairn.browser::page-data page) :paint-only-restyles 0) restyles))
+      (is (eq boxes (clairn.browser::page-boxes page)))
+      (is (drawn-as-painted-p browser))
+      (is (laid-out-as-whole-p browser)))))
