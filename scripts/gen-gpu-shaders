@@ -23,7 +23,9 @@ def octets(path):
     data = open(path, 'rb').read()
     return '\n    '.join('"%s"' % data[i:i+48].hex() for i in range(0, len(data), 48))
 def lisp_string(path):
-    return open(path).read().replace('\\', '\\\\').replace('"', '\\"')
+    # (without the spaces at the ends of lines: scripts/lint)
+    text = '\n'.join(line.rstrip() for line in open(path).read().split('\n'))
+    return text.replace('\\', '\\\\').replace('"', '\\"')
 with open(out, 'w') as f:
     f.write(';;;; The shaders of the GPU drawing (gpu.lisp), compiled from gpu/quad.vert\n')
     f.write(';;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.\n\n')

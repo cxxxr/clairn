@@ -12,6 +12,11 @@
 ;;;; rectangles of all elements with those of styling and laying out all of
 ;;;; the page again.  CLAIRN_VERIFY_PARTIAL=1 and CLAIRN_VERIFY_PAINT=1 check
 ;;;; the partial layouts and the reused display items.
+;;;;
+;;;; With CLAIRN_GPU=1 (and a GPU device: SDL_VIDEO_DRIVER=offscreen without
+;;;; a window system) the canvas records and the GPU draws the recording:
+;;;; gpu is the time until it is sent (the quads made and uploaded), gpu-wait
+;;;; the time the GPU takes after.
 
 (defpackage :clairn-bench/editor
   (:use :cl)
@@ -68,9 +73,28 @@ body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
 
 (defvar *canvas* nil)
 
+(defvar *gpu* (clairn.platform:gpu-window-p)
+  "True with CLAIRN_GPU=1 (and a GPU device): the canvas records, and the
+recording is drawn by the GPU on a texture not shown, as the window does.
+The frame's stage :gpu is the time of that work (until the commands are
+submitted), :gpu-wait the time then waited until the GPU has drawn it.")
+
+(defvar *gpu-times* '())
+
 (defun draw ()
   (unless *canvas* (setf *canvas* (clairn.platform:make-canvas 1280 800)))
-  (clairn.browser:browser-draw *browser* *canvas*))
+  (if *gpu*
+      (progn
+        (clairn.platform:canvas-start-recording *canvas*)
+        (clairn.browser:browser-draw *browser* *canvas*)
+        (let* ((recording (clairn.platform:canvas-stop-recording *canvas*))
+               (start (clairn.stages:now-ms))
+               (fence (clairn.platform:gpu-submit-offscreen recording 1280 800))
+               (submitted (clairn.stages:now-ms)))
+          (clairn.platform:gpu-wait-fence fence)
+          (setf *gpu-times* (list :gpu (- submitted start)
+                                  :gpu-wait (- (clairn.stages:now-ms) submitted)))))
+      (clairn.browser:browser-draw *browser* *canvas*)))
 
 (defvar *queried* (make-hash-table :test 'equal))
 
@@ -153,6 +177,7 @@ the body before the palette)."
 (defun frame (name function)
   "Run FUNCTION as one frame named NAME, counting its stages."
   (clairn.stages:reset-stage-times)
+  (setf *gpu-times* '())
   (let ((start (clairn.stages:now-ms))
         (gc sb-ext:*gc-run-time*)
         (consed (sb-ext:get-bytes-consed)))
@@ -165,7 +190,7 @@ the body before the palette)."
                    ;; (SBCL: the time of the collections in it, and the MB allocated)
                    :gc (/ (* 1000d0 (- sb-ext:*gc-run-time* gc)) internal-time-units-per-second)
                    :mb (/ (- (sb-ext:get-bytes-consed) consed) 1d6)
-                   stages)
+                   (append *gpu-times* stages))
             (gethash name *times*))))
   (when *check* (check-whole name)))
 
@@ -203,7 +228,12 @@ change, the items left over are removed."
   (let ((sorted (sort (copy-list values) #'<)))
     (nth (floor (length sorted) 2) sorted)))
 
-(defparameter *names* '("open" "type 1" "type 2" "type 3" "type 4" "close"))
+(defparameter *names* '("open" "type 1" "type 2" "type 3" "type 4" "close" "edit line"))
+
+(defun edit-line (i)
+  "Change one character of the text of the first line of the body."
+  (let ((text (clairn.dom:node-first-child (query ".line .text"))))
+    (clairn.dom:set-text-content text (format nil "(defun f~D (x)" (mod i 10)))))
 
 (defun report ()
   (dolist (name *names*)
@@ -211,7 +241,8 @@ change, the items left over are removed."
       (when runs
         (format t "~&~10A total ~6,2F |~{ ~(~A~) ~5,2F~}~%" name
                 (median (mapcar (lambda (r) (getf r :total)) runs))
-                (loop for key in '(:style :layout :images :paint :render :script :other :gc :mb)
+                (loop for key in (append '(:style :layout :images :paint :render :script :other :gc :mb)
+                                         (and *gpu* '(:gpu :gpu-wait)))
                       collect key
                       collect (median (mapcar (lambda (r) (getf r key 0d0)) runs))))))))
 
@@ -224,6 +255,8 @@ change, the items left over are removed."
       (loop for text in '("o" "op" "ope" "open")
             for name in (rest *names*)
             do (let ((text text)) (frame name (lambda () (filter-palette text)))))
-      (frame "close" #'close-palette))
+      (frame "close" #'close-palette)
+      (dotimes (k 5)
+        (let ((k k)) (frame "edit line" (lambda () (edit-line (+ k (* 5 i))))))))
     (report)
     (when check (format t "~&mismatches: ~D~%" *mismatches*))))

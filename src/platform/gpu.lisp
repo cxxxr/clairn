@@ -103,9 +103,10 @@ CANVAS-POP-LAYER, is a group, drawn together."
 
 ;;; ---- the device
 
-(defconstant +gpu-vertex-floats+ 29
-  "Floats a vertex: pos 2, uv 2, color 4, local 2, half 2, radii 4, mode 1,
-p0 4, p1 4, p2 4 (gpu/quad.vert).")
+(defconstant +gpu-quad-floats+ 33
+  "Floats a quad (an instance of gpu/quad.vert, which makes its six
+vertices): rect 4, uv 4, color 4, center 2, half 2, radii 4, mode 1, p0 4,
+p1 4, p2 4.")
 
 (defconstant +gpu-stops-width+ 512
   "The width of the texture of the gradient stops (texels; two a stop).")
@@ -127,6 +128,16 @@ p0 4, p1 4, p2 4 (gpu/quad.vert).")
   (stops nil)                           ; the gradient stops of a frame (RGBA32F)
   (images (make-hash-table :test 'eq)) ; image -> texture
   (vertex-buffer nil) (vertex-capacity 0)
+  ;; kept from frame to frame: the floats of the quads, the gradient stops,
+  ;; the transfer buffers of the vertices and of the texture uploads (with
+  ;; their sizes)
+  (floats (make-array 8192 :element-type 'single-float))
+  (stops-floats (make-array 256 :element-type 'single-float :adjustable t :fill-pointer 0))
+  (vertex-transfer nil) (vertex-transfer-size 0)
+  (upload-transfer nil) (upload-transfer-size 0)
+  ;; the textures of the groups, kept for the next frames: (w . h) ->
+  ;; list of #(texture frame)
+  (group-textures (make-hash-table :test 'equal))
   (offscreen nil) (offscreen-size nil)
   ;; software canvases for what the shaders do not draw: on white, on black
   (on-white nil) (on-black nil)
@@ -182,12 +193,13 @@ p0 4, p1 4, p2 4 (gpu/quad.vert).")
                               (attributes :uint8 (* 16 10)) (target :uint8 36))
     (dolist (area (list (cons info 168) (cons description 16) (cons attributes 160) (cons target 36)))
       (dotimes (i (cdr area)) (setf (cffi:mem-aref (car area) :uint8 i) 0)))
-    ;; one vertex buffer of vertices of 29 floats
+    ;; one vertex buffer of quads of 33 floats, one an instance
     (setf (cffi:mem-ref description :uint32 0) 0
-          (cffi:mem-ref description :uint32 4) (* 4 +gpu-vertex-floats+))
-    (loop for (location format offset) in '((0 10 0) (1 10 8) (2 12 16) (3 10 32)
-                                            (4 10 40) (5 12 48) (6 9 64)
-                                            (7 12 68) (8 12 84) (9 12 100))
+          (cffi:mem-ref description :uint32 4) (* 4 +gpu-quad-floats+)
+          (cffi:mem-ref description :uint32 8) 1)  ; input rate: instance
+    (loop for (location format offset) in '((0 12 0) (1 12 16) (2 12 32) (3 10 48)
+                                            (4 10 56) (5 12 64) (6 9 80)
+                                            (7 12 84) (8 12 100) (9 12 116))
           do (let ((a (cffi:inc-pointer attributes (* 16 location))))
                (setf (cffi:mem-ref a :uint32 0) location
                      (cffi:mem-ref a :uint32 4) 0
@@ -281,37 +293,74 @@ drawn on, when TARGET)."
 
 ;;; ---- uploads
 
-(defun gpu-upload (gpu copy-pass texture x y w h octets)
-  "In COPY-PASS, put OCTETS (a vector of (unsigned-byte 8), or of
-single-floats: rows of W texels) into the rectangle X Y W H of TEXTURE.
-The transfer buffer is released after."
-  (let* ((device (gpu-device gpu))
-         (size (data-octet-size octets))
-         (buffer (cffi:with-foreign-object (info :uint8 12)
-                   (setf (cffi:mem-ref info :uint32 0) 0
-                         (cffi:mem-ref info :uint32 4) size
-                         (cffi:mem-ref info :uint32 8) 0)
-                   (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
-                                         :pointer info :pointer))))
-    (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
-                                   :uint8 0 :pointer)))
-      (copy-data-to-foreign octets p)
-      (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void))
-    (cffi:with-foreign-objects ((source :uint8 24) (region :uint8 40))
-      (dotimes (i 24) (setf (cffi:mem-aref source :uint8 i) 0))
-      (dotimes (i 40) (setf (cffi:mem-aref region :uint8 i) 0))
-      (setf (cffi:mem-ref source :pointer 0) buffer
-            (cffi:mem-ref source :uint32 12) w
-            (cffi:mem-ref source :uint32 16) h
-            (cffi:mem-ref region :pointer 0) texture
-            (cffi:mem-ref region :uint32 16) x
-            (cffi:mem-ref region :uint32 20) y
-            (cffi:mem-ref region :uint32 28) w
-            (cffi:mem-ref region :uint32 32) h
-            (cffi:mem-ref region :uint32 36) 1)
-      (cffi:foreign-funcall "SDL_UploadToGPUTexture" :pointer copy-pass :pointer source
-                                                     :pointer region :uint8 0 :void))
-    (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer buffer :void)))
+(defun gpu-transfer-buffer (gpu which size)
+  "The transfer buffer WHICH (:vertices or :uploads) of GPU, of SIZE octets
+at least, kept from frame to frame (made again larger when needed).  It is
+mapped with cycling, so filling it while the GPU still reads the last
+frame's does not wait."
+  (flet ((make (size)
+           (cffi:with-foreign-object (info :uint8 12)
+             (setf (cffi:mem-ref info :uint32 0) 0
+                   (cffi:mem-ref info :uint32 4) size
+                   (cffi:mem-ref info :uint32 8) 0)
+             (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer (gpu-device gpu)
+                                                                 :pointer info :pointer))))
+    (let ((vertices (eq which :vertices)))
+      (when (< (if vertices (gpu-vertex-transfer-size gpu) (gpu-upload-transfer-size gpu)) size)
+        (let ((old (if vertices (gpu-vertex-transfer gpu) (gpu-upload-transfer gpu)))
+              (size (max size 65536
+                         (* 2 (if vertices
+                                  (gpu-vertex-transfer-size gpu)
+                                  (gpu-upload-transfer-size gpu))))))
+          (when old
+            (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer (gpu-device gpu)
+                                                                 :pointer old :void))
+          (if vertices
+              (setf (gpu-vertex-transfer gpu) (make size) (gpu-vertex-transfer-size gpu) size)
+              (setf (gpu-upload-transfer gpu) (make size) (gpu-upload-transfer-size gpu) size))))
+      (if vertices (gpu-vertex-transfer gpu) (gpu-upload-transfer gpu)))))
+
+(defun upload-offsets (uploads)
+  "The offsets in the transfer buffer of the data of UPLOADS ((texture x y w
+h data)...), each at a multiple of 16, and the size of them all."
+  (let ((offset 0) (offsets '()))
+    (dolist (upload uploads)
+      (push offset offsets)
+      (setf offset (* 16 (ceiling (+ offset (data-octet-size (sixth upload))) 16))))
+    (values (nreverse offsets) offset)))
+
+(defun gpu-upload-textures (gpu copy-pass uploads)
+  "In COPY-PASS, put the data of each of UPLOADS ((texture x y w h data):
+DATA a vector of (unsigned-byte 8), or of single-floats, rows of W texels)
+into the rectangle X Y W H of its texture, all through one transfer buffer."
+  (when uploads
+    (multiple-value-bind (offsets size) (upload-offsets uploads)
+      (let* ((device (gpu-device gpu))
+             (buffer (gpu-transfer-buffer gpu :uploads size))
+             (p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
+                                      :uint8 1 :pointer)))
+        (loop for upload in uploads
+              for offset in offsets
+              do (copy-data-to-foreign (sixth upload) (cffi:inc-pointer p offset)))
+        (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void)
+        (cffi:with-foreign-objects ((source :uint8 24) (region :uint8 40))
+          (dotimes (i 24) (setf (cffi:mem-aref source :uint8 i) 0))
+          (dotimes (i 40) (setf (cffi:mem-aref region :uint8 i) 0))
+          (loop for (texture x y w h) in uploads
+                for offset in offsets
+                do (setf (cffi:mem-ref source :pointer 0) buffer
+                         (cffi:mem-ref source :uint32 8) offset
+                         (cffi:mem-ref source :uint32 12) w
+                         (cffi:mem-ref source :uint32 16) h
+                         (cffi:mem-ref region :pointer 0) texture
+                         (cffi:mem-ref region :uint32 16) x
+                         (cffi:mem-ref region :uint32 20) y
+                         (cffi:mem-ref region :uint32 28) w
+                         (cffi:mem-ref region :uint32 32) h
+                         (cffi:mem-ref region :uint32 36) 1)
+                   ;; (not cycled: the atlas keeps what it has)
+                   (cffi:foreign-funcall "SDL_UploadToGPUTexture" :pointer copy-pass :pointer source
+                                                                  :pointer region :uint8 0 :void)))))))
 
 (defun copy-octets-to-foreign (octets pointer)
   (declare (type (simple-array (unsigned-byte 8) (*)) octets))
@@ -337,10 +386,10 @@ The transfer buffer is released after."
 
 (defun gpu-upload-vertices (gpu copy-pass floats &optional (count (length floats)))
   "Put the first COUNT of FLOATS (single-floats) into the vertex buffer
-(made larger when needed)."
+(made larger when needed), through the transfer buffer kept for them."
   (declare (type (simple-array single-float (*)) floats))
   (let ((device (gpu-device gpu))
-         (size (* 4 count)))
+        (size (* 4 count)))
     (when (< (gpu-vertex-capacity gpu) size)
       (when (gpu-vertex-buffer gpu)
         (cffi:foreign-funcall "SDL_ReleaseGPUBuffer" :pointer device
@@ -355,25 +404,20 @@ The transfer buffer is released after."
                                                             :pointer))
               (gpu-vertex-capacity gpu) capacity)))
     (when (plusp size)
-      (let ((buffer (cffi:with-foreign-object (info :uint8 12)
-                      (setf (cffi:mem-ref info :uint32 0) 0
-                            (cffi:mem-ref info :uint32 4) size
-                            (cffi:mem-ref info :uint32 8) 0)
-                      (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
-                                                                          :pointer info :pointer))))
-        (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
-                                       :uint8 0 :pointer)))
-          (copy-data-to-foreign floats p count)
-          (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void))
+      (let* ((buffer (gpu-transfer-buffer gpu :vertices size))
+             (p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
+                                      :uint8 1 :pointer)))
+        (copy-data-to-foreign floats p count)
+        (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void)
         (cffi:with-foreign-objects ((source :uint8 16) (region :uint8 16))
           (setf (cffi:mem-ref source :pointer 0) buffer
                 (cffi:mem-ref source :uint32 8) 0
                 (cffi:mem-ref region :pointer 0) (gpu-vertex-buffer gpu)
                 (cffi:mem-ref region :uint32 8) 0
                 (cffi:mem-ref region :uint32 12) size)
+          ;; (cycled: the last frame may still draw from it)
           (cffi:foreign-funcall "SDL_UploadToGPUBuffer" :pointer copy-pass :pointer source
-                                                        :pointer region :uint8 0 :void))
-        (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer buffer :void)))))
+                                                        :pointer region :uint8 1 :void))))))
 
 ;;; ---- the atlas of glyphs
 
@@ -410,88 +454,119 @@ when the atlas is full (it is emptied for the next frame)."
 
 ;;; ---- turning the operations into quads
 ;;;
-;;; A batch: the vertices from FIRST, COUNT of them, the image texture they
+;;; A batch: the quads from FIRST, COUNT of them, the image texture they
 ;;; sample (or NIL) and the scissor #(x0 y0 x1 y1).  A pass: the batches
 ;;; drawn on a texture: the canvas, or that of a group (drawn before).
 
-(defstruct (frame-build (:conc-name fb-) (:constructor make-frame-build (gpu width height)))
+(defstruct (frame-build (:conc-name fb-) (:constructor %make-frame-build))
   gpu width height
-  ;; the vertices: FILL floats of FLOATS (made larger when needed)
-  (floats (make-array 8192 :element-type 'single-float) :type (simple-array single-float (*)))
+  ;; the quads: FILL floats of FLOATS (the array of the GPU, kept from frame
+  ;; to frame: what is after FILL is of an older frame)
+  (floats nil :type (simple-array single-float (*)))
   (fill 0 :type fixnum)
   (batches '())
   ;; the groups drawn on their textures, the last first: #(texture x0 y0
   ;; w h batches)
   (passes '())
   ;; the gradient stops: four floats a texel, two texels a stop
-  (stops (make-array 256 :element-type 'single-float :adjustable t :fill-pointer 0))
+  (stops nil)
   (uploads '())                         ; (texture x y w h octets), for this frame
-  (temporary '()))                      ; textures released after the frame
+  (temporary '())                       ; textures released after the frame
+  (groups '()))                         ; #(texture frame) of the groups, kept after
 
-(defun fb-vertex-count (fb)
-  (floor (fb-fill fb) +gpu-vertex-floats+))
+(defun make-frame-build (gpu width height)
+  (let ((stops (gpu-stops-floats gpu)))
+    (setf (fill-pointer stops) 0)
+    (%make-frame-build :gpu gpu :width width :height height
+                       :floats (gpu-floats gpu) :stops stops)))
+
+(defun fb-quad-count (fb)
+  (floor (fb-fill fb) +gpu-quad-floats+))
 
 (defun fb-batch (fb texture clip)
-  "The batch that the next vertices go to: a new one when TEXTURE or CLIP
+  "The batch that the next quads go to: a new one when TEXTURE or CLIP
 differ from those of the last."
   (let ((last (first (fb-batches fb))))
-    (if (and last (eq (svref last 2) texture) (equalp (svref last 3) clip))
+    (if (and last (eq (svref last 2) texture)
+             (let ((c (svref last 3)))
+               (or (eq c clip)
+                   (and (= (svref c 0) (svref clip 0)) (= (svref c 1) (svref clip 1))
+                        (= (svref c 2) (svref clip 2)) (= (svref c 3) (svref clip 3))))))
         last
-        (let ((batch (vector (fb-vertex-count fb) 0 texture clip)))
+        (let ((batch (vector (fb-quad-count fb) 0 texture clip)))
           (push batch (fb-batches fb))
           batch))))
 
 (defun fb-reserve (fb n)
-  "Room for N more floats in the vertices of FB: the index of the first."
+  "Room for N more floats in the quads of FB: the index of the first.  (A
+larger array is kept by the GPU for the next frames.)"
   (let ((start (fb-fill fb)))
     (when (> (+ start n) (length (fb-floats fb)))
       (let ((bigger (make-array (max (* 2 (length (fb-floats fb))) (+ start n))
                                 :element-type 'single-float)))
         (replace bigger (fb-floats fb) :end2 start)
-        (setf (fb-floats fb) bigger)))
+        (setf (fb-floats fb) bigger
+              (gpu-floats (fb-gpu fb)) bigger)))
     (setf (fb-fill fb) (+ start n))
+    start))
+
+(defun fb-put-quad (fb clip texture x0 y0 x1 y1 u0 v0 u1 v1 r g b a mode)
+  "The quad of the rectangle X0 Y0 X1 Y1 (canvas px), of the texture
+coordinates U0 V0 U1 V1, the color R G B (0..255) A (0..1) and MODE, its
+rounded rectangle its own (no radii), its P0 P1 P2 zeros: the index of its
+first float (FB-QUAD sets the others)."
+  (let ((batch (fb-batch fb texture clip))
+        (start (fb-reserve fb +gpu-quad-floats+))
+        (floats (fb-floats fb))
+        (x0 (float x0 1f0)) (y0 (float y0 1f0)) (x1 (float x1 1f0)) (y1 (float y1 1f0)))
+    (declare (type (simple-array single-float (*)) floats) (fixnum start)
+             (single-float x0 y0 x1 y1))
+    (setf (aref floats start) x0
+          (aref floats (+ start 1)) y0
+          (aref floats (+ start 2)) x1
+          (aref floats (+ start 3)) y1
+          (aref floats (+ start 4)) (float u0 1f0)
+          (aref floats (+ start 5)) (float v0 1f0)
+          (aref floats (+ start 6)) (float u1 1f0)
+          (aref floats (+ start 7)) (float v1 1f0)
+          (aref floats (+ start 8)) (/ r 255f0)
+          (aref floats (+ start 9)) (/ g 255f0)
+          (aref floats (+ start 10)) (/ b 255f0)
+          (aref floats (+ start 11)) (float a 1f0)
+          (aref floats (+ start 12)) (/ (+ x0 x1) 2)
+          (aref floats (+ start 13)) (/ (+ y0 y1) 2)
+          (aref floats (+ start 14)) (/ (- x1 x0) 2)
+          (aref floats (+ start 15)) (/ (- y1 y0) 2)
+          (aref floats (+ start 20)) (float mode 1f0))
+    (loop for i from (+ start 16) below (+ start 20)
+          do (setf (aref floats i) 0f0))
+    (loop for i from (+ start 21) below (+ start +gpu-quad-floats+)
+          do (setf (aref floats i) 0f0))
+    (incf (svref batch 1))
     start))
 
 (defun fb-quad (fb clip texture x0 y0 x1 y1 &key (u0 0f0) (v0 0f0) (u1 0f0) (v1 0f0)
                                                (r 0) (g 0) (b 0) (a 1)
                                                (mode 0) radii center half p0 p1 p2)
-  "Two triangles of the rectangle X0 Y0 X1 Y1 (canvas px).  CENTER and
-HALF (lists of two): the rectangle that LOCAL and HALF of the vertices
-are of (the quad's by default); RADII P0 P1 P2: lists of four (zeros by
+  "The quad of the rectangle X0 Y0 X1 Y1 (canvas px).  CENTER and HALF
+(lists of two): the rounded rectangle that the fragments are drawn from
+(the quad's by default); RADII P0 P1 P2: lists of four (zeros by
 default)."
-  (let* ((batch (fb-batch fb texture clip))
-         (n +gpu-vertex-floats+)
-         (start (fb-reserve fb (* 6 n)))
-         (floats (fb-floats fb))
-         (x0 (float x0 1f0)) (y0 (float y0 1f0)) (x1 (float x1 1f0)) (y1 (float y1 1f0))
-         (u0 (float u0 1f0)) (v0 (float v0 1f0)) (u1 (float u1 1f0)) (v1 (float v1 1f0))
-         (cx (float (if center (first center) (/ (+ x0 x1) 2)) 1f0))
-         (cy (float (if center (second center) (/ (+ y0 y1) 2)) 1f0)))
-    (declare (type (simple-array single-float (*)) floats) (fixnum start n))
-    ;; the first vertex whole
-    (setf (aref floats (+ start 4)) (/ r 255f0)
-          (aref floats (+ start 5)) (/ g 255f0)
-          (aref floats (+ start 6)) (/ b 255f0)
-          (aref floats (+ start 7)) (float a 1f0)
-          (aref floats (+ start 10)) (float (if half (first half) (/ (- x1 x0) 2)) 1f0)
-          (aref floats (+ start 11)) (float (if half (second half) (/ (- y1 y0) 2)) 1f0)
-          (aref floats (+ start 16)) (float mode 1f0))
+  (let ((start (fb-put-quad fb clip texture x0 y0 x1 y1 u0 v0 u1 v1 r g b a mode))
+        (floats (fb-floats fb)))
+    (declare (type (simple-array single-float (*)) floats) (fixnum start))
+    (when center
+      (setf (aref floats (+ start 12)) (float (first center) 1f0)
+            (aref floats (+ start 13)) (float (second center) 1f0)))
+    (when half
+      (setf (aref floats (+ start 14)) (float (first half) 1f0)
+            (aref floats (+ start 15)) (float (second half) 1f0)))
     (flet ((put4 (offset list)
-             (dotimes (i 4)
-               (setf (aref floats (+ start offset i))
-                     (if list (float (pop list) 1f0) 0f0)))))
-      (put4 12 radii) (put4 17 p0) (put4 21 p1) (put4 25 p2))
-    ;; the others: the same but their place
-    (loop for k from 1 below 6
-          do (replace floats floats :start1 (+ start (* k n)) :start2 start :end2 (+ start n)))
-    (loop for k from 0
-          for (x y u v) in (list (list x0 y0 u0 v0) (list x1 y0 u1 v0) (list x0 y1 u0 v1)
-                                 (list x1 y0 u1 v0) (list x1 y1 u1 v1) (list x0 y1 u0 v1))
-          do (let ((i (+ start (* k n))))
-               (setf (aref floats i) x (aref floats (+ i 1)) y
-                     (aref floats (+ i 2)) u (aref floats (+ i 3)) v
-                     (aref floats (+ i 8)) (- x cx) (aref floats (+ i 9)) (- y cy))))
-    (incf (svref batch 1) 6)))
+             (loop for i from (+ start offset)
+                   for value in list
+                   do (setf (aref floats i) (float value 1f0)))))
+      (put4 16 radii) (put4 21 p0) (put4 25 p1) (put4 29 p2))
+    start))
 
 (defun clip-empty-p (clip)
   (or (>= (svref clip 0) (svref clip 2)) (>= (svref clip 1) (svref clip 3))))
@@ -511,7 +586,7 @@ default)."
              (x1 (max (round (+ x w)) (if (> w 0.3) (1+ (round x)) 0)))
              (y1 (max (round (+ y h)) (if (> h 0.3) (1+ (round y)) 0))))
          (when (and (< x0 x1) (< y0 y1) (plusp a))
-           (fb-quad fb clip nil x0 y0 x1 y1 :r r :g g :b b :a (min 1 a)))
+           (fb-put-quad fb clip nil x0 y0 x1 y1 0 0 0 0 r g b (min 1 a) 0))
          t)))
     (canvas-fill-rounded-rect
      (destructuring-bind (x y w h radii r g b &optional (a 1) (blur 0d0) inner) (rest op)
@@ -533,9 +608,9 @@ default)."
        (let ((texture (gpu-image-texture fb image)))
          (when texture
            (let ((x0 (round x)) (y0 (round y)))
-             (fb-quad fb clip texture x0 y0 (+ x0 (max 1 (- (round (+ x w)) x0)))
-                      (+ y0 (max 1 (- (round (+ y h)) y0)))
-                      :u1 1f0 :v1 1f0 :a 1 :mode 3))
+             (fb-put-quad fb clip texture x0 y0 (+ x0 (max 1 (- (round (+ x w)) x0)))
+                          (+ y0 (max 1 (- (round (+ y h)) y0)))
+                          0 0 1 1 0 0 0 1 3))
            t))))
     (t nil)))
 
@@ -645,12 +720,9 @@ with its opacity, in its rounded rectangle (mode 4).  NIL with a mask."
               (build-entry fb entry))
             (multiple-value-bind (x0 y0 x1 y1) (op-bounds op clip)
               (when (and (< x0 x1) (< y0 y1))
-                (let* ((gpu (fb-gpu fb))
-                       (texture (make-gpu-texture (gpu-device gpu) 4 (- x1 x0) (- y1 y0)
-                                                  :target t))
-                       (outer (fb-batches fb))
-                       (w (coerce w 'double-float)) (h (coerce h 'double-float)))
-                  (push texture (fb-temporary fb))
+                (let ((texture (fb-group-texture fb (- x1 x0) (- y1 y0)))
+                      (outer (fb-batches fb))
+                      (w (coerce w 'double-float)) (h (coerce h 'double-float)))
                   (setf (fb-batches fb) '())
                   (dolist (entry entries)
                     (build-entry fb entry))
@@ -665,32 +737,80 @@ with its opacity, in its rounded rectangle (mode 4).  NIL with a mask."
                            :p2 (list 0 (if rounded 1 0) 0 0))))))
         t))))
 
+(defun fb-group-texture (fb w h)
+  "A texture of W x H that the GPU draws on, for a group of this frame:
+one kept from the last frames when there is one of that size (it is
+cleared when drawn on)."
+  (let* ((gpu (fb-gpu fb))
+         (key (cons w h))
+         (free (gethash key (gpu-group-textures gpu)))
+         (kept (if free
+                   (progn (setf (gethash key (gpu-group-textures gpu)) (rest free))
+                          (first free))
+                   (vector (make-gpu-texture (gpu-device gpu) 4 w h :target t) 0 w h))))
+    (push kept (fb-groups fb))
+    (svref kept 0)))
+
+(defun keep-group-textures (fb)
+  "After the frame: the textures of its groups are free for the next ones."
+  (let ((gpu (fb-gpu fb)))
+    (dolist (kept (fb-groups fb))
+      (setf (svref kept 1) (gpu-frame gpu))
+      (push kept (gethash (cons (svref kept 2) (svref kept 3)) (gpu-group-textures gpu))))
+    (setf (fb-groups fb) '())))
+
+(defun forget-old-group-textures (gpu)
+  "Release the textures of groups not drawn for a few frames."
+  (let ((empty '()))
+    (maphash (lambda (key list)
+               (let ((old (remove-if-not (lambda (kept) (> (- (gpu-frame gpu) (svref kept 1)) 10))
+                                         list)))
+                 (when old
+                   (dolist (kept old)
+                     (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer (gpu-device gpu)
+                                                                   :pointer (svref kept 0) :void))
+                   (let ((rest (set-difference list old)))
+                     (if rest
+                         (setf (gethash key (gpu-group-textures gpu)) rest)
+                         (push key empty))))))
+             (gpu-group-textures gpu))
+    (dolist (key empty) (remhash key (gpu-group-textures gpu)))))
+
+(defun gpu-group-texture-count (&optional (gpu *gpu*))
+  "How many textures of groups are kept for the next frames."
+  (let ((count 0))
+    (maphash (lambda (key list) (declare (ignore key)) (incf count (length list)))
+             (gpu-group-textures gpu))
+    count))
+
 (defun gpu-text (fb clip font string start end x baseline r g b a)
   "The quads of the glyphs of STRING[START,END), as CANVAS-DRAW-TEXT places
-them.  NIL (drawn by the software rasterizer) for a color glyph."
-  (let ((gpu (fb-gpu fb))
-        (pen (coerce x 'double-float))
-        (by (round baseline))
-        (quads '()))
-    (dolist (shaped (shape-text font string start end))
+them.  NIL (drawn by the software rasterizer) for a color glyph, or when
+the atlas is full: the quads made are then taken back."
+  (let* ((gpu (fb-gpu fb))
+         (pen (coerce x 'double-float))
+         (by (round baseline))
+         (a (max 0 (min 1 a)))
+         ;; (what to go back to)
+         (fill (fb-fill fb))
+         (batches (fb-batches fb))
+         (count (and batches (svref (first batches) 1))))
+    (dolist (shaped (shape-text font string start end) t)
       (let* ((sized (shaped-sized shaped))
-             (glyph (render-glyph sized (shaped-glyph shaped)))
-             (gx0 (+ pen (shaped-x-offset shaped)))
-             (gy0 (- by (round (shaped-y-offset shaped)))))
+             (glyph (render-glyph sized (shaped-glyph shaped))))
         (when (glyph-coverage glyph)
-          (when (glyph-color glyph)
-            (return-from gpu-text nil))
-          (let ((gx (+ (round gx0) (glyph-left glyph)))
-                (gy (- gy0 (glyph-top glyph))))
-            (push (list glyph gx gy) quads)))
-        (incf pen (shaped-advance shaped))))
-    (dolist (quad (nreverse quads) t)
-      (destructuring-bind (glyph gx gy) quad
-        (let ((place (atlas-place gpu glyph)))
-          (unless place (return-from gpu-text nil))
-          (fb-quad fb clip nil gx gy (+ gx (glyph-width glyph)) (+ gy (glyph-rows glyph))
-                   :u0 (svref place 0) :v0 (svref place 1) :u1 (svref place 2) :v1 (svref place 3)
-                   :r r :g g :b b :a (max 0 (min 1 a)) :mode 2))))))
+          (let ((place (and (not (glyph-color glyph)) (atlas-place gpu glyph))))
+            (unless place
+              (setf (fb-fill fb) fill
+                    (fb-batches fb) batches)
+              (when batches (setf (svref (first batches) 1) count))
+              (return-from gpu-text nil))
+            (let ((gx (+ (round (+ pen (shaped-x-offset shaped))) (glyph-left glyph)))
+                  (gy (- (- by (round (shaped-y-offset shaped))) (glyph-top glyph))))
+              (fb-put-quad fb clip nil gx gy (+ gx (glyph-width glyph)) (+ gy (glyph-rows glyph))
+                           (svref place 0) (svref place 1) (svref place 2) (svref place 3)
+                           r g b a 2))))
+        (incf pen (shaped-advance shaped))))))
 
 (defun gpu-image-texture (fb image)
   "The texture of IMAGE (its pixels, made once)."
@@ -769,12 +889,12 @@ kept for the next frames that draw the same.)"
         (when kept
           (setf (svref kept 1) (gpu-frame gpu))
           (when (svref kept 0)
-            (fb-quad fb clip (svref kept 0) x0 y0 x1 y1 :u1 1f0 :v1 1f0 :a 1 :mode 3))
+            (fb-put-quad fb clip (svref kept 0) x0 y0 x1 y1 0 0 1 1 0 0 0 1 3))
           (return-from fallback-op t))
         (let ((texture (fallback-texture fb clip op x0 y0 x1 y1)))
           (setf (gethash key (gpu-fallbacks gpu)) (vector texture (gpu-frame gpu)))
           (when texture
-            (fb-quad fb clip texture x0 y0 x1 y1 :u1 1f0 :v1 1f0 :a 1 :mode 3)))))
+            (fb-put-quad fb clip texture x0 y0 x1 y1 0 0 1 1 0 0 0 1 3)))))
     t))
 
 (defun forget-old-fallbacks (gpu)
@@ -850,6 +970,7 @@ kept for the next frames that draw the same.)"
   "The quads of RECORDING (a FRAME-BUILD)."
   (incf (gpu-frame gpu))
   (forget-old-fallbacks gpu)
+  (forget-old-group-textures gpu)
   (let ((fb (make-frame-build gpu width height)))
     (loop for entry across (recording-ops recording)
           do (build-entry fb entry))
@@ -859,6 +980,7 @@ kept for the next frames that draw the same.)"
       (dolist (texture (fb-temporary fb))
         (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer (gpu-device gpu)
                                                       :pointer texture :void))
+      (keep-group-textures fb)
       (setf fb (make-frame-build gpu width height))
       (loop for entry across (recording-ops recording)
             do (build-entry fb entry)))
@@ -871,31 +993,31 @@ caller); else to one submitted here."
   (let* ((device (gpu-device gpu))
          (fb (build-recording gpu recording width height))
          (cmd (or command-buffer
-                  (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer)))
-         (floats (fb-floats fb)))
+                  (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer))))
     ;; uploads: the new glyphs, the images, the gradient stops, the vertices
     (let ((copy (cffi:foreign-funcall "SDL_BeginGPUCopyPass" :pointer cmd :pointer)))
-      (dolist (pending (gpu-pending gpu))
-        (destructuring-bind (x y w h coverage) pending
-          (gpu-upload gpu copy (gpu-atlas gpu) x y w h
-                      (coerce coverage '(simple-array (unsigned-byte 8) (*))))))
-      (setf (gpu-pending gpu) '())
-      (dolist (upload (fb-uploads fb))
-        (apply #'gpu-upload gpu copy upload))
-      (let ((texels (floor (fill-pointer (fb-stops fb)) 4)))
-        (when (plusp texels)
-          (let* ((rows (ceiling texels +gpu-stops-width+))
-                 (stops (make-array (* 4 rows +gpu-stops-width+) :element-type 'single-float
-                                                                  :initial-element 0f0)))
-            (replace stops (fb-stops fb))
-            (gpu-upload gpu copy (gpu-stops gpu) 0 0 +gpu-stops-width+ rows stops))))
-      (gpu-upload-vertices gpu copy floats (fb-fill fb))
+      (let ((uploads (fb-uploads fb)))
+        (dolist (pending (gpu-pending gpu))
+          (destructuring-bind (x y w h coverage) pending
+            (push (list (gpu-atlas gpu) x y w h
+                        (coerce coverage '(simple-array (unsigned-byte 8) (*))))
+                  uploads)))
+        (setf (gpu-pending gpu) '())
+        (let ((texels (floor (fill-pointer (fb-stops fb)) 4)))
+          (when (plusp texels)
+            (let* ((rows (ceiling texels +gpu-stops-width+))
+                   (stops (make-array (* 4 rows +gpu-stops-width+) :element-type 'single-float
+                                                                    :initial-element 0f0)))
+              (replace stops (fb-stops fb))
+              (push (list (gpu-stops gpu) 0 0 +gpu-stops-width+ rows stops) uploads))))
+        (gpu-upload-textures gpu copy uploads))
+      (gpu-upload-vertices gpu copy (fb-floats fb) (fb-fill fb))
       (cffi:foreign-funcall "SDL_EndGPUCopyPass" :pointer copy :void))
     ;; the groups (each on its texture, clear), then the canvas
     (dolist (pass (reverse (fb-passes fb)))
       (gpu-render-pass gpu cmd (svref pass 0) (svref pass 3) (svref pass 4)
                        (svref pass 1) (svref pass 2) (svref pass 5) (plusp (fb-fill fb))
-                       nil))
+                       nil :cycle t))
     (gpu-render-pass gpu cmd texture width height 0 0 (fb-batches fb) (plusp (fb-fill fb))
                      (or (recording-clear recording) #xFFFFFF))
     (unless command-buffer
@@ -903,12 +1025,15 @@ caller); else to one submitted here."
     ;; (the textures of this frame only: released once the GPU is done)
     (dolist (texture (fb-temporary fb))
       (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer device :pointer texture :void))
+    (keep-group-textures fb)
     fb))
 
-(defun gpu-render-pass (gpu cmd texture width height origin-x origin-y batches vertices clear)
+(defun gpu-render-pass (gpu cmd texture width height origin-x origin-y batches vertices clear
+                        &key cycle)
   "A render pass of CMD that draws BATCHES on TEXTURE (WIDTH x HEIGHT, at
 ORIGIN-X ORIGIN-Y on the canvas), cleared to CLEAR (#xRRGGBB; NIL:
-transparent).  VERTICES: the vertex buffer has some."
+transparent).  VERTICES: the vertex buffer has some.  CYCLE: TEXTURE may
+be given a new memory if the GPU still draws with it (it is cleared)."
   (cffi:with-foreign-objects ((target :uint8 64) (binding :uint8 16)
                               (samplers :uint8 48) (rect :int32 4) (uniform :float 4))
     (dotimes (i 64) (setf (cffi:mem-aref target :uint8 i) 0))
@@ -918,7 +1043,8 @@ transparent).  VERTICES: the vertex buffer has some."
           (cffi:mem-ref target :float 24) (if clear (/ (ldb (byte 8 0) clear) 255f0) 0f0)
           (cffi:mem-ref target :float 28) (if clear 1f0 0f0)
           (cffi:mem-ref target :uint32 32) 1   ; clear
-          (cffi:mem-ref target :uint32 36) 0)  ; store
+          (cffi:mem-ref target :uint32 36) 0   ; store
+          (cffi:mem-ref target :uint8 56) (if cycle 1 0))
     (let ((pass (cffi:foreign-funcall "SDL_BeginGPURenderPass" :pointer cmd :pointer target
                                       :uint32 1 :pointer (cffi:null-pointer) :pointer)))
       (cffi:foreign-funcall "SDL_BindGPUGraphicsPipeline" :pointer pass
@@ -930,10 +1056,6 @@ transparent).  VERTICES: the vertex buffer has some."
       (cffi:foreign-funcall "SDL_PushGPUVertexUniformData" :pointer cmd :uint32 0
                                                            :pointer uniform :uint32 16 :void)
       (when vertices
-        (setf (cffi:mem-ref binding :pointer 0) (gpu-vertex-buffer gpu)
-              (cffi:mem-ref binding :uint32 8) 0)
-        (cffi:foreign-funcall "SDL_BindGPUVertexBuffers" :pointer pass :uint32 0
-                                                         :pointer binding :uint32 1 :void)
         (dolist (batch (reverse batches))
           (let* ((clip (svref batch 3))
                  (x0 (max 0 (min width (- (svref clip 0) origin-x))))
@@ -954,9 +1076,15 @@ transparent).  VERTICES: the vertex buffer has some."
                     (cffi:mem-ref samplers :pointer 40) (gpu-nearest gpu))
               (cffi:foreign-funcall "SDL_BindGPUFragmentSamplers" :pointer pass :uint32 0
                                                                   :pointer samplers :uint32 3 :void)
+              ;; (the quads of the batch, one an instance of six vertices:
+              ;; the buffer is bound from its first)
+              (setf (cffi:mem-ref binding :pointer 0) (gpu-vertex-buffer gpu)
+                    (cffi:mem-ref binding :uint32 8) (* 4 +gpu-quad-floats+ (svref batch 0)))
+              (cffi:foreign-funcall "SDL_BindGPUVertexBuffers" :pointer pass :uint32 0
+                                                               :pointer binding :uint32 1 :void)
               (cffi:foreign-funcall "SDL_DrawGPUPrimitives" :pointer pass
-                                                            :uint32 (svref batch 1) :uint32 1
-                                                            :uint32 (svref batch 0) :uint32 0
+                                                            :uint32 6 :uint32 (svref batch 1)
+                                                            :uint32 0 :uint32 0
                                                             :void)))))
       (cffi:foreign-funcall "SDL_EndGPURenderPass" :pointer pass :void))))
 
@@ -980,25 +1108,36 @@ size changes)."
           (gpu-offscreen-size gpu) (cons width height)))
   (gpu-offscreen gpu))
 
-(defun gpu-wait (gpu cmd)
-  "Submit the command buffer CMD and wait until the GPU has done it."
-  (let ((device (gpu-device gpu))
-        (fence (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence"
-                                     :pointer cmd :pointer)))
+(defun gpu-wait-fence (fence &key (gpu *gpu*))
+  "Wait until the GPU has done the commands of FENCE, and release it."
+  (let ((device (gpu-device gpu)))
     (cffi:with-foreign-object (fences :pointer 1)
       (setf (cffi:mem-aref fences :pointer 0) fence)
       (cffi:foreign-funcall "SDL_WaitForGPUFences" :pointer device :uint8 1
                                                    :pointer fences :uint32 1 :uint8))
     (cffi:foreign-funcall "SDL_ReleaseGPUFence" :pointer device :pointer fence :void)))
 
-(defun gpu-render-offscreen (recording width height &key (gpu *gpu*))
-  "Draw RECORDING on a texture that is not shown, and wait until it is drawn
-(to measure what a frame costs)."
+(defun gpu-wait (gpu cmd)
+  "Submit the command buffer CMD and wait until the GPU has done it."
+  (gpu-wait-fence (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence"
+                                        :pointer cmd :pointer)
+                  :gpu gpu))
+
+(defun gpu-submit-offscreen (recording width height &key (gpu *gpu*))
+  "Draw RECORDING on a texture that is not shown: the commands are made and
+submitted, and the fence of their end is returned (for GPU-WAIT-FENCE).
+(The time until it returns is the work of the CPU; the wait after, the
+GPU's.)"
   (let ((cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer (gpu-device gpu)
                                    :pointer)))
     (gpu-render-recording recording (gpu-offscreen-texture gpu width height) width height
                           :gpu gpu :command-buffer cmd)
-    (gpu-wait gpu cmd)))
+    (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence" :pointer cmd :pointer)))
+
+(defun gpu-render-offscreen (recording width height &key (gpu *gpu*))
+  "Draw RECORDING on a texture that is not shown, and wait until it is drawn
+(to measure what a frame costs)."
+  (gpu-wait-fence (gpu-submit-offscreen recording width height :gpu gpu) :gpu gpu))
 
 (defun gpu-render-to-canvas (recording canvas &key (gpu *gpu*))
   "Draw RECORDING with the GPU and put the pixels on the software CANVAS

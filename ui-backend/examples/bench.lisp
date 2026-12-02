@@ -23,7 +23,8 @@
 (defvar *gpu* (clairn.platform:gpu-window-p)
   "True when the frames are drawn with the GPU, as the window does with
 CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
-(the time until the GPU has drawn it is the stage :gpu of the frame).")
+(the stage :gpu of the frame is the work until the commands are submitted,
+:gpu-wait the time then waited until the GPU has drawn them).")
 
 (defun send (event)
   "EVENT as the window sends it; its frame is kept when it changed the page."
@@ -31,12 +32,16 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
   (multiple-value-bind (changed frame) (application-event *installed-application* event *canvas*)
     (let ((recording (and *gpu* (clairn.platform:canvas-stop-recording *canvas*))))
       (when (and changed recording)
-        (let ((start (clairn.stages:now-ms)))
-          (clairn.platform:gpu-render-offscreen recording (clairn.platform:canvas-width *canvas*)
-                                                (clairn.platform:canvas-height *canvas*))
-          (let ((gpu (- (clairn.stages:now-ms) start)))
-            (setf (frame-stages frame) (list* :gpu gpu (frame-stages frame)))
-            (incf (frame-total frame) gpu)))))
+        (let ((start (clairn.stages:now-ms))
+              (fence (clairn.platform:gpu-submit-offscreen
+                      recording (clairn.platform:canvas-width *canvas*)
+                      (clairn.platform:canvas-height *canvas*)))
+              (submitted (clairn.stages:now-ms)))
+          (clairn.platform:gpu-wait-fence fence)
+          (let ((gpu (- submitted start))
+                (wait (- (clairn.stages:now-ms) submitted)))
+            (setf (frame-stages frame) (list* :gpu gpu :gpu-wait wait (frame-stages frame)))
+            (incf (frame-total frame) (+ gpu wait))))))
     (when changed (push frame *frames*))
     changed))
 
@@ -68,13 +73,13 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
 
 (defun report (name frames)
   (flet ((column (key) (median (mapcar (lambda (f) (getf (frame-stages f) key 0d0)) frames))))
-    (format t "~&~24A ~3D frames  median ~7,2F ms  max ~7,2F ms  | app ~6,2F style ~6,2F layout ~6,2F paint ~6,2F render ~6,2F~@[ gpu ~6,2F~]~%"
+    (format t "~&~24A ~3D frames  median ~7,2F ms  max ~7,2F ms  | app ~6,2F style ~6,2F layout ~6,2F paint ~6,2F render ~6,2F~@[ gpu ~6,2F~]~@[ gpu-wait ~6,2F~]~%"
             name (length frames)
             (median (mapcar #'frame-total frames))
             (reduce #'max (mapcar #'frame-total frames) :initial-value 0d0)
             (median (mapcar #'frame-app frames))
             (column :style) (column :layout) (column :paint) (column :render)
-            (and *gpu* (column :gpu)))
+            (and *gpu* (column :gpu)) (and *gpu* (column :gpu-wait)))
     ;; (and what the slowest one did)
     (let ((slowest (first (sort (copy-list frames) #'> :key #'frame-total))))
       (when (and slowest (cdr frames))

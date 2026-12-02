@@ -188,3 +188,86 @@ the fallback (when a GPU device can be made)."
         (is (< small (* 0.001 400 300)))
         (is-equal 0 big))
       (is-equal 0 (hash-table-count clairn.platform:*gpu-fallbacks*)))))
+
+;;; What the frames keep for the next (the array of the quads, the textures
+;;; of the groups, the transfer buffers)
+
+(defun gpu-frame-of (draw &key (width 240) (height 160))
+  "The FRAME-BUILD of what DRAW draws on a recording canvas."
+  (let ((recording (clairn.platform:make-canvas width height)))
+    (clairn.platform:canvas-start-recording recording)
+    (funcall draw recording)
+    (clairn.platform::build-recording clairn.platform::*gpu*
+                                      (clairn.platform:canvas-stop-recording recording)
+                                      width height)))
+
+(deftest gpu-quads-do-not-keep-the-last-frames-fields
+  (when (clairn.platform:gpu-available-p)
+    ;; a frame whose first quads have radii and the fields of a gradient
+    (gpu-frame-of (lambda (c)
+                    (clairn.platform:canvas-fill-gradient
+                     c 10 10 100 40 135 '((0 255 0 0 1) (1 0 0 255 1)))
+                    (clairn.platform:canvas-fill-rounded-rect c 10 10 100 40 '(9 9 9 9) 0 0 0)))
+    ;; then one of a plain rectangle where they were: its fields are its own
+    (let* ((fb (gpu-frame-of (lambda (c) (clairn.platform:canvas-fill-rect c 10 10 100 40 0 0 0))))
+           (floats (clairn.platform::fb-floats fb)))
+      (is-equal 1 (clairn.platform::fb-quad-count fb))
+      (is-equal '(10.0 10.0 110.0 50.0) (loop for i below 4 collect (aref floats i)))
+      (is-equal '(60.0 30.0 50.0 20.0) (loop for i from 12 below 16 collect (aref floats i)))
+      (is (every #'zerop (subseq floats 16 33))))))
+
+(defun gpu-group-drawing (r g b)
+  (lambda (c)
+    (clairn.platform:canvas-fill-rect c 0 0 240 160 250 250 250)
+    (clairn.platform:canvas-push-layer c 30 20 77 55 nil 0.5)
+    (clairn.platform:canvas-fill-rect c 30 20 77 55 r g b)
+    (clairn.platform:canvas-fill-rect c 50 30 20 20 b g r)
+    (clairn.platform:canvas-pop-layer c)))
+
+(defun gpu-plain-frames (n)
+  (dotimes (i n)
+    (clairn.platform:gpu-render-to-canvas
+     (let ((c (clairn.platform:make-canvas 16 16)))
+       (clairn.platform:canvas-start-recording c)
+       (clairn.platform:canvas-fill-rect c 0 0 16 16 1 2 3)
+       (clairn.platform:canvas-stop-recording c))
+     (clairn.platform:make-canvas 16 16))))
+
+(deftest gpu-keeps-the-textures-of-groups
+  (when (clairn.platform:gpu-available-p)
+    (gpu-plain-frames 12)
+    (let ((count (clairn.platform::gpu-group-texture-count)))
+      (is-equal 0 count)
+      ;; frames of a group of the same size, drawn on the same texture
+      ;; (cleared each time: what it drew last is not seen)
+      (dolist (color '((0 100 200) (200 30 30) (0 0 0) (255 255 255)))
+        (multiple-value-bind (small big fallbacks)
+            (gpu-compare (apply #'gpu-group-drawing color))
+          (is (< small (* 0.001 240 160)))
+          (is-equal 0 big)
+          (is-equal 0 fallbacks))
+        (is-equal 1 (clairn.platform::gpu-group-texture-count)))
+      ;; released when no group of the size was drawn for a while
+      (gpu-plain-frames 12)
+      (is-equal 0 (clairn.platform::gpu-group-texture-count)))))
+
+(deftest gpu-uploads-several-textures-in-a-frame
+  ;; glyphs new to the atlas, an image and the stops of gradients: put in
+  ;; one transfer buffer, each at its place
+  (gpu-check (c)
+    (let ((font (clairn.platform:open-font '("sans-serif") 23.5d0 700 nil))
+          (octets (make-array (* 4 7 5) :element-type '(unsigned-byte 8))))
+      (dotimes (i (* 7 5))
+        (setf (aref octets (* 4 i)) (mod (* i 37) 256)
+              (aref octets (+ (* 4 i) 1)) (mod (* i 11) 256)
+              (aref octets (+ (* 4 i) 2)) 90
+              (aref octets (+ (* 4 i) 3)) 255))
+      (clairn.platform:canvas-fill-rect c 0 0 240 160 255 255 255)
+      (clairn.platform:canvas-draw-text c font "Qzjx#&%" 0 7 8 30 20 20 20)
+      (clairn.platform:canvas-fill-gradient c 10 50 100 30 90
+                                            '((0 255 0 0 1) (0.3 0 255 0 1) (1 0 0 255 1)))
+      (clairn.platform:canvas-draw-image c (clairn.platform:make-image-from-rgba 7 5 octets)
+                                         130 50 7 5)
+      (clairn.platform:canvas-draw-text c font "Wvkq" 0 4 8 120 120 0 60)
+      (clairn.platform:canvas-fill-gradient c 120 90 100 30 0
+                                            '((0 0 0 0 1) (1 250 200 0 1))))))

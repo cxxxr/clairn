@@ -27,7 +27,7 @@
            #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
            #:canvas-draw-transformed #:canvas-coverage
            #:canvas-start-recording #:canvas-stop-recording #:canvas-replay-recording
-           #:make-gpu #:gpu-available-p #:gpu-render-to-canvas #:gpu-render-recording #:gpu-render-offscreen #:gpu-window-p
+           #:make-gpu #:gpu-available-p #:gpu-render-to-canvas #:gpu-render-recording #:gpu-render-offscreen #:gpu-submit-offscreen #:gpu-wait-fence #:gpu-window-p
            #:*gpu-fallbacks*
            #:image-rgba-octets #:make-image-from-rgba
            #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
