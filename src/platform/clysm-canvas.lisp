@@ -1177,6 +1177,12 @@ them."
                      (min height (canvas-height canvas))))
   path)
 
+(defun canvas-keeps-pixels-p (canvas)
+  "True when what is drawn on CANVAS stays in its pixels until drawn over
+\(a frame may draw again only what changed).  (Not relied on here.)"
+  (declare (ignore canvas))
+  nil)
+
 ;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
 
 (defun canvas-coverage (canvas)

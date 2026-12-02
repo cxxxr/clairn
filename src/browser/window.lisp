@@ -40,6 +40,8 @@
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
   (user-scrolls '())         ; the smooth scrolls of the user going on (USER-SCROLL)
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
+  (partial-redraw nil)       ; true: the canvas keeps what BROWSER-DRAW drew last, nothing else draws on it
+  (drawn nil)                ; what BROWSER-DRAW drew last (a DRAWN), when PARTIAL-REDRAW
   (context nil))             ; its clairn.script browsing context (window.open, window.name)
 
 (defparameter *page-cache-limit* 3
@@ -90,12 +92,19 @@ the page even when it is above the page area (a box scrolled out)."
         (values x y)
         (values (* x zoom) (+ (browser-view-top browser) (* (- y (browser-view-top browser)) zoom))))))
 
+(defvar *overlay-marks* nil
+  "While what is drawn over the page is measured (OVERLAY-SIGNATURE): a
+cons whose car is the list of the rectangles that FILL-VIEW-RECT would
+fill (window px and color: x y w h r g b a), which it adds there instead.")
+
 (defun fill-view-rect (browser canvas x y w h r g b &optional (a 1))
   "Fill the rectangle X Y W H of the page in the view (see VIEW-POINT) on
 the window's CANVAS."
   (let ((zoom (browser-zoom browser)))
     (multiple-value-bind (wx wy) (window-point browser x y t)
-      (clairn.platform:canvas-fill-rect canvas wx wy (* w zoom) (* h zoom) r g b a))))
+      (if *overlay-marks*
+          (push (list wx wy (* w zoom) (* h zoom) r g b a) (car *overlay-marks*))
+          (clairn.platform:canvas-fill-rect canvas wx wy (* w zoom) (* h zoom) r g b a)))))
 
 ;;; ---- the zoom of the page
 ;;;
@@ -1670,16 +1679,140 @@ of its text.  Red, green and blue."
         (values 0 0 0))))
 
 (defun browser-draw (browser canvas)
-  "Draw BROWSER on CANVAS, which has nothing else."
+  "Draw BROWSER on CANVAS, which has nothing else.  When the browser was
+made with :PARTIAL-REDRAW true, CANVAS still has what the last call drew
+on it (nothing else draws on it), and only what changed since is drawn
+again (FRAME-DAMAGE)."
+  (let ((damage (and (browser-partial-redraw browser) (frame-damage browser canvas))))
+    (cond ((eq damage :none))
+          (damage
+           (incf *partial-redraws*)
+           (destructuring-bind (x0 y0 x1 y1) damage
+             (clairn.platform:canvas-push-clip canvas x0 y0 (- x1 x0) (- y1 y0))
+             (clairn.platform:canvas-fill-rect canvas x0 y0 (- x1 x0) (- y1 y0) 255 255 255)
+             (browser-draw-page browser canvas :cleared t :bounds damage)
+             (clairn.platform:canvas-pop-clip canvas))
+           (when *verify-reused-paint* (verify-partial-redraw browser canvas)))
+          (t (draw-whole browser canvas)))))
+
+(defun draw-whole (browser canvas)
   (clairn.platform:canvas-clear canvas 255 255 255)
   ;; (the page area is white already)
   (browser-draw-page browser canvas :cleared t))
 
-(defun browser-draw-page (browser canvas &key cleared)
+;;; ---- drawing again only what changed
+;;;
+;;; A window whose canvas keeps its pixels from one frame to the next draws
+;;; again only the rectangle around what changed: the items of the display
+;;; list that draw something (CLAIRN.PAINT:DISPLAY-LIST-EXTENTS) and what is
+;;; drawn over the page (the selection, the caret, the scroll bars) are
+;;; compared with those of the last frame.  The rectangle is filled white
+;;; and all is drawn again clipped to it (the items outside it skipped).
+
+(defstruct drawn
+  canvas width height view-top scroll-x scroll-y zoom page extents overlays)
+
+(defparameter *partial-redraw-limit* 0.6d0
+  "The part of the page area above which all of it is drawn again.")
+
+(defvar *partial-redraws* 0
+  "How many times BROWSER-DRAW drew again only a part of the canvas.")
+
+(defvar *partial-redraw-mismatches* 0
+  "How many partial drawings differed from drawing all (see
+VERIFY-PARTIAL-REDRAW).")
+
+(defun overlay-signature (browser canvas)
+  "What is drawn over the page of BROWSER now (the selection, the caret,
+the thumbs of the page's scroll bars): a list to compare with EQUAL whose
+rest are the rectangles filled (window px and color), or :UNKNOWN."
+  (if (or (browser-error browser) (getf (browser-press browser) :dragging)
+          (select-list-geometry browser))
+      :unknown
+      (let ((*overlay-marks* (list '())))
+        (draw-selection browser canvas)
+        (draw-control-selection browser canvas)
+        (draw-editable-caret browser canvas)
+        (cons (append (multiple-value-list (scrollbar-thumb browser :y))
+                      (multiple-value-list (scrollbar-thumb browser :x)))
+              (reverse (car *overlay-marks*))))))
+
+(defun frame-damage (browser canvas)
+  "Where CANVAS, with what BROWSER-DRAW drew on it last, is to be drawn
+again for BROWSER now: :NONE, a rectangle (x0 y0 x1 y1, window px), or NIL
+\(all of it).  What is drawn now is kept for the next time."
+  (let ((old (browser-drawn browser)))
+    (setf (browser-drawn browser) nil)
+    (unless (clairn.platform:canvas-keeps-pixels-p canvas)
+      (return-from frame-damage nil))
+    (let* ((page (browser-page browser))
+           (items (and page (null (browser-error browser)) (page-display-list page)))
+           (top (browser-view-top browser))
+           (width (clairn.platform:canvas-width canvas))
+           (height (clairn.platform:canvas-height canvas))
+           (extents (and items
+                         (clairn.paint:display-list-extents
+                          items :scroll-x (browser-scroll-x browser)
+                                :scroll-y (browser-scroll-y browser)
+                                :origin-y (coerce top 'double-float)
+                                :zoom (browser-zoom browser) :width width :height height)))
+           (overlays (and extents (overlay-signature browser canvas))))
+      (unless (and extents (not (eq overlays :unknown)))
+        (return-from frame-damage nil))
+      (setf (browser-drawn browser)
+            (make-drawn :canvas canvas :width width :height height :view-top top
+                        :scroll-x (browser-scroll-x browser) :scroll-y (browser-scroll-y browser)
+                        :zoom (browser-zoom browser) :page page :extents extents
+                        :overlays overlays))
+      (unless (and old (eq (drawn-canvas old) canvas) (eq (drawn-page old) page)
+                   (= (drawn-width old) width) (= (drawn-height old) height)
+                   (= (drawn-view-top old) top) (= (drawn-zoom old) (browser-zoom browser))
+                   (= (drawn-scroll-x old) (browser-scroll-x browser))
+                   (= (drawn-scroll-y old) (browser-scroll-y browser))
+                   ;; (the thumbs of the scroll bars are where they were)
+                   (equal (car (drawn-overlays old)) (car overlays)))
+        (return-from frame-damage nil))
+      (let ((rects (clairn.paint:extents-damage (drawn-extents old) extents)))
+        (unless (equal (drawn-overlays old) overlays)
+          (dolist (mark (append (cdr (drawn-overlays old)) (cdr overlays)))
+            (destructuring-bind (x y w h &rest color) mark
+              (declare (ignore color))
+              (push (list (floor x) (floor y) (ceiling (+ x w)) (ceiling (+ y h))) rects))))
+        (if (null rects)
+            :none
+            ;; one rectangle around all, inside the page area
+            (let ((x0 (max 0 (reduce #'min rects :key #'first)))
+                  (y0 (max top (reduce #'min rects :key #'second)))
+                  (x1 (min (browser-width browser) width (reduce #'max rects :key #'third)))
+                  (y1 (min (+ top (page-area-height browser)) height
+                           (reduce #'max rects :key #'fourth))))
+              (cond ((or (>= x0 x1) (>= y0 y1)) :none)
+                    ((> (* (- x1 x0) (- y1 y0))
+                        (* *partial-redraw-limit* (browser-width browser) (page-area-height browser)))
+                     nil)
+                    (t (list x0 y0 x1 y1)))))))))
+
+(defun verify-partial-redraw (browser canvas)
+  "Compare CANVAS, drawn again only where it changed, with drawing all of
+BROWSER: print a difference (CLAIRN_VERIFY_PAINT)."
+  (let ((fresh (clairn.platform:make-canvas (clairn.platform:canvas-width canvas)
+                                            (clairn.platform:canvas-height canvas))))
+    (draw-whole browser fresh)
+    (let ((a (clairn.platform:canvas-pixels canvas))
+          (b (clairn.platform:canvas-pixels fresh)))
+      (when (and a b (not (equalp a b)))
+        (incf *partial-redraw-mismatches*)
+        (let ((at (mismatch a b :test #'eql))
+              (w (clairn.platform:canvas-width canvas)))
+          (format *error-output* "~&; drawing again only what changed differs from drawing all at ~D px, the first at ~D, ~D~%"
+                  (count nil (map 'vector #'eql a b)) (mod at w) (floor at w)))))))
+
+(defun browser-draw-page (browser canvas &key cleared bounds)
   "Draw the page area of CANVAS (from BROWSER-VIEW-TOP down): the page, the
 selection and caret, the scroll bars, the list of a select element.  The
 application draws the rest of the canvas after.  CLEARED: the canvas was
-just cleared to white (the page area is not filled again)."
+just cleared to white (the page area is not filled again).  BOUNDS: NIL,
+or the rectangle (x0 y0 x1 y1) the canvas is clipped to."
   (let ((width (browser-width browser)) (height (browser-height browser))
         (page (browser-page browser)))
     (unless cleared
@@ -1695,7 +1828,8 @@ just cleared to white (the page area is not filled again)."
                                              :scroll-x (browser-scroll-x browser)
                                              :scroll-y (browser-scroll-y browser)
                                              :origin-y (coerce (browser-view-top browser) 'double-float)
-                                             :zoom (browser-zoom browser))))
+                                             :zoom (browser-zoom browser)
+                                             :bounds bounds)))
     (draw-selection browser canvas)
     (draw-control-selection browser canvas)
     (draw-editable-caret browser canvas)

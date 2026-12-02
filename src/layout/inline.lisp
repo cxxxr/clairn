@@ -2239,8 +2239,29 @@ is one text fragment of all the text of TEXT."
             (tt-available tt) (- content-width 0.01d0)
             (tt-height tt) height))))
 
+(defvar *plain-text-widths* nil
+  "The widths PLAIN-TEXT-WIDTH found: (font . hash table of strings to
+widths), for one font (EQ: a font that changes is a new font object).
+The repeated items of a list, laid out again each time it is shown, have
+the same texts.  Emptied when it holds +PLAIN-TEXT-WIDTHS-LIMIT+.")
+
+(defconstant +plain-text-widths-limit+ 8192)
+
 (defun plain-text-width (font string)
-  "The width of the plain STRING in FONT, summed as its line sums it."
+  "The width of the plain STRING in FONT, summed as its line sums it.
+(Remembered in *PLAIN-TEXT-WIDTHS*: STRING is not changed after.)"
+  (let ((cache *plain-text-widths*))
+    (unless (and cache (eq (car cache) font))
+      (setf cache (cons font (make-hash-table :test 'equal))
+            *plain-text-widths* cache))
+    (let ((table (cdr cache)))
+      (or (gethash string table)
+          (progn
+            (when (>= (hash-table-count table) +plain-text-widths-limit+)
+              (clrhash table))
+            (setf (gethash string table) (compute-plain-text-width font string)))))))
+
+(defun compute-plain-text-width (font string)
   (let ((n (length string))
         (space (+ (clairn.platform:font-space-width font) 0d0 0d0))
         (width nil)
@@ -2259,7 +2280,9 @@ is one text fragment of all the text of TEXT."
 the template TT: the height of the content, or NIL when it does not fit."
   (let* ((font (tt-font tt))
          (data (clairn.dom:text-data (box-node text)))
-         (string (let ((s (make-string (length data)))) (replace s data)))
+         (string (if (typep data '(simple-array character (*)))
+                     (copy-seq data)
+                     (let ((s (make-string (length data)))) (replace s data))))
          (width (plain-text-width font string)))
     (when (<= width (tt-available tt))
       (let* ((model (tt-line tt))

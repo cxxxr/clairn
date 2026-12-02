@@ -592,3 +592,99 @@ line</pre>last")
           (clairn.browser:browser-draw browser whole))
         (is (equalp (clairn.platform:canvas-pixels culled)
                     (clairn.platform:canvas-pixels whole)))))))
+
+;;; The widths of plain texts are remembered for one font: another font
+;;; measures again.
+
+#-(and clysm (not clysm-native))
+(deftest plain-text-widths-are-those-of-their-font
+  (let ((small (clairn.platform:open-font '(:sans-serif) 12 400 nil))
+        (large (clairn.platform:open-font '(:sans-serif) 30 400 nil))
+        (clairn.layout::*plain-text-widths* nil))
+    (dolist (font (list small large small))
+      (dolist (text '("open file" "close buffer 3" "open file"))
+        (is (= (clairn.layout::plain-text-width font text)
+               (clairn.layout::compute-plain-text-width font text)))))
+    (is (/= (clairn.layout::plain-text-width small "open file")
+            (clairn.layout::plain-text-width large "open file")))))
+
+;;; BUILD-ELEMENT asks the elements with boxes of their own (br, img, form
+;;; controls...) what they are; the others, of HTML, are built plainly.
+
+(deftest plain-build-elements-by-name
+  (let ((document (clairn.html:parse-html
+                   "<div><li>a</li><br><img alt=x><input><textarea></textarea><select></select>
+                    <svg><rect/></svg><span>b</span><canvas></canvas><video></video></div>")))
+    (flet ((plain (name)
+             (clairn.layout::plain-build-element-p
+              (first (clairn.css:query-selector-all document name)))))
+      (dolist (name '("div" "li" "span"))
+        (is (plain name)))
+      (dolist (name '("br" "img" "input" "textarea" "select" "svg" "rect" "canvas" "video"))
+        (is (not (plain name)))))))
+
+;;; A browser made with :PARTIAL-REDRAW draws again only the rectangle
+;;; around what changed (the canvas keeps the rest): the pixels are those of
+;;; drawing all.
+
+(defparameter *redraw-page*
+  "<style>
+   body { margin: 0; font: 14px sans-serif }
+   .s { height: 120px; width: 200px; overflow: auto; margin: 10px; border: 2px solid }
+   .s p { margin: 0; line-height: 16px }
+   .box { width: 100px; height: 30px; background: rgb(200,0,0); margin: 8px;
+          box-shadow: 0 4px 10px rgba(0,0,0,.5); border-radius: 6px }
+   .fixed { position: fixed; right: 10px; top: 10px; width: 60px; height: 20px;
+            background: rgb(0,0,200); opacity: .7 }
+   </style>
+   <div class=s id=s>~{<p>line ~D</p>~}</div>
+   <div class=box id=b>text</div><div class=box id=c></div><input id=i value=abc>
+   <div class=fixed id=f></div>")
+
+#-(and clysm (not clysm-native))
+(deftest partial-redraw-draws-as-whole
+  (let ((document (clairn.html:parse-html
+                    (format nil *redraw-page* (loop for i below 40 collect i))))
+         (browser (make-browser :width 400 :height 400 :partial-redraw t))
+         (canvas (clairn.platform:make-canvas 400 400))
+         (window nil))
+    (browser-show-document browser document)
+    (browser-settle browser)
+    (setf window (editor-window browser))
+    (clairn.browser:browser-draw browser canvas)
+    (flet ((check (change &optional (partial t))
+             (clairn.script:with-window (window) (funcall change))
+             (browser-settle browser)
+             (let ((before clairn.browser::*partial-redraws*)
+                   (whole (clairn.platform:make-canvas 400 400)))
+               (clairn.browser:browser-draw browser canvas)
+               (when partial
+                 (is (= (1+ before) clairn.browser::*partial-redraws*)))
+               (clairn.browser::draw-whole browser whole)
+               (is (equalp (clairn.platform:canvas-pixels canvas)
+                           (clairn.platform:canvas-pixels whole)))))
+           (element (id) (clairn.dom:get-element-by-id document id)))
+      ;; a color, a text, a shadow that moves, a scroll inside, what is
+      ;; drawn over the page (the caret), a layer
+      (check (lambda () (clairn.dom:set-attribute (element "b") "style" "background: rgb(0,160,0)")))
+      (check (lambda () (clairn.dom:set-text-content (clairn.dom:node-first-child (element "b")) "other")))
+      (check (lambda () (clairn.dom:set-attribute (element "c") "style" "margin-left: 40px")))
+      (check (lambda ()
+               (setf (getf (clairn.dom:node-plist (element "s")) :scroll) (cons 0d0 37d0))
+               (clairn.browser::note-layout-dirty (browser-page browser))))
+      ;; (scrolled as the wheel scrolls it: its items are not painted again)
+      (let ((box (clairn.dom:element-box (element "s"))))
+        (is (clairn.paint:scroll-layer-box-p box))
+        (check (lambda () (clairn.layout:scroll-box-by box 0d0 21d0))))
+      ;; a selection of texts
+      (let ((texts (loop for p in (clairn.dom:child-elements (element "s"))
+                         collect (clairn.dom:node-first-child p))))
+        (check (lambda ()
+                 (clairn.script::user-select-at window (nth 3 texts) 1)
+                 (clairn.script::user-select-at window (nth 5 texts) 2 :extend t))))
+      (check (lambda () (clairn.script:dom-call window (element "i") "focus")) nil)
+      (check (lambda () (clairn.dom:set-attribute (element "f") "style" "opacity: .3")))
+      ;; nothing changed: nothing drawn
+      (check (lambda ()) nil)
+      ;; the page scrolled: all drawn
+      (check (lambda () (setf (clairn.browser::browser-scroll-y browser) 20d0)) nil))))

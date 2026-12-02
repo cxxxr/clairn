@@ -93,7 +93,8 @@ look of the application, which a user's sheet given last overrides."
 UI:*BACKEND* is to be bound to its backend to mount into it.  Its body has
 an empty element of id app, where programs written for a page mount
 \(\"#app\")."
-  (let* ((browser (make-browser :width width :height height :live-animations t))
+  (let* ((browser (make-browser :width width :height height :live-animations t
+                                 :partial-redraw t))
          (backend (make-instance 'clairn-backend :browser browser))
          (document (make-blank-document :url url))
          (app (clairn.dom:make-element document "div")))
