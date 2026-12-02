@@ -297,6 +297,17 @@ a CSS length or percentage, where a bare number is in px.  NIL when invalid."
                (make-color (parse-integer r :radix 16) (parse-integer g :radix 16)
                            (parse-integer b :radix 16))))))))
 
+(defparameter *hint-attributes*
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (name '("dir" "bgcolor" "background" "text" "marginheight" "topmargin" "bottommargin"
+                    "marginwidth" "leftmargin" "rightmargin" "color" "face" "size" "width"
+                    "height" "align" "valign" "nowrap" "border" "cellspacing" "bordercolor"
+                    "hspace" "vspace" "frameborder" "noshade" "clear" "type" "wrap" "rows")
+                  table)
+      (setf (gethash name table) t)))
+  "The attributes that PRESENTATIONAL-HINTS reads on an HTML element: one
+without them (other than the elements below) has no hints.")
+
 (defun presentational-hints (element)
   "A list of (PROP . specified-value) for the presentational attributes of
 ELEMENT."
@@ -331,7 +342,8 @@ ELEMENT."
         hints)))
   (let ((name (clairn.dom:element-local-name element))
         (hints '()))
-    (unless (or (clairn.dom:element-attributes element)
+    (unless (or (some (lambda (a) (gethash (clairn.dom:attr-name a) *hint-attributes*))
+                      (clairn.dom:element-attributes element))
                 ;; a cell takes the cellpadding of its table
                 (string= name "td") (string= name "th")
                 ;; takes its direction from its text

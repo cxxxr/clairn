@@ -1336,6 +1336,8 @@ out again (a few times at most)."
                                                       :width (page-width page)
                                                       :height (page-height page)))))
     (remf (page-data page) :layout-dirty-nodes)
+    (remf (page-data page) :layout-dirty-table)
+    (remf (page-data page) :image-dirty-nodes)
     (loop repeat *container-query-passes*
           do (let* ((changed
                       (when (plusp (hash-table-count (clairn.css:engine-containers engine)))
@@ -1717,30 +1719,72 @@ or NIL (the document's)."
       (add (svref style clairn.css:+list-style-image+)))
     urls))
 
-(defun load-images (page)
+(defun load-images (page &optional parts)
   "Fetch and decode the images of PAGE (several at a time), so that
-layout knows their sizes."
+layout knows their sizes.  PARTS: the nodes under which the tree or the
+styles changed since the last time (the parts of a partial layout), only
+whose subtrees are looked at; :NONE for none of them; NIL for all of the
+document."
   (clairn.stages:with-stage (:images)
-    (load-images-1 page)))
+    (load-images-1 page parts)))
 
-(defun load-images-1 (page)
+(defun image-search-roots (document parts)
+  "The roots of the trees LOAD-IMAGES looks at: DOCUMENT, or the elements
+of PARTS in it that are not inside another (a node of a shadow tree counts
+as its host, whose shadow tree is looked at with it).  A part (:ONLY
+. ELEMENT) is ELEMENT without its descendants: the second value lists those
+not inside a root."
+  (if (null parts)
+      (list document)
+      (let ((parts (if (eq parts :none) '() parts))
+            (table (make-hash-table :test 'eq)) (elements '()) (singles '()))
+        (dolist (part parts)
+          (let ((node (if (consp part) (cdr part) part)))
+            (loop while (and node (not (eq (clairn.dom:node-root node) document)))
+                  do (let ((root (clairn.dom:node-root node)))
+                       (setf node (and (clairn.dom:document-fragment-p root)
+                                       (clairn.dom:document-fragment-host root)))))
+            (when (clairn.dom:element-p node)
+              (if (and (consp part) (eq node (cdr part)))
+                  (push node singles)
+                  (unless (gethash node table)
+                    (setf (gethash node table) t)
+                    (push node elements))))))
+        (flet ((inside (element)
+                 ;; (under one of the roots)
+                 (loop for parent = (clairn.dom:node-parent element)
+                         then (clairn.dom:node-parent parent)
+                       while parent
+                       thereis (gethash parent table))))
+          (values (remove-if #'inside elements)
+                  (let ((seen (make-hash-table :test 'eq)))
+                    (remove-if (lambda (element)
+                                 (or (gethash element table) (gethash element seen)
+                                     (progn (setf (gethash element seen) t) nil)
+                                     (inside element)))
+                               singles)))))))
+
+(defun load-images-1 (page &optional parts)
   (load-web-fonts page)                 ; (fonts.lisp) layout needs them too
   (setf *viewport-for-images* (cons (coerce (page-width page) 'double-float)
                                     (coerce (page-height page) 'double-float)))
-  (let* ((document (page-document page))
-         (urls '())                    ; (URL-string . referrer or NIL)
-         ;; the document, then the shadow trees found in it (their elements
-         ;; are not its descendants)
-         (roots (list document)))
-   (loop while roots do
-    (clairn.dom:do-descendants (node (pop roots))
+  (let ((document (page-document page))
+        (urls '())                    ; (URL-string . referrer or NIL)
+        ;; the document, then the shadow trees found in it (their elements
+        ;; are not its descendants)
+        (roots '()) (singles '())
+        ;; (the images of the last style seen: many elements share theirs)
+        (last-style nil) (last-urls '()))
+   (flet ((visit (node)
       (let ((shadow (and (clairn.dom:element-p node)
                          (getf (clairn.dom:node-plist node) :shadow-root))))
         (when shadow (push shadow roots)))
       (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
         (when (and (eq (clairn.dom:element-namespace node) :html)
-                   (member (clairn.dom:element-local-name node) '("img" "input" "video")
-                           :test #'string=)
+                   (let ((name (clairn.dom:element-local-name node)))
+                     (or (eq name (load-time-value (clairn.dom:intern-name "img")))
+                         (eq name (load-time-value (clairn.dom:intern-name "input")))
+                         (eq name (load-time-value (clairn.dom:intern-name "video")))))
                    ;; (a lazy image waits to come near the viewport: style.lisp)
                    (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
           (let ((url (element-image-url document node)))
@@ -1751,8 +1795,12 @@ layout knows their sizes."
           ;; (svg-image.lisp: drawn on the picture of the <svg>)
           (let ((url (svg-image-url node document)))
             (when url (pushnew (list url) urls :test #'string= :key #'car))))
-        (dolist (url (style-image-urls (clairn.dom:element-style node)))
-          (pushnew url urls :test #'string= :key #'car))
+        (let ((style (clairn.dom:element-style node)))
+          (unless (eq style last-style)
+            (setf last-style style
+                  last-urls (style-image-urls style))
+            (dolist (url last-urls)
+              (pushnew url urls :test #'string= :key #'car))))
         ;; (and the images of its pseudo-elements)
         (when (getf (clairn.dom:node-plist node) :pseudo-entries)
           (dolist (pseudo '(:before :after :marker))
@@ -1761,6 +1809,13 @@ layout knows their sizes."
               (when style
                 (dolist (url (style-image-urls style))
                   (pushnew url urls :test #'string= :key #'car)))))))))
+     (multiple-value-setq (roots singles) (image-search-roots document parts))
+     (dolist (element singles) (visit element))
+     (loop while roots
+           do (let ((root (pop roots)))
+                ;; (a part is looked at itself too)
+                (when (clairn.dom:element-p root) (visit root))
+                (clairn.dom:do-descendants (node root) (visit node)))))
     (let ((new (remove-if (lambda (url) (gethash (car url) *image-cache*)) urls)))
       ;; the files are fetched several at a time, then decoded one by one;
       ;; as Chrome, the Referer of an image of a style sheet is the sheet's URL

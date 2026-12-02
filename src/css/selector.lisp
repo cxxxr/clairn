@@ -212,7 +212,7 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 
 (defun element-name-in (element names)
   (and (eq (clairn.dom:element-namespace element) :html)
-       (member (clairn.dom:element-local-name element) names :test #'string=)))
+       (clairn.dom:name-member (clairn.dom:element-local-name element) names)))
 
 (defun link-element-p (element)
   (and (element-name-in element '("a" "area"))
@@ -1368,7 +1368,7 @@ selector of LIST has; NIL when there are none (some selector has none)."
 
 (defun html-named-p (element &rest names)
   (and (eq (clairn.dom:element-namespace element) :html)
-       (member (clairn.dom:element-local-name element) names :test #'string=)))
+       (clairn.dom:name-member (clairn.dom:element-local-name element) names)))
 
 (defun auto-directionality (element)
   "The direction of the first strong character of ELEMENT's text (its

@@ -1,0 +1,11 @@
+#!/bin/sh
+# The frames of the editor of ui-backend/examples on SBCL (docs/perf.md):
+#   scripts/bench-editor-frames [RUNS] [check]
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 1
+exec sbcl --dynamic-space-size 4096 --noinform --non-interactive --no-userinit \
+  --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+  --load "$here/sbcl-load.lisp" \
+  --eval '(let ((*standard-output* (make-broadcast-stream))) (ql:quickload "clairn" :silent t))' \
+  --load "$here/bench-editor-frames.lisp" \
+  --eval "(clairn-bench/editor:run :runs ${1:-7} :check $([ -n "$2" ] && echo t || echo nil))"

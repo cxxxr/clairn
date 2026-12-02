@@ -726,7 +726,7 @@ content (CSS: outlines are drawn last)."
 (defun html-named (node &rest names)
   (and node (clairn.dom:element-p node)
        (eq (clairn.dom:element-namespace node) :html)
-       (member (clairn.dom:element-local-name node) names :test #'string=)))
+       (clairn.dom:name-member (clairn.dom:element-local-name node) names)))
 
 (defun native-appearance-p (style)
   (not (eq (sref style +appearance+) :none)))

@@ -620,23 +620,42 @@ rules that descendants of NODE match (see CONTEXT-FEATURES)."
                             (and id (gethash id (cf-ids cf)))))))))))))
 
 (defun has-lower (name)
-  (if (find-if (lambda (c) (char<= #\A c #\Z)) name) (ascii-downcase name) name))
+  (declare (string name))
+  (if (dotimes (i (length name) nil)
+        (when (char<= #\A (char name i) #\Z) (return t)))
+      (ascii-downcase name)
+      name))
 
 (defun has-subtree-uses (index root)
   "The HAS-USEs whose argument looks at a name of an element of the subtree of ROOT."
-  (let ((found '()))
-    (flet ((element (e)
-             (flet ((add (name table)
-                      (dolist (use (gethash name (svref index table)))
-                        (pushnew use found))))
-               (add (has-lower (clairn.dom:element-local-name e)) 3)
-               (dolist (class (clairn.dom:element-class-list e)) (add class 0))
-               (let ((id (clairn.dom:element-id e))) (when id (add id 1)))
-               (dolist (a (clairn.dom:element-attributes e))
-                 (add (has-lower (clairn.dom:attr-name a)) 2)))))
-      (when (clairn.dom:element-p root) (element root))
-      (clairn.dom:do-descendants (d root)
-        (when (clairn.dom:element-p d) (element d))))
+  (let ((found '())
+        ;; (a table without entries is not looked in; a name or a list of
+        ;; classes equal to that of the element before gives nothing new)
+        (last-name nil) (last-classes :none))
+    (flet ((add (name table)
+             (dolist (use (gethash name (svref index table)))
+               (pushnew use found)))
+           (used (table) (plusp (hash-table-count (svref index table)))))
+      (let ((names (used 3)) (classes (used 0)) (ids (used 1)) (attributes (used 2)))
+        (flet ((element (e)
+                 (when names
+                   (let ((name (clairn.dom:element-local-name e)))
+                     (unless (eq name last-name)
+                       (setf last-name name)
+                       (add (has-lower name) 3))))
+                 (when classes
+                   (let ((list (clairn.dom:element-class-list e)))
+                     (unless (equal list last-classes)
+                       (setf last-classes list)
+                       (dolist (class list) (add class 0)))))
+                 (when ids
+                   (let ((id (clairn.dom:element-id e))) (when id (add id 1))))
+                 (when attributes
+                   (dolist (a (clairn.dom:element-attributes e))
+                     (add (has-lower (clairn.dom:attr-name a)) 2)))))
+          (when (clairn.dom:element-p root) (element root))
+          (clairn.dom:do-descendants (d root)
+            (when (clairn.dom:element-p d) (element d))))))
     found))
 
 (defun has-touched (page has kind node detail old)
@@ -922,21 +941,46 @@ NOTE-LAYOUT-DIRTY), its boxes laid out for its size."
        (equal (getf (page-data page) :laid-out-size)
               (cons (page-width page) (page-height page)))))
 
-(defun note-layout-dirty (page &optional node (why :unknown))
+(defun note-layout-dirty (page &optional node (why :unknown) (image-node node))
   "PAGE is to be laid out again: only around NODE (a node whose text or
 children changed, see CLAIRN.LAYOUT:RELAYOUT-PARTS) when it is given and
 what changed before was such nodes too, else the whole document (WHY, for
-*TRACE-PARTIAL-LAYOUT*)."
+*TRACE-PARTIAL-LAYOUT*).  IMAGE-NODE: the node under which images may have
+come, or (:ONLY . ELEMENT) for an element alone (see LOAD-IMAGES), NIL for
+none."
   (when (and (null node) *trace-partial-layout* (page-boxes page)
              (listp (getf (page-data page) :layout-dirty-nodes)))
     (format *error-output* "~&; whole layout to come: ~(~A~)~%" why))
   (let ((nodes (getf (page-data page) :layout-dirty-nodes)))
+    (when (or (not (page-layout-dirty page)) (null nodes))
+      (remf (page-data page) :image-dirty-nodes))
+    (when (and node image-node)
+      (push image-node (getf (page-data page) :image-dirty-nodes)))
     (setf (getf (page-data page) :layout-dirty-nodes)
           (cond ((null node) :all)
-                ((not (page-layout-dirty page)) (list node))
-                ((listp nodes) (adjoin node nodes))
+                ((or (not (page-layout-dirty page)) (null nodes))
+                 (remf (page-data page) :layout-dirty-table)
+                 (list node))
+                ((listp nodes) (adjoin-dirty-node page node nodes))
                 (t :all))))
   (setf (page-layout-dirty page) t))
+
+(defun adjoin-dirty-node (page node nodes)
+  "NODES (the nodes to lay out again around) with NODE: a table of them is
+kept once they are many (a change of many nodes is noted in a time linear
+in their number)."
+  (let ((table (getf (page-data page) :layout-dirty-table)))
+    (cond (table
+           (if (gethash node table)
+               nodes
+               (progn (setf (gethash node table) t) (cons node nodes))))
+          ((member node nodes :test #'eq) nodes)
+          (t (let ((nodes (cons node nodes)))
+               (when (nthcdr 16 nodes)
+                 (let ((table (make-hash-table :test 'eq)))
+                   (dolist (n nodes) (setf (gethash n table) t))
+                   (setf (getf (page-data page) :layout-dirty-table) table)))
+               nodes)))))
 
 (defun page-invalidate (page kind node &optional detail old)
   "The page changed (see the invalidate of CLAIRN.SCRIPT:HOST): note what is to be done again."
@@ -962,7 +1006,10 @@ what changed before was such nodes too, else the whole document (WHY, for
     (:control (note-layout-dirty page (and (clairn.dom:element-p node) node) :control))
     (:image (note-layout-dirty page nil :image))   ; (a lazy one is fetched)
     (:tree (note-restyle-root page kind node detail)
-     (note-layout-dirty page node))
+     ;; (the images to load are under a child inserted only)
+     (note-layout-dirty page node :tree
+                        (cond ((null detail) node)
+                              ((eq (clairn.dom:node-parent detail) node) detail))))
     ((:attribute :state :style)
      (note-restyle-root page
                         (if (and (eq kind :attribute) (equal detail "style")
@@ -1231,18 +1278,28 @@ scripts that change those make the styles be computed again)."
                           ;; (the parts around the elements whose styles changed
                           ;; are laid out again: around their parents, for the
                           ;; numbers of the items of a list)
+                          ;; (the images to load are those of the elements
+                          ;; whose styles changed, each on its own: an element
+                          ;; under it whose style changed is on the list too)
                           (t (dolist (change changes)
                                (let ((element (first change)))
                                  (note-layout-dirty
                                   page
                                   (and (not (eq (fourth change) :shadow))
-                                       (or (clairn.dom:node-parent element) element)))))))))
+                                       (or (clairn.dom:node-parent element) element))
+                                  :style-change
+                                  (cons :only element))))))))
                 (note-time page :style-part start))))
            (when (page-layout-dirty page)
              (setf (page-layout-dirty page) nil)
              (let ((*base-url-cache* (cons document (document-base-url document))))
                (let ((start (clairn.platform:current-time-ms)))
-                 (load-images page)
+                 ;; (a layout in parts: the images under the parts only)
+                 (load-images page (let ((nodes (getf (page-data page) :layout-dirty-nodes)))
+                                     (and (listp nodes) (page-boxes page)
+                                          ;; (:NONE: no node under which images came)
+                                          (or (getf (page-data page) :image-dirty-nodes)
+                                              :none))))
                  (note-time page :images start))
                (let ((start (clairn.platform:current-time-ms)))
                  (layout-page page)

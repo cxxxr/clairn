@@ -234,9 +234,9 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
 (defun box-clips-p (box)
   (let ((style (box-style box)))
     (and style (not (eq (box-kind box) :viewport))
-         (not (getf (box-plist box) :no-clip))
          (or (not (eq (sref style +overflow-x+) :visible))
-             (not (eq (sref style +overflow-y+) :visible))))))
+             (not (eq (sref style +overflow-y+) :visible)))
+         (not (getf (box-plist box) :no-clip)))))
 
 (defun box-clip-rect (box)
   "The rectangle that the clip property of BOX (absolutely positioned)
@@ -295,10 +295,10 @@ root element's.)"
 or scroll on an element)."
   (let ((style (box-style box)) (node (box-node box)))
     (and style node (null (box-pseudo box)) (element-p node)
-         (not (getf (box-plist box) :no-clip))
          (not (member (box-kind box) '(:viewport :text :inline)))
          (or (member (sref style +overflow-y+) '(:auto :scroll))
-             (member (sref style +overflow-x+) '(:auto :scroll))))))
+             (member (sref style +overflow-x+) '(:auto :scroll)))
+         (not (getf (box-plist box) :no-clip)))))
 
 (defun fixed-outside-p (fixed box)
   "True when FIXED is position: fixed and its containing block is outside

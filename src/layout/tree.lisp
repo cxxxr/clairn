@@ -47,7 +47,7 @@ restyled stay in it until then)."
 (defun html-element-named (node &rest names)
   (and (element-p node)
        (eq (clairn.dom:element-namespace node) :html)
-       (member (element-local-name node) names :test #'string=)))
+       (clairn.dom:name-member (element-local-name node) names)))
 
 (defun replaced-element-p (element)
   (or (clairn.native-element:native-element-p element)  ; (docs/gui-engine.md 5.6)

@@ -634,9 +634,21 @@ changes before it runs give one event)."
     (when (eq s (unwrap (wdata :selection window)))
       (with-window (window) (queue-selectionchange)))))
 
+(defun drop-selection-range (s)
+  "The range of the selection S is about to be replaced: when no script
+has its object, nothing can see it any more, and it stops following the
+tree (else every focus and key would add a live range that each change of
+the tree looks at)."
+  (let ((r (selection-state-range s)))
+    (when (and r (null (dom-range-js r)))
+      (let ((window (or (selection-state-window s) *window*)))
+        (when window
+          (setf (live-ranges window) (delete r (live-ranges window) :test #'eq)))))))
+
 (defun selection-set (s node offset end-node end-offset &optional (direction "none"))
   (let ((r (make-live-range node offset)))
     (range-set-end r end-node end-offset)
+    (drop-selection-range s)
     (setf (selection-state-range s) r
           (selection-state-direction s) direction
           (selection-state-control s) nil)
@@ -649,6 +661,7 @@ goes to the place of ELEMENT, and its text is what ELEMENT has selected."
   (let ((parent (node-parent element)))
     (when (and parent (in-main-document-p element))
       (let ((s (unwrap (selection-object))))
+        (drop-selection-range s)
         (setf (selection-state-range s) (make-live-range parent (node-index element))
               (selection-state-direction s) "none"
               (selection-state-control s) element)
@@ -681,6 +694,7 @@ when the focus is before the anchor."
 
 (defun selection-clear (s)
   (when (selection-state-range s)
+    (drop-selection-range s)
     (setf (selection-state-range s) nil
           (selection-state-control s) nil)
     (selection-changed s)))
