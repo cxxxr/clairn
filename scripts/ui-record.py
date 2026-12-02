@@ -114,8 +114,19 @@ def main():
             if app.poll() is not None:
                 sys.exit(f"the program ended: see {out}/program.log")
             time.sleep(0.2)
-        window = found[-1]
-        run("xdotool", "windowmove", window, "0", "0")
+        time.sleep(1.0)
+        # (the program's windows: the last one that can be placed is its window)
+        xenv = {**os.environ, "DISPLAY": DISPLAY}
+        found = subprocess.run(["xdotool", "search", "--pid", str(app.pid)], env=xenv,
+                               capture_output=True, text=True).stdout.split() or found
+        window = None
+        for candidate in reversed(found):
+            if subprocess.run(["xdotool", "windowmove", candidate, "0", "0"],
+                              env=xenv, capture_output=True).returncode == 0:
+                window = candidate
+                break
+        if window is None:
+            sys.exit("the window of the program cannot be placed")
         run("xdotool", "windowsize", window, str(width), str(height))
         time.sleep(1.5)
         for line in open(steps_file, encoding="utf-8"):
