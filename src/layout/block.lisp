@@ -2560,21 +2560,58 @@ takes its place.  True when done; :OUTER when it does not take its place
         (return-from relayout-part nil))
       (when *focused-field*
         (reveal-focused-field *focused-field*))
-      (forget-computed-around parent)
+      (when (or (scroller-inside-p old) (scroller-inside-p new))
+        (forget-scrollers parent))
+      ;; (no layer in OLD or NEW: the layers around stay; the extents of
+      ;; the boxes around stay when NEW reaches as far as OLD did)
+      (let ((layers (not (and (subtree-without-layers-p old)
+                              (subtree-without-layers-p new)))))
+        (if (or moved container-item (not (same-extent-p old new)))
+            (forget-computed-around parent :layers layers)
+            (forget-computed-around parent :layers layers :extents nil
+                                           :replaced (cons old new))))
       t)))
 
-(defun forget-computed-around (box)
-  "What was computed once from the boxes around BOX and BOX's (its subtree
-changed): their extents, the layers of their stacking contexts..."
+(defun same-extent-p (old new)
+  (multiple-value-bind (a0 b0 c0 d0) (box-hit-extent old)
+    (multiple-value-bind (a1 b1 c1 d1) (box-hit-extent new)
+      (and (= a0 a1) (= b0 b1) (= c0 c1) (= d0 d1)))))
+
+(defun scroller-inside-p (box)
+  "True when there is a scroll container in the subtree of BOX."
+  (do-boxes (b box)
+    (when (box-scrollable-p b) (return-from scroller-inside-p t)))
+  nil)
+
+(defun forget-scrollers (box)
+  "The scroll containers of the page of BOX may be others."
   (do ((b box (box-parent b)))
       ((null b))
-    (remf (box-plist b) :scroll-extent)
-    (remf (box-plist b) :hit-extent)
-    (remf (box-plist b) :hit-index)
-    (remf (box-plist b) :layer-lists)
-    (remf (box-plist b) :scroll-layer-ok)
-    (remf (box-plist b) :no-layers)
-    (remf (box-plist b) :paint-kept)))
+    (when (eq (box-kind b) :viewport)
+      (remf (box-plist b) :scrollers))))
+
+(defun forget-computed-around (box &key (layers t) (extents t) replaced)
+  "What was computed once from the boxes around BOX and BOX's (its subtree
+changed): the items they painted, their extents (unless EXTENTS is NIL),
+the layers of their stacking contexts (unless LAYERS is NIL).  REPLACED:
+(old . new), the child of BOX that NEW replaced (where it is indexed)."
+  (when layers (forget-scrollers box))
+  (do ((b box (box-parent b)))
+      ((null b))
+    (remf (box-plist b) :paint-kept)
+    (when extents
+      (remf (box-plist b) :scroll-extent)
+      (remf (box-plist b) :hit-extent)
+      (remf (box-plist b) :hit-index))
+    (when layers
+      (remf (box-plist b) :layer-lists)
+      (remf (box-plist b) :scroll-layer-ok)
+      (remf (box-plist b) :no-layers)))
+  (when (and replaced (not extents))
+    ;; (the index of BOX's children has NEW in place of OLD)
+    (let ((index (getf (box-plist box) :hit-index)))
+      (when (and index (cdr index))
+        (nsubstitute (cdr replaced) (car replaced) (svref (cdr index) 0))))))
 
 (defun relayout-parts (viewport engine nodes)
   "The nodes NODES of the document laid out in VIEWPORT changed: lay out
@@ -2624,8 +2661,6 @@ laid out again (LAYOUT-DOCUMENT)."
               (*in-vertical-layout* nil)
               (*focused-field* nil)
               (*top-layer* (getf (box-plist viewport) :top-layer-elements)))
-          ;; (the scroll containers may be others: NOTE-SCROLLER-ANCHORS)
-          (remf (box-plist viewport) :scrollers)
           (dolist (element changed-children)
             (unless (positioned-children-change element)
               (return-from relayout-parts nil)))

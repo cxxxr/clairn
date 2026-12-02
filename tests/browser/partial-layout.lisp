@@ -383,6 +383,12 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
         (is (> (count-if (lambda (item) (find item before)) after)
                (* 0.9 (length after)))))
       (is (drawn-as-painted-p browser))
+      ;; (the new box of the line is hit)
+      (let ((element (nth-element browser ".t" 3)))
+        (multiple-value-bind (x y) (clairn.browser::element-center browser element)
+          (let ((hit (clairn.layout:hit-test (clairn.browser::page-boxes page) x y)))
+            (is (loop for n = hit then (clairn.dom:node-parent n)
+                      while n thereis (eq n element))))))
       ;; a line in the middle taller: those after it move
       (set-html browser (nth-element browser ".t" 5) "two<br>lines")
       (browser-settle browser)
