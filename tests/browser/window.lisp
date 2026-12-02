@@ -4211,3 +4211,22 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
                   "<body style='margin:0'><div><input type=range id=r1 style='height:auto;width:auto'></div><div><input type=range id=r2 style='container-type:size'></div><div><input type=file id=f1></div><div><input type=file id=f2 style='container-type:size'></div><div><input type=range id=r3 style='container-type:size;height:16px'></div><div><input type=date id=d1 style='container-type:inline-size'></div>")))
     (is-equal "129x16 129x0 253x25 253x0 129x16 5x25"
               (browser-js browser "['r1','r2','f1','f2','r3','d1'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return r.width + 'x' + r.height }).join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest the-space-key-types-one-space
+  ;; the window of SDL reports a press of the space key twice: the key,
+  ;; then its text (:text " "); one space is typed (the Electron shell
+  ;; reports the key only).  Enter types one line break.
+  (let ((browser (open-test-browser "<body style='margin:0'><input id=i style='display:block'><textarea id=t></textarea><div id=e contenteditable style='height:30px'>x</div>")))
+    (flet ((type-in (id events)
+             (click-element browser (format nil "#~A" id))
+             (dolist (event events)
+               (clairn.browser:browser-event browser event))
+             (browser-js browser (format nil "JSON.stringify(~A.value ?? ~A.innerHTML)" id id))))
+      (let ((sdl '((:text "a") (:key :space nil nil nil) (:text " ") (:text "b")
+                   (:key :return nil nil nil) (:text "c"))))
+        (is-equal "\"a bc\"" (type-in "i" sdl))
+        (is-equal "\"a b\\nc\"" (type-in "t" sdl))
+        (is-equal "\"xa b<div>c</div>\"" (type-in "e" sdl)))
+      ;; the key alone; a space typed without the key (an input method)
+      (is-equal "\"a bc  d\"" (type-in "i" '((:key :space nil nil nil) (:text " ") (:text " d")))))))
