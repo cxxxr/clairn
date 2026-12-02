@@ -59,8 +59,13 @@ order, but for a flex or grid container order-modified document order
     (cond ((eq kind :viewport) t)
           ((member kind '(:text :marker :br)) nil)
           ((style-stacking-context-p box) t)
-          ;; (the boxes of the top layer: modal dialogs and their ::backdrop)
-          ((getf (box-plist box) :top-layer) t)
+          ;; (the boxes of the top layer: modal dialogs and their ::backdrop,
+          ;; children of the viewport.  Its plist, long, is not looked at
+          ;; for the others)
+          ((let ((parent (box-parent box)))
+             (and parent (or (eq (box-kind parent) :viewport) (null (box-node parent)))
+                  (getf (box-plist box) :top-layer)))
+           t)
           (t nil))))
 
 (defun style-stacking-context-p (box)

@@ -41,7 +41,8 @@
            #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image* #:*video-image*
            #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*
-           #:scroll-layer-box-p #:*reuse-paint*))
+           #:scroll-layer-box-p #:*reuse-paint*
+           #:display-list-extents #:extents-damage))
 
 (in-package :clairn.paint)
 
@@ -2308,10 +2309,13 @@ ZOOM: canvas px per px of the page (the zoom of the page)."
     (apply #'render-display-list-1 items canvas args)))
 
 (defun render-display-list-1 (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
-                                             (origin-x 0d0) (origin-y 0d0) (zoom 1d0))
+                                             (origin-x 0d0) (origin-y 0d0) (zoom 1d0) bounds)
+  ;; BOUNDS: NIL, or the rectangle (x0 y0 x1 y1, canvas px) that the canvas
+  ;; is clipped to: the items outside it are skipped (as those outside a
+  ;; :clip).  (At a zoom of 1 only.)
   (if (= zoom 1)
       (let ((dx (- origin-x scroll-x)) (dy (- origin-y scroll-y)))
-        (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0))
+        (render-items items 0 (length items) canvas dx dy dx dy origin-x origin-y 0 1d0 bounds))
       ;; (RENDER-ITEMS multiplies the canvas coordinates by ZOOM)
       (let* ((zoom (coerce zoom 'double-float))
              (ox (/ origin-x zoom)) (oy (/ origin-y zoom))
@@ -2344,13 +2348,14 @@ it draws them, and the canvas leaves them out).")
 (defvar *culled-items* 0 "The number of items that RENDER-ITEMS skipped so.")
 
 (defun render-items (items start end canvas dx dy scroll-dx scroll-dy fixed-dx fixed-dy
-                     fixed-depth &optional (zoom 1d0))
+                     fixed-depth &optional (zoom 1d0) bounds)
   "Draw ITEMS from START below END on CANVAS: an item's page coordinates
 plus DX, DY are canvas coordinates.  Those are SCROLL-DX, SCROLL-DY for
 the items that scroll with the page and FIXED-DX, FIXED-DY for those of
 fixed boxes (FIXED-DEPTH: how many :fixed are open at START).  ZOOM: the
 canvas coordinates are then multiplied by it (a group drawn larger, to
-be transformed)."
+be transformed).  BOUNDS: NIL, or x0 y0 x1 y1 (a list) that the canvas is
+clipped to."
   (let ((width (clairn.platform:canvas-width canvas))
         (height (clairn.platform:canvas-height canvas))
         (origins '())            ; what was outside the :origin items open
@@ -2365,6 +2370,10 @@ be transformed)."
         (clips '())              ; the bounds outside the :clip items open
         (index start))
     (declare (double-float dx dy cx0 cy0 cx1 cy1))
+    (when bounds
+      (destructuring-bind (x0 y0 x1 y1) bounds
+        (setf cx0 (max cx0 (coerce x0 'double-float)) cy0 (max cy0 (coerce y0 'double-float))
+              cx1 (min cx1 (coerce x1 'double-float)) cy1 (min cy1 (coerce y1 'double-float)))))
     (loop while (< index end)
           do (let* ((item (svref items index))
                     (kind (svref item 0)))
@@ -2529,6 +2538,133 @@ be transformed)."
                           (render-border canvas x y w h (svref item 5) (svref item 6)
                                          (svref item 7)))))))))))
     canvas))
+
+;;; ---- what the items of a display list cover
+;;;
+;;; A window that keeps the pixels of the last frame draws again only the
+;;; parts that changed (CLAIRN.BROWSER::BROWSER-DRAW): the items that draw
+;;; something are listed, each with where it is drawn and what it covers;
+;;; the items of the frame before and after that differ give the damage.
+
+(defun item-value-equal (a b)
+  "True when the values A and B of display items draw the same."
+  (or (eq a b)
+      (typecase a
+        (number (and (numberp b) (= a b)))
+        (string (and (stringp b) (string= a b)))
+        (cons (and (consp b)
+                   (loop (cond ((and (null a) (null b)) (return t))
+                               ((or (atom a) (atom b)) (return (item-value-equal a b)))
+                               ((not (item-value-equal (car a) (car b))) (return nil)))
+                         (setf a (cdr a) b (cdr b)))))
+        (simple-vector (and (simple-vector-p b) (= (length a) (length b))
+                            (every #'item-value-equal a b)))
+        (t (and (color-p a) (color-p b) (equalp a b))))))
+
+(defun extent-equal (a b)
+  "True when the extents A and B (see DISPLAY-LIST-EXTENTS) draw the same."
+  (and (not (svref a 0)) (not (svref b 0))
+       (loop for i from 2 below 12 always (= (svref a i) (svref b i)))
+       (item-value-equal (svref a 1) (svref b 1))))
+
+(defun display-list-extents (items &key (scroll-x 0d0) (scroll-y 0d0)
+                                        (origin-x 0d0) (origin-y 0d0) (zoom 1d0)
+                                        (width 0) (height 0))
+  "The items of ITEMS that draw something, as RENDER-DISPLAY-LIST draws them
+\(the same keys) on a canvas of WIDTH x HEIGHT: a vector of extents, each a
+vector (always-new item dx dy clip-x0 clip-y0 clip-x1 clip-y1 x0 y0 x1 y1):
+the item (a :scrollbar: the thumb it draws now), the offset and the clip
+it is drawn with, and the rectangle (canvas px) outside which it draws
+nothing.  ALWAYS-NEW: what it draws may change by itself (an image).
+NIL when that cannot be told: a zoom, a transform, a scale or a frame."
+  (unless (= zoom 1) (return-from display-list-extents nil))
+  (let* ((dx (coerce (- origin-x scroll-x) 'double-float))
+         (dy (coerce (- origin-y scroll-y) 'double-float))
+         (scroll-dx dx) (scroll-dy dy) (fixed-dx dx) (fixed-dy dy) (fixed-depth 0)
+         (scrolls '()) (clips '())
+         (cx0 0d0) (cy0 0d0)
+         (cx1 (coerce width 'double-float)) (cy1 (coerce height 'double-float))
+         (out (make-array 64 :adjustable t :fill-pointer 0)))
+    (declare (double-float dx dy scroll-dx scroll-dy fixed-dx fixed-dy cx0 cy0 cx1 cy1)
+             (fixnum fixed-depth))
+    (flet ((note (item new x y w h margin)
+             (let ((x0 (max cx0 (- x margin))) (y0 (max cy0 (- y margin)))
+                   (x1 (min cx1 (+ x w margin))) (y1 (min cy1 (+ y h margin))))
+               (when (and (< x0 x1) (< y0 y1))
+                 (vector-push-extend (vector new item dx dy cx0 cy0 cx1 cy1 x0 y0 x1 y1) out))))
+           (clip (x y w h)
+             (push (vector cx0 cy0 cx1 cy1) clips)
+             (setf cx0 (max cx0 (coerce x 'double-float)) cy0 (max cy0 (coerce y 'double-float))
+                   cx1 (min cx1 (coerce (+ x w) 'double-float))
+                   cy1 (min cy1 (coerce (+ y h) 'double-float))))
+           (unclip ()
+             (let ((saved (pop clips)))
+               (when saved
+                 (setf cx0 (svref saved 0) cy0 (svref saved 1)
+                       cx1 (svref saved 2) cy1 (svref saved 3))))))
+      (loop for item across items
+            do (let ((kind (svref item 0)))
+                 (when (eq kind :scrollbar)
+                   (setf item (scrollbar-item item)
+                         kind (if item :rrect :none)))
+                 (case kind
+                   ((:none :untransform))
+                   ((:transform :scale :unscale :origin :unorigin)
+                    (return-from display-list-extents nil))
+                   (:scroll
+                    (push (list dx dy scroll-dx scroll-dy) scrolls)
+                    (multiple-value-bind (sx sy) (box-scroll-offset (svref item 5))
+                      (decf dx sx) (decf dy sy) (decf scroll-dx sx) (decf scroll-dy sy)))
+                   (:unscroll
+                    (let ((saved (pop scrolls)))
+                      (when saved
+                        (destructuring-bind (x y sx sy) saved
+                          (setf dx x dy y scroll-dx sx scroll-dy sy)))))
+                   (:fixed (when (zerop fixed-depth) (setf dx fixed-dx dy fixed-dy))
+                    (incf fixed-depth))
+                   (:unfixed (decf fixed-depth)
+                    (when (zerop fixed-depth) (setf dx scroll-dx dy scroll-dy)))
+                   ((:unclip :unlayer) (unclip))
+                   (t
+                    (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))
+                          (w (svref item 3)) (h (svref item 4)))
+                      (case kind
+                        (:clip (clip x y w h))
+                        ;; (what is in a layer is drawn through it: the layer
+                        ;; is an extent too, and it clips; a mask may change)
+                        (:layer (note item (and (> (length item) 7) (svref item 7) t)
+                                      x y w h 1d0)
+                                (clip x y w h))
+                        (t
+                         (note item (and (member kind '(:image :mask)) t) x y w h
+                               (+ 1d0 (case kind
+                                        (:shadow (* 2 (svref item 7)))
+                                        ((:rect :rrect :image :ring :border) 0d0)
+                                        (t (max 0d0 h))))))))))))
+      (coerce out 'simple-vector))))
+
+(defun extents-damage (old new)
+  "The rectangles (x0 y0 x1 y1, canvas px) where the extents NEW (see
+DISPLAY-LIST-EXTENTS) draw otherwise than OLD: those of the extents that
+are not in both, after the first ones and before the last ones that are."
+  (let* ((n (length old)) (m (length new))
+         (prefix (or (loop for i from 0 below (min n m)
+                           unless (extent-equal (svref old i) (svref new i)) return i)
+                     (min n m)))
+         (suffix (or (loop for k from 0 below (- (min n m) prefix)
+                           unless (extent-equal (svref old (- n 1 k)) (svref new (- m 1 k)))
+                             return k)
+                     (- (min n m) prefix)))
+         (rects '()))
+    (flet ((add (extents start end)
+             (loop for i from start below end
+                   do (let ((e (svref extents i)))
+                        (push (list (floor (svref e 8)) (floor (svref e 9))
+                                    (ceiling (svref e 10)) (ceiling (svref e 11)))
+                              rects)))))
+      (add old prefix (- n suffix))
+      (add new prefix (- m suffix)))
+    rects))
 
 (defun three-d-shade (color lighter)
   "COLOR a third of the full brightness lighter (LIGHTER) or darker, as

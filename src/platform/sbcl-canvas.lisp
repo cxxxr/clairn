@@ -1442,6 +1442,11 @@ needs them (SPACED-ARC-FLAGS), and its color keywords as #rrggbb
                 (cffi:foreign-funcall "SDL_CloseIO" :pointer io :uint8))))))
     (error () nil)))
 
+(defun canvas-keeps-pixels-p (canvas)
+  "True when what is drawn on CANVAS stays in its pixels until drawn over
+\(a frame may draw again only what changed): not while it is recorded."
+  (null (canvas-recording canvas)))
+
 ;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
 
 (defun canvas-coverage (canvas)

@@ -100,7 +100,8 @@ submitted), :gpu-wait the time then waited until the GPU has drawn it.")
 
 (defun make-editor ()
   (clrhash *queried*)
-  (setf *browser* (clairn.browser:make-browser :width 1280 :height 800 :live-animations t)
+  (setf *browser* (clairn.browser:make-browser :width 1280 :height 800 :live-animations t
+                                                 :partial-redraw t)
         *document* (clairn.browser:make-blank-document))
   (let ((app (el "div" nil)))
     (clairn.dom:set-attribute app "id" "app")
@@ -154,6 +155,12 @@ the body before the palette)."
     (nreverse list)))
 
 (defun check-whole (name)
+  ;; the canvas, drawn again only where it changed, as drawing all
+  (let ((fresh (clairn.platform:make-canvas 1280 800)))
+    (clairn.browser::draw-whole *browser* fresh)
+    (unless (equalp (clairn.platform:canvas-pixels *canvas*) (clairn.platform:canvas-pixels fresh))
+      (incf *mismatches*)
+      (format t "~&PIXELS DIFFER after ~A~%" name)))
   (let ((page (clairn.browser:browser-page *browser*))
         (now (page-snapshot)))
     (setf (clairn.browser::page-style-dirty page) t)

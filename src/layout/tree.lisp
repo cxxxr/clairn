@@ -759,10 +759,25 @@ frame when it is smaller than 18px (the icon, the frame and the padding)."
     (add-child box (make-text-box (image-alt-text element) anonymous))
     (finish-children box)))
 
+(defparameter *build-special-names*
+  '("br" "img" "input" "video" "iframe" "embed" "object" "audio" "canvas"
+    "progress" "meter" "select" "textarea")
+  "The names of the HTML elements whose boxes BUILD-ELEMENT makes in a way
+of their own (a line break, replaced elements, form controls).")
+
+(defun plain-build-element-p (element)
+  "True when ELEMENT is an HTML element that BUILD-ELEMENT builds as any
+other: not a native element, nor one of *BUILD-SPECIAL-NAMES*.  (Its name
+is checked once, not by each of the special cases.)"
+  (and (eq (clairn.dom:element-namespace element) :html)
+       (not (clairn.native-element:native-element-p element))
+       (not (clairn.dom:name-member (element-local-name element) *build-special-names*))))
+
 (defun build-element (parent element)
   "Make the box of ELEMENT (if it has one) with its descendants and add it
 to PARENT."
-  (let ((style (element-style element)))
+  (let ((style (element-style element))
+        (plain (plain-build-element-p element)))
     (setf (element-box element) nil)
     (when (and style (not (eq (sref style +display+) :none))
                (not (and *top-layer* (not (eq (box-kind parent) :viewport))
@@ -775,11 +790,12 @@ to PARENT."
            (build-children parent element)
            (let ((after (make-pseudo-box element :after)))
              (when after (add-child parent after))))
-          ((html-element-named element "br")
+          ((and (not plain) (html-element-named element "br"))
            (let ((box (make-box :br element style)))
              (setf (element-box element) box)
              (add-child parent box)))
-          ((and (or (and (html-element-named element "img") (eq display :inline))
+          ((and (not plain)
+                (or (and (html-element-named element "img") (eq display :inline))
                     ;; (an image input is an inline-block)
                     (and (html-element-named element "input")
                          (member display '(:inline :inline-block))))
@@ -792,7 +808,7 @@ to PARENT."
            (build-image-alt parent element style
                             (and *quirks* (not (and (eq (sref style +width+) :auto)
                                                     (eq (sref style +height+) :auto))))))
-          ((replaced-element-p element)
+          ((and (not plain) (replaced-element-p element))
            (let ((box (make-box (if (member display '(:inline :inline-block :inline-flex
                                                       :inline-grid :inline-table :ruby))
                                     :inline-replaced
@@ -807,7 +823,8 @@ to PARENT."
              (setf (element-box element) box)
              (add-child parent box)))
           (t
-           (multiple-value-bind (control-text placeholder) (form-control-text element)
+           (multiple-value-bind (control-text placeholder)
+               (if plain nil (form-control-text element))
             (let* ((kind (display-kind display))
                    (box (make-box kind element style))
                    ;; the style of the text: that of ::placeholder for the placeholder
@@ -839,7 +856,7 @@ to PARENT."
                        (setf (getf (box-plist marker) :symbol) t))
                      (add-child box marker)))))
              ;; a one-line text field is as wide as SIZE characters
-             (when (and (html-element-named element "input")
+             (when (and (not plain) (html-element-named element "input")
                         (member (ascii-downcase (or (get-attribute element "type") "text"))
                                 '("text" "search" "email" "url" "tel" "password" "number" "")
                                 :test #'string=))
@@ -849,7 +866,7 @@ to PARENT."
                        (if (and size (plusp size)) size 20))
                  (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
                    (setf *focused-field* box))))
-             (when (html-element-named element "textarea")
+             (when (and (not plain) (html-element-named element "textarea"))
                ;; as wide as COLS characters
                (let ((cols (let ((c (get-attribute element "cols")))
                              (and c (parse-integer c :junk-allowed t)))))
@@ -905,7 +922,7 @@ to PARENT."
                       (setf (box-min-content box) width
                             (box-max-content box) width)))))
                (t
-                (let ((rows (listbox-rows element)))
+                (let ((rows (and (not plain) (listbox-rows element))))
                   (when rows (setf (getf (box-plist box) :listbox-rows) rows)))
                 (let ((before (make-pseudo-box element :before)))
                   (when before (add-child box before)))
