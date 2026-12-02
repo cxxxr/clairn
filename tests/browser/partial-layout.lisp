@@ -115,7 +115,7 @@
   "A random tree of blocks, flex and grid containers, inline-blocks and text."
   (with-output-to-string (out)
     (dotimes (i (1+ (funcall random 4)))
-      (let ((kind (funcall random (if (plusp depth) 6 2))))
+      (let ((kind (funcall random (if (plusp depth) 9 2))))
         (case kind
           (0 (format out "<span>w~D ~A</span>" i (make-string (funcall random 12) :initial-element #\x)))
           (1 (format out "<div>t~D</div>" i))
@@ -123,6 +123,10 @@
           (3 (format out "<div style=\"display:grid;grid-template-columns:auto 1fr\">~A</div>"
                      (random-html random (1- depth))))
           (4 (format out "<div style=\"display:inline-block\">~A</div>" (random-html random (1- depth))))
+          (6 (format out "<div style=\"position:absolute;top:~Dpx;left:~Dpx\">~A</div>"
+                     (funcall random 50) (funcall random 50) (random-html random (1- depth))))
+          (7 (format out "<div style=\"position:relative;padding:2px\">~A</div>"
+                     (random-html random (1- depth))))
           (t (format out "<div style=\"margin:~Dpx 0\">~A</div>" (funcall random 10)
                      (random-html random (1- depth)))))))))
 
@@ -132,7 +136,7 @@
          (random (lambda (n)
                    (setf seed (mod (+ (* seed 1103515245) 12345) 2147483648))
                    (mod (floor seed 65536) n))))
-    (dotimes (round 4)
+    (dotimes (round 8)
       (let ((browser (partial-browser "body { margin: 0; font: 16px/20px monospace } div { min-height: 4px }"
                                       (random-html random 4))))
         (dotimes (edit 12)
@@ -330,3 +334,36 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
         (set-html browser items "")
         (browser-settle browser)
         (is (laid-out-as-whole-p browser))))))
+
+(defparameter *overlay-sheet*
+  "html, body { height: 100%; margin: 0; font: 16px/20px monospace }
+   .app { display: grid; grid-template-rows: 1fr 24px; height: 100% }
+   .back { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start }
+   .box { width: 300px; max-height: 200px; display: flex; flex-direction: column; margin-top: 40px }
+   .list { overflow: auto } .pop { position: absolute; top: 4px; right: 4px }")
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-of-overlays
+  ;; a palette that comes, changes and goes; a popup in it
+  (let* ((browser (partial-browser *overlay-sheet*
+                                   "<div class=app><main>text</main><footer>status</footer></div>"))
+         (app (nth-element browser ".app" 0))
+         (document (browser-document browser)))
+    (flet ((partial-p (thunk)
+             (let ((before (partial-count browser)))
+               (funcall thunk)
+               (browser-settle browser)
+               (> (partial-count browser) before))))
+      (let ((back (clairn.dom:make-element document "div")))
+        (clairn.dom:set-attribute back "class" "back")
+        (set-html browser back "<div class=box><input><ul class=list><li>a<li>b</ul><span class=pop>x</span></div>")
+        (is (partial-p (lambda () (clairn.dom:append-child app back))))
+        (is (laid-out-as-whole-p browser))
+        (is (partial-p (lambda () (set-html browser (nth-element browser ".list" 0)
+                                            "<li>one<li>two<li>three<li>four<li>five"))))
+        (is (laid-out-as-whole-p browser))
+        (is (partial-p (lambda () (clairn.dom:set-text-content (nth-element browser ".pop" 0) "a longer one"))))
+        (is (laid-out-as-whole-p browser))
+        (is (partial-p (lambda () (clairn.dom:remove-child app back))))
+        (is (laid-out-as-whole-p browser))
+        (is (null (clairn.css:query-selector-all document ".back")))))))

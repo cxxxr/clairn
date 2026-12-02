@@ -2029,6 +2029,8 @@ the page."
   "True when BOX can be laid out again alone: an in-flow block (or flex or
 grid container) of a block container, or an item of a flex or grid
 container (not of a subgrid), with the arguments of its last layout."
+  (when (positioned-part-p box)
+    (return-from relayout-candidate-p t))
   (let ((parent (box-parent box))
         (element (box-node box))
         (style (box-style box)))
@@ -2304,12 +2306,200 @@ others of CHAIN taller."
       (when (and (box-parent top) (eq (box-kind (box-parent top)) :viewport))
         (note-viewport-extent (box-parent top))))))
 
+;;; Absolutely positioned boxes (dialogs, menus, popups): one is laid out
+;;; alone in its containing block, from the static position it had (the
+;;; flow around it did not change); one that came or went, whose insets
+;;; place it (no static position), is added or removed alone.
+
+(defun positioned-part-p (box)
+  "True when BOX is an absolutely positioned box that can be laid out again
+alone (its static position known)."
+  (let ((style (box-style box)) (element (box-node box)))
+    (and style (element-p element) (null (box-pseudo box))
+         (member (sref style +position+) '(:absolute :fixed))
+         (member (box-kind box) '(:block :flex :grid))
+         (box-parent box)
+         (not (getf (box-plist box) :top-layer))
+         (getf (box-plist box) :static-x)
+         (eq (sref style +writing-mode+) :horizontal-tb))))
+
+(defun lay-out-positioned (box)
+  "Lay out the absolutely positioned BOX (in the tree) and the ones inside
+it; true when all have their containing blocks inside BOX (or are BOX), and
+nothing sticks (position: sticky) in it."
+  (let ((*positioned* (list box)) (ok t))
+    (loop while *positioned*
+          do (let ((batch (reverse *positioned*)))
+               (setf *positioned* '())
+               (dolist (b batch)
+                 (unless (or (eq b box)
+                             (do ((c (containing-block-of-positioned b) (box-parent c)))
+                                 ((null c) nil)
+                               (when (eq c box) (return t))))
+                   (setf ok nil))
+                 (layout-positioned b))))
+    (apply-relative-positions box)
+    (apply-transform-translations box)
+    (do-boxes (b box)
+      (when (and (box-style b) (box-node b)
+                 (not (member (box-kind b) '(:text :br :marker)))
+                 (eq (sref (box-style b) +position+) :sticky))
+        (setf ok nil)))
+    ok))
+
+(defun relayout-positioned (old)
+  "Build and lay out again the absolutely positioned box OLD.  True when
+done; else NIL."
+  (let* ((parent (box-parent old))
+         (element (box-node old))
+         (temporary (make-box :block nil (box-style parent))))
+    (forget-box-elements old)
+    (build-element temporary element)
+    (let ((new (first (box-children temporary))))
+      (unless (and new (null (rest (box-children temporary)))
+                   (eq (box-kind new) (box-kind old))
+                   (eq (element-box element) new))
+        (return-from relayout-positioned nil))
+      (setf (box-parent new) parent
+            (box-children parent) (substitute new old (box-children parent)))
+      (dolist (key '(:static-x :static-y :static-right :static-alignment))
+        (setf (getf (box-plist new) key) (getf (box-plist old) key)))
+      (unless (and (lay-out-positioned new)
+                   (not *floats-placed*) (not *quotes-used*) (not *counters-used*))
+        (return-from relayout-positioned nil))
+      (forget-computed-around parent)
+      t)))
+
+(defun placed-by-insets-p (style)
+  "True when the insets of the absolutely positioned STYLE place it on both
+axes (its static position does not count)."
+  (and (not (and (eq (sref style +top+) :auto) (eq (sref style +bottom+) :auto)))
+       (not (and (eq (sref style +left+) :auto) (eq (sref style +right+) :auto)))))
+
+(defun positioned-children-change (element)
+  "When the children of ELEMENT changed in absolutely positioned elements
+placed by their insets alone, which came or went: add their boxes to its
+box (laid out), remove those of the others, and return true.  Else NIL
+(nothing done)."
+  (let ((box (element-box element)))
+    (unless (and box (box-style box)
+                 (not (member (box-kind box) '(:inline :text :br :marker)))
+                 (eq (sref (box-style box) +writing-mode+) :horizontal-tb))
+      (return-from positioned-children-change nil))
+    (let ((gone '()) (came '()) (kids '()))
+      ;; (its text children may have changed too: not told here)
+      (do ((child (clairn.dom:node-first-child element) (clairn.dom:node-next-sibling child)))
+          ((null child))
+        (cond ((element-p child)
+               (let ((style (element-style child)))
+                 (cond ((or (null style) (eq (sref style +display+) :none)))
+                       ((eq (sref style +display+) :contents)
+                        (return-from positioned-children-change nil))
+                       ((and (member (sref style +position+) '(:absolute :fixed))
+                             (null (element-box child)))
+                        (unless (placed-by-insets-p style)
+                          (return-from positioned-children-change nil))
+                        (push child came))
+                       (t (push child kids)))))
+              ((and (clairn.dom:text-p child)
+                    (find-if-not #'ascii-whitespace-p (clairn.dom:text-data child)))
+               (return-from positioned-children-change nil))))
+      (setf kids (nreverse kids))
+      ;; the boxes of the elements that went are positioned ones; the others
+      ;; are those of the element children that stay, in order
+      (let ((staying '()))
+        (dolist (b (box-children box))
+          (let ((node (box-node b)))
+            (cond ((or (null node) (box-pseudo b) (eq node element)
+                       (member (box-kind b) '(:text :br :marker))))
+                  ((not (eq (clairn.dom:node-parent node) element))
+                   (unless (and (box-style b)
+                                (member (sref (box-style b) +position+) '(:absolute :fixed)))
+                     (return-from positioned-children-change nil))
+                   (push b gone))
+                  (t (push node staying)))))
+        (unless (equal (remove-duplicates (nreverse staying)) kids)
+          (return-from positioned-children-change nil)))
+      (when (and (null gone) (null came))
+        (return-from positioned-children-change nil))
+      (dolist (b gone)
+        (forget-box-elements b)
+        (setf (box-children box) (remove b (box-children box))))
+      (dolist (child (reverse came))
+        (let ((temporary (make-box :block nil (box-style box))))
+          (build-element temporary child)
+          (let ((new (first (box-children temporary))))
+            (unless (and new (null (rest (box-children temporary)))
+                         (eq (element-box child) new))
+              (return-from positioned-children-change nil))
+            (setf (box-parent new) box)
+            ;; (in the order of the document, before what comes after it)
+            (let ((next (do ((n (clairn.dom:node-next-sibling child) (clairn.dom:node-next-sibling n)))
+                            ((null n) nil)
+                          (when (and (element-p n) (element-box n)
+                                     (eq (box-parent (element-box n)) box))
+                            (return (element-box n))))))
+              (setf (box-children box)
+                    (if next
+                        (loop for b in (box-children box)
+                              when (eq b next) collect new
+                              collect b)
+                        ;; (before the ::after box)
+                        (let ((after (find-if (lambda (b) (eq (box-pseudo b) :after))
+                                              (box-children box))))
+                          (if after
+                              (loop for b in (box-children box)
+                                    when (eq b after) collect new
+                                    collect b)
+                              (append (box-children box) (list new)))))))
+            (setf (getf (box-plist new) :static-x) 0d0
+                  (getf (box-plist new) :static-y) 0d0
+                  (getf (box-plist new) :static-right) nil)
+            (unless (lay-out-positioned new)
+              (return-from positioned-children-change nil)))))
+      (forget-computed-around box)
+      t)))
+
+(defun positioned-children-change-possible-p (element)
+  "True when absolutely positioned children of ELEMENT may have come (they
+have no box) or gone (boxes of ELEMENT's are of elements that are no
+longer its children), and no other child did."
+  (let ((some nil))
+    (do ((child (clairn.dom:node-first-child element) (clairn.dom:node-next-sibling child)))
+        ((null child))
+      (when (and (element-p child) (null (element-box child)))
+        (let ((style (element-style child)))
+          (when (and style (not (eq (sref style +display+) :none)))
+            (unless (member (sref style +position+) '(:absolute :fixed))
+              (return-from positioned-children-change-possible-p nil))
+            (setf some t)))))
+    (dolist (b (box-children (element-box element)) some)
+      (let ((node (box-node b)))
+        (when (and (element-p node) (null (box-pseudo b)) (not (eq node element))
+                   (not (eq (clairn.dom:node-parent node) element)))
+          (unless (and (box-style b)
+                       (member (sref (box-style b) +position+) '(:absolute :fixed)))
+            (return nil))
+          (setf some t))))))
+
+(defun inside-new-positioned-p (node elements)
+  "True when NODE is in an absolutely positioned child of one of ELEMENTS
+that has no box yet (it is laid out when it is added)."
+  (do ((n node (clairn.dom:node-parent n)))
+      ((not (element-p n)) nil)
+    (let ((parent (clairn.dom:node-parent n)))
+      (when (and (member parent elements) (null (element-box n)))
+        (return t)))))
+
 (defun relayout-part (old)
   "Build and lay out again the block OLD alone; replace it when its new box
 takes its place.  True when done; :OUTER when it does not take its place
 (nothing changed: the part around it may be laid out instead); else NIL."
+  (when (positioned-part-p old)
+    (return-from relayout-part (relayout-positioned old)))
   (unless (simple-subtree-p old)
-    (return-from relayout-part nil))
+    ;; (floats or layers inside: the part around it, maybe a positioned one)
+    (return-from relayout-part :outer))
   (let* ((parent (box-parent old))
          (element (box-node old))
          (temporary (make-box :block nil (box-style parent)))
@@ -2370,14 +2560,20 @@ takes its place.  True when done; :OUTER when it does not take its place
         (return-from relayout-part nil))
       (when *focused-field*
         (reveal-focused-field *focused-field*))
-      ;; (what was computed once from the boxes around it)
-      (do ((b parent (box-parent b)))
-          ((null b))
-        (remf (box-plist b) :scroll-extent)
-        (remf (box-plist b) :hit-extent)
-        (remf (box-plist b) :hit-index)
-        (remf (box-plist b) :layer-lists))
+      (forget-computed-around parent)
       t)))
+
+(defun forget-computed-around (box)
+  "What was computed once from the boxes around BOX and BOX's (its subtree
+changed): their extents, the layers of their stacking contexts..."
+  (do ((b box (box-parent b)))
+      ((null b))
+    (remf (box-plist b) :scroll-extent)
+    (remf (box-plist b) :hit-extent)
+    (remf (box-plist b) :hit-index)
+    (remf (box-plist b) :layer-lists)
+    (remf (box-plist b) :scroll-layer-ok)
+    (remf (box-plist b) :no-layers)))
 
 (defun relayout-parts (viewport engine nodes)
   "The nodes NODES of the document laid out in VIEWPORT changed: lay out
@@ -2387,11 +2583,20 @@ laid out again (LAYOUT-DOCUMENT)."
   (let ((geometry (getf (box-plist viewport) :geometry)))
     (when (or (null nodes) (null geometry) (getf (box-plist viewport) :whole-layout-only))
       (return-from relayout-parts nil))
-    (let ((parts '()))
+    (let ((parts '()) (changed-children '()))
+      ;; (the elements whose positioned children came or went first: the
+      ;; nodes in those are then laid out with them)
       (dolist (node nodes)
-        (let ((part (relayout-part-of node)))
-          (unless part (return-from relayout-parts nil))
-          (pushnew part parts)))
+        (when (and (element-p node) (element-box node)
+                   (positioned-children-change-possible-p node))
+          (push node changed-children)))
+      (dolist (node nodes)
+        (unless (or (member node changed-children)
+                    (not (clairn.dom:connected-p node))
+                    (inside-new-positioned-p node changed-children))
+          (let ((part (relayout-part-of node)))
+            (unless part (return-from relayout-parts nil))
+            (pushnew part parts))))
       ;; (a part inside another is done with it)
       (setf parts (remove-if (lambda (part)
                                (do ((b (box-parent part) (box-parent b)))
@@ -2414,6 +2619,9 @@ laid out again (LAYOUT-DOCUMENT)."
               (*focused-field* nil))
           ;; (the scroll containers may be others: NOTE-SCROLLER-ANCHORS)
           (remf (box-plist viewport) :scrollers)
+          (dolist (element changed-children)
+            (unless (positioned-children-change element)
+              (return-from relayout-parts nil)))
           (dolist (part parts t)
             (loop (let ((done (relayout-part part)))
                     (cond ((eq done :outer)
