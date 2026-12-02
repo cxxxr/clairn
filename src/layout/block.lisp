@@ -2557,7 +2557,7 @@ takes its place.  True when done; :OUTER when it does not take its place
             ;; (a flex or grid item: its container is laid out again in
             ;; place, the other items keep their layouts)
             (setf container-item new
-                  container-done t)
+                  container-done (multiple-value-list (box-hit-extent parent)))
             (progn (restore-box-elements forgotten)
                    (return-from relayout-part :outer))))
       (setf (box-y new) (box-y old)
@@ -2576,10 +2576,19 @@ takes its place.  True when done; :OUTER when it does not take its place
       ;; the boxes around stay when NEW reaches as far as OLD did)
       (let ((layers (not (and (subtree-without-layers-p old)
                               (subtree-without-layers-p new)))))
-        (if (or moved container-item (not (same-extent-p old new)))
-            (forget-computed-around parent :layers layers)
-            (forget-computed-around parent :layers layers :extents nil
-                                           :replaced (cons old new))))
+        (cond ((and container-done
+                    (progn
+                      ;; (the container, laid out again, reaches as far as
+                      ;; before: what is around it stays)
+                      (dolist (key '(:hit-extent :hit-index :scroll-extent))
+                        (remf (box-plist parent) key))
+                      (equal container-done (multiple-value-list (box-hit-extent parent)))))
+               (forget-computed-around parent :layers layers :extents nil))
+              ((or moved container-item (not (same-extent-p old new)))
+               (forget-computed-around parent :layers layers))
+              (t
+               (forget-computed-around parent :layers layers :extents nil
+                                              :replaced (cons old new)))))
       t)))
 
 (defun same-extent-p (old new)
