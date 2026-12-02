@@ -1240,6 +1240,44 @@ containers changed the styles of their contents.")
   "When true, a page whose changes are in a few blocks has only those laid
 out again (CLAIRN.LAYOUT:RELAYOUT-PARTS).")
 
+(defvar *verify-partial-layout* (and (clairn.platform:getenv "CLAIRN_VERIFY_PARTIAL") t)
+  "When true, each layout of parts is checked against a layout of the whole
+document (which is then kept): the elements whose boxes differ are
+printed.  (CLAIRN_VERIFY_PARTIAL in the environment.)")
+
+(defun element-rects (document)
+  (let ((rects '()))
+    (clairn.dom:do-descendants (node document)
+      (when (clairn.dom:element-p node)
+        (push (cons node (multiple-value-list (clairn.layout:element-rect node))) rects)))
+    (nreverse rects)))
+
+(defun verify-partial-layout (page viewport)
+  "The whole document of PAGE laid out again, compared with VIEWPORT (where
+its parts were laid out): the elements placed otherwise are printed."
+  (let* ((document (page-document page))
+         (partial (element-rects document))
+         (whole (clairn.layout:layout-document document (page-engine page)
+                                               :width (page-width page)
+                                               :height (page-height page)))
+         (differ (loop for (node . rect) in partial
+                       for again = (multiple-value-list (clairn.layout:element-rect node))
+                       unless (every (lambda (a b) (or (and (null a) (null b))
+                                                       (and a b (< (abs (- a b)) 0.01))))
+                                     rect again)
+                         collect (list node rect again))))
+    (declare (ignore viewport))
+    (when differ
+      (format *error-output* "~&; partial layout of ~A differs in ~D elements~%"
+              (clairn.url:url-string (page-url page)) (length differ))
+      (loop for (node rect again) in differ
+            repeat 5
+            do (format *error-output* ";   ~A ~A: ~{~,1F~^ ~} instead of ~{~,1F~^ ~}~%"
+                       (clairn.dom:element-local-name node)
+                       (or (clairn.dom:get-attribute node "class") "")
+                       rect again)))
+    whole))
+
 (defun layout-page (page)
   "Lay out PAGE for its viewport.  Returns the :viewport box.  When the
 sizes of query containers change what their container queries (and cq
@@ -1259,7 +1297,9 @@ out again (a few times at most)."
                             (zerop (hash-table-count (clairn.css:engine-containers engine)))
                             (clairn.layout:relayout-parts old engine nodes))
                        (progn (incf (getf (page-data page) :partial-layouts 0))
-                              old)
+                              (if *verify-partial-layout*
+                                  (verify-partial-layout page old)
+                                  old))
                        (clairn.layout:layout-document (page-document page) engine
                                                       :width (page-width page)
                                                       :height (page-height page)))))

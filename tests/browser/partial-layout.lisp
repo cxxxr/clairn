@@ -265,3 +265,45 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
     (clairn.dom:set-text-content (nth-element browser ".t" 200) "changed")
     (browser-settle browser)
     (is (drawn-as-painted-p browser))))
+
+(defparameter *tree-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   nav { height: 200px; overflow: auto } .item { padding: 2px 0 2px 8px }
+   .margins .item { margin: 2px 0 }")
+
+(defun tree-html (n)
+  (with-output-to-string (out)
+    (write-string "<nav>" out)
+    (dotimes (i n)
+      (format out "<div class=folder><div class=name>folder ~D</div><div class=items></div></div>" i))
+    (write-string "</nav><p>after the tree</p>" out)
+    (dotimes (i n)
+      (format out "<div class=folder><div class=name>page folder ~D</div><div class=items></div></div>" i))))
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-of-a-taller-part
+  ;; a folder opened: what follows it moves, the blocks around it grow
+  (let ((browser (partial-browser *tree-sheet* (tree-html 30))))
+    (flet ((page-height ()
+             (clairn.layout:box-scroll-height (clairn.browser:page-boxes (browser-page browser)))))
+      (dolist (n '(3 40))               ; in the scroll container; in the page
+        (let ((before (partial-count browser))
+              (items (nth-element browser ".items" n)))
+          (set-html browser items "<div class=item>a</div><div class=item>b</div>")
+          (browser-settle browser)
+          (is (> (partial-count browser) before))
+          (is (laid-out-as-whole-p browser))
+          (set-html browser items "")
+          (browser-settle browser)
+          (is (laid-out-as-whole-p browser))))
+      ;; (the page can be scrolled farther)
+      (let ((height (page-height)))
+        (set-html browser (nth-element browser ".items" 50) "<div class=item>c</div>")
+        (browser-settle browser)
+        (is (= (round (+ height 24)) (round (page-height)))))
+      ;; (margins that collapse through the folder: laid out otherwise)
+      (clairn.dom:set-attribute (clairn.dom:document-body (browser-document browser)) "class" "margins")
+      (browser-settle browser)
+      (set-html browser (nth-element browser ".items" 45) "<div class=item>d</div>")
+      (browser-settle browser)
+      (is (laid-out-as-whole-p browser)))))

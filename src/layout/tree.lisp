@@ -390,6 +390,10 @@ Second value: true when it is the placeholder."
   "True once the content of a box had a quote, whose text depends on the
 quotes before it in the document (RELAYOUT-PARTS cannot build a part alone).")
 
+(defvar *counters-used* nil
+  "True once the content of a box had a counter (but list-item), whose value
+depends on the elements before it in the document (as *QUOTES-USED*).")
+
 (defun content-text (items element)
   "The string for the items of a content property (images are skipped)."
   (with-output-to-string (out)
@@ -419,6 +423,7 @@ counter-increment of the elements before it, in tree order)."
       (list-item-ordinal element)
       (let ((value 0)
             (document (clairn.dom:node-document element)))
+        (setf *counters-used* t)
         ;; a simple scan from the start of the document
         (clairn.dom:do-descendants (d document)
           (when (and (element-p d) (element-style d))

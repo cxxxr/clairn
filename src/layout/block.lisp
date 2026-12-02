@@ -1946,6 +1946,7 @@ the page."
          (*anonymous-styles* (anonymous-style-cache))
          (*quote-depth* 0)
          (*quotes-used* nil)
+         (*counters-used* nil)
          (*floats-placed* nil)
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
          (*focused-field* nil)
@@ -1988,7 +1989,7 @@ the page."
       (mark-viewport-overflow root)
       (note-viewport-extent viewport)
       (setf (getf (box-plist viewport) :whole-layout-only)
-            (or *quotes-used* *floats-placed* *quirks*)
+            (or *quotes-used* *counters-used* *floats-placed* *quirks*)
             (getf (box-plist viewport) :geometry)
             (list *viewport-width* *viewport-height* *viewport-left*)))
     viewport))
@@ -2161,6 +2162,106 @@ Returns the elements and their boxes, for RESTORE-BOX-ELEMENTS."
   (loop for (element . box) in forgotten
         do (setf (element-box element) box)))
 
+;;; A part that is only taller or shorter (a folder of a tree opened): the
+;;; blocks after it move, and the blocks around it grow, up to one whose
+;;; height does not depend on its content (a scroll container).
+
+(defun taller-only-p (old new cb-width)
+  "True when the laid out block NEW differs from OLD in its height alone."
+  (and (= (box-x old) (box-x new))
+       (= (box-width old) (box-width new))
+       (= (box-margin-top old) (box-margin-top new))
+       (= (box-margin-bottom old) (box-margin-bottom new))
+       (= (box-margin-left old) (box-margin-left new))
+       (= (box-margin-right old) (box-margin-right new))
+       (not (empty-block-p old)) (not (empty-block-p new))
+       (same-margin-p (getf (box-plist old) :bottom-margin) (getf (box-plist new) :bottom-margin))
+       (same-margin-p (collapsed-top-margin old cb-width) (collapsed-top-margin new cb-width))))
+
+(defun subtree-without-layers-p (box)
+  "True when nothing in the subtree of BOX (BOX too) is a layer or a float."
+  (let ((cached (getf (box-plist box) :no-layers)))
+    (if (and cached (eql (car cached) *box-styles-generation*))
+        (cdr cached)
+        (let ((ok (let ((stack (list box)))
+                    (loop while stack
+                          do (let ((b (pop stack)))
+                               (when (and (box-node b) (box-style b)
+                                          (not (member (box-kind b) '(:text :br :marker)))
+                                          (or (layered-box-p b)
+                                              (not (eq (sref (box-style b) +float+) :none))))
+                                 (return nil))
+                               (dolist (child (box-children b)) (push child stack)))
+                          finally (return t)))))
+          (setf (getf (box-plist box) :no-layers) (cons *box-styles-generation* ok))
+          ok))))
+
+(defun height-sizing (box)
+  "How the height of the block BOX follows its content: :CONTENT (it is
+that of its content), :FIXED (a length of its style), else NIL."
+  (let* ((style (box-style box))
+         (height (and style (sref style +height+))))
+    (cond ((null style) nil)
+          ((not (eq (sref style +column-count+) :auto)) nil)
+          ((and (realp height)
+                (let ((min (sref style +min-height+)) (max (sref style +max-height+)))
+                  (and (or (keywordp min) (realp min)) (or (eq max :none) (realp max)))))
+           :fixed)
+          ((and (eq height :auto)
+                (let ((min (sref style +min-height+)))
+                  (or (keywordp min) (and (realp min) (zerop min))))
+                (eq (sref style +max-height+) :none))
+           :content))))
+
+(defun height-change-chain (box delta)
+  "When BOX becomes DELTA taller (or shorter) and the boxes after it can
+just move: the list of (box . delta) of the boxes that grow, from BOX up
+to the one that does not (or to the viewport), else NIL."
+  (let ((chain (list (cons box delta))))
+    (loop
+      (let ((parent (box-parent box)))
+        (cond
+          ((null parent) (return nil))
+          ((eq (box-kind parent) :viewport) (return (nreverse chain)))
+          ((not (and (eq (box-kind parent) :block)
+                     (not (has-inline-content-p parent))
+                     (null (box-lines parent))
+                     (box-style parent)
+                     (eq (sref (box-style parent) +writing-mode+) :horizontal-tb)
+                     (not (eq (sref (box-style parent) +display+) :table-cell))
+                     (every (lambda (child)
+                              (or (member (box-kind child) '(:text :br :marker))
+                                  (and (in-flow-block-p child)
+                                       (or (eq child box) (subtree-without-layers-p child)))))
+                            (box-children parent))))
+           (return nil))
+          (t
+           (case (height-sizing parent)
+             ;; (its height stays: what is in it overflows otherwise)
+             (:fixed (return (nreverse chain)))
+             (:content (push (cons parent delta) chain)
+              (setf box parent))
+             (t (return nil)))))))))
+
+(defun apply-height-change (box chain)
+  "BOX (which replaced the first box of CHAIN) has its new height: move the
+boxes after each box of CHAIN (of HEIGHT-CHANGE-CHAIN), and make the
+others of CHAIN taller."
+  (let ((delta (cdr (first chain))))
+    (loop for (b) in (rest chain)
+          do (incf (box-height b) delta))
+    (loop for (b) in chain
+          for child = box then b
+          do (let ((after nil))
+               (dolist (sibling (box-children (box-parent child)))
+                 (if after
+                     (incf (box-y sibling) delta)
+                     (when (eq sibling child) (setf after t))))))
+    ;; (the page may be scrolled that much farther)
+    (let ((top (car (first (last chain)))))
+      (when (and (box-parent top) (eq (box-kind (box-parent top)) :viewport))
+        (note-viewport-extent (box-parent top))))))
+
 (defun relayout-part (old)
   "Build and lay out again the block OLD alone; replace it when its new box
 takes its place.  True when done; :OUTER when it does not take its place
@@ -2170,7 +2271,8 @@ takes its place.  True when done; :OUTER when it does not take its place
   (let* ((parent (box-parent old))
          (element (box-node old))
          (temporary (make-box :block nil (box-style parent)))
-         (forgotten '()))
+         (forgotten '())
+         (moved nil))
     (setf forgotten (forget-box-elements old))
     (build-element temporary element)
     (let ((new (first (box-children temporary))))
@@ -2184,16 +2286,22 @@ takes its place.  True when done; :OUTER when it does not take its place
           (destructuring-bind (cb-width cb-height x) (getf (box-plist old) :flow-args)
             (let ((shift (layout-block-level new cb-width cb-height (make-float-context) 0d0 0d0)))
               (unless (and (zerop shift) (null *positioned*) (not *floats-placed*)
+                         (not *quotes-used*) (not *counters-used*)
                            (= x (box-x new)))
                 (return-from relayout-part nil)))
             (setf (box-x new) (box-x old))
             (unless (same-place-p old new cb-width)
-              (restore-box-elements forgotten)
-              (return-from relayout-part :outer))
+              (let ((chain (and (taller-only-p old new cb-width)
+                                (height-change-chain old (- (box-height new) (box-height old))))))
+                (unless chain
+                  (restore-box-elements forgotten)
+                  (return-from relayout-part :outer))
+                (setf moved chain)))
             (setf (getf (box-plist new) :flow-args) (getf (box-plist old) :flow-args)))
           ;; (a flex or grid item)
           (progn
-            (unless (and (null *positioned*) (not *floats-placed*))
+            (unless (and (null *positioned*) (not *floats-placed*)
+                         (not *quotes-used*) (not *counters-used*))
               (return-from relayout-part nil))
             (unless (item-place-p old new)
               (restore-box-elements forgotten)
@@ -2210,6 +2318,8 @@ takes its place.  True when done; :OUTER when it does not take its place
         (return-from relayout-part :outer))
       (setf (box-y new) (box-y old)
             (box-children parent) (substitute new old (box-children parent)))
+      (when moved
+        (apply-height-change new moved))
       (unless (intrinsic-change-harmless-p old new)
         (return-from relayout-part nil))
       (when *focused-field*
@@ -2251,6 +2361,7 @@ laid out again (LAYOUT-DOCUMENT)."
               (*anonymous-styles* (anonymous-style-cache))
               (*quote-depth* 0)
               (*quotes-used* nil)
+              (*counters-used* nil)
               (*floats-placed* nil)
               (*quirks* nil)
               (*in-vertical-layout* nil)

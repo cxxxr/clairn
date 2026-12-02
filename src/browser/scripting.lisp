@@ -764,6 +764,15 @@ is to be styled again."
       (member name *rendered-attributes* :test #'string=)
       (gethash name (selector-attributes page))))
 
+(defun part-layout-pending-p (page)
+  "True when PAGE is to be laid out again around some nodes only (see
+NOTE-LAYOUT-DIRTY), its boxes laid out for its size."
+  (and (page-layout-dirty page)
+       (listp (getf (page-data page) :layout-dirty-nodes))
+       (page-boxes page)
+       (equal (getf (page-data page) :laid-out-size)
+              (cons (page-width page) (page-height page)))))
+
 (defun note-layout-dirty (page &optional node)
   "PAGE is to be laid out again: only around NODE (a node whose text or
 children changed, see CLAIRN.LAYOUT:RELAYOUT-PARTS) when it is given and
@@ -797,7 +806,8 @@ what changed before was such nodes too, else the whole document."
      (remf (page-data page) :sheet-features)
      (remf (page-data page) :context-features))
     (:text (note-layout-dirty page node))
-    ((:control :image) (note-layout-dirty page)) ; (:image: a lazy one is fetched)
+    (:control (note-layout-dirty page (and (clairn.dom:element-p node) node)))
+    (:image (note-layout-dirty page))   ; (a lazy one is fetched)
     (:tree (note-restyle-root page kind node detail)
      (note-layout-dirty page node))
     ((:attribute :state :style)
@@ -1050,14 +1060,23 @@ scripts that change those make the styles be computed again)."
                     (note-layout-dirty page))
                   (note-time page :style start))))
              ((getf (page-data page) :restyle-roots)
-              (let ((start (clairn.platform:current-time-ms))
-                    (clairn.css:*style-changes*
-                      (if (paint-only-restyle-possible-p page) '() :none)))
-                (when (and (restyle-roots page)
-                           (not (and (listp clairn.css:*style-changes*)
-                                     (restyle-boxes-for-paint
-                                      page clairn.css:*style-changes*))))
-                  (note-layout-dirty page))
+              (let* ((start (clairn.platform:current-time-ms))
+                     (paint-only (paint-only-restyle-possible-p page))
+                     (clairn.css:*style-changes*
+                       (if (or paint-only (part-layout-pending-p page)) '() :none)))
+                (when (restyle-roots page)
+                  (let ((changes clairn.css:*style-changes*))
+                    (cond ((not (listp changes)) (note-layout-dirty page))
+                          ((and paint-only (restyle-boxes-for-paint page changes)))
+                          ;; (the parts around the elements whose styles changed
+                          ;; are laid out again: around their parents, for the
+                          ;; numbers of the items of a list)
+                          (t (dolist (change changes)
+                               (let ((element (first change)))
+                                 (note-layout-dirty
+                                  page
+                                  (and (not (eq (fourth change) :shadow))
+                                       (or (clairn.dom:node-parent element) element)))))))))
                 (note-time page :style-part start))))
            (when (page-layout-dirty page)
              (setf (page-layout-dirty page) nil)
