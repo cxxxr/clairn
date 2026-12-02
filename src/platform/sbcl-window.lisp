@@ -403,6 +403,10 @@ when the window is closed."
                          *posted*)
                  (setf *tick-at* nil)
                  (dispatch '(:tick)))
+               ;; nothing to do until the next event: the time to collect
+               (when (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
+                                                  :uint8))
+                 (collect-garbage-when-idle))
                (when (plusp (wait-window-event
                              event
                              (cond (test-steps 1)

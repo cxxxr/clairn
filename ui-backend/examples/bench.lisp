@@ -31,6 +31,9 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
     (or (and text (parse-integer text :junk-allowed t)) 1))
   "How many times the frames measured once are measured (their median).")
 
+(defvar *print-frames* (clairn.platform:getenv "CLAIRN_BENCH_FRAMES")
+  "When true, the time of each frame measured is printed.")
+
 (defun send (event)
   "EVENT as the window sends it; its frame is kept when it changed the page."
   (when *gpu* (clairn.platform:canvas-start-recording *canvas*))
@@ -85,6 +88,9 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
             (median (mapcar #'frame-app frames))
             (column :style) (column :layout) (column :paint) (column :render)
             (and *gpu* (column :gpu)) (and *gpu* (column :gpu-wait)))
+    ;; (CLAIRN_BENCH_FRAMES=1: the time of each frame, in order)
+    (when *print-frames*
+      (format t "~&  ; frames:~{ ~,1F~}~%" (reverse (mapcar #'frame-total frames))))
     ;; (and what the slowest one did)
     (let ((slowest (first (sort (copy-list frames) #'> :key #'frame-total))))
       (when (and slowest (cdr frames))
@@ -98,11 +104,19 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
   "When true, where each frame starts is written to *ERROR-OUTPUT* (with
 what the browser writes there).")
 
+(defun idle ()
+  "What the window does while it waits for the next event (run-window):
+collect garbage when enough was allocated, out of the frames."
+  (clairn.platform:collect-garbage-when-idle))
+
 (defmacro measure ((name &key (times 10)) &body body)
+  "Do BODY TIMES times, each time an action of the user, the window waiting
+for the next one after it."
   `(let ((*frames* '()))
      (dotimes (i ,times)
        (when *trace* (format *error-output* "~&; -- ~A ~D~%" ,name i))
-       ,@body)
+       ,@body
+       (idle))
      (report ,name *frames*)))
 
 (defun run ()
@@ -164,6 +178,7 @@ what the browser writes there).")
           (loop for frame-start = (clairn.stages:now-ms)
                 while (< (- frame-start start) 300)
                 do (send '(:tick))
+                   (idle)
                    (let ((left (- 16 (- (clairn.stages:now-ms) frame-start))))
                      (when (plusp left) (sleep (/ left 1000)))))))
       (note "palette scrolled to ~,0F px, rows ~S .. ~S"

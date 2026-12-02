@@ -123,6 +123,15 @@ the network."
              (r (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int (max 0 step) :uint8)))
         (when (or (plusp r) (<= left step)) (return r))))))
 
+(defun collect-garbage-when-idle ()
+  "Collect garbage now when enough was allocated since the last
+collection: called while the program waits (a window between its
+frames), so that the collections come there and not in a frame.  True
+when it collected."
+  ;; (a minor collection costs a few ms, most of it the roots: after 16 MB
+  ;; of the 64 MB that start one in the middle of the work)
+  (plusp (sys::%c-call "rt_gc_idle" "i(l)" (* 16 1024 1024))))
+
 (defun run-main (function)
   "Call FUNCTION where waiting for the network is allowed."
   (funcall function))

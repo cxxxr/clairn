@@ -72,6 +72,26 @@ return every octet the server sends until it closes the connection."
   "SDL_WaitEventTimeout: wait at most TIMEOUT-MS for an event of the window."
   (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int timeout-ms :uint8))
 
+(defvar *idle-gc-epoch* nil)
+(defvar *idle-gc-consed* 0)
+
+(defun collect-garbage-when-idle ()
+  "Collect garbage now when enough was allocated since the last
+collection: called while the program waits (a window between its
+frames), so that the collections come there and not in a frame.  True
+when it collected."
+  ;; (a collection of the nursery, after a quarter of it was allocated;
+  ;; the bytes are counted from the last collection, whoever made it)
+  (let ((consed (sb-ext:get-bytes-consed)))
+    (unless (eq *idle-gc-epoch* sb-kernel::*gc-epoch*)
+      (setf *idle-gc-epoch* sb-kernel::*gc-epoch*
+            *idle-gc-consed* consed))
+    (when (>= (- consed *idle-gc-consed*) (floor (sb-ext:bytes-consed-between-gcs) 4))
+      (sb-ext:gc)
+      (setf *idle-gc-epoch* sb-kernel::*gc-epoch*
+            *idle-gc-consed* (sb-ext:get-bytes-consed))
+      t)))
+
 (defun run-main (function)
   "Call FUNCTION where waiting for the network is allowed."
   ;; A page with scripts keeps a few hundred MB alive while it loads (the

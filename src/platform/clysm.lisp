@@ -86,6 +86,14 @@ return every octet the server sends until it closes the connection."
   (js:call (node-module "node:fs") "mkdirSync" (namestring path) (js:object "recursive" t))
   path)
 
+(defun collect-garbage-when-idle ()
+  "Collect garbage now when enough was allocated since the last
+collection: called while the program waits (a window between its
+frames), so that the collections come there and not in a frame.  True
+when it collected."
+  ;; (the JavaScript host collects by itself)
+  nil)
+
 (defun current-time-ms ()
   (values (floor (js:call (js:global "Date") "now"))))
 
