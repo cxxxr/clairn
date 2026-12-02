@@ -63,7 +63,7 @@ case $cmd in
     subst README.md README.md
     subst gitignore .gitignore
     echo "made $dir: $name.asd, src/, css/, clairn-ui.sexp, README.md"
-    echo "  cd $dir && $self run --watch"
+    echo "  cd $dir && $CLAIRN/bin/clairn-ui run --watch"
     ;;
 
   run)
