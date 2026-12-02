@@ -12,6 +12,8 @@ scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
 scripts/native-build && scripts/clairn-native open URL  # clysm のネイティブ版(Node.js なし)でビルドして実行
 scripts/test-native               # テスト(clysm のネイティブ版)
+scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp
+                                  # clysm の ui のプログラムを SBCL で動かす(ネイティブのビルドなしに測る、sb-sprof)
 ```
 
 この 4 つはどれもアプリ(`clairn/app`)まで読む。`test-sbcl` と `test-clysm` の既定は `clairn/app-tests`(コアのテストも含む)、

@@ -58,7 +58,7 @@
 (defstate *palette-open* nil)
 (defstate *palette-text* "")
 
-(defparameter *commands*
+(defparameter *palette-commands*
   (let ((verbs '("open" "close" "save" "find" "replace" "go to" "toggle" "split" "join"
                  "format" "rename" "delete" "copy" "move" "select" "fold" "unfold" "run"
                  "debug" "show"))
@@ -75,7 +75,7 @@
 
 (defun palette-matches ()
   (let ((text *palette-text*))
-    (remove-if-not (lambda (command) (search text command)) *commands*)))
+    (remove-if-not (lambda (command) (search text command)) *palette-commands*)))
 
 ;;; ---- what the user does
 

@@ -321,11 +321,11 @@ keyword in lower case.")
 
 (defun event-key (event)
   "The key of the keyboard EVENT in the form of UI:PARSE-KEY."
-  (flet ((get (name) (clairn.script:event-property event name)))
-    (cons (string-upcase (get "key"))
-          (append (and (get "altKey") '(:alt))
-                  (and (or (get "ctrlKey") (get "metaKey")) '(:ctrl))
-                  (and (get "shiftKey") '(:shift))))))
+  (flet ((property (name) (clairn.script:event-property event name)))
+    (cons (string-upcase (property "key"))
+          (append (and (property "altKey") '(:alt))
+                  (and (or (property "ctrlKey") (property "metaKey")) '(:ctrl))
+                  (and (property "shiftKey") '(:shift))))))
 
 (defmethod ui:install-commands ((backend clairn-backend) &key (command-predicate (constantly t))
                                                             (handlers t) &allow-other-keys)

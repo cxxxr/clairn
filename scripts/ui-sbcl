@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run a program of clysm's ui drawn by Clairn on SBCL, as scripts/ui-build
+# makes it natively (the same arguments, without OUT):
+#   scripts/ui-sbcl [--main FORM] TITLE CSS-FILES FILE...
+# --main: the form that runs in place of opening the window (a measurement:
+#   scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css \
+#     ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp)
+# The files are compiled into $TMPDIR/clairn-ui-sbcl (or /var/tmp).
+here=$(cd "$(dirname "$0")" && pwd)
+main=nil
+[ "$1" = "--main" ] && { main=$2; shift 2; }
+title=$1; css=$2; shift 2
+list=""
+for c in $css; do list="$list \"$(cd "$(dirname "$c")" && pwd)/$(basename "$c")\""; done
+out=${TMPDIR:-/var/tmp}/clairn-ui-sbcl; mkdir -p "$out"
+loads=""
+for f in "$@"; do
+  path="$(cd "$(dirname "$f")" && pwd)/$(basename "$f")"
+  loads="$loads (load (compile-file \"$path\" :output-file \"$out/$(basename "$f" .lisp).fasl\"))"
+done
+exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
+  --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+  --load "$here/ui-sbcl.lisp" --load "$(dirname "$here")/ui-backend/install.lisp" \
+  --eval "(clairn-ui/window:install-sheets $list)" \
+  --eval "(handler-bind ((warning #'muffle-warning)) (let ((*compile-verbose* nil) (*compile-print* nil)) $loads))" \
+  --eval "(clairn-ui/window:run-installed-application :title \"$title\" :main $main)"
