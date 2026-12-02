@@ -245,6 +245,35 @@ Zed も画面の更新は 1 つのスレッドで行い、構文解析、検索�
 - アプリの CSS を外のファイルに置き、ユーザーが上書きできるようにする。
 - `--ui-*` のカスタムプロパティをテーマの公開の入口として固定する。
 
+### 5.9 配布
+
+`scripts/ui-package PROGRAM OUT-DIR --name NAME [--icon PNG] [--resources DIR] [--font FILE]...`
+が、`scripts/ui-build` で作ったプログラムを別の Linux で動く形にする。`OUT-DIR/NAME/` は
+AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix でもある
+(`usr/bin/NAME`、`usr/lib/NAME/`、`usr/share/NAME/`、`.desktop`、hicolor のアイコン)。
+`install.sh` が `~/.local` に入れ(`--uninstall` で消す)、`OUT-DIR/NAME-x86_64.tar.gz` が全体を持つ。
+
+- **ライブラリ。** プログラムが開くもの(`src/platform/` の `define-foreign-library` と cl+ssl の
+  OpenSSL)と、それらが要るものを入れる。AppImage の excludelist と同じ考えで、走らせる側の
+  システムのもの(glibc、libstdc++、GL、Vulkan、DRM、X11 の xcb、Wayland、ALSA、PulseAudio、
+  fontconfig、FreeType、HarfBuzz、systemd、D-Bus、libz)は入れない。
+- **見つけ方。** clysm のランタイム(`native/rt/rt.c` の `use_bundled_libraries`)が、
+  プログラムの横に `../lib/NAME/` があればそれを `LD_LIBRARY_PATH` の先頭に置いて自分を実行し直す
+  (glibc は `LD_LIBRARY_PATH` を起動のときにしか読まない)。子のプロセスには元の値を戻す。
+  古いランタイムのプログラムには `AppRun` が `LD_LIBRARY_PATH` を与える。
+- **リソース。** `clairn-ui/window:resource-directory` は `$CLAIRN_UI_RESOURCES` か
+  `PREFIX/share/NAME/`(プログラムの位置から求める。作業ディレクトリによらない)。アプリのページの
+  URL はこのディレクトリの `file://` で、アプリのスタイルシートもこの URL で読むので、
+  `url(logo.png)` や `<img src="logo.png">` が届く。
+- **フォント。** フォントは fontconfig が選ぶ(総称の `sans-serif` など)ので、既定ではフォントを
+  入れない。`--font` のファイルは `share/NAME/fonts/` に入り、fontconfig にアプリのフォントとして
+  足される(`FcConfigAppFontAddDir`。`sbcl-font.lisp`)。
+- **Mesa の表示。** X サーバーに DRI3 がないとき(Xvfb、ネットワーク越しの X)、SDL がレンダラーを
+  探すときに Mesa の Vulkan ドライバーが info の水準で 2 行書く。`MESA_LOG_LEVEL` がなければ
+  `warning` にしてから `SDL_Init` を呼ぶ(`sbcl-window.lisp`)。
+- **glibc。** プログラムとライブラリは作った機械の glibc 以降を要る(README.md に書く)。Ubuntu の
+  SDL3 は glibc 2.43 の記号を使うので、古いシステムに配るには古い glibc の上で SDL3 を作って入れる。
+
 ## 6. clysm に入れる変更
 
 | 変更 | 理由 |

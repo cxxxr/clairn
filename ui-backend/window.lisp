@@ -27,7 +27,7 @@
            #:application-flush #:run-application #:with-application
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
-           #:install-application #:install-sheets #:run-installed-application #:*installed-application*
+           #:install-application #:install-sheets #:resource-directory #:resource-file #:run-installed-application #:*installed-application*
            #:print-rects #:poll-while))
 
 (in-package :clairn-ui/window)
@@ -88,7 +88,43 @@ look of the application, which a user's sheet given last overrides."
   (browser-set-app-sheets (application-browser application)
                           (list* *ui-css* *base-css* sheets)))
 
-(defun make-application (&key (width 1024) (height 768) (sheets '()) (url "about:blank"))
+;;; ---- the program's resources (images, fonts ...)
+;;;
+;;; A program given with scripts/ui-package is PREFIX/bin/NAME and its
+;;; resources are in PREFIX/share/NAME/ (fonts/ there are fontconfig's too,
+;;; src/platform/sbcl-font.lisp).  The page of the application has that
+;;; directory as its URL, so <img src="logo.png"> and url(logo.png) in the
+;;; program's style sheets are files there, wherever the program is run
+;;; from.  CLAIRN_UI_RESOURCES names the directory in place of it (while the
+;;; program is developed: scripts/ui-sbcl, or a build not yet packaged).
+
+(defun resource-directory ()
+  "The directory of the program's resources, a string ending in /, or NIL
+when there is none."
+  (let ((given (clairn.platform:getenv "CLAIRN_UI_RESOURCES")))
+    (if (and given (plusp (length given)))
+        (if (clairn.util:string-suffix-p "/" given) given (clairn.util:concat given "/"))
+        (let* ((file (clairn.platform:program-file))
+               (slash (and file (position #\/ file :from-end t)))
+               (bin (and slash (position #\/ file :end slash :from-end t)))
+               (directory (and bin (clairn.util:concat (subseq file 0 bin) "/share/"
+                                                        (subseq file (1+ slash)) "/"))))
+          (and directory (clairn.platform:file-exists-p directory) directory)))))
+
+(defun resource-file (name)
+  "The path of the resource NAME (\"images/logo.png\") of the program, or
+NIL when the program has no resource directory."
+  (let ((directory (resource-directory)))
+    (and directory (clairn.util:concat directory name))))
+
+(defun default-url ()
+  "The URL of the application's page: its resource directory, else about:blank."
+  (let ((directory (resource-directory)))
+    (if (and directory (plusp (length directory)) (char= (char directory 0) #\/))
+        (clairn.util:concat "file://" directory)
+        "about:blank")))
+
+(defun make-application (&key (width 1024) (height 768) (sheets '()) (url (default-url)))
   "A new application of WIDTH x HEIGHT whose page has ui.css and SHEETS.
 UI:*BACKEND* is to be bound to its backend to mount into it.  Its body has
 an empty element of id app, where programs written for a page mount

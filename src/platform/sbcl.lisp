@@ -91,6 +91,11 @@ return every octet the server sends until it closes the connection."
 
 (defun command-line-arguments () (rest sb-ext:*posix-argv*))
 
+(defun program-file ()
+  "The path of the running program's file (on SBCL, the runtime's), or NIL."
+  (handler-case (namestring (truename "/proc/self/exe"))
+    (error () nil)))
+
 (defun read-file-octets (path)
   (with-open-file (in path :element-type '(unsigned-byte 8))
     (let ((data (make-octets (file-length in))))

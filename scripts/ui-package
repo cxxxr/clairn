@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Make a program of clysm's ui drawn by Clairn (scripts/ui-build) ready to
+give to others: a directory that runs on another Linux machine, with the
+shared libraries the program opens, a .desktop entry, icons, an install.sh
+and a README, and a tarball of it.
+
+  scripts/ui-package PROGRAM OUT-DIR --name NAME [--icon PNG] [--resources DIR]
+                     [--title TITLE] [--comment TEXT] [--categories LIST]
+                     [--font FILE]... [--lib SONAME]... [--no-tarball] [--appimage]
+
+PROGRAM: the native program (scripts/ui-build OUT ...).  NAME: the name of
+the program's file in the package, the .desktop entry and the icon (a-z, 0-9,
+-, _ and .); the window's WM_CLASS is the program's file name, so the entry's
+StartupWMClass is NAME.  TITLE: the name shown in menus (NAME).  ICON: a PNG
+(square; 256x256 or larger is best), scaled to the hicolor sizes when Pillow
+is there.  RESOURCES: a directory copied to share/NAME/: the page of the
+application has it as its URL (<img src="logo.png">, url(logo.png) in the
+program's style sheets), clairn-ui/window:resource-file names a file of it.
+FONT: a font file put in share/NAME/fonts/, which fontconfig chooses from as
+from the system's (so the program shows its text where the system has no
+font for it).  LIB: another library the program opens (dlopen) to ship.
+--appimage: also an AppImage, when appimagetool is on PATH (or
+$APPIMAGETOOL).
+
+OUT-DIR/NAME/ is an AppDir and a prefix at once:
+  AppRun, NAME.desktop, NAME.png, .DirIcon   (the AppImage's entry)
+  install.sh, README.md
+  usr/bin/NAME                       the program
+  usr/lib/NAME/*.so.*                the libraries it opens, with theirs
+  usr/share/NAME/                    its resources (and fonts/)
+  usr/share/applications/NAME.desktop
+  usr/share/icons/hicolor/SIZExSIZE/apps/NAME.png
+and OUT-DIR/NAME-x86_64.tar.gz has it.
+
+The program finds usr/lib/NAME/ itself: clysm's runtime (native/rt/rt.c,
+use_bundled_libraries) runs the program again with that directory first in
+LD_LIBRARY_PATH when DIR/../lib/NAME/ is beside DIR/NAME.  For a program
+built with an older clysm, AppRun sets LD_LIBRARY_PATH.
+
+The libraries: those the program opens (the names of the
+cffi:define-foreign-library forms of src/platform/, and OpenSSL's of cl+ssl)
+as the loader finds them on this machine (ldconfig), with the libraries they
+need, but not those that come from the system where it runs (the reasoning
+of AppImage's excludelist): the C library, libstdc++ and libgcc_s, the
+graphics drivers' (OpenGL, EGL, Vulkan, DRM, GBM, Wayland, X11's xcb), the
+sound server's (ALSA, PulseAudio), fontconfig, FreeType and HarfBuzz
+(fontconfig reads the system's configuration, and every desktop has them),
+and system services' (systemd, D-Bus).  The program and the libraries need
+the C library of this machine or a later one: README.md says which."""
+
+import argparse
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+
+# OpenSSL, opened by cl+ssl (its src/reload.lisp)
+EXTRA_ROOTS = ["libssl.so.3", "libcrypto.so.3"]
+
+# sonames (a prefix up to ".so") that come from the system the program runs on
+EXCLUDE = [
+    # the C library (glibc) and the compiler's run-time libraries
+    "ld-linux", "ld-linux-x86-64", "libc", "libm", "libmvec", "libdl", "libpthread", "librt",
+    "libresolv", "libutil", "libanl", "libnsl", "libnss_*", "libthread_db", "libBrokenLocale",
+    "libcidn", "libcrypt", "libstdc++", "libgcc_s",
+    # the graphics drivers and the display server's protocols
+    "libGL", "libGLX", "libGLX_*", "libGLdispatch", "libEGL", "libEGL_*", "libOpenGL",
+    "libGLESv1_CM", "libGLESv2", "libglapi", "libgallium*", "libdrm", "libdrm_*", "libgbm",
+    "libvulkan", "libvulkan_*", "libVkLayer_*", "libwayland-*", "libxcb", "libxcb-*",
+    "libX11", "libX11-xcb", "libXau", "libXdmcp", "libxshmfence", "libxkbcommon",
+    "libxkbcommon-x11",
+    # sound servers
+    "libasound", "libpulse", "libpulse-simple", "libpulsecommon-*", "libjack", "libpipewire-*",
+    # fonts and text: the system's configuration and fonts go with them
+    "libfontconfig", "libfreetype", "libharfbuzz", "libfribidi", "libthai",
+    # system services and libraries every system has
+    "libsystemd", "libudev", "libdbus-1", "libapparmor", "libselinux", "libcap",
+    "libz", "libexpat", "libuuid", "libcom_err", "libgpg-error", "libp11-kit", "libusb-1.0",
+    "libICE", "libSM", "libgmp", "libglib-2.0", "libgobject-2.0", "libgio-2.0", "libffi",
+]
+
+
+def die(message):
+    sys.exit("ui-package: " + message)
+
+
+def excluded(soname):
+    base = re.sub(r"\.so(\..*)?$", "", soname)
+    for pattern in EXCLUDE:
+        if pattern.endswith("*") and base.startswith(pattern[:-1]):
+            return True
+        if base == pattern:
+            return True
+    return False
+
+
+def root_libraries():
+    """The libraries the program opens: the first versioned name of each
+    define-foreign-library of src/platform/ (as the loader looks them up on
+    Linux), and OpenSSL's."""
+    names = []
+    platform = os.path.join(ROOT, "src", "platform")
+    for file in sorted(os.listdir(platform)):
+        if not file.endswith(".lisp"):
+            continue
+        with open(os.path.join(platform, file), encoding="utf-8") as f:
+            text = f.read()
+        for form in re.finditer(r"\(cffi:define-foreign-library[^\n]*(?:\n[ \t][^\n]*)*", text):
+            versioned = re.findall(r'"(lib[^"/]*\.so\.[0-9][^"]*)"', form.group(0))
+            if versioned and versioned[0] not in names:
+                names.append(versioned[0])
+    for name in EXTRA_ROOTS:
+        if name not in names:
+            names.append(name)
+    return names
+
+
+# ---- ELF: the class, the machine, DT_NEEDED and DT_RUNPATH of a shared object
+
+def elf_dynamic(path):
+    """(machine, [needed sonames], [runpath directories]) of the ELF file PATH."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:4] != b"\x7fELF":
+        raise ValueError(path + ": not an ELF file")
+    is64 = data[4] == 2
+    end = "<" if data[5] == 1 else ">"
+    if is64:
+        (machine,) = struct.unpack_from(end + "H", data, 18)
+        phoff, = struct.unpack_from(end + "Q", data, 32)
+        phentsize, phnum = struct.unpack_from(end + "HH", data, 54)
+    else:
+        (machine,) = struct.unpack_from(end + "H", data, 18)
+        phoff, = struct.unpack_from(end + "I", data, 28)
+        phentsize, phnum = struct.unpack_from(end + "HH", data, 42)
+    loads, dynamic = [], None
+    for i in range(phnum):
+        off = phoff + i * phentsize
+        if is64:
+            ptype, _, poffset, pvaddr, _, pfilesz = struct.unpack_from(end + "IIQQQQ", data, off)
+        else:
+            ptype, poffset, pvaddr, _, pfilesz = struct.unpack_from(end + "IIIII", data, off)
+        if ptype == 1:
+            loads.append((pvaddr, poffset, pfilesz))
+        elif ptype == 2:
+            dynamic = (poffset, pfilesz)
+    if dynamic is None:
+        return machine, [], []
+
+    def file_offset(vaddr):
+        for start, offset, size in loads:
+            if start <= vaddr < start + size:
+                return vaddr - start + offset
+        return vaddr
+
+    entries = []
+    size = 16 if is64 else 8
+    for off in range(dynamic[0], dynamic[0] + dynamic[1], size):
+        tag, value = struct.unpack_from(end + ("qQ" if is64 else "iI"), data, off)
+        if tag == 0:
+            break
+        entries.append((tag, value))
+    strtab = next((file_offset(v) for t, v in entries if t == 5), None)
+
+    def string(offset):
+        start = strtab + offset
+        return data[start:data.index(b"\0", start)].decode()
+
+    needed = [string(v) for t, v in entries if t == 1]
+    runpath = []
+    for t, v in entries:
+        if t in (15, 29):  # DT_RPATH, DT_RUNPATH
+            runpath += string(v).split(":")
+    return machine, needed, runpath
+
+
+def ldconfig_paths(machine):
+    """{soname: path} of the loader's cache for the machine (62: x86-64,
+    183: aarch64)."""
+    tag = {62: "x86-64", 183: "AArch64"}.get(machine)
+    paths = {}
+    out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True,
+                         env={**os.environ, "LC_ALL": "C"}).stdout
+    for line in out.splitlines()[1:]:
+        m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", line)
+        if not m:
+            continue
+        soname, kind, path = m.groups()
+        if tag and tag not in kind and machine == 62:
+            continue  # (the 32-bit ones)
+        paths.setdefault(soname, path)
+    return paths
+
+
+def find_library(soname, cache, origin_runpath=()):
+    for directory in origin_runpath:
+        candidate = os.path.join(directory, soname)
+        if os.path.exists(candidate):
+            return candidate
+    for directory in os.environ.get("LD_LIBRARY_PATH", "").split(":"):
+        if directory and os.path.exists(os.path.join(directory, soname)):
+            return os.path.join(directory, soname)
+    return cache.get(soname)
+
+
+def library_closure(roots, machine, extra_lib_dirs=()):
+    """[(soname, path)] of the libraries to ship: ROOTS and what they need,
+    not descending into the excluded ones.  Also the names not found."""
+    cache = ldconfig_paths(machine)
+    found, missing, todo = {}, [], list(roots)
+    while todo:
+        soname = todo.pop(0)
+        if soname in found or excluded(soname):
+            continue
+        path = find_library(soname, cache, extra_lib_dirs)
+        if not path:
+            missing.append(soname)
+            continue
+        found[soname] = path
+        _, needed, runpath = elf_dynamic(path)
+        directory = os.path.dirname(os.path.realpath(path))
+        runpath = [d.replace("$ORIGIN", directory).replace("${ORIGIN}", directory) for d in runpath]
+        for name in needed:
+            if name not in found and not excluded(name):
+                path2 = find_library(name, cache, runpath)
+                if path2 and name not in cache:
+                    cache[name] = path2
+                todo.append(name)
+    return sorted(found.items()), missing
+
+
+def glibc_needed(paths):
+    """The highest GLIBC_x.y version the files PATHS ask for."""
+    best = (2, 0)
+    for path in paths:
+        with open(path, "rb") as f:
+            for m in re.finditer(rb"GLIBC_(\d+)\.(\d+)", f.read()):
+                best = max(best, (int(m.group(1)), int(m.group(2))))
+    return "%d.%d" % best
+
+
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        die(path + " is not a PNG file")
+    return struct.unpack(">II", head[16:24])
+
+
+def write(path, text, mode=0o644):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+def desktop_entry(args, exec_path):
+    lines = ["[Desktop Entry]", "Type=Application", "Name=" + args.title]
+    if args.comment:
+        lines.append("Comment=" + args.comment)
+    lines += ["Exec=" + exec_path,
+              "Icon=" + args.name, "Terminal=false",
+              "Categories=" + args.categories,
+              # (the window's WM_CLASS is the program's file name)
+              "StartupWMClass=" + args.name, ""]
+    return "\n".join(lines)
+
+
+INSTALL_SH = r"""#!/bin/sh
+# Install @NAME@ for the current user (or into PREFIX: PREFIX=/usr/local sudo ./install.sh):
+#   PREFIX/bin/@NAME@, PREFIX/lib/@NAME@/ (its libraries), PREFIX/share/@NAME@/,
+#   the menu entry and the icons.   ./install.sh --uninstall removes them.
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+prefix=${PREFIX:-$HOME/.local}
+list="$prefix/share/@NAME@/.installed-files"
+if [ "$1" = "--uninstall" ]; then
+  [ -f "$list" ] || { echo "@NAME@ is not installed in $prefix"; exit 1; }
+  while IFS= read -r f; do rm -f "$prefix/$f"; done < "$list"
+  rm -f "$list"
+  rmdir -p "$prefix/lib/@NAME@" "$prefix/share/@NAME@/fonts" "$prefix/share/@NAME@" 2>/dev/null || true
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
+  echo "removed @NAME@ from $prefix"
+  exit 0
+fi
+cd "$here/usr"
+files=$(find . \( -type f -o -type l \) | sed 's|^\./||' | sort)
+for f in $files; do
+  mkdir -p "$prefix/$(dirname "$f")"
+  if [ -L "$f" ]; then cp -P "$f" "$prefix/$f.new"; else cp "$f" "$prefix/$f.new"; fi
+  mv -f "$prefix/$f.new" "$prefix/$f"
+done
+# the entry runs the program where it is now
+sed "s|^Exec=@NAME@|Exec=$prefix/bin/@NAME@|" "share/applications/@NAME@.desktop" \
+  > "$prefix/share/applications/@NAME@.desktop"
+mkdir -p "$prefix/share/@NAME@"
+printf '%s\n' $files > "$list"
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$prefix/share/icons/hicolor" 2>/dev/null || true
+echo "installed $prefix/bin/@NAME@ (and its menu entry)"
+case ":$PATH:" in *":$prefix/bin:"*) ;; *) echo "($prefix/bin is not in PATH)";; esac
+"""
+
+APPRUN = r"""#!/bin/sh
+# The entry of the AppImage (and of the directory): runs usr/bin/@NAME@.
+here=$(dirname "$(readlink -f "$0")")
+@LIBPATH@exec "$here/usr/bin/@NAME@" "$@"
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="ui-package", description=__doc__.split("\n\n")[0],
+        usage="scripts/ui-package PROGRAM OUT-DIR --name NAME [--icon PNG] [--resources DIR] ...")
+    parser.add_argument("program")
+    parser.add_argument("out")
+    parser.add_argument("--name", required=True)
+    parser.add_argument("--icon")
+    parser.add_argument("--resources")
+    parser.add_argument("--title")
+    parser.add_argument("--comment", default="")
+    parser.add_argument("--categories", default="Utility;")
+    parser.add_argument("--font", action="append", default=[])
+    parser.add_argument("--lib", action="append", default=[])
+    parser.add_argument("--no-tarball", action="store_true")
+    parser.add_argument("--appimage", action="store_true")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.name):
+        die("NAME is the name of a file: a-z, A-Z, 0-9, '.', '_' and '-'")
+    args.title = args.title or args.name
+    if not args.categories.endswith(";"):
+        args.categories += ";"
+    if not os.path.isfile(args.program) or not os.access(args.program, os.X_OK):
+        die(args.program + " is not a program")
+    machine, _, _ = elf_dynamic(args.program)
+    arch = {62: "x86_64", 183: "aarch64"}.get(machine, "unknown")
+
+    app = os.path.join(args.out, args.name)
+    if os.path.exists(app):
+        shutil.rmtree(app)
+    usr = os.path.join(app, "usr")
+    bindir = os.path.join(usr, "bin")
+    libdir = os.path.join(usr, "lib", args.name)
+    share = os.path.join(usr, "share", args.name)
+    for d in (bindir, libdir, share, os.path.join(usr, "share", "applications")):
+        os.makedirs(d, exist_ok=True)
+
+    # the program
+    program = os.path.join(bindir, args.name)
+    shutil.copy2(args.program, program)
+    os.chmod(program, 0o755)
+    with open(args.program, "rb") as f:
+        finds_libs = b"CLYSM_BUNDLED_LIBS" in f.read()
+
+    # the libraries
+    roots = root_libraries() + args.lib
+    libraries, missing = library_closure(roots, machine)
+    for soname, path in libraries:
+        shutil.copy2(os.path.realpath(path), os.path.join(libdir, soname))
+        os.chmod(os.path.join(libdir, soname), 0o644)
+    if missing:
+        print("ui-package: not found on this machine (not shipped): " + " ".join(missing),
+              file=sys.stderr)
+
+    # resources and fonts
+    if args.resources:
+        if not os.path.isdir(args.resources):
+            die(args.resources + " is not a directory")
+        shutil.copytree(args.resources, share, dirs_exist_ok=True, symlinks=False)
+    if args.font:
+        fonts = os.path.join(share, "fonts")
+        os.makedirs(fonts, exist_ok=True)
+        for font in args.font:
+            shutil.copy2(font, fonts)
+    if not os.listdir(share):
+        os.rmdir(share)
+
+    # the menu entry and the icons
+    write(os.path.join(usr, "share", "applications", args.name + ".desktop"),
+          desktop_entry(args, args.name))
+    write(os.path.join(app, args.name + ".desktop"), desktop_entry(args, args.name))
+    icon_sizes = []
+    if args.icon:
+        width, height = png_size(args.icon)
+        try:
+            from PIL import Image
+            image = Image.open(args.icon).convert("RGBA")
+            sizes = [s for s in (16, 24, 32, 48, 64, 128, 256, 512) if s <= max(width, height)]
+            for s in sizes or [width]:
+                d = os.path.join(usr, "share", "icons", "hicolor", "%dx%d" % (s, s), "apps")
+                os.makedirs(d, exist_ok=True)
+                image.resize((s, s), Image.LANCZOS).save(os.path.join(d, args.name + ".png"))
+                icon_sizes.append(s)
+        except ImportError:
+            print("ui-package: without Pillow the icon is shipped at its size only", file=sys.stderr)
+            d = os.path.join(usr, "share", "icons", "hicolor", "%dx%d" % (width, height), "apps")
+            os.makedirs(d, exist_ok=True)
+            shutil.copy2(args.icon, os.path.join(d, args.name + ".png"))
+            icon_sizes.append(width)
+        shutil.copy2(args.icon, os.path.join(app, args.name + ".png"))
+        os.symlink(args.name + ".png", os.path.join(app, ".DirIcon"))
+    else:
+        print("ui-package: no --icon: the menu entry has no icon", file=sys.stderr)
+
+    # AppRun, install.sh, README
+    libpath = ("" if finds_libs else
+               'LD_LIBRARY_PATH="$here/usr/lib/@NAME@${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n'
+               "export LD_LIBRARY_PATH\n")
+    write(os.path.join(app, "AppRun"),
+          APPRUN.replace("@LIBPATH@", libpath).replace("@NAME@", args.name), 0o755)
+    write(os.path.join(app, "install.sh"), INSTALL_SH.replace("@NAME@", args.name), 0o755)
+    glibc = glibc_needed([program] + [os.path.join(libdir, s) for s, _ in libraries])
+    shipped = ", ".join(s for s, _ in libraries)
+    system = "libX11, libxcb, Wayland, OpenGL/EGL or Vulkan (Mesa or the GPU's driver), " \
+             "ALSA and PulseAudio (libpulse.so.0), fontconfig, FreeType, HarfBuzz, " \
+             "libdbus-1, libz, libexpat, libffi, libglib-2.0, and fonts"
+    readme = f"""# {args.title}
+
+A program of clysm's ui drawn by Clairn, built for Linux {arch}.
+
+## Run
+
+    ./AppRun              # or usr/bin/{args.name}
+
+## Install
+
+    ./install.sh          # into ~/.local (PREFIX=/usr/local sudo ./install.sh for all users)
+    ./install.sh --uninstall
+
+This puts `bin/{args.name}`, `lib/{args.name}/`, {"`share/" + args.name + "/`, " if os.path.isdir(share) else ""}the menu entry
+(`share/applications/{args.name}.desktop`) and the icons in the prefix.
+`bin/{args.name}` may be linked to from elsewhere, but not moved away from `lib/{args.name}/`.
+
+## What it needs
+
+- the C library (glibc) {glibc} or later
+- from the system: {system}
+- shipped in `usr/lib/{args.name}/`: {shipped or "nothing"}
+
+{"The program finds `usr/lib/" + args.name + "/` itself (clysm's runtime)." if finds_libs else
+ "This program was built with a clysm whose runtime does not look for `usr/lib/" + args.name + "/`: run it with AppRun, which sets LD_LIBRARY_PATH."}
+Settings of the program are kept in `~/.local/share/clairn-ui/` (`$CLAIRN_UI_DATA`).
+"""
+    write(os.path.join(app, "README.md"), readme)
+
+    # the tarball, the AppImage
+    outputs = [app]
+    if not args.no_tarball:
+        tarball = os.path.join(args.out, "%s-%s.tar.gz" % (args.name, arch))
+        with tarfile.open(tarball, "w:gz", compresslevel=6) as tar:
+            tar.add(app, arcname=args.name)
+        outputs.append(tarball)
+    if args.appimage:
+        tool = os.environ.get("APPIMAGETOOL") or shutil.which("appimagetool")
+        if not tool:
+            print("ui-package: no appimagetool (on PATH or $APPIMAGETOOL): no AppImage", file=sys.stderr)
+        else:
+            image = os.path.join(args.out, "%s-%s.AppImage" % (args.name, arch))
+            subprocess.run([tool, app, image], check=True, env={**os.environ, "ARCH": arch})
+            outputs.append(image)
+
+    def size(path):
+        if os.path.isdir(path):
+            return sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path) for f in fs
+                       if not os.path.islink(os.path.join(d, f)))
+        return os.path.getsize(path)
+    print("program %.1f MB, %d libraries %.1f MB, glibc %s or later%s" %
+          (os.path.getsize(program) / 1e6, len(libraries),
+           sum(os.path.getsize(os.path.join(libdir, s)) for s, _ in libraries) / 1e6, glibc,
+           "" if finds_libs else " (an older clysm: AppRun sets LD_LIBRARY_PATH)"))
+    for out in outputs:
+        print("%s  %.1f MB" % (out, size(out) / 1e6))
+
+
+if __name__ == "__main__":
+    main()

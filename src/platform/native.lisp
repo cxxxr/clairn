@@ -136,6 +136,12 @@ the network."
 
 (defun command-line-arguments () (sys::%command-line-arguments))
 
+(defun program-file ()
+  "The path of the running program's file (symbolic links followed), or NIL
+where /proc/self/exe is not (macOS)."
+  (handler-case (namestring (truename "/proc/self/exe"))
+    (error () nil)))
+
 (defun read-file-octets (path)
   (with-open-file (in path :element-type '(unsigned-byte 8))
     (let ((data (make-octets (file-length in))))

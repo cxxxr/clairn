@@ -67,6 +67,10 @@ return every octet the server sends until it closes the connection."
 (defun command-line-arguments ()
   (sys::%command-line-arguments))
 
+(defun program-file ()
+  "NIL: the program is a module that Node.js runs, not a file of its own."
+  nil)
+
 (defun read-file-octets (path)
   (js:to-octets (js:call (node-module "node:fs") "readFileSync" (namestring path))))
 
