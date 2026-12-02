@@ -26,6 +26,11 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
 (the stage :gpu of the frame is the work until the commands are submitted,
 :gpu-wait the time then waited until the GPU has drawn them).")
 
+(defvar *repeat*
+  (let ((text (clairn.platform:getenv "CLAIRN_BENCH_REPEAT")))
+    (or (and text (parse-integer text :junk-allowed t)) 1))
+  "How many times the frames measured once are measured (their median).")
+
 (defun send (event)
   "EVENT as the window sends it; its frame is kept when it changed the page."
   (when *gpu* (clairn.platform:canvas-start-recording *canvas*))
@@ -134,8 +139,16 @@ what the browser writes there).")
             do (send '(:tick)))
       (note "search: ~S lines, ~,1F ms in all" clairn-ui/editor:*search*
             (- (clairn.stages:now-ms) start)))
-    (measure ("open the palette" :times 1)
-      (send '(:key :p t nil nil)))
+    ;; (CLAIRN_BENCH_REPEAT: opened that many times, closed between them)
+    (measure ("open the palette" :times *repeat*)
+      (send '(:key :p t nil nil))
+      (when (< i (1- *repeat*))
+        (let ((*frames* '()))
+          (send '(:key :escape))
+          ;; (the keys go to the body again once pressed)
+          (multiple-value-bind (x y) (center ".body")
+            (send (list :mouse-down x y 1))
+            (send (list :mouse-up x y 1))))))
     (note "palette open: ~A, focus: ~A" clairn-ui/editor:*palette-open* (focused))
     (measure ("type in the palette" :times 4)
       (send (list :text (string (char "save" i)))))
