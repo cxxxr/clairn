@@ -1,0 +1,821 @@
+;;;; Drawing with the GPU (SDL3's GPU API: Vulkan, Metal, Direct3D 12),
+;;;; docs/gui-engine.md 5.5.
+;;;;
+;;;; A canvas that records (CANVAS-RECORDING, see sbcl-canvas.lisp) keeps
+;;;; what is drawn on it as a list of operations.  GPU-RENDER-RECORDING
+;;;; draws them: rectangles, rounded rectangles, glyphs and images are quads
+;;;; of one pipeline (gpu/quad.vert, gpu/quad.frag: a mode a vertex); the
+;;;; glyphs come from an atlas of their coverages, the images from textures.
+;;;; What the shaders do not draw (gradients, shadows, transforms, layers
+;;;; with opacity or masks...) is drawn by the software rasterizer, as
+;;;; before, on white and on black, which gives its colors and its alpha:
+;;;; that image is then drawn as a quad, in its place among the others.
+
+(in-package :clairn.platform)
+
+;;; ---- the operations recorded
+
+(defstruct (recording (:constructor make-recording ()))
+  (ops (make-array 256 :adjustable t :fill-pointer 0))
+  ;; the stack of groups being recorded (CANVAS-PUSH-LAYER)
+  (groups '())
+  (clear nil))                          ; #xRRGGBB of CANVAS-CLEAR, if any
+
+(defun record-op (canvas op)
+  "Add OP (a list: the canvas function, then its arguments after the canvas)
+to the recording of CANVAS, with the clip it has now."
+  (let ((recording (canvas-recording canvas))
+        (entry (cons (vector (canvas-clip-x0 canvas) (canvas-clip-y0 canvas)
+                             (canvas-clip-x1 canvas) (canvas-clip-y1 canvas))
+                     op)))
+    (if (recording-groups recording)
+        (push entry (cdr (first (recording-groups recording))))
+        (vector-push-extend entry (recording-ops recording)))
+    canvas))
+
+(defun canvas-start-recording (canvas)
+  "From now on, what is drawn on CANVAS is recorded (and not rasterized):
+CANVAS-RECORDED-OPS has it.  The recording starts empty."
+  (setf (canvas-recording canvas) (make-recording))
+  canvas)
+
+(defun canvas-stop-recording (canvas)
+  (prog1 (canvas-recording canvas)
+    (setf (canvas-recording canvas) nil)))
+
+(defun record-push-layer (canvas args)
+  "CANVAS-PUSH-LAYER on a recording canvas: what follows, up to the
+CANVAS-POP-LAYER, is a group, drawn together."
+  (let ((recording (canvas-recording canvas)))
+    (push (cons (vector (canvas-clip-x0 canvas) (canvas-clip-y0 canvas)
+                        (canvas-clip-x1 canvas) (canvas-clip-y1 canvas)
+                        args)
+                '())
+          (recording-groups recording))))
+
+(defun record-pop-layer (canvas)
+  (let* ((recording (canvas-recording canvas))
+         (group (pop (recording-groups recording))))
+    (when group
+      (let ((head (car group)))
+        (record-op-with-clip canvas (vector (svref head 0) (svref head 1)
+                                            (svref head 2) (svref head 3))
+                             (list :group (svref head 4) (reverse (cdr group))))))))
+
+(defun record-op-with-clip (canvas clip op)
+  (let ((recording (canvas-recording canvas))
+        (entry (cons clip op)))
+    (if (recording-groups recording)
+        (push entry (cdr (first (recording-groups recording))))
+        (vector-push-extend entry (recording-ops recording)))))
+
+;;; ---- replaying operations on a software canvas
+
+(defun replay-op (canvas op)
+  "Do the recorded OP on the software CANVAS (which does not record)."
+  (if (eq (first op) :group)
+      (destructuring-bind (args entries) (rest op)
+        (apply #'canvas-push-layer canvas args)
+        (dolist (entry entries)
+          (replay-entry canvas entry))
+        (canvas-pop-layer canvas))
+      (apply (first op) canvas (rest op))))
+
+(defun replay-entry (canvas entry)
+  "Do ENTRY (clip . op) on CANVAS, inside its clip."
+  (let ((clip (car entry)))
+    (canvas-push-clip canvas (svref clip 0) (svref clip 1)
+                      (- (svref clip 2) (svref clip 0)) (- (svref clip 3) (svref clip 1)))
+    (replay-op canvas (cdr entry))
+    (canvas-pop-clip canvas)))
+
+(defun canvas-replay-recording (canvas recording)
+  "Rasterize RECORDING on CANVAS (as if it had been drawn on it)."
+  (when (recording-clear recording)
+    (let ((c (recording-clear recording)))
+      (canvas-clear canvas (ldb (byte 8 16) c) (ldb (byte 8 8) c) (ldb (byte 8 0) c))))
+  (loop for entry across (recording-ops recording)
+        do (replay-entry canvas entry))
+  canvas)
+
+;;; ---- the device
+
+(defconstant +gpu-vertex-floats+ 17
+  "Floats a vertex: pos 2, uv 2, color 4, local 2, half 2, radii 4, mode 1.")
+
+(defstruct (gpu (:constructor %make-gpu))
+  (device nil)
+  (window nil)
+  (pipelines '())                       ; (format . pipeline)
+  (vertex-shader nil) (fragment-shader nil)
+  (nearest nil) (linear nil)
+  ;; the atlas of glyph coverages: an R8 texture, filled in shelves
+  (atlas nil) (atlas-size 2048)
+  (atlas-x 0) (atlas-y 0) (atlas-row 0)
+  (glyphs (make-hash-table :test 'eq)) ; glyph -> #(u0 v0 u1 v1) or :none
+  (pending '())                         ; (x y w h octets) to upload to the atlas
+  (white nil)                           ; a 1x1 texture for the binding not used
+  (images (make-hash-table :test 'eq)) ; image -> texture
+  (vertex-buffer nil) (vertex-capacity 0)
+  (offscreen nil) (offscreen-size nil)
+  ;; software canvases for what the shaders do not draw: on white, on black
+  (on-white nil) (on-black nil)
+  ;; their textures, kept while they are drawn: (bounds clip op) ->
+  ;; #(texture frame), and the number of the frame
+  (fallbacks (make-hash-table :test 'equalp))
+  (frame 0))
+
+(defvar *gpu* nil "The GPU device that draws, once made (MAKE-GPU).")
+
+(defun sdl-error ()
+  (cffi:foreign-funcall "SDL_GetError" :string))
+
+(defun gpu-shader (device stage)
+  "The shader of STAGE (:vertex or :fragment) for DEVICE."
+  (let* ((formats (cffi:foreign-funcall "SDL_GetGPUShaderFormats" :pointer device :uint32))
+         (msl (and (zerop (logand formats 2)) (logtest formats 16)))
+         (code (if msl
+                   (let ((s (if (eq stage :vertex) *vertex-msl* *fragment-msl*)))
+                     (map '(simple-array (unsigned-byte 8) (*)) #'char-code s))
+                   (if (eq stage :vertex) *vertex-spirv* *fragment-spirv*))))
+    (cffi:with-foreign-object (info :uint8 56)
+      (dotimes (i 56) (setf (cffi:mem-aref info :uint8 i) 0))
+      (cffi:with-foreign-string (entry (if msl "main0" "main"))
+        (let ((buffer (cffi:foreign-alloc :uint8 :count (1+ (length code)))))
+          (unwind-protect
+               (progn
+                 (dotimes (i (length code)) (setf (cffi:mem-aref buffer :uint8 i) (aref code i)))
+                 (setf (cffi:mem-aref buffer :uint8 (length code)) 0)
+                 (setf (cffi:mem-ref info :uint64 0) (length code)
+                       (cffi:mem-ref info :pointer 8) buffer
+                       (cffi:mem-ref info :pointer 16) entry
+                       (cffi:mem-ref info :uint32 24) (if msl 16 2)
+                       (cffi:mem-ref info :uint32 28) (if (eq stage :vertex) 0 1)
+                       (cffi:mem-ref info :uint32 32) (if (eq stage :vertex) 0 2)
+                       (cffi:mem-ref info :uint32 44) (if (eq stage :vertex) 1 0))
+                 (let ((shader (cffi:foreign-funcall "SDL_CreateGPUShader" :pointer device
+                                                     :pointer info :pointer)))
+                   (when (cffi:null-pointer-p shader)
+                     (error "SDL_CreateGPUShader failed: ~A" (sdl-error)))
+                   shader))
+            (cffi:foreign-free buffer)))))))
+
+(defun gpu-pipeline (gpu format)
+  "The pipeline that draws the quads on a texture of FORMAT."
+  (or (cdr (assoc format (gpu-pipelines gpu)))
+      (let ((pipeline (make-gpu-pipeline gpu format)))
+        (push (cons format pipeline) (gpu-pipelines gpu))
+        pipeline)))
+
+(defun make-gpu-pipeline (gpu format)
+  (cffi:with-foreign-objects ((info :uint8 168) (description :uint8 16)
+                              (attributes :uint8 (* 16 7)) (target :uint8 36))
+    (dolist (area (list (cons info 168) (cons description 16) (cons attributes 112) (cons target 36)))
+      (dotimes (i (cdr area)) (setf (cffi:mem-aref (car area) :uint8 i) 0)))
+    ;; one vertex buffer of vertices of 17 floats
+    (setf (cffi:mem-ref description :uint32 0) 0
+          (cffi:mem-ref description :uint32 4) (* 4 +gpu-vertex-floats+))
+    (loop for (location format offset) in '((0 10 0) (1 10 8) (2 12 16) (3 10 32)
+                                            (4 10 40) (5 12 48) (6 9 64))
+          do (let ((a (cffi:inc-pointer attributes (* 16 location))))
+               (setf (cffi:mem-ref a :uint32 0) location
+                     (cffi:mem-ref a :uint32 4) 0
+                     (cffi:mem-ref a :uint32 8) format
+                     (cffi:mem-ref a :uint32 12) offset)))
+    ;; straight alpha over what is there (as BLEND-PIXEL)
+    (setf (cffi:mem-ref target :uint32 0) format
+          (cffi:mem-ref target :uint32 4) 7      ; src color: source alpha
+          (cffi:mem-ref target :uint32 8) 8      ; dst color: 1 - source alpha
+          (cffi:mem-ref target :uint32 12) 1     ; add
+          (cffi:mem-ref target :uint32 16) 2     ; src alpha: one
+          (cffi:mem-ref target :uint32 20) 8     ; dst alpha: 1 - source alpha
+          (cffi:mem-ref target :uint32 24) 1
+          (cffi:mem-ref target :uint8 29) 1)     ; enable_blend
+    (setf (cffi:mem-ref info :pointer 0) (gpu-vertex-shader gpu)
+          (cffi:mem-ref info :pointer 8) (gpu-fragment-shader gpu)
+          (cffi:mem-ref info :pointer 16) description
+          (cffi:mem-ref info :uint32 24) 1
+          (cffi:mem-ref info :pointer 32) attributes
+          (cffi:mem-ref info :uint32 40) 7
+          (cffi:mem-ref info :uint32 48) 0       ; triangle list
+          (cffi:mem-ref info :pointer 136) target
+          (cffi:mem-ref info :uint32 144) 1)
+    (let ((pipeline (cffi:foreign-funcall "SDL_CreateGPUGraphicsPipeline" :pointer (gpu-device gpu)
+                                          :pointer info :pointer)))
+      (when (cffi:null-pointer-p pipeline)
+        (error "SDL_CreateGPUGraphicsPipeline failed: ~A" (sdl-error)))
+      pipeline)))
+
+(defun make-gpu-sampler (device filter)
+  (cffi:with-foreign-object (info :uint8 52)
+    (dotimes (i 52) (setf (cffi:mem-aref info :uint8 i) 0))
+    (setf (cffi:mem-ref info :uint32 0) filter
+          (cffi:mem-ref info :uint32 4) filter
+          (cffi:mem-ref info :uint32 12) 2
+          (cffi:mem-ref info :uint32 16) 2
+          (cffi:mem-ref info :uint32 20) 2)
+    (cffi:foreign-funcall "SDL_CreateGPUSampler" :pointer device :pointer info :pointer)))
+
+(defun make-gpu-texture (device format width height &key target)
+  "A 2D texture of FORMAT (4 RGBA8, 2 R8) that shaders sample (and that is
+drawn on, when TARGET)."
+  (cffi:with-foreign-object (info :uint8 36)
+    (dotimes (i 36) (setf (cffi:mem-aref info :uint8 i) 0))
+    (setf (cffi:mem-ref info :uint32 4) format
+          (cffi:mem-ref info :uint32 8) (if target 3 1)
+          (cffi:mem-ref info :uint32 12) width
+          (cffi:mem-ref info :uint32 16) height
+          (cffi:mem-ref info :uint32 20) 1
+          (cffi:mem-ref info :uint32 24) 1)
+    (let ((texture (cffi:foreign-funcall "SDL_CreateGPUTexture" :pointer device :pointer info
+                                         :pointer)))
+      (when (cffi:null-pointer-p texture)
+        (error "SDL_CreateGPUTexture failed: ~A" (sdl-error)))
+      texture)))
+
+(defun gpu-available-p ()
+  "True when a GPU device can be made (SDL3 and a driver are there)."
+  (handler-case (and (make-gpu) t)
+    (error () nil)))
+
+(defun make-gpu (&optional window)
+  "The GPU device (made once), claiming WINDOW (an SDL_Window) when given."
+  (unless *gpu*
+    (unless (ensure-sdl-image)
+      (error "SDL3 is not installed"))
+    ;; (the device needs the video of SDL: a window system, or the
+    ;; offscreen driver of SDL_VIDEO_DRIVER)
+    (when (zerop (logand (cffi:foreign-funcall "SDL_WasInit" :uint32 #x20 :uint32) #x20))
+      (when (zerop (cffi:foreign-funcall "SDL_InitSubSystem" :uint32 #x20 :uint8))
+        (error "SDL_InitSubSystem failed: ~A" (sdl-error))))
+    (let ((device (cffi:foreign-funcall "SDL_CreateGPUDevice" :uint32 (logior 2 16)
+                                        :uint8 0 :pointer (cffi:null-pointer) :pointer)))
+      (when (cffi:null-pointer-p device)
+        (error "SDL_CreateGPUDevice failed: ~A" (sdl-error)))
+      (let ((gpu (%make-gpu :device device)))
+        (setf (gpu-vertex-shader gpu) (gpu-shader device :vertex)
+              (gpu-fragment-shader gpu) (gpu-shader device :fragment)
+              (gpu-nearest gpu) (make-gpu-sampler device 0)
+              (gpu-linear gpu) (make-gpu-sampler device 1)
+              (gpu-atlas gpu) (make-gpu-texture device 2 (gpu-atlas-size gpu) (gpu-atlas-size gpu))
+              (gpu-white gpu) (make-gpu-texture device 4 1 1))
+        (setf *gpu* gpu))))
+  (when (and window (not (eql window (gpu-window *gpu*))))
+    (unless (/= 0 (cffi:foreign-funcall "SDL_ClaimWindowForGPUDevice" :pointer (gpu-device *gpu*)
+                                        :pointer window :uint8))
+      (error "SDL_ClaimWindowForGPUDevice failed: ~A" (sdl-error)))
+    (setf (gpu-window *gpu*) window))
+  *gpu*)
+
+;;; ---- uploads
+
+(defun gpu-upload (gpu copy-pass texture x y w h octets)
+  "In COPY-PASS, put OCTETS (a vector of (unsigned-byte 8): rows of W
+texels) into the rectangle X Y W H of TEXTURE.  The transfer buffer is
+released after."
+  (let* ((device (gpu-device gpu))
+         (size (length octets))
+         (buffer (cffi:with-foreign-object (info :uint8 12)
+                   (setf (cffi:mem-ref info :uint32 0) 0
+                         (cffi:mem-ref info :uint32 4) size
+                         (cffi:mem-ref info :uint32 8) 0)
+                   (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
+                                         :pointer info :pointer))))
+    (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
+                                   :uint8 0 :pointer)))
+      (copy-octets-to-foreign octets p)
+      (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void))
+    (cffi:with-foreign-objects ((source :uint8 24) (region :uint8 40))
+      (dotimes (i 24) (setf (cffi:mem-aref source :uint8 i) 0))
+      (dotimes (i 40) (setf (cffi:mem-aref region :uint8 i) 0))
+      (setf (cffi:mem-ref source :pointer 0) buffer
+            (cffi:mem-ref source :uint32 12) w
+            (cffi:mem-ref source :uint32 16) h
+            (cffi:mem-ref region :pointer 0) texture
+            (cffi:mem-ref region :uint32 16) x
+            (cffi:mem-ref region :uint32 20) y
+            (cffi:mem-ref region :uint32 28) w
+            (cffi:mem-ref region :uint32 32) h
+            (cffi:mem-ref region :uint32 36) 1)
+      (cffi:foreign-funcall "SDL_UploadToGPUTexture" :pointer copy-pass :pointer source
+                                                     :pointer region :uint8 0 :void))
+    (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer buffer :void)))
+
+(defun copy-octets-to-foreign (octets pointer)
+  (declare (type (simple-array (unsigned-byte 8) (*)) octets))
+  #+sbcl
+  (sb-sys:with-pinned-objects (octets)
+    (cffi:foreign-funcall "memcpy" :pointer pointer
+                                   :pointer (sb-sys:vector-sap octets)
+                                   :unsigned-long (length octets) :pointer))
+  #-sbcl
+  (dotimes (i (length octets))
+    (setf (cffi:mem-aref pointer :uint8 i) (aref octets i))))
+
+(defun gpu-upload-vertices (gpu copy-pass floats)
+  "Put FLOATS (single-floats) into the vertex buffer (made larger when
+needed)."
+  (declare (type (simple-array single-float (*)) floats))
+  (let ((device (gpu-device gpu))
+         (size (* 4 (length floats))))
+    (when (< (gpu-vertex-capacity gpu) size)
+      (when (gpu-vertex-buffer gpu)
+        (cffi:foreign-funcall "SDL_ReleaseGPUBuffer" :pointer device
+                                                     :pointer (gpu-vertex-buffer gpu) :void))
+      (let ((capacity (max size (* 2 (gpu-vertex-capacity gpu)) 65536)))
+        (setf (gpu-vertex-buffer gpu)
+              (cffi:with-foreign-object (info :uint8 12)
+                (setf (cffi:mem-ref info :uint32 0) 1
+                      (cffi:mem-ref info :uint32 4) capacity
+                      (cffi:mem-ref info :uint32 8) 0)
+                (cffi:foreign-funcall "SDL_CreateGPUBuffer" :pointer device :pointer info
+                                                            :pointer))
+              (gpu-vertex-capacity gpu) capacity)))
+    (when (plusp size)
+      (let ((buffer (cffi:with-foreign-object (info :uint8 12)
+                      (setf (cffi:mem-ref info :uint32 0) 0
+                            (cffi:mem-ref info :uint32 4) size
+                            (cffi:mem-ref info :uint32 8) 0)
+                      (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
+                                                                          :pointer info :pointer))))
+        (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer buffer
+                                       :uint8 0 :pointer)))
+          #+sbcl
+          (sb-sys:with-pinned-objects (floats)
+            (cffi:foreign-funcall "memcpy" :pointer p :pointer (sb-sys:vector-sap floats)
+                                           :unsigned-long size :pointer))
+          #-sbcl
+          (dotimes (i (length floats))
+            (setf (cffi:mem-aref p :float i) (aref floats i)))
+          (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer buffer :void))
+        (cffi:with-foreign-objects ((source :uint8 16) (region :uint8 16))
+          (setf (cffi:mem-ref source :pointer 0) buffer
+                (cffi:mem-ref source :uint32 8) 0
+                (cffi:mem-ref region :pointer 0) (gpu-vertex-buffer gpu)
+                (cffi:mem-ref region :uint32 8) 0
+                (cffi:mem-ref region :uint32 12) size)
+          (cffi:foreign-funcall "SDL_UploadToGPUBuffer" :pointer copy-pass :pointer source
+                                                        :pointer region :uint8 0 :void))
+        (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer buffer :void)))))
+
+;;; ---- the atlas of glyphs
+
+(defun atlas-place (gpu glyph)
+  "Where GLYPH (with a coverage) is in the atlas: #(u0 v0 u1 v1), or NIL
+when the atlas is full (it is emptied for the next frame)."
+  (let ((place (gethash glyph (gpu-glyphs gpu))))
+    (or place
+        (let ((w (glyph-width glyph)) (h (glyph-rows glyph))
+               (size (gpu-atlas-size gpu)))
+          (when (> (+ (gpu-atlas-x gpu) w 1) size)
+            (setf (gpu-atlas-x gpu) 0
+                  (gpu-atlas-y gpu) (+ (gpu-atlas-y gpu) (gpu-atlas-row gpu) 1)
+                  (gpu-atlas-row gpu) 0))
+          (if (or (> (+ (gpu-atlas-y gpu) h) size) (> w size))
+              (progn (setf (gpu-atlas-x gpu) size (gpu-atlas-y gpu) size)
+                     nil)
+              (let ((x (gpu-atlas-x gpu)) (y (gpu-atlas-y gpu)))
+                (setf (gpu-atlas-x gpu) (+ x w 1)
+                      (gpu-atlas-row gpu) (max (gpu-atlas-row gpu) h))
+                (when (and (plusp w) (plusp h))
+                  (push (list x y w h (glyph-coverage glyph)) (gpu-pending gpu)))
+                (setf (gethash glyph (gpu-glyphs gpu))
+                      (vector (/ x (float size 1f0)) (/ y (float size 1f0))
+                              (/ (+ x w) (float size 1f0)) (/ (+ y h) (float size 1f0))))))))))
+
+(defun atlas-full-p (gpu)
+  (>= (gpu-atlas-y gpu) (gpu-atlas-size gpu)))
+
+(defun atlas-reset (gpu)
+  (clrhash (gpu-glyphs gpu))
+  (setf (gpu-atlas-x gpu) 0 (gpu-atlas-y gpu) 0 (gpu-atlas-row gpu) 0
+        (gpu-pending gpu) '()))
+
+;;; ---- turning the operations into quads
+;;;
+;;; A batch: the vertices from FIRST, COUNT of them, the image texture they
+;;; sample (or NIL) and the scissor #(x0 y0 x1 y1).
+
+(defstruct (frame-build (:conc-name fb-) (:constructor make-frame-build (gpu width height)))
+  gpu width height
+  (floats (make-array 4096 :element-type 'single-float :adjustable t :fill-pointer 0))
+  (batches '())
+  (uploads '())                         ; (texture x y w h octets), for this frame
+  (temporary '()))                      ; textures released after the frame
+
+(defun fb-vertex-count (fb)
+  (floor (fill-pointer (fb-floats fb)) +gpu-vertex-floats+))
+
+(defun fb-batch (fb texture clip)
+  "The batch that the next vertices go to: a new one when TEXTURE or CLIP
+differ from those of the last."
+  (let ((last (first (fb-batches fb))))
+    (if (and last (eq (svref last 2) texture) (equalp (svref last 3) clip))
+        last
+        (let ((batch (vector (fb-vertex-count fb) 0 texture clip)))
+          (push batch (fb-batches fb))
+          batch))))
+
+(defun fb-quad (fb clip texture x0 y0 x1 y1 &key (u0 0f0) (v0 0f0) (u1 0f0) (v1 0f0)
+                                               (r 0) (g 0) (b 0) (a 1)
+                                               (mode 0) radii)
+  "Two triangles of the rectangle X0 Y0 X1 Y1 (canvas px)."
+  (let ((batch (fb-batch fb texture clip))
+        (floats (fb-floats fb))
+        (cr (/ r 255f0)) (cg (/ g 255f0)) (cb (/ b 255f0)) (ca (float a 1f0))
+        (cx (/ (+ x0 x1) 2f0)) (cy (/ (+ y0 y1) 2f0))
+        (hw (/ (- x1 x0) 2f0)) (hh (/ (- y1 y0) 2f0)))
+    (flet ((vertex (x y u v)
+             (dolist (value (list x y u v cr cg cb ca (- x cx) (- y cy) hw hh
+                                  (if radii (first radii) 0) (if radii (second radii) 0)
+                                  (if radii (third radii) 0) (if radii (fourth radii) 0)
+                                  mode))
+               (vector-push-extend (float value 1f0) floats))))
+      (vertex x0 y0 u0 v0) (vertex x1 y0 u1 v0) (vertex x0 y1 u0 v1)
+      (vertex x1 y0 u1 v0) (vertex x1 y1 u1 v1) (vertex x0 y1 u0 v1))
+    (incf (svref batch 1) 6)))
+
+(defun clip-empty-p (clip)
+  (or (>= (svref clip 0) (svref clip 2)) (>= (svref clip 1) (svref clip 3))))
+
+(defun build-entry (fb entry)
+  (let ((clip (car entry)) (op (cdr entry)))
+    (unless (clip-empty-p clip)
+      (or (gpu-draw-op fb clip op)
+          (fallback-op fb clip op)))))
+
+(defun gpu-draw-op (fb clip op)
+  "Make the quads of OP when the shaders draw it: true; else NIL."
+  (case (first op)
+    (canvas-fill-rect
+     (destructuring-bind (x y w h r g b &optional (a 1)) (rest op)
+       (let ((x0 (round x)) (y0 (round y))
+             (x1 (max (round (+ x w)) (if (> w 0.3) (1+ (round x)) 0)))
+             (y1 (max (round (+ y h)) (if (> h 0.3) (1+ (round y)) 0))))
+         (when (and (< x0 x1) (< y0 y1) (plusp a))
+           (fb-quad fb clip nil x0 y0 x1 y1 :r r :g g :b b :a (min 1 a)))
+         t)))
+    (canvas-fill-rounded-rect
+     (destructuring-bind (x y w h radii r g b &optional (a 1) (blur 0d0) inner) (rest op)
+       (when (and (zerop blur) (null inner))
+         (when (and (> w 0) (> h 0) (plusp a))
+           (multiple-value-bind (tl tr br bl) (clamp-radii (coerce w 'double-float)
+                                                           (coerce h 'double-float) radii)
+             ;; (the quad a pixel larger: the antialiased edge)
+             (let ((x0 (- (floor x) 1)) (y0 (- (floor y) 1))
+                   (x1 (+ (ceiling (+ x w)) 1)) (y1 (+ (ceiling (+ y h)) 1)))
+               (fb-rounded fb clip x0 y0 x1 y1 x y w h (list tl tr br bl) r g b (min 1 a)))))
+         t)))
+    (canvas-draw-text
+     (destructuring-bind (font string start end x baseline r g b &optional (a 1)) (rest op)
+       (gpu-text fb clip font string start end x baseline r g b a)))
+    (canvas-draw-image
+     (destructuring-bind (image x y w h) (rest op)
+       (let ((texture (gpu-image-texture fb image)))
+         (when texture
+           (let ((x0 (round x)) (y0 (round y)))
+             (fb-quad fb clip texture x0 y0 (+ x0 (max 1 (- (round (+ x w)) x0)))
+                      (+ y0 (max 1 (- (round (+ y h)) y0)))
+                      :u1 1f0 :v1 1f0 :a 1 :mode 3))
+           t))))
+    (t nil)))
+
+(defun fb-rounded (fb clip x0 y0 x1 y1 x y w h radii r g b a)
+  "The quad X0 Y0 X1 Y1 of the rounded rectangle X Y W H."
+  (let ((batch (fb-batch fb nil clip))
+        (floats (fb-floats fb))
+        (cx (+ x (/ w 2))) (cy (+ y (/ h 2))))
+    (flet ((vertex (vx vy)
+             (dolist (value (list vx vy 0 0 (/ r 255f0) (/ g 255f0) (/ b 255f0) a
+                                  (- vx cx) (- vy cy) (/ w 2) (/ h 2)
+                                  (first radii) (second radii) (third radii) (fourth radii)
+                                  1))
+               (vector-push-extend (float value 1f0) floats))))
+      (vertex x0 y0) (vertex x1 y0) (vertex x0 y1)
+      (vertex x1 y0) (vertex x1 y1) (vertex x0 y1))
+    (incf (svref batch 1) 6)))
+
+(defun gpu-text (fb clip font string start end x baseline r g b a)
+  "The quads of the glyphs of STRING[START,END), as CANVAS-DRAW-TEXT places
+them.  NIL (drawn by the software rasterizer) for a color glyph."
+  (let ((gpu (fb-gpu fb))
+        (pen (coerce x 'double-float))
+        (by (round baseline))
+        (quads '()))
+    (dolist (shaped (shape-text font string start end))
+      (let* ((sized (shaped-sized shaped))
+             (glyph (render-glyph sized (shaped-glyph shaped)))
+             (gx0 (+ pen (shaped-x-offset shaped)))
+             (gy0 (- by (round (shaped-y-offset shaped)))))
+        (when (glyph-coverage glyph)
+          (when (glyph-color glyph)
+            (return-from gpu-text nil))
+          (let ((gx (+ (round gx0) (glyph-left glyph)))
+                (gy (- gy0 (glyph-top glyph))))
+            (push (list glyph gx gy) quads)))
+        (incf pen (shaped-advance shaped))))
+    (dolist (quad (nreverse quads) t)
+      (destructuring-bind (glyph gx gy) quad
+        (let ((place (atlas-place gpu glyph)))
+          (unless place (return-from gpu-text nil))
+          (fb-quad fb clip nil gx gy (+ gx (glyph-width glyph)) (+ gy (glyph-rows glyph))
+                   :u0 (svref place 0) :v0 (svref place 1) :u1 (svref place 2) :v1 (svref place 3)
+                   :r r :g g :b b :a (max 0 (min 1 a)) :mode 2))))))
+
+(defun gpu-image-texture (fb image)
+  "The texture of IMAGE (its pixels, made once)."
+  (let* ((gpu (fb-gpu fb))
+         (cached (gethash image (gpu-images gpu))))
+    (or cached
+        (let ((data (image-data image))
+              (w (image-width image)) (h (image-height image)))
+          (when (and (typep data '(simple-array (unsigned-byte 32) (*)))
+                     (plusp w) (plusp h) (<= w 8192) (<= h 8192))
+            (when (> (hash-table-count (gpu-images gpu)) 512)
+              (maphash (lambda (key texture)
+                         (declare (ignore key))
+                         (push texture (fb-temporary fb)))
+                       (gpu-images gpu))
+              (clrhash (gpu-images gpu)))
+            (let ((texture (make-gpu-texture (gpu-device gpu) 4 w h))
+                  (octets (make-array (* 4 w h) :element-type '(unsigned-byte 8))))
+              (dotimes (i (* w h))
+                (let ((p (aref data i)))
+                  (setf (aref octets (* 4 i)) (ldb (byte 8 16) p)
+                        (aref octets (+ 1 (* 4 i))) (ldb (byte 8 8) p)
+                        (aref octets (+ 2 (* 4 i))) (ldb (byte 8 0) p)
+                        (aref octets (+ 3 (* 4 i))) (ldb (byte 8 24) p))))
+              (push (list texture 0 0 w h octets) (fb-uploads fb))
+              (setf (gethash image (gpu-images gpu)) texture)))))))
+
+;;; ---- what the shaders do not draw
+
+(defun op-bounds (op clip)
+  "The rectangle (x0 y0 x1 y1, integers) that OP can draw on: in CLIP, and
+in the rectangle of the operation when it says one."
+  (let ((x0 (svref clip 0)) (y0 (svref clip 1)) (x1 (svref clip 2)) (y1 (svref clip 3)))
+    (multiple-value-bind (ox oy ow oh pad) (op-rectangle op)
+      (when ox
+        (setf x0 (max x0 (- (floor ox) pad)) y0 (max y0 (- (floor oy) pad))
+              x1 (min x1 (+ (ceiling (+ ox ow)) pad)) y1 (min y1 (+ (ceiling (+ oy oh)) pad)))))
+    (values x0 y0 x1 y1)))
+
+(defun op-rectangle (op)
+  "X Y W H and a margin of what OP draws, when its arguments say it."
+  (case (first op)
+    ((canvas-fill-rect canvas-fill-gradient canvas-fill-gradient-tiles)
+     (destructuring-bind (x y w h &rest rest) (rest op)
+       (declare (ignore rest))
+       (values x y w h 2)))
+    ((canvas-draw-image canvas-fill-mask)
+     (destructuring-bind (image x y w h &rest rest) (rest op)
+       (declare (ignore image rest))
+       (values x y w h 2)))
+    (canvas-fill-rounded-rect
+     (destructuring-bind (x y w h radii r g b &optional (a 1) (blur 0d0) inner) (rest op)
+       (declare (ignore radii r g b a inner))
+       (values x y w h (+ 2 (ceiling (* 2 blur))))))
+    (:group
+     (destructuring-bind (x y w h &rest rest) (second op)
+       (declare (ignore rest))
+       (values x y w h 2)))
+    (t nil)))
+
+(defun fallback-op (fb clip op)
+  "Draw OP with the software rasterizer on white and on black, and its
+pixels (their alpha from the difference) as an image quad.  (The texture is
+kept for the next frames that draw the same.)"
+  (multiple-value-bind (x0 y0 x1 y1) (op-bounds op clip)
+    (when (and (< x0 x1) (< y0 y1))
+      (let* ((gpu (fb-gpu fb))
+             (key (list x0 y0 x1 y1 clip op))
+             (kept (gethash key (gpu-fallbacks gpu))))
+        (when kept
+          (setf (svref kept 1) (gpu-frame gpu))
+          (when (svref kept 0)
+            (fb-quad fb clip (svref kept 0) x0 y0 x1 y1 :u1 1f0 :v1 1f0 :a 1 :mode 3))
+          (return-from fallback-op t))
+        (let ((texture (fallback-texture fb clip op x0 y0 x1 y1)))
+          (setf (gethash key (gpu-fallbacks gpu)) (vector texture (gpu-frame gpu)))
+          (when texture
+            (fb-quad fb clip texture x0 y0 x1 y1 :u1 1f0 :v1 1f0 :a 1 :mode 3)))))
+    t))
+
+(defun forget-old-fallbacks (gpu)
+  "Release the textures of what was not drawn for a while."
+  (let ((old '()))
+    (maphash (lambda (key kept)
+               (when (> (- (gpu-frame gpu) (svref kept 1)) 30)
+                 (push key old)
+                 (when (svref kept 0)
+                   (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer (gpu-device gpu)
+                                                                 :pointer (svref kept 0) :void))))
+             (gpu-fallbacks gpu))
+    (dolist (key old) (remhash key (gpu-fallbacks gpu)))))
+
+(defun fallback-texture (fb clip op x0 y0 x1 y1)
+  "The texture of what OP draws in X0 Y0 X1 Y1, or NIL when it draws nothing."
+  (progn
+      (let ((gpu (fb-gpu fb))
+             (white (fb-software-canvas fb :on-white))
+             (black (fb-software-canvas fb :on-black))
+             (w (- x1 x0)) (h (- y1 y0)))
+        (dolist (canvas (list white black))
+          (let ((value (if (eq canvas white) 255 0)))
+            (setf (canvas-clips canvas) '()
+                  (canvas-clip-x0 canvas) 0 (canvas-clip-y0 canvas) 0
+                  (canvas-clip-x1 canvas) (canvas-width canvas)
+                  (canvas-clip-y1 canvas) (canvas-height canvas))
+            (canvas-fill-rect canvas x0 y0 w h value value value)
+            (canvas-push-clip canvas x0 y0 w h)
+            (replay-entry canvas (cons clip op))
+            (canvas-pop-clip canvas)))
+        (let ((octets (make-array (* 4 w h) :element-type '(unsigned-byte 8)))
+              (on-white (canvas-pixels white)) (on-black (canvas-pixels black))
+              (width (canvas-width white))
+              (drawn nil))
+          (declare (type (simple-array (unsigned-byte 32) (*)) on-white on-black))
+          (dotimes (row h)
+            (dotimes (col w)
+              (let* ((i (+ (* (+ y0 row) width) x0 col))
+                     (pw (aref on-white i)) (pb (aref on-black i))
+                     (o (* 4 (+ (* row w) col))))
+                (unless (and (= pw #xFFFFFF) (= pb 0))
+                  (setf drawn t)
+                  ;; over white: c a + 255 (1 - a); over black: c a
+                  (let ((alpha (- 255 (- (ldb (byte 8 8) pw) (ldb (byte 8 8) pb)))))
+                    (setf alpha (max 0 (min 255 alpha)))
+                    (flet ((channel (shift)
+                             (if (zerop alpha) 0
+                                 (min 255 (round (* 255 (ldb (byte 8 shift) pb)) alpha)))))
+                      (setf (aref octets o) (channel 16)
+                            (aref octets (+ o 1)) (channel 8)
+                            (aref octets (+ o 2)) (channel 0)
+                            (aref octets (+ o 3)) alpha)))))))
+          (when drawn
+            (let ((texture (make-gpu-texture (gpu-device gpu) 4 w h)))
+              (push (list texture 0 0 w h octets) (fb-uploads fb))
+              texture))))))
+
+(defun fb-software-canvas (fb which)
+  (let* ((gpu (fb-gpu fb))
+         (canvas (if (eq which :on-white) (gpu-on-white gpu) (gpu-on-black gpu))))
+    (unless (and canvas (= (canvas-width canvas) (fb-width fb))
+                 (= (canvas-height canvas) (fb-height fb)))
+      (setf canvas (make-canvas (fb-width fb) (fb-height fb)))
+      (if (eq which :on-white)
+          (setf (gpu-on-white gpu) canvas)
+          (setf (gpu-on-black gpu) canvas)))
+    canvas))
+
+;;; ---- drawing a recording
+
+(defun build-recording (gpu recording width height)
+  "The quads of RECORDING (a FRAME-BUILD)."
+  (incf (gpu-frame gpu))
+  (forget-old-fallbacks gpu)
+  (let ((fb (make-frame-build gpu width height)))
+    (loop for entry across (recording-ops recording)
+          do (build-entry fb entry))
+    (when (atlas-full-p gpu)
+      ;; (the atlas was full: empty, and the frame made again)
+      (atlas-reset gpu)
+      (dolist (texture (fb-temporary fb))
+        (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer (gpu-device gpu)
+                                                      :pointer texture :void))
+      (setf fb (make-frame-build gpu width height))
+      (loop for entry across (recording-ops recording)
+            do (build-entry fb entry)))
+    fb))
+
+(defun gpu-render-recording (recording texture width height &key (gpu *gpu*) command-buffer)
+  "Draw RECORDING on TEXTURE (WIDTH x HEIGHT, of the format of the
+pipeline).  With COMMAND-BUFFER, the commands go to it (submitted by the
+caller); else to one submitted here."
+  (let* ((device (gpu-device gpu))
+         (fb (build-recording gpu recording width height))
+         (cmd (or command-buffer
+                  (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer)))
+         (floats (coerce (fb-floats fb) '(simple-array single-float (*)))))
+    ;; uploads: the new glyphs, the images, the vertices
+    (let ((copy (cffi:foreign-funcall "SDL_BeginGPUCopyPass" :pointer cmd :pointer)))
+      (dolist (pending (gpu-pending gpu))
+        (destructuring-bind (x y w h coverage) pending
+          (gpu-upload gpu copy (gpu-atlas gpu) x y w h
+                      (coerce coverage '(simple-array (unsigned-byte 8) (*))))))
+      (setf (gpu-pending gpu) '())
+      (dolist (upload (fb-uploads fb))
+        (apply #'gpu-upload gpu copy upload))
+      (gpu-upload-vertices gpu copy floats)
+      (cffi:foreign-funcall "SDL_EndGPUCopyPass" :pointer copy :void))
+    (cffi:with-foreign-objects ((target :uint8 64) (binding :uint8 16)
+                                (samplers :uint8 32) (rect :int32 4) (size :float 2))
+      (dotimes (i 64) (setf (cffi:mem-aref target :uint8 i) 0))
+      (let ((clear (or (recording-clear recording) #xFFFFFF)))
+        (setf (cffi:mem-ref target :pointer 0) texture
+              (cffi:mem-ref target :float 16) (/ (ldb (byte 8 16) clear) 255f0)
+              (cffi:mem-ref target :float 20) (/ (ldb (byte 8 8) clear) 255f0)
+              (cffi:mem-ref target :float 24) (/ (ldb (byte 8 0) clear) 255f0)
+              (cffi:mem-ref target :float 28) 1f0
+              (cffi:mem-ref target :uint32 32) 1   ; clear
+              (cffi:mem-ref target :uint32 36) 0)) ; store
+      (let ((pass (cffi:foreign-funcall "SDL_BeginGPURenderPass" :pointer cmd :pointer target
+                                        :uint32 1 :pointer (cffi:null-pointer) :pointer)))
+        (cffi:foreign-funcall "SDL_BindGPUGraphicsPipeline" :pointer pass
+                              :pointer (gpu-pipeline gpu (gpu-target-format gpu texture)) :void)
+        (setf (cffi:mem-aref size :float 0) (float width 1f0)
+              (cffi:mem-aref size :float 1) (float height 1f0))
+        (cffi:foreign-funcall "SDL_PushGPUVertexUniformData" :pointer cmd :uint32 0
+                                                             :pointer size :uint32 8 :void)
+        (when (plusp (length floats))
+          (setf (cffi:mem-ref binding :pointer 0) (gpu-vertex-buffer gpu)
+                (cffi:mem-ref binding :uint32 8) 0)
+          (cffi:foreign-funcall "SDL_BindGPUVertexBuffers" :pointer pass :uint32 0
+                                                           :pointer binding :uint32 1 :void)
+          (dolist (batch (reverse (fb-batches fb)))
+            (let ((clip (svref batch 3)))
+              (setf (cffi:mem-aref rect :int32 0) (svref clip 0)
+                    (cffi:mem-aref rect :int32 1) (svref clip 1)
+                    (cffi:mem-aref rect :int32 2) (max 0 (- (svref clip 2) (svref clip 0)))
+                    (cffi:mem-aref rect :int32 3) (max 0 (- (svref clip 3) (svref clip 1))))
+              (cffi:foreign-funcall "SDL_SetGPUScissor" :pointer pass :pointer rect :void)
+              (setf (cffi:mem-ref samplers :pointer 0) (gpu-atlas gpu)
+                    (cffi:mem-ref samplers :pointer 8) (gpu-nearest gpu)
+                    (cffi:mem-ref samplers :pointer 16) (or (svref batch 2) (gpu-white gpu))
+                    (cffi:mem-ref samplers :pointer 24) (gpu-linear gpu))
+              (cffi:foreign-funcall "SDL_BindGPUFragmentSamplers" :pointer pass :uint32 0
+                                                                  :pointer samplers :uint32 2 :void)
+              (cffi:foreign-funcall "SDL_DrawGPUPrimitives" :pointer pass
+                                                            :uint32 (svref batch 1) :uint32 1
+                                                            :uint32 (svref batch 0) :uint32 0
+                                                            :void))))
+        (cffi:foreign-funcall "SDL_EndGPURenderPass" :pointer pass :void)))
+    (unless command-buffer
+      (cffi:foreign-funcall "SDL_SubmitGPUCommandBuffer" :pointer cmd :uint8))
+    ;; (the textures of this frame only: released once the GPU is done)
+    (dolist (texture (fb-temporary fb))
+      (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer device :pointer texture :void))
+    fb))
+
+(defvar *gpu-target-formats* (make-hash-table :test 'equal)
+  "The format of the textures drawn on (the swapchain's, the offscreen's).")
+
+(defun gpu-target-format (gpu texture)
+  (declare (ignore gpu))
+  (gethash (cffi:pointer-address texture) *gpu-target-formats* 4))
+
+;;; ---- drawing offscreen and reading the pixels back (tests, screenshots)
+
+(defun gpu-render-to-canvas (recording canvas &key (gpu *gpu*))
+  "Draw RECORDING with the GPU and put the pixels on the software CANVAS
+(its size): how the GPU drew it, to compare."
+  (let ((device (gpu-device gpu))
+         (width (canvas-width canvas)) (height (canvas-height canvas)))
+    (unless (equal (gpu-offscreen-size gpu) (cons width height))
+      (when (gpu-offscreen gpu)
+        (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer device
+                                                      :pointer (gpu-offscreen gpu) :void))
+      (setf (gpu-offscreen gpu) (make-gpu-texture device 4 width height :target t)
+            (gpu-offscreen-size gpu) (cons width height)))
+    (let* ((texture (gpu-offscreen gpu))
+           (cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer))
+           (size (* 4 width height))
+           (download (cffi:with-foreign-object (info :uint8 12)
+                       (setf (cffi:mem-ref info :uint32 0) 1
+                             (cffi:mem-ref info :uint32 4) size
+                             (cffi:mem-ref info :uint32 8) 0)
+                       (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
+                                                                           :pointer info :pointer))))
+      (gpu-render-recording recording texture width height :gpu gpu :command-buffer cmd)
+      (let ((copy (cffi:foreign-funcall "SDL_BeginGPUCopyPass" :pointer cmd :pointer)))
+        (cffi:with-foreign-objects ((region :uint8 40) (destination :uint8 24))
+          (dotimes (i 40) (setf (cffi:mem-aref region :uint8 i) 0))
+          (dotimes (i 24) (setf (cffi:mem-aref destination :uint8 i) 0))
+          (setf (cffi:mem-ref region :pointer 0) texture
+                (cffi:mem-ref region :uint32 28) width
+                (cffi:mem-ref region :uint32 32) height
+                (cffi:mem-ref region :uint32 36) 1
+                (cffi:mem-ref destination :pointer 0) download
+                (cffi:mem-ref destination :uint32 12) width
+                (cffi:mem-ref destination :uint32 16) height)
+          (cffi:foreign-funcall "SDL_DownloadFromGPUTexture" :pointer copy :pointer region
+                                                             :pointer destination :void))
+        (cffi:foreign-funcall "SDL_EndGPUCopyPass" :pointer copy :void))
+      (let ((fence (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence"
+                                         :pointer cmd :pointer)))
+        (cffi:with-foreign-object (fences :pointer 1)
+          (setf (cffi:mem-aref fences :pointer 0) fence)
+          (cffi:foreign-funcall "SDL_WaitForGPUFences" :pointer device :uint8 1
+                                                       :pointer fences :uint32 1 :uint8))
+        (cffi:foreign-funcall "SDL_ReleaseGPUFence" :pointer device :pointer fence :void))
+      (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer download
+                                     :uint8 0 :pointer))
+            (pixels (canvas-pixels canvas)))
+        (dotimes (i (* width height))
+          (setf (aref pixels i)
+                (logior (ash (cffi:mem-aref p :uint8 (* 4 i)) 16)
+                        (ash (cffi:mem-aref p :uint8 (+ 1 (* 4 i))) 8)
+                        (cffi:mem-aref p :uint8 (+ 2 (* 4 i))))))
+        (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer download :void))
+      (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer download :void)
+      canvas)))

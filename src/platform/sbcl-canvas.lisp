@@ -10,7 +10,10 @@
   ;; the clip rectangle and the stack of outer ones
   (clip-x0 0 :type fixnum) (clip-y0 0 :type fixnum)
   (clip-x1 0 :type fixnum) (clip-y1 0 :type fixnum)
-  (clips '()))
+  (clips '())
+  ;; when not NIL, what is drawn is recorded there, not rasterized (to be
+  ;; drawn by the GPU: gpu.lisp)
+  (recording nil))
 
 (defun make-canvas (width height)
   (let ((width (max 1 width)) (height (max 1 height)))
@@ -20,7 +23,13 @@
                   :clip-x1 width :clip-y1 height)))
 
 (defun canvas-clear (canvas r g b)
-  (fill (canvas-pixels canvas) (logior (ash r 16) (ash g 8) b))
+  (when (canvas-recording canvas)
+    (let ((recording (canvas-recording canvas)))
+      (setf (fill-pointer (recording-ops recording)) 0
+            (recording-groups recording) '()
+            (recording-clear recording) (logior (ash r 16) (ash g 8) b))))
+  (unless (canvas-recording canvas)
+    (fill (canvas-pixels canvas) (logior (ash r 16) (ash g 8) b)))
   (setf (canvas-clip-x0 canvas) 0 (canvas-clip-y0 canvas) 0
         (canvas-clip-x1 canvas) (canvas-width canvas)
         (canvas-clip-y1 canvas) (canvas-height canvas)
@@ -61,6 +70,8 @@
 
 (defun canvas-fill-rect (canvas x y w h r g b &optional (a 1))
   "Fill the rectangle with the color R,G,B (0..255) at opacity A (0..1)."
+  (when (canvas-recording canvas)
+    (return-from canvas-fill-rect (record-op canvas (list 'canvas-fill-rect x y w h r g b a))))
   (let ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (x0 (max (canvas-clip-x0 canvas) (round x)))
@@ -83,6 +94,8 @@
 (defun canvas-fill-gradient (canvas x y w h angle stops)
   "A linear gradient at ANGLE degrees (0 = to top, 90 = to right) over the
 rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
+  (when (canvas-recording canvas)
+    (return-from canvas-fill-gradient (record-op canvas (list 'canvas-fill-gradient x y w h angle stops))))
   (let* ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (x0 (max (canvas-clip-x0 canvas) (round x)))
@@ -120,6 +133,8 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
 (defun canvas-draw-text (canvas font string start end x baseline r g b &optional (a 1))
   "Draw STRING[START,END) in FONT with its origin at X and BASELINE."
   (declare (string string) (fixnum start end))
+  (when (canvas-recording canvas)
+    (return-from canvas-draw-text (record-op canvas (list 'canvas-draw-text font string start end x baseline r g b a))))
   (let ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (cx0 (canvas-clip-x0 canvas)) (cy0 (canvas-clip-y0 canvas))
@@ -164,6 +179,8 @@ rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
   "Draw the outline of the glyphs of STRING in black, a line LINE-WIDTH
 wide (JOIN: :miter, :round or :bevel); NIL when a glyph cannot be
 stroked (then nothing is drawn)."
+  (when (canvas-recording canvas)
+    (return-from canvas-stroke-text (record-op canvas (list 'canvas-stroke-text font string x baseline line-width join miter-limit))))
   (let ((pixels (canvas-pixels canvas))
         (width (canvas-width canvas)) (height (canvas-height canvas))
         (pen (coerce x 'double-float))
@@ -317,6 +334,8 @@ NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
 
 (defun canvas-draw-image (canvas image x y w h)
   "Draw IMAGE scaled to the rectangle X,Y,W,H."
+  (when (canvas-recording canvas)
+    (return-from canvas-draw-image (record-op canvas (list 'canvas-draw-image image x y w h))))
   (let* ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (source (image-data image))
@@ -511,6 +530,8 @@ double-floats, reduced so that they fit in a W x H rectangle."
 bottom-right, bottom-left).  BLUR > 0 makes the edge soft over that many
 px (for shadows).  INNER: (x y w h radii) of a rounded rectangle that is
 left out (a border ring, or the box that casts a shadow)."
+  (when (canvas-recording canvas)
+    (return-from canvas-fill-rounded-rect (record-op canvas (list 'canvas-fill-rounded-rect x y w h radii r g b a blur inner))))
   (let* ((x (coerce x 'double-float)) (y (coerce y 'double-float))
          (w (coerce w 'double-float)) (h (coerce h 'double-float))
          (blur (coerce blur 'double-float))
@@ -636,6 +657,8 @@ or NIL when a corner goes behind the viewer."
 
 (defun canvas-draw-projected (canvas h x y w hh function)
   "CANVAS-DRAW-TRANSFORMED through the 3x3 matrix H."
+  (when (canvas-recording canvas)
+    (return-from canvas-draw-projected (record-op canvas (list 'canvas-draw-projected h x y w hh function))))
   (let ((inverse (h3-invert h)))
     (unless inverse (return-from canvas-draw-projected canvas))
     (multiple-value-bind (tx0 ty0 tx1 ty1) (h3-bounds h x y (+ x w) (+ y hh))
@@ -677,6 +700,8 @@ through that 3x3 matrix (a row-major vector of 9).  What it draws lies in
 the rectangle X Y W H.  FUNCTION is called with a canvas, an offset dx dy
 that it adds to its coordinates, and a zoom by which it then multiplies
 them."
+  (when (canvas-recording canvas)
+    (return-from canvas-draw-transformed (record-op canvas (list 'canvas-draw-transformed a b c d e f x y w h function homography))))
   (when homography
     (return-from canvas-draw-transformed
       (canvas-draw-projected canvas homography x y w h function)))
@@ -1041,6 +1066,8 @@ its mask-composite operator (the bottom layer's is not used)."
 
 (defun canvas-fill-gradient-tiles (canvas x y w h tiles)
   "Fill the rectangle with the gradient TILES (TILES-COLOR-FUNCTION)."
+  (when (canvas-recording canvas)
+    (return-from canvas-fill-gradient-tiles (record-op canvas (list 'canvas-fill-gradient-tiles x y w h tiles))))
   (let ((pixels (canvas-pixels canvas))
         (width (canvas-width canvas))
         (x0 (max (canvas-clip-x0 canvas) (round x)))
@@ -1068,6 +1095,9 @@ its mask-composite operator (the bottom layer's is not used)."
   "What is drawn until CANVAS-POP-LAYER is clipped to the rounded rectangle
 and drawn with OPACITY.  MASK (MASK-ALPHA-FUNCTION): an image whose alpha
 masks it too."
+  (when (canvas-recording canvas)
+    (record-push-layer canvas (list x y w h radii opacity mask))
+    (return-from canvas-push-layer (canvas-push-clip canvas x y w h)))
   (canvas-push-clip canvas x y w h)
   (let* ((x0 (canvas-clip-x0 canvas)) (y0 (canvas-clip-y0 canvas))
          (x1 (canvas-clip-x1 canvas)) (y1 (canvas-clip-y1 canvas))
@@ -1091,6 +1121,9 @@ masks it too."
     canvas))
 
 (defun canvas-pop-layer (canvas)
+  (when (canvas-recording canvas)
+    (record-pop-layer canvas)
+    (return-from canvas-pop-layer (canvas-pop-clip canvas)))
   (let* ((entry (first (canvas-clips canvas)))
          (layer (fifth entry)))
     (when layer
@@ -1158,6 +1191,8 @@ masks it too."
 
 (defun canvas-fill-mask (canvas image x y w h r g b &optional (a 1))
   "Fill the rectangle with the color where IMAGE (scaled to it) is opaque."
+  (when (canvas-recording canvas)
+    (return-from canvas-fill-mask (record-op canvas (list 'canvas-fill-mask image x y w h r g b a))))
   (let* ((pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
          (source (image-data image))

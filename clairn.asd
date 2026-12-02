@@ -40,6 +40,8 @@
                              (:file "sbcl-font" :if-feature (:or :sbcl :clysm-native))
                              (:file "sbcl-canvas" :if-feature (:or :sbcl :clysm-native))
                              (:file "sbcl-window" :if-feature (:or :sbcl :clysm-native))
+                             (:file "gpu-shaders" :if-feature (:or :sbcl :clysm-native))
+                             (:file "gpu" :if-feature (:or :sbcl :clysm-native))
                              (:file "clysm" :if-feature (:and :clysm (:not :clysm-native)))
                              (:file "clysm-canvas" :if-feature (:and :clysm (:not :clysm-native)))))
                (:file "dom")
@@ -321,7 +323,8 @@
                (:file "quirks")
                (:file "has-restyle")
                (:file "lisp-document")
-               (:file "partial-layout")))
+               (:file "partial-layout")
+               (:file "gpu" :if-feature (:or :sbcl :clysm-native))))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.

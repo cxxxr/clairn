@@ -1,0 +1,37 @@
+#!/bin/sh
+# Compile the shaders of the GPU drawing (src/platform/gpu/*.vert, *.frag)
+# into src/platform/gpu-shaders.lisp: SPIR-V (Vulkan) and MSL (Metal), for
+# src/platform/gpu.lisp.  Needs glslangValidator and spirv-cross
+# (apt install glslang-tools spirv-cross).
+#   scripts/gen-gpu-shaders
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+dir=$root/src/platform/gpu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for s in quad.vert quad.frag; do
+  glslangValidator -q -V "$dir/$s" -o "$tmp/$s.spv" > /dev/null
+  spirv-cross --msl --msl-version 20100 "$tmp/$s.spv" --output "$tmp/$s.msl"
+done
+python3 - "$tmp" "$root/src/platform/gpu-shaders.lisp" <<'PY'
+import sys
+tmp, out = sys.argv[1], sys.argv[2]
+def octets(path):
+    data = open(path, 'rb').read()
+    lines = []
+    for i in range(0, len(data), 24):
+        lines.append(' '.join(str(b) for b in data[i:i+24]))
+    return '\n    '.join(lines)
+def lisp_string(path):
+    return open(path).read().replace('\\', '\\\\').replace('"', '\\"')
+with open(out, 'w') as f:
+    f.write(';;;; The shaders of the GPU drawing (gpu.lisp), compiled from gpu/quad.vert\n')
+    f.write(';;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.\n\n')
+    f.write('(in-package :clairn.platform)\n\n')
+    for name, stage in (('vertex', 'vert'), ('fragment', 'frag')):
+        f.write('(defparameter *%s-spirv*\n  (coerce #(%s)\n          \'(simple-array (unsigned-byte 8) (*))))\n\n'
+                % (name, octets(f'{tmp}/quad.{stage}.spv')))
+        f.write('(defparameter *%s-msl*\n  "%s")\n\n' % (name, lisp_string(f'{tmp}/quad.{stage}.msl')))
+PY
+echo "wrote $root/src/platform/gpu-shaders.lisp"

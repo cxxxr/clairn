@@ -25,6 +25,8 @@
            #:canvas-fill-gradient-tiles
            #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
            #:canvas-draw-transformed #:canvas-coverage
+           #:canvas-start-recording #:canvas-stop-recording #:canvas-replay-recording
+           #:make-gpu #:gpu-available-p #:gpu-render-to-canvas #:gpu-render-recording
            #:image-rgba-octets #:make-image-from-rgba
            #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
            #:svg-marker-supported-p #:svg-image-supported-p #:svg-clip-supported-p
