@@ -630,7 +630,7 @@ changes before it runs give one event)."
 
 (defun selection-changed (s)
   (let ((window (or (selection-state-window s) *window*)))
-    (setf (wdata :selection-painted window) nil)
+    (setf (wdata :selection-dirty window) t)
     (when (eq s (unwrap (wdata :selection window)))
       (with-window (window) (queue-selectionchange)))))
 

@@ -171,7 +171,10 @@ that the window goes on drawing frames meanwhile).")
   element
   (top 0)                               ; px scrolled
   (height 0)                            ; of the box, when it was painted
-  cached-font)
+  cached-font
+  ;; the selection: from ANCHOR to POINT, each (line . column); DRAGGING
+  ;; while the button pressed on the body is held
+  anchor point dragging)
 
 (defvar *body-view* nil)
 
@@ -185,6 +188,42 @@ that the window goes on drawing frames meanwhile).")
   (when (and view (body-view-element view))
     (clairn.native-element:native-invalidate (body-view-element view))))
 
+(defun body-view-char-width (view)
+  (let ((font (body-view-font view)))
+    (clairn.platform:text-width font "0" 0 1)))
+
+(defun body-view-position (view x y)
+  "The (line . column) of the character boundary nearest to X, Y."
+  (let* ((line (max 0 (min (1- (length *lines*))
+                           (floor (+ y (body-view-top view)) +line-height+))))
+         (text (line-text (svref *lines* line)))
+         (column (round (- x 56) (body-view-char-width view))))
+    (cons line (max 0 (min (length text) column)))))
+
+(defun position< (a b)
+  (or (< (car a) (car b)) (and (= (car a) (car b)) (< (cdr a) (cdr b)))))
+
+(defun body-view-selection (view)
+  "The selection of VIEW as (start . end), or NIL when it is empty."
+  (let ((anchor (body-view-anchor view)) (point (body-view-point view)))
+    (when (and anchor point (not (equal anchor point)))
+      (if (position< anchor point) (cons anchor point) (cons point anchor)))))
+
+(defun paint-selection (view first last)
+  "The rectangles of the selection on the lines FIRST below LAST."
+  (let ((selection (body-view-selection view))
+        (cw (body-view-char-width view)))
+    (when selection
+      (destructuring-bind ((start-line . start-column) . (end-line . end-column)) selection
+        (loop for i from (max first start-line) to (min (1- last) end-line)
+              for text = (line-text (svref *lines* i))
+              for from = (if (= i start-line) start-column 0)
+              for to = (if (= i end-line) end-column (1+ (length text)))   ; (and the line break)
+              when (> to from)
+                do (clairn.native-element:native-rect
+                    (+ 56 (* from cw)) (- (* i +line-height+) (body-view-top view))
+                    (* (- to from) cw) +line-height+ '(#x2c #x3e #x5c)))))))
+
 (defmethod clairn.native-element:native-paint ((view body-view) width height)
   (declare (ignore width))
   (setf (body-view-height view) height)
@@ -195,6 +234,7 @@ that the window goes on drawing frames meanwhile).")
          (top (body-view-top view))
          (first (floor top +line-height+))
          (last (min (length *lines*) (ceiling (+ top height) +line-height+))))
+    (paint-selection view first last)
     (loop for i from first below last
           for y = (- (* i +line-height+) top)
           for baseline = (+ y half-leading ascent)
@@ -215,7 +255,8 @@ that the window goes on drawing frames meanwhile).")
 (defmethod clairn.native-element:native-event ((view body-view) event)
   (case (first event)
     (:wheel (body-view-scroll view (third event)) t)
-    (:text (map nil #'insert-character (second event)) t)
+    (:text (setf (body-view-anchor view) nil (body-view-point view) nil)
+     (map nil #'insert-character (second event)) t)
     (:key
      (destructuring-bind (name &optional ctrl &rest more) (rest event)
        (declare (ignore more))
@@ -227,7 +268,24 @@ that the window goes on drawing frames meanwhile).")
              ((eq name :up) (setf *cursor* (cons (max 0 (1- (car *cursor*))) (cdr *cursor*))) t)
              ;; (a character comes as :text after its key)
              ((and (not ctrl) (= (length (symbol-name name)) 1)) t))))
-    ((:mouse-down :mouse-up :mouse-move :focus :blur) t)))
+    ;; a press puts the caret; a drag selects
+    (:mouse-down
+     (let ((position (body-view-position view (second event) (third event))))
+       (setf (body-view-anchor view) position (body-view-point view) position
+             (body-view-dragging view) t
+             *cursor* (cons (car position) (cdr position)))
+       (body-view-changed view))
+     t)
+    (:mouse-move
+     (when (body-view-dragging view)
+       (let ((position (body-view-position view (second event) (third event))))
+         (unless (equal position (body-view-point view))
+           (setf (body-view-point view) position
+                 *cursor* (cons (car position) (cdr position)))
+           (body-view-changed view))))
+     t)
+    (:mouse-up (setf (body-view-dragging view) nil) t)
+    ((:focus :blur) t)))
 
 (defun native-body-mounted (node)
   (let ((view (make-body-view :element node)))

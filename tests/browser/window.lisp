@@ -1443,6 +1443,14 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser:browser-event browser (list :mouse-up 200 46 1))
     (is (/= #xFFFFFF (window-pixel browser 60 2)))))
 
+(deftest dragging-over-text-asks-for-a-frame
+  ;; each move that changes the selection asks for a frame (its highlight)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0;font:16px sans-serif'><p style='margin:0'>hello world and more text</p>")))
+    (clairn.browser:browser-event browser (list :mouse-down 2 (+ 6 (clairn.browser::browser-view-top browser)) 1))
+    (is (clairn.browser:browser-event browser (list :mouse-move 60 (+ 6 (clairn.browser::browser-view-top browser)))))
+    (is (clairn.browser:browser-event browser (list :mouse-move 120 (+ 6 (clairn.browser::browser-view-top browser)))))))
+
 #-(and clysm (not clysm-native))
 (deftest dragging-a-range-sets-its-value
   ;; as Chrome: the value follows the pointer on the steps (input each

@@ -141,7 +141,16 @@ what the browser writes there).")
     (multiple-value-bind (x y) (center ".body")
       (send (list :mouse-move x y))
       (measure ("scroll the body")
-        (send '(:wheel 0 100))))
+        (send '(:wheel 0 100)))
+      ;; (a press, then a drag over ten lines)
+      (let ((x0 (- x 300)) (y0 (- y 150)))
+        (send (list :mouse-down x0 y0 1))
+        (measure ("select by dragging")
+          (send (list :mouse-move (+ x0 (* 23 i)) (+ y0 (* 20 i)))))
+        (send (list :mouse-up (+ x0 230) (+ y0 200) 1))
+        (when clairn-ui/editor::*native-body*
+          (note "selection: ~S" (clairn-ui/editor::body-view-selection
+                                 clairn-ui/editor::*body-view*)))))
     ;; (the first folder, opened and closed: a folder further down would be
     ;; below the part of the tree that is shown once one is open)
     (measure ("open/close a folder" :times 6)
