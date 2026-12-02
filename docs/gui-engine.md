@@ -339,6 +339,19 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 - ページ向けに書いた `ui` のプログラム(`"#app"` に mount するもの)をそのままネイティブ版にする:
   `scripts/ui-build OUT TITLE CSS FILE...`(`ui-backend/install.lisp` がプログラムの前に application を作る)。
   実行をまたぐテキストは `$CLAIRN_UI_DATA`(既定 `~/.local/share/clairn-ui/`)のファイル。
+- アプリを作る人のコマンド `bin/clairn-ui`(どのディレクトリからも使える。clysm は `$CLYSM`、既定 `~/src/clysm`)。
+  プロジェクトは ASDF のシステム 1 つ(`:entry-point` が `display` する関数、CSS は `:static-file`、
+  ウィンドウの題と大きさは任意の `clairn-ui.sexp`)。
+  - `new NAME [DIR]`: ひな形(`ui-backend/template/`。メニューとコマンド、一覧、テキスト、ステータスバー)。
+  - `run [--watch] [--swank PORT]`: SBCL で動かす(`ui-backend/dev.lisp`)。CSS は保存すると読み直す。
+    `--watch` は Lisp のファイルを ASDF で読み直して描き直す。コンパイルの誤りはファイル、フォーム、
+    メッセージを出し、ウィンドウは前のコードのまま。`--swank` の評価(`clairn-ui eval FORM` も)は
+    ウィンドウのスレッドを止めて行い、終わると描き直す。`define-interface` の配置を変えたら
+    `(clairn-ui/dev:restart-application)`。
+  - `build [-O LEVEL] [-o OUT]`: `clysm build --target native`(`flock /tmp/clairn-native.lock`)。
+    アプリだけを変えたビルドも全体をやり直す(C の部品をハッシュで覚えても、アプリの 1 文字の変更で
+    Wasm の関数の番号がずれ、174 の部品のどれも同じにならなかった)。
+  - `package`: `scripts/ui-package` に渡す。
 - `examples/todo` はネイティブ版で動く(追加、チェック、保存と次の起動での読み込み。1 フレーム約 10 ms)。
 - Chrome との比較: `scripts/ui-compare CSS FILE...`。題材は 30115 の箱、todo は 19 の箱がすべて一致。
 - 残り: Lem のフロントエンド(`js:` を 80 か所使う。タイマーと待ち、文字の幅の測り方、クリップボード、

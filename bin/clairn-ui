@@ -1,0 +1,157 @@
+#!/bin/sh
+# clairn-ui: make, run and build desktop applications written with clysm's
+# GUI framework `ui` and drawn by Clairn (docs/gui-engine.md).
+#
+#   clairn-ui new NAME [DIR]       make a project in DIR (default ./NAME)
+#   clairn-ui run [OPTIONS]        run the project on SBCL
+#       --watch                    reload the Lisp files when they are saved
+#       --swank PORT               a Swank server (SLIME; `clairn-ui eval`)
+#       --width W --height H --title T    the window (else clairn-ui.sexp)
+#   clairn-ui build [OPTIONS]      build the project into a native executable
+#       -o OUT                     (default build/NAME)
+#       -O LEVEL                   the C compiler's optimization (default 2; 1 builds faster)
+#   clairn-ui eval [--port PORT] FORM   evaluate FORM in the running application
+#                                       (run --swank PORT; default 4005)
+#   clairn-ui package [ARGS]       package the executable (scripts/ui-package)
+#
+# The project is the current directory (or -C DIR) with its only .asd (or
+# --system NAME).  Clairn is the checkout this script is in; clysm is $CLYSM
+# (its directory, or its bin/clysm), else ~/src/clysm.  CLYSM_UI: another
+# directory of clysm's ui.  It may be linked from a directory on PATH.
+set -e
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+CLAIRN=$(cd "$(dirname "$self")/.." && pwd)
+case ${CLYSM:-} in
+  "") CLYSM_DIR=$HOME/src/clysm ;;
+  */bin/clysm) CLYSM_DIR=$(cd "$(dirname "$CLYSM")/.." && pwd) ;;
+  *) CLYSM_DIR=$(cd "$CLYSM" && pwd) ;;
+esac
+export CLAIRN CLYSM_DIR
+
+die() { echo "clairn-ui: $*" >&2; exit 1; }
+usage() { sed -n '2,/^set -e/p' "$self" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+[ -x "$CLYSM_DIR/bin/clysm" ] || [ "${1:-}" = help ] || [ $# = 0 ] ||
+  die "no clysm in $CLYSM_DIR (set CLYSM to its directory)"
+[ -n "${CLYSM_UI:-}" ] || export CLYSM_UI="$CLYSM_DIR/ui"
+
+# the Lisp forms take strings as Lisp string literals
+lisp_string() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case $cmd in
+  new)
+    name=$1; dir=${2:-$1}
+    [ -n "$name" ] || die "usage: clairn-ui new NAME [DIR]"
+    printf '%s' "$name" | grep -Eq '^[a-z][a-z0-9-]*$' ||
+      die "NAME is the name of the system and of its package: lowercase letters, digits and -, as notes or my-app"
+    [ -e "$dir/$name.asd" ] && die "$dir/$name.asd exists"
+    title=$(printf '%s' "$name" | sed 's/-/ /g' | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
+    template=$CLAIRN/ui-backend/template
+    mkdir -p "$dir/src" "$dir/css"
+    subst() { sed "s/__NAME__/$name/g; s/__TITLE__/$title/g" "$template/$1" > "$dir/$2"; }
+    subst app.asd "$name.asd"
+    subst clairn-ui.sexp clairn-ui.sexp
+    subst src/package.lisp src/package.lisp
+    subst src/main.lisp src/main.lisp
+    subst css/app.css css/app.css
+    subst README.md README.md
+    subst gitignore .gitignore
+    echo "made $dir: $name.asd, src/, css/, clairn-ui.sexp, README.md"
+    echo "  cd $dir && $self run --watch"
+    ;;
+
+  run)
+    dir=. system="" watch=nil swank=nil width=nil height=nil title=nil
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -C) dir=$2; shift 2 ;;
+        --system) system=$2; shift 2 ;;
+        --watch) watch=t; shift ;;
+        --swank) swank=$2; shift 2 ;;
+        --width) width=$2; shift 2 ;;
+        --height) height=$2; shift 2 ;;
+        --title) title=$(lisp_string "$2"); shift 2 ;;
+        *) die "run: unknown option $1" ;;
+      esac
+    done
+    case $swank in nil|[0-9]*) ;; *) die "run: --swank takes a port number" ;; esac
+    case $width$height in *[!0-9nil]*) die "run: --width and --height take numbers" ;; esac
+    [ -n "$system" ] && system=$(lisp_string "$system") || system=nil
+    dir=$(cd "$dir" && pwd)
+    exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
+      --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+      --load "$CLAIRN/scripts/ui-sbcl.lisp" \
+      --load "$CLAIRN/ui-backend/install.lisp" \
+      --eval "(handler-bind ((warning #'muffle-warning))
+                (load $(lisp_string "$CLAIRN/ui-backend/project.lisp"))
+                (load $(lisp_string "$CLAIRN/ui-backend/dev.lisp")))" \
+      --eval "(clairn-ui/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
+    ;;
+
+  build)
+    dir=. system="" out="" opt=""
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -C) dir=$2; shift 2 ;;
+        --system) system=$2; shift 2 ;;
+        -o) out=$2; shift 2 ;;
+        -O) opt=-O$2; shift 2 ;;
+        -O*) opt=$1; shift ;;
+        *) die "build: unknown option $1" ;;
+      esac
+    done
+    dir=$(cd "$dir" && pwd)
+    work=$dir/build/.clairn-ui
+    mkdir -p "$work"
+    settings=$(CLAIRN_UI_DIR=$dir CLAIRN_UI_SYSTEM=$system CLAIRN_UI_OUT=$work \
+      sbcl --noinform --non-interactive --no-userinit --eval '(require :asdf)' \
+        --load "$CLAIRN/ui-backend/project.lisp" --eval '(clairn-ui/project::build-main)') || exit 1
+    eval "$settings"
+    [ -n "$out" ] || out=$dir/build/$SYSTEM
+    case $out in /*) ;; *) out=$(pwd)/$out ;; esac
+    mkdir -p "$(dirname "$out")"
+    log=$out.log
+    [ -n "$opt" ] && export CLYSM_NATIVE_OPT=$opt
+    export CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8}
+    echo "clairn-ui: building $out (${CLYSM_NATIVE_OPT:--O2}; the whole log in $log)" >&2
+    echo "clairn-ui: waiting for other native builds (flock /tmp/clairn-native.lock)" >&2
+    # (one native build at a time: each takes several GB)
+    status=0
+    flock /tmp/clairn-native.lock sh -c 'date +%s > "$0"; exec "$@"' "$work/start-time" \
+      "$CLYSM_DIR/bin/clysm" build --target native \
+      --asd "$CLAIRN/clairn.asd" --system clairn/ui-backend \
+      --asd "$ASD" --system "$SYSTEM" \
+      "$CLAIRN/ui-backend/install.lisp" "$work/start.lisp" \
+      -o "$out" > "$log" 2>&1 || status=$?
+    end=$(date +%s); start=$(cat "$work/start-time" 2>/dev/null || echo "$end")
+    # what concerns the project's own files, and the errors
+    grep -n -e "$DIR" -e 'ERROR' -e 'error:' "$log" | grep -v '^[0-9]*:; wrote' | head -40 >&2 || true
+    if [ $status -ne 0 ] || [ ! -x "$out" ]; then
+      echo "clairn-ui: the build failed; the end of $log:" >&2
+      tail -25 "$log" >&2
+      exit 1
+    fi
+    echo "clairn-ui: wrote $out in $((end - start)) s ($(du -h "$out" | cut -f1))" >&2
+    ;;
+
+  eval)
+    port=4005
+    [ "${1:-}" = --port ] && { port=$2; shift 2; }
+    [ $# = 1 ] || die "usage: clairn-ui eval [--port PORT] FORM"
+    exec python3 "$CLAIRN/scripts/ui-swank-eval.py" "$port" "$1"
+    ;;
+
+  package)
+    [ -x "$CLAIRN/scripts/ui-package" ] || die "package: not there yet (scripts/ui-package)"
+    exec "$CLAIRN/scripts/ui-package" "$@"
+    ;;
+
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

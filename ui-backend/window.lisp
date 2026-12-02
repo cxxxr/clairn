@@ -28,7 +28,7 @@
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
            #:install-application #:install-sheets #:resource-directory #:resource-file #:run-installed-application #:*installed-application*
-           #:print-rects #:poll-while))
+           #:print-rects #:poll-while #:*watched-css-files* #:install-watched-sheets))
 
 (in-package :clairn-ui/window)
 
@@ -318,7 +318,14 @@ closed.  The APPLICATION."
 
 (defvar *user-css* '() "(path write-date) of the user's style sheets.")
 
+(defvar *watched-css-files* '()
+  "Paths of style sheets read like the user's, before them (and watched the
+same way): the application's own while it is developed (bin/clairn-ui run).")
+
 (defun user-css-paths ()
+  (append *watched-css-files* (env-css-paths)))
+
+(defun env-css-paths ()
   (let ((value (clairn.platform:getenv "CLAIRN_UI_CSS")) (paths '()) (start 0))
     (when (and value (plusp (length value)))
       (loop for end = (or (position #\: value :start start) (length value))
@@ -352,6 +359,11 @@ closed.  The APPLICATION."
                   t)
                 500)))
 
+(defun install-watched-sheets ()
+  "Give the application of the program (INSTALL-APPLICATION) the style
+sheets of *WATCHED-CSS-FILES* and CLAIRN_UI_CSS, read again when one is saved."
+  (set-sheets-with-user-css (install-application) '()))
+
 (defmacro install-sheets (&rest css-files)
   "Give the application of the program (INSTALL-APPLICATION) the style
 sheets of CSS-FILES (paths, read when this form is compiled): before the
@@ -360,17 +372,20 @@ run (a program measures what it mounted as it starts)."
   `(set-sheets-with-user-css (install-application)
                              (list ,@(mapcar #'read-css-file css-files))))
 
-(defmacro run-installed-application (&key (title "") (width 1024) (height 768) css-files main)
+(defmacro run-installed-application (&key (title "") (width 1024) (height 768) css-files main start)
   "Open the window of the application of the program (INSTALL-APPLICATION)
 and handle its events until it is closed.  CSS-FILES: the paths of its
 style sheets, read when this form is compiled.  MAIN: a form evaluated in
-place of opening the window (a measurement, a test)."
+place of opening the window (a measurement, a test).  START: a form whose
+value, a function of no arguments, mounts the program once the window is
+open (as RUN-APPLICATION's START; a program built from a system with an
+entry point, bin/clairn-ui build), else NIL (the program mounted itself)."
   `(progn
      ,@(when css-files
          `((set-application-sheets (install-application)
                                    (list ,@(mapcar #'read-css-file css-files)))))
      ,(or main
-          `(run-application nil :application (install-application)
+          `(run-application ,start :application (install-application)
                                 :title ,title :width ,width :height ,height))))
 
 ;;; ---- comparing with Chrome (docs/gui-engine.md 8)
