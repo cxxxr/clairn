@@ -988,6 +988,14 @@ in their number)."
     (return-from page-invalidate nil))
   (when (and *trace-invalidate* (not (page-style-dirty page)) (not (page-layout-dirty page)))
     (format *error-output* "~&; invalidate ~(~A~) ~A ~@[~A~]~%" kind node detail))
+  ;; (the focus moved: the elements with content-visibility: auto around it
+  ;; are relevant to the user now)
+  (when (and (eq kind :state)
+             (or (eq detail :focus)
+                 (and (eq detail :focus-within) (clairn.dom:element-p node)
+                      (let ((style (clairn.dom:element-style node)))
+                        (and style (eq (svref style clairn.css:+content-visibility+) :auto))))))
+    (note-content-visibility-change page))
   (case kind
     (:sheets (setf (page-sheets-dirty page) t)
      ;; (a <style> or <link> of the document that came or went changes
@@ -1018,6 +1026,7 @@ in their number)."
                             kind)
                         node detail old))
     (:scroll
+     (note-content-visibility-change page)
      ;; a scroll container scrolled: painted again, but for a scroll layer,
      ;; which is drawn where it is scrolled (CLAIRN.PAINT:SCROLL-LAYER-BOX-P)
      (unless (and (clairn.dom:element-p node) (clairn.dom:element-box node)
@@ -1025,6 +1034,7 @@ in their number)."
        (setf (page-paint-dirty page) t))
      (note-scroll-timelines page))
     (:paint (setf (page-paint-dirty page) t))    ; a canvas was drawn on
+    (:selection (note-content-visibility-change page))
     (t (setf (page-style-dirty page) t)
      (remf (page-data page) :style-dirty-by-roots)))
   ;; (while animations run, the next frame takes the change: a script that
@@ -1033,6 +1043,23 @@ in their number)."
              (clairn.css:engine-animations (page-engine page)))
     (schedule-animation-tick page 16))
   (request-redraw page))
+
+(defun note-content-visibility-change (page)
+  "PAGE or a scroll container in it scrolled, or the focus moved: the
+elements with content-visibility: auto that become relevant to the user
+(or no longer are) are to be laid out again, alone."
+  (let ((boxes (page-boxes page))
+        (document (page-document page)))
+    (when (and boxes document (not (page-layout-dirty page)) (not (page-flushing page)))
+      (let ((table (clairn.layout:cv-auto-elements document)))
+        (when (and table (plusp (hash-table-count table)))
+          (dolist (element (with-cv-selection (page)
+                             (clairn.layout:judge-content-visibility
+                              boxes (page-scroll-x page) (page-scroll-y page))))
+            (note-layout-dirty page element :content-visibility))
+          (let ((events (clairn.layout:take-cv-events document)))
+            (when (and events (page-window page))
+              (clairn.script:queue-content-visibility-events (page-window page) events))))))))
 
 (defun note-scroll-timelines (page)
   "PAGE or a scroll container in it may have been scrolled: the elements
@@ -1305,6 +1332,9 @@ scripts that change those make the styles be computed again)."
                  (layout-page page)
                  (note-time page :layout start)))
              (setf (page-paint-dirty page) t)
+             (let ((events (clairn.layout:take-cv-events document)))
+               (when (and events (page-window page))
+                 (clairn.script:queue-content-visibility-events (page-window page) events)))
              (when (page-window page)
                (clairn.script:notify-layout-done (page-window page)))))
       (remf (page-data page) :scroll-anchor)
@@ -1404,6 +1434,28 @@ breaks (see the textarea wrapping transformation in clairn.script)."
                (dolist (child (clairn.layout:box-children b))
                  (push child stack))))
     (sort offsets #'<)))
+
+(defmacro with-skipped-contents-laid-out ((page element) &body body)
+  "Run BODY with ELEMENT laid out even when it is inside an element with
+content-visibility: auto whose contents are skipped (as Chrome lays them
+out for a script that asks about them)."
+  (let ((p (gensym "PAGE")))
+    `(let ((,p ,page))
+       (flet ((body () ,@body))
+         (if (and (page-boxes ,p) (clairn.dom:element-p ,element)
+                  (null (clairn.dom:element-box ,element))
+                  (clairn.layout:skipped-cv-ancestors ,element))
+             (let ((clairn.layout:*image-source* (lambda (e) (page-image ,p e))))
+               (clairn.layout:call-with-cv-forced-layout ,element (page-boxes ,p) (page-engine ,p)
+                                                          #'body))
+             (body))))))
+
+(defun page-element-rect (page element)
+  "The border box of ELEMENT of PAGE (CLAIRN.LAYOUT:ELEMENT-RECT), laid out
+even in the skipped contents of an element with content-visibility: auto,
+as getBoundingClientRect."
+  (with-skipped-contents-laid-out (page element)
+    (clairn.layout:element-rect element)))
 
 (defun element-metric (page element kind)
   (when (eq kind :soft-wraps)
@@ -1746,9 +1798,12 @@ smooth scroll (a page that no window runs scripts in)."
      :element-rect (lambda (element)
                      ;; (the style sheets, for the elements of an inline <svg>)
                      (let ((*svg-css-engine* (page-engine page)))
-                       (clairn.layout:element-rect element :scroll-x (page-scroll-x page)
-                                                           :scroll-y (page-scroll-y page))))
-     :element-metric (lambda (element kind) (element-metric page element kind))
+                       (with-skipped-contents-laid-out (page element)
+                         (clairn.layout:element-rect element :scroll-x (page-scroll-x page)
+                                                             :scroll-y (page-scroll-y page)))))
+     :element-metric (lambda (element kind)
+                       (with-skipped-contents-laid-out (page element)
+                         (element-metric page element kind)))
      :viewport-size (lambda () (values (page-width page) (page-height page)))
      :scroll-position (lambda ()
                         ;; (scrolled down, a new layout may move the scroll:
@@ -1775,8 +1830,9 @@ smooth scroll (a page that no window runs scripts in)."
                    (multiple-value-bind (width height) (svg-root-content-size element)
                      (svg-element-bbox element width height))))
      :element-rects (lambda (element)
-                      (clairn.layout:element-rects element :scroll-x (page-scroll-x page)
-                                                           :scroll-y (page-scroll-y page)))
+                      (with-skipped-contents-laid-out (page element)
+                        (clairn.layout:element-rects element :scroll-x (page-scroll-x page)
+                                                             :scroll-y (page-scroll-y page))))
      :text-rects (lambda (node from to)
                    (clairn.layout:text-node-rects node from to :scroll-x (page-scroll-x page)
                                                                :scroll-y (page-scroll-y page)))

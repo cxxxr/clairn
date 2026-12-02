@@ -1137,6 +1137,18 @@ so that one event reports the change."
                                 :fields (list "oldState" (js-string old)
                                               "newState" (js-string new))))))))
 
+;;; ---- contentvisibilityautostatechange (CSS Containment 2)
+
+(defun queue-content-visibility-events (window events)
+  "Queue a task that fires contentvisibilityautostatechange at the
+elements of EVENTS, each (element . skipped), in order."
+  (queue-task (lambda ()
+                (loop for (element . skipped) in events
+                      do (fire-event element "contentvisibilityautostatechange"
+                                     :iface "ContentVisibilityAutoStateChangeEvent"
+                                     :fields (list "skipped" (jbool skipped)))))
+              window))
+
 ;;; ---- details (HTML Standard, "the details element")
 
 (defun details-element-p (node)

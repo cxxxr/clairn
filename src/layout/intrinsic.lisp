@@ -87,15 +87,36 @@ its height, and its width under inline-size.)"
   (let ((style (box-style box)))
     (and style
          (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
-         (not (eq (sref style +container-type+) :normal))
-         (not (getf (box-plist box) :field-size))
-         ;; (a range or a file input: CONTROL-NATURAL-SIZE)
-         (not (control-natural-size box))
-         (member (if block :height :width) (contained-axes style))
-         (not (and (html-element-named (box-node box) "select")
-                   (or block (not (eq (container-size-type (sref style +container-type+))
-                                      :size)))))
-         t)))
+         (or (getf (box-plist box) :cv-skipped)
+             (container-size-contained-p box style block)))))
+
+(defun contained-content-size (box block)
+  "The width (the height with BLOCK) of the content box of the
+size-contained BOX: that of its contain-intrinsic-width (height); for auto,
+the size it had when it was last laid out with its contents (:CV-REMEMBERED
+of its element), else the length."
+  (let ((value (sref (box-style box)
+                     (if block +contain-intrinsic-height+ +contain-intrinsic-width+))))
+    (cond ((realp value) (coerce value 'double-float))
+          ((consp value)
+           (let* ((node (box-node box))
+                  (remembered (and (null (box-pseudo box)) (element-p node)
+                                   (getf (clairn.dom:node-plist node) :cv-remembered))))
+             (cond (remembered (if block (cdr remembered) (car remembered)))
+                   ((realp (cdr value)) (coerce (cdr value) 'double-float))
+                   (t 0d0))))
+          (t 0d0))))
+
+(defun container-size-contained-p (box style block)
+  (and (not (eq (sref style +container-type+) :normal))
+       (not (getf (box-plist box) :field-size))
+       ;; (a range or a file input: CONTROL-NATURAL-SIZE)
+       (not (control-natural-size box))
+       (member (if block :height :width) (contained-axes style))
+       (not (and (html-element-named (box-node box) "select")
+                 (or block (not (eq (container-size-type (sref style +container-type+))
+                                    :size)))))
+       t))
 
 (defun control-natural-size (box)
   "The natural width and height of the content box of BOX when it is a
@@ -126,8 +147,10 @@ vertical), else NIL."
     (when natural
       (return-from compute-intrinsic-widths (values natural natural))))
   (when (size-contained-p box)
-    ;; inline-size containment: sized as if it were empty
-    (return-from compute-intrinsic-widths (values 0d0 0d0)))
+    ;; inline-size containment: sized as if it were empty (but for
+    ;; contain-intrinsic-width)
+    (let ((w (contained-content-size box nil)))
+      (return-from compute-intrinsic-widths (values w w))))
   ;; aspect-ratio with a definite height: both are the width that the ratio
   ;; gives (as Chrome; the content does not widen it)
   (let ((w (and (box-aspect-ratio box) (ratio-width box nil))))

@@ -33,6 +33,46 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
   `performance.now`(経過時間)。それでも機械が混むと CPU 自体が遅くなる。改善の前後は続けて測って比べる。
 - 単位は ms。数字は 1〜3 割揺れるので、数 % の差は差とみなさない。
 
+## 2026-12-02 パレットの項目に content-visibility: auto(SBCL)
+
+`content-visibility: auto` を実装し、エディタの題材のパレットの項目(`.command`、2,000 個)に付けて測った。
+`CLAIRN_BENCH_CV=19.5 scripts/bench-editor-frames 7`(シート `.command { content-visibility: auto; contain-intrinsic-size: auto 19.5px }` を足す)。
+項目の高さは 25.5px(上下の padding 3px を除いた中身が 19.5px)。`contain-intrinsic-size` は中身の大きさなので 19.5px にすると、飛ばした項目と中身を並べた項目の高さがそろう。
+scroll は開いたパレットの一覧を 400px ずつ下へ(新しく追加したフレーム)。中央値、ms。
+
+| フレーム | なし | あり | あり(直す前) |
+| --- | --- | --- | --- |
+| open | 6.18 | 12.94 | 455.50 |
+| scroll | 0.53 | 5.77 | 347.20 |
+| type 1 | 4.51 | 5.98 | 259.63 |
+| type 2 | 2.42 | 3.16 | 38.33 |
+| type 3 | 1.53 | 1.91 | 18.80 |
+| type 4 | 0.73 | 0.96 | 2.12 |
+
+- 中身を並べるのは 2,000 個のうち 63 個だけになる。しかしこの題材では、項目の中身(1 行のテキスト)を並べるのがもともと安い。
+  そのため判定と並べ直しの分だけ遅くなった。open は、`contain-intrinsic-size` の高さで並べて判定し、近い項目の中身を並べ直すので 2 回並べる。
+  scroll は、新しく近づいた項目の中身を並べる分のレイアウト(2 ms)と、描き直し(2.3 ms)が加わる。
+  `.palette` は縦の flex なので、項目の中身を並べると項目の min-content の幅が変わる(飛ばしている間は size containment で 0)。
+  そのため部分のレイアウトは `.palette-back` まで広がる。
+- 直す前(「あり(直す前)」の列)の遅さは 3 つあった。
+  - **描画:** content-visibility は paint containment なので、項目ごとに stacking context ができる。`paint-layers` が、
+    層ごとに祖先の角丸のクリップ(`.palette`)をオフスクリーンの層として積み直していた(1 フレームに 2,000 回)。
+    同じクリップの中の層が続く間はクリップを開いたままにした。
+  - **部分のレイアウト:** `relayout-parts` が、外側の部分(`.palette-back`)まで広がった部分を、中身を並べ直す項目ごとに繰り返していた(63 回)。
+    すでに並べた部分の内側にある部分は飛ばすようにした。
+  - **選択範囲の判定:** 選択範囲が項目と重なるかを、項目ごとに兄弟の位置を数えて比べていた(2,000 × 2,000)。
+    選択範囲がつぶれているときは、始点の祖先の表で調べるようにした。
+- 実物のエディタ(`CLAIRN_BENCH_REPEAT=7 SDL_VIDEO_DRIVER=offscreen CLAIRN_UI_CSS=... scripts/ui-sbcl --main '(clairn-ui/bench:run)' ...`)では次のとおり(中央値、ms)。
+
+| フレーム | なし | 19.5px | 24px |
+| --- | --- | --- | --- |
+| open the palette | 12.32 | 23.91 | 30.69 |
+| type in the palette | 3.89 | 4.15 | 2.75 |
+| scroll the body | 0.05 | 0.05 | 0.05 |
+
+  24px のときは、飛ばした項目(30px)と並べた項目(25.5px)の高さが違う。そのため判定と並べ直しが何周か続き、open が長くなる。
+  scroll the body はパレットを閉じた状態の本文のスクロールなので、変わらない。
+
 ## 2026-12-02 GPU で描くフレームの CPU 側の時間(SBCL)
 
 上の段階 3 の gpu(ネイティブ版で 2〜3 ms)の中身を調べて減らした。`SDL_VIDEO_DRIVER=offscreen CLAIRN_GPU=1 scripts/bench-editor-frames 7`。

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>content-visibility-scroller</title>
+<!-- content-visibility: auto in a scroll container: the items near its
+     scrollport (150% of the viewport around it) are laid out; those
+     further are skipped with contain-intrinsic-size, and those laid out
+     once keep that size (auto) -->
+<style>
+body { margin: 8px; font: 16px/20px sans-serif; }
+#s { height: 300px; overflow: auto; width: 400px; border: 2px solid #888; }
+.i { content-visibility: auto; contain-intrinsic-size: auto 20px; background: #eef; }
+.i p { margin: 0; padding: 10px; }
+.f { content-visibility: auto; contain-intrinsic-size: auto 300px auto 30px; border: 1px solid #ccc; padding: 4px; }
+.f div { height: 60px; background: #fe9; }
+#r { height: 300px; overflow: auto; width: 400px; display: flex; flex-direction: column; }
+#r > div { flex: none; }
+</style></head><body>
+<div id="s">
+<div class="i"><p>item 0</p></div><div class="i"><p>item 1</p></div><div class="i"><p>item 2</p></div><div class="i"><p>item 3</p></div><div class="i"><p>item 4</p></div><div class="i"><p>item 5</p></div><div class="i"><p>item 6</p></div><div class="i"><p>item 7</p></div><div class="i"><p>item 8</p></div><div class="i"><p>item 9</p></div>
+<div class="i"><p>item 10</p></div><div class="i"><p>item 11</p></div><div class="i"><p>item 12</p></div><div class="i"><p>item 13</p></div><div class="i"><p>item 14</p></div><div class="i"><p>item 15</p></div><div class="i"><p>item 16</p></div><div class="i"><p>item 17</p></div><div class="i"><p>item 18</p></div><div class="i"><p>item 19</p></div>
+<div class="i"><p>item 20</p></div><div class="i"><p>item 21</p></div><div class="i"><p>item 22</p></div><div class="i"><p>item 23</p></div><div class="i"><p>item 24</p></div><div class="i"><p>item 25</p></div><div class="i"><p>item 26</p></div><div class="i"><p>item 27</p></div><div class="i"><p>item 28</p></div><div class="i"><p>item 29</p></div>
+<div class="i"><p>item 30</p></div><div class="i"><p>item 31</p></div><div class="i"><p>item 32</p></div><div class="i"><p>item 33</p></div><div class="i"><p>item 34</p></div><div class="i"><p>item 35</p></div><div class="i"><p>item 36</p></div><div class="i"><p>item 37</p></div><div class="i"><p>item 38</p></div><div class="i"><p>item 39</p></div>
+<div class="i"><p>item 40</p></div><div class="i"><p>item 41</p></div><div class="i"><p>item 42</p></div><div class="i"><p>item 43</p></div><div class="i"><p>item 44</p></div><div class="i"><p>item 45</p></div><div class="i"><p>item 46</p></div><div class="i"><p>item 47</p></div><div class="i"><p>item 48</p></div><div class="i"><p>item 49</p></div>
+<div class="i"><p>item 50</p></div><div class="i"><p>item 51</p></div><div class="i"><p>item 52</p></div><div class="i"><p>item 53</p></div><div class="i"><p>item 54</p></div><div class="i"><p>item 55</p></div><div class="i"><p>item 56</p></div><div class="i"><p>item 57</p></div><div class="i"><p>item 58</p></div><div class="i"><p>item 59</p></div>
+<div class="i"><p>item 60</p></div><div class="i"><p>item 61</p></div><div class="i"><p>item 62</p></div><div class="i"><p>item 63</p></div><div class="i"><p>item 64</p></div><div class="i"><p>item 65</p></div><div class="i"><p>item 66</p></div><div class="i"><p>item 67</p></div><div class="i"><p>item 68</p></div><div class="i"><p>item 69</p></div>
+<div class="i"><p>item 70</p></div><div class="i"><p>item 71</p></div><div class="i"><p>item 72</p></div><div class="i"><p>item 73</p></div><div class="i"><p>item 74</p></div><div class="i"><p>item 75</p></div><div class="i"><p>item 76</p></div><div class="i"><p>item 77</p></div><div class="i"><p>item 78</p></div><div class="i"><p>item 79</p></div>
+<div class="i"><p>item 80</p></div><div class="i"><p>item 81</p></div><div class="i"><p>item 82</p></div><div class="i"><p>item 83</p></div><div class="i"><p>item 84</p></div><div class="i"><p>item 85</p></div><div class="i"><p>item 86</p></div><div class="i"><p>item 87</p></div><div class="i"><p>item 88</p></div><div class="i"><p>item 89</p></div>
+<div class="i"><p>item 90</p></div><div class="i"><p>item 91</p></div><div class="i"><p>item 92</p></div><div class="i"><p>item 93</p></div><div class="i"><p>item 94</p></div><div class="i"><p>item 95</p></div><div class="i"><p>item 96</p></div><div class="i"><p>item 97</p></div><div class="i"><p>item 98</p></div><div class="i"><p>item 99</p></div>
+</div>
+<!-- the page itself: the items more than 150% of the viewport below it are skipped
+     (auto: the size stays when an item laid out once is skipped again, so
+     that the page is the same after the next judgement of Chrome) -->
+<div class="f"><div>f0</div></div><div class="f"><div>f1</div></div><div class="f"><div>f2</div></div><div class="f"><div>f3</div></div><div class="f"><div>f4</div></div>
+<div class="f"><div>f5</div></div><div class="f"><div>f6</div></div><div class="f"><div>f7</div></div><div class="f"><div>f8</div></div><div class="f"><div>f9</div></div>
+<div class="f"><div>f10</div></div><div class="f"><div>f11</div></div><div class="f"><div>f12</div></div><div class="f"><div>f13</div></div><div class="f"><div>f14</div></div>
+<div class="f"><div>f15</div></div><div class="f"><div>f16</div></div><div class="f"><div>f17</div></div><div class="f"><div>f18</div></div><div class="f"><div>f19</div></div>
+<div class="f"><div>f20</div></div><div class="f"><div>f21</div></div><div class="f"><div>f22</div></div><div class="f"><div>f23</div></div><div class="f"><div>f24</div></div>
+<div class="f"><div>f25</div></div><div class="f"><div>f26</div></div><div class="f"><div>f27</div></div><div class="f"><div>f28</div></div><div class="f"><div>f29</div></div>
+<div class="f"><div>f30</div></div><div class="f"><div>f31</div></div><div class="f"><div>f32</div></div><div class="f"><div>f33</div></div><div class="f"><div>f34</div></div>
+<div class="f"><div>f35</div></div><div class="f"><div>f36</div></div><div class="f"><div>f37</div></div><div class="f"><div>f38</div></div><div class="f"><div>f39</div></div>
+</body></html>

@@ -38,7 +38,9 @@
    #:control-selection-rects #:control-caret-rect #:control-vertical-index #:text-node-rects #:element-rects
    #:control-row-edge-index #:editable-caret-rect #:editable-vertical-place #:editable-row-edge-place
    #:control-input-type #:control-checked-p #:control-value-string #:listbox-rows
-   #:option-chosen-p))
+   #:option-chosen-p
+   #:settle-content-visibility #:judge-content-visibility #:call-with-cv-forced-layout
+   #:skipped-cv-ancestors #:*cv-selection-test* #:cv-auto-elements #:take-cv-events))
 
 (in-package :clairn.layout)
 

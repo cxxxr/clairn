@@ -13,6 +13,11 @@
 ;;;; the page again.  CLAIRN_VERIFY_PARTIAL=1 and CLAIRN_VERIFY_PAINT=1 check
 ;;;; the partial layouts and the reused display items.
 ;;;;
+;;;; With CLAIRN_BENCH_CV=H the items of the palette have content-visibility:
+;;;; auto and contain-intrinsic-size: auto Hpx (H: the height of their
+;;;; contents, 19.5: the height of an item printed after the frames, less
+;;;; its padding): only those near the view are laid out.
+;;;;
 ;;;; With CLAIRN_GPU=1 (and a GPU device: SDL_VIDEO_DRIVER=offscreen without
 ;;;; a window system) the canvas records and the GPU draws the recording:
 ;;;; gpu is the time until it is sent (the quads made and uploaded), gpu-wait
@@ -40,7 +45,12 @@
   (list (file-text *ui-css-path*)
         "html, body { margin: 0; height: 100%; }
 body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
-        (file-text (merge-pathnames "../ui-backend/examples/editor.css" *here*))))
+        (file-text (merge-pathnames "../ui-backend/examples/editor.css" *here*))
+        (let ((height (clairn.platform:getenv "CLAIRN_BENCH_CV")))
+          (if (and height (plusp (length height)))
+              (format nil ".command { content-visibility: auto; contain-intrinsic-size: auto ~Apx }"
+                      height)
+              ""))))
 
 (defparameter *commands*
   (let ((verbs '("open" "close" "save" "find" "replace" "go to" "toggle" "split" "join"
@@ -235,7 +245,28 @@ change, the items left over are removed."
   (let ((sorted (sort (copy-list values) #'<)))
     (nth (floor (length sorted) 2) sorted)))
 
-(defparameter *names* '("open" "type 1" "type 2" "type 3" "type 4" "close" "edit line"))
+(defparameter *names* '("open" "scroll" "type 1" "type 2" "type 3" "type 4" "close" "edit line"))
+
+(defun scroll-palette (k)
+  "Scroll the list of the open palette down by 400px (the K-th time)."
+  (clairn.script:set-dom-property (window) (cdr *palette*) "scrollTop" (* 400 (1+ k))))
+
+(defun note-items ()
+  "Print the height of an item of the palette and how many are laid out."
+  (open-palette)
+  (clairn.browser:browser-settle *browser*)
+  (let ((items (clairn.dom:child-elements (cdr *palette*))))
+    (format t "~&.command: ~,2Fpx, ~D of ~D laid out with their contents~%"
+            (nth-value 3 (clairn.layout:element-rect (first items)))
+            (count-if (lambda (item)
+                        ;; (not skipped: see CLAIRN.LAYOUT::CV-SKIP-CONTENTS-P)
+                        (let ((plist (clairn.dom:node-plist item)))
+                          (or (not (getf plist :cv-state)) (eq (getf plist :cv-state) :relevant)
+                              (getf plist :cv-kept))))
+                      items)
+            (length items)))
+  (close-palette)
+  (clairn.browser:browser-settle *browser*))
 
 (defun edit-line (i)
   "Change one character of the text of the first line of the body."
@@ -259,11 +290,15 @@ change, the items left over are removed."
     (make-editor)
     (dotimes (i runs)
       (frame "open" #'open-palette)
+      (dotimes (k 3)
+        (let ((k k)) (frame "scroll" (lambda () (scroll-palette k)))))
+      (clairn.script:set-dom-property (window) (cdr *palette*) "scrollTop" 0)
       (loop for text in '("o" "op" "ope" "open")
-            for name in (rest *names*)
+            for name in (nthcdr 2 *names*)
             do (let ((text text)) (frame name (lambda () (filter-palette text)))))
       (frame "close" #'close-palette)
       (dotimes (k 5)
         (let ((k k)) (frame "edit line" (lambda () (edit-line (+ k (* 5 i))))))))
     (report)
+    (note-items)
     (when check (format t "~&mismatches: ~D~%" *mismatches*))))

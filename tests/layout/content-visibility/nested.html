@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>content-visibility-nested</title>
+<!-- content-visibility: auto inside content-visibility: auto, and a scroll
+     container inside a scroll container -->
+<style>
+body { margin: 8px; font: 16px/20px sans-serif; }
+.a { content-visibility: auto; contain-intrinsic-size: auto 50px; border: 1px solid #c99; padding: 4px; margin: 4px 0; }
+.b { content-visibility: auto; contain-intrinsic-size: auto 15px; background: #fdd; }
+.b div { height: 25px; }
+.outer { height: 400px; overflow: auto; border: 1px solid; width: 500px; }
+.inner { height: 150px; overflow: auto; border: 1px solid #66c; margin: 10px; }
+.tall { height: 3000px; }
+.pos { position: relative; top: 10px; }
+</style></head><body>
+<div class="a"><div class="b"><div>1</div></div><div class="b"><div>2</div></div><div class="b"><div>3</div></div></div>
+<div class="outer">
+  <div class="a"><div class="b pos"><div>4</div></div><div class="b"><div>5</div></div></div>
+  <div class="inner">
+    <div class="b"><div>i0</div></div><div class="b"><div>i1</div></div><div class="b"><div>i2</div></div>
+    <div style="height: 1300px"></div>
+    <div class="b" id="far1"><div>i3</div></div><div class="b"><div>i4</div></div>
+  </div>
+  <div class="tall"></div>
+  <div class="a" id="far2"><div class="b"><div>6</div></div><div class="b"><div>7</div></div></div>
+</div>
+<div class="tall"></div>
+<div class="a" id="far3"><div class="b"><div>8</div></div><div class="a"><div class="b"><div>9</div></div></div></div>
+<div class="b" style="display: inline-block; width: 40px" id="far4"><div>10</div></div>
+</body></html>

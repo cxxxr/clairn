@@ -1676,6 +1676,9 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
          (format nil "~:[~;auto ~]~A / ~A" auto
                  (format-px (if auto (second value) (first value)))
                  (format-px (if auto (third value) (second value))))))
+      ((and (consp value) (eq (car value) :auto)
+            (member name '("contain-intrinsic-width" "contain-intrinsic-height") :test #'string=))
+       (format nil "auto ~A" (if (realp (cdr value)) (format nil "~Apx" (format-px (cdr value))) "none")))
       ((and (eq value :auto) (string= name "caret-color")) (color-string (svref style +color+)))
       ((and (consp value) (not (eq (car value) :raw))
             (member name '("grid-template-columns" "grid-template-rows" "grid-auto-columns"

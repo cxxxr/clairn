@@ -73,7 +73,7 @@
            #:+scroll-margin-right+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
            #:+scroll-padding-top+ #:+scroll-padding-right+ #:+scroll-padding-bottom+
            #:+scroll-padding-left+ #:+caret-color+ #:+accent-color+ #:+color-scheme+
-           #:+content-visibility+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+
+           #:+content-visibility+ #:+contain-intrinsic-width+ #:+contain-intrinsic-height+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+
            #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+ #:+stroke-opacity+ #:+fill-rule+
            #:+stroke-linecap+ #:+stroke-linejoin+ #:+backdrop-filter+ #:+scrollbar-color+
            #:+touch-action+ #:+rotate+ #:+scale+ #:+offset-path+ #:+paint-order+
@@ -993,6 +993,16 @@ end not given is the range of a start with a name, else normal."
   "Keep the component values as they are (for properties not interpreted yet)."
   (and values (cons :raw values)))
 
+(defun p-contain-intrinsic (values)
+  "none | <length> | auto && [<length> | none]: :none, a length, or
+(:auto . length-or-:none)."
+  (flet ((one (v) (if (eq (value-keyword v) :none) :none (parse-length v nil))))
+    (case (length values)
+      (1 (one (first values)))
+      (2 (let* ((auto (position :auto values :key #'value-keyword))
+                (other (and auto (one (nth (- 1 auto) values)))))
+           (and other (cons :auto other)))))))
+
 (defun p-none-or-raw (values)
   "none, or the component values as they are."
   (if (eq (value-keyword (single values)) :none) :none (p-raw values)))
@@ -1406,6 +1416,8 @@ position, alternates).")
   ("accent-color" t :auto #'p-color-auto)
   ("color-scheme" t :normal #'p-color-scheme)
   ("content-visibility" nil :visible (p-kw :visible :hidden :auto))
+  ("contain-intrinsic-width" nil :none #'p-contain-intrinsic)
+  ("contain-intrinsic-height" nil :none #'p-contain-intrinsic)
   ("-webkit-line-clamp" nil :none #'p-line-clamp)
   ("-webkit-box-orient" nil :horizontal (p-kw :horizontal :vertical :inline-axis :block-axis))
   ("text-wrap-mode" t :wrap (p-kw :wrap :nowrap))
@@ -1664,6 +1676,23 @@ position, alternates).")
 (def-pair-shorthand "scroll-padding-block" "scroll-padding-top" "scroll-padding-bottom")
 (def-pair-shorthand "overflow" "overflow-x" "overflow-y")
 (def-pair-shorthand "gap" "row-gap" "column-gap")
+
+(defshorthand "contain-intrinsic-size" ("contain-intrinsic-width" "contain-intrinsic-height")
+    (values)
+  ;; one or two values, each of which may be "auto <length>"
+  (let ((groups '()) (rest values))
+    (loop while rest
+          do (if (and (eq (value-keyword (first rest)) :auto) (rest rest))
+                 (progn (push (list (first rest) (second rest)) groups)
+                        (setf rest (cddr rest)))
+                 (progn (push (list (first rest)) groups)
+                        (setf rest (cdr rest)))))
+    (setf groups (nreverse groups))
+    (and (<= 1 (length groups) 2)
+         (let ((w (p-contain-intrinsic (first groups)))
+               (h (p-contain-intrinsic (or (second groups) (first groups)))))
+           (and w h (list (cons "contain-intrinsic-width" w)
+                          (cons "contain-intrinsic-height" h)))))))
 (def-pair-shorthand "border-inline-width" "border-left-width" "border-right-width")
 (def-pair-shorthand "border-block-width" "border-top-width" "border-bottom-width")
 (def-pair-shorthand "border-inline-style" "border-left-style" "border-right-style")
