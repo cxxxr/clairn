@@ -869,3 +869,88 @@
     ;; the logical names read the side of the writing mode
     (is-equal "100px" (cv d "a" "inline-size"))
     (is-equal "5px" (cv d "a" "margin-block-start"))))
+
+;;; ---- sharing the matched rules between siblings (CLAIRN/CSS/CASCADE)
+
+(defun styled-with (html css setup)
+  "Like STYLED, calling SETUP with the elements .c of the document before styling it."
+  (let ((d (doc html)))
+    (funcall setup (clairn/css/selector::query-selector-all d ".c"))
+    (style-document (make-style-engine d :author-sheets (list (parse-stylesheet css))))
+    d))
+
+(defun cvs (document property)
+  "The values of PROPERTY of the elements .c of DOCUMENT, in order."
+  (mapcar (lambda (e) (property-value-string (clairn.dom:element-style e) property))
+          (clairn/css/selector::query-selector-all document ".c")))
+
+(deftest cascade-sibling-sharing-structure
+  ;; siblings with the same name and attributes do not share what depends on
+  ;; their position, their siblings or their children
+  (let ((d (styled "<!doctype html><ul id=u><li class=c></li><li class=c></li><li class=c><b></b></li><li class=c></li><li class=c></li></ul>"
+                   :css ".c { margin-left: 1px }
+                         .c:nth-child(2) { margin-left: 2px }
+                         .c:first-child { padding-left: 3px }
+                         .c:last-child { padding-left: 4px }
+                         .c:has(b) { margin-top: 5px }
+                         .c:empty { padding-top: 6px }
+                         .c:nth-child(2) + .c { margin-right: 7px }
+                         .c:has(b) ~ .c { padding-right: 8px }
+                         .c:is(:nth-child(4)) { margin-bottom: 9px }
+                         .c:not(:nth-child(odd)) { padding-bottom: 10px }
+                         #u > .c:nth-last-child(2) { border-left: 1px solid }")))
+    (is-equal '("1px" "2px" "1px" "1px" "1px") (cvs d "margin-left"))
+    (is-equal '("3px" "0px" "0px" "0px" "4px") (cvs d "padding-left"))
+    (is-equal '("0px" "0px" "5px" "0px" "0px") (cvs d "margin-top"))
+    (is-equal '("6px" "6px" "0px" "6px" "6px") (cvs d "padding-top"))
+    (is-equal '("0px" "0px" "7px" "0px" "0px") (cvs d "margin-right"))
+    (is-equal '("0px" "0px" "0px" "8px" "8px") (cvs d "padding-right"))
+    (is-equal '("0px" "0px" "0px" "9px" "0px") (cvs d "margin-bottom"))
+    (is-equal '("0px" "10px" "0px" "10px" "0px") (cvs d "padding-bottom"))
+    (is-equal '("0px" "0px" "0px" "1px" "0px") (cvs d "border-left-width"))))
+
+(deftest cascade-sibling-sharing-attributes-and-state
+  ;; siblings that differ in an attribute, the inline style, the state bits or
+  ;; the popover mark do not share
+  (let ((d (styled-with
+            "<!doctype html><div><i class=c></i><i class=c data-k=1></i><i class=c style='padding-top: 3px'></i><i class=c></i><i class=c></i><i class=c></i><i class=c id=g></i><i class=c></i></div>"
+            ".c { margin-left: 1px } [data-k] { margin-left: 2px }
+             .c:hover { margin-top: 4px } :focus-visible { margin-right: 5px }
+             .c:popover-open { margin-bottom: 6px } #g { padding-left: 7px }"
+            (lambda (cs)
+              (setf (clairn.dom:element-state (nth 3 cs)) +state-hover+)
+              (setf (clairn.dom:element-state (nth 4 cs))
+                    (logior +state-focus+ +state-focus-visible+))
+              (setf (getf (clairn.dom:node-plist (nth 5 cs)) :popover-open) t)))))
+    (is-equal '("1px" "2px" "1px" "1px" "1px" "1px" "1px" "1px") (cvs d "margin-left"))
+    (is-equal '("0px" "0px" "3px" "0px" "0px" "0px" "0px" "0px") (cvs d "padding-top"))
+    (is-equal '("0px" "0px" "0px" "4px" "0px" "0px" "0px" "0px") (cvs d "margin-top"))
+    (is-equal '("0px" "0px" "0px" "0px" "5px" "0px" "0px" "0px") (cvs d "margin-right"))
+    (is-equal '("0px" "0px" "0px" "0px" "0px" "6px" "0px" "0px") (cvs d "margin-bottom"))
+    (is-equal '("0px" "0px" "0px" "0px" "0px" "0px" "7px" "0px") (cvs d "padding-left"))))
+
+(deftest cascade-sibling-sharing-reuses
+  ;; siblings alike share the list of matched rules; a pure selector stays pure
+  ;; and one that looks at the siblings does not
+  (flet ((pure (s) (clairn/css/selector:csel-subject-pure-p
+                    (first (clairn/css/selector::selector-list-from-string s)))))
+    (is (pure ".a .b:hover[x=y]:is(.c, :focus)"))
+    (is (pure ".a:nth-child(2) > .b"))
+    (is (not (pure ".b:nth-child(2)")))
+    (is (not (pure ".a + .b")))
+    (is (not (pure ".a ~ .b")))
+    (is (not (pure ".b:has(i)")))
+    (is (not (pure ".b:empty")))
+    (is (not (pure ":is(.b, :first-child)")))
+    (is (not (pure ".b:not(:last-child)"))))
+  (let* ((d (doc "<!doctype html><ul><li class=c></li><li class=c></li><li class=d></li></ul>"))
+         (engine (make-style-engine d :author-sheets (list (parse-stylesheet ".c { color: red }"))))
+         (index (clairn/css/cascade::ensure-index engine))
+         (lis (clairn/css/selector::query-selector-all d "li"))
+         (clairn/css/cascade:*sibling-matches* (list '())))
+    (let ((a (clairn/css/cascade:shared-matching-entries index (first lis)))
+          (b (clairn/css/cascade:shared-matching-entries index (second lis)))
+          (c (clairn/css/cascade:shared-matching-entries index (third lis))))
+      (is a)
+      (is (eq a b))
+      (is (not (eq a c))))))

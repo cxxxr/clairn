@@ -25,7 +25,8 @@
            #:selector-list-from-string #:rule-selectors #:matches-csel-p #:matches-selector-list-p
            #:*ancestor-filters* #:make-ancestor-filters #:ancestor-filter
            #:ancestor-filter-admits-p #:csel-key #:query-selector-all #:query-selector
-           #:element-closest #:dir-attribute-state #:element-directionality))
+           #:element-closest #:dir-attribute-state #:element-directionality
+           #:csel-subject-pure-p))
 (in-package :clairn/css/selector)
 
 (defconstant +state-hover+ 1)
@@ -86,8 +87,10 @@ has none."
                              ; that its attribute selectors need
   (keys '())                 ; keys of CSEL-KEY, one of which an element must have
                              ; (from :root, :is() ...), or NIL
-  (combinator nil))          ; relation to the compound on the right:
+  (combinator nil)           ; relation to the compound on the right:
                              ; :descendant :child :next :subsequent, or NIL
+  (pure nil))                ; true when it looks only at the element's name,
+                             ; attributes and ancestors (CSEL-SUBJECT-PURE-P)
 
 (defstruct csel
   (compounds '())            ; subject first
@@ -98,6 +101,22 @@ has none."
   (part-pseudo-element nil)  ; ::part(): the pseudo-element after it (:before ...), or NIL
   (part-copies '())          ; ::part(): the entries made of it for the shadow tree (cascade)
   (ancestor-cache :unknown)) ; the bits an ancestor filter must have (CSEL-ANCESTOR-BITS)
+
+(defun csel-subject-pure-p (csel)
+  "True when whether an element is the subject of CSEL depends only on its
+name, its attributes, its state bits (:hover ...) and its ancestors (and
+what they depend on): not on its siblings, its children, other state or
+which element it is.  Two siblings with the same name, attributes and
+state bits then match it alike (the sharing of matched rules,
+CLAIRN/CSS/CASCADE)."
+  (let ((compounds (csel-compounds csel)))
+    (and (compound-pure (first compounds))
+         (or (null (rest compounds))
+             (member (compound-combinator (second compounds)) '(:child :descendant))))))
+
+(defvar *pseudo-class-pure* nil
+  "Set to true by PARSE-PSEUDO-CLASS when the test it made is pure (see
+CSEL-SUBJECT-PURE-P): :is(), :where(), :not() of pure selectors.")
 
 (declaim (inline make-specificity))
 (defun make-specificity (a b c)
@@ -526,7 +545,10 @@ NIL when it is not known or malformed."
   (flet ((simple (fn) (incf (sp-b state)) fn)
          (state-test (bit)
            (incf (sp-b state))
-           (lambda (e) (logtest (clairn.dom:element-state e) bit))))
+           ;; (pure: the sharing compares the states of the elements)
+           (setf *pseudo-class-pure* t)
+           (lambda (e) (logtest (clairn.dom:element-state e) bit)))
+         (pure (fn) (setf *pseudo-class-pure* t) fn))
     (cond
       (argsp
        (cond
@@ -534,6 +556,8 @@ NIL when it is not known or malformed."
               (string= name "-webkit-any") (string= name "-moz-any"))
           (let ((list (parse-selector-list args :forgiving t :parent (sp-parent state))))
             (setf (sp-keys state) (selector-list-keys list))
+            (when (every #'csel-subject-pure-p list)
+              (setf *pseudo-class-pure* t))
             (unless (string= name "where")
               (let ((s (max-specificity list)))
                 (incf (sp-a state) (ldb (byte 8 20) s))
@@ -551,6 +575,8 @@ NIL when it is not known or malformed."
          ((string= name "not")
           (let ((list (parse-selector-list args :parent (sp-parent state))))
             (when (eq list :invalid) (return-from parse-pseudo-class nil))
+            (when (every #'csel-subject-pure-p list)
+              (setf *pseudo-class-pure* t))
             (let ((s (max-specificity list)))
               (incf (sp-a state) (ldb (byte 8 20) s))
               (incf (sp-b state) (ldb (byte 10 10) s))
@@ -613,7 +639,7 @@ NIL when it is not known or malformed."
             (simple (lambda (e) (eq (element-directionality e) dir)))))
          ((member name '("host-context" "state" "nth-col" "nth-last-col")
                   :test #'string=)
-          (simple (constantly nil)))
+          (pure (simple (constantly nil))))
          (t nil)))
       ((string= name "host") (simple (lambda (e) (and *shadow-host* (eq e *shadow-host*)))))
       ((string= name "hover") (state-test +state-hover+))
@@ -623,11 +649,11 @@ NIL when it is not known or malformed."
       ((string= name "focus-within") (state-test +state-focus-within+))
       ((string= name "target") (state-test +state-target+))
       ((or (string= name "link") (string= name "any-link"))
-       (simple (lambda (e) (and (link-element-p e) t))))
-      ((string= name "visited") (simple (constantly nil)))
+       (pure (simple (lambda (e) (and (link-element-p e) t)))))
+      ((string= name "visited") (pure (simple (constantly nil))))
       ((string= name "root")
        (setf (sp-keys state) (list :root))
-       (simple (lambda (e) (clairn.dom:document-p (clairn.dom:node-parent e)))))
+       (pure (simple (lambda (e) (clairn.dom:document-p (clairn.dom:node-parent e))))))
       ((string= name "scope")
        (simple (lambda (e)
                  (if *scope-element*
@@ -682,17 +708,18 @@ NIL when it is not known or malformed."
                       (clairn.dom:has-attribute e "placeholder")
                       (zerop (length (or (clairn.dom:get-attribute e "value") "")))))))
       ((string= name "default")
-       (simple (lambda (e) (or (clairn.dom:has-attribute e "checked")
-                               (clairn.dom:has-attribute e "selected")))))
-      ((string= name "defined") (simple (constantly t)))
+       (pure (simple (lambda (e) (or (clairn.dom:has-attribute e "checked")
+                                     (clairn.dom:has-attribute e "selected"))))))
+      ((string= name "defined") (pure (simple (constantly t))))
       ((string= name "open")
-       (simple (lambda (e) (clairn.dom:has-attribute e "open"))))
+       (pure (simple (lambda (e) (clairn.dom:has-attribute e "open")))))
       ((string= name "popover-open")
        ;; a popover that is showing (clairn.script marks it)
-       (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :popover-open) t))))
+       ;; (pure: the sharing compares these marks)
+       (pure (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :popover-open) t)))))
       ((string= name "modal")
        ;; a dialog opened with showModal() (clairn.script marks it)
-       (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :modal) t))))
+       (pure (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :modal) t)))))
       ((member name '("indeterminate" "valid" "invalid" "in-range" "out-of-range"
                       "user-valid" "user-invalid" "autofill" "-webkit-autofill"
                       "fullscreen" "picture-in-picture"
@@ -701,17 +728,21 @@ NIL when it is not known or malformed."
                       "buffering" "stalled" "volume-locked" "active-view-transition"
                       "has-slotted" "target-current")
                :test #'string=)
-       (simple (if (string= name "valid") (constantly t) (constantly nil))))
+       (pure (simple (if (string= name "valid") (constantly t) (constantly nil)))))
       ((member name *scrollbar-pseudo-classes* :test #'string=)
-       (simple (constantly nil)))
+       (pure (simple (constantly nil))))
       (t nil))))
 
 (defun parse-compound (values state)
   "Parse one compound selector from the front of VALUES.
 Returns the compound and the remaining values; NIL when malformed."
-  (let ((compound (make-compound)) (seen nil))
+  (let ((compound (make-compound)) (seen nil)
+        ;; (a test other than of the attributes was added: CSEL-SUBJECT-PURE-P)
+        (impure nil))
     (flet ((fail () (return-from parse-compound nil))
-           (add-test (fn) (push fn (compound-tests compound))))
+           (add-test (fn &optional pure)
+             (unless pure (setf impure t))
+             (push fn (compound-tests compound))))
       ;; type selector, with an optional namespace prefix
       (let ((namespace :default))
         (cond ((and (or (ident-p (first values)) (eql (first values) #\*))
@@ -755,7 +786,7 @@ Returns the compound and the remaining values; NIL when malformed."
              (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
              (if (compound-id compound)
                  (let ((id (cdr v)))
-                   (add-test (lambda (e) (equal (clairn.dom:element-id e) id))))
+                   (add-test (lambda (e) (equal (clairn.dom:element-id e) id)) t))
                  (setf (compound-id compound) (cdr v)))
              (incf (sp-a state))
              (setf seen t))
@@ -774,7 +805,7 @@ Returns the compound and the remaining values; NIL when malformed."
              (multiple-value-bind (test name) (parse-attribute-selector (cddr v))
                (unless test (fail))
                (when name (push name (compound-attributes compound)))
-               (add-test test))
+               (add-test test t))
              (incf (sp-b state))
              (setf seen t))
             ((eql v #\&)
@@ -788,7 +819,8 @@ Returns the compound and the remaining values; NIL when malformed."
                         (incf (sp-c state) (ldb (byte 10 0) s)))
                       (unless (compound-keys compound)
                         (setf (compound-keys compound) (selector-list-keys parent)))
-                      (add-test (lambda (e) (matches-selector-list-p parent e))))
+                      (add-test (lambda (e) (matches-selector-list-p parent e))
+                                (every #'csel-subject-pure-p parent)))
                      (t (add-test (lambda (e)
                                     (if *scope-element*
                                         (eq e *scope-element*)
@@ -889,18 +921,21 @@ Returns the compound and the remaining values; NIL when malformed."
                                          (and fn (fn-args item)) fn))))
                       (fail))
                     (setf (sp-keys state) nil)
-                    (let ((test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
+                    (let* ((*pseudo-class-pure* nil)
+                           (test (parse-pseudo-class name (and fn (fn-args item)) fn state)))
                       (unless test (fail))
                       (if (sp-last-pseudo state)
                           ;; e.g. ::-webkit-scrollbar:hover : never matches for us
                           (add-test (constantly nil))
-                          (add-test test))
+                          (add-test test *pseudo-class-pure*))
                       (when (and (sp-keys state) (null (compound-keys compound))
                                  (not (sp-last-pseudo state)))
                         (setf (compound-keys compound) (sp-keys state))))))))
              (setf seen t))
             (t (return)))))
       (unless seen (fail))
+      (setf (compound-pure compound)
+            (not (or impure (sp-slotted state) (eq (sp-pseudo-element state) :part))))
       (setf (compound-classes compound) (nreverse (compound-classes compound))
             (compound-tests compound) (nreverse (compound-tests compound)))
       (values compound values))))
