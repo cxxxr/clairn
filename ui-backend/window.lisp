@@ -260,8 +260,9 @@ and handle its events until it is closed.  CSS-FILES: the paths of its
 style sheets, read when this form is compiled.  MAIN: a form evaluated in
 place of opening the window (a measurement, a test)."
   `(progn
-     (set-application-sheets (install-application)
-                             (list ,@(mapcar #'read-css-file css-files)))
+     ,@(when css-files
+         `((set-application-sheets (install-application)
+                                   (list ,@(mapcar #'read-css-file css-files)))))
      ,(or main
           `(run-application nil :application (install-application)
                                 :title ,title :width ,width :height ,height))))
