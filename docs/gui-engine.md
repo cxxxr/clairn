@@ -329,6 +329,14 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   `check-layout-tests` は 304 件すべて通る。M6 の news.ycombinator.com は clysm の 1 回目だけ取得したページが
   1 箱になり、`layout-diff --clysm` でやり直すと 99.7 % 一致
 
+- [x] 総合の確かめ(2026-12-03): Lem(fork のブランチ `feat/clysm-native-clairn`)がネイティブ版で動く。
+  コマンド行のファイルを開き(`.lisp` は Lisp モード)、文字と記号と Return を打ち、C-x C-s で保存、C-x b、M-x、
+  C-v / M-v とホイールでスクロール、C-x C-c で終わる。フレーム(`CLAIRN_FRAME_LOG`、ネイティブ版): キー 中央値 4 /
+  最大 12 ms、文字の入力 3 / 45 ms(45 は最初の 1 フレームの render)、ホイール 3 / 4 ms。SBCL ではすべて 3 ms 以内
+  (エディタの描き直しの最大 10 ms)。直したもの: 拡張ごとの `--system` で Lem のファイルが 20 回読まれていた
+  (1 つのシステムにして 950 → 358 MB)、ページに `wheel` イベントを出す。残り: ネイティブ版に usocket がなく
+  micros につながらない(評価、補完、REPL)、終わるときに `CLAIRN_FRAME_LOG` の最後が書かれない
+
 ### 段階 1 の進み具合
 
 - clysm: `ui` は ASDF のシステム `clysm-ui`(`ui/clysm-ui.asd`、`clysm-ui/sexp`、`clysm-ui/dom`、`clysm-ui/desktop`)。
