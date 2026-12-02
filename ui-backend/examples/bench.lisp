@@ -149,7 +149,31 @@ what the browser writes there).")
           (multiple-value-bind (x y) (center ".body")
             (send (list :mouse-down x y 1))
             (send (list :mouse-up x y 1))))))
-    (note "palette open: ~A, focus: ~A" clairn-ui/editor:*palette-open* (focused))
+    (note "palette open: ~A, focus: ~A, ~D rows" clairn-ui/editor:*palette-open* (focused)
+          (length (clairn.css:query-selector-all
+                   (clairn.browser:browser-document (application-browser *installed-application*))
+                   ".command")))
+    ;; (the wheel scrolls the list smoothly over the frames of the next
+    ;; 200 ms or so, a frame every 16 ms as in a window; each one fires a
+    ;; scroll event, which puts the rows now in view)
+    (multiple-value-bind (x y) (center ".commands")
+      (send (list :mouse-move x y))
+      (measure ("scroll the palette" :times 5)
+        (send '(:wheel 0 200))
+        (let ((start (clairn.stages:now-ms)))
+          (loop for frame-start = (clairn.stages:now-ms)
+                while (< (- frame-start start) 300)
+                do (send '(:tick))
+                   (let ((left (- 16 (- (clairn.stages:now-ms) frame-start))))
+                     (when (plusp left) (sleep (/ left 1000)))))))
+      (note "palette scrolled to ~,0F px, rows ~S .. ~S"
+            (nth-value 1 (clairn.layout:box-scroll-offset
+                          (clairn.dom:element-box (element ".commands"))))
+            (clairn.dom:text-content (element ".command"))
+            (let ((rows (clairn.css:query-selector-all
+                         (clairn.browser:browser-document (application-browser *installed-application*))
+                         ".command")))
+              (clairn.dom:text-content (first (last rows))))))
     (measure ("type in the palette" :times 4)
       (send (list :text (string (char "save" i)))))
     (note "palette text: ~S, ~D matches" clairn-ui/editor:*palette-text*
