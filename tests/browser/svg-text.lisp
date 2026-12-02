@@ -50,7 +50,7 @@
 
 #-(and clysm (not clysm-native))
 (deftest images-without-sdl-image-are-not-decoded
-  ;; without SDL2_image an image is not decoded (NIL, a broken image); the
+  ;; without SDL3_image an image is not decoded (NIL, a broken image); the
   ;; call failed with the error of the foreign library, and the later
   ;; images failed without telling why
   (let ((octets (clairn.util:string-to-utf8 +badge+)))

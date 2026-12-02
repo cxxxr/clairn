@@ -1,4 +1,4 @@
-;;;; The window on SBCL: SDL2.  The canvas is copied to the window's surface.
+;;;; The window on SBCL: SDL3.  The canvas is copied to the window's surface.
 
 (in-package :clairn.platform)
 
@@ -15,7 +15,7 @@
 
 (defun set-window-title (title)
   (when *window*
-    (cffi:foreign-funcall "SDL_SetWindowTitle" :pointer *window* :string title :void)))
+    (cffi:foreign-funcall "SDL_SetWindowTitle" :pointer *window* :string title :uint8)))
 
 (defun sdl-key-name (sym)
   "The keyword for an SDL key code, or NIL."
@@ -54,78 +54,75 @@
   (setf *clipboard* text)
   (when *window*
     (cffi:with-foreign-string (p text :encoding :utf-8)
-      (cffi:foreign-funcall "SDL_SetClipboardText" :pointer p :int)))
+      (cffi:foreign-funcall "SDL_SetClipboardText" :pointer p :uint8)))
   text)
 
 (defun sdl-modifiers ()
   "The modifier keys held now: (ctrl shift alt meta)."
-  (let ((mod (cffi:foreign-funcall "SDL_GetModState" :int)))
+  (let ((mod (cffi:foreign-funcall "SDL_GetModState" :uint16)))
     (list (logtest mod #x00C0) (logtest mod #x0003) (logtest mod #x0300) (logtest mod #x0C00))))
 
 (defun present-canvas (window canvas)
   "Copy CANVAS to the surface of WINDOW and show it."
   (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
-    (unless (cffi:null-pointer-p surface)
-      (let* ((w (cffi:mem-ref surface :int 16))
-             (h (cffi:mem-ref surface :int 20))
-             (pitch (cffi:mem-ref surface :int 24))
-             (pixels (cffi:mem-ref surface :pointer 32))
-             (cw (canvas-width canvas))
-             (rows (min h (canvas-height canvas)))
-             (bytes (* 4 (min w cw)))
-             (source (canvas-pixels canvas)))
-        (cffi:foreign-funcall "SDL_LockSurface" :pointer surface :int)
-        (cffi:with-pointer-to-vector-data (base source)
-          (dotimes (y rows)
-            (cffi:foreign-funcall "memcpy"
-                                  :pointer (cffi:inc-pointer pixels (* y pitch))
-                                  :pointer (cffi:inc-pointer base (* 4 y cw))
-                                  :unsigned-long bytes :pointer)))
-        (cffi:foreign-funcall "SDL_UnlockSurface" :pointer surface :void)
-        (cffi:foreign-funcall "SDL_UpdateWindowSurface" :pointer window :int)))))
+    (when (and (not (cffi:null-pointer-p surface))
+               (plusp (cffi:foreign-funcall "SDL_LockSurface" :pointer surface :uint8)))
+      (unwind-protect
+           (cffi:with-pointer-to-vector-data (base (canvas-pixels canvas))
+             (cffi:foreign-funcall "SDL_ConvertPixels"
+                                   :int (min (canvas-width canvas) (cffi:mem-ref surface :int 8))
+                                   :int (min (canvas-height canvas) (cffi:mem-ref surface :int 12))
+                                   :uint32 #x16161804 ; SDL_PIXELFORMAT_XRGB8888
+                                   :pointer base :int (* 4 (canvas-width canvas))
+                                   :uint32 (cffi:mem-ref surface :uint32 4)
+                                   :pointer (cffi:mem-ref surface :pointer 24)
+                                   :int (cffi:mem-ref surface :int 16) :uint8))
+        (cffi:foreign-funcall "SDL_UnlockSurface" :pointer surface :void))
+      (cffi:foreign-funcall "SDL_UpdateWindowSurface" :pointer window :uint8))))
 
 ;;; For tests: CLAIRN_WINDOW_TEST holds steps separated by ";" that are fed
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
-;;;   | key NAME [ctrl|alt|shift] | wait MS | shot FILE | quit
+;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE | quit
 ;;; "shot" writes what is on the window's surface to a PNG file.
 
+(defvar *test-text-buffers* nil "UTF-8 strings referenced by queued test events.")
+
+(defconstant +sdl-event-size+ 128) ; sizeof(SDL_Event)
+
 (defun push-sdl-event (fill)
-  (cffi:with-foreign-object (event :uint8 64)
-    (dotimes (i 64) (setf (cffi:mem-aref event :uint8 i) 0))
+  (cffi:with-foreign-object (event :uint8 +sdl-event-size+)
+    (dotimes (i +sdl-event-size+) (setf (cffi:mem-aref event :uint8 i) 0))
     (funcall fill event)
-    (cffi:foreign-funcall "SDL_PushEvent" :pointer event :int)))
+    (cffi:foreign-funcall "SDL_PushEvent" :pointer event :uint8)))
 
 (defun save-window-surface (window path)
   (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
-    (unless (cffi:null-pointer-p surface)
-      (let* ((w (cffi:mem-ref surface :int 16))
-             (h (cffi:mem-ref surface :int 20))
-             (pitch (cffi:mem-ref surface :int 24))
-             (pixels (cffi:mem-ref surface :pointer 32))
-             (canvas (make-canvas w h))
-             (target (canvas-pixels canvas)))
-        (dotimes (y h)
-          (dotimes (x w)
-            (setf (aref target (+ (* y w) x))
-                  (logand #xFFFFFF (cffi:mem-ref pixels :uint32 (+ (* y pitch) (* 4 x)))))))
-        (canvas-save-png canvas path)))))
+    (let ((image (sdl-surface-to-image surface)))
+      (when image
+        (let ((canvas (make-canvas (image-width image) (image-height image))))
+          (replace (canvas-pixels canvas) (image-data image))
+          (canvas-save-png canvas path))))))
 
 (defun run-test-step (step window)
   "Do one step of CLAIRN_WINDOW_TEST.  Returns :QUIT to end."
   (let* ((words (split-ascii-whitespace step))
          (name (first words))
+         (mods (logior (if (member "ctrl" words :test #'string=) #x40 0)
+                       (if (member "alt" words :test #'string=) #x100 0)
+                       (if (member "shift" words :test #'string=) #x1 0)))
          (numbers (mapcar (lambda (s) (parse-integer s :junk-allowed t)) (rest words))))
     (cond
       ((null name) nil)
+      ((string= name "mod") (cffi:foreign-funcall "SDL_SetModState" :uint16 mods :void))
       ((string= name "wheel")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
-                               (cffi:mem-ref e :int32 20) (- (first numbers))))))
+                               (cffi:mem-ref e :float 28) (float (- (first numbers)) 1.0)))))
       ((string= name "hwheel")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
-                               (cffi:mem-ref e :int32 16) (first numbers)))))
+                               (cffi:mem-ref e :float 24) (float (first numbers) 1.0)))))
       ((member name '("click" "down" "up") :test #'string=)
        ;; click X Y | down X Y [right|middle] | up X Y [right|middle]
        (let ((button (cond ((member "right" words :test #'string=) 3)
@@ -134,40 +131,38 @@
          (flet ((press (type)
                   (push-sdl-event (lambda (e)
                                     (setf (cffi:mem-ref e :uint32 0) type
-                                          (cffi:mem-ref e :uint8 16) button
-                                          (cffi:mem-ref e :uint8 17) (if (= type #x401) 1 0)
-                                          (cffi:mem-ref e :uint8 18) 1
-                                          (cffi:mem-ref e :int32 20) (first numbers)
-                                          (cffi:mem-ref e :int32 24) (second numbers))))))
+                                          (cffi:mem-ref e :uint8 24) button
+                                          (cffi:mem-ref e :uint8 25) (if (= type #x401) 1 0)
+                                          (cffi:mem-ref e :uint8 26) 1
+                                          (cffi:mem-ref e :float 28) (float (first numbers) 1.0)
+                                          (cffi:mem-ref e :float 32) (float (second numbers) 1.0))))))
            (unless (string= name "up") (press #x401))
            (unless (string= name "down") (press #x402)))))
       ((string= name "move")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x400
-                               (cffi:mem-ref e :int32 20) (first numbers)
-                               (cffi:mem-ref e :int32 24) (second numbers)))))
+                               (cffi:mem-ref e :float 28) (float (first numbers) 1.0)
+                               (cffi:mem-ref e :float 32) (float (second numbers) 1.0)))))
       ((string= name "key")
        (let* ((key (second words))
               (sym (cond ((string= key "left") #x40000050) ((string= key "right") #x4000004F)
                          ((string= key "down") #x40000051) ((string= key "up") #x40000052)
                          ((string= key "pagedown") #x4000004E) ((string= key "end") #x4000004D)
                          ((string= key "home") #x4000004A) ((string= key "return") 13)
-                         (t (char-code (char key 0)))))
-              (mods (logior (if (member "ctrl" words :test #'string=) #x40 0)
-                            (if (member "alt" words :test #'string=) #x100 0)
-                            (if (member "shift" words :test #'string=) #x1 0))))
+                         (t (char-code (char key 0))))))
          (push-sdl-event (lambda (e)
                            (setf (cffi:mem-ref e :uint32 0) #x300
-                                 (cffi:mem-ref e :uint8 12) 1
-                                 (cffi:mem-ref e :int32 20) sym
-                                 (cffi:mem-ref e :uint16 24) mods)))))
+                                 (cffi:mem-ref e :uint8 36) 1
+                                 (cffi:mem-ref e :uint32 28) sym
+                                 (cffi:mem-ref e :uint16 32) mods)))))
       ((string= name "text")
-       ;; text STRING: what typing STRING gives (SDL_TEXTINPUT; up to 31 octets)
        (let ((text (subseq step (min (length step) (+ (search "text" step) 5)))))
-         (push-sdl-event (lambda (e)
-                           (setf (cffi:mem-ref e :uint32 0) #x303)
-                           (cffi:lisp-string-to-foreign text (cffi:inc-pointer e 12) 32
-                                                        :encoding :utf-8)))))
+         (cffi:with-foreign-string (p text :encoding :utf-8)
+           (let ((buffer (cffi:foreign-funcall "SDL_strdup" :pointer p :pointer)))
+             (push buffer *test-text-buffers*)
+             (push-sdl-event (lambda (e)
+                               (setf (cffi:mem-ref e :uint32 0) #x303
+                                     (cffi:mem-ref e :pointer 24) buffer)))))))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))
@@ -179,30 +174,29 @@ on: (funcall handler event canvas).  The first event is (:init).  When
 HANDLER returns true the canvas is shown; when it returns :QUIT the window
 closes.  Returns when the window is closed."
   (ensure-sdl-image)
-  (unless (zerop (cffi:foreign-funcall "SDL_Init" :uint32 #x20 :int))
+  (when (zerop (cffi:foreign-funcall "SDL_Init" :uint32 #x20 :uint8))
     (error "SDL_Init failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
   (let* ((window (cffi:foreign-funcall "SDL_CreateWindow" :string title
-                                       :int #x2FFF0000 :int #x2FFF0000   ; centered
                                        :int width :int height
-                                       :uint32 #x20                       ; resizable
+                                       :uint64 #x20                       ; resizable
                                        :pointer))
          (canvas (make-canvas width height))
          (*window* window)
          (*tick-at* nil)
+         (*test-text-buffers* nil)
          ;; another thread wakes the loop with a user event
          (*wake-window* (lambda ()
                           (push-sdl-event (lambda (e) (setf (cffi:mem-ref e :uint32 0) #x8000)))))
          (hand (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 11 :pointer))
          (arrow (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 0 :pointer))
-         (pointer-over-link nil)
          (test-steps (let ((script (getenv "CLAIRN_WINDOW_TEST")))
                        (and script (append (split-string script #\;) (list "quit"))))))
-    (declare (ignorable hand arrow pointer-over-link))
     (when (cffi:null-pointer-p window)
       (error "SDL_CreateWindow failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
-    (cffi:foreign-funcall "SDL_StartTextInput" :void)
+    (cffi:foreign-funcall "SDL_SetWindowPosition" :pointer window :int #x2FFF0000 :int #x2FFF0000 :uint8)
+    (cffi:foreign-funcall "SDL_StartTextInput" :pointer window :uint8)
     (unwind-protect
-         (cffi:with-foreign-object (event :uint8 64)
+         (cffi:with-foreign-object (event :uint8 +sdl-event-size+)
            (flet ((dispatch (lisp-event)
                     (let ((result (funcall handler lisp-event canvas)))
                       (cond ((eq result :quit) (return-from run-window nil))
@@ -211,7 +205,7 @@ closes.  Returns when the window is closed."
              (loop
                (when (and test-steps
                           (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
-                                                                       :int)))
+                                                                       :uint8)))
                  ;; the queue is empty: the next step of the test
                  (when (eq (run-test-step (pop test-steps) window) :quit)
                    (return)))
@@ -230,60 +224,60 @@ closes.  Returns when the window is closed."
                                    (t 100))))
                  (let ((type (cffi:mem-ref event :uint32 0)))
                    (case type
-                     (#x100 (return))                      ; SDL_QUIT
-                     (#x200                                ; SDL_WINDOWEVENT
-                      (let ((kind (cffi:mem-ref event :uint8 12)))
-                        (case kind
-                          ((5 6)                           ; resized, size changed
-                           (let ((w (cffi:mem-ref event :int32 16))
-                                 (h (cffi:mem-ref event :int32 20)))
-                             (unless (and (= w (canvas-width canvas))
-                                          (= h (canvas-height canvas)))
-                               (setf canvas (make-canvas w h))
-                               (dispatch (list :resize w h)))))
-                          (3 (present-canvas window canvas))   ; exposed
-                          (14 (return)))))                 ; close
-                     (#x300                                ; SDL_KEYDOWN
-                      (let* ((sym (cffi:mem-ref event :int32 20))
-                             (mod (cffi:mem-ref event :uint16 24))
+                     (#x100 (return))                      ; SDL_EVENT_QUIT
+                     (#x204 (present-canvas window canvas)) ; SDL_EVENT_WINDOW_EXPOSED
+                     (#x206                                 ; SDL_EVENT_WINDOW_RESIZED
+                      (let ((w (cffi:mem-ref event :int32 20))
+                            (h (cffi:mem-ref event :int32 24)))
+                        (unless (and (= w (canvas-width canvas)) (= h (canvas-height canvas)))
+                          (setf canvas (make-canvas w h))
+                          (dispatch (list :resize w h)))))
+                     (#x210 (return))                      ; SDL_EVENT_WINDOW_CLOSE_REQUESTED
+                     (#x300                                ; SDL_EVENT_KEY_DOWN
+                      (let* ((sym (cffi:mem-ref event :uint32 28))
+                             (mod (cffi:mem-ref event :uint16 32))
                              (name (sdl-key-name sym)))
                         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
                           (dispatch (list :key name (logtest mod #x00C0) (logtest mod #x0300)
                                           (logtest mod #x0003))))))
-                     (#x303                                ; SDL_TEXTINPUT
-                      (let ((text (cffi:foreign-string-to-lisp (cffi:inc-pointer event 12)
+                     (#x303                                ; SDL_EVENT_TEXT_INPUT
+                      (let ((text (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer 24)
                                                                :encoding :utf-8)))
                         (when (plusp (length text))
                           (dispatch (list :text text)))))
-                     (#x400                                ; SDL_MOUSEMOTION
-                      (dispatch (list* :mouse-move (cffi:mem-ref event :int32 20)
-                                       (cffi:mem-ref event :int32 24)
+                     (#x400                                ; SDL_EVENT_MOUSE_MOTION
+                      (dispatch (list* :mouse-move (floor (cffi:mem-ref event :float 28))
+                                       (floor (cffi:mem-ref event :float 32))
                                        (sdl-modifiers))))
-                     (#x401                                ; SDL_MOUSEBUTTONDOWN
-                      (let ((button (cffi:mem-ref event :uint8 16)))
-                        (dispatch (list* :mouse-down (cffi:mem-ref event :int32 20)
-                                         (cffi:mem-ref event :int32 24)
+                     (#x401                                ; SDL_EVENT_MOUSE_BUTTON_DOWN
+                      (let ((button (cffi:mem-ref event :uint8 24)))
+                        (dispatch (list* :mouse-down (floor (cffi:mem-ref event :float 28))
+                                         (floor (cffi:mem-ref event :float 32))
                                          ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
                                          button
                                          ;; the click count
-                                         (max 1 (cffi:mem-ref event :uint8 18))
+                                         (max 1 (cffi:mem-ref event :uint8 26))
                                          (sdl-modifiers)))))
-                     (#x402                                ; SDL_MOUSEBUTTONUP
-                      (dispatch (list* :mouse-up (cffi:mem-ref event :int32 20)
-                                       (cffi:mem-ref event :int32 24)
-                                       (cffi:mem-ref event :uint8 16)
+                     (#x402                                ; SDL_EVENT_MOUSE_BUTTON_UP
+                      (dispatch (list* :mouse-up (floor (cffi:mem-ref event :float 28))
+                                       (floor (cffi:mem-ref event :float 32))
+                                       (cffi:mem-ref event :uint8 24)
                                        (sdl-modifiers))))
-                     (#x403                                ; SDL_MOUSEWHEEL
-                      (let ((dx (cffi:mem-ref event :int32 16))
-                            (dy (cffi:mem-ref event :int32 20)))
+                     (#x403                                ; SDL_EVENT_MOUSE_WHEEL
+                      (let ((dx (cffi:mem-ref event :float 24))
+                            (dy (cffi:mem-ref event :float 28)))
                         ;; with shift held, the wheel scrolls across
                         (when (and (zerop dx)
-                                   (logtest (cffi:foreign-funcall "SDL_GetModState" :int)
+                                   (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16)
                                             #x0003))
                           (setf dx (- dy) dy 0))
                         ;; (with Ctrl it zooms)
-                        (dispatch (list :wheel (* 100 dx) (* -100 dy)
-                                        (logtest (cffi:foreign-funcall "SDL_GetModState" :int)
+                        (dispatch (list :wheel (round (* 100 dx)) (round (* -100 dy))
+                                        (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16)
                                                  #x00C0)))))))))))
+      (cffi:foreign-funcall "SDL_StopTextInput" :pointer window :uint8)
+      (cffi:foreign-funcall "SDL_DestroyCursor" :pointer hand :void)
+      (cffi:foreign-funcall "SDL_DestroyCursor" :pointer arrow :void)
       (cffi:foreign-funcall "SDL_DestroyWindow" :pointer window :void)
-      (cffi:foreign-funcall "SDL_Quit" :void))))
+      (cffi:foreign-funcall "SDL_Quit" :void)
+      (dolist (p *test-text-buffers*) (cffi:foreign-funcall "SDL_free" :pointer p :void)))))

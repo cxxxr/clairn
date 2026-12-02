@@ -1,5 +1,5 @@
 ;;;; Drawing on SBCL: a software canvas (a pixel buffer), image decoding
-;;;; with SDL2_image, and PNG output with zlib.
+;;;; with SDL3_image, and PNG output with zlib.
 
 (in-package :clairn.platform)
 
@@ -234,34 +234,36 @@ stroked (then nothing is drawn)."
 
 ;;; ---- images
 
-(cffi:define-foreign-library libsdl2
-  (:darwin (:or "/opt/homebrew/lib/libSDL2-2.0.0.dylib" "/usr/local/lib/libSDL2-2.0.0.dylib" "libSDL2-2.0.0.dylib"))
-  (t (:or "libSDL2-2.0.so.0" "libSDL2.so")))
-(cffi:define-foreign-library libsdl2-image
-  (:darwin (:or "/opt/homebrew/lib/libSDL2_image-2.0.0.dylib" "/usr/local/lib/libSDL2_image-2.0.0.dylib" "libSDL2_image-2.0.0.dylib"))
-  (t (:or "libSDL2_image-2.0.so.0" "libSDL2_image.so")))
+(cffi:define-foreign-library libsdl3
+  (:darwin (:or "/opt/homebrew/lib/libSDL3.dylib" "/usr/local/lib/libSDL3.dylib"
+                "libSDL3.0.dylib" "libSDL3.dylib"))
+  (t (:or "libSDL3.so.0" "libSDL3.so")))
+(cffi:define-foreign-library libsdl3-image
+  (:darwin (:or "/opt/homebrew/lib/libSDL3_image.dylib" "/usr/local/lib/libSDL3_image.dylib"
+                "libSDL3_image.0.dylib" "libSDL3_image.dylib"))
+  (t (:or "libSDL3_image.so.0" "libSDL3_image.so")))
 
 (defvar *sdl-image-loaded* nil
-  "NIL before the first try, :YES when SDL2 and SDL2_image are loaded, :NO
+  "NIL before the first try, :YES when SDL3 and SDL3_image are loaded, :NO
 when they cannot be loaded.")
 
 (defun ensure-sdl-image ()
-  "True when SDL2_image is loaded (it is loaded on the first call).  Without
+  "True when SDL3_image is loaded (it is loaded on the first call).  Without
 it no image is decoded: a warning is written once and the images are
 broken, as an image that cannot be decoded."
   (when (null *sdl-image-loaded*)
     (setf *sdl-image-loaded*
           (handler-case
-              (progn (cffi:use-foreign-library libsdl2)
-                     (cffi:use-foreign-library libsdl2-image)
+              (progn (cffi:use-foreign-library libsdl3)
+                     (cffi:use-foreign-library libsdl3-image)
                      :yes)
             (error (e)
-              (format *error-output* "~&clairn: images and SVG are not decoded (install SDL2_image: apt install libsdl2-image-2.0-0): ~A~%" e)
+              (format *error-output* "~&clairn: images and SVG are not decoded (install SDL3_image): ~A~%" e)
               :no))))
   (eq *sdl-image-loaded* :yes))
 
 (defun image-decoder-available-p ()
-  "True when images and SVG can be decoded (SDL2_image is installed)."
+  "True when images and SVG can be decoded (SDL3_image is installed)."
   (ensure-sdl-image))
 
 (defun decode-image (octets)
@@ -276,42 +278,41 @@ NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
                                                 :initial-element 0)))
       (decode-image-now octets)))
 
+(defun sdl-surface-to-image (surface)
+  "Copy an SDL3 surface into Clairn's packed ARGB8888 pixels."
+  (unless (cffi:null-pointer-p surface)
+    ;; SDL_ConvertSurface also resolves indexed images through their palette.
+    (let ((converted (cffi:foreign-funcall "SDL_ConvertSurface" :pointer surface
+                                           :uint32 #x16362004 :pointer)))
+      (unless (cffi:null-pointer-p converted)
+        (unwind-protect
+             (let* ((w (cffi:mem-ref converted :int 8))
+                    (h (cffi:mem-ref converted :int 12))
+                    (pitch (cffi:mem-ref converted :int 16))
+                    (source (cffi:mem-ref converted :pointer 24))
+                    (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
+               (cffi:with-pointer-to-vector-data (base pixels)
+                 (dotimes (y h)
+                   (cffi:foreign-funcall "memcpy"
+                                         :pointer (cffi:inc-pointer base (* 4 y w))
+                                         :pointer (cffi:inc-pointer source (* y pitch))
+                                         :unsigned-long (* 4 w) :pointer)))
+               (make-image :width w :height h :data pixels))
+          (cffi:foreign-funcall "SDL_DestroySurface" :pointer converted :void))))))
+
 (defun decode-image-now (octets)
   (when (svg-octets-p octets)
     (setf octets (svg-for-rasterizer octets)))
   (when (plusp (length octets))
     (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*)))))
       (handler-case
-          ;; (SDL reads the octets where they are, and the rows of pixels are
-          ;; copied whole: byte by byte, it took longer than the decoding)
-          (cffi:with-pointer-to-vector-data (octets-pointer octets)
-            (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem"
-                                             :pointer octets-pointer
-                                             :int (length octets) :pointer))
-                   (surface (if (cffi:null-pointer-p rw)
-                                rw
-                                (cffi:foreign-funcall "IMG_Load_RW" :pointer rw :int 1 :pointer))))
-              (unless (cffi:null-pointer-p surface)
-                (let ((converted (cffi:foreign-funcall "SDL_ConvertSurfaceFormat"
-                                                       :pointer surface
-                                                       :uint32 #x16362004 ; ARGB8888
-                                                       :uint32 0 :pointer)))
-                  (cffi:foreign-funcall "SDL_FreeSurface" :pointer surface :void)
-                  (unless (cffi:null-pointer-p converted)
-                    (let* ((w (cffi:mem-ref converted :int 16))
-                           (h (cffi:mem-ref converted :int 20))
-                           (pitch (cffi:mem-ref converted :int 24))
-                           (source (cffi:mem-ref converted :pointer 32))
-                           (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
-                      (cffi:with-pointer-to-vector-data (base pixels)
-                        (progn
-                          (dotimes (y h)
-                            (cffi:foreign-funcall "memcpy"
-                                                  :pointer (cffi:inc-pointer base (* 4 y w))
-                                                  :pointer (cffi:inc-pointer source (* y pitch))
-                                                  :unsigned-long (* 4 w) :pointer))))
-                      (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
-                      (make-image :width w :height h :data pixels)))))))
+          (cffi:with-pointer-to-vector-data (base octets)
+            (let ((io (cffi:foreign-funcall "SDL_IOFromConstMem" :pointer base
+                                            :unsigned-long (length octets) :pointer)))
+              (unless (cffi:null-pointer-p io)
+                (let ((surface (cffi:foreign-funcall "IMG_Load_IO" :pointer io :uint8 1 :pointer)))
+                  (unwind-protect (sdl-surface-to-image surface)
+                    (cffi:foreign-funcall "SDL_DestroySurface" :pointer surface :void))))))
         (error () nil)))))
 
 (defun canvas-draw-image (canvas image x y w h)
@@ -1288,33 +1289,18 @@ needs them (SPACED-ARC-FLAGS), and its color keywords as #rrggbb
     (return-from decode-svg nil))
   (setf octets (svg-for-rasterizer octets))
   (handler-case
-      (cffi:with-foreign-object (buffer :uint8 (length octets))
-        (dotimes (i (length octets))
-          (setf (cffi:mem-aref buffer :uint8 i) (aref octets i)))
-        (let* ((rw (cffi:foreign-funcall "SDL_RWFromConstMem" :pointer buffer
-                                                              :int (length octets) :pointer))
-               (surface (cffi:foreign-funcall "IMG_LoadSizedSVG_RW" :pointer rw
-                                                                    :int (max 1 (round width))
-                                                                    :int (max 1 (round height))
-                                                                    :pointer)))
-          (cffi:foreign-funcall "SDL_RWclose" :pointer rw :int)
-          (unless (cffi:null-pointer-p surface)
-            (let ((converted (cffi:foreign-funcall "SDL_ConvertSurfaceFormat"
-                                                   :pointer surface :uint32 #x16362004
-                                                   :uint32 0 :pointer)))
-              (cffi:foreign-funcall "SDL_FreeSurface" :pointer surface :void)
-              (unless (cffi:null-pointer-p converted)
-                (let* ((w (cffi:mem-ref converted :int 16))
-                       (h (cffi:mem-ref converted :int 20))
-                       (pitch (cffi:mem-ref converted :int 24))
-                       (source (cffi:mem-ref converted :pointer 32))
-                       (pixels (make-array (* w h) :element-type '(unsigned-byte 32))))
-                  (dotimes (py h)
-                    (dotimes (px w)
-                      (setf (aref pixels (+ (* py w) px))
-                            (cffi:mem-ref source :uint32 (+ (* py pitch) (* 4 px))))))
-                  (cffi:foreign-funcall "SDL_FreeSurface" :pointer converted :void)
-                  (make-image :width w :height h :data pixels)))))))
+      (let ((octets (coerce octets '(simple-array (unsigned-byte 8) (*)))))
+        (cffi:with-pointer-to-vector-data (base octets)
+          (let ((io (cffi:foreign-funcall "SDL_IOFromConstMem" :pointer base
+                                          :unsigned-long (length octets) :pointer)))
+            (unless (cffi:null-pointer-p io)
+              (unwind-protect
+                   (let ((surface (cffi:foreign-funcall "IMG_LoadSizedSVG_IO" :pointer io
+                                                        :int (max 1 (round width))
+                                                        :int (max 1 (round height)) :pointer)))
+                     (unwind-protect (sdl-surface-to-image surface)
+                       (cffi:foreign-funcall "SDL_DestroySurface" :pointer surface :void)))
+                (cffi:foreign-funcall "SDL_CloseIO" :pointer io :uint8))))))
     (error () nil)))
 
 ;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)

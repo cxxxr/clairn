@@ -140,7 +140,7 @@ M6 までのサイトは、JavaScript を実行しなくても本文が HTML に
 - clysm で、Quicklisp から Rove、FiveAM、chipz、pngload、cl-jpeg を読み込める。Rove のテストも実行できる。
 - clysm は CFFI でネイティブライブラリを呼べない。代わりに `js` パッケージで JavaScript ホスト(Node.js、Electron、ブラウザ)の機能を呼べる。
 - ブラウザのページの中では、`fetch` が CORS の制限を受けるので、任意のサイトを取得できない。Node.js と Electron にはこの制限がない。
-- 開発マシンには、SBCL 2.6.0、Node.js 24.21.0、SDL2 と FreeType の開発パッケージがある。OpenSSL と HarfBuzz は共有ライブラリだけがあり、開発パッケージはない。CCL と ECL は入っていない。
+- 開発マシンには、SBCL 2.6.0、Node.js 24.21.0、SDL3 と FreeType の開発パッケージがある。OpenSSL と HarfBuzz は共有ライブラリだけがあり、開発パッケージはない。CCL と ECL は入っていない。
 
 ## 参考
 

@@ -70,7 +70,7 @@ return every octet the server sends until it closes the connection."
 
 (defun wait-window-event (event timeout-ms)
   "SDL_WaitEventTimeout: wait at most TIMEOUT-MS for an event of the window."
-  (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int timeout-ms :int))
+  (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int timeout-ms :uint8))
 
 (defun run-main (function)
   "Call FUNCTION where waiting for the network is allowed."

@@ -7,14 +7,14 @@ URL parsing, HTTP, decompression (gzip, Brotli), text encodings, HTML parsing, C
 | | clysm | SBCL |
 |---|---|---|
 | TLS and sockets | Node.js `node:tls` / `node:net` | OpenSSL (cl+ssl), sb-bsd-sockets |
-| Window and input | An Electron window (just one `<canvas>`) | SDL2 |
+| Window and input | An Electron window (just one `<canvas>`) | SDL3 |
 | Fonts | Canvas 2D (`measureText`, `fillText`) | fontconfig, FreeType, HarfBuzz |
 | Drawing | Canvas 2D | Own software rasterizer |
-| Image decoding | `createImageBitmap` | SDL2_image |
+| Image decoding | `createImageBitmap` | SDL3_image |
 
 ## Running
 
-Requirements: SBCL with Quicklisp, Node.js 24, and a clysm checkout (`~/src/clysm`, or set `CLYSM` to the path of `bin/clysm`). The SBCL build uses the shared libraries libssl, libSDL2, libSDL2_image, libfreetype, libharfbuzz, libz, and `fc-match`. The clysm build installs Electron from npm into `electron/` on first run.
+Requirements: SBCL with Quicklisp, Node.js 24, and a clysm checkout (`~/src/clysm`, or set `CLYSM` to the path of `bin/clysm`). The SBCL build uses the shared libraries libssl, libSDL3, libSDL3_image, libfreetype, libharfbuzz, libz, and `fc-match`. The clysm build installs Electron from npm into `electron/` on first run.
 
 ```sh
 # Open a window

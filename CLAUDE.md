@@ -18,7 +18,7 @@ scripts/test-native               # テスト(clysm のネイティブ版)
 `clairn-sbcl` と `clysm-build` は実行ファイルと同じ `clairn/app`。コアだけを読むには `scripts/test-sbcl clairn/tests` のようにシステムを渡す。
 
 ネイティブ版(`clysm build --target native`)は SBCL 版と同じ `sbcl-font.lisp`、`sbcl-canvas.lisp`、`sbcl-window.lisp`
-(SDL2、FreeType、HarfBuzz、OpenSSL を CFFI で呼ぶ)を使い、SBCL 固有の部分だけを `native.lisp` で置き換える
+(SDL3、FreeType、HarfBuzz、OpenSSL を CFFI で呼ぶ)を使い、SBCL 固有の部分だけを `native.lisp` で置き換える
 (feature は `:clysm` と `:clysm-native`)。スレッドは clysm の green thread で、一度に一つだけ動く。
 `check-m*` と `layout-diff`(`--native`)は `native` を 3 列目として受け付ける。
 

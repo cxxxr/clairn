@@ -120,7 +120,7 @@ the network."
       (sys::thread-yield)
       (let* ((left (floor (* 1000 (- end (get-internal-real-time))) internal-time-units-per-second))
              (step (if (cdr (sys::all-threads)) (min 5 left) left))
-             (r (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int (max 0 step) :int)))
+             (r (cffi:foreign-funcall "SDL_WaitEventTimeout" :pointer event :int (max 0 step) :uint8)))
         (when (or (plusp r) (<= left step)) (return r))))))
 
 (defun run-main (function)
