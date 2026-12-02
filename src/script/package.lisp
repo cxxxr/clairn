@@ -73,7 +73,7 @@
    #:user-choose-files #:user-drop-files
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
-   #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
+   #:user-mouse-down #:user-mouse-up #:user-wheel #:user-select-at #:user-select-to #:user-select-none
    #:user-point-in-selection-p #:user-drag-start #:user-drag-over #:user-drop
    #:char-offset-units
    #:user-select-all #:selection-node-span #:selection-text-spans #:selection-intersects-p #:selection-intersection-test #:selection-string #:take-selection-dirty

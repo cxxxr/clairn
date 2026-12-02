@@ -144,6 +144,25 @@ than the page when it is a data: URL."
     (is-equal #xFF0000 (window-pixel browser 30 115))))
 
 #-(and clysm (not clysm-native))
+(deftest wheel-gives-the-page-a-wheel-event
+  ;; the wheel gives a wheel event at what is under the pointer, which
+  ;; bubbles; canceled, nothing scrolls (as Chrome).  A listener of the
+  ;; document is passive: it cannot stop the scroll.
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=a style='height:100px'>a</div><div id=b style='height:100px'>b</div><div style='height:3000px'></div><script>log = []; document.body.addEventListener('wheel', e => log.push(e.type + ':' + e.target.id + ':' + e.deltaY + ':' + e.clientY + ':' + e.cancelable)); b.addEventListener('wheel', e => e.preventDefault()); document.addEventListener('wheel', e => e.preventDefault())</script>")))
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 50)))
+    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "wheel:a:100:50:true 100"
+              (browser-js browser "log.splice(0).join(' ') + ' ' + scrollY"))
+    (browser-js browser "scrollTo(0, 0)")
+    (clairn.browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 150)))
+    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "wheel:b:100:150:true 0"
+              (browser-js browser "log.splice(0).join(' ') + ' ' + scrollY"))))
+
+#-(and clysm (not clysm-native))
 (deftest fixed-box-in-a-scroll-container-stays-in-the-viewport
   ;; a fixed box inside a scroll container (and in a positioned box in
   ;; it): the container neither scrolls nor clips it.  It moved up with

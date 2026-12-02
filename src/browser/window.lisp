@@ -2362,6 +2362,17 @@ far it scrolled, across and down."
          (multiple-value-bind (nx ny) (clairn.layout:box-scroll-offset box)
            (values (- nx x) (- ny y))))))))
 
+(defun wheel-event (browser dx dy)
+  "The wheel event of a turn by DX, DY (CSS px) at what is under the
+pointer, in the document of its frame.  True unless the page canceled it
+(without scripts, or with the pointer outside the page, true)."
+  (let* ((x (car *pointer*)) (y (cdr *pointer*))
+         (node (and *pointer* (browser-window browser) (node-at browser x y))))
+    (or (null node)
+        (static-frame-node-p browser node)
+        (clairn.script:user-wheel (click-window browser node) node
+                                  x (- y (browser-view-top browser)) dx dy))))
+
 (defun wheel-scroll (browser dx dy)
   "The wheel scrolls by DX, DY (CSS px) the innermost scroll container or
 viewport around what is under the pointer that can still scroll that way,
@@ -2754,10 +2765,13 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
        ;; (:wheel dx dy ctrl): positive dy scrolls down, in window px.  A
        ;; scroll container under the pointer scrolls first; when it is at its
        ;; end, the page does.  (With Ctrl the application zooms.)
+       ;; The page gets a wheel event at what is under the pointer first;
+       ;; canceled, nothing scrolls (as Chrome).
        (destructuring-bind (dx dy &optional ctrl) (rest event)
          (unless ctrl
            (let ((dx (/ dx (browser-zoom browser))) (dy (/ dy (browser-zoom browser))))
-             (wheel-scroll browser dx dy)))))
+             (when (wheel-event browser dx dy)
+               (wheel-scroll browser dx dy))))))
       (:mouse-move
        ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
