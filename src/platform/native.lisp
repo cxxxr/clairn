@@ -176,6 +176,34 @@ the network."
           (dotimes (i n) (setf (aref out i) (random 256 state)))))
     out))
 
+
+;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
+;;; another thread of the OS while the window goes on drawing frames.
+;;; BACKGROUND-RESULT does not wait: (values done-p result).  An error in
+;;; FUNCTION gives the result NIL.
+;;; (A thread of the OS of clysm's runtime, which shares the heap: its
+;;; result comes through a mailbox.)
+
+(defstruct (background (:constructor make-background (thread mailbox)))
+  thread mailbox (done nil) (value nil))
+
+(defun run-in-background (function)
+  (let* ((mailbox (sys:make-mailbox))
+         (thread (sys:make-os-thread
+                  (lambda ()
+                    (sys:mailbox-send mailbox (handler-case (funcall function) (error () nil))))
+                  :name "clairn background")))
+    (make-background thread mailbox)))
+
+(defun background-result (handle)
+  (unless (background-done handle)
+    (multiple-value-bind (result got) (sys:mailbox-receive (background-mailbox handle) :wait nil)
+      (when got
+        (sys:join-os-thread (background-thread handle))
+        (sys:close-mailbox (background-mailbox handle))
+        (setf (background-done handle) t (background-value handle) result))))
+  (values (background-done handle) (background-value handle)))
+
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."

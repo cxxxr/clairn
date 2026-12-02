@@ -8,12 +8,18 @@
 ;;;; Each line and each folder is a model: typing a character changes the
 ;;;; text of one line, which renders only the component of that line.
 ;;;;
+;;;; With CLAIRN_NATIVE_BODY=1, the body is one native element of Clairn
+;;;; (docs/gui-engine.md 5.6, stage 4): a Lisp object draws the lines that
+;;;; are shown, scrolls and takes the keys itself; the page has no element
+;;;; for each line.
+;;;;
 ;;;;   scripts/ui-build build/editor "Editor" ui-backend/examples/editor.css \
 ;;;;     ui-backend/examples/editor.lisp
 
 (defpackage :clairn-ui/editor
   (:use :cl :ui)
-  (:export #:*lines* #:*folders* #:*palette-open* #:*palette-text* #:*cursor*
+  (:export #:*lines* #:*folders* #:*palette-open* #:*palette-text* #:*cursor* #:*search*
+           #:search-body
            #:folder #:folder-open #:line #:line-text #:insert-character
            #:open-palette #:close-palette #:palette-matches))
 
@@ -81,7 +87,30 @@
            (column (min column (length text))))
       (setf (line-text line) (concatenate 'string (subseq text 0 column) (string char)
                                           (subseq text column)))
+      (body-view-changed)
       (setf *cursor* (cons row (1+ column))))))
+
+(defstate *search* nil
+  "The search of the body (Ctrl+F): NIL, :RUNNING, or the number of lines found.")
+
+(defparameter *search-passes* 100
+  "How many times the search goes over the lines (to be long enough to see
+that the window goes on drawing frames meanwhile).")
+
+(defun search-body (text)
+  "Count the lines that have TEXT, on another thread (docs/gui-engine.md
+5.7): the window goes on with its frames, and *SEARCH* gets the number."
+  (let* ((lines (map 'list #'line-text *lines*))    ; (the texts now)
+         (handle (clairn.platform:run-in-background
+                  (lambda ()
+                    (let ((n 0))
+                      (dotimes (pass *search-passes* n)
+                        (setf n (count-if (lambda (line) (search text line)) lines))))))))
+    (setf *search* :running)
+    (clairn-ui/window:poll-while
+     (lambda ()
+       (multiple-value-bind (done n) (clairn.platform:background-result handle)
+         (if done (progn (setf *search* n) nil) t))))))
 
 (defun open-palette () (setf *palette-text* "" *palette-open* t))
 (defun close-palette () (setf *palette-open* nil))
@@ -90,6 +119,7 @@
   (let ((key (event-get *backend* event "key"))
         (ctrl (or (event-get *backend* event "ctrlKey") (event-get *backend* event "metaKey"))))
     (cond ((and ctrl (equal key "p")) (open-palette) (stop-event *backend* event))
+          ((and ctrl (equal key "f")) (search-body "line 9") (stop-event *backend* event))
           ((and (stringp key) (= (length key) 1) (not ctrl))
            (insert-character (char key 0))
            (stop-event *backend* event))
@@ -127,11 +157,90 @@
     (:span :class "number" (princ-to-string (1+ number)))
     (:span :class "text" (line-text line))))
 
+(defvar *native-body* (equal (clairn.platform:getenv "CLAIRN_NATIVE_BODY") "1")
+  "True when the body is a native element (BODY-VIEW).")
+
+;;; The native body: it draws the lines from TOP (px scrolled) that its box
+;;; shows, as the elements of LINE-VIEW are drawn (editor.css: .line,
+;;; .number, .text): 20 px a line, the number right-aligned in 56 px less 12
+;;; of padding.
+
+(defparameter +line-height+ 20)
+
+(defstruct body-view
+  element
+  (top 0)                               ; px scrolled
+  (height 0)                            ; of the box, when it was painted
+  cached-font)
+
+(defvar *body-view* nil)
+
+(defun body-view-font (view)
+  (or (body-view-cached-font view)
+      (setf (body-view-cached-font view)
+            (or (clairn.browser:native-element-font (body-view-element view))
+                (clairn.native-element:native-font '(:monospace) 13)))))
+
+(defun body-view-changed (&optional (view *body-view*))
+  (when (and view (body-view-element view))
+    (clairn.native-element:native-invalidate (body-view-element view))))
+
+(defmethod clairn.native-element:native-paint ((view body-view) width height)
+  (declare (ignore width))
+  (setf (body-view-height view) height)
+  (let* ((font (body-view-font view))
+         (ascent (clairn.platform:font-ascent font))
+         (descent (clairn.platform:font-descent font))
+         (half-leading (/ (- +line-height+ ascent descent) 2))
+         (top (body-view-top view))
+         (first (floor top +line-height+))
+         (last (min (length *lines*) (ceiling (+ top height) +line-height+))))
+    (loop for i from first below last
+          for y = (- (* i +line-height+) top)
+          for baseline = (+ y half-leading ascent)
+          do (let ((number (princ-to-string (1+ i))))
+               (clairn.native-element:native-text
+                (- 44 (clairn.platform:text-width font number 0 (length number)))
+                baseline number font '(#x8a #x8c #x91))
+               (clairn.native-element:native-text 56 baseline (line-text (svref *lines* i))
+                                                  font '(#xd8 #xd8 #xd4))))))
+
+(defun body-view-scroll (view dy)
+  (let* ((most (max 0 (- (* (length *lines*) +line-height+) (body-view-height view))))
+         (top (max 0 (min most (+ (body-view-top view) dy)))))
+    (unless (= top (body-view-top view))
+      (setf (body-view-top view) top)
+      (body-view-changed view))))
+
+(defmethod clairn.native-element:native-event ((view body-view) event)
+  (case (first event)
+    (:wheel (body-view-scroll view (third event)) t)
+    (:text (map nil #'insert-character (second event)) t)
+    (:key
+     (destructuring-bind (name &optional ctrl &rest more) (rest event)
+       (declare (ignore more))
+       (cond ((and ctrl (eq name :p)) (open-palette) t)
+             ((and ctrl (eq name :f)) (search-body "line 9") t)
+             ((eq name :down)
+              (setf *cursor* (cons (min (1- (length *lines*)) (1+ (car *cursor*))) (cdr *cursor*)))
+              t)
+             ((eq name :up) (setf *cursor* (cons (max 0 (1- (car *cursor*))) (cdr *cursor*))) t)
+             ;; (a character comes as :text after its key)
+             ((and (not ctrl) (= (length (symbol-name name)) 1)) t))))
+    ((:mouse-down :mouse-up :mouse-move :focus :blur) t)))
+
+(defun native-body-mounted (node)
+  (let ((view (make-body-view :element node)))
+    (setf *body-view* view)
+    (clairn.native-element:attach-native-element node view)))
+
 (defcomponent body ()
-  (:div :class "body" :tabindex 0 :on-keydown #'body-key
-        :on-mount (lambda (node) (node-call *backend* node "focus"))
-    (loop for line across *lines* for i from 0
-          collect (keyed line (line-view line i)))))
+  (if *native-body*
+      (:div :class "body native-body" :on-mount #'native-body-mounted)
+      (:div :class "body" :tabindex 0 :on-keydown #'body-key
+            :on-mount (lambda (node) (node-call *backend* node "focus"))
+        (loop for line across *lines* for i from 0
+              collect (keyed line (line-view line i))))))
 
 (defcomponent palette ()
   (when *palette-open*
@@ -149,7 +258,11 @@
 
 (defcomponent status ()
   (:footer :class "status"
-    (format nil "Ln ~D, Col ~D" (1+ (car *cursor*)) (1+ (cdr *cursor*)))))
+    (format nil "Ln ~D, Col ~D~@[  |  ~A~]" (1+ (car *cursor*)) (1+ (cdr *cursor*))
+            (case *search*
+              ((nil) nil)
+              (:running "searching...")
+              (t (format nil "~D lines found" *search*))))))
 
 (defcomponent editor ()
   (:div :class "editor"

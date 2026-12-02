@@ -58,6 +58,7 @@
                (:file "bidi")
                (:file "svg-colors")
                (:file "stages")
+               (:file "background")
                (:file "octets")
                (:file "wpt")))
 

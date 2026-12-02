@@ -103,6 +103,19 @@ return every octet the server sends until it closes the connection."
                        (setf *random-state-fallback* (make-random-state t)))))
         (dotimes (i n out) (setf (aref out i) (random 256 state))))))
 
+
+;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
+;;; another thread of the OS while the window goes on drawing frames.
+;;; BACKGROUND-RESULT does not wait: (values done-p result).  An error in
+;;; FUNCTION gives the result NIL.
+;;; (In a page there is no other thread: FUNCTION runs now.)
+
+(defun run-in-background (function)
+  (list (handler-case (funcall function) (error () nil))))
+
+(defun background-result (handle)
+  (values t (first handle)))
+
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."

@@ -142,6 +142,23 @@ return every octet the server sends until it closes the connection."
           (dotimes (i n) (setf (aref out i) (random 256 state)))))
     out))
 
+
+;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
+;;; another thread of the OS while the window goes on drawing frames.
+;;; BACKGROUND-RESULT does not wait: (values done-p result).  An error in
+;;; FUNCTION gives the result NIL.
+
+(defun run-in-background (function)
+  "Start FUNCTION on a thread of its own; the handle of BACKGROUND-RESULT."
+  (sb-thread:make-thread (lambda () (handler-case (funcall function) (error () nil)))
+                         :name "clairn background"))
+
+(defun background-result (handle)
+  "(values done-p result) of the work HANDLE, without waiting."
+  (if (sb-thread:thread-alive-p handle)
+      (values nil nil)
+      (values t (sb-thread:join-thread handle :default nil))))
+
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
