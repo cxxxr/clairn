@@ -417,4 +417,27 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
       (is (> (getf (clairn.browser::page-data page) :paint-only-restyles 0) restyles))
       (is (eq boxes (clairn.browser::page-boxes page)))
       (is (drawn-as-painted-p browser))
+      (is (laid-out-as-whole-p browser))))
+  ;; the ring and a change of the document, in one frame: the change is
+  ;; laid out alone
+  (let* ((browser (partial-browser *lines-sheet*
+                                   (concatenate 'string "<div class=box tabindex=0>"
+                                                (lines-html 30) "</div>")))
+         (box (nth-element browser ".box" 0)))
+    (multiple-value-bind (x y) (clairn.browser::element-center browser box)
+      (clairn.browser:browser-event browser (list :mouse-down x y 1))
+      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
+    (browser-settle browser)
+    (let ((before (partial-count browser))
+          (line (clairn.dom:element-box (nth-element browser ".line" 20))))
+      ;; (as a listener of the key changes the document)
+      (let ((window (clairn.browser:browser-window-of-page browser)))
+        (clairn.script:with-window (window)
+          (clairn.script::keyboard-input window)))
+      (clairn.dom:set-text-content (nth-element browser ".t" 3) "changed")
+      (browser-settle browser)
+      (is (> (partial-count browser) before))
+      ;; (the other lines are not laid out again)
+      (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
+      (is (drawn-as-painted-p browser))
       (is (laid-out-as-whole-p browser)))))

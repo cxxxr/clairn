@@ -973,11 +973,15 @@ them is then put off: one tick a frame.)"
   "When true, a change of styles that needs only painting again (opacity,
 transform) does not lay the page out again: RESTYLE-BOXES-FOR-PAINT.")
 
-(defun paint-only-restyle-possible-p (page)
+(defun paint-only-restyle-possible-p (page &key part-layout-pending)
   "True when the boxes of PAGE are laid out for the styles and the viewport
-that it has, so that changes of styles may be given to them as they are."
+that it has, so that changes of styles may be given to them as they are.
+PART-LAYOUT-PENDING: some parts of them may be still to be laid out again
+(they are laid out with the new styles)."
   (and *paint-only-restyle* (not *verify-incremental-restyle*)
-       (page-boxes page) (not (page-layout-dirty page))
+       (page-boxes page)
+       (or (not (page-layout-dirty page))
+           (and part-layout-pending (part-layout-pending-p page)))
        (equal (getf (page-data page) :laid-out-size)
               (cons (page-width page) (page-height page)))))
 
@@ -1095,7 +1099,9 @@ scripts that change those make the styles be computed again)."
                   (note-time page :style start))))
              ((getf (page-data page) :restyle-roots)
               (let* ((start (clairn.platform:current-time-ms))
-                     (paint-only (paint-only-restyle-possible-p page))
+                     ;; (as the focus ring that a key shows, with what the
+                     ;; key changed in the document)
+                     (paint-only (paint-only-restyle-possible-p page :part-layout-pending t))
                      (clairn.css:*style-changes*
                        (if (or paint-only (part-layout-pending-p page)) '() :none)))
                 (when (restyle-roots page)
