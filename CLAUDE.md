@@ -6,7 +6,7 @@ Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと
 ## 動かし方
 
 ```sh
-scripts/test-sbcl                 # テスト(SBCL)
+scripts/test-sbcl                 # テスト(SBCL。CLAIRN_TEST_JOBS 個のプロセスに分けて並べて動かす。既定 8)
 scripts/test-clysm                # テスト(clysm。~/src/clysm/bin/clysm を使う)
 scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行

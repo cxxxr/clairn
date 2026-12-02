@@ -33,11 +33,14 @@
        (unless (equalp ,e ,v)
          (report-failure ',form (format nil "expected ~S~%    got      ~S" ,e ,v))))))
 
-(defun run-tests (&key (package nil))
-  "Run the tests (those whose name is in PACKAGE, if given).  True if all pass."
-  (let ((*failures* 0) (*checks* 0) (count 0))
+(defun run-tests (&key (package nil) (shard 0) (shards 1))
+  "Run the tests (those whose name is in PACKAGE, if given).  True if all pass.
+With SHARDS above 1, only every SHARDS-th test from the SHARD-th (counting
+from 0): scripts/test-sbcl runs the shards in processes side by side."
+  (let ((*failures* 0) (*checks* 0) (count 0) (index -1))
     (dolist (name (reverse *tests*))
-      (when (or (null package) (eq (symbol-package name) (find-package package)))
+      (when (and (or (null package) (eq (symbol-package name) (find-package package)))
+                 (= (mod (incf index) shards) shard))
         (incf count)
         (let ((*current-test* name))
           (handler-case (funcall name)
