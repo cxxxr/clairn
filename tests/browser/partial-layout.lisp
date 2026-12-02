@@ -441,3 +441,28 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
       (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
       (is (drawn-as-painted-p browser))
       (is (laid-out-as-whole-p browser)))))
+
+(defparameter *editor-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .editor { display: grid; grid-template-columns: 100px 1fr; grid-template-rows: 300px 24px; height: 324px }
+   .main { display: flex; flex-direction: column; min-height: 0 }
+   .lines { flex: 1; overflow: auto }
+   .line { display: flex; white-space: pre; height: 20px }
+   .status { grid-column: 1 / 3 }")
+
+#-(and clysm (not clysm-native))
+(deftest grid-item-whose-width-changes-lays-out-its-grid-only
+  ;; the text of a status bar (an item of the grid) gets longer: the grid
+  ;; is laid out again, its other items are kept
+  (let* ((browser (partial-browser *editor-sheet*
+                                   (concatenate 'string "<div class=editor><nav>tree</nav><div class=main>"
+                                                (lines-html 40)
+                                                "</div><footer class=status>Ln 1, Col 9</footer></div>")))
+         (line (clairn.dom:element-box (nth-element browser ".line" 20)))
+         (before (partial-count browser)))
+    (clairn.dom:set-text-content (nth-element browser ".status" 0) "Ln 1, Col 10 and more")
+    (browser-settle browser)
+    (is (> (partial-count browser) before))
+    (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
+    (is (drawn-as-painted-p browser))
+    (is (laid-out-as-whole-p browser))))

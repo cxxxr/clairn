@@ -2126,11 +2126,12 @@ is laid out within BOX alone and painted with it)."
        (same-margin-p (collapsed-top-margin old cb-width) (collapsed-top-margin new cb-width))
        (eq (empty-block-p old) (empty-block-p new))))
 
-(defun intrinsic-change-harmless-p (old new)
+(defun intrinsic-change-harmless-p (old new &key container-done)
   "NEW has replaced OLD in the box tree: true when the layout around it
 used no intrinsic width that this changes.  The intrinsic widths of the
 ancestors that had them are computed again, up to one that does not
-change."
+change.  CONTAINER-DONE: the container of NEW (a flex or grid item) was
+laid out again with them."
   (when (null (box-min-content old))
     (return-from intrinsic-change-harmless-p t))
   (setf (getf (box-plist new) :intrinsic-used) (getf (box-plist old) :intrinsic-used))
@@ -2145,6 +2146,7 @@ change."
         (ensure-intrinsic box)
         (cond ((and (= min (box-min-content box)) (= max (box-max-content box)))
                (return t))
+              ((and container-done (eq box new)))
               ((getf (box-plist box) :intrinsic-used)
                (return nil)))))))
 
@@ -2506,7 +2508,8 @@ takes its place.  True when done; :OUTER when it does not take its place
          (temporary (make-box :block nil (box-style parent)))
          (forgotten '())
          (moved nil)
-         (container-item nil))
+         (container-item nil)
+         (container-done nil))
     (setf forgotten (forget-box-elements old))
     (build-element temporary element)
     (let ((new (first (box-children temporary))))
@@ -2549,15 +2552,21 @@ takes its place.  True when done; :OUTER when it does not take its place
                    (ensure-intrinsic new)
                    (not (and (= (box-min-content old) (box-min-content new))
                              (= (box-max-content old) (box-max-content new))))))
-        (restore-box-elements forgotten)
-        (return-from relayout-part :outer))
+        (if (and (not (eq (box-kind parent) :block)) (null moved)
+                 (relayout-candidate-p parent) (not (positioned-part-p parent)))
+            ;; (a flex or grid item: its container is laid out again in
+            ;; place, the other items keep their layouts)
+            (setf container-item new
+                  container-done t)
+            (progn (restore-box-elements forgotten)
+                   (return-from relayout-part :outer))))
       (setf (box-y new) (box-y old)
             (box-children parent) (substitute new old (box-children parent)))
       (when moved
         (apply-height-change new moved))
       (when (and container-item (not (relayout-container container-item)))
         (return-from relayout-part nil))
-      (unless (intrinsic-change-harmless-p old new)
+      (unless (intrinsic-change-harmless-p old new :container-done container-done)
         (return-from relayout-part nil))
       (when *focused-field*
         (reveal-focused-field *focused-field*))
@@ -2678,7 +2687,15 @@ laid out again (LAYOUT-DOCUMENT)."
             (unless (positioned-children-change element)
               (return-from relayout-parts (give-up-parts :positioned-children element))))
           (dolist (part parts t)
-            (loop (let ((done (relayout-part part)))
+            (loop (let ((start (and *trace-partial-layout* (clairn.stages:now-ms)))
+                        (done (relayout-part part)))
+                    (when *trace-partial-layout*
+                      (format *error-output* "~&; partial layout of ~A~@[ class=~A~]: ~(~A~) in ~D ms~%"
+                              (box-node part)
+                              (and (element-p (box-node part))
+                                   (clairn.dom:get-attribute (box-node part) "class"))
+                              (if (eq done :outer) :outer (and done t))
+                              (round (- (clairn.stages:now-ms) start))))
                     (cond ((eq done :outer)
                            ;; (the part around it, if any)
                            (setf part (and (box-parent part)

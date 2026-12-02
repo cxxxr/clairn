@@ -69,9 +69,15 @@
                       when (> value 0.5) append (list key value)))))
     (finish-output)))
 
+(defvar *trace* (clairn.platform:getenv "CLAIRN_TRACE_PARTIAL")
+  "When true, where each frame starts is written to *ERROR-OUTPUT* (with
+what the browser writes there).")
+
 (defmacro measure ((name &key (times 10)) &body body)
   `(let ((*frames* '()))
-     (dotimes (i ,times) ,@body)
+     (dotimes (i ,times)
+       (when *trace* (format *error-output* "~&; -- ~A ~D~%" ,name i))
+       ,@body)
      (report ,name *frames*)))
 
 (defun run ()

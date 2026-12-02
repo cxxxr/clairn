@@ -196,7 +196,7 @@ position changed."
          (unless same
            (setf (page-style-dirty page) t)
            (remf (page-data page) :style-dirty-by-roots))
-         (note-layout-dirty page)   ; (laid out again)
+         (note-layout-dirty page nil :prepare)   ; (laid out again)
          (page-flush page))
         (t
          (note-scroll-anchor page)
