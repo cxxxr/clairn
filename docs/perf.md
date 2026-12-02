@@ -33,6 +33,28 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
   `performance.now`(経過時間)。それでも機械が混むと CPU 自体が遅くなる。改善の前後は続けて測って比べる。
 - 単位は ms。数字は 1〜3 割揺れるので、数 % の差は差とみなさない。
 
+## 2026-12-02 エディタの題材の本文をクリックする(SBCL)
+
+`ui-backend/examples/bench.lisp` に「click in the body」(本文の中央とその 40 px 下を交互に、
+:mouse-down と :mouse-up。ダブルクリックにならない)を足した。
+`SDL_VIDEO_DRIVER=offscreen scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp`。
+1 回のクリックは 2 フレーム(押す、離す)。フレームの中央値、ms。
+
+| | フレームの中央値 | 最大 | 内訳 |
+|---|---|---|---|
+| 前 | 1.56〜2.20 | 6.6〜7.8 | app 1.5〜2.1 |
+| 後 | 0.09 | 0.65 | app 0.04、style 0.02 |
+
+- 押したときに、スクロールバーのつまみを押したかを調べる `scroll-container-at` が、ページのすべての箱を
+  再帰で回っていた(プロファイルの 4〜8 割)。クリップしない箱の子孫はその外にはみ出せるので、どこも飛ばせなかった。
+- 箱ごとに「スクロールコンテナが見つかりうる矩形」(`scroll-reach`。クリップする箱は自分の border box、
+  しない箱は子の矩形の和)と、そこに何かのある子だけの一覧を持たせた(:scroll-reach。子が多く上端が下へ
+  並ぶときは上端で二分探索する)。点にある子だけを、明示したスタックでたどる。結果(内側から、同じ順)は前と同じ。
+  sticky の箱は描くたびに動くので親の中のどこにでもあるとみなし、部分のレイアウトと transform の再スタイルで
+  動いた箱は祖先の分を忘れる。
+- 最大の 0.65 ms は最初のクリックで、本文(1 万行)の子の一覧を作る分。行の数を 2000 と 4 万にしても
+  中央値は 0.09 ms のまま(ページの大きさによらない)。
+
 ## 2026-12-02 GPU で描くフレームの CPU 側の時間(SBCL)
 
 上の段階 3 の gpu(ネイティブ版で 2〜3 ms)の中身を調べて減らした。`SDL_VIDEO_DRIVER=offscreen CLAIRN_GPU=1 scripts/bench-editor-frames 7`。
