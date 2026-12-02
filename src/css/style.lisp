@@ -16,7 +16,7 @@
   (:import-from :clairn/css/cascade #:*matched-cache* #:*sibling-matches* #:shared-matching-entries #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
                 #:engine-generation #:engine-root-font-size #:*starting-style* #:*before-change-style* #:ensure-index
                 #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
-                #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
+                #:host-scoped-entries #:assigned-slot-style #:part-entries
                 #:entry< #:cascade-and-compute #:container-conditions-hold-p #:note-container)
   (:import-from :clairn/css/animation #:anim-kind #:anim-pseudo #:element-anims #:cancel-anim
                 #:animated-element-p #:animate-element-style)
