@@ -91,21 +91,30 @@
                          do (setf (aref pixels i) (blend-pixel (aref pixels i) r g b alpha))))))
     canvas))
 
+(defun gradient-axis (angle)
+  "The direction (values dx dy) of a linear gradient at ANGLE degrees (0 =
+to top), rounded to single-float precision as the GPU has it (gpu.lisp):
+a pixel exactly between two stops (stripes at 45deg, where the sine and
+the cosine differ in their last bit) then falls on the same side on both."
+  (let ((radians (* angle (/ pi 180d0))))
+    (values (coerce (coerce (sin radians) 'single-float) 'double-float)
+            (coerce (coerce (- (cos radians)) 'single-float) 'double-float))))
+
 (defun canvas-fill-gradient (canvas x y w h angle stops)
   "A linear gradient at ANGLE degrees (0 = to top, 90 = to right) over the
 rectangle.  STOPS: a list of (position r g b a), positions 0..1 ascending."
   (when (canvas-recording canvas)
     (return-from canvas-fill-gradient (record-op canvas (list 'canvas-fill-gradient x y w h angle stops))))
-  (let* ((pixels (canvas-pixels canvas))
-         (width (canvas-width canvas))
-         (x0 (max (canvas-clip-x0 canvas) (round x)))
-         (y0 (max (canvas-clip-y0 canvas) (round y)))
-         (x1 (min (canvas-clip-x1 canvas) (round (+ x w))))
-         (y1 (min (canvas-clip-y1 canvas) (round (+ y h))))
-         (radians (* angle (/ pi 180d0)))
-         (dx (sin radians)) (dy (- (cos radians)))
-         (length (+ (abs (* w dx)) (abs (* h dy))))
-         (cx (+ x (/ w 2))) (cy (+ y (/ h 2))))
+  (let ((pixels (canvas-pixels canvas))
+        (width (canvas-width canvas))
+        (x0 (max (canvas-clip-x0 canvas) (round x)))
+        (y0 (max (canvas-clip-y0 canvas) (round y)))
+        (x1 (min (canvas-clip-x1 canvas) (round (+ x w))))
+        (y1 (min (canvas-clip-y1 canvas) (round (+ y h))))
+        (dx 0d0) (dy 0d0) (length 0d0)
+        (cx (+ x (/ w 2))) (cy (+ y (/ h 2))))
+    (multiple-value-setq (dx dy) (gradient-axis angle))
+    (setf length (+ (abs (* w dx)) (abs (* h dy))))
     (when (and (< x0 x1) (< y0 y1) stops (plusp length))
       (loop for py from y0 below y1
             do (loop for px from x0 below x1
@@ -932,48 +941,47 @@ number (CANVAS-FILL-GRADIENT-TILES calls it for each pixel)."
               (ecase kind
                 (:linear
                  (destructuring-bind (angle stops repeating) data
-                   (let* ((stops (gradient-stops-vector stops))
-                          (radians (* angle (/ pi 180d0)))
-                          (dx (sin radians)) (dy (- (cos radians)))
-                          (length (+ (abs (* tw dx)) (abs (* th dy)))))
-                     (declare (double-float dx dy length))
-                     (if (and packed
-                              (<= (abs (* dx tw)) (* 1d-9 length)))
-                         ;; a vertical gradient (to bottom: dx is not quite
-                         ;; 0): the same color along a row (the pixels are
-                         ;; given row by row)
-                         (let ((row nil) (row-rgb 0) (row-alpha 0))
-                           (declare (type (unsigned-byte 24) row-rgb)
-                                    (type (integer 0 255) row-alpha))
-                           (lambda (px py)
-                             (declare (fixnum px py))
-                             (let ((u (local (+ px 0.5d0) tx period-x)))
-                               (declare (double-float u))
-                               (when (inside u tw)
-                                 (unless (eql row py)
-                                   (let ((v (local (+ py 0.5d0) ty period-y)))
-                                     (declare (double-float v))
-                                     (setf row nil)
-                                     (when (inside v th)
-                                       (multiple-value-setq (row-rgb row-alpha)
-                                         (multiple-value-bind (r g b a)
-                                             (gradient-stops-color
-                                              stops
-                                              (if (plusp length)
-                                                  (+ 0.5d0 (/ (* (- v (/ th 2)) dy) length))
-                                                  0d0)
-                                              repeating)
-                                           (packed-color r g b a)))
-                                       (setf row py))))
-                                 (and row (values row-rgb row-alpha))))))
-                     (color-lambda (u v)
-                       (gradient-stops-color
-                        stops
-                        (if (plusp length)
-                            (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
-                                        length))
-                            0d0)
-                        repeating))))))
+                   (multiple-value-bind (dx dy) (gradient-axis angle)
+                     (let ((stops (gradient-stops-vector stops))
+                           (length (+ (abs (* tw dx)) (abs (* th dy)))))
+                       (declare (double-float dx dy length))
+                       (if (and packed
+                                (<= (abs (* dx tw)) (* 1d-9 length)))
+                           ;; a vertical gradient (to bottom: dx is not quite
+                           ;; 0): the same color along a row (the pixels are
+                           ;; given row by row)
+                           (let ((row nil) (row-rgb 0) (row-alpha 0))
+                             (declare (type (unsigned-byte 24) row-rgb)
+                                      (type (integer 0 255) row-alpha))
+                             (lambda (px py)
+                               (declare (fixnum px py))
+                               (let ((u (local (+ px 0.5d0) tx period-x)))
+                                 (declare (double-float u))
+                                 (when (inside u tw)
+                                   (unless (eql row py)
+                                     (let ((v (local (+ py 0.5d0) ty period-y)))
+                                       (declare (double-float v))
+                                       (setf row nil)
+                                       (when (inside v th)
+                                         (multiple-value-setq (row-rgb row-alpha)
+                                           (multiple-value-bind (r g b a)
+                                               (gradient-stops-color
+                                                stops
+                                                (if (plusp length)
+                                                    (+ 0.5d0 (/ (* (- v (/ th 2)) dy) length))
+                                                    0d0)
+                                                repeating)
+                                             (packed-color r g b a)))
+                                         (setf row py))))
+                                   (and row (values row-rgb row-alpha))))))
+                       (color-lambda (u v)
+                         (gradient-stops-color
+                          stops
+                          (if (plusp length)
+                              (+ 0.5d0 (/ (+ (* (- u (/ tw 2)) dx) (* (- v (/ th 2)) dy))
+                                          length))
+                              0d0)
+                          repeating)))))))
                 (:radial
                  (destructuring-bind (cx cy rx ry stops repeating) data
                    (let ((stops (gradient-stops-vector stops))

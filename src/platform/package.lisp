@@ -27,6 +27,7 @@
            #:canvas-draw-transformed #:canvas-coverage
            #:canvas-start-recording #:canvas-stop-recording #:canvas-replay-recording
            #:make-gpu #:gpu-available-p #:gpu-render-to-canvas #:gpu-render-recording #:gpu-render-offscreen #:gpu-window-p
+           #:*gpu-fallbacks*
            #:image-rgba-octets #:make-image-from-rgba
            #:decode-svg #:svg-use-supported-p #:svg-text-supported-p
            #:svg-marker-supported-p #:svg-image-supported-p #:svg-clip-supported-p
