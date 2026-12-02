@@ -71,7 +71,12 @@ content box of ELEMENT."
   (let* ((page (browser-page browser))
          (element (and page (getf (page-data page) :native-focus))))
     (if (and element (clairn.dom:connected-p element)
-             (clairn.native-element:native-element-p element))
+             (clairn.native-element:native-element-p element)
+             ;; (an element of the page focused since, as a field that a
+             ;; script focused, takes the keys)
+             (let ((focused (and page (clairn.script:focused-element
+                                       (browser-window-of-page browser)))))
+               (or (null focused) (eq (native-element-at focused) element))))
         element
         (progn (when page (remf (page-data page) :native-focus))
                nil))))

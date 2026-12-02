@@ -1,0 +1,30 @@
+/* contacts-theme.css — another look for clysm's address book
+   (~/src/clysm/examples/contacts), with CSS only: the custom properties of
+   ui.css, and a few rules of its own.  Given at run time:
+
+     CLAIRN_UI_CSS=ui-backend/examples/contacts-theme.css build/contacts
+
+   (the window takes the file again when it is saved). */
+
+:root {
+  --ui-font: 14px/1.5 "Noto Serif CJK JP", "Noto Serif CJK TC", serif;
+  --ui-bg: #f3ece0;
+  --ui-surface: #fffaf2;
+  --ui-fg: #3b2a1e;
+  --ui-muted: #8a7462;
+  --ui-line: #dccbb4;
+  --ui-hover: rgba(180, 83, 42, .08);
+  --ui-accent: #b4532a;
+  --ui-accent-fg: #fffaf2;
+  --ui-selected: #f1d9c6;
+  --ui-radius: 2px;
+  --ui-gap: 10px;
+  --ui-control-height: 30px;
+  --ui-shadow: 0 10px 30px rgba(59, 42, 30, .25);
+}
+
+.ui-tab.selected { border-bottom-width: 3px; }
+.ui-push-button { text-transform: none; letter-spacing: .04em; }
+.ui-list-panel .ui-item.selected,
+.ui-tree-view .ui-item.selected { box-shadow: inset 3px 0 0 var(--ui-accent); }
+.ui-title-pane.nobody { font-size: 20px; font-style: italic; color: var(--ui-muted); }

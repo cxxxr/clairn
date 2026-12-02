@@ -8,7 +8,8 @@
   (:import-from :clairn/css/selector #:dir-attribute-state #:element-directionality)
   (:import-from :clairn/css/values #:make-dim #:make-pct #:color #:make-color #:keyword-of
                 #:*named-colors* #:parse-hex-color #:resolve-css-url)
-  (:import-from :clairn/css/properties #:prop-name #:find-prop #:p-font-family #:parse-longhand)
+  (:import-from :clairn/css/properties #:prop-name #:find-prop #:p-font-family #:parse-longhand
+                #:parse-property-value)
   (:export #:*ua-stylesheet-source* #:*noscript-source* #:*json-document-source*
            #:json-mime-type-p #:*quirks-stylesheet-source* #:presentational-hints))
 (in-package :clairn/css/ua)
@@ -304,22 +305,21 @@ ELEMENT."
     (return-from presentational-hints
       (let ((hints '()))
         (flet ((add (name value)
-                 (when value (push (cons (find-prop name) value) hints))))
+                 (when value (push (cons (find-prop name) value) hints)))
+               (add-attribute (name text)
+                 ;; (as a declaration: var() in it is substituted, as Chrome does)
+                 (dolist (pair (parse-property-value name (component-values-from-string text)))
+                   (push pair hints))))
           ;; SVG presentation attributes that matter to us
           (let ((fill (clairn.dom:get-attribute element "fill"))
                 (stroke (clairn.dom:get-attribute element "stroke"))
                 (opacity (clairn.dom:get-attribute element "opacity"))
                 (width (clairn.dom:get-attribute element "width"))
                 (height (clairn.dom:get-attribute element "height")))
-            (when fill
-              (add "fill" (parse-longhand "fill" (split-on-ws (component-values-from-string fill)))))
-            (when stroke
-              (add "stroke" (parse-longhand "stroke"
-                                            (split-on-ws (component-values-from-string stroke)))))
-            (when opacity
-              ;; (the opacity of the box of an <svg>)
-              (add "opacity" (parse-longhand "opacity"
-                                             (split-on-ws (component-values-from-string opacity)))))
+            (when fill (add-attribute "fill" fill))
+            (when stroke (add-attribute "stroke" stroke))
+            ;; (the opacity of the box of an <svg> too)
+            (when opacity (add-attribute "opacity" opacity))
             (when (string= (clairn.dom:element-local-name element) "svg")
               ;; (the document element of an SVG document fills the
               ;; viewport: its width and height default to 100%)

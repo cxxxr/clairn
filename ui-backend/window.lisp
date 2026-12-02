@@ -28,7 +28,7 @@
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
            #:install-application #:install-sheets #:run-installed-application #:*installed-application*
-           #:print-rects))
+           #:print-rects #:poll-while))
 
 (in-package :clairn-ui/window)
 
@@ -45,7 +45,7 @@
   "The look of the panes of clysm's ui (ui/ui.css).")
 
 (defparameter *base-css*
-  "html, body { margin: 0; height: 100%; }
+  "html, body, #app { margin: 0; height: 100%; }
 body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
   "What the page of an application has besides ui.css.")
 
@@ -141,6 +141,30 @@ when the page changed."
                 (format nil "~{~A~%~}" (reverse (application-log-lines application)))))
         (error (e) (format *error-output* "~&; cannot write ~A: ~A~%" log e))))))
 
+(defvar *pollers* '()
+  "Functions called before each frame (POLL-WHILE).")
+
+(defun poll-while (function &optional (interval 16))
+  "Call FUNCTION before frames, every INTERVAL ms at least, and ask the
+window for frames (ticks) while it returns true: for the result of work in
+the background (clairn.platform:run-in-background), which FUNCTION takes
+into the state of the interface when it is done (and then returns NIL)."
+  (push (list function interval 0) *pollers*)
+  (clairn.platform:schedule-tick interval))
+
+(defun run-pollers ()
+  (when *pollers*
+    (let ((now (clairn.platform:current-time-ms)))
+      (setf *pollers*
+            (remove-if-not (lambda (poller)
+                             (destructuring-bind (function interval last) poller
+                               (or (< (- now last) interval)
+                                   (progn (setf (third poller) now)
+                                          (funcall function)))))
+                           *pollers*)))
+    (when *pollers*
+      (clairn.platform:schedule-tick (reduce #'min (mapcar #'second *pollers*))))))
+
 (defun application-event (application event &optional canvas)
   "Handle EVENT (as the window gives it: (:mouse-down x y button), (:key
 name ctrl alt shift), (:text string), (:resize w h), (:tick)...) as one
@@ -154,6 +178,8 @@ and the FRAME."
             (with-application (application)
               (let ((app-start (clairn.stages:now-ms))
                     (result (case (first event)
+                              (:tick (run-pollers)
+                               (browser-page-event browser event))
                               (:resize (browser-resize browser (second event) (third event))
                                t)
                               (t (browser-page-event browser event)))))
@@ -208,6 +234,8 @@ closed.  The APPLICATION."
           (application-draw application canvas)
           (let ((new-title (backend-take-title (application-backend application))))
             (clairn.platform:set-window-title (or new-title title)))
+          ;; (the ticks of what polls: asked before the window was open)
+          (when *pollers* (clairn.platform:schedule-tick 16))
           t)
          ((eq (first event) :quit) :quit)
          (t
@@ -246,13 +274,54 @@ closed.  The APPLICATION."
       (read-sequence octets in)
       (clairn.encoding:decode-utf8 octets))))
 
+;;; The user's style sheets: CLAIRN_UI_CSS names CSS files (separated by
+;;; colons), read when the program starts, after its own sheets (they
+;;; override them), and read again when one is saved: the look of an
+;;; application is changed as it runs.
+
+(defvar *user-css* '() "(path write-date) of the user's style sheets.")
+
+(defun user-css-paths ()
+  (let ((value (clairn.platform:getenv "CLAIRN_UI_CSS")) (paths '()) (start 0))
+    (when (and value (plusp (length value)))
+      (loop for end = (or (position #\: value :start start) (length value))
+            do (when (> end start) (push (subseq value start end) paths))
+               (setf start (1+ end))
+            while (< start (length value))))
+    (nreverse paths)))
+
+(defun file-date (path)
+  "The write date of the file PATH, or NIL when there is none."
+  (handler-case (file-write-date path) (file-error () nil)))
+
+(defun read-user-css ()
+  (setf *user-css* (mapcar (lambda (path) (list path (file-date path)))
+                           (user-css-paths)))
+  (loop for (path) in *user-css*
+        for text = (handler-case (read-css-file path) (file-error () nil))
+        when text collect text))
+
+(defun user-css-changed-p ()
+  (loop for (path date) in *user-css*
+        thereis (not (eql date (file-date path)))))
+
+(defun set-sheets-with-user-css (application sheets)
+  "SHEETS, and the user's after them; watched while the window is open."
+  (set-application-sheets application (append sheets (read-user-css)))
+  (when *user-css*
+    (poll-while (lambda ()
+                  (when (user-css-changed-p)
+                    (set-application-sheets application (append sheets (read-user-css))))
+                  t)
+                500)))
+
 (defmacro install-sheets (&rest css-files)
   "Give the application of the program (INSTALL-APPLICATION) the style
 sheets of CSS-FILES (paths, read when this form is compiled): before the
 forms of the program, as a page has its style sheets before its scripts
 run (a program measures what it mounted as it starts)."
-  `(set-application-sheets (install-application)
-                           (list ,@(mapcar #'read-css-file css-files))))
+  `(set-sheets-with-user-css (install-application)
+                             (list ,@(mapcar #'read-css-file css-files))))
 
 (defmacro run-installed-application (&key (title "") (width 1024) (height 768) css-files main)
   "Open the window of the application of the program (INSTALL-APPLICATION)

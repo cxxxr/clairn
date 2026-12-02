@@ -246,6 +246,18 @@
     (is-equal "1px" (cv d "b" "padding-left"))
     (is-equal "auto" (cv d "b" "height"))))
 
+(deftest svg-presentation-attributes-take-variables
+  ;; fill="var(--a)": as a declaration, var() substituted (as Chrome does);
+  ;; an unknown variable makes it invalid at computed-value time
+  (let ((d (styled "<!doctype html><svg><rect id=r fill='var(--a)' opacity='0.25'/>
+                    <circle id=c stroke='var(--b, #00ff00)' fill='var(--none)'/><rect id=p fill='red'/></svg>"
+                   :css ":root { --a: #b4532a }")))
+    (is-equal "rgb(180, 83, 42)" (cv d "r" "fill"))
+    (is-equal "0.25" (cv d "r" "opacity"))
+    (is-equal "rgb(0, 255, 0)" (cv d "c" "stroke"))
+    (is-equal "rgb(0, 0, 0)" (cv d "c" "fill"))
+    (is-equal "rgb(255, 0, 0)" (cv d "p" "fill"))))
+
 ;; env(): Chrome on a desktop defines the safe area insets as 0px (so the
 ;; fallback is not used); an unknown name takes the fallback, or is invalid.
 (deftest cascade-env-variables

@@ -184,6 +184,23 @@
     (browser-event browser (list :text "z"))
     (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
 
+(deftest native-element-loses-the-keys-to-a-focused-field
+  ;; (a field that the program focuses, as the input of a palette that a
+  ;; key in the native element opened, takes the keys)
+  (let* ((browser (native-browser *sheet* "<div id=n></div><input id=field>"))
+         (element (by-id browser "n"))
+         (swatch (make-swatch :take t)))
+    (attach-native-element element swatch)
+    (browser-settle browser)
+    (browser-event browser (list :mouse-down 30 40 1))
+    (browser-event browser (list :mouse-up 30 40 1))
+    (is (eq element (native-focused-element browser)))
+    (let ((clairn.script::*window* (browser-window-of-page browser)))
+      (clairn.script::focus-element-1 (by-id browser "field")))
+    (is (null (native-focused-element browser)))
+    (browser-event browser (list :text "z"))
+    (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
+
 #-(and clysm (not clysm-native))
 (deftest native-element-events-not-taken-go-on
   ;; (an object that does not take an event: the page gets it, its
