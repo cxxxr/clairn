@@ -1347,6 +1347,12 @@ bullet is 1px in it)."
          (cw (box-content-width box))
          (ch (box-content-height box))
          (image (box-image box)))
+    (when (and (null (box-pseudo box)) (clairn.native-element:native-element-p (box-node box)))
+      ;; a native element: the items of its object, in its content box
+      (when (visible-p style)
+        (clairn.native-element:paint-native-element
+         (box-node box) cx cy cw ch (lambda (item) (vector-push-extend item *items*))))
+      (return-from paint-replaced nil))
     ;; (what a canvas, a video or a frame shows changes by itself: not kept)
     (when (and (clairn.dom:element-p (box-node box))
                (member (clairn.dom:element-local-name (box-node box))

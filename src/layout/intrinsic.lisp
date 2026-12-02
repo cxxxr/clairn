@@ -217,6 +217,13 @@ ratio, and a natural size of 0 in the contained axes."
   (let ((node (box-node box))
         (image (box-image box)))
     (cond
+      ((clairn.native-element:native-element-p node)
+       ;; (the size that its object says it has, if any)
+       (multiple-value-bind (w h)
+           (clairn.native-element:native-intrinsic-size (clairn.native-element:native-object node))
+         (let ((w (and (realp w) (coerce w 'double-float)))
+               (h (and (realp h) (coerce h 'double-float))))
+           (values w h (and w h (plusp h) (/ w h))))))
       (image
        (let* ((density (getf (box-plist box) :image-density 1d0))
               (w (/ (coerce (clairn.platform:image-width image) 'double-float) density))

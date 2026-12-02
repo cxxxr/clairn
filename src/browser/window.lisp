@@ -2557,6 +2557,11 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
       ;; (from here on positions are those of the view: see VIEW-POINT)
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
         (setf event (list* (first event) x y (nthcdr 3 event)))))
+    ;; (the native elements get theirs first: native.lisp)
+    (multiple-value-bind (taken rest) (native-page-event browser event)
+      (when taken
+        (return-from browser-page-event t))
+      (setf event rest))
     (case (first event)
       (:init t)
       (:tick

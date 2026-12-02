@@ -195,7 +195,7 @@
 
 (defsystem "clairn/layout"
   :description "The box tree and layout"
-  :depends-on ("clairn/core" "clairn/css")
+  :depends-on ("clairn/core" "clairn/css" "clairn/native-element")
   :pathname "src/layout/"
   :serial t
   :components ((:file "box")
@@ -214,7 +214,7 @@
 
 (defsystem "clairn/paint"
   :description "Display lists"
-  :depends-on ("clairn/core" "clairn/css" "clairn/layout")
+  :depends-on ("clairn/core" "clairn/css" "clairn/layout" "clairn/native-element")
   :pathname "src/paint/"
   :serial t
   :components ((:file "paint") (:file "gradient-color")))
@@ -289,6 +289,7 @@
                              (:file "embedder")
                              (:file "window")
                              (:file "document")
+                             (:file "native")
                              (:file "fonts")
                              (:file "media")
                              (:file "svg-text")
@@ -323,6 +324,7 @@
                (:file "quirks")
                (:file "has-restyle")
                (:file "lisp-document")
+               (:file "native-element")
                (:file "partial-layout")
                (:file "gpu" :if-feature (:or :sbcl :clysm-native))))
 

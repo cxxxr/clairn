@@ -50,7 +50,8 @@ restyled stay in it until then)."
        (member (element-local-name node) names :test #'string=)))
 
 (defun replaced-element-p (element)
-  (or (html-element-named element "img" "video" "iframe" "embed" "object" "audio")
+  (or (clairn.native-element:native-element-p element)  ; (docs/gui-engine.md 5.6)
+      (html-element-named element "img" "video" "iframe" "embed" "object" "audio")
       ;; (when scripting is disabled a canvas is its fallback content, as
       ;; Chrome: an ordinary element)
       (and (html-element-named element "canvas")

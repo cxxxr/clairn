@@ -1317,6 +1317,7 @@ out again (a few times at most)."
     (layout-page-1 page)))
 
 (defun layout-page-1 (page)
+  (install-native-hook page)            ; (native.lisp)
   (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
          (engine (page-engine page))
          (nodes (getf (page-data page) :layout-dirty-nodes))

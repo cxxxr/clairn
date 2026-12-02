@@ -204,6 +204,27 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 - エディタの本文、デザインのキャンバス、大きな表はこの上に作る。
 - Figma のオートレイアウトはほぼ flexbox なので、デザインする文書の中身のレイアウトにも Clairn の flex と grid を使える。
 
+作ったもの(2026-12-02、`src/native-element.lisp`、`src/browser/native.lisp`、テストは `tests/browser/native-element.lisp`):
+
+- `(attach-native-element element object)` で要素をネイティブの要素にする(`detach-native-element` で戻す)。
+  オブジェクトは何でもよく、総称関数 `native-paint`、`native-intrinsic-size`、`native-event` のメソッドを定義する。
+- レイアウトでは置換要素(`<img>` と同じ)になり、子は描かない。CSS の width と height が決めないところは
+  `(native-intrinsic-size object)` が返す `(values w h)` を使う(NIL なら 300×150)。
+- `(native-paint object width height)` は内容の箱の大きさを受け取り、`native-rect`、`native-rrect`、`native-border`、
+  `native-text`(`native-font` か `native-element-font` のフォントで書き、幅を返す)、`native-image`、`native-clip`、
+  `native-item`(任意の項目)で、内容の箱の左上を原点とする座標の項目を出す。項目はページの表示リストに
+  `:clip` と `:origin` で囲んで入るので、内容の箱の外は切られ、あとに描くもの(位置指定したポップアップ)が上に重なる。
+- 項目は要素ごとに保存し、大きさが変わらないかぎり使い回す。`(native-invalidate element)` は描き直しだけを求め、
+  レイアウトはしない。周りの箱は保存した項目(`:paint-kept`)をそのまま使う。
+  `(native-size-changed element)` は `native-intrinsic-size` が変わったことを伝え、その部分だけをレイアウトし直す。
+  ブラウザにはドキュメントの plist の `:native-hook` を通して伝わる(レイアウトのたびにブラウザが入れる)。
+- イベントはページが扱う前にオブジェクトへ渡り、`native-event` が真を返すとページは何もしない。
+  形は `(:mouse-down x y button count ctrl shift alt meta)`、`(:mouse-up x y button ctrl shift alt meta)`、`(:mouse-move x y)`、
+  `(:wheel dx dy x y)`、`(:key name ctrl alt shift)`、`(:text string)`、`(:focus)`、`(:blur)` で、x と y は内容の箱の座標。
+  当たり判定はページと同じ(上に重なる要素があればそちらに行く)。押すとキーのフォーカスを得て(`native-focused-element`)、
+  ほかを押すと失う。押しているあいだの移動と離すのは、外に出てもその要素に行く。
+- まだないもの: アクセシビリティ、IME の変換中の文字、カーソルの形、要素ごとの層(GPU のテクスチャ)。clysm では試していない。
+
 ### 5.7 裏で動く処理
 
 Zed も画面の更新は 1 つのスレッドで行い、構文解析、検索、LSP、ファイルの読み書きを裏のスレッドで行う。
