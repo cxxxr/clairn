@@ -4,7 +4,12 @@
 ;;;; for clysm: its MOP and its Gray streams are SBCL's here.
 
 (load (merge-pathnames "sbcl-load.lisp" *load-truename*))
-(push (merge-pathnames "src/clysm/ui/" (user-homedir-pathname)) asdf:*central-registry*)
+;; (CLYSM_UI: another directory of clysm's ui, as a branch's)
+(push (let ((dir (sb-ext:posix-getenv "CLYSM_UI")))
+        (if (and dir (plusp (length dir)))
+            (pathname (if (char= (char dir (1- (length dir))) #\/) dir (concatenate 'string dir "/")))
+            (merge-pathnames "src/clysm/ui/" (user-homedir-pathname))))
+      asdf:*central-registry*)
 (sb-ext:without-package-locks
   (unless (find-package "CLYSM-MOP")
     (rename-package "SB-MOP" "SB-MOP" (list* "CLYSM-MOP" (package-nicknames "SB-MOP"))))

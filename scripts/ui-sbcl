@@ -5,7 +5,8 @@
 # --main: the form that runs in place of opening the window (a measurement:
 #   scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css \
 #     ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp)
-# The files are compiled into $TMPDIR/clairn-ui-sbcl (or /var/tmp).
+# The files are compiled into $TMPDIR/clairn-ui-sbcl (or /var/tmp).  CLYSM_UI: the
+# directory of clysm's ui to use (default ~/src/clysm/ui).
 here=$(cd "$(dirname "$0")" && pwd)
 main=nil
 [ "$1" = "--main" ] && { main=$2; shift 2; }
