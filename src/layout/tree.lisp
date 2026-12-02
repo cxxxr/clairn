@@ -652,6 +652,66 @@ shadow tree, the children of the host that are assigned to it."
            (finish-children slot)))
         (open (build-child-nodes box rest))))))
 
+;;; ---- content-visibility (CSS Containment 2)
+;;;
+;;; An element with content-visibility: hidden, or auto while it is not
+;;; relevant to the user (content-visibility.lisp), keeps its box but not
+;;; the boxes of its contents (nor its ::before, ::after and marker): it is
+;;; laid out as size-contained (:CV-SKIPPED in the plist of its box,
+;;; SIZE-CONTAINED-P), its size that of contain-intrinsic-size.  The
+;;; elements with auto are kept in a table on their document, which the
+;;; relevance pass goes through.
+
+(defvar *cv-forced* '()
+  "The elements with content-visibility: auto whose contents are built even
+though they are skipped (to answer a script that asks for their layout:
+FORCED-ELEMENT-RECT).")
+
+(defvar *cv-stacking* t
+  "NIL to ask whether a box makes a stacking context for another reason
+than its content-visibility.")
+
+(defun cv-contained-p (style)
+  "True when the content-visibility of STYLE gives layout and paint
+containment."
+  (not (eq (sref style +content-visibility+) :visible)))
+
+(defun cv-auto-elements (document &optional create)
+  "The table of the elements of DOCUMENT that were seen with
+content-visibility: auto, or NIL."
+  (let ((plist (clairn.dom:node-plist document)))
+    (or (getf plist :cv-auto-elements)
+        (and create
+             (setf (getf (clairn.dom:node-plist document) :cv-auto-elements)
+                   (make-hash-table :test 'eq))))))
+
+(defun cv-skip-contents-p (element style kind)
+  "True when the contents of ELEMENT (with STYLE, its box of KIND) are
+skipped for content-visibility."
+  (let ((cv (sref style +content-visibility+)))
+    ;; (contain-intrinsic-size: auto: its size is remembered whatever its
+    ;; content-visibility, by JUDGE-CONTENT-VISIBILITY)
+    (when (and (eq cv :visible)
+               (or (consp (sref style +contain-intrinsic-width+))
+                   (consp (sref style +contain-intrinsic-height+))))
+      (let ((document (clairn.dom:node-document element)))
+        (when document
+          (setf (gethash element (cv-auto-elements document t)) t))))
+    (and (not (eq cv :visible))
+         (member kind '(:block :inline-block :flex :inline-flex :grid :inline-grid))
+         (case cv
+           (:hidden t)
+           (:auto
+            (let ((document (clairn.dom:node-document element)))
+              (when document
+                (setf (gethash element (cv-auto-elements document t)) t)))
+            ;; (not yet judged: skipped, as Chrome starts.  No longer
+            ;; relevant but laid out with its contents, and nothing in it
+            ;; changed since: its layout is kept, as Chrome)
+            (let ((plist (clairn.dom:node-plist element)))
+              (not (or (eq (getf plist :cv-state) :relevant)
+                       (getf plist :cv-kept)))))))))
+
 (defvar *top-layer* '()
   "The elements of the top layer of the document being laid out: their
 boxes are children of the viewport, not of their parents' boxes.")
@@ -827,6 +887,11 @@ to PARENT."
                (if plain nil (form-control-text element))
             (let* ((kind (display-kind display))
                    (box (make-box kind element style))
+                   ;; content-visibility: its contents not rendered (hidden,
+                   ;; or auto and not relevant to the user)
+                   (skip (and (not control-text) (cv-skip-contents-p element style kind)))
+                   ;; (its contents built anyway: a script asked for their layout)
+                   (contents (or (not skip) (member element *cv-forced*)))
                    ;; the style of the text: that of ::placeholder for the placeholder
                    (text-style (anonymous-style
                                 (or (and placeholder (plusp (length control-text))
@@ -835,8 +900,9 @@ to PARENT."
                                     style))))
              (setf (element-box element) box)
              (add-child parent box)
+             (when skip (setf (getf (box-plist box) :cv-skipped) t))
              ;; the marker of a list item
-             (when (eq display :list-item)
+             (when (and (eq display :list-item) contents)
                (let ((marker-style (or (and (getf (clairn.dom:node-plist element)
                                                    :pseudo-entries)
                                              (pseudo-style *engine* element :marker))
@@ -921,6 +987,7 @@ to PARENT."
                     (let ((width (+ (fceiling (- widest 1d-7)) 16d0)))
                       (setf (box-min-content box) width
                             (box-max-content box) width)))))
+               ((not contents))
                (t
                 (let ((rows (and (not plain) (listbox-rows element))))
                   (when rows (setf (getf (box-plist box) :listbox-rows) rows)))

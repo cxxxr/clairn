@@ -326,6 +326,7 @@ host, when TARGET is inside a shadow tree that AGAINST is not in)."
 (define-event-interface "AnimationEvent" "Event"
   ("animationName" :str "") ("elapsedTime" :num 0) ("pseudoElement" :str ""))
 (define-event-interface "ToggleEvent" "Event" ("oldState" :str "") ("newState" :str ""))
+(define-event-interface "ContentVisibilityAutoStateChangeEvent" "Event" ("skipped" :bool nil))
 (define-event-interface "BeforeUnloadEvent" "Event")
 (define-event-interface "ClipboardEvent" "Event" ("clipboardData" :any :null))
 (define-event-interface "MediaQueryListEvent" "Event" ("media" :str "") ("matches" :bool nil))

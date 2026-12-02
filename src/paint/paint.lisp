@@ -1653,33 +1653,47 @@ box of *LATER-SCROLLBARS* clips, that box's thumb, over them."
             (if entry
                 (setf (cdr entry) placement)
                 (push (cons (first clip) placement) last))))))
-    (loop for layer in layers
-          for placement in placements
-          do (destructuring-bind (dx dy clips) placement
-               (let ((ends (mapcar (lambda (clip)
-                                     (destructuring-bind (clipper cx cy) clip
-                                       (emit-clip clipper (+ x cx) (+ y cy))))
-                                   clips)))
-                 (let ((*layer-piece* (and (consp layer) layer))
-                       (box (layer-box layer))
-                       (px (+ x dx)) (py (+ y dy)) (untransforms '()))
-                   ;; (a layer of the 3D space of a box in CONTEXT's: through
-                   ;; the transforms of the boxes between)
-                   (do ((chain (layer-3d-chain box context) (rest chain)))
-                       ((null chain))
-                     (push (emit-box-transform (first chain) px py) untransforms)
-                     (multiple-value-bind (ex ey)
-                         (layer-placement (or (second chain) box) (first chain))
-                       (incf px ex) (incf py ey)))
-                   (paint-atomic box px py)
-                   (dolist (end untransforms)
-                     (when end (emit end))))
-                 (loop for (clipper cx cy) in (reverse clips)
-                       for end in (reverse ends)
-                       do (when (eq (cdr (assoc clipper last)) placement)
+    ;; (the clips of consecutive layers that the same boxes clip stay open
+    ;; for all of them: OPEN, the clips (clipper cx cy) open, innermost first,
+    ;; with the items that end them; a list of thousands of stacking contexts
+    ;; in a box with rounded corners would push a layer for each otherwise)
+    (let ((open '()) (previous nil))
+      (flet ((close-to (depth)
+               ;; end the open clips but the outermost DEPTH, after the
+               ;; layer of PREVIOUS (the last one each clipped)
+               (loop while (> (length open) depth)
+                     do (destructuring-bind ((clipper cx cy) . end) (pop open)
+                          (when (eq (cdr (assoc clipper last)) previous)
                             (paint-scrollbar clipper (+ x cx) (+ y cy)
                                              (nth-value 1 (box-scroll-offset clipper))))
-                          (emit end)))))))
+                          (emit end)))))
+        (loop for layer in layers
+              for placement in placements
+              do (destructuring-bind (dx dy clips) placement
+                   (let ((depth (loop for clip in clips
+                                      for (old) in (reverse open)
+                                      while (equal clip old)
+                                      count t)))
+                     (close-to depth)
+                     (dolist (clip (nthcdr depth clips))
+                       (destructuring-bind (clipper cx cy) clip
+                         (push (cons clip (emit-clip clipper (+ x cx) (+ y cy))) open))))
+                   (let ((*layer-piece* (and (consp layer) layer))
+                         (box (layer-box layer))
+                         (px (+ x dx)) (py (+ y dy)) (untransforms '()))
+                     ;; (a layer of the 3D space of a box in CONTEXT's: through
+                     ;; the transforms of the boxes between)
+                     (do ((chain (layer-3d-chain box context) (rest chain)))
+                         ((null chain))
+                       (push (emit-box-transform (first chain) px py) untransforms)
+                       (multiple-value-bind (ex ey)
+                           (layer-placement (or (second chain) box) (first chain))
+                         (incf px ex) (incf py ey)))
+                     (paint-atomic box px py)
+                     (dolist (end untransforms)
+                       (when end (emit end)))))
+                 (setf previous placement))
+        (close-to 0)))))
 
 (defun emit-box-transform (box x y)
   "Emit the item that transforms what follows as the transform of BOX

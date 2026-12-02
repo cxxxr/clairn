@@ -103,7 +103,9 @@ order, but for a flex or grid container order-modified document order
              (raw-mentions-p (sref style +will-change+)
                              '(:transform :opacity :filter :translate :rotate :scale :z-index
                                :isolation))
-             (raw-mentions-p (sref style +contain+) '(:paint :layout :strict :content))))))))
+             (raw-mentions-p (sref style +contain+) '(:paint :layout :strict :content))
+             ;; (content-visibility: hidden and auto contain paint)
+             (and *cv-stacking* (cv-contained-p style))))))))
 
 (defun layered-box-p (box)
   "True when BOX is painted with the layers of a stacking context: it is

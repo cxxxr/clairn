@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>content-visibility-intrinsic</title>
+<!-- contain-intrinsic-size on skipped elements (far below the viewport)
+     and on relevant ones (where it does nothing) -->
+<style>
+body { margin: 8px; font: 16px/20px sans-serif; }
+.c { content-visibility: auto; background: #eef; margin-bottom: 4px; padding: 3px; border: 2px solid #99c; }
+.c > div { height: 40px; width: 120px; background: #9c9; }
+.spacer { height: 2000px; }
+.flex { display: flex; gap: 6px; align-items: flex-start; }
+.grid { display: grid; grid-template-columns: auto auto 1fr; gap: 6px; }
+</style></head><body>
+<!-- relevant: laid out with their contents -->
+<div class="c" id="r1" style="contain-intrinsic-size: 300px 10px"><div></div></div>
+<div class="c" id="r2" style="contain-intrinsic-size: auto 10px; display: inline-block"><div></div></div>
+<div class="c" id="r3" style="display: inline-block"><div></div></div>
+<div class="spacer"></div>
+<!-- skipped -->
+<div class="c" id="s1"><div></div></div>
+<div class="c" id="s2" style="contain-intrinsic-size: 50px"><div></div></div>
+<div class="c" id="s3" style="contain-intrinsic-size: 200px 70px"><div></div></div>
+<div class="c" id="s4" style="contain-intrinsic-size: auto 33px"><div></div></div>
+<div class="c" id="s5" style="contain-intrinsic-size: auto 100px auto 25px; display: inline-block"><div></div></div>
+<div class="c" id="s6" style="contain-intrinsic-width: 80px; contain-intrinsic-height: 45px; display: inline-block"><div></div></div>
+<div class="c" id="s7" style="contain-intrinsic-height: 12px; float: left"><div></div></div>
+<div class="c" id="s8" style="contain-intrinsic-size: none 22px; display: inline-flex"><div></div></div>
+<div style="clear: both"></div>
+<div class="flex">
+  <div class="c" id="s9" style="contain-intrinsic-size: 90px 30px"><div></div></div>
+  <div class="c" id="s10" style="contain-intrinsic-size: auto 40px auto 60px; flex: 1"><div></div></div>
+  <div class="c" id="s11"><div></div></div>
+</div>
+<div class="grid">
+  <div class="c" id="s12" style="contain-intrinsic-size: 70px 20px"><div></div></div>
+  <div class="c" id="s13" style="contain-intrinsic-size: 0px 0px"><div></div></div>
+  <div class="c" id="s14" style="contain-intrinsic-size: 10px 80px; display: grid"><div></div></div>
+</div>
+<div class="c" id="s15" style="contain-intrinsic-size: 100px 30px; width: 300px; height: 15px"><div></div></div>
+<div class="c" id="s16" style="contain-intrinsic-size: 100px 30px; min-height: 50px; box-sizing: border-box"><div></div></div>
+<ul class="c" id="s17" style="contain-intrinsic-size: auto 18px"><li>a</li><li>b</li></ul>
+</body></html>

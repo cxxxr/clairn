@@ -10,7 +10,7 @@
            #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
            #:page-display-list #:paint-page #:element-image-url
            #:page-window #:page-loop #:page-flush #:page-dirty-p #:run-page-loop
-           #:page-scroll-x #:page-scroll-y #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
+           #:page-scroll-x #:page-scroll-y #:page-element-rect #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
 
 (in-package :clairn.browser)
 
@@ -1256,7 +1256,9 @@ its parts were laid out): the elements placed otherwise are printed."
          (partial (element-rects document))
          (whole (clairn.layout:layout-document document (page-engine page)
                                                :width (page-width page)
-                                               :height (page-height page)))
+                                               :height (page-height page)
+                                               :scroll-x (page-scroll-x page)
+                                               :scroll-y (page-scroll-y page)))
          (differ (loop for (node . rect) in partial
                        for again = (multiple-value-list (clairn.layout:element-rect node))
                        unless (every (lambda (a b) (or (and (null a) (null b))
@@ -1313,8 +1315,24 @@ out again (a few times at most)."
   (clairn.stages:with-stage (:layout)
     (layout-page-1 page)))
 
+(defmacro with-cv-selection ((page) &body body)
+  "Run BODY with the layout knowing where the selection of PAGE is (an
+element with content-visibility: auto around it is relevant to the user)."
+  (let ((p (gensym "PAGE")))
+    `(let* ((,p ,page)
+            (clairn.layout:*cv-selection-test*
+              (and (page-window ,p)
+                   (lambda (document)
+                     (declare (ignore document))
+                     (clairn.script:selection-intersection-test (page-window ,p))))))
+       ,@body)))
+
 (defun layout-page-1 (page)
   (install-native-hook page)            ; (native.lisp)
+  (with-cv-selection (page)
+    (layout-page-2 page)))
+
+(defun layout-page-2 (page)
   (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
          (engine (page-engine page))
          (nodes (getf (page-data page) :layout-dirty-nodes))
@@ -1334,7 +1352,9 @@ out again (a few times at most)."
                                   old))
                        (clairn.layout:layout-document (page-document page) engine
                                                       :width (page-width page)
-                                                      :height (page-height page)))))
+                                                      :height (page-height page)
+                                                      :scroll-x (page-scroll-x page)
+                                                      :scroll-y (page-scroll-y page)))))
     (remf (page-data page) :layout-dirty-nodes)
     (remf (page-data page) :layout-dirty-table)
     (remf (page-data page) :image-dirty-nodes)
@@ -1356,7 +1376,13 @@ out again (a few times at most)."
                (load-images page)
                (setf viewport (clairn.layout:layout-document (page-document page) engine
                                                              :width (page-width page)
-                                                             :height (page-height page)))))
+                                                             :height (page-height page)
+                                                             :scroll-x (page-scroll-x page)
+                                                             :scroll-y (page-scroll-y page)))))
+    ;; (the elements with content-visibility: auto judged again: a layout of
+    ;; parts does not)
+    (setf viewport (clairn.layout:settle-content-visibility
+                    viewport engine :scroll-x (page-scroll-x page) :scroll-y (page-scroll-y page)))
     ;; the layout puts boxes with position: sticky where they are at the
     ;; top of the page: put them where they stick at the current scrolling
     ;; (a page laid out again while scrolled must not move them back)

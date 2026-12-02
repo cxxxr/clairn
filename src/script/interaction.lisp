@@ -631,6 +631,22 @@ tabindex, contenteditable, a summary, an iframe)."
            (summary-details element)
            (html-named-p element "iframe"))))
 
+(defun in-skipped-contents-p (element)
+  "True when ELEMENT has no box because it is in the contents of an element
+with content-visibility: auto that are skipped (the layout of CLAIRN.LAYOUT
+keeps :cv-state on it): focused, that element is relevant to the user and
+they are laid out."
+  (do ((n (node-parent element) (node-parent n)))
+      ((not (element-p n)) nil)
+    (let ((style (element-style n)))
+      (cond ((or (null style) (eq (svref style clairn.css:+display+) :none))
+             (return nil))
+            ((and (eq (svref style clairn.css:+content-visibility+) :auto)
+                  (not (eq (getf (node-plist n) :cv-state) :relevant))
+                  (element-box n))
+             (return t))
+            ((element-box n) (return nil))))))
+
 (defun focus-rendered-p (element)
   "True when the user can reach ELEMENT to focus it: it is rendered (it has
 a box and is visible) and not inert.  Without a layout (a window with no
@@ -641,7 +657,9 @@ browser), only display: none counts."
              (root (document-element (node-owner element))))
          (cond ((html-named-p element "area") t)
                ((and root (element-box root))
-                (and (element-box element) style
+                (and (or (element-box element) (in-skipped-contents-p element))
+                     style
+                     (not (eq (svref style clairn.css:+display+) :none))
                      (eq (svref style clairn.css:+visibility+) :visible)))
                (t (or (null style) (not (eq (svref style clairn.css:+display+) :none))))))))
 

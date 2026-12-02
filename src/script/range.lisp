@@ -632,7 +632,11 @@ changes before it runs give one event)."
   (let ((window (or (selection-state-window s) *window*)))
     (setf (wdata :selection-dirty window) t)
     (when (eq s (unwrap (wdata :selection window)))
-      (with-window (window) (queue-selectionchange)))))
+      (with-window (window)
+        (queue-selectionchange)
+        ;; (the elements with content-visibility: auto around it are
+        ;; relevant to the user)
+        (invalidate :selection (window-document window))))))
 
 (defun drop-selection-range (s)
   "The range of the selection S is about to be replaced: when no script
@@ -1200,6 +1204,36 @@ there.  (After a double click, by whole words.)"
 covers: start and end in characters, or NIL."
   (let ((object (gethash :selection (window-data window))))
     (and object (range-node-span (selection-state-range (unwrap object)) node))))
+
+(defun selection-intersects-p (window node)
+  "True when the selection of WINDOW (collapsed too) intersects NODE: it
+starts before the end of NODE and ends after its start."
+  (let* ((object (gethash :selection (window-data window)))
+         (r (and object (selection-state-range (unwrap object))))
+         (parent (node-parent node)))
+    (and r parent
+         (eq (node-root node) (node-root (dom-range-start-node r)))
+         (let ((index (node-index node)))
+           (and (< (point-compare parent index (dom-range-end-node r) (dom-range-end-offset r)) 0)
+                (> (point-compare parent (1+ index) (dom-range-start-node r)
+                                  (dom-range-start-offset r))
+                   0))))))
+
+(defun selection-intersection-test (window)
+  "NIL when WINDOW has no selection, else a function of a node that is true
+when the selection intersects it (SELECTION-INTERSECTS-P, without going
+over the siblings of the node when the selection is collapsed)."
+  (let* ((object (gethash :selection (window-data window)))
+         (r (and object (selection-state-range (unwrap object)))))
+    (when r
+      (if (range-collapsed-p r)
+          ;; (a point inside the node: an inclusive ancestor of its node)
+          (let ((ancestors (make-hash-table :test 'eq)))
+            (do ((n (dom-range-start-node r) (node-parent n)))
+                ((null n))
+              (setf (gethash n ancestors) t))
+            (lambda (node) (values (gethash node ancestors))))
+          (lambda (node) (selection-intersects-p window node))))))
 
 (defun selection-text-spans (window)
   "The text nodes that the selection of WINDOW covers a part of: a hash

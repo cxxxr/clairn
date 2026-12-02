@@ -165,6 +165,7 @@ position changed."
         (when page
           (setf (page-scroll-y page) new
                 (page-scroll-x page) new-x)
+          (note-content-visibility-change page)
           ;; boxes with position: sticky follow the scrolling
           (when (or (and (page-boxes page)
                          (or (clairn.layout:apply-sticky-positions (page-boxes page) new new-x)

@@ -127,7 +127,7 @@ the application keeps its profile around it (docs/architecture.md).")
     (clairn.browser:layout-page page)
     (clairn.dom:do-descendants (node (clairn.browser:page-document page))
       (when (clairn.dom:element-p node)
-        (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+        (multiple-value-bind (x y w h) (clairn.browser:page-element-rect page node)
           ;; (d: how deep in the tree the element is)
           (format t "{\"i\":~D,\"d\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
                   index

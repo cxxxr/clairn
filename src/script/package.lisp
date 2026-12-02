@@ -76,12 +76,12 @@
    #:user-mouse-down #:user-mouse-up #:user-select-at #:user-select-to #:user-select-none
    #:user-point-in-selection-p #:user-drag-start #:user-drag-over #:user-drop
    #:char-offset-units
-   #:user-select-all #:selection-node-span #:selection-text-spans #:selection-string #:take-selection-dirty
+   #:user-select-all #:selection-node-span #:selection-text-spans #:selection-intersects-p #:selection-intersection-test #:selection-string #:take-selection-dirty
    #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
-   #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done
+   #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done #:queue-content-visibility-events
    #:manual-scroll-restoration-p
    #:set-hover-target #:take-hover-stale #:run-animation-frames #:dispatch-animation-events #:window-time-origin
    #:open-select #:close-select #:select-option-labels #:choose-select-option

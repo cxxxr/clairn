@@ -209,7 +209,8 @@
                (:file "flex")
                (:file "grid")
                (:file "dump")
-               (:file "stacking")))
+               (:file "stacking")
+               (:file "content-visibility")))
 
 ;;; ---- paint
 
@@ -327,6 +328,7 @@
                (:file "lisp-document")
                (:file "native-element")
                (:file "partial-layout")
+               (:file "content-visibility")
                (:file "editor-frames")
                (:file "scroll-container-at")
                (:file "gpu" :if-feature (:or :sbcl :clysm-native))))

@@ -379,6 +379,8 @@ logical coordinates (vertical.lisp).")
         (not (member (sref style +overflow-x+) '(:visible :clip)))
         (not (member (sref style +overflow-y+) '(:visible :clip)))
         (eq (sref style +display+) :flow-root)
+        ;; (layout containment: content-visibility)
+        (and (box-node box) (cv-contained-p style))
         (member (box-kind (box-parent box)) '(:flex :inline-flex :grid :inline-grid))
         (not (eq (sref style +column-count+) :auto)))))
 
@@ -773,7 +775,7 @@ below the legend; the border is drawn through its middle, around it)."
       (let ((final (clamp-height box (cond (height)
                                            (ratio-height
                                             (ratio-final-height box ratio-height content-height))
-                                           ((size-contained-p box t) 0d0)
+                                           ((size-contained-p box t) (contained-content-size box t))
                                            (t (max (one-line-control-height box content-height)
                                                    (quirky-fill-height box))))
                                  cb-height)))
@@ -1141,7 +1143,7 @@ its height."
     (let ((final (clamp-height box (cond (height)
                                          (ratio-height
                                           (ratio-final-height box ratio-height content-height))
-                                         ((size-contained-p box t) 0d0)
+                                         ((size-contained-p box t) (contained-content-size box t))
                                          (t (one-line-control-height box content-height)))
                                cb-height)))
       (setf (box-height box) (+ final (vertical-edges box))
@@ -1228,6 +1230,7 @@ content), or will-change for one of them."
                     (not (equal (raw-keywords filter) '("none")))))
              (intersection (raw-keywords (sref style +contain+))
                            '("paint" "layout" "strict" "content") :test #'string=)
+             (cv-contained-p style)
              (intersection (raw-keywords (sref style +will-change+))
                            '("transform" "translate" "filter" "perspective")
                            :test #'string=)))))
@@ -2081,10 +2084,18 @@ nothing on its own box)."
                     (eq (sref style +overflow-x+) :visible)
                     (eq (sref style +overflow-y+) :visible)))))))
 
-(defun layout-document (document engine &key (width 1280) (height 720))
+(defun layout-document (document engine &key (width 1280) (height 720)
+                                             (scroll-x 0d0) (scroll-y 0d0))
   "Build the box tree of the styled DOCUMENT and lay it out for a viewport
 WIDTH x HEIGHT px.  Returns the :viewport box; its height is the height of
-the page."
+the page.  The elements with content-visibility: auto are judged with the
+page scrolled to SCROLL-X, SCROLL-Y (SETTLE-CONTENT-VISIBILITY); the second
+value is the changes of their states."
+  (settle-content-visibility (layout-document-whole document engine :width width :height height)
+                             engine :scroll-x scroll-x :scroll-y scroll-y))
+
+(defun layout-document-whole (document engine &key (width 1280) (height 720))
+  "LAYOUT-DOCUMENT without judging content-visibility: auto."
   (let* ((*viewport-width* (coerce width 'double-float))
          (*viewport-height* (coerce height 'double-float))
          (*viewport-left* 0d0)
@@ -2142,6 +2153,8 @@ the page."
                   (*floats-placed* :floats) (*quirks* :quirks))
             (getf (box-plist viewport) :geometry)
             (list *viewport-width* *viewport-height* *viewport-left*)))
+    (setf (getf (box-plist viewport) :layout-size)
+          (cons (coerce width 'double-float) (coerce height 'double-float)))
     viewport))
 
 (defun reveal-focused-field (field)
@@ -2251,7 +2264,14 @@ is laid out within BOX alone and painted with it)."
                  (when (and style (not (member (box-kind b) '(:text :br :marker))))
                    (when (or (not (eq (sref style +float+) :none))
                              (and (not (eq b box)) (box-node b) (layered-box-p b))
-                             (and (eq b box) (stacking-context-p b)))
+                             (and (eq b box) (stacking-context-p b)
+                                  ;; (one that content-visibility alone makes
+                                  ;; is laid out again alone: the layers around
+                                  ;; are found again, FORGET-COMPUTED-AROUND)
+                                  (not (and (cv-contained-p style)
+                                            (eq (sref style +position+) :static)
+                                            (let ((*cv-stacking* nil))
+                                              (not (stacking-context-p b)))))))
                      (return-from simple-subtree-p nil))))
                (dolist (child (box-children b)) (push child stack))))
     t))
@@ -2845,6 +2865,30 @@ it is indexed)."
     (format *error-output* "~&; partial layout given up: ~(~A~)~@[ at ~A~]~%" reason node))
   nil)
 
+(defmacro with-part-layout-context ((viewport engine) &body body)
+  "Run BODY with what laying out a part of the document laid out in
+VIEWPORT (with ENGINE) needs."
+  (let ((v (gensym "VIEWPORT")))
+    `(let ((,v ,viewport))
+       (destructuring-bind (width height left) (getf (box-plist ,v) :geometry)
+         (let ((*viewport-width* width)
+               (*viewport-height* height)
+               (*viewport-left* left)
+               (*positioned* '())
+               (*engine* ,engine)
+               (*anonymous-styles* (anonymous-style-cache))
+               (*quote-depth* 0)
+               (*quotes-used* nil)
+               (*counters-used* nil)
+               (*list-ordinals* (make-hash-table :test 'eq))
+               (*floats-placed* nil)
+               (*inline-templates* (make-hash-table :test 'eq))
+               (*quirks* nil)
+               (*in-vertical-layout* nil)
+               (*focused-field* nil)
+               (*top-layer* (getf (box-plist ,v) :top-layer-elements)))
+           ,@body)))))
+
 (defun relayout-parts (viewport engine nodes)
   "The nodes NODES of the document laid out in VIEWPORT changed: lay out
 again the blocks around them alone (see above).  True when that was
@@ -2864,7 +2908,10 @@ laid out again (LAYOUT-DOCUMENT)."
           ;; (tables of the parts and of CHANGED-CHILDREN: many nodes may
           ;; have changed)
           (part-table (make-hash-table :test 'eq))
-          (changed-table (make-hash-table :test 'eq)))
+          (changed-table (make-hash-table :test 'eq))
+          ;; (the nodes of the parts laid out: a part that had to be laid
+          ;; out with the one around it may hold other parts)
+          (done-nodes (make-hash-table :test 'eq)))
       ;; (the elements whose positioned children came or went first: the
       ;; nodes in those are then laid out with them)
       (dolist (node nodes)
@@ -2887,28 +2934,16 @@ laid out again (LAYOUT-DOCUMENT)."
                                    ((null b) nil)
                                  (when (gethash b part-table) (return t))))
                              parts))
-      (destructuring-bind (width height left) geometry
-        (let ((*viewport-width* width)
-              (*viewport-height* height)
-              (*viewport-left* left)
-              (*positioned* '())
-              (*engine* engine)
-              (*anonymous-styles* (anonymous-style-cache))
-              (*quote-depth* 0)
-              (*quotes-used* nil)
-              (*counters-used* nil)
-              (*list-ordinals* (make-hash-table :test 'eq))
-              (*floats-placed* nil)
-              (*inline-templates* (make-hash-table :test 'eq))
-              (*quirks* nil)
-              (*in-vertical-layout* nil)
-              (*focused-field* nil)
-              (*top-layer* (getf (box-plist viewport) :top-layer-elements)))
+      (progn
+        (with-part-layout-context (viewport engine)
           (dolist (element changed-children)
             (unless (positioned-children-change element)
               (return-from relayout-parts (give-up-parts :positioned-children element))))
           (dolist (part parts t)
-            (loop (let ((start (and *trace-partial-layout* (clairn.stages:now-ms)))
+            (loop (when (laid-out-with-part-p part done-nodes)
+                    ;; (a part around it was laid out, for another part)
+                    (return))
+                  (let ((start (and *trace-partial-layout* (clairn.stages:now-ms)))
                         (done (relayout-part part)))
                     (when *trace-partial-layout*
                       (format *error-output* "~&; partial layout of ~A~@[ class=~A~]: ~(~A~) in ~D ms~%"
@@ -2922,9 +2957,17 @@ laid out again (LAYOUT-DOCUMENT)."
                            (setf part (and (box-parent part)
                                            (relayout-part-of (box-node (box-parent part)))))
                            (unless part (return-from relayout-parts (give-up-parts :outer))))
-                          (done (return))
+                          (done (setf (gethash (box-node part) done-nodes) t)
+                                (return))
                           (t (return-from relayout-parts
                                (give-up-parts :part (box-node part)))))))))))))
+
+(defun laid-out-with-part-p (part done-nodes)
+  "True when a box around PART is of a node in the table DONE-NODES: one of
+the parts laid out (see RELAYOUT-PARTS)."
+  (do ((b (box-parent part) (box-parent b)))
+      ((null b) nil)
+    (when (gethash (box-node b) done-nodes) (return t))))
 
 (defun note-viewport-extent (viewport)
   "Set how far the page of VIEWPORT (laid out) can be scrolled."
