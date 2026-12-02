@@ -305,6 +305,12 @@ the floats; returns that y and the free left and right edges there."
 TEXT-TEMPLATEs of the lines its containers got (see inline.lisp), or NIL
 when layouts do not keep them.")
 
+(defvar *last-template* nil
+  "The block container and the TEXT-TEMPLATE whose line it got (a copy, or
+the line the template was made from) in the last layout of inline content
+that used one: (box . template), else NIL.  (LAYOUT-BLOCK-CHILDREN sets
+it to NIL before it lays out a child.)")
+
 (defvar *floats-placed* nil
   "True once a float was placed in the layout (RELAYOUT-PARTS lays out a
 part without the floats around it).")
@@ -831,6 +837,8 @@ Returns the height of the content."
 
 (defun layout-block-children (box content-width definite-height fctx cx cy)
   (let* ((y 0d0)
+         ;; the last child that the next one can copy (REPEAT-MODEL)
+         (model nil)
          (pending (make-margin))
          (collapse-top (top-margin-collapses-with-child-p box))
          (quirky (quirky-container-p box))
@@ -861,7 +869,19 @@ Returns the height of the content."
          (place-float child fctx (+ cy y (if at-top 0d0 (margin-value pending)))
                       cx (+ cx content-width)
                       (- cx content-x) (- cy content-y)))
+        ((and model *repeat-blocks* (not (eq child last-in-flow))
+              (copy-repeated-block model child fctx content-width definite-height))
+         ;; laid out as the previous child, but its text (REPEAT-MODEL)
+         (let ((child-y (+ y (margin-value (margin-merge pending (repeat-top model))))))
+           (setf (getf (box-plist child) :flow-args)
+                 (and (not *in-vertical-layout*)
+                      (list content-width definite-height (box-x child))))
+           (setf (box-x child) (+ content-x (box-x child))
+                 (box-y child) (+ content-y child-y)
+                 y (+ child-y (box-height child))
+                 pending (repeat-bottom model))))
         (t
+         (setf model nil)
          (let* ((style (box-style child))
                 (clear (physical-side (sref style +clear+) child))
                 (top (collapsed-top-margin child content-width (and at-top quirky)))
@@ -876,8 +896,11 @@ Returns the height of the content."
                (when (> cleared child-y)
                  (setf child-y cleared
                        has-clearance t))))
-           (let ((shift (layout-block-level child content-width definite-height fctx
-                                            cx (+ cy child-y))))
+           (let ((shift (let ((*last-template* nil))
+                          (prog1 (layout-block-level child content-width definite-height fctx
+                                                     cx (+ cy child-y))
+                            (setf model (and (not at-top) (not has-clearance)
+                                             (repeat-model child top *last-template*)))))))
              ;; (what RELAYOUT-PARTS needs to lay it out again alone)
              (setf (getf (box-plist child) :flow-args)
                    (and (not *in-vertical-layout*) (zerop shift)
@@ -888,6 +911,7 @@ Returns the height of the content."
              (cond
                ((and (empty-block-p child) (not has-clearance))
                 ;; its margins collapse through it
+                (setf model nil)
                 (setf pending (margin-merge (margin-merge pending top)
                                             (margin-add (make-margin)
                                                         (box-margin-bottom child)))))
@@ -896,7 +920,8 @@ Returns the height of the content."
                       pending (if (and (eq child last-in-flow) (quirky-margin-p child 2))
                                   (make-margin)
                                   (collapsed-bottom-margin child))
-                      at-top nil))))))))
+                      at-top nil)
+                (when model (setf (repeat-bottom model) pending)))))))))
     ;; the bottom margin of the last child
     (setf (getf (box-plist box) :bottom-margin) nil)
     (cond ((bottom-margin-collapses-with-child-p box)
@@ -907,6 +932,122 @@ Returns the height of the content."
            (setf (getf (box-plist box) :bottom-margin) pending)
            y)
           (t (+ y (margin-value pending))))))
+
+;;; ---- the next block like the last one
+;;;
+;;; The items of a list are often alike: blocks with the same style, each
+;;; holding a plain text on one line (inline.lisp, "one line of plain
+;;; text").  Once one of them was laid out with a text template, the next
+;;; one with the same name and style beside it gets its edges, width and
+;;; height, and only its line is made (COPY-TEXT-TEMPLATE): the rest of
+;;; LAYOUT-BLOCK would give the same.
+
+(defvar *repeat-blocks* t
+  "Whether a block may copy the layout of the block before it (NIL: every
+block is laid out in full, to compare).")
+
+(defvar *repeated-blocks* 0
+  "The number of blocks that copied the layout of the block before them.")
+
+(defstruct (repeat (:constructor make-repeat (box template top)))
+  box                        ; the block that was laid out in full
+  template                   ; the TEXT-TEMPLATE of its line
+  top                        ; its collapsed top margin (not at the top)
+  (bottom nil))              ; its collapsed bottom margin
+
+(defparameter *unrepeated-names*
+  '("html" "body" "input" "select" "textarea" "button" "fieldset" "legend" "option"
+    "optgroup" "details" "summary" "meter" "progress" "img" "video" "iframe" "canvas")
+  "Elements whose layout depends on more than their style and text.")
+
+(defun repeat-model (box top last-template)
+  "A REPEAT for the block BOX that was just laid out in flow with the top
+margin TOP when the next block can copy its layout, else NIL.
+LAST-TEMPLATE: *LAST-TEMPLATE* after its layout."
+  (let ((node (box-node box)))
+    (and last-template (eq (car last-template) box)
+         (eq (box-kind box) :block) (null (box-pseudo box))
+         (element-p node) (eq (clairn.dom:element-namespace node) :html)
+         (not (clairn.dom:name-member (element-local-name node) *unrepeated-names*))
+         (null (getf (box-plist box) :float-shift))
+         (null (getf (box-plist box) :top-layer))
+         (not (establishes-bfc-p box))
+         (not (orthogonal-root-p box))
+         (eq (sref (box-style box) +clear+) :none)
+         (make-repeat box (cdr last-template) top))))
+
+(defun copy-repeated-block (model box fctx cb-width cb-height)
+  "Lay out the block BOX as the block of MODEL (a REPEAT) before it, whose
+text template it uses: true when it could (BOX is like that block and its
+text fits on the line), else NIL and BOX is left as it was.  CB-WIDTH,
+CB-HEIGHT: as for LAYOUT-BLOCK (to verify the copy)."
+  (let* ((prev (repeat-box model))
+         (node (box-node box))
+         (tt (repeat-template model))
+         (text (and (repeat-bottom model)
+                    (eq (box-style box) (box-style prev))
+                    (eq (box-kind box) :block) (null (box-pseudo box))
+                    (element-p node)
+                    (eq (element-local-name node) (element-local-name (box-node prev)))
+                    (eq (clairn.dom:element-namespace node) :html)
+                    (null (getf (box-plist box) :top-layer))
+                    (plain-text-box box fctx)))
+         (prev-text (and text (first (box-children prev)))))
+    (when (and text (eq (box-style text) (box-style prev-text))
+               (tt-line tt) (eq (tt-container-style tt) (box-style box)))
+      (progn
+        (setf (box-margin-top box) (box-margin-top prev)
+              (box-margin-right box) (box-margin-right prev)
+              (box-margin-bottom box) (box-margin-bottom prev)
+              (box-margin-left box) (box-margin-left prev)
+              (box-border-top box) (box-border-top prev)
+              (box-border-right box) (box-border-right prev)
+              (box-border-bottom box) (box-border-bottom prev)
+              (box-border-left box) (box-border-left prev)
+              (box-padding-top box) (box-padding-top prev)
+              (box-padding-right box) (box-padding-right prev)
+              (box-padding-bottom box) (box-padding-bottom prev)
+              (box-padding-left box) (box-padding-left prev)
+              (box-width box) (box-width prev))
+        (cond ((copy-text-template tt box text)
+               (let ((gutter (getf (box-plist prev) :gutter)))
+                 (if gutter
+                     (setf (getf (box-plist box) :gutter) gutter)
+                     (remf (box-plist box) :gutter)))
+               (setf (getf (box-plist box) :float-shift) nil)
+               (setf (box-x box) (box-margin-left prev)
+                     (box-height box) (box-height prev)
+                     (box-scroll-height box) (box-scroll-height prev))
+               (incf *repeated-blocks*)
+               (when *verify-inline-templates*
+                 (verify-repeated-block box prev cb-width cb-height fctx))
+               t)
+              (t nil))))))
+
+(defun repeated-block-state (box)
+  "What the layout of the block BOX gave it, to compare (*VERIFY-INLINE-TEMPLATES*)."
+  (list (box-x box) (box-width box) (box-height box) (box-scroll-height box)
+        (box-scroll-width box) (box-baseline box)
+        (box-margin-top box) (box-margin-right box) (box-margin-bottom box) (box-margin-left box)
+        (box-border-top box) (box-border-right box) (box-border-bottom box) (box-border-left box)
+        (box-padding-top box) (box-padding-right box) (box-padding-bottom box)
+        (box-padding-left box)
+        (let ((plist (box-plist box)) (keys '()))
+          (loop for (k v) on plist by #'cddr
+                unless (eq k :flow-args)
+                  do (push (list k (if (box-p v) (box-node v) v)) keys))
+          (sort keys #'string< :key (lambda (e) (symbol-name (first e)))))
+        (inline-content-state box)))
+
+(defun verify-repeated-block (box prev cb-width cb-height fctx)
+  "Signal an error when the full layout of BOX differs from its copy of the
+layout of PREV (BOX keeps the full layout)."
+  (let ((copied (repeated-block-state box)))
+    (layout-block box cb-width cb-height fctx 0d0 0d0)
+    (let ((full (repeated-block-state box)))
+      (unless (equalp copied full)
+        (error "The layout of ~S copied from ~S differs: ~S instead of ~S"
+               box prev copied full)))))
 
 (defun empty-block-p (box)
   "True when the margins of the laid-out BOX collapse through it."

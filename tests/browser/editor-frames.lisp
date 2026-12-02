@@ -462,3 +462,79 @@ line</pre>last")
         (clairn.platform:canvas-fill-rounded-rect fast x y w h radii 10 20 30 a blur inner)
         (reference-rounded-rect slow x y w h radii 10 20 30 a blur inner)
         (is (equalp (clairn.platform:canvas-pixels fast) (clairn.platform:canvas-pixels slow)))))))
+
+(defparameter *repeat-sheet*
+  "body { margin: 0; font: 14px sans-serif }
+   ul { list-style: none; margin: 0; padding: 4px 0; width: 300px }
+   li { padding: 3px 12px }
+   .m li { margin: 6px 0 -2px }
+   .mh li { min-height: 30px }
+   .b li { border-top: 2px solid; border-left: 5px solid }
+   .ind li { text-indent: 20px }
+   .ctr li { text-align: center }
+   .dot { list-style: disc inside }
+   .dot2 { list-style: square outside }
+   .bef li::before { content: '> ' }
+   .wide li { white-space: normal }
+   .fl::before { content: ''; float: left; width: 40px; height: 50px }
+   .cl li:nth-child(3) { clear: both }
+   .ovf li { overflow: hidden }
+   .x { color: red; padding-left: 30px }
+   .h { height: 10px }
+   .pct li { width: 50% }
+   .ab li { margin: 0 auto; width: 120px }
+   .neg li { margin-top: -5px }
+   .emp li:empty { margin: 9px }
+   .fl.ovf::before { width: 60px; height: 200px }
+   .fl.cl::before { height: 20px }
+   .fl.cl li { clear: left }
+   .btn button { display: block; width: 100px; padding: 0 }
+   .btn button:nth-child(3) { padding: 9px 0 }")
+
+(defun repeat-lists-html ()
+  (with-output-to-string (out)
+    (dolist (class '("" "m" "mh" "b" "ind" "ctr" "dot" "dot2" "bef" "wide" "fl" "cl" "ovf"
+                     "pct" "ab" "neg" "emp" "fl ovf" "fl cl"))
+      (format out "<ul class='~A'>" class)
+      (loop for i below 12
+            do (format out "<li~A>~A</li>"
+                       (case i (4 " class=x") (6 " class=h") (t ""))
+                       (case i
+                         (2 "")
+                         (5 "a text much too long for the width of the list, which may wrap or not")
+                         (8 "two <b>words</b>")
+                         (t (format nil "item ~D" i)))))
+      (format out "</ul>"))
+    (format out "<div class=btn>~{<button>b ~D</button>~}</div>" '(1 2 3 4 5))))
+
+#-(and clysm (not clysm-native))
+(deftest repeated-blocks-are-laid-out-as-in-full
+  ;; a block like the block before it copies its layout (REPEAT-MODEL):
+  ;; the same rectangles as laying out every block in full, with margins
+  ;; that collapse, min-height, borders, markers, floats, clearance, BFCs,
+  ;; other classes, empty and wrapping items
+  (let* ((browser (editor-browser *repeat-sheet* (repeat-lists-html)))
+         (copied (page-snapshot browser))
+         (page (browser-page browser)))
+    (is (not (null (clairn.layout:element-rect (first-match browser "li")))))
+    (let ((clairn.layout::*repeat-blocks* nil))
+      (clairn.browser::note-layout-dirty page)
+      (browser-settle browser)
+      (is (equalp copied (page-snapshot browser))))
+    ;; and under *VERIFY-INLINE-TEMPLATES* (each copy compared with the
+    ;; full layout of its block: an error when they differ)
+    (let ((clairn.layout::*verify-inline-templates* t))
+      (clairn.browser::note-layout-dirty page)
+      (browser-settle browser)
+      (is (equalp copied (page-snapshot browser))))))
+
+#-(and clysm (not clysm-native))
+(deftest repeated-blocks-are-copied
+  ;; the items of a long list are copied, not laid out one by one
+  (let ((browser (editor-browser *repeat-sheet*
+                                (format nil "<ul>~{<li>command ~D</li>~}</ul>"
+                                        (loop for i below 100 collect i))))
+        (before clairn.layout::*repeated-blocks*))
+    (clairn.browser::note-layout-dirty (browser-page browser))
+    (browser-settle browser)
+    (is (>= (- clairn.layout::*repeated-blocks* before) 90))))
