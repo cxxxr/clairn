@@ -57,8 +57,27 @@
 (defun fontconfig-p ()
   (when (eq *fontconfig* :unknown)
     (setf *fontconfig* (handler-case (progn (cffi:use-foreign-library libfontconfig) t)
-                         (error () nil))))
+                         (error () nil)))
+    (when *fontconfig* (add-program-fonts)))
   *fontconfig*)
+
+(defun program-fonts-directory ()
+  "PREFIX/share/NAME/fonts/ of the program PREFIX/bin/NAME: the fonts given
+with a program (scripts/ui-package), or NIL."
+  (let* ((file (program-file))
+         (slash (and file (position #\/ file :from-end t)))
+         (bin (and slash (position #\/ file :end slash :from-end t))))
+    (and bin (concat (subseq file 0 bin) "/share/" (subseq file (1+ slash)) "/fonts/"))))
+
+(defun add-program-fonts ()
+  "Let fontconfig choose among the fonts given with the program too (so a
+program shows its text where the system has no fonts it can use)."
+  (let ((directory (program-fonts-directory)))
+    (when (and directory (file-exists-p directory))
+      (handler-case
+          (cffi:foreign-funcall "FcConfigAppFontAddDir" :pointer (cffi:null-pointer)
+                                                       :string directory :int)
+        (error () nil)))))
 
 (defun fc-match-library (pattern)
   "FcFontMatch for the pattern string: (family file index), or NIL."

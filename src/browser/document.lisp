@@ -23,9 +23,13 @@
                                           :url (if (stringp url) (clairn.url:parse-url url) url))))
     document))
 
-(defun as-stylesheet (sheet)
+(defun as-stylesheet (sheet &optional base-url)
+  "SHEET, or the CSS text SHEET parsed: its relative URLs (url(logo.png))
+are those of the page, BASE-URL."
   (if (stringp sheet)
-      (clairn.css:parse-stylesheet sheet)
+      (if base-url
+          (clairn.css:parse-stylesheet sheet :url base-url)
+          (clairn.css:parse-stylesheet sheet))
       sheet))
 
 (defun page-app-sheets (page)
@@ -49,10 +53,11 @@
 (defun browser-set-app-sheets (browser sheets)
   "Make SHEETS (style sheets of clairn.css, or CSS texts, which are parsed)
 the style sheets of the application in the page of BROWSER, in place of
-those it had.  The styles are computed again at the next BROWSER-SETTLE.
-The parsed sheets."
-  (let ((page (browser-page browser))
-        (sheets (mapcar #'as-stylesheet sheets)))
+those it had (the URLs in the texts are relative to the page's).  The
+styles are computed again at the next BROWSER-SETTLE.  The parsed sheets."
+  (let* ((page (browser-page browser))
+         (sheets (mapcar (lambda (sheet) (as-stylesheet sheet (and page (page-url page))))
+                         sheets)))
     (when page
       (setf (getf (page-data page) :app-sheets) sheets
             (page-sheets-dirty page) t)
@@ -65,7 +70,7 @@ in place of its page, without fetching anything (style sheets that it
 links to are fetched).  APP-SHEETS: the style sheets of the application
 (see BROWSER-SET-APP-SHEETS).  The history has this one entry.  The page."
   (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
-         (sheets (mapcar #'as-stylesheet app-sheets))
+         (sheets (mapcar (lambda (sheet) (as-stylesheet sheet url)) app-sheets))
          (page (make-page :url url :document document :width (view-width browser)
                           :height (view-height browser) :encoding "UTF-8"
                           :data (list :app-sheets sheets))))

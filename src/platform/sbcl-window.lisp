@@ -184,6 +184,12 @@ on: (funcall handler event canvas).  The first event is (:init).  When
 HANDLER returns true the canvas is shown; when it returns :QUIT the window
 closes.  Returns when the window is closed."
   (ensure-sdl-image)
+  ;; (when SDL looks for a renderer, Mesa's Vulkan driver writes at its
+  ;; level "info" that it cannot present where the X server has no DRI3:
+  ;; Xvfb, X over the network; only its warnings and errors are written,
+  ;; unless MESA_LOG_LEVEL is given)
+  (unless (getenv "MESA_LOG_LEVEL")
+    (cffi:foreign-funcall "setenv" :string "MESA_LOG_LEVEL" :string "warning" :int 0 :int))
   (when (zerop (cffi:foreign-funcall "SDL_Init" :uint32 #x20 :uint8))
     (error "SDL_Init failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
   (let* ((window (cffi:foreign-funcall "SDL_CreateWindow" :string title

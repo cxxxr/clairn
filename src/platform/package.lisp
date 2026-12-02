@@ -4,7 +4,7 @@
 
 (defpackage :clairn.platform
   (:use :cl :clairn.util)
-  (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments
+  (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments #:program-file
            #:read-file-octets #:write-file-octets #:file-exists-p #:ensure-directory
            #:current-time-ms #:random-octets #:pmap
            #:run-in-background #:background-result
