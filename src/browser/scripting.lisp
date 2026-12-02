@@ -217,6 +217,27 @@ below END, or :UNKNOWN when it has none of them.  (Those in :is() and
         (list tag classes id attributes)
         :unknown)))
 
+(defun pseudo-class-anchor (tokens i)
+  "The (tag classes id attributes) of the compound around the pseudo-class
+at I in TOKENS (as the anchor of a :has()), or :UNKNOWN."
+  (let ((from i) (to (1+ i)) (n (length tokens)) (depth 0))
+    (loop for k downfrom (1- i) to 0
+          do (let ((token (svref tokens k)))
+               (cond ((eql token #\)) (incf depth))
+                     ((has-opener-p token)
+                      (when (zerop depth) (return))
+                      (decf depth))
+                     ((and (zerop depth) (has-compound-end-p token)) (return))))
+             (setf from k))
+    (setf depth 0)
+    (loop while (< to n)
+          do (let ((token (svref tokens to)))
+               (cond ((has-opener-p token) (incf depth))
+                     ((eql token #\)) (when (zerop depth) (return)) (decf depth))
+                     ((and (zerop depth) (has-compound-end-p token)) (return))))
+             (incf to))
+    (parse-has-anchor tokens from to)))
+
 (defun parse-has-use (tokens i)
   "The HAS-USE of the :has( at I in TOKENS; NIL when it is not in a
 selector (selector() of @supports) or is not closed."
@@ -303,7 +324,13 @@ and their index: (uses . index)), :siblings, :focus-within."
                                        (when use (push use uses))))
                                     ((and (eq (car token) :ident)
                                           (equal (cdr token) "focus-within"))
-                                     (setf focus-within t)))))))))
+                                     ;; (the compound it is in: the elements
+                                     ;; whose state counts)
+                                     (unless (eq focus-within t)
+                                       (let ((anchor (pseudo-class-anchor tokens i)))
+                                         (if (eq anchor :unknown)
+                                             (setf focus-within t)
+                                             (push anchor focus-within))))))))))))
         (setf (getf (page-data page) :sheet-features)
               (list :known t :has (and uses (cons uses (has-index uses)))
                     :siblings siblings :focus-within focus-within)))))
@@ -606,8 +633,8 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                   (clairn.dom:element-p node)
                   ;; (:focus-within: a change of the focus is seen by
                   ;; the ancestors; a change of the hover state is not)
-                  (not (and (eq kind :state) (not (eq detail :hover))
-                            (getf features :focus-within)))
+                  (not (and (eq kind :state) (not (member detail '(:hover :focus-within)))
+                            (eq (getf features :focus-within) t)))
                   (if (and (not (member kind '(:tree :style))) (getf features :siblings))
                       ;; the siblings after it may depend on it
                       (let ((parent (clairn.dom:node-parent node)))
@@ -627,8 +654,15 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                       (setf (getf (page-data page) :style-dirty-by-roots) t))
                     (setf (page-style-dirty page) t))
                    (t (pushnew root (getf (page-data page) :restyle-roots))))))
-      (unless (and (eq kind :tree) features (not (eq anchors :all))
-                   (child-change-restyle page node detail))
+      (unless (or (and (eq kind :tree) features (not (eq anchors :all))
+                       (child-change-restyle page node detail))
+                  ;; (:focus-within of an element that no rule with
+                  ;; :focus-within can be about)
+                  (and features (eq kind :state) (eq detail :focus-within)
+                       (listp (getf features :focus-within))
+                       (clairn.dom:element-p node)
+                       (notany (lambda (anchor) (has-anchor-p anchor node))
+                               (getf features :focus-within))))
         (note (root-of node kind)
               (and features (member kind '(:attribute :state :style))
                    (not (context-change-p page kind node detail old)))))

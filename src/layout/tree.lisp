@@ -938,6 +938,8 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
       (when (element-p node) (setf (element-box node) nil)))
     (when (and root (element-style root))
       (let ((*top-layer* (clairn.dom:top-layer document)))
+        ;; (RELAYOUT-PARTS lays out parts with the same top layer only)
+        (setf (getf (box-plist viewport) :top-layer-elements) (copy-list *top-layer*))
         (build-element viewport root)
         (dolist (element *top-layer*)
           (build-top-layer-boxes viewport element)))

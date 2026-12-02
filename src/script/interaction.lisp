@@ -753,7 +753,10 @@ ancestors in the flat tree :focus-within."
                (setf (element-state e) (if on
                                            (logior (element-state e) bit)
                                            (logandc2 (element-state e) bit)))
-               (when (in-main-document-p e) (invalidate :state e)))))
+               (when (in-main-document-p e)
+                 ;; (:focus-within: that state alone, which few rules look at)
+                 (invalidate :state e (and (= bit clairn.css:+state-focus-within+)
+                                           :focus-within))))))
       (dolist (e old-hosts)
         (unless (member e hosts) (change e clairn.css:+state-focus+ nil)))
       (dolist (e old-chain)

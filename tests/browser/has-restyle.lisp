@@ -119,3 +119,33 @@ li:first-child { color: rgb(1, 2, 3) }
       (check "ul.insertBefore(document.createElement('li'), li1)"
              '(("li1" . "rgb(0, 0, 0)") ("li2" . "rgb(0, 0, 0)")))
       (check "ul.removeChild(li1)" '(("li2" . "rgb(1, 2, 3)"))))))
+
+;;; :focus-within: a focus that moves restyles only the elements that the
+;;; compounds with :focus-within can be about.
+
+#-(and clysm (not clysm-native))
+(deftest focus-within-restyles-its-compounds-only
+  (let ((clairn.script:*console-to-stderr* nil))
+    (flet ((page-with (sheet)
+             (let ((page (clairn.browser:load-page
+                          (test-data-url
+                           (clairn.util:concat
+                            "<style>" sheet "</style>
+<div class=menu id=m><button id=b1>a</button><span id=s>s</span></div>
+<div id=o><input id=i></div>"))
+                          :width 400 :height 300 :scripting t)))
+               (clairn.browser::page-flush page)
+               page)))
+      (let ((page (page-with ".menu:focus-within > span { color: rgb(255, 0, 0) }")))
+        ;; (focus in the menu, then out of it)
+        (dolist (script '("b1.focus()" "i.focus()" "b1.focus()"))
+          (multiple-value-bind (partial same colors) (has-restyle-check page script)
+            (is partial)
+            (is same)
+            (is-equal (if (string= script "i.focus()") "rgb(0, 0, 0)" "rgb(255, 0, 0)")
+                      (cdr (assoc "s" colors :test #'string=))))))
+      ;; a :focus-within about any element: the whole document
+      (let ((page (page-with ":focus-within > span { color: rgb(255, 0, 0) }")))
+        (multiple-value-bind (partial same) (has-restyle-check page "b1.focus()")
+          (is (not partial))
+          (is same))))))
