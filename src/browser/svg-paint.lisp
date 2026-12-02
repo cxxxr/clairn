@@ -66,6 +66,20 @@ computed when its rules may have changed)."
                                                         :from-end t)))
     (and pair (cdr pair))))
 
+(defun svg-attribute-value (element attribute)
+  "The value of ATTRIBUTE of ELEMENT for the rasterizer: a presentation
+attribute with var() (fill=\"var(--accent)\") as its computed value, which
+the cascade substituted (clairn.css presentational hints); else as written."
+  (let ((name (clairn.dom:attr-name attribute))
+        (value (clairn.dom:attr-value attribute)))
+    (or (and (search "var(" value)
+             (member name +svg-css-properties+ :test #'string=)
+             (let ((style (clairn.dom:element-style element)))
+               (and style
+                    (handler-case (clairn.css:property-value-string style name)
+                      (error () nil)))))
+        value)))
+
 (defun svg-style-attribute-with-css (element)
   "The style attribute of ELEMENT with the properties of the style sheets
 written before its own declarations (which win); NIL when neither has

@@ -33,6 +33,29 @@ def run(*args, **kw):
     return subprocess.run(args, check=True, env={**os.environ, "DISPLAY": DISPLAY}, **kw)
 
 
+def make_gif(frames, path, scale=0.8):
+    """The shots FRAMES (0.1 s each) as a GIF: the same shots in a row are
+    one longer frame."""
+    from PIL import Image
+    images, durations = [], []
+    last = None
+    for frame in frames:
+        with open(frame, "rb") as f:
+            data = f.read()
+        if data == last:
+            durations[-1] += 100
+            continue
+        last = data
+        image = Image.open(frame).convert("RGB")
+        image = image.resize((int(image.width * scale), int(image.height * scale)),
+                             Image.LANCZOS)
+        images.append(image.convert("P", palette=Image.ADAPTIVE, colors=256))
+        durations.append(100)
+    durations[-1] += 1500
+    images[0].save(path, save_all=True, append_images=images[1:], duration=durations,
+                   loop=0, optimize=True)
+
+
 def main():
     args = sys.argv[1:]
     size = "1100x720"
@@ -131,8 +154,7 @@ def main():
         if xvfb:
             xvfb.terminate()
     # (each shot 0.1 s; the same shots in a row kept once, longer)
-    subprocess.run(["convert", "-delay", "10", "-loop", "0", *frames,
-                    "-layers", "Optimize", os.path.join(out, "demo.gif")], check=True)
+    make_gif(frames, os.path.join(out, "demo.gif"))
     print(f"{len(frames)} shots: {out}/demo.gif")
 
 

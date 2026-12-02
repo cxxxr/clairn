@@ -274,3 +274,13 @@
     (is (color-near-p (clairn.browser.tests::page-pixel browser 20 20) 127 127 255))
     (is-equal "0.5" (clairn.browser.tests::browser-js
                      browser "getComputedStyle(document.querySelector('svg')).opacity"))))
+
+#-(and clysm (not clysm-native))
+(deftest svg-presentation-attributes-with-variables-are-drawn
+  ;; fill="var(--a)" (as clysm's ui draws in the colors of its theme): the
+  ;; rasterizer gets the computed color
+  (let ((browser (open-svg "<style>svg { --a: #b4532a; --b: #0000ff }</style><rect width=40 height=40 fill='var(--a)' /><circle cx=100 cy=20 r=15 fill='none' stroke='var(--b)' stroke-width=6 /><rect x=150 width=40 height=40 fill='var(--a)' opacity='0.5' />")))
+    (is (color-near-p (page-pixel browser 20 20) 180 83 42))
+    (is (bluish-p (page-pixel browser 100 5)))
+    (is-equal #xffffff (page-pixel browser 100 20))
+    (is (color-near-p (page-pixel browser 170 20) 218 169 149))))

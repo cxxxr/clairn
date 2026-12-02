@@ -412,7 +412,7 @@ With a SEGMENT number, only the shapes of that segment are written."
                            ;; the rasterizer reads only the markup: the
                            ;; picture as a data: URL
                            (or (svg-image-data-url node document) "")
-                           (context-paint (clairn.dom:attr-value a)))
+                           (context-paint (svg-attribute-value node a)))
                        out t)
                       (write-char #\" out)))
                   ;; the style attribute last (it wins over the presentation
