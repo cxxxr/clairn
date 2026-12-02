@@ -198,8 +198,10 @@ the style sheets (*SVG-CSS-ENGINE*) give it, or NIL."
   "The value of the property NAME of ELEMENT: from its style attribute,
 the style sheets (*SVG-CSS-ENGINE*), or its presentation attribute."
   (or (svg-declared-property element name)
-      (let ((v (clairn.dom:get-attribute element name)))
-        (and v (strip-ascii-whitespace v)))))
+      (let ((attribute (clairn.dom:find-attr element name)))
+        (and attribute
+             ;; (var() in it: the computed value, svg-paint.lisp)
+             (strip-ascii-whitespace (svg-attribute-value element attribute))))))
 
 ;;; ---- the transform of an element
 

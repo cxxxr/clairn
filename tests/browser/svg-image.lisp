@@ -284,3 +284,11 @@
     (is (bluish-p (page-pixel browser 100 5)))
     (is-equal #xffffff (page-pixel browser 100 20))
     (is (color-near-p (page-pixel browser 170 20) 218 169 149))))
+
+#-(and clysm (not clysm-native))
+(deftest svg-text-fill-with-a-variable-is-drawn
+  ;; the text of a shape, filled with var() (the letters in the dots of
+  ;; clysm's ui charts)
+  (let ((browser (open-svg "<style>svg { --fg: #0000ff }</style><text x=10 y=60 font-size=60 fill='var(--fg)'>H</text>")))
+    (is (plusp (pixels-in browser 0 0 80 80 #'bluish-p)))
+    (is (zerop (pixels-in browser 0 0 80 80 (lambda (c) (and (dark-p c) (not (bluish-p c)))))))))

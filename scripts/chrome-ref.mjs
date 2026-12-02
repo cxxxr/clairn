@@ -113,8 +113,11 @@ const chrome = spawn(process.env.CHROME || 'google-chrome', [
   stdio: ['ignore', 'ignore', 'pipe'],
   // With the desktop session's D-Bus address, headless Chrome fails every
   // http/https load with net::ERR_BLOCKED_BY_CLIENT (data: and file: still load).
-  env: Object.fromEntries(Object.entries(process.env)
-                          .filter(([k]) => k !== 'DBUS_SESSION_BUS_ADDRESS')),
+  // Its temporary files (.com.google.Chrome.*, left in /tmp when it is
+  // killed) go into DIR, which is removed after it.
+  env: { ...Object.fromEntries(Object.entries(process.env)
+                               .filter(([k]) => k !== 'DBUS_SESSION_BUS_ADDRESS')),
+         TMPDIR: dir },
 });
 
 const finish = (code) => {
