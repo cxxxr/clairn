@@ -104,10 +104,7 @@ another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
   "The URL that relative URLs in DOCUMENT are resolved against."
   (when (and *base-url-cache* (eq (car *base-url-cache*) document))
     (return-from document-base-url (cdr *base-url-cache*)))
-  (let ((base (clairn.dom:find-element
-               document
-               (lambda (e) (and (string= (clairn.dom:element-local-name e) "base")
-                                (clairn.dom:get-attribute e "href"))))))
+  (let ((base (clairn.dom:document-base-element document)))
     (or (and base
              (clairn.url:parse-url (clairn.dom:get-attribute base "href")
                                    (clairn.dom:document-url document)))

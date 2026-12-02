@@ -287,16 +287,26 @@ a node that can go in a tree: HierarchyRequestError, as the DOM Standard says."
 ;;; ---- live ranges follow the tree
 
 (defun ranges-node-inserted (parent child)
-  (let ((index (node-index child)))
-    (dolist (r (live-ranges))
+  ;; (the index is counted only when a range is in PARENT: appending many
+  ;; children would count the siblings of each)
+  (let ((index (and (some (lambda (r) (or (eq (dom-range-start-node r) parent)
+                                          (eq (dom-range-end-node r) parent)))
+                          (live-ranges))
+                    (node-index child))))
+    (dolist (r (if index (live-ranges) '()))
       (when (and (eq (dom-range-start-node r) parent) (> (dom-range-start-offset r) index))
         (incf (dom-range-start-offset r)))
       (when (and (eq (dom-range-end-node r) parent) (> (dom-range-end-offset r) index))
         (incf (dom-range-end-offset r))))))
 
 (defun ranges-node-removed (parent child previous)
-  (let ((index (if previous (1+ (node-index previous)) 0)))
-    (dolist (r (live-ranges))
+  ;; (the index is counted only when a range is in PARENT or in CHILD)
+  (let ((index (and (some (lambda (r)
+                            (flet ((near (node) (or (eq node parent) (contains-p child node))))
+                              (or (near (dom-range-start-node r)) (near (dom-range-end-node r)))))
+                          (live-ranges))
+                    (if previous (1+ (node-index previous)) 0))))
+    (dolist (r (if index (live-ranges) '()))
       (cond ((contains-p child (dom-range-start-node r))
              (setf (dom-range-start-node r) parent (dom-range-start-offset r) index))
             ((and (eq (dom-range-start-node r) parent) (> (dom-range-start-offset r) index))
@@ -976,15 +986,52 @@ terminating punctuation, or at its last character that is not white space)."
 
 (defun content-item-p (item) (member (car item) '(:text :atom)))
 
+(defun caret-item-after (node root &optional skip-br)
+  "The first item of CARET-ITEMS of ROOT after NODE and its descendants
+that is not :exit (nor :br when SKIP-BR), or NIL."
+  (let ((n (next-skipping-children node root)))
+    (loop while n
+          do (let ((descend nil))
+               (cond ((text-p n) (when (text-visible-span n) (return (cons :text n))))
+                     ((and (element-p n) (shown-element-p n))
+                      (cond ((string= (element-local-name n) "br")
+                             (unless skip-br (return (cons :br n))))
+                            ((member (element-local-name n) *replaced-elements*
+                                     :test #'string=)
+                             (return (cons :atom n)))
+                            ((caret-block-p n) (return (cons :enter n)))
+                            (t (setf descend t)))))
+               (setf n (if (and descend (node-first-child n))
+                           (node-first-child n)
+                           (next-skipping-children n root)))))))
+
+(defun local-caret-items (node)
+  "The CARET-ITEMS of the block around the text NODE (the closest
+ancestor that is a block, below the body), not of the whole body: the
+items, the position of NODE in them, the block and the body (or the
+document element).  NIL when NODE is not among them."
+  (let* ((root (or (document-body (node-document node)) (document-element (node-document node))))
+         (block (and root
+                     (loop for e = (node-parent node) then (node-parent e)
+                           while (and (element-p e) (not (eq e root)))
+                           ;; (one not shown is not a block: its text is not among
+                           ;; the items of the block around it)
+                           when (and (shown-element-p e) (caret-block-p e)) return e
+                           finally (return root))))
+         (items (and block (contains-p root node) (caret-items block)))
+         (i (and items (position node items :key #'cdr))))
+    (when i
+      (values items i block root))))
+
 (defun paragraph-bounds (node)
   "The paragraph that the text NODE is in, as a triple click selects it in
 Chrome: from its first character to the start of the next paragraph (its
 line break is selected too), or to its last character at the end of the
 document.  Start node and offset, end node and offset; NIL when NODE
 shows nothing."
-  (let* ((root (or (document-body (node-document node)) (document-element (node-document node))))
-         (items (and root (caret-items root)))
-         (i (and items (position node items :key #'cdr))))
+  ;; (the paragraph ends at the start and the end of the block around
+  ;; NODE at most: its items are enough, with the one after the block)
+  (multiple-value-bind (items i block root) (local-caret-items node)
     (when i
       (let* ((first (loop for j downfrom i to 0
                           while (content-item-p (aref items j))
@@ -994,9 +1041,11 @@ shows nothing."
                              finally (return j)))
              (last (1- boundary)))
         (multiple-value-bind (sn so) (item-start (aref items first))
-          (let ((next (loop for j from (1+ boundary) below (length items)
-                            unless (eq (car (aref items j)) :exit)
-                              return (aref items j))))
+          (let ((next (or (loop for j from (1+ boundary) below (length items)
+                                unless (eq (car (aref items j)) :exit)
+                                  return (aref items j))
+                          ;; (after the block: its :exit, and those after it)
+                          (and (not (eq block root)) (caret-item-after block root)))))
             (multiple-value-bind (en eo)
                 (cond ((null next) (item-end (aref items last)))
                       ((eq (car next) :enter) (values (cdr next) 0))
@@ -1020,20 +1069,22 @@ last.  NIL when nothing is shown."
 a line break (a <br>, or the end of a block that something follows): the
 line break, as a double click to the right of the line selects it in
 Chrome.  Start node and offset, end node and offset; else NIL."
-  (let* ((root (or (document-body (node-document node)) (document-element (node-document node))))
-         (items (and root (caret-items root)))
-         (i (and items (position node items :key #'cdr))))
+  (multiple-value-bind (items i block root) (local-caret-items node)
     (multiple-value-bind (start end) (text-visible-span node)
       (declare (ignore start))
-      (when (and i end (>= offset end) (< (1+ i) (length items))
-                 (not (content-item-p (aref items (1+ i)))))
-        (let ((after (aref items (1+ i))))
-          (if (eq (car after) :br)
+      ;; (after the items of the block comes its :exit)
+      (when (and i end (>= offset end)
+                 (or (< (1+ i) (length items)) (not (eq block root)))
+                 (not (and (< (1+ i) (length items))
+                           (content-item-p (aref items (1+ i))))))
+        (let ((after (and (< (1+ i) (length items)) (aref items (1+ i)))))
+          (if (and after (eq (car after) :br))
               (let ((br (cdr after)))
                 (values (node-parent br) (node-index br) (node-parent br) (1+ (node-index br))))
-              (let ((next (loop for j from (1+ i) below (length items)
-                                unless (member (car (aref items j)) '(:exit :br))
-                                  return (aref items j))))
+              (let ((next (or (loop for j from (1+ i) below (length items)
+                                    unless (member (car (aref items j)) '(:exit :br))
+                                      return (aref items j))
+                              (and (not (eq block root)) (caret-item-after block root t)))))
                 (when next
                   (multiple-value-bind (en eo)
                       (if (eq (car next) :enter)
@@ -1049,19 +1100,24 @@ there is selected, or the line break when PAST-END, to the right of the
 end of the line; PARAGRAPH: a triple click, the paragraph; EXTEND:
 Shift, the selection goes from its anchor to there)."
   (with-window (window)
-    (let ((s (unwrap (selection-object)))
-          (units (char-offset-units node offset)))
+    (let* ((s (unwrap (selection-object)))
+           (units (char-offset-units node offset))
+           (extending (and extend (selection-state-range s)))
+           (bounds (cond (extending nil)
+                         (paragraph (multiple-value-list (paragraph-bounds node)))))
+           (break-bounds (and (not extending) (not (first bounds)) word past-end
+                              (multiple-value-list (line-break-bounds node offset)))))
       (cond
-        ((and extend (selection-state-range s))
+        (extending
          (multiple-value-bind (anchor ao) (selection-anchor s)
            (selection-set-base-and-extent s anchor ao node units)))
-        ((and paragraph (paragraph-bounds node))
-         (multiple-value-bind (sn so en eo) (paragraph-bounds node)
+        ((first bounds)
+         (destructuring-bind (sn so en eo) bounds
            (selection-set s sn so en eo "forward")
            ;; dragging on goes by paragraphs, from this one
            (setf (wdata :select-word window) (list :paragraph sn so en eo))))
-        ((and word past-end (line-break-bounds node offset))
-         (multiple-value-bind (sn so en eo) (line-break-bounds node offset)
+        ((first break-bounds)
+         (destructuring-bind (sn so en eo) break-bounds
            (selection-set s sn so en eo "forward")
            (setf (wdata :select-word window) nil)))
         (word
@@ -1130,6 +1186,33 @@ there.  (After a double click, by whole words.)"
 covers: start and end in characters, or NIL."
   (let ((object (gethash :selection (window-data window))))
     (and object (range-node-span (selection-state-range (unwrap object)) node))))
+
+(defun selection-text-spans (window)
+  "The text nodes that the selection of WINDOW covers a part of: a hash
+table of them to (start . end) as SELECTION-NODE-SPAN gives (only the
+nodes of the range are looked at)."
+  (let* ((object (gethash :selection (window-data window)))
+         (r (and object (selection-state-range (unwrap object))))
+         (table (make-hash-table :test 'eq)))
+    (when (and r (not (range-collapsed-p r)))
+      (let* ((sn (dom-range-start-node r)) (so (dom-range-start-offset r))
+             (en (dom-range-end-node r)) (eo (dom-range-end-offset r))
+             (root (node-root sn))
+             (n (cond ((character-data-p sn) sn)
+                      ((node-child-at sn so))
+                      (t (next-skipping-children sn root)))))
+        (loop while (and n (< (point-compare n 0 en eo) 0))
+              do (when (text-p n)
+                   (multiple-value-bind (from to) (range-node-span r n)
+                     (when from (setf (gethash n table) (cons from to)))))
+                 (setf n (next-in-tree n root)))))
+    table))
+
+(defun node-child-at (node offset)
+  "The child of NODE at OFFSET, or NIL."
+  (let ((child (node-first-child node)))
+    (loop repeat offset while child do (setf child (node-next-sibling child)))
+    child))
 
 (defun range-node-span (r node)
   "The part of the data of the text NODE that the range R covers: start

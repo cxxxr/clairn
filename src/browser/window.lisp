@@ -1446,6 +1446,26 @@ VIEW-POINT)."
     (multiple-value-bind (wx wy) (window-point browser x y t)
       (clairn.platform:canvas-push-clip canvas wx wy (* w zoom) (* h zoom)))))
 
+(defun selection-span-functions (window)
+  "The SPAN and WITHIN functions for CLAIRN.LAYOUT:TEXT-SELECTION-RECTS
+of the selection of WINDOW: the text nodes of the range are found first,
+not each node compared with it, and only the boxes of their ancestors are
+walked."
+  (let ((spans (clairn.script:selection-text-spans window))
+        (ancestors (make-hash-table :test 'eq)))
+    (loop for node being the hash-keys of spans
+          do (loop for e = (clairn.dom:node-parent node)
+                     then (or (clairn.dom:shadow-root-host e) (clairn.dom:node-parent e))
+                   while (and e (not (gethash e ancestors)))
+                   do (setf (gethash e ancestors) t)))
+    (values (lambda (node)
+              (let ((span (gethash node spans)))
+                (and span (values (car span) (cdr span)))))
+            ;; (the boxes of slotted nodes are below the box of their slot)
+            (lambda (element)
+              (or (gethash element ancestors)
+                  (string= (clairn.dom:element-local-name element) "slot"))))))
+
 (defun draw-selection (browser canvas)
   "The selected text of the page (and of the frame pressed last) is
 highlighted (over the text: the color of the highlight with the text
@@ -1457,10 +1477,10 @@ showing through)."
         (when (and window page (page-boxes page)
                    (clairn.script:has-selection-p window))
           (apply #'push-view-clip browser canvas (frame-view-clip view))
-          (dolist (rect (clairn.layout:text-selection-rects
-                         (page-boxes page)
-                         (lambda (node) (clairn.script:selection-node-span window node))
-                         :scroll-x (frame-view-sx view) :scroll-y (frame-view-sy view)))
+          (dolist (rect (multiple-value-bind (span within) (selection-span-functions window)
+                          (clairn.layout:text-selection-rects
+                           (page-boxes page) span :within within
+                           :scroll-x (frame-view-sx view) :scroll-y (frame-view-sy view))))
             (fill-frame-rect browser canvas view rect))
           (clairn.platform:canvas-pop-clip canvas))))))
 
@@ -1580,10 +1600,9 @@ the document."
         (let ((window (frame-view-window view))
               (page (frame-view-page view)))
           (and window page (page-boxes page)
-               (clairn.layout:text-selection-rects
-                (page-boxes page)
-                (lambda (node) (clairn.script:selection-node-span window node))
-                :scroll-x sx :scroll-y sy))))))
+               (multiple-value-bind (span within) (selection-span-functions window)
+                 (clairn.layout:text-selection-rects
+                  (page-boxes page) span :within within :scroll-x sx :scroll-y sy)))))))
 
 (defun drag-image-items (items)
   "The display list ITEMS without what paints boxes (backgrounds,

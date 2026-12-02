@@ -326,6 +326,7 @@
                (:file "lisp-document")
                (:file "native-element")
                (:file "partial-layout")
+               (:file "editor-frames")
                (:file "gpu" :if-feature (:or :sbcl :clysm-native))))
 
 ;;; The application (docs/architecture.md): the window with its tabs and

@@ -238,6 +238,70 @@ at I in TOKENS (as the anchor of a :has()), or :UNKNOWN."
              (incf to))
     (parse-has-anchor tokens from to)))
 
+(defun state-pseudo-class-anchors (tokens i)
+  "The compounds (as anchors: see PARSE-HAS-ANCHOR) that an element must
+match for the pseudo-class at I in TOKENS, in a compound above the subject
+of a selector, to count: a list of them (an :is() or :where() of several
+selectors that is all the rest of the compound gives one per selector), or
+:UNKNOWN."
+  (let ((from i) (to (1+ i)) (n (length tokens)) (depth 0))
+    (loop for k downfrom (1- i) to 0
+          do (let ((token (svref tokens k)))
+               (cond ((eql token #\)) (incf depth))
+                     ((has-opener-p token)
+                      (when (zerop depth) (return))
+                      (decf depth))
+                     ((and (zerop depth) (has-compound-end-p token)) (return))))
+             (setf from k))
+    (setf depth 0)
+    (loop while (< to n)
+          do (let ((token (svref tokens to)))
+               (cond ((has-opener-p token) (incf depth))
+                     ((eql token #\)) (when (zerop depth) (return)) (decf depth))
+                     ((and (zerop depth) (has-compound-end-p token)) (return))))
+             (incf to))
+    (let ((open (position #\[ tokens :start from :end to))
+          (close (position #\] tokens :start from :end to)))
+      ;; (white space in an attribute selector cut the compound)
+      (when (and close (or (null open) (< close open)))
+        (return-from state-pseudo-class-anchors :unknown)))
+    (let ((anchor (parse-has-anchor tokens from to)))
+      (unless (eq anchor :unknown)
+        (return-from state-pseudo-class-anchors (list anchor))))
+    ;; :is(a, b):hover: one of a and b
+    (let ((k from) (found nil))
+      (loop while (< k to)
+            do (let ((token (svref tokens k)))
+                 (cond ((and (has-opener-p token) (consp token)
+                             (> k from) (eql (svref tokens (1- k)) #\:)
+                             (member (ascii-downcase (cdr token))
+                                     '("is" "where" "matches" "any" "-webkit-any")
+                                     :test #'string=))
+                        (when found (return-from state-pseudo-class-anchors :unknown))
+                        (let ((close (or (has-close tokens k) to))
+                              (start (1+ k)))
+                          (setf found '())
+                          (loop
+                            (let ((comma (let ((d 0))
+                                           (loop for j from start below close
+                                                 do (let ((x (svref tokens j)))
+                                                      (cond ((has-opener-p x) (incf d))
+                                                            ((eql x #\)) (decf d))
+                                                            ((and (zerop d) (eql x #\,))
+                                                             (return j))))))))
+                              (let ((anchor (parse-has-anchor
+                                             tokens
+                                             (has-compound-start tokens start (or comma close))
+                                             (or comma close))))
+                                (when (eq anchor :unknown)
+                                  (return-from state-pseudo-class-anchors :unknown))
+                                (push anchor found))
+                              (if comma (setf start (1+ comma)) (return))))
+                          (setf k close)))
+                       ((has-opener-p token) (setf k (or (has-close tokens k) to)))))
+               (incf k))
+      (or found :unknown))))
+
 (defun parse-has-use (tokens i)
   "The HAS-USE of the :has( at I in TOKENS; NIL when it is not in a
 selector (selector() of @supports) or is not closed."
@@ -349,7 +413,10 @@ and their index: (uses . index)), :siblings, :focus-within."
   (classes (make-hash-table :test 'equal))
   (ids (make-hash-table :test 'equal))
   (attributes (make-hash-table :test 'equal))
-  (pseudos (make-hash-table :test 'equal)))
+  (pseudos (make-hash-table :test 'equal))
+  ;; pseudo-class -> the anchors of the compounds it is in (see
+  ;; STATE-PSEUDO-CLASS-ANCHORS), or :UNKNOWN
+  (state-anchors (make-hash-table :test 'equal)))
 
 (defun context-features (page)
   "The CONTEXT-FEATURES of the sheets of PAGE (made when first needed after
@@ -380,7 +447,15 @@ to END to CF."
                       (setf (gethash (ascii-downcase (cdr next)) (cf-attributes cf)) t)))
                    ((and (eql token #\:) (consp next) (member (car next) '(:ident :function))
                          (stringp (cdr next)))
-                    (setf (gethash (ascii-downcase (cdr next)) (cf-pseudos cf)) t))))))
+                    (let ((name (ascii-downcase (cdr next))))
+                      (setf (gethash name (cf-pseudos cf)) t)
+                      (when (eq (car next) :ident)
+                        (let ((anchors (state-pseudo-class-anchors tokens (1+ i)))
+                              (old (gethash name (cf-state-anchors cf) '())))
+                          (setf (gethash name (cf-state-anchors cf))
+                                (if (or (eq anchors :unknown) (eq old :unknown))
+                                    :unknown
+                                    (append anchors old)))))))))))
 
 (defun open-token-p (token)
   (or (eql token #\() (eql token #\[) (and (consp token) (eq (car token) :function))))
@@ -481,6 +556,17 @@ selectors (:lang(), :dir(), :disabled, the slots).")
   "Elements whose attributes may count for their descendants beyond the
 selectors (presentational hints of cells, list items, link colors ...).")
 
+(defun state-detail-pseudo-classes (detail)
+  "The pseudo-classes that the change of a state told by DETAIL (the third
+argument of PAGE-INVALIDATE with :STATE) may make an element match or not;
+NIL when DETAIL does not tell (any state)."
+  (case detail
+    (:hover '("hover"))
+    (:active '("active"))
+    (:focus '("focus" "focus-visible"))
+    (:focus-within '("focus-within"))
+    (t nil)))
+
 (defparameter *non-state-pseudo-classes*
   '("first-child" "last-child" "only-child" "nth-child" "nth-last-child" "first-of-type"
     "last-of-type" "only-of-type" "nth-of-type" "nth-last-of-type" "empty" "root" "not"
@@ -494,12 +580,27 @@ selectors (presentational hints of cells, list items, link colors ...).")
 rules that descendants of NODE match (see CONTEXT-FEATURES)."
   (or (not (clairn.dom:element-p node))
       (not (eq (clairn.dom:element-namespace node) :html))
-      (member (clairn.dom:element-local-name node) *context-elements* :test #'string=)
+      ;; (their presentational hints do not look at the states that
+      ;; STATE-DETAIL-PSEUDO-CLASSES tells)
+      (and (member (clairn.dom:element-local-name node) *context-elements* :test #'string=)
+           (not (and (eq kind :state) (state-detail-pseudo-classes detail))))
       (let ((cf (context-features page)))
         (ecase kind
           (:style (gethash "style" (cf-attributes cf)))
-          (:state (loop for name being the hash-keys of (cf-pseudos cf)
-                        thereis (not (member name *non-state-pseudo-classes* :test #'string=))))
+          (:state (let ((names (state-detail-pseudo-classes detail)))
+                    (if names
+                        ;; (the states that changed are known: only the
+                        ;; pseudo-classes that match them, in compounds
+                        ;; that NODE may match)
+                        (some (lambda (name)
+                                (let ((anchors (gethash name (cf-state-anchors cf) '())))
+                                  (or (eq anchors :unknown)
+                                      (some (lambda (anchor) (has-anchor-p anchor node))
+                                            anchors))))
+                              names)
+                        (loop for name being the hash-keys of (cf-pseudos cf)
+                              thereis (not (member name *non-state-pseudo-classes*
+                                                   :test #'string=))))))
           (:attribute
            (let ((name (ascii-downcase detail)))
              (or (member name *inherited-attribute-names* :test #'string=)
@@ -645,8 +746,15 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
            (note (root &optional propagate)
              (when (and root (not propagate))
                (pushnew root (getf (page-data page) :restyle-full)))
+             ;; (the parent of NODE, for the siblings after it: all of its
+             ;; children are styled again, not only when its style changed)
+             (when (and root propagate (not (eq root node)))
+               (pushnew root (getf (page-data page) :restyle-children)))
              (cond ((or (null root) (page-style-dirty page)
-                        (eq root (clairn.dom:document-element document))
+                        ;; (the root element: what only its own style sees
+                        ;; is styled from it, see RESTYLE-ROOTS-1)
+                        (and (eq root (clairn.dom:document-element document))
+                             (not propagate))
                         (>= (length (getf (page-data page) :restyle-roots))
                             *restyle-roots-limit*))
                     ;; (only styles are to be computed again: see PAGE-FLUSH)
@@ -692,7 +800,8 @@ is to be styled again."
                          (string= (clairn.dom:element-local-name parent) "details")))
                (not (getf (clairn.dom:node-plist parent) :shadow-root)))
       (when structural
-        (pushnew parent (getf (page-data page) :restyle-roots)))
+        (pushnew parent (getf (page-data page) :restyle-roots))
+        (pushnew parent (getf (page-data page) :restyle-children)))
       (when (and (clairn.dom:element-p child) (eq (clairn.dom:node-parent child) parent))
         (pushnew child (getf (page-data page) :restyle-roots))
         (pushnew child (getf (page-data page) :restyle-full)))
@@ -707,10 +816,12 @@ is to be styled again."
   (let ((roots (getf (page-data page) :restyle-roots))
         (set (make-hash-table :test 'eq))       ; the roots whose whole subtree is styled
         (full (getf (page-data page) :restyle-full))
+        (children (getf (page-data page) :restyle-children))
         (document (page-document page))
         (changed nil))
     (setf (getf (page-data page) :restyle-roots) nil
-          (getf (page-data page) :restyle-full) nil)
+          (getf (page-data page) :restyle-full) nil
+          (getf (page-data page) :restyle-children) nil)
     (flet ((in-document-p (node)
              (loop
                (let ((root (clairn.dom:node-root node)))
@@ -730,7 +841,11 @@ is to be styled again."
       (dolist (root roots)
         (when (and (in-document-p root) (not (inside-other-p root)))
           (when (clairn.css:style-subtree (page-engine page) root
-                                          :propagate (not (gethash root set)))
+                                          :propagate (cond ((gethash root set) nil)
+                                                           ((member root children) t)
+                                                           ;; (a change that only its
+                                                           ;; own style sees)
+                                                           (t :self)))
             (setf changed t)))))
     (when *verify-incremental-restyle*
       (let ((before '()))
@@ -1092,7 +1207,8 @@ scripts that change those make the styles be computed again)."
                                      (paint-only-restyle-possible-p page))))
                 (setf (page-style-dirty page) nil
                       (getf (page-data page) :restyle-roots) nil
-                      (getf (page-data page) :restyle-full) nil)
+                      (getf (page-data page) :restyle-full) nil
+                      (getf (page-data page) :restyle-children) nil)
                 (remf (page-data page) :style-dirty-by-roots)
                 (let ((start (clairn.platform:current-time-ms))
                       (clairn.css:*style-changes* (if paint-only '() :none)))

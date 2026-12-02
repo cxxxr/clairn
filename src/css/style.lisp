@@ -14,13 +14,13 @@
   (:import-from :clairn/css/vars #:same-style-p)
   (:import-from :clairn/css/syntax #:style-rule-declarations #:decl-name)
   (:import-from :clairn/css/cascade #:*matched-cache* #:entry #:entry-csel #:entry-rule #:entry-conditions #:engine-document
-                #:engine-generation #:*starting-style* #:*before-change-style* #:ensure-index
+                #:engine-generation #:engine-root-font-size #:*starting-style* #:*before-change-style* #:ensure-index
                 #:*shadow-scope-index* #:shadow-root-index #:element-shadow-root
                 #:host-scoped-entries #:assigned-slot-style #:part-entries #:matching-entries
                 #:entry< #:cascade-and-compute #:container-conditions-hold-p #:note-container)
   (:import-from :clairn/css/animation #:anim-kind #:anim-pseudo #:element-anims #:cancel-anim
                 #:animated-element-p #:animate-element-style)
-  (:export #:restyle-containers #:compute-element-style #:pseudo-style #:*style-changes*
+  (:export #:restyle-containers #:compute-element-style #:*computed-styles* #:pseudo-style #:*style-changes*
            #:pseudo-may-show-images-p #:pseudo-may-have-content-p
            #:paint-only-change-p #:animated-pseudo-elements #:style-document #:style-subtree
            #:element-computed-style))
@@ -41,8 +41,13 @@ True when a style changed."
 
 ;;; ---- elements
 
+(defvar *computed-styles* 0
+  "How many times the style of an element was computed (COMPUTE-ELEMENT-STYLE):
+for tests and measurements of what a change restyles.")
+
 (defun compute-element-style (engine element parent-style)
   "Compute and store the style of ELEMENT.  Returns the style."
+  (incf *computed-styles*)
   (let* ((*matching-subject* element)
          (index (or *shadow-scope-index* (ensure-index engine)))
          (*quirks-mode* (eq (clairn.dom:document-mode (engine-document engine)) :quirks))
@@ -370,7 +375,8 @@ PROPAGATE: what changed matches no selector of a descendant (a class
 that only the last compound of a selector looks at ...): the children of
 ELEMENT are styled again, and the children of a descendant only when its
 style changed (a style depends on the matched rules and the parent's
-style)."
+style).  PROPAGATE :SELF: the children of ELEMENT too only when its style
+changed (what changed is seen by ELEMENT's own selectors only)."
   (let* ((changed nil)
          (parent (clairn.dom:node-parent element))
          (root (clairn.dom:node-root element))
@@ -379,6 +385,7 @@ style)."
          (*shadow-host* host)
          (*ancestor-filters* (make-ancestor-filters))
          (*matched-cache* (or *matched-cache* (list '())))
+         (rem (engine-root-font-size engine))
          (node element))
     (flet ((parent-style-of (node)
              (let ((p (clairn.dom:node-parent node)))
@@ -407,7 +414,8 @@ style)."
                      (cond ((eq (svref style +display+) :none)
                             (setf skip t)
                             (clear-descendant-styles node))
-                           ((and propagate (not (eq node element)) (not changed-here)
+                           ((and propagate (not changed-here)
+                                 (or (not (eq node element)) (eq propagate :self))
                                  ;; (the children of display: contents are laid
                                  ;; out in the box of the parent)
                                  (not (eq (svref style +display+) :contents)))
@@ -423,7 +431,11 @@ style)."
                             (setf changed t)))))
                  (setf node (if skip
                                 (clairn.dom:next-skipping-children node element)
-                                (clairn.dom:next-in-tree node element))))))
+                                (clairn.dom:next-in-tree node element)))))
+      ;; (the root element's font size changed: the rem of every element)
+      (unless (eql rem (engine-root-font-size engine))
+        (style-document-1 engine)
+        (setf changed t)))
     changed))
 
 (defun clear-descendant-styles (element)

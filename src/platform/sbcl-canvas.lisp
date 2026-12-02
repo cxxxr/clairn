@@ -587,7 +587,16 @@ left out (a border ring, or the box that casts a shadow)."
                     do (let ((fy (+ py 0.5d0)) (sx0 x1) (sx1 x1))
                          (declare (fixnum sx0 sx1))
                          ;; the pixels away from the corners and the edges
-                         ;; are covered: [SX0, SX1) of the row
+                         ;; are covered: [SX0, SX1) of the row; with INNER,
+                         ;; those well inside it are not: [SX0, SX1) is
+                         ;; left as it is (the cover there is 0)
+                         (when has-inner
+                           (let ((ady (abs (- fy iy)))
+                                 (m (max itl itr ibr ibl 0.5d0)))
+                             (when (and (<= ady (- ihh m)) (>= (- ihw m) 0d0))
+                               (let ((a (max x0 (min x1 (ceiling (- ix (- ihw m) 0.5d0)))))
+                                     (b (max x0 (min x1 (1+ (floor (- (+ ix (- ihw m)) 0.5d0)))))))
+                                 (when (< a b) (setf sx0 a sx1 b))))))
                          (unless has-inner
                            (let ((ady (abs (- fy cy)))
                                  (lim (min (- hw rmax) (- hw (* 0.5d0 soft)))))
@@ -611,9 +620,10 @@ left out (a border ring, or the box that casts a shadow)."
                                       (put (+ (* py width) px) (round (* coverage opacity)))))))
                            (declare (inline edge))
                            (loop for px of-type fixnum from x0 below sx0 do (edge px))
-                           (loop for index of-type fixnum from (+ (* py width) sx0)
-                                   below (+ (* py width) sx1)
-                                 do (put index inside-alpha))
+                           (unless has-inner
+                             (loop for index of-type fixnum from (+ (* py width) sx0)
+                                     below (+ (* py width) sx1)
+                                   do (put index inside-alpha)))
                            (loop for px of-type fixnum from sx1 below x1 do (edge px))))))))))
     canvas))
 

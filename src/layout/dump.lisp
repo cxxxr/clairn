@@ -868,18 +868,26 @@ the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
                     rects)))))
       (nreverse rects))))
 
-(defun text-selection-rects (viewport span &key (scroll-x 0d0) (scroll-y 0d0))
+(defun text-selection-rects (viewport span &key (scroll-x 0d0) (scroll-y 0d0) within)
   "The rectangles (x y w h, page coordinates) of the selected text.  SPAN
 is called with each text node that is drawn: it gives the selected part
-of its data (start and end, in characters) or NIL."
-  (let ((rects '()))
-    (do-boxes (box viewport)
-      (when (selectable-text-box-p box)
-        (multiple-value-bind (from to) (funcall span (box-node box))
-          (when (and from (< from to))
-            (setf rects (revappend (box-span-rects box (text-offset-map box) from to
-                                                   scroll-x scroll-y)
-                                   rects))))))
+of its data (start and end, in characters) or NIL.  WITHIN, when given, is
+a function of an element: false when no selected text is inside it (the
+boxes below its box are not looked at then)."
+  (let ((rects '())
+        (stack (list viewport)))
+    (loop while stack
+          do (let* ((box (pop stack))
+                    (node (box-node box)))
+               (when (or (null within) (not (element-p node)) (funcall within node))
+                 (dolist (child (reverse (box-children box)))
+                   (push child stack)))
+               (when (selectable-text-box-p box)
+                 (multiple-value-bind (from to) (funcall span node)
+                   (when (and from (< from to))
+                     (setf rects (revappend (box-span-rects box (text-offset-map box) from to
+                                                            scroll-x scroll-y)
+                                            rects)))))))
     (nreverse rects)))
 
 (defun control-selection-rects (element raw from to &key (scroll-x 0d0) (scroll-y 0d0))

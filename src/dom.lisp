@@ -15,7 +15,7 @@
    #:document #:document-p #:make-document #:document-url #:document-mode
    #:document-encoding #:document-content-type #:document-element
    #:document-body #:document-head #:document-title #:document-doctype
-   #:document-mutation-hook #:document-id-table
+   #:document-mutation-hook #:document-id-table #:document-base-element
    #:doctype #:doctype-p #:make-doctype #:doctype-name #:doctype-public-id
    #:doctype-system-id
    #:element #:element-p #:make-element #:element-local-name #:element-namespace
@@ -85,7 +85,8 @@
   (content-type "text/html")
   (id-table nil)             ; id -> elements, made on demand
   (mutation-hook nil)        ; function (kind node &rest details), or NIL
-  (title-cache nil))
+  (title-cache nil)
+  (base-cache :unknown))     ; the first base element with href, or NIL
 
 (defstruct (doctype (:include node) (:constructor %make-doctype) (:copier nil))
   (name "" :type string)
@@ -256,7 +257,10 @@
              (setf (document-id-table doc) nil)))
          (setf (element-id element) new))
         ((eq name (load-time-value (intern-name "class")))
-         (setf (element-classes element) :unknown)))
+         (setf (element-classes element) :unknown))
+        ((eq name (load-time-value (intern-name "href")))
+         (let ((doc (node-document element)))
+           (when doc (setf (document-base-cache doc) :unknown)))))
   (notify element :attribute name old new))
 
 (defun set-attribute (element name value &optional namespace prefix local-name)
@@ -458,7 +462,8 @@ outside the modal dialog that blocks its document."
   (let ((doc (owner-document parent)))
     (when doc
       (setf (document-id-table doc) nil
-            (document-title-cache doc) nil))))
+            (document-title-cache doc) nil
+            (document-base-cache doc) :unknown))))
 
 (defun %link-before (parent node reference)
   (let ((previous (if reference
@@ -634,6 +639,19 @@ A document fragment gives its children instead."
               (if title
                   (collapse-ascii-whitespace (text-content title))
                   "")))))
+
+(defun document-base-element (document)
+  "The first base element with an href attribute in DOCUMENT, or NIL
+\(kept until the tree or an href attribute changes)."
+  (let ((cached (document-base-cache document)))
+    (if (eq cached :unknown)
+        (setf (document-base-cache document)
+              (do-descendants (d document)
+                (when (and (element-p d)
+                           (string= (element-local-name d) "base")
+                           (get-attribute d "href"))
+                  (return d))))
+        cached)))
 
 (defun ensure-id-table (document)
   (or (document-id-table document)

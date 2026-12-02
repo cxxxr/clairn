@@ -137,19 +137,33 @@ ask for them."
 
 (defun compute-stacking-layer-lists (context)
   (let ((found '())
+        ;; (counts the layers found, and the boxes of the top layer passed:
+        ;; a box under which it stays the same has no layer under it, which
+        ;; is kept in its plist, :no-stacking-layers, for the next time)
+        (events 0)
         (stack (list (box-paint-children context))))
     ;; tree order without recursion: a stack of the lists of siblings to do
+    ;; (and of (:done box . events) after the children of a box)
     (loop while stack
           do (let ((siblings (pop stack)))
-               (when siblings
-                 (push (rest siblings) stack)
-                 (let ((box (first siblings)))
-                   (unless (or (member (box-kind box) '(:text :br :marker))
-                               ;; painted over everything (PAINT-TOP-LAYER)
-                               (getf (box-plist box) :top-layer))
-                     (when (layered-box-p box) (push box found))
-                     (unless (stacking-context-p box)
-                       (push (box-paint-children box) stack)))))))
+               (cond ((null siblings))
+                     ((eq (car siblings) :done)
+                      (when (= (cddr siblings) events)
+                        (setf (getf (box-plist (cadr siblings)) :no-stacking-layers)
+                              *box-styles-generation*)))
+                     (t
+                      (push (rest siblings) stack)
+                      (let ((box (first siblings)))
+                        (cond ((member (box-kind box) '(:text :br :marker)))
+                              ;; painted over everything (PAINT-TOP-LAYER)
+                              ((getf (box-plist box) :top-layer) (incf events))
+                              (t
+                               (when (layered-box-p box) (push box found) (incf events))
+                               (unless (or (stacking-context-p box)
+                                           (eql (getf (box-plist box) :no-stacking-layers)
+                                                *box-styles-generation*))
+                                 (push (list* :done box events) stack)
+                                 (push (box-paint-children box) stack)))))))))
     (setf found (nreverse found))
     (values (stable-sort (remove-if-not (lambda (b) (minusp (box-layer-z b))) found)
                          #'< :key #'box-layer-z)
