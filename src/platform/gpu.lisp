@@ -303,14 +303,9 @@ released after."
 
 (defun copy-octets-to-foreign (octets pointer)
   (declare (type (simple-array (unsigned-byte 8) (*)) octets))
-  #+sbcl
-  (sb-sys:with-pinned-objects (octets)
-    (cffi:foreign-funcall "memcpy" :pointer pointer
-                                   :pointer (sb-sys:vector-sap octets)
-                                   :unsigned-long (length octets) :pointer))
-  #-sbcl
-  (dotimes (i (length octets))
-    (setf (cffi:mem-aref pointer :uint8 i) (aref octets i))))
+  (cffi:with-pointer-to-vector-data (source octets)
+    (cffi:foreign-funcall "memcpy" :pointer pointer :pointer source
+                                   :unsigned-long (length octets) :pointer)))
 
 (defun gpu-upload-vertices (gpu copy-pass floats)
   "Put FLOATS (single-floats) into the vertex buffer (made larger when
@@ -766,18 +761,43 @@ caller); else to one submitted here."
 
 ;;; ---- drawing offscreen and reading the pixels back (tests, screenshots)
 
+(defun gpu-offscreen-texture (gpu width height)
+  "A texture of WIDTH x HEIGHT to draw on, not shown (made again when the
+size changes)."
+  (unless (equal (gpu-offscreen-size gpu) (cons width height))
+    (when (gpu-offscreen gpu)
+      (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer (gpu-device gpu)
+                                                    :pointer (gpu-offscreen gpu) :void))
+    (setf (gpu-offscreen gpu) (make-gpu-texture (gpu-device gpu) 4 width height :target t)
+          (gpu-offscreen-size gpu) (cons width height)))
+  (gpu-offscreen gpu))
+
+(defun gpu-wait (gpu cmd)
+  "Submit the command buffer CMD and wait until the GPU has done it."
+  (let ((device (gpu-device gpu))
+        (fence (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence"
+                                     :pointer cmd :pointer)))
+    (cffi:with-foreign-object (fences :pointer 1)
+      (setf (cffi:mem-aref fences :pointer 0) fence)
+      (cffi:foreign-funcall "SDL_WaitForGPUFences" :pointer device :uint8 1
+                                                   :pointer fences :uint32 1 :uint8))
+    (cffi:foreign-funcall "SDL_ReleaseGPUFence" :pointer device :pointer fence :void)))
+
+(defun gpu-render-offscreen (recording width height &key (gpu *gpu*))
+  "Draw RECORDING on a texture that is not shown, and wait until it is drawn
+(to measure what a frame costs)."
+  (let ((cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer (gpu-device gpu)
+                                   :pointer)))
+    (gpu-render-recording recording (gpu-offscreen-texture gpu width height) width height
+                          :gpu gpu :command-buffer cmd)
+    (gpu-wait gpu cmd)))
+
 (defun gpu-render-to-canvas (recording canvas &key (gpu *gpu*))
   "Draw RECORDING with the GPU and put the pixels on the software CANVAS
 (its size): how the GPU drew it, to compare."
   (let ((device (gpu-device gpu))
          (width (canvas-width canvas)) (height (canvas-height canvas)))
-    (unless (equal (gpu-offscreen-size gpu) (cons width height))
-      (when (gpu-offscreen gpu)
-        (cffi:foreign-funcall "SDL_ReleaseGPUTexture" :pointer device
-                                                      :pointer (gpu-offscreen gpu) :void))
-      (setf (gpu-offscreen gpu) (make-gpu-texture device 4 width height :target t)
-            (gpu-offscreen-size gpu) (cons width height)))
-    (let* ((texture (gpu-offscreen gpu))
+    (let* ((texture (gpu-offscreen-texture gpu width height))
            (cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer))
            (size (* 4 width height))
            (download (cffi:with-foreign-object (info :uint8 12)
@@ -801,13 +821,7 @@ caller); else to one submitted here."
           (cffi:foreign-funcall "SDL_DownloadFromGPUTexture" :pointer copy :pointer region
                                                              :pointer destination :void))
         (cffi:foreign-funcall "SDL_EndGPUCopyPass" :pointer copy :void))
-      (let ((fence (cffi:foreign-funcall "SDL_SubmitGPUCommandBufferAndAcquireFence"
-                                         :pointer cmd :pointer)))
-        (cffi:with-foreign-object (fences :pointer 1)
-          (setf (cffi:mem-aref fences :pointer 0) fence)
-          (cffi:foreign-funcall "SDL_WaitForGPUFences" :pointer device :uint8 1
-                                                       :pointer fences :uint32 1 :uint8))
-        (cffi:foreign-funcall "SDL_ReleaseGPUFence" :pointer device :pointer fence :void))
+      (gpu-wait gpu cmd)
       (let ((p (cffi:foreign-funcall "SDL_MapGPUTransferBuffer" :pointer device :pointer download
                                      :uint8 0 :pointer))
             (pixels (canvas-pixels canvas)))
@@ -819,3 +833,30 @@ caller); else to one submitted here."
         (cffi:foreign-funcall "SDL_UnmapGPUTransferBuffer" :pointer device :pointer download :void))
       (cffi:foreign-funcall "SDL_ReleaseGPUTransferBuffer" :pointer device :pointer download :void)
       canvas)))
+
+;;; ---- the window
+
+(defun gpu-window-p ()
+  "True when the window draws with the GPU: CLAIRN_GPU is 1 and a device
+can be made."
+  (and (equal (getenv "CLAIRN_GPU") "1")
+       (gpu-available-p)))
+
+(defun gpu-present-recording (window recording width height)
+  "Draw RECORDING (of a canvas WIDTH x HEIGHT) on the swapchain of WINDOW
+and show it."
+  (let* ((gpu (make-gpu window))
+         (device (gpu-device gpu))
+         (cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer)))
+    (cffi:with-foreign-objects ((texture :pointer) (tw :uint32) (th :uint32))
+      (setf (cffi:mem-ref texture :pointer) (cffi:null-pointer))
+      (when (and (/= 0 (cffi:foreign-funcall "SDL_WaitAndAcquireGPUSwapchainTexture"
+                                             :pointer cmd :pointer window :pointer texture
+                                             :pointer tw :pointer th :uint8))
+                 (not (cffi:null-pointer-p (cffi:mem-ref texture :pointer))))
+        (let ((target (cffi:mem-ref texture :pointer)))
+          (setf (gethash (cffi:pointer-address target) *gpu-target-formats*)
+                (cffi:foreign-funcall "SDL_GetGPUSwapchainTextureFormat" :pointer device
+                                                                         :pointer window :uint32))
+          (gpu-render-recording recording target width height :gpu gpu :command-buffer cmd))))
+    (cffi:foreign-funcall "SDL_SubmitGPUCommandBuffer" :pointer cmd :uint8)))

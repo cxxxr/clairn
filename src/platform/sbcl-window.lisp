@@ -96,7 +96,17 @@
     (funcall fill event)
     (cffi:foreign-funcall "SDL_PushEvent" :pointer event :uint8)))
 
+(defvar *gpu-shown* nil
+  "When the window draws with the GPU: (recording width height) of what it
+shows.")
+
 (defun save-window-surface (window path)
+  (when *gpu-shown*
+    (destructuring-bind (recording width height) *gpu-shown*
+      (let ((canvas (make-canvas width height)))
+        (gpu-render-to-canvas recording canvas)
+        (canvas-save-png canvas path)
+        (return-from save-window-surface))))
   (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
     (let ((image (sdl-surface-to-image surface)))
       (when image
@@ -181,6 +191,12 @@ closes.  Returns when the window is closed."
                                        :uint64 #x20                       ; resizable
                                        :pointer))
          (canvas (make-canvas width height))
+         ;; drawing with the GPU (CLAIRN_GPU=1): the canvas records, the
+         ;; last frame recorded is drawn on the window
+         (gpu (and (not (cffi:null-pointer-p window)) (gpu-window-p)
+                   (progn (make-gpu window) t)))
+         (shown nil)
+         (*gpu-shown* nil)
          (*window* window)
          (*tick-at* nil)
          (*test-text-buffers* nil)
@@ -197,10 +213,23 @@ closes.  Returns when the window is closed."
     (cffi:foreign-funcall "SDL_StartTextInput" :pointer window :uint8)
     (unwind-protect
          (cffi:with-foreign-object (event :uint8 +sdl-event-size+)
-           (flet ((dispatch (lisp-event)
-                    (let ((result (funcall handler lisp-event canvas)))
-                      (cond ((eq result :quit) (return-from run-window nil))
-                            (result (present-canvas window canvas))))))
+           (labels ((present ()
+                      (if gpu
+                          (when shown
+                            (gpu-present-recording window shown (canvas-width canvas)
+                                                   (canvas-height canvas)))
+                          (present-canvas window canvas)))
+                    (dispatch (lisp-event)
+                      (when gpu (canvas-start-recording canvas))
+                      (let ((result (funcall handler lisp-event canvas))
+                            (recording (and gpu (canvas-stop-recording canvas))))
+                        (cond ((eq result :quit) (return-from run-window nil))
+                              (result
+                               (when gpu
+                                 (setf shown recording
+                                       *gpu-shown* (list recording (canvas-width canvas)
+                                                         (canvas-height canvas))))
+                               (present))))))
              (dispatch '(:init))
              (loop
                (when (and test-steps
@@ -225,7 +254,7 @@ closes.  Returns when the window is closed."
                  (let ((type (cffi:mem-ref event :uint32 0)))
                    (case type
                      (#x100 (return))                      ; SDL_EVENT_QUIT
-                     (#x204 (present-canvas window canvas)) ; SDL_EVENT_WINDOW_EXPOSED
+                     (#x204 (present))                     ; SDL_EVENT_WINDOW_EXPOSED
                      (#x206                                 ; SDL_EVENT_WINDOW_RESIZED
                       (let ((w (cffi:mem-ref event :int32 20))
                             (h (cffi:mem-ref event :int32 24)))

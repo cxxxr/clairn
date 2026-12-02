@@ -176,6 +176,25 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
   ウィンドウと画像の読み込みには SDL3 を使っている。シェーダはバックエンドごとの形式が要る(SDL_shadercross など)。
 - 今のソフトウェアラスタライザは残す。GPU の結果と画素を比べる基準になり、GPU のない環境(CI の Xvfb)でも動く。
 
+作ったもの(2026-12-02、`src/platform/gpu.lisp`):
+
+- キャンバスは「記録する」状態にでき(`canvas-start-recording`)、そのあいだ描画の関数は描かずに操作を記録する。
+  ページと UI を描くコードは変えない(どの描画も `canvas-*` の関数を通る)。
+- 記録を SDL3 の GPU API で描く。1 つのパイプライン(`src/platform/gpu/quad.vert`、`quad.frag`)が頂点ごとの
+  mode で、矩形、角丸の矩形(距離関数)、グリフ(R8 のアトラス、2048×2048 を棚に詰める)、画像(RGBA のテクスチャ)を描く。
+  クリップはシザー矩形。シェーダは GLSL で書き、`scripts/gen-gpu-shaders` が SPIR-V(Vulkan)と MSL(Metal)にして
+  `gpu-shaders.lisp` に埋める(glslangValidator と spirv-cross。ビルドには要らない)。
+- シェーダが描かないもの(グラデーション、ぼかしのある影、変形、不透明度やマスクのある層、色のグリフ、文字の縁取り)は、
+  ソフトウェアで白と黒の上に描き、2 枚の差から alpha と色を求めてテクスチャにし、順番どおりに描く。
+  同じ操作(引数と位置とクリップが同じ)のテクスチャはフレームをまたいで使い回す。
+- ウィンドウは `CLAIRN_GPU=1` で GPU で描く(スワップチェーン)。`CLAIRN_WINDOW_TEST` の `shot` は同じ記録を
+  オフスクリーンに描いて読み戻す。
+- 画素の差の範囲: 同じページを両方で描いて比べ、**どの画素もチャンネルの差が 32 以下、差が 2 を超える画素が 0.1% 未満**
+  (`tests/browser/gpu.lisp`)。`tests/layout/` の 296 ページでは、すべての画素の差が 2 以下だった
+  (Radeon 8060S の RADV と llvmpipe で同じ)。ja.wikipedia.org の Common Lisp の記事では 70 万画素のうち 86 画素が 2 を超え、32 を超える画素はない。
+- GPU を選ぶ: SDL は X11 のウィンドウを出せる装置を選ぶ。DRI3 のない Xvfb では llvmpipe になる。
+  ウィンドウのないテストや測定は `SDL_VIDEO_DRIVER=offscreen` で本物の GPU を使える。
+
 ### 5.6 ネイティブの要素
 
 - Lisp のオブジェクトを要素として DOM に置ける。大きさと位置は CSS のレイアウトで決まる。
@@ -263,7 +282,6 @@ Zed も画面の更新は 1 つのスレッドで行い、構文解析、検索�
 
 ## 9. 決めていないこと
 
-- GPU の API: SDL3 の GPU API(第一の候補)か、wgpu-native か。シェーダをどう書いて変換するか。
 - clairn-backend のウィンドウのイベントループを、Clairn の `app/window.lisp` とどこまで共有するか。
 - Lem のフロントエンドの置き場所: 今の `frontends/clysm/` に Clairn 用の起動を足すか、別のフロントエンドにするか。
 - OS のスレッドを入れる時期と、clysm の green thread との関係。

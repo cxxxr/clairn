@@ -27,7 +27,7 @@
            #:application-flush #:run-application #:with-application
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
-           #:install-application #:run-installed-application #:*installed-application*
+           #:install-application #:install-sheets #:run-installed-application #:*installed-application*
            #:print-rects))
 
 (in-package :clairn-ui/window)
@@ -245,6 +245,14 @@ closed.  The APPLICATION."
     (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
       (read-sequence octets in)
       (clairn.encoding:decode-utf8 octets))))
+
+(defmacro install-sheets (&rest css-files)
+  "Give the application of the program (INSTALL-APPLICATION) the style
+sheets of CSS-FILES (paths, read when this form is compiled): before the
+forms of the program, as a page has its style sheets before its scripts
+run (a program measures what it mounted as it starts)."
+  `(set-application-sheets (install-application)
+                           (list ,@(mapcar #'read-css-file css-files))))
 
 (defmacro run-installed-application (&key (title "") (width 1024) (height 768) css-files main)
   "Open the window of the application of the program (INSTALL-APPLICATION)

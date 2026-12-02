@@ -62,7 +62,7 @@
 
 (deftest gpu-draws-as-the-rasterizer
   ;; (only where a GPU device can be made)
-  (when (and (clairn.platform:getenv "DISPLAY") (clairn.platform:gpu-available-p))
+  (when (clairn.platform:gpu-available-p)
     (let ((browser (gpu-test-browser))
            (direct (clairn.platform:make-canvas 400 300))
            (drawn (clairn.platform:make-canvas 400 300)))
@@ -70,5 +70,5 @@
       (clairn.platform:gpu-render-to-canvas (recorded browser) drawn)
       (multiple-value-bind (small big) (pixel-difference direct drawn)
         ;; (antialiased edges of rounded rectangles may differ a little)
-        (is (< small (* 0.01 400 300)))
+        (is (< small (* 0.001 400 300)))
         (is-equal 0 big)))))
