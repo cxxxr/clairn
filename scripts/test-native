@@ -1,5 +1,8 @@
 #!/bin/sh
 # Run tests as a native program of clysm:  scripts/test-native [SYSTEM]   (default: clairn/app-tests, every test)
+# The program is built once and run in CLAIRN_TEST_JOBS processes (default
+# 8; 1: one process) by scripts/run-shards.  CLAIRN_TEST_NO_BUILD=1 runs the
+# program built last.
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 cd "$root" || exit 1
@@ -7,6 +10,10 @@ CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
 system=${1:-clairn/app-tests}
 out=$root/build/test-native-$(echo "$system" | tr / -)
 mkdir -p build
-"$CLYSM" build --target native --asd "$root/clairn.asd" --system "$system" \
-  --eval '(clairn.test:run-tests-and-exit)' -o "$out" || exit 1
-exec "$out"
+if [ -z "$CLAIRN_TEST_NO_BUILD" ]; then
+  "$CLYSM" build --target native --asd "$root/clairn.asd" --system "$system" \
+    --eval '(clairn.test:run-tests-and-exit)' -o "$out" || exit 1
+fi
+jobs=${CLAIRN_TEST_JOBS:-8}
+[ "$jobs" -le 1 ] && exec "$out"
+exec "$here/run-shards" "$jobs" "$out"
