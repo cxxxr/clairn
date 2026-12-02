@@ -2337,6 +2337,12 @@ ZOOM: canvas px per px of the page (the zoom of the page)."
               d (* sy d) f (+ (* sy f) (* oy (- 1 sy))))))
     (values a 0d0 0d0 d e f)))
 
+(defvar *cull-clipped* t
+  "Whether RENDER-ITEMS skips the items outside the :clip items open (NIL:
+it draws them, and the canvas leaves them out).")
+
+(defvar *culled-items* 0 "The number of items that RENDER-ITEMS skipped so.")
+
 (defun render-items (items start end canvas dx dy scroll-dx scroll-dy fixed-dx fixed-dy
                      fixed-depth &optional (zoom 1d0))
   "Draw ITEMS from START below END on CANVAS: an item's page coordinates
@@ -2351,8 +2357,14 @@ be transformed)."
         ;; (ox oy sx sy) of the :scale items open, innermost first
         (scales (if (= zoom 1) '() (list (list 0d0 0d0 zoom zoom))))
         (scrolls '())            ; what was outside the :scroll items open
+        ;; the bounds of the :clip items open (and of the canvas): nothing
+        ;; is drawn outside them
+        (cx0 0d0) (cy0 0d0)
+        (cx1 (coerce (clairn.platform:canvas-width canvas) 'double-float))
+        (cy1 (coerce (clairn.platform:canvas-height canvas) 'double-float))
+        (clips '())              ; the bounds outside the :clip items open
         (index start))
-    (declare (double-float dx dy))
+    (declare (double-float dx dy cx0 cy0 cx1 cy1))
     (loop while (< index end)
           do (let* ((item (svref items index))
                     (kind (svref item 0)))
@@ -2378,7 +2390,11 @@ be transformed)."
                  (:unfixed (decf fixed-depth)
                   (when (zerop fixed-depth)
                     (setf dx scroll-dx dy scroll-dy)))
-                 (:unclip (clairn.platform:canvas-pop-clip canvas))
+                 (:unclip (clairn.platform:canvas-pop-clip canvas)
+                  (let ((saved (pop clips)))
+                    (when saved
+                      (setf cx0 (svref saved 0) cy0 (svref saved 1)
+                            cx1 (svref saved 2) cy1 (svref saved 3)))))
                  (:unlayer (clairn.platform:canvas-pop-layer canvas))
                  (:unscale (pop scales))
                  (:untransform)
@@ -2436,7 +2452,13 @@ be transformed)."
                   (let ((x (+ dx (svref item 1))) (y (+ dy (svref item 2)))
                         (w (svref item 3)) (h (svref item 4)))
                     (cond
-                      ((eq kind :clip) (clairn.platform:canvas-push-clip canvas x y w h))
+                      ((eq kind :clip)
+                       (clairn.platform:canvas-push-clip canvas x y w h)
+                       (push (vector cx0 cy0 cx1 cy1) clips)
+                       (setf cx0 (max cx0 (coerce x 'double-float))
+                             cy0 (max cy0 (coerce y 'double-float))
+                             cx1 (min cx1 (coerce (+ x w) 'double-float))
+                             cy1 (min cy1 (coerce (+ y h) 'double-float))))
                       ((eq kind :layer)
                        (let ((mask (and (> (length item) 7) (svref item 7))))
                          (clairn.platform:canvas-push-layer
@@ -2446,6 +2468,18 @@ be transformed)."
                       ((let ((margin (if (eq kind :shadow) (* 2 (svref item 7)) 0d0)))
                          (or (> (- y margin) height) (< (+ y h margin) 0)
                              (> (- x margin) width) (< (+ x w margin) 0))))
+                      ;; nor outside the clips (with a margin: what is drawn
+                      ;; may go past the rectangle of the item, the glyphs
+                      ;; of a text past its line)
+                      ((and *cull-clipped*
+                            (let ((margin (+ 1d0 (case kind
+                                              (:shadow (* 2 (svref item 7)))
+                                              ((:rect :rrect :image :ring :border) 0d0)
+                                              (t (max 0d0 h))))))
+                              (when (or (> (- y margin) cy1) (< (+ y h margin) cy0)
+                                        (> (- x margin) cx1) (< (+ x w margin) cx0))
+                                (incf *culled-items*)
+                                t))))
                       (t
                        (ecase kind
                          (:rect

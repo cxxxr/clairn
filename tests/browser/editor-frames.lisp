@@ -538,3 +538,49 @@ line</pre>last")
     (clairn.browser::note-layout-dirty (browser-page browser))
     (browser-settle browser)
     (is (>= (- clairn.layout::*repeated-blocks* before) 90))))
+
+;;; RENDER-ITEMS skips what is outside the clips open: what it draws is
+;;; what the canvas keeps of drawing everything.
+
+(defparameter *clip-page*
+  "<style>
+   body { margin: 0; font: 14px sans-serif }
+   .s { height: 120px; width: 200px; overflow: auto; margin: 10px; border: 2px solid }
+   .s p { margin: 0; line-height: 6px; font-size: 24px }
+   .h { overflow: hidden; height: 40px; width: 150px; position: relative }
+   .sh { box-shadow: 0 0 20px 4px rgb(0,0,80); margin: 30px; height: 20px }
+   .rot { transform: rotate(20deg); width: 80px; height: 30px; background: rgb(200,0,0) }
+   .big { font-size: 60px; line-height: 10px; font-style: italic }
+   .r { border-radius: 9px; background: rgb(0,150,0); height: 16px }
+   .hx { overflow: hidden; position: relative; width: 150px; height: 300px; margin-left: 100px }
+   .hx span { position: absolute; font: italic 60px serif; line-height: 60px }
+   </style>
+   <div class=s id=a>~{<p>line ~D gjÅ</p>~}<div class=sh>shadow</div><div class=rot>rot</div></div>
+   <div class=h><div class=big>Ågjy big</div><div style='margin-top: 50px' class=big>Åbelow</div>
+   <div class=r style='margin-top:-60px'></div></div>
+   <div class=s id=b style='overflow: hidden'><div class=sh>x</div>~{<p class=r>~D</p>~}</div>
+   <div class=hx>~:{<span style='top: ~Dpx; right: calc(100% + ~Dpx)'>ffy</span>~}</div>")
+
+#-(and clysm (not clysm-native))
+(deftest render-skips-what-clips-leave-out
+  (let* ((html (format nil *clip-page* (loop for i below 60 collect i) (loop for i below 30 collect i)
+                      (loop for i from 0 for d in '(1 2 3 4 6 8) collect (list (* i 45) d))))
+         (browser (make-browser :width 400 :height 400))
+         (document (clairn.html:parse-html html)))
+    (browser-show-document browser document)
+    (browser-settle browser)
+    (dolist (scroll '(0 37 155 400))
+      (dolist (id '("a" "b"))
+        (setf (getf (clairn.dom:node-plist (clairn.dom:get-element-by-id document id)) :scroll)
+              (cons 0d0 (coerce scroll 'double-float))))
+      (clairn.browser::note-layout-dirty (browser-page browser))
+      (browser-settle browser)
+      (let ((culled (clairn.platform:make-canvas 400 400))
+            (whole (clairn.platform:make-canvas 400 400))
+            (before clairn.paint::*culled-items*))
+        (clairn.browser:browser-draw browser culled)
+        (is (> clairn.paint::*culled-items* before))
+        (let ((clairn.paint::*cull-clipped* nil))
+          (clairn.browser:browser-draw browser whole))
+        (is (equalp (clairn.platform:canvas-pixels culled)
+                    (clairn.platform:canvas-pixels whole)))))))
