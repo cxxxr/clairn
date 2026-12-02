@@ -2304,7 +2304,9 @@ laid out again with them."
   (when (null (box-min-content old))
     (return-from intrinsic-change-harmless-p t))
   (setf (getf (box-plist new) :intrinsic-used) (getf (box-plist old) :intrinsic-used))
-  (let ((*intrinsic-depth* 1))
+  (let ((*intrinsic-depth* 1)
+        ;; (the child of BOX that changed: the box it was, its widths then)
+        (child-was nil) (child-min nil) (child-max nil) (child nil))
     (do ((was old (box-parent was))
          (box new (box-parent box)))
         ((or (null box) (eq (box-kind box) :viewport)) t)
@@ -2312,7 +2314,11 @@ laid out again with them."
         (unless (eq box new)
           (unless min (return t))       ; (no one asked for them)
           (setf (box-min-content box) nil (box-max-content box) nil))
-        (ensure-intrinsic box)
+        (unless (and child
+                     (block-intrinsic-after-child-change box child-was child-min child-max
+                                                         child min max))
+          (ensure-intrinsic box))
+        (setf child-was was child-min min child-max max child box)
         (cond ((and (= min (box-min-content box)) (= max (box-max-content box)))
                (return t))
               ((and container-done (eq box new)))

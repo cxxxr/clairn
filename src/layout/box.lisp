@@ -44,6 +44,11 @@
 
 (in-package :clairn.layout)
 
+(defvar *intrinsic-depth* 0
+  "How many intrinsic widths are being computed (those of their children
+are asked for as parts of them: src/layout/intrinsic.lisp).  Defined here,
+before block.lisp binds it.")
+
 (defvar *box-styles-generation* 0
   "Counts the times the styles of laid out boxes were changed in place
 (RESTYLE-BOXES): what is computed from them once for a layout (the layers

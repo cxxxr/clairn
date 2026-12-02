@@ -1388,6 +1388,11 @@ element with content-visibility: auto around it is relevant to the user)."
     ;; (a page laid out again while scrolled must not move them back)
     (setf (getf (page-data page) :boxes) viewport
           (getf (page-data page) :laid-out-size) (cons (page-width page) (page-height page)))
+    ;; (a new box tree: its scroll containers found now, with the layout of
+    ;; the whole page, and not by the next frame, which may change one
+    ;; line: NOTE-SCROLL-ANCHOR asks for them)
+    (unless (eq viewport old)
+      (scrollable-boxes viewport))
     (adjust-scroll-anchor page)
     ;; (and the scroll containers to where they are scrolled)
     (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page))

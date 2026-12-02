@@ -164,7 +164,10 @@ holds this layout.  Returns the height of the border box."
         (setf (ic-valid ic) t (ic-width ic) width (ic-height ic) hkey
               (ic-cbw ic) cbw (ic-cbh ic) cbh
               (ic-auto-height ic) (box-height box))
-        (unless (realp hkey)
+        ;; (a measure: what the content needs, asked by the container.  A
+        ;; layout at a height given, laid out at the height of its content
+        ;; as nothing inside depends on it, is not one: HEIGHT-SIZING)
+        (unless (or (realp hkey) (realp height))
           (push (cons (list width hkey cbw cbh) (box-height box)) (ic-measures ic))
           (when (nthcdr 6 (ic-measures ic))
             (setf (ic-measures ic) (subseq (ic-measures ic) 0 6)))))

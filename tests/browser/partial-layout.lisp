@@ -539,3 +539,87 @@ set as a script sets it, has three lines; and the textarea."
       (browser-settle browser)
       (is-equal 3 (textarea-line-count textarea))
       (is (laid-out-as-whole-p browser)))))
+
+;;; the min-content and max-content widths of a container of many lines
+;;; follow the change of one line without counting the others again; the
+;;; lines of an editor's body are not laid out again when one of them
+;;; changes (the box of the body lays its lines out as an item of a grid
+;;; and a flex container, whose sizes ask for its widths)
+
+(defparameter *shrink-lines-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .box { display: inline-block; border: 1px solid }
+   .line { display: flex; white-space: pre; height: 20px }")
+
+#-(and clysm (not clysm-native))
+(deftest intrinsic-widths-follow-one-changed-line
+  (let ((browser (partial-browser *shrink-lines-sheet*
+                                  (concatenate 'string "<div class=box>" (lines-html 30) "</div>"))))
+    ;; longer than every other line, then shorter again, then a line that
+    ;; stays shorter than the longest
+    (dolist (change '((7 "a much longer line of text") (7 "x") (3 "line 3!") (12 "")))
+      (clairn.dom:set-text-content (nth-element browser ".t" (first change)) (second change))
+      (browser-settle browser)
+      (is (laid-out-as-whole-p browser)))))
+
+#-(and clysm (not clysm-native))
+(deftest one-changed-line-of-an-editor-keeps-the-others
+  (let ((browser (partial-browser *editor-sheet*
+                                  (concatenate 'string "<div class=editor><nav>tree</nav><div class=main>"
+                                               (lines-html 40)
+                                               "</div><footer class=status>Ln 1</footer></div>"))))
+    ;; (the longest line, which the changes do not reach)
+    (clairn.dom:set-text-content (nth-element browser ".t" 0) "the longest line of all of them")
+    (browser-settle browser)
+    (dolist (text '("line 7 and more" "line" "line 7 and some more"))
+      (let ((line (clairn.dom:element-box (nth-element browser ".line" 20)))
+            (before (partial-count browser)))
+        (clairn.dom:set-text-content (nth-element browser ".t" 7) text)
+        (browser-settle browser)
+        (is (> (partial-count browser) before))
+        (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
+        (let* ((lines (clairn.dom:element-box (nth-element browser ".lines" 0)))
+               (min (clairn.layout::box-min-content lines))
+               (max (clairn.layout::box-max-content lines)))
+          (is (laid-out-as-whole-p browser))
+          ;; (the widths of the new box, counted from all of its lines)
+          (let ((lines (clairn.dom:element-box (nth-element browser ".lines" 0))))
+            (when min
+              (is (= min (clairn.layout::min-content-width lines)))
+              (is (= max (clairn.layout::max-content-width lines))))))))))
+
+;;; a folder opened in a tree that scrolls, an item of a grid whose rows do
+;;; not depend on it: only what follows the folder moves, the grid and its
+;;; other items stay (a layout at the height its grid gave it is not a
+;;; measure of its content)
+
+(defparameter *scrolling-tree-sheet*
+  "body { margin: 0; font: 16px/20px monospace }
+   .editor { display: grid; grid-template-columns: 100px 1fr;
+             grid-template-rows: 1fr 20px; height: 300px }
+   .tree { overflow: auto; grid-row: 1; grid-column: 1 }
+   .main { grid-row: 1; grid-column: 2; display: flex; flex-direction: column; min-height: 0 }
+   .status { grid-row: 2; grid-column: 1 / 3 }
+   .hidden { display: none }")
+
+#-(and clysm (not clysm-native))
+(deftest folder-opened-in-a-scrolling-grid-item-keeps-the-grid
+  (let ((browser (partial-browser *scrolling-tree-sheet*
+                                  (concatenate 'string "<div class=editor><div class=tree>"
+                                               "<ul class=folder><li>a<ul class=hidden><li>b<li>c</ul></ul>"
+                                               (lines-html 30)
+                                               "</div><div class=main>main</div><div class=status>status</div></div>"))))
+    (dotimes (i 2)
+      (let ((main (clairn.dom:element-box (nth-element browser ".main" 0)))
+            (line (clairn.dom:element-box (nth-element browser ".line" 20)))
+            (before (partial-count browser)))
+        (clairn.dom:set-attribute (nth-element browser "ul ul" 0) "class" (if (zerop i) "" "hidden"))
+        (browser-settle browser)
+        (is (> (partial-count browser) before))
+        (is (eq main (clairn.dom:element-box (nth-element browser ".main" 0))))
+        (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
+        ;; (the height of the tree stays that which its grid gave it: the
+        ;; next change ends there)
+        (is (eq :fixed (clairn.layout::height-sizing
+                        (clairn.dom:element-box (nth-element browser ".tree" 0)))))
+        (is (laid-out-as-whole-p browser))))))

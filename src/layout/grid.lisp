@@ -664,7 +664,15 @@ tracks take the free space."
              (run-phase (group target affected kind beyond flexible-only)
                (fill planned 0d0)
                (fill touched nil)
-               (dolist (gi group)
+               (dolist (gi (remove-if-not
+                            ;; (no track of the item that this phase changes:
+                            ;; its contribution, which may lay it out, is not
+                            ;; asked for)
+                            (lambda (gi)
+                              (loop for i from (funcall start-of gi)
+                                      below (+ (funcall start-of gi) (funcall span-of gi))
+                                    thereis (funcall affected (svref tracks i))))
+                            group))
                  (let* ((first (funcall start-of gi)) (span (funcall span-of gi))
                         (used (tracks-gaps tracks first span gap))
                         (weights 0d0))

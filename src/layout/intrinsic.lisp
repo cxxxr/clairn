@@ -24,15 +24,17 @@ gutters that scrollbar-gutter keeps."
 (defun horizontal-margins (style)
   (edge-sum style +margin-left+ +margin-right+))
 
-(defun outer-intrinsic-width (box which)
+(defun outer-intrinsic-width (box which &optional intrinsic)
   "The WHICH (:min or :max) content contribution of BOX: its intrinsic
-width with padding, border and margins, or its fixed width."
+width with padding, border and margins, or its fixed width.  INTRINSIC:
+the WHICH intrinsic width of BOX to use in place of its own (that it had)."
   (let* ((style (box-style box))
          (padding-border (horizontal-padding-border style))
          (width-value (sref style +width+))
          (specified (and (floatp width-value)
                          (content-box-width width-value style padding-border)))
          (content (or specified
+                      intrinsic
                       (if (eq which :min) (min-content-width box) (max-content-width box))))
          (min-value (sref style +min-width+))
          (max-value (sref style +max-width+)))
@@ -71,6 +73,48 @@ width with padding, border and margins, or its fixed width."
              (setf float-run 0d0)
              (setf widest (max widest (outer-intrinsic-width child which))))))
     widest))
+
+;;; When one child of a block changes its intrinsic widths, those of the
+;;; block follow from its old ones without going over the other children
+;;; (a body of 10,000 lines: RELAYOUT-PARTS after a character is typed).
+
+(defun plain-child-contribution-p (box)
+  "True when BOX counts in BLOCK-CHILDREN-INTRINSIC as one in-flow box,
+by its intrinsic widths alone."
+  (let ((style (box-style box)))
+    (and style
+         (not (member (box-kind box) '(:marker :table :inline-table)))
+         (not (out-of-flow-p box))
+         (not (member (sref style +min-width+) '(:max-content :min-content))))))
+
+(defun block-intrinsic-after-child-change (box old-child old-min old-max child old-box-min old-box-max)
+  "CHILD of the block BOX had the intrinsic widths OLD-MIN and OLD-MAX as
+OLD-CHILD (the box it replaced, or CHILD itself) and BOX had OLD-BOX-MIN
+and OLD-BOX-MAX: sets the intrinsic widths of BOX from them and returns
+true when that is the same as going over its children (CHILD did not
+shrink from being the widest), else NIL."
+  (when (and (eq (box-kind box) :block)
+             (box-style box)
+             (null (getf (box-plist box) :field-size))
+             (null (box-aspect-ratio box))
+             (not (control-natural-size box))
+             (not (size-contained-p box))
+             (box-children box)
+             (not (has-inline-content-p box))
+             (plain-child-contribution-p old-child)
+             (plain-child-contribution-p child))
+    (flet ((after (which old-intrinsic old-value)
+             (let ((was (outer-intrinsic-width old-child which old-intrinsic))
+                   (now (outer-intrinsic-width child which)))
+               (cond ((>= now was) (max old-value now))
+                     ((< was old-value) old-value)
+                     (t nil)))))
+      (let* ((min (after :min old-min old-box-min))
+             (max (and min (after :max old-max old-box-max))))
+        (when max
+          (setf (box-min-content box) min
+                (box-max-content box) (max min max))
+          t)))))
 
 (defun contained-axes (style)
   "The physical axes (:width, :height) in which the size containment of
@@ -186,10 +230,6 @@ vertical), else NIL."
                                        (getf (box-plist box) :field-size))
       (clairn.platform:text-control-width (style-font (box-style box))
                                           (getf (box-plist box) :field-size))))
-
-(defvar *intrinsic-depth* 0
-  "How many intrinsic widths are being computed (those of their children
-are asked for as parts of them).")
 
 (defun ensure-intrinsic (box)
   (unless (box-min-content box)
