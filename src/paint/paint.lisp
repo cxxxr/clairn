@@ -41,7 +41,7 @@
            #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image* #:*video-image*
            #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*
-           #:scroll-layer-box-p))
+           #:scroll-layer-box-p #:*reuse-paint*))
 
 (in-package :clairn.paint)
 
@@ -51,6 +51,14 @@
   "NIL, or the rectangle x0 y0 x1 y1 (a vector, in the coordinates of the
 items) outside of which what is inside a clipping box is not painted: what
 it shows, and some room around (PAINT-ATOMIC).")
+
+(defvar *reuse-paint* nil
+  "True when the items that boxes painted last time may be used again
+(the boxes that changed are new; see PAINT-CHILD-KEPT).  The page says.")
+
+(defvar *uncacheable* nil
+  "Set while painting when what is painted changes by itself (a canvas, a
+video, a frame): those items are not kept.")
 
 (defparameter *ink-room* 300d0
   "How far what a box paints may go outside its extent (BOX-HIT-EXTENT):
@@ -1339,6 +1347,11 @@ bullet is 1px in it)."
          (cw (box-content-width box))
          (ch (box-content-height box))
          (image (box-image box)))
+    ;; (what a canvas, a video or a frame shows changes by itself: not kept)
+    (when (and (clairn.dom:element-p (box-node box))
+               (member (clairn.dom:element-local-name (box-node box))
+                       '("canvas" "video" "iframe" "object" "embed") :test #'string=))
+      (setf *uncacheable* t))
     (when (and (null image) *svg-image* (> cw 0) (> ch 0)
                (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
                (eq (clairn.dom:element-namespace (box-node box)) :svg))
@@ -1966,8 +1979,81 @@ layers, can be seen."
   "Paint one PHASE of the contents of BOX (border box at X, Y)."
   (when (and (eq phase :inline) (box-lines box))
     (paint-lines box x y))
-  (dolist (child (box-paint-children box))
-    (paint-child child x y phase)))
+  (let ((children (box-paint-children box)))
+    (if (nthcdr 32 children)
+        ;; (many children, as the lines of an editor: those that did not
+        ;; change paint what they painted; with an index of their heights,
+        ;; only those near what is seen are looked at)
+        (let ((index (and *paint-cull* (clairn.layout::hit-index box))))
+          (if index
+              (let* ((kids (svref index 0)) (tops (svref index 1)) (bottoms (svref index 2))
+                     (y0 (- (svref *paint-cull* 1) y *ink-room*))
+                     (y1 (+ (- (svref *paint-cull* 3) y) *ink-room*))
+                     (n (length kids))
+                     (lo 0) (hi n))
+                ;; (the first child whose bottom, or one before it, reaches Y0)
+                (loop while (< lo hi)
+                      do (let ((mid (floor (+ lo hi) 2)))
+                           (if (< (aref bottoms mid) y0) (setf lo (1+ mid)) (setf hi mid))))
+                (loop for i from lo below n
+                      while (<= (aref tops i) y1)
+                      do (paint-child-kept (svref kids i) x y phase)))
+              (dolist (child children)
+                (paint-child-kept child x y phase))))
+        (dolist (child children)
+          (paint-child child x y phase)))))
+
+;;; ---- the items that a child painted, kept
+;;;
+;;; A child of a box with many children keeps the items it painted in each
+;;; phase (and the outlines it left), with where it was and the generation
+;;; of the styles.  When the page lays out only parts of itself, the boxes
+;;; of the parts are new and their ancestors forget what they kept
+;;; (CLAIRN.LAYOUT::FORGET-COMPUTED-AROUND): the others paint the same.
+
+(defun inside-cull-p (box x y)
+  "True when nothing of BOX (at X, Y) is left out by *PAINT-CULL*."
+  (or (null *paint-cull*)
+      (multiple-value-bind (x0 y0 x1 y1) (box-hit-extent box)
+        (let ((cull *paint-cull*))
+          (and (>= (- (+ x x0) *ink-room*) (svref cull 0))
+               (>= (- (+ y y0) *ink-room*) (svref cull 1))
+               (<= (+ x x1 *ink-room*) (svref cull 2))
+               (<= (+ y y1 *ink-room*) (svref cull 3)))))))
+
+(defun paint-child-kept (child x y phase)
+  ;; (kept with where the child is: X, Y are those of its container)
+  (let* ((cx (+ x (box-x child))) (cy (+ y (box-y child)))
+         (kept (and *reuse-paint* (getf (box-plist child) :paint-kept)))
+         (entry (and kept (eql (svref kept 0) *box-styles-generation*)
+                     (= (svref kept 1) cx) (= (svref kept 2) cy)
+                     (getf (svref kept 3) phase))))
+    (progn
+      (if entry
+          (destructuring-bind (items . outlines) entry
+            (loop for item across items do (vector-push-extend item *items*))
+            (dolist (outline (reverse outlines)) (push outline *outlines*)))
+          (let ((start (fill-pointer *items*))
+                (outlines *outlines*)
+                (uncacheable nil))
+            ;; (an indeterminate progress bar moves: not kept either)
+            (let ((progress nil))
+              (let ((*uncacheable* nil) (*painted-indeterminate-progress* nil))
+                (paint-child child x y phase)
+                (setf uncacheable *uncacheable* progress *painted-indeterminate-progress*))
+              (when progress
+                (setf *painted-indeterminate-progress* t uncacheable t))
+              (when uncacheable
+                (setf *uncacheable* t)))
+            (if (or uncacheable (not (inside-cull-p child cx cy)))
+                (remf (box-plist child) :paint-kept)
+                (let ((kept (getf (box-plist child) :paint-kept)))
+                  (unless (and kept (eql (svref kept 0) *box-styles-generation*)
+                               (= (svref kept 1) cx) (= (svref kept 2) cy))
+                    (setf kept (vector *box-styles-generation* cx cy '())
+                          (getf (box-plist child) :paint-kept) kept))
+                  (setf (getf (svref kept 3) phase)
+                        (cons (subseq *items* start) (ldiff *outlines* outlines))))))))))
 
 (defun paint-child (child x y phase)
   "CHILD is a box in the coordinates whose origin is at X, Y."

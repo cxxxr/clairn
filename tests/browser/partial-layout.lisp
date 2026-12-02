@@ -180,7 +180,8 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
   (let ((drawn (draw-pixels browser)))
     (setf (clairn.browser::page-paint-dirty (browser-page browser)) t)
     (browser-settle browser)
-    (let ((clairn.paint::*ink-room* 1d6))
+    (let ((clairn.paint::*ink-room* 1d6)
+          (clairn.browser::*reuse-paint* nil))
       (clairn.browser::paint-page (browser-page browser)))
     (equalp drawn (draw-pixels browser))))
 
@@ -367,3 +368,22 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
         (is (partial-p (lambda () (clairn.dom:remove-child app back))))
         (is (laid-out-as-whole-p browser))
         (is (null (clairn.css:query-selector-all document ".back")))))))
+
+#-(and clysm (not clysm-native))
+(deftest unchanged-lines-paint-what-they-painted
+  (let* ((browser (partial-browser *scroll-sheet* (lines-html 40)))
+         (page (browser-page browser)))
+    (draw-pixels browser)
+    (let ((before (clairn.browser::page-display-list page)))
+      (clairn.dom:set-text-content (nth-element browser ".t" 3) "changed")
+      (browser-settle browser)
+      (draw-pixels browser)
+      (let ((after (clairn.browser::page-display-list page)))
+        ;; (the items of the other lines are those painted before)
+        (is (> (count-if (lambda (item) (find item before)) after)
+               (* 0.9 (length after)))))
+      (is (drawn-as-painted-p browser))
+      ;; a line in the middle taller: those after it move
+      (set-html browser (nth-element browser ".t" 5) "two<br>lines")
+      (browser-settle browser)
+      (is (drawn-as-painted-p browser)))))

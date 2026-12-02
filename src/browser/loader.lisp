@@ -1278,6 +1278,27 @@ its parts were laid out): the elements placed otherwise are printed."
                        rect again)))
     whole))
 
+(defvar *reuse-paint* t
+  "When true, the boxes that did not change paint the items they painted
+before (see CLAIRN.PAINT::PAINT-CHILD-KEPT).")
+
+(defvar *verify-reused-paint* (and (clairn.platform:getenv "CLAIRN_VERIFY_PAINT") t)
+  "When true, each painting that used items of the last one is checked
+against one that does not: a difference is printed.  (CLAIRN_VERIFY_PAINT
+in the environment.)")
+
+(defun verify-reused-paint (page items)
+  (let ((fresh (let ((clairn.paint:*reuse-paint* nil))
+                 (clairn.paint:paint-document (page-boxes page)))))
+    (unless (equalp items fresh)
+      (let ((at (mismatch items fresh :test #'equalp)))
+        (format *error-output* "~&; painting with kept items of ~A differs at item ~D of ~D (~D): ~S instead of ~S~%"
+                (clairn.url:url-string (page-url page)) at (length items) (length fresh)
+                (and at (< at (length items))
+                     (let ((item (aref items at))) (subseq item 0 (min 8 (length item)))))
+                (and at (< at (length fresh))
+                     (let ((item (aref fresh at))) (subseq item 0 (min 8 (length item))))))))))
+
 (defun layout-page (page)
   "Lay out PAGE for its viewport.  Returns the :viewport box.  When the
 sizes of query containers change what their container queries (and cq
@@ -1962,6 +1983,7 @@ it is scrolled, across and down, as two more values."
   (refresh-scroll-states page)
   (setf (page-paint-dirty page) nil)
   (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
+         (clairn.paint:*reuse-paint* *reuse-paint*)
          (clairn.paint:*image-for-url* #'cached-image)
          (clairn.paint:*svg-image* #'svg-element-image)
          (clairn.paint:*svg-mask* #'svg-css-mask)
@@ -1973,7 +1995,10 @@ it is scrolled, across and down, as two more values."
          (clairn.paint:*progress-phase* (and live (progress-phase)))
          (clairn.paint:*painted-indeterminate-progress* nil))
     (prog1 (setf (getf (page-data page) :display-list)
-                 (clairn.paint:paint-document (page-boxes page)))
+                 (let ((items (clairn.paint:paint-document (page-boxes page))))
+                   (when (and *verify-reused-paint* *reuse-paint*)
+                     (verify-reused-paint page items))
+                   items))
       ;; an indeterminate progress bar moves: paint again in a moment
       (setf (getf (page-data page) :moving-progress)
             (and live clairn.paint:*painted-indeterminate-progress*))

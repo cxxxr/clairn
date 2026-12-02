@@ -2573,7 +2573,8 @@ changed): their extents, the layers of their stacking contexts..."
     (remf (box-plist b) :hit-index)
     (remf (box-plist b) :layer-lists)
     (remf (box-plist b) :scroll-layer-ok)
-    (remf (box-plist b) :no-layers)))
+    (remf (box-plist b) :no-layers)
+    (remf (box-plist b) :paint-kept)))
 
 (defun relayout-parts (viewport engine nodes)
   "The nodes NODES of the document laid out in VIEWPORT changed: lay out
