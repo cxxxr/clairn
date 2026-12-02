@@ -265,3 +265,200 @@ line</pre>last")
       (clairn.dom:set-attribute base "href" "http://example.com/")
       (clairn.dom:remove-node base)
       (is (null (clairn.dom:document-base-element document))))))
+
+;;; A palette: a column of a limited height whose list scrolls, of many
+;;; items of plain text (their lines are copies of the first one's).
+
+(defparameter *palette-sheet*
+  "body { margin: 0; font: 14px/18px sans-serif }
+   .palette { position: absolute; top: 10px; left: 10px; width: 260px; max-height: 300px;
+              display: flex; flex-direction: column; border: 1px solid rgb(0, 0, 0);
+              border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3) }
+   .commands { list-style: none; margin: 0; padding: 4px 0; overflow: auto }
+   .command { padding: 2px 10px; white-space: nowrap; overflow: hidden }
+   .command.bold { font-weight: bold }
+   .command.wrap { white-space: normal }")
+
+(defun palette-html (texts)
+  (with-output-to-string (out)
+    (format out "<div class=palette><input class=filter><ul class=commands>")
+    (dolist (text texts)
+      (format out "<li class=command>~A</li>" text))
+    (format out "</ul></div>")))
+
+#-(and clysm (not clysm-native))
+(deftest palette-lines-from-templates-are-those-of-a-full-layout
+  ;; (*VERIFY-INLINE-TEMPLATES*: each line copied from a template is
+  ;; compared with the full layout of its text, an error when they differ)
+  (let ((clairn.layout::*verify-inline-templates* t)
+        (texts (append (loop for i below 200 collect (format nil "command ~D" i))
+                       (list "<b>bold</b> part" "a b c" "")
+                       (loop for i below 50 collect (format nil "~R" i)))))
+    (let* ((browser (editor-browser *palette-sheet* "<main>editor</main>"))
+           (body (clairn.dom:document-body (browser-document browser)))
+           (holder (clairn.dom:make-element (browser-document browser) "div")))
+      (clairn.dom:append-child body holder)
+      (clairn.script:with-window ((editor-window browser))
+        (clairn.script::set-inner-html holder (palette-html texts)))
+      (browser-settle browser)
+      (is (same-as-whole-p browser))
+      (let* ((list (first-match browser ".commands"))
+             (items (clairn.dom:child-elements list)))
+        ;; other styles in the list: bold, wrapping (a long text that does
+        ;; not fit on a line)
+        (clairn.dom:set-attribute (nth 5 items) "class" "command bold")
+        (clairn.dom:set-attribute (nth 7 items) "class" "command wrap")
+        (clairn.dom:set-text-content (nth 7 items)
+                                     "a text much too long for one line of the palette, which wraps")
+        (browser-settle browser)
+        (is (same-as-whole-p browser))
+        ;; filtering: texts change, the items after the matches go
+        (loop for item in items
+              for i from 0 below 120
+              do (clairn.dom:set-text-content item (format nil "match ~D" (* i 7))))
+        (dolist (item (nthcdr 120 items)) (clairn.dom:remove-node item))
+        (browser-settle browser)
+        (is (same-as-whole-p browser))
+        ;; a text too long for the width of the palette (cut, no wrap)
+        (clairn.dom:set-text-content (first (clairn.dom:child-elements list))
+                                     "a very long command name that is wider than the palette")
+        (browser-settle browser)
+        (is (same-as-whole-p browser))
+        ;; the palette gets narrower: the template of the old width is not used
+        (clairn.dom:set-attribute (first-match browser ".palette") "style" "width: 180px")
+        (browser-settle browser)
+        (is (same-as-whole-p browser)))
+      (clairn.dom:remove-node holder)
+      (browser-settle browser)
+      (is (same-as-whole-p browser)))))
+
+#-(and clysm (not clysm-native))
+(deftest many-changed-nodes-are-laid-out-as-parts
+  ;; (more than 16 nodes changed: they are kept in a table)
+  (let* ((browser (editor-browser *editor-sheet* (editor-html 100)))
+         (items (clairn.dom:child-elements (first-match browser ".side")))
+         (before (getf (clairn.browser::page-data (browser-page browser)) :partial-layouts 0)))
+    (loop for item in items
+          for i from 0 below 40
+          do (clairn.dom:set-text-content item (format nil "changed ~D ~D" i i))
+             ;; (the same node again)
+             (clairn.dom:set-text-content item (format nil "changed ~D" i)))
+    (browser-settle browser)
+    (is (> (getf (clairn.browser::page-data (browser-page browser)) :partial-layouts 0) before))
+    (is (same-as-whole-p browser))))
+
+(defparameter *tiny-png*
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAIAAAAC64paAAAAG0lEQVR4nGP4z8BANiJf56jmUc2jmkc1U0UzADHNjoAymaoJAAAAAElFTkSuQmCC")
+
+#-(and clysm (not clysm-native))
+(deftest images-of-inserted-and-restyled-elements-load
+  ;; a layout in parts looks for images under the inserted elements and
+  ;; on the elements whose styles changed only
+  (let* ((inserted (format nil "~A#a" *tiny-png*))
+         (styled (format nil "~A#b" *tiny-png*))
+         (img (format nil "~A#c" *tiny-png*))
+         (browser (editor-browser
+                   (format nil "~A .pic { background-image: url(~A) }" *editor-sheet* styled)
+                   (editor-html 20)))
+         (document (browser-document browser))
+         (side (first-match browser ".side")))
+    (dolist (url (list inserted styled img)) (remhash url clairn.browser::*image-cache*))
+    (flet ((loaded-p (url) (nth-value 1 (gethash url clairn.browser::*image-cache*))))
+      (let ((div (clairn.dom:make-element document "div")))
+        (clairn.dom:set-attribute div "style"
+                                  (format nil "background-image: url(~A); height: 4px" inserted))
+        (clairn.dom:append-child side div)
+        (browser-settle browser)
+        (is (loaded-p inserted)))
+      (is (not (loaded-p styled)))
+      (clairn.dom:set-attribute (third (clairn.dom:child-elements side)) "class" "item pic")
+      (browser-settle browser)
+      (is (loaded-p styled))
+      ;; (an img deep in an element that is inserted)
+      (let ((div (clairn.dom:make-element document "div")))
+        (clairn.script:with-window ((editor-window browser))
+          (clairn.script::set-inner-html div (format nil "<p><span><img src='~A'></span></p>" img)))
+        (clairn.dom:append-child side div)
+        (browser-settle browser)
+        (is (loaded-p img)))
+      (is (same-as-whole-p browser)))))
+
+#-(and clysm (not clysm-native))
+(deftest selections-replaced-stop-following-the-tree
+  ;; (the ranges of selections that no script has seen are not live after)
+  (let* ((browser (editor-browser *editor-sheet* (editor-html 20)))
+         (window (editor-window browser))
+         (texts (loop for item in (clairn.dom:child-elements (first-match browser ".side"))
+                      collect (clairn.dom:node-first-child item))))
+    (dolist (text texts)
+      (clairn.script:user-select-at window text 1))
+    (is (<= (length (clairn.script::live-ranges window)) 1))
+    ;; a range that a script has stays live
+    (clairn.script:window-eval-string window "var kept = getSelection().getRangeAt(0)")
+    (clairn.script:user-select-at window (first texts) 2)
+    (is (= (length (clairn.script::live-ranges window)) 2))))
+
+(deftest name-member-compares-names
+  (is-equal '("b" "c") (clairn.dom:name-member "b" '("a" "b" "c")))
+  (is-equal '("ab") (clairn.dom:name-member (copy-seq "ab") '("a" "abc" "ab")))
+  (is (null (clairn.dom:name-member "ab" '("a" "abc" "AB"))))
+  (is (null (clairn.dom:name-member "" '("a"))))
+  (is-equal '("") (clairn.dom:name-member "" '("a" ""))))
+
+;;; Rounded rectangles (borders, shadows) are drawn as when the cover of
+;;; each pixel is found from its distance to them (the parts of rows whose
+;;; cover is known are filled or skipped).
+
+#-(and clysm (not clysm-native))
+(defun reference-rounded-rect (canvas x y w h radii r g b a blur inner)
+  (let ((pixels (clairn.platform:canvas-pixels canvas))
+        (width (clairn.platform:canvas-width canvas))
+        (height (clairn.platform:canvas-height canvas))
+        (x (coerce x 'double-float)) (y (coerce y 'double-float))
+        (w (coerce w 'double-float)) (h (coerce h 'double-float))
+        (soft (max 1d0 (coerce blur 'double-float)))
+        (opacity (* 255d0 (max 0 (min 1 a)))))
+    (multiple-value-bind (tl tr br bl) (clairn.platform::clamp-radii w h radii)
+      (multiple-value-bind (itl itr ibr ibl)
+          (if inner
+              (clairn.platform::clamp-radii (third inner) (fourth inner) (fifth inner))
+              (values 0d0 0d0 0d0 0d0))
+        (dotimes (py height)
+          (dotimes (px width)
+            (let* ((fx (+ px 0.5d0)) (fy (+ py 0.5d0))
+                   (d (clairn.platform::rrect-distance fx fy (+ x (/ w 2)) (+ y (/ h 2))
+                                                       (/ w 2) (/ h 2) tl tr br bl))
+                   (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft))))))
+              (when (and inner (plusp coverage))
+                (destructuring-bind (jx jy jw jh jr) inner
+                  (declare (ignore jr))
+                  (let ((di (clairn.platform::rrect-distance
+                             fx fy (+ jx (/ jw 2d0)) (+ jy (/ jh 2d0)) (/ jw 2d0) (/ jh 2d0)
+                             itl itr ibr ibl)))
+                    (setf coverage (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di))))))))
+              (when (plusp coverage)
+                (let ((alpha (round (* coverage opacity))) (i (+ (* py width) px)))
+                  (when (plusp alpha)
+                    (setf (aref pixels i)
+                          (if (>= alpha 255)
+                              (logior (ash r 16) (ash g 8) b)
+                              (clairn.platform::blend-pixel (aref pixels i) r g b alpha)))))))))))))
+
+#-(and clysm (not clysm-native))
+(deftest rounded-rects-cover-pixels-by-their-distance
+  (dolist (case '((10 10 100 60 (12 12 12 12) 1 0d0 (13 13 94 54 (9 9 9 9)))
+                  (10.5 8.25 90 70 (30 0 20 5) 0.8 0d0 (15 16 80 54 (25 0 12 0)))
+                  (20 30 80 40 (8 8 8 8) 0.3 32d0 (20 18 80 40 (8 8 8 8)))
+                  (16 14 92 52 (10 10 10 10) 0.4 6d0 (20 16 84 44 (8 8 8 8)))
+                  (30 20 70 50 (20 20 20 20) 1 0d0 nil)
+                  (30.5 20.5 70 50 (0 5 20 35) 0.5 12.5d0 nil)
+                  (5 5 110 70 (0 0 0 0) 1 0d0 (6 6 108 68 (0 0 0 0)))
+                  (40 30 10 10 (5 5 5 5) 1 3d0 (41 31 8 8 (4 4 4 4)))))
+    (destructuring-bind (x y w h radii a blur inner) case
+      (let ((fast (clairn.platform:make-canvas 140 100))
+            (slow (clairn.platform:make-canvas 140 100)))
+        (dolist (c (list fast slow))
+          (clairn.platform:canvas-fill-rect c 0 0 140 100 30 200 90))
+        (clairn.platform:canvas-fill-rounded-rect fast x y w h radii 10 20 30 a blur inner)
+        (reference-rounded-rect slow x y w h radii 10 20 30 a blur inner)
+        (is (equalp (clairn.platform:canvas-pixels fast) (clairn.platform:canvas-pixels slow)))))))

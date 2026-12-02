@@ -300,6 +300,11 @@ the floats; returns that y and the free left and right edges there."
             (setf y next)
             (return (values y l r)))))))
 
+(defvar *inline-templates* nil
+  "During a layout: a table from the style of a text box to the
+TEXT-TEMPLATEs of the lines its containers got (see inline.lisp), or NIL
+when layouts do not keep them.")
+
 (defvar *floats-placed* nil
   "True once a float was placed in the layout (RELAYOUT-PARTS lays out a
 part without the floats around it).")
@@ -1949,6 +1954,7 @@ the page."
          (*counters-used* nil)
          (*list-ordinals* (make-hash-table :test 'eq))
          (*floats-placed* nil)
+         (*inline-templates* (make-hash-table :test 'eq))
          (*quirks* (eq (clairn.dom:document-mode document) :quirks))
          (*focused-field* nil)
          (viewport (build-box-tree document))
@@ -2263,10 +2269,11 @@ again: RELAYOUT-CONTAINER)."
                     (return (values (nreverse chain) parent))
                     (return nil))))))))))
 
-(defun relayout-container (item)
+(defun relayout-container (item &key keep-cache)
   "The content of the flex or grid item ITEM changed: lay out its container
 again, in place (the other items keep their layouts: LAYOUT-ITEM).  True
-when the container keeps its size and place."
+when the container keeps its size and place.  KEEP-CACHE: ITEM's item
+cache (layouts and measures) was made for its new content and is kept."
   (let ((container (box-parent item)))
     (when (relayout-candidate-p container)
       (let ((width (box-width container)) (height (box-height container))
@@ -2274,7 +2281,8 @@ when the container keeps its size and place."
             (margins (list (box-margin-top container) (box-margin-right container)
                            (box-margin-bottom container) (box-margin-left container)))
             (baseline (box-first-baseline container)))
-        (remf (box-plist item) :item-cache)
+        (unless keep-cache
+          (remf (box-plist item) :item-cache))
         (if (eq (box-kind (box-parent container)) :block)
             (destructuring-bind (cb-width cb-height fx) (getf (box-plist container) :flow-args)
               (declare (ignore fx))
@@ -2513,6 +2521,7 @@ takes its place.  True when done; :OUTER when it does not take its place
          (forgotten '())
          (moved nil)
          (container-item nil)
+         (keep-item-cache nil)
          (container-done nil))
     (setf forgotten (forget-box-elements old))
     (build-element temporary element)
@@ -2546,8 +2555,14 @@ takes its place.  True when done; :OUTER when it does not take its place
                          (not *quotes-used*) (not *counters-used*))
               (return-from relayout-part nil))
             (unless (item-place-p old new)
-              (restore-box-elements forgotten)
-              (return-from relayout-part :outer))
+              (unless (and (relayout-candidate-p parent) (not (positioned-part-p parent)))
+                (restore-box-elements forgotten)
+                (return-from relayout-part :outer))
+              ;; (its container is laid out again in place, with NEW's
+              ;; layouts and measures kept: what NEW answers is new)
+              (setf container-item new
+                    keep-item-cache t
+                    container-done (multiple-value-list (box-hit-extent parent))))
             (setf (box-x new) (box-x old))))
       ;; (its own intrinsic widths, used around it, changed: the part
       ;; around it)
@@ -2568,8 +2583,25 @@ takes its place.  True when done; :OUTER when it does not take its place
             (box-children parent) (substitute new old (box-children parent)))
       (when moved
         (apply-height-change new moved))
-      (when (and container-item (not (relayout-container container-item)))
-        (return-from relayout-part nil))
+      (when (and container-item
+                 ;; (the positioned boxes laid out with the container: it
+                 ;; does not keep its place)
+                 (not (let ((*positioned* '()))
+                        (relayout-container container-item :keep-cache keep-item-cache))))
+        (unless keep-item-cache
+          (return-from relayout-part nil))
+        ;; (the container does not keep its size: OLD back in it, laid out
+        ;; as before with the layouts kept, and the part around instead;
+        ;; with positioned boxes inside, that part is built anew)
+        (setf (box-children parent) (substitute old new (box-children parent)))
+        (let* ((positioned '())
+               (same (let ((*positioned* '()))
+                       (prog1 (relayout-container old :keep-cache t)
+                         (setf positioned *positioned*)))))
+          (unless (or same positioned)
+            (return-from relayout-part nil)))
+        (restore-box-elements forgotten)
+        (return-from relayout-part :outer))
       (unless (intrinsic-change-harmless-p old new :container-done container-done)
         (return-from relayout-part nil))
       (when *focused-field*
@@ -2685,25 +2717,32 @@ laid out again (LAYOUT-DOCUMENT)."
                    (equal (getf (box-plist viewport) :top-layer-elements)
                           (clairn.dom:top-layer (clairn.dom:node-document (box-node root)))))
         (return-from relayout-parts (give-up-parts :top-layer))))
-    (let ((parts '()) (changed-children '()))
+    (let ((parts '()) (changed-children '())
+          ;; (tables of the parts and of CHANGED-CHILDREN: many nodes may
+          ;; have changed)
+          (part-table (make-hash-table :test 'eq))
+          (changed-table (make-hash-table :test 'eq)))
       ;; (the elements whose positioned children came or went first: the
       ;; nodes in those are then laid out with them)
       (dolist (node nodes)
         (when (and (element-p node) (element-box node)
                    (positioned-children-change-possible-p node))
-          (push node changed-children)))
+          (push node changed-children)
+          (setf (gethash node changed-table) t)))
       (dolist (node nodes)
-        (unless (or (member node changed-children)
+        (unless (or (gethash node changed-table)
                     (not (clairn.dom:connected-p node))
-                    (inside-new-positioned-p node changed-children))
+                    (and changed-children (inside-new-positioned-p node changed-children)))
           (let ((part (relayout-part-of node)))
             (unless part (return-from relayout-parts (give-up-parts :no-part node)))
-            (pushnew part parts))))
+            (unless (gethash part part-table)
+              (setf (gethash part part-table) t)
+              (push part parts)))))
       ;; (a part inside another is done with it)
       (setf parts (remove-if (lambda (part)
                                (do ((b (box-parent part) (box-parent b)))
                                    ((null b) nil)
-                                 (when (member b parts) (return t))))
+                                 (when (gethash b part-table) (return t))))
                              parts))
       (destructuring-bind (width height left) geometry
         (let ((*viewport-width* width)
@@ -2717,6 +2756,7 @@ laid out again (LAYOUT-DOCUMENT)."
               (*counters-used* nil)
               (*list-ordinals* (make-hash-table :test 'eq))
               (*floats-placed* nil)
+              (*inline-templates* (make-hash-table :test 'eq))
               (*quirks* nil)
               (*in-vertical-layout* nil)
               (*focused-field* nil)

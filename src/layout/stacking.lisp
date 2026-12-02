@@ -55,14 +55,19 @@ order, but for a flex or grid container order-modified document order
 
 (defun stacking-context-p (box)
   "True when BOX makes a stacking context (the viewport is the root one)."
+  (let ((kind (box-kind box)))
+    (cond ((eq kind :viewport) t)
+          ((member kind '(:text :marker :br)) nil)
+          ((style-stacking-context-p box) t)
+          ;; (the boxes of the top layer: modal dialogs and their ::backdrop)
+          ((getf (box-plist box) :top-layer) t)
+          (t nil))))
+
+(defun style-stacking-context-p (box)
+  "True when the style of BOX (not a text box) makes it a stacking context."
   (let ((style (box-style box)))
     (cond
-      ((eq (box-kind box) :viewport) t)
-      ;; (the boxes of the top layer: modal dialogs and their ::backdrop)
-      ((getf (box-plist box) :top-layer) t)
-      ((or (null style) (null (box-node box))
-           (member (box-kind box) '(:text :marker :br)))
-       nil)
+      ((or (null style) (null (box-node box))) nil)
       ((eq (box-kind box) :inline)
        ;; (transform, contain and clip-path do not apply to an inline
        ;; box, or are not painted on one)

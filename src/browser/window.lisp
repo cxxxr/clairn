@@ -1672,16 +1672,19 @@ of its text.  Red, green and blue."
 (defun browser-draw (browser canvas)
   "Draw BROWSER on CANVAS, which has nothing else."
   (clairn.platform:canvas-clear canvas 255 255 255)
-  (browser-draw-page browser canvas))
+  ;; (the page area is white already)
+  (browser-draw-page browser canvas :cleared t))
 
-(defun browser-draw-page (browser canvas)
+(defun browser-draw-page (browser canvas &key cleared)
   "Draw the page area of CANVAS (from BROWSER-VIEW-TOP down): the page, the
 selection and caret, the scroll bars, the list of a select element.  The
-application draws the rest of the canvas after."
+application draws the rest of the canvas after.  CLEARED: the canvas was
+just cleared to white (the page area is not filled again)."
   (let ((width (browser-width browser)) (height (browser-height browser))
         (page (browser-page browser)))
-    (clairn.platform:canvas-fill-rect canvas 0 (browser-view-top browser)
-                                      width (page-area-height browser) 255 255 255)
+    (unless cleared
+      (clairn.platform:canvas-fill-rect canvas 0 (browser-view-top browser)
+                                        width (page-area-height browser) 255 255 255))
     (clairn.platform:canvas-push-clip canvas 0 (browser-view-top browser) width (page-area-height browser))
     (cond ((browser-error browser)
            (let ((font (ui-font)) (text (concat "読み込めませんでした: " (browser-error browser))))

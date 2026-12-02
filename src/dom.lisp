@@ -31,7 +31,7 @@
    #:document-fragment-host
    #:character-data-p #:character-data
    ;; names
-   #:intern-name #:html-element-p #:element-named-p
+   #:intern-name #:name-member #:html-element-p #:element-named-p
    ;; attributes
    #:attr #:make-attr #:attr-name #:attr-value #:attr-namespace #:attr-prefix
    #:attr-local-name
@@ -198,6 +198,20 @@
 
 (defun html-element-p (node)
   (and (element-p node) (eq (element-namespace node) :html)))
+
+(defun name-member (name names)
+  "The tail of NAMES (strings) that starts with a string equal to NAME, as
+MEMBER with STRING= (the lengths are compared first)."
+  (declare (string name))
+  (let ((n (length name)))
+    (loop for tail on names
+          do (let ((s (car tail)))
+               (declare (string s))
+               (when (and (= (length s) n)
+                          (or (eq s name)
+                              (dotimes (i n t)
+                                (unless (char= (char s i) (char name i)) (return nil)))))
+                 (return tail))))))
 
 (defun element-named-p (node name)
   "True when NODE is an HTML element whose local name is NAME (interned)."
@@ -458,12 +472,24 @@ outside the modal dialog that blocks its document."
   (set-document-recursively node document)
   node)
 
-(defun note-tree-change (parent)
+(defun base-element-p (node)
+  (and (element-p node) (eq (element-local-name node) (load-time-value (intern-name "base")))))
+
+(defun note-tree-change (parent node insertedp)
+  "NODE was inserted into PARENT (INSERTEDP) or removed from it."
   (let ((doc (owner-document parent)))
     (when doc
       (setf (document-id-table doc) nil
-            (document-title-cache doc) nil
-            (document-base-cache doc) :unknown))))
+            (document-title-cache doc) nil)
+      ;; (the first base element changes only when a base element comes,
+      ;; or when the one found goes)
+      (let ((cached (document-base-cache doc)))
+        (unless (eq cached :unknown)
+          (when (if insertedp
+                    (or (base-element-p node)
+                        (do-descendants (d node) (when (base-element-p d) (return t))))
+                    (and cached (or (eq node cached) (contains-p node cached))))
+            (setf (document-base-cache doc) :unknown)))))))
 
 (defun %link-before (parent node reference)
   (let ((previous (if reference
@@ -497,7 +523,7 @@ A document fragment gives its children instead."
        (unless (eq (node-document node) doc)
          (set-document-recursively node doc)))
      (%link-before parent node reference)
-     (note-tree-change parent)
+     (note-tree-change parent node t)
      (notify parent :insert node)))
   node)
 
@@ -517,7 +543,7 @@ A document fragment gives its children instead."
     (setf (node-parent node) nil
           (node-previous-sibling node) nil
           (node-next-sibling node) nil)
-    (note-tree-change parent)
+    (note-tree-change parent node nil)
     (notify parent :remove node previous next))
   node)
 

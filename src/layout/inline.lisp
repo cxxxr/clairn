@@ -2117,7 +2117,214 @@ depend on them."
         (dolist (part (seg-parts segment)) (incf w (part-width part)))
         (setf (seg-width segment) w)))))
 
+;;; ---- one line of plain text
+;;;
+;;; Many block containers hold only a short ASCII text on one line (the
+;;; items of a list, the cells of a table).  The first of them with a style
+;;; and a width is laid out in full; the line it gets is kept as a
+;;; template, and the next ones with the same styles and width get a copy
+;;; of it where only the text and its width differ (the width is summed as
+;;; the parts are: each word, then each space).
+
+(defvar *verify-inline-templates* (and (clairn.platform:getenv "CLAIRN_VERIFY_INLINE") t)
+  "When true, each line made from a template is checked against the full
+layout of the inline content (which is then kept): a difference signals
+an error.  (CLAIRN_VERIFY_INLINE in the environment.)")
+
+(defstruct (text-template (:conc-name tt-))
+  container-style content-width content-x content-y cx quirks
+  (usable t)                 ; NIL: the styles do not allow a copy
+  (line nil)                 ; the line of the first container, or NIL
+  (font nil)
+  (available 0d0 :type double-float)
+  (height 0d0 :type double-float))
+
+(defun plain-text-p (string)
+  "Whether STRING is words of ASCII letters and digits, a single space
+between two of them: no break, no bidi, no fallback font, no autospace in
+it, and its words are measured whole."
+  (let ((n (length string)) (space t))
+    (and (plusp n)
+         (dotimes (i n (not space))
+           (let ((code (char-code (char string i))))
+             (cond ((= code 32) (when space (return nil)) (setf space t))
+                   ((or (<= 48 code 57) (<= 65 code 90) (<= 97 code 122))
+                    (setf space nil))
+                   (t (return nil))))))))
+
+(defun plain-text-styles-p (container text content-width)
+  "Whether the styles of the block container CONTAINER and of its text box
+TEXT lay out a plain text (PLAIN-TEXT-P) that fits on one line as one
+text fragment at the start of the line."
+  (let ((style (box-style container))
+        (tstyle (box-style text))
+        (node (box-node container)))
+    (and (member (sref tstyle +white-space+) '(:normal :nowrap :pre-line))
+         (eq (sref tstyle +text-transform+) :none)
+         (eq (sref tstyle +font-variant-caps+) :normal)
+         (eq (sref tstyle +word-break+) :normal)
+         (zerop (px (sref tstyle +letter-spacing+) 0d0))
+         (zerop (px (sref tstyle +word-spacing+) 0d0))
+         (eq (sref tstyle +direction+) :ltr)
+         (eq (sref tstyle +unicode-bidi+) :normal)
+         (eq (sref style +direction+) :ltr)
+         (eq (sref style +unicode-bidi+) :normal)
+         (member (sref style +text-align+) '(:start :left :-webkit-left :justify))
+         (not (eq (sref style +text-overflow+) :ellipsis))
+         (eq (sref style +text-box-trim+) :none)
+         (not (integerp (sref style +-webkit-line-clamp+)))
+         (zerop (px (sref style +text-indent+) content-width))
+         (not (and (element-p node)
+                   (clairn.dom:name-member (element-local-name node) '("select")))))))
+
+(defun plain-text-box (box fctx)
+  "The text box that is the only child of the block container BOX when
+its text is plain (PLAIN-TEXT-P), no float is beside it and no line clamp
+counts its lines; else NIL."
+  (let ((children (box-children box))
+        (state *line-clamp*))
+    (when (and children (null (rest children))
+               (or (null fctx) (and (null (fc-left fctx)) (null (fc-right fctx))))
+               (or (null state) (not (and (realp (first state)) (plusp (first state))))))
+      (let* ((text (first children))
+             (node (box-node text)))
+        (and (eq (box-kind text) :text) (null (box-pseudo text))
+             node (text-p node)
+             (plain-text-p (clairn.dom:text-data node))
+             text)))))
+
+(defun find-text-template (box text content-width cx)
+  "The template of the lines of the containers like BOX of a text box with
+the style of TEXT (made when there is none yet)."
+  (let ((style (box-style box))
+        (content-x (box-content-x box))
+        (content-y (box-content-y box)))
+    (or (find-if (lambda (tt)
+                   (and (eq (tt-container-style tt) style)
+                        (= (tt-content-width tt) content-width)
+                        (= (tt-content-x tt) content-x)
+                        (= (tt-content-y tt) content-y)
+                        (eql (tt-cx tt) cx)
+                        (eq (tt-quirks tt) *quirks*)))
+                 (gethash (box-style text) *inline-templates*))
+        (let ((tt (make-text-template :container-style style :content-width content-width
+                                      :content-x content-x :content-y content-y
+                                      :cx cx :quirks *quirks*)))
+          (setf (tt-usable tt) (and (plain-text-styles-p box text content-width) t))
+          (push tt (gethash (box-style text) *inline-templates*))
+          tt))))
+
+(defun note-text-template (tt box text content-width height)
+  "Keep the line that the full layout gave BOX as the template TT when it
+is one text fragment of all the text of TEXT."
+  (let* ((lines (box-lines box))
+         (line (first lines))
+         (frags (and line (line-fragments line)))
+         (frag (first frags)))
+    (when (and line (null (rest lines)) frag (null (rest frags))
+               (eq (frag-kind frag) :text) (eq (frag-box frag) text)
+               (equal (box-fragments text) frags)
+               (= (frag-start frag) 0) (= (frag-end frag) (length (box-text text)))
+               (null (frag-text frag)) (null (frag-trim frag)) (= (frag-level frag) 0)
+               (= (frag-x frag) (line-x line)) (= (frag-width frag) (line-width line))
+               (eql (box-baseline box) (line-baseline line))
+               (null (getf (box-plist box) :bidi-level))
+               (null (getf (box-plist box) :open-inlines))
+               (null (box-plist text)))
+      ;; (copies: the line may be moved later, as in a table cell)
+      (setf (tt-line tt) (let ((copy (copy-line line)))
+                           (setf (line-fragments copy) (list (copy-frag frag)))
+                           copy)
+            (tt-font tt) (box-font text)
+            (tt-available tt) (- content-width 0.01d0)
+            (tt-height tt) height))))
+
+(defun plain-text-width (font string)
+  "The width of the plain STRING in FONT, summed as its line sums it."
+  (let ((n (length string))
+        (space (+ (clairn.platform:font-space-width font) 0d0 0d0))
+        (width nil)
+        (start 0))
+    (declare (fixnum n start))
+    (flet ((add (w) (setf width (if width (+ width w) w))))
+      (loop for i fixnum from 0 to n
+            do (when (or (= i n) (char= (char string i) #\Space))
+                 (add (+ (clairn.platform:text-width font string start i) 0d0 0d0 0d0))
+                 (when (< i n) (add space))
+                 (setf start (1+ i)))))
+    width))
+
+(defun copy-text-template (tt box text)
+  "Lay out the plain text of TEXT, the only child of BOX, as the line of
+the template TT: the height of the content, or NIL when it does not fit."
+  (let* ((font (tt-font tt))
+         (data (clairn.dom:text-data (box-node text)))
+         (string (let ((s (make-string (length data)))) (replace s data)))
+         (width (plain-text-width font string)))
+    (when (<= width (tt-available tt))
+      (let* ((model (tt-line tt))
+             (mfrag (first (line-fragments model)))
+             (frag (make-frag :kind :text :box text :x (frag-x mfrag) :y (frag-y mfrag)
+                              :width width :height (frag-height mfrag)
+                              :baseline (frag-baseline mfrag)
+                              :start 0 :end (length string) :font (frag-font mfrag)))
+             (line (make-line :x (line-x model) :y (line-y model) :width width
+                              :height (line-height model) :baseline (line-baseline model)
+                              :fragments (list frag))))
+        (setf (getf (box-plist box) :open-inlines) nil)
+        (setf (box-font text) font
+              (box-fragments text) (list frag)
+              (box-text text) string)
+        (setf (getf (box-plist box) :bidi-level) nil)
+        (setf (box-lines box) (list line)
+              (box-baseline box) (line-baseline line))
+        (setf (getf (box-plist box) :bottom-margin) nil)
+        (tt-height tt)))))
+
+(defun inline-content-state (box)
+  "What the layout of the inline content of BOX gave it, to compare."
+  (let ((text (first (box-children box))))
+    (list (mapcar (lambda (line)
+                    (list (line-x line) (line-y line) (line-width line) (line-height line)
+                          (line-baseline line)
+                          (mapcar (lambda (f)
+                                    (list (frag-kind f) (frag-box f) (frag-x f) (frag-y f)
+                                          (frag-width f) (frag-height f) (frag-baseline f)
+                                          (frag-start f) (frag-end f) (frag-text f)
+                                          (frag-font f) (frag-first-p f) (frag-last-p f)
+                                          (frag-trim f) (frag-level f)))
+                                  (line-fragments line))))
+                  (box-lines box))
+          (box-baseline box)
+          (getf (box-plist box) :open-inlines) (getf (box-plist box) :bidi-level)
+          (box-font text) (box-text text) (length (box-fragments text))
+          (eq (first (box-fragments text)) (first (line-fragments (first (box-lines box)))))
+          (box-plist text))))
+
 (defun layout-inline-content (box content-width definite-height fctx cx cy)
+  "Lay out the inline-level children of BOX.  Returns the content height."
+  (let* ((text (and *inline-templates* (plain-text-box box fctx)))
+         (tt (and text (find-text-template box text content-width cx))))
+    (if (and tt (tt-usable tt))
+        (let ((height (and (tt-line tt) (copy-text-template tt box text))))
+          (cond ((null height)
+                 (let ((height (layout-inline-content-1 box content-width definite-height
+                                                        fctx cx cy)))
+                   (unless (tt-line tt)
+                     (note-text-template tt box text content-width height))
+                   height))
+                (*verify-inline-templates*
+                 (let ((copied (inline-content-state box))
+                       (full (layout-inline-content-1 box content-width definite-height
+                                                      fctx cx cy)))
+                   (unless (and (eql full height) (equalp copied (inline-content-state box)))
+                     (error "The line of ~S made from a template differs: ~S instead of ~S"
+                            box copied (inline-content-state box)))
+                   full))
+                (t height)))
+        (layout-inline-content-1 box content-width definite-height fctx cx cy))))
+
+(defun layout-inline-content-1 (box content-width definite-height fctx cx cy)
   "Lay out the inline-level children of BOX.  Returns the content height."
   ;; atomic inlines are laid out first: the lines need their sizes
   (setf (getf (box-plist box) :open-inlines) nil)

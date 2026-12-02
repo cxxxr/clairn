@@ -546,7 +546,10 @@ left out (a border ring, or the box that casts a shadow)."
          (blur (coerce blur 'double-float))
          (pixels (canvas-pixels canvas))
          (width (canvas-width canvas))
-         (pad (if (plusp blur) (ceiling blur) 1))
+         ;; (a pixel whose center is SOFT/2 or more outside is not
+         ;; covered: the distance to the rounded rectangle is at least
+         ;; that to its bounds)
+         (pad (if (plusp blur) (ceiling (+ (* 0.5d0 (max 1d0 blur)) 0.5d0)) 1))
          (x0 (max (canvas-clip-x0 canvas) (- (floor x) pad)))
          (y0 (max (canvas-clip-y0 canvas) (- (floor y) pad)))
          (x1 (min (canvas-clip-x1 canvas) (+ (ceiling (+ x w)) pad)))
@@ -590,10 +593,13 @@ left out (a border ring, or the box that casts a shadow)."
                          ;; are covered: [SX0, SX1) of the row; with INNER,
                          ;; those well inside it are not: [SX0, SX1) is
                          ;; left as it is (the cover there is 0)
+                         ;; (a pixel whose center is 0.51 or more inside
+                         ;; INNER away from its corners is not covered: its
+                         ;; distance to INNER is at most -0.51)
                          (when has-inner
                            (let ((ady (abs (- fy iy)))
-                                 (m (max itl itr ibr ibl 0.5d0)))
-                             (when (and (<= ady (- ihh m)) (>= (- ihw m) 0d0))
+                                 (m (max itl itr ibr ibl 0.51d0)))
+                             (when (and (<= ady (- ihh 0.51d0)) (>= (- ihw m) 0d0))
                                (let ((a (max x0 (min x1 (ceiling (- ix (- ihw m) 0.5d0)))))
                                      (b (max x0 (min x1 (1+ (floor (- (+ ix (- ihw m)) 0.5d0)))))))
                                  (when (< a b) (setf sx0 a sx1 b))))))
@@ -605,26 +611,77 @@ left out (a border ring, or the box that casts a shadow)."
                                (let ((a (max x0 (min x1 (ceiling (- cx lim 0.5d0)))))
                                      (b (max x0 (min x1 (1+ (floor (- (+ cx lim) 0.5d0)))))))
                                  (when (< a b) (setf sx0 a sx1 b))))))
+                         ;; (where the nearest part of a rounded rectangle
+                         ;; is its top or bottom edge, the distance is that
+                         ;; of the row, QY - R: what RRECT-DISTANCE gives,
+                         ;; to the bit, as the square root of QY^2 is QY;
+                         ;; the left and right halves have their radii)
+                         (multiple-value-bind (lr lq rr rq ilr ilq irr irq)
+                             (let* ((dy (- fy cy)) (idy (- fy iy))
+                                    (lr (if (< dy 0d0) rtl rbl)) (rr (if (< dy 0d0) rtr rbr))
+                                    (ilr (if (< idy 0d0) itl ibl)) (irr (if (< idy 0d0) itr ibr)))
+                               (declare (double-float dy idy lr rr ilr irr))
+                               (values lr (- (abs dy) (- hh lr)) rr (- (abs dy) (- hh rr))
+                                       ilr (- (abs idy) (- ihh ilr)) irr (- (abs idy) (- ihh irr))))
+                           (declare (double-float lr lq rr rq ilr ilq irr irq))
+                         ;; (where both distances are those of the row, the
+                         ;; alpha is the same along it: kept for each half
+                         ;; of each rectangle, -1 until known)
+                         (let ((same-ll -1) (same-lr -1) (same-rl -1) (same-rr -1))
+                           (declare (fixnum same-ll same-lr same-rl same-rr))
                          (flet ((edge (px)
                                   (declare (fixnum px))
                                   (let* ((fx (+ px 0.5d0))
-                                         (d (rrect-distance fx fy cx cy hw hh rtl rtr rbr rbl))
-                                         (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft))))))
-                                    (declare (double-float fx d coverage))
-                                    (when (and has-inner (plusp coverage))
-                                      (let ((di (rrect-distance fx fy ix iy ihw ihh
-                                                                itl itr ibr ibl)))
-                                        (setf coverage
-                                              (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di)))))))
-                                    (when (plusp coverage)
-                                      (put (+ (* py width) px) (round (* coverage opacity)))))))
+                                         (dx (- fx cx))
+                                         (left (< dx 0d0))
+                                         (r (if left lr rr)) (qy (if left lq rq))
+                                         (same (<= (- (abs dx) (- hw r)) (min qy 0d0)))
+                                         (idx (- fx ix))
+                                         (ileft (< idx 0d0))
+                                         (ir (if ileft ilr irr)) (iqy (if ileft ilq irq))
+                                         (isame (or (not has-inner)
+                                                    (<= (- (abs idx) (- ihw ir)) (min iqy 0d0))))
+                                         (known (if (and same isame)
+                                                    (if left
+                                                        (if ileft same-ll same-lr)
+                                                        (if ileft same-rl same-rr))
+                                                    -1)))
+                                    (declare (double-float fx dx r qy idx ir iqy) (fixnum known))
+                                    (if (>= known 0)
+                                        (put (+ (* py width) px) known)
+                                        (let* ((d (if same
+                                                      (- qy r)
+                                                      (rrect-distance fx fy cx cy hw hh
+                                                                      rtl rtr rbr rbl)))
+                                               (coverage (max 0d0 (min 1d0 (- 0.5d0 (/ d soft)))))
+                                               (alpha 0))
+                                          (declare (double-float d coverage)
+                                                   (type (integer 0 255) alpha))
+                                          (when (and has-inner (plusp coverage))
+                                            (let ((di (if isame
+                                                          (- iqy ir)
+                                                          (rrect-distance fx fy ix iy ihw ihh
+                                                                          itl itr ibr ibl))))
+                                              (declare (double-float di))
+                                              (setf coverage
+                                                    (* coverage (max 0d0 (min 1d0 (+ 0.5d0 di)))))))
+                                          (when (plusp coverage)
+                                            (setf alpha (round (* coverage opacity)))
+                                            (put (+ (* py width) px) alpha))
+                                          (when (and same isame)
+                                            (if left
+                                                (if ileft (setf same-ll alpha) (setf same-lr alpha))
+                                                (if ileft (setf same-rl alpha) (setf same-rr alpha)))))))))
                            (declare (inline edge))
                            (loop for px of-type fixnum from x0 below sx0 do (edge px))
                            (unless has-inner
-                             (loop for index of-type fixnum from (+ (* py width) sx0)
-                                     below (+ (* py width) sx1)
-                                   do (put index inside-alpha)))
-                           (loop for px of-type fixnum from sx1 below x1 do (edge px))))))))))
+                             (if (>= inside-alpha 255)
+                                 (fill pixels solid :start (+ (* py width) sx0)
+                                                    :end (+ (* py width) sx1))
+                                 (loop for index of-type fixnum from (+ (* py width) sx0)
+                                         below (+ (* py width) sx1)
+                                       do (put index inside-alpha))))
+                           (loop for px of-type fixnum from sx1 below x1 do (edge px))))))))))))
     canvas))
 
 ;;; A transformed group (rotation, skew, a mirror): what it draws is drawn
