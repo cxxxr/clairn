@@ -2203,6 +2203,13 @@ that of its content), :FIXED (a length of its style), else NIL."
          (height (and style (sref style +height+))))
     (cond ((null style) nil)
           ((not (eq (sref style +column-count+) :auto)) nil)
+          ((member (and (box-parent box) (box-kind (box-parent box))) '(:flex :grid))
+           ;; a flex or grid item: fixed when its container gave it a height
+           ;; without asking what its content needs
+           (let ((args (getf (box-plist box) :item-args))
+                 (ic (getf (box-plist box) :item-cache)))
+             (and args (realp (second args)) ic (null (ic-measures ic))
+                  :fixed)))
           ((and (realp height)
                 (let ((min (sref style +min-height+)) (max (sref style +max-height+)))
                   (and (or (keywordp min) (realp min)) (or (eq max :none) (realp max)))))
@@ -2216,7 +2223,10 @@ that of its content), :FIXED (a length of its style), else NIL."
 (defun height-change-chain (box delta)
   "When BOX becomes DELTA taller (or shorter) and the boxes after it can
 just move: the list of (box . delta) of the boxes that grow, from BOX up
-to the one that does not (or to the viewport), else NIL."
+to the one that does not (or to the viewport), else NIL.  Second value: a
+flex or grid item whose height its container chose after asking what its
+content needs, where the chain stops (its container is to be laid out
+again: RELAYOUT-CONTAINER)."
   (let ((chain (list (cons box delta))))
     (loop
       (let ((parent (box-parent box)))
@@ -2241,7 +2251,39 @@ to the one that does not (or to the viewport), else NIL."
              (:fixed (return (nreverse chain)))
              (:content (push (cons parent delta) chain)
               (setf box parent))
-             (t (return nil)))))))))
+             (t (if (and (member (and (box-parent parent) (box-kind (box-parent parent)))
+                                 '(:flex :grid))
+                         (getf (box-plist parent) :item-args))
+                    (return (values (nreverse chain) parent))
+                    (return nil))))))))))
+
+(defun relayout-container (item)
+  "The content of the flex or grid item ITEM changed: lay out its container
+again, in place (the other items keep their layouts: LAYOUT-ITEM).  True
+when the container keeps its size and place."
+  (let ((container (box-parent item)))
+    (when (relayout-candidate-p container)
+      (let ((width (box-width container)) (height (box-height container))
+            (x (box-x container)) (y (box-y container))
+            (margins (list (box-margin-top container) (box-margin-right container)
+                           (box-margin-bottom container) (box-margin-left container)))
+            (baseline (box-first-baseline container)))
+        (remf (box-plist item) :item-cache)
+        (if (eq (box-kind (box-parent container)) :block)
+            (destructuring-bind (cb-width cb-height fx) (getf (box-plist container) :flow-args)
+              (declare (ignore fx))
+              (unless (zerop (layout-block-level container cb-width cb-height
+                                                 (make-float-context) 0d0 0d0))
+                (return-from relayout-container nil)))
+            (destructuring-bind (w h cb-width cb-height) (getf (box-plist container) :item-args)
+              (remf (box-plist container) :item-cache)
+              (layout-item container w h cb-width cb-height)))
+        (setf (box-x container) x (box-y container) y)
+        (and (null *positioned*)
+             (= width (box-width container)) (= height (box-height container))
+             (equal margins (list (box-margin-top container) (box-margin-right container)
+                                  (box-margin-bottom container) (box-margin-left container)))
+             (equal baseline (box-first-baseline container)))))))
 
 (defun apply-height-change (box chain)
   "BOX (which replaced the first box of CHAIN) has its new height: move the
@@ -2272,7 +2314,8 @@ takes its place.  True when done; :OUTER when it does not take its place
          (element (box-node old))
          (temporary (make-box :block nil (box-style parent)))
          (forgotten '())
-         (moved nil))
+         (moved nil)
+         (container-item nil))
     (setf forgotten (forget-box-elements old))
     (build-element temporary element)
     (let ((new (first (box-children temporary))))
@@ -2291,12 +2334,13 @@ takes its place.  True when done; :OUTER when it does not take its place
                 (return-from relayout-part nil)))
             (setf (box-x new) (box-x old))
             (unless (same-place-p old new cb-width)
-              (let ((chain (and (taller-only-p old new cb-width)
-                                (height-change-chain old (- (box-height new) (box-height old))))))
+              (multiple-value-bind (chain item)
+                  (and (taller-only-p old new cb-width)
+                       (height-change-chain old (- (box-height new) (box-height old))))
                 (unless chain
                   (restore-box-elements forgotten)
                   (return-from relayout-part :outer))
-                (setf moved chain)))
+                (setf moved chain container-item item)))
             (setf (getf (box-plist new) :flow-args) (getf (box-plist old) :flow-args)))
           ;; (a flex or grid item)
           (progn
@@ -2320,6 +2364,8 @@ takes its place.  True when done; :OUTER when it does not take its place
             (box-children parent) (substitute new old (box-children parent)))
       (when moved
         (apply-height-change new moved))
+      (when (and container-item (not (relayout-container container-item)))
+        (return-from relayout-part nil))
       (unless (intrinsic-change-harmless-p old new)
         (return-from relayout-part nil))
       (when *focused-field*

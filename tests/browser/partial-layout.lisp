@@ -307,3 +307,26 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
       (set-html browser (nth-element browser ".items" 45) "<div class=item>d</div>")
       (browser-settle browser)
       (is (laid-out-as-whole-p browser)))))
+
+(defparameter *grid-tree-sheet*
+  "html, body { height: 100%; margin: 0; font: 16px/20px monospace }
+   .editor { display: grid; grid-template-columns: 200px 1fr; grid-template-rows: 1fr 24px; height: 100% }
+   nav { overflow: auto } .item { padding-left: 8px }")
+
+#-(and clysm (not clysm-native))
+(deftest partial-layout-in-a-grid-item
+  ;; the tree of an editor in a grid: its container is laid out again in
+  ;; place, the other items keep their layouts
+  (let ((browser (partial-browser *grid-tree-sheet*
+                                  (concatenate 'string "<div class=editor>" (tree-html 30)
+                                               "<main>text</main><footer>status</footer></div>"))))
+    (dolist (n '(2 28))
+      (let ((before (partial-count browser))
+            (items (nth-element browser ".items" n)))
+        (set-html browser items "<div class=item>a</div><div class=item>b</div>")
+        (browser-settle browser)
+        (is (> (partial-count browser) before))
+        (is (laid-out-as-whole-p browser))
+        (set-html browser items "")
+        (browser-settle browser)
+        (is (laid-out-as-whole-p browser))))))
