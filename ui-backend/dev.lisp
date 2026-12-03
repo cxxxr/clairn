@@ -21,7 +21,7 @@
   (:import-from :clairn-ui/project
                 #:find-project #:project-system #:project-asd #:project-title
                 #:project-width #:project-height #:project-entry #:project-css-files
-                #:project-source-files)
+                #:project-source-files #:project-app-id)
   (:export #:run-project #:on-ui #:refresh #:reload #:restart-application #:eval-string))
 
 (in-package :clairn-ui/dev)
@@ -310,6 +310,8 @@ request of Swank: the window waits meanwhile).  The values of the last, as a str
   "Load the project in DIRECTORY (its system SYSTEM, else its only .asd),
 open its window and handle its events until it is closed."
   (setf *project* (find-project directory system))
+  ;; (the class of the window: the project's name, not "sbcl")
+  (setf clairn-ui/backend:*application-id* (project-app-id *project*))
   (setf clairn-ui/window:*watched-css-files*
         (mapcar #'namestring (project-css-files *project*)))
   (clairn-ui/window:install-watched-sheets)

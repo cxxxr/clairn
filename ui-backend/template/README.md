@@ -12,7 +12,7 @@ Node.js. During development it runs on SBCL and starts in a few seconds.
 | `src/package.lisp` | the package (it uses `ui`) |
 | `src/main.lisp` | the state, the commands (menu items and keys), the interface and `main` |
 | `css/app.css` | the look: the theme in `--ui-*` custom properties, and classes of panes |
-| `clairn-ui.sexp` | the window: `:title`, `:width`, `:height` |
+| `clairn-ui.sexp` | the window: `:title`, `:width`, `:height`; `:app-id`, the class of the window (default: the name of the system, or of the executable) |
 
 Add a source file to the `src` module of `__NAME__.asd` and a style sheet to
 its `css` module.

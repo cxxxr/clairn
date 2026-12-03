@@ -118,15 +118,17 @@ when it collected."
 
 ;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
 ;;; another thread of the OS while the window goes on drawing frames.
-;;; BACKGROUND-RESULT does not wait: (values done-p result).  An error in
-;;; FUNCTION gives the result NIL.
+;;; BACKGROUND-RESULT does not wait: (values done-p result error).  An error
+;;; in FUNCTION gives the result NIL and the error (a condition) as the
+;;; third value, which is NIL otherwise.
 ;;; (In a page there is no other thread: FUNCTION runs now.)
 
 (defun run-in-background (function)
-  (list (handler-case (funcall function) (error () nil))))
+  (handler-case (list (funcall function) nil)
+    (error (e) (list nil e))))
 
 (defun background-result (handle)
-  (values t (first handle)))
+  (values t (first handle) (second handle)))
 
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for

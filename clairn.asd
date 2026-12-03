@@ -366,7 +366,8 @@
   :depends-on ("clairn" "clysm-ui")
   :pathname "ui-backend/"
   :serial t
-  :components ((:file "backend")
+  :components ((:file "recent")
+               (:file "backend")
                (:file "window")))
 
 (defsystem "clairn/ui-backend-tests"
@@ -375,4 +376,5 @@
   :serial t
   :components ((:file "backend")
                (:file "lifecycle")
-               (:file "windows")))
+               (:file "windows")
+               (:file "desktop")))
