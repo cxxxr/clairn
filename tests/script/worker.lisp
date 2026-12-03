@@ -125,7 +125,8 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
   ;; activate; the states reach the page; the messages of the errors as Chrome
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/page.html")))
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache referrer destination)
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
                          (flet ((reply (status text)
                                   (values status "" '(("Content-Type" . "text/javascript"))
@@ -155,7 +156,8 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
 answers a message with its version (*SW-VERSION*) and its events."
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache referrer destination)
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
                          (let ((text (format nil "var v = '~A', seen = [];
 self.addEventListener('install', e => { seen.push('install'); if (v === '2') skipWaiting(); });
@@ -238,7 +240,8 @@ self.addEventListener('fetch', e => {
 CONTROLLED: its navigation went through the service worker of its scope."
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache referrer destination)
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
                          (flet ((reply (status text &optional (type "text/plain"))
                                   (values status "" (list (cons "content-type" type))

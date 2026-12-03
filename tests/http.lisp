@@ -312,6 +312,117 @@
               (mapcar (lambda (url) (logged-header log url "Origin"))
                       '("https://a.example/s" "https://a.example/t")))))
 
+;;; CORS (Fetch: the CORS check, the preflight, filtered responses)
+
+(defun fetch-error-p (thunk)
+  "Whether THUNK signals an error (a network error of fetch)."
+  (handler-case (progn (funcall thunk) nil)
+    (error () t)))
+
+(deftest cors-check-and-filtered-responses
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://b.example/star" 200 ("access-control-allow-origin" . "*")
+                              ("x-secret" . "1") ("content-type" . "text/plain"))
+                             ("https://b.example/expose" 200 ("access-control-allow-origin" . "*")
+                              ("access-control-expose-headers" . "x-secret")
+                              ("x-secret" . "1") ("x-other" . "2"))
+                             ("https://b.example/mine" 200
+                              ("access-control-allow-origin" . "https://a.example")
+                              ("access-control-allow-credentials" . "true"))
+                             ("https://b.example/none" 200))
+                           log)))
+    (clear-preflight-cache)
+    (flet ((get-cors (url &rest keys)
+             (apply #'fetch url (append keys '(:destination :empty :mode :cors
+                                                  :origin "https://a.example")))))
+      ;; a response of another origin with Access-Control-Allow-Origin: *
+      ;; is "cors" and shows only the safelisted headers
+      (let ((r (get-cors "https://b.example/star")))
+        (is-equal "cors" (response-type r))
+        (is-equal "text/plain" (cdr (assoc "content-type" (response-headers r) :test #'string=)))
+        (is-equal nil (assoc "x-secret" (response-headers r) :test #'string=)))
+      ;; Access-Control-Expose-Headers shows more
+      (let ((r (get-cors "https://b.example/expose")))
+        (is-equal "1" (cdr (assoc "x-secret" (response-headers r) :test #'string=)))
+        (is-equal nil (assoc "x-other" (response-headers r) :test #'string=)))
+      ;; no Access-Control-Allow-Origin: a network error; *, with
+      ;; credentials: an error too
+      (is (fetch-error-p (lambda () (get-cors "https://b.example/none"))))
+      (is (fetch-error-p (lambda () (get-cors "https://b.example/star" :credentials :include))))
+      (is-equal "cors" (response-type (get-cors "https://b.example/mine" :credentials :include)))
+      ;; no-cors: opaque; the same origin: basic
+      (is-equal "opaque" (response-type (get-cors "https://b.example/none" :mode :no-cors)))
+      (is-equal "basic" (response-type (get-cors "https://a.example/x")))
+      ;; same-origin mode to another origin: an error
+      (is (fetch-error-p (lambda () (get-cors "https://b.example/star" :mode :same-origin))))
+      ;; without a mode, as before: no check
+      (is-equal 200 (response-status (fetch "https://b.example/none"))))))
+
+(deftest cors-preflight-for-unsafe-requests
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://b.example/ok" 200 ("access-control-allow-origin" . "*")
+                              ("access-control-allow-methods" . "PUT")
+                              ("access-control-allow-headers" . "x-test"))
+                             ("https://b.example/deny" 200 ("access-control-allow-origin" . "*")))
+                           log)))
+    (clear-preflight-cache)
+    (flet ((methods () (mapcar #'second (reverse (car log))))
+           (cors (url &rest keys)
+             (setf (car log) '())
+             (apply #'fetch url (append keys '(:destination :empty :mode :cors
+                                                  :origin "https://a.example")))))
+      ;; a simple request: no preflight
+      (cors "https://b.example/ok" :headers '(("Content-Type" . "text/plain")))
+      (is-equal '("GET") (methods))
+      ;; PUT with x-test: OPTIONS first, with Access-Control-Request-*
+      (cors "https://b.example/ok" :method "PUT" :headers '(("X-Test" . "1")))
+      (is-equal '("OPTIONS" "PUT") (methods))
+      (let ((options (find "OPTIONS" (car log) :key #'second :test #'string=)))
+        (is-equal "PUT" (cdr (assoc "Access-Control-Request-Method" (cddr options)
+                                    :test #'ascii-equal)))
+        (is-equal "x-test" (cdr (assoc "Access-Control-Request-Headers" (cddr options)
+                                       :test #'ascii-equal))))
+      ;; the preflight is cached
+      (cors "https://b.example/ok" :method "PUT" :headers '(("X-Test" . "1")))
+      (is-equal '("PUT") (methods))
+      ;; a preflight that does not allow the method: an error, no request
+      (is (fetch-error-p (lambda () (cors "https://b.example/deny" :method "DELETE"))))
+      (is-equal '("OPTIONS") (methods))
+      (is-equal '("content-type" "x-a" "x-b")
+                (clairn/net/fetch::cors-unsafe-header-names '(("X-B" . "1") ("Accept" . "*/*") ("x-a" . "2")
+                                            ("Content-Type" . "application/json")
+                                            ("Content-Language" . "en")))))))
+
+(deftest cors-redirect-modes
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://a.example/r" 302 ("location" . "https://a.example/end"))
+                             ("https://a.example/to-b" 302 ("location" . "https://b.example/r"))
+                             ("https://b.example/r" 302 ("location" . "https://a.example/end")
+                              ("access-control-allow-origin" . "*"))
+                             ("https://a.example/end" 200 ("access-control-allow-origin" . "null")))
+                           log)))
+    (clear-preflight-cache)
+    (flet ((cors (url &rest keys)
+             (setf (car log) '())
+             (apply #'fetch url (append keys '(:destination :empty :mode :cors
+                                                  :origin "https://a.example")))))
+      (is-equal 200 (response-status (cors "https://a.example/r")))
+      (is (fetch-error-p (lambda () (cors "https://a.example/r" :redirect :error))))
+      (let ((r (cors "https://a.example/r" :redirect :manual)))
+        (is-equal "opaqueredirect" (response-type r))
+        (is-equal 1 (length (car log))))
+      ;; back at a.example through b.example: the origin is tainted
+      ;; (Origin: null; Access-Control-Allow-Origin: null passes)
+      (let ((r (cors "https://a.example/to-b")))
+        (is-equal "cors" (response-type r))
+        (is-equal "null" (logged-header log "https://a.example/end" "Origin"))))))
+
 ;;; the profile: cookies are kept between runs
 
 (defun temporary-profile ()

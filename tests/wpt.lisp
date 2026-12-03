@@ -90,6 +90,27 @@
                         "x-request-content-type" "content-type"))))
   (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py"))))
 
+(deftest wpt-cors-handlers
+  ;; preflight.py: the stash of the token keeps whether a preflight came
+  (let ((path "fetch/api/resources/preflight.py")
+        (url "http://www1.web-platform.test:8000/fetch/api/resources/preflight.py?token=t1&allow_methods=PUT"))
+    (multiple-value-bind (status headers)
+        (handler-response path url :method "OPTIONS"
+                                   :headers '(("Accept" . "*/*")
+                                              ("Access-Control-Request-Method" . "PUT")))
+      (is (eql 200 status))
+      (is-equal "PUT" (cdr (assoc "access-control-allow-methods" headers :test #'string=))))
+    (multiple-value-bind (status headers) (handler-response path url :method "PUT")
+      (is (eql 200 status))
+      (is-equal "1" (cdr (assoc "x-did-preflight" headers :test #'string=)))))
+  ;; redirect.py: the query goes on, with the count
+  (multiple-value-bind (status headers)
+      (handler-response "fetch/api/resources/redirect.py"
+                        "http://web-platform.test:8000/fetch/api/resources/redirect.py?redirect_status=307&location=http%3A%2F%2Fa.test%2Fx")
+    (is (eql 307 status))
+    (is-equal "http://a.test/x?redirect_status=307&location=http%3A%2F%2Fa.test%2Fx&count=1"
+              (cdr (assoc "location" headers :test #'string=)))))
+
 (deftest host-resolver-rules
   (let ((*host-resolver-rules*
           (clairn/net/http::parse-host-resolver-rules

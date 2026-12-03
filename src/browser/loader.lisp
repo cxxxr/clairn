@@ -968,6 +968,10 @@ taken.  The path saved to."
   "While LOAD-PAGE makes its page: the Referer that the request for the
 document had (document.referrer), or NIL.")
 
+(defvar *service-worker-redirects* 0
+  "How many redirects of service workers the navigation that LOAD-PAGE makes
+has followed.")
+
 (defun load-page (url &key (width 1280) (height 720) scripting method body content-type
                           download referrer reload history)
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
@@ -1006,6 +1010,21 @@ of a service worker sees)."
          (final (clairn.net:response-url response))
          (*document-referrer* (and referrer final
                                    (clairn.net:request-referrer referrer final))))
+    ;; (a redirect that the service worker gave, an opaqueredirect
+    ;; response: the navigation goes on to its Location)
+    (let ((location (clairn.net:response-header response "location"))
+          (status (clairn.net:response-status response)))
+      (when (and controller location (<= 301 status 308) (< *service-worker-redirects* 20))
+        (let ((next (clairn.url:parse-url location (clairn.net:response-url response)))
+              (keep (not (or (= status 303)
+                             (and (<= status 302) (equal method "POST")))))
+              (*service-worker-redirects* (1+ *service-worker-redirects*)))
+          (when next
+            (return-from load-page
+              (load-page next :width width :height height :scripting scripting
+                              :method (and keep method) :body (and keep body)
+                              :content-type (and keep content-type) :download download
+                              :referrer referrer :reload reload :history history))))))
     (when download
       (error 'download-response
              :response response

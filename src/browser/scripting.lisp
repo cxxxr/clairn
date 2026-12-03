@@ -1556,11 +1556,15 @@ as getBoundingClientRect."
                                   (nth-value 1 (clairn.layout:box-scroll-extent box))))))))))))
 
 (defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
-                          (destination :empty))
-  "The fetch of the host interface: status, reason, headers, body, final URL.
-SITE-FOR-COOKIES is that of the document (DOCUMENT-SITE-FOR-COOKIES); REFERRER (the document that makes
-the request) and DESTINATION are as for clairn.net:fetch."
-  (let ((response (if (and cache (string= method "GET") (null body))
+                          (destination :empty) mode (credentials :same-origin)
+                          (redirect :follow) origin force-preflight)
+  "The fetch of the host interface: status, reason, headers, body, final URL
+and the type of the response (\"basic\", \"cors\", \"opaque\",
+\"opaqueredirect\"; NIL without a MODE).  SITE-FOR-COOKIES is that of the
+document (DOCUMENT-SITE-FOR-COOKIES); REFERRER (the document that makes the
+request), DESTINATION, MODE, CREDENTIALS, REDIRECT, ORIGIN and
+FORCE-PREFLIGHT are as for clairn.net:fetch.  NIL for a network error."
+  (let ((response (if (and cache (string= method "GET") (null body) (null mode))
                       (fetch-resource url :headers headers :site-for-cookies site-for-cookies
                                           :referrer referrer :destination destination)
                       (handler-case
@@ -1569,7 +1573,10 @@ the request) and DESTINATION are as for clairn.net:fetch."
                               (format *error-output* "~&; fetch ~A ~A~%" method url))
                             (clairn.net:fetch url :method method :headers headers :body body
                                                   :site-for-cookies site-for-cookies
-                                                  :referrer referrer :destination destination))
+                                                  :referrer referrer :destination destination
+                                                  :mode mode :credentials credentials
+                                                  :redirect redirect :origin origin
+                                                  :force-preflight force-preflight))
                         (error () nil)))))
     (and response
          (values (clairn.net:response-status response)
@@ -1579,7 +1586,8 @@ the request) and DESTINATION are as for clairn.net:fetch."
                  (let ((final (clairn.net:response-url response)))
                    (cond ((null final) url)
                          ((stringp final) final)
-                         (t (clairn.url:url-string final))))))))
+                         (t (clairn.url:url-string final))))
+                 (clairn.net:response-type response)))))
 
 (defun load-element-image (page element callback)
   "The load-image of the host: the image of the img ELEMENT is fetched away
