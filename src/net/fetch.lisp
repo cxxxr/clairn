@@ -21,7 +21,8 @@
            #:response-encoding #:cookie-header-for #:store-cookie
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
-           #:*http-transport*))
+           #:*http-transport*
+           #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response))
 (in-package :clairn/net/fetch)
 
 ;;; ---- cookies (RFC 6265 and 6265bis, as Chrome does them)
@@ -517,6 +518,51 @@ The query is part of the body; the fragment is not."
     (make-response :status 200 :reason "OK" :url url :body body
                    :headers (list (cons "content-type" (data-url-mime-type type))))))
 
+;;; ---- blob: URLs (File API, the blob URL store)
+;;;
+;;; URL.createObjectURL registers its Blob here, so that every fetch of the
+;;; URL (a navigation, an iframe, fetch() of another window) finds it.  The
+;;; origin of a blob: URL is in its path (clairn.url:url-origin), that of
+;;; the document that made it.
+
+(defvar *blob-url-store* (make-hash-table :test 'equal)
+  "The blob URL store: the URL (a string, without fragment) -> (TYPE . BYTES).")
+
+(defun blob-url-key (url)
+  (if (stringp url)
+      (let ((hash (position #\# url))) (if hash (subseq url 0 hash) url))
+      (url-string url :fragment nil)))
+
+(defun register-blob-url (url type bytes)
+  "Add URL (a string) to the blob URL store: a Blob of the MIME type TYPE
+whose data are BYTES (octets)."
+  (clairn.platform:with-global-lock
+    (setf (gethash (blob-url-key url) *blob-url-store*) (cons type bytes)))
+  url)
+
+(defun revoke-blob-url (url)
+  "Remove URL from the blob URL store."
+  (clairn.platform:with-global-lock
+    (remhash (blob-url-key url) *blob-url-store*)))
+
+(defun blob-url-entry (url)
+  "The type and the bytes of the Blob of the blob: URL (a string or URL; its
+fragment does not count), or NIL when the store does not have it."
+  (let ((entry (clairn.platform:with-global-lock
+                 (gethash (blob-url-key url) *blob-url-store*))))
+    (and entry (values (car entry) (cdr entry)))))
+
+(defun blob-url-response (url method)
+  "The response of the blob: URL (Fetch, scheme fetch): a network error
+when METHOD is not GET or the store does not have the URL."
+  (multiple-value-bind (type bytes) (blob-url-entry url)
+    (unless (and bytes (string= method "GET"))
+      (http-error "no Blob for ~A" (url-string url)))
+    (make-response :status 200 :reason "OK" :url url :body bytes
+                   :headers (list (cons "content-type" type)
+                                  (cons "content-length"
+                                        (princ-to-string (length bytes)))))))
+
 ;;; ---- fetch
 
 (defvar *fetch-hook* nil
@@ -629,6 +675,8 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
       (cond
         ((string= (url-scheme url) "data")
          (return (data-url-response url)))
+        ((string= (url-scheme url) "blob")
+         (return (blob-url-response url method)))
         ((string= (url-scheme url) "file")
          (return (make-response
                   :status 200 :reason "OK" :url url

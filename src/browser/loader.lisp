@@ -82,7 +82,9 @@ for clairn.net:fetch (part of the key when of another site)."
                          (when *log-fetches*
                            (format *error-output* "~&; fetch failed ~A: ~A~%" key e))
                          nil))))
-               (when (and response (< (clairn.net:response-status response) 400))
+               (when (and response (< (clairn.net:response-status response) 400)
+                          ;; (a blob: URL can be revoked)
+                          (string/= (clairn.url:url-scheme url) "blob"))
                  (clairn.platform:with-global-lock
                    (setf (gethash key *resource-cache*) response)))
                response)))))
