@@ -2068,6 +2068,33 @@ it is scrolled, across and down, as two more values."
   (clairn.stages:with-stage (:paint)
     (paint-page-1 page)))
 
+(defmacro with-paint-hooks ((page live) &body body)
+  "Evaluate BODY with what painting PAGE needs (its images, frames,
+canvases...); LIVE is bound to whether its animations move."
+  `(let* ((,live (and (page-engine ,page)
+                      (clairn.css:engine-animations-live (page-engine ,page))))
+          (clairn.paint:*reuse-paint* *reuse-paint*)
+          (clairn.paint:*image-for-url* #'cached-image)
+          (clairn.paint:*svg-image* #'svg-element-image)
+          (clairn.paint:*svg-mask* #'svg-css-mask)
+          (clairn.paint:*image-at-scale* #'svg-image-at-scale)
+          (*svg-css-engine* (page-engine ,page))   ; (svg-paint.lisp)
+          (clairn.paint:*frame-items* #'frame-display-list)
+          (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
+          (clairn.paint:*video-image* #'clairn.script:element-video-image)
+          (clairn.paint:*progress-phase* (and ,live (progress-phase)))
+          (clairn.paint:*painted-indeterminate-progress* nil))
+     ,@body))
+
+(defun element-image-items (page element)
+  "The display list of ELEMENT of PAGE alone (with what is in it), where
+it is on the page: the picture of a dragged element.  NIL when it has no box."
+  (let ((box (clairn.dom:element-box element)))
+    (when (and box (page-boxes page))
+      (with-paint-hooks (page live)
+        (declare (ignorable live))
+        (clairn.paint:paint-box-image box)))))
+
 (defun paint-page-1 (page)
   ;; (a scroll container may have been scrolled: the animations on its
   ;; scroll() timeline follow)
@@ -2079,18 +2106,7 @@ it is scrolled, across and down, as two more values."
   ;; (and what scroll-state() says)
   (refresh-scroll-states page)
   (setf (page-paint-dirty page) nil)
-  (let* ((live (and (page-engine page) (clairn.css:engine-animations-live (page-engine page))))
-         (clairn.paint:*reuse-paint* *reuse-paint*)
-         (clairn.paint:*image-for-url* #'cached-image)
-         (clairn.paint:*svg-image* #'svg-element-image)
-         (clairn.paint:*svg-mask* #'svg-css-mask)
-         (clairn.paint:*image-at-scale* #'svg-image-at-scale)
-         (*svg-css-engine* (page-engine page))   ; (svg-paint.lisp)
-         (clairn.paint:*frame-items* #'frame-display-list)
-         (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
-         (clairn.paint:*video-image* #'clairn.script:element-video-image)
-         (clairn.paint:*progress-phase* (and live (progress-phase)))
-         (clairn.paint:*painted-indeterminate-progress* nil))
+  (with-paint-hooks (page live)
     (prog1 (setf (getf (page-data page) :display-list)
                  (let ((items (clairn.paint:paint-document (page-boxes page))))
                    (when (and *verify-reused-paint* *reuse-paint*)

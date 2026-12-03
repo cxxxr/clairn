@@ -35,6 +35,25 @@ clysm は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clys
 | `CLAIRN_HEAP_MB` | `run` の SBCL のヒープ(既定 4096) |
 | `CLYSM_NATIVE_JOBS` | `build` の C のコンパイルの並列数(既定 8) |
 
+## ドラッグ&ドロップ
+
+Electron と同じように、ブラウザのドラッグ&ドロップ(HTML の仕様と Chrome の動き)がそのまま使える。
+
+- 要素のドラッグ: `draggable="true"` の要素、リンク、画像は、押して 4 ピクセル動かすと `dragstart` を受け、
+  動かすあいだ `drag`、`dragenter`、`dragover`、`dragleave` を受ける。`dragover` を取り消した要素の上で離すと
+  そこが `drop` を受け、最後にドラッグした要素が `dragend` を受ける。`dataTransfer` の `setData`、`getData`、`types`、`effectAllowed`、`dropEffect`、`setDragImage` が使える。
+  ポインタには、ドラッグしている要素の半透明の絵が付いてくる。ほかのアプリケーションへは持ち出せない。
+- `ui` のプレゼンテーション(`define-drag-and-drop-translator`)はこれで動く(`begin-drag` は `dataTransfer` に文字列を入れる)。
+- ほかのアプリケーション(ファイルマネージャなど)からのファイルと文字列: ウィンドウは SDL の DROP のイベントを
+  `(:drag-files-over x y)`、`(:drop-files x y paths)`、`(:drop-text x y text)`、`(:drag-files-leave)` にし、
+  ページには Chrome と同じく `dragenter`、`dragover`、`dragleave`、`drop` が届く(`dataTransfer.files` に `File`、
+  `types` に `Files`。ファイルの中身は落としたときにだけわかる)。ファイルの入力欄に落とせば選んだことになり、
+  テキストの欄に文字列を落とせば入る。`ui` のペインは `:drop-callback`(ペインと、落としたファイルのパスのリストを受ける関数)で受け取れる。
+  何も受け取らない場所に落としても、Clairn のブラウザと違ってファイルを開かない(アプリの文書はそのまま)。
+- 確かめ: `CLAIRN_WINDOW_TEST` の手順 `drag-file X Y`、`drop-file X Y PATH...`、`drop-text X Y TEXT`、`drag-leave`
+  (`src/platform/sbcl-window.lisp`)、`open` のコマンド `drag-files`、`drop-files`、`drop-text`、`drag-leave`、
+  テストは `tests/ui-backend/drag.lisp`。
+
 ## ファイル
 
 - `bin/clairn-ui`: コマンド

@@ -223,6 +223,32 @@ keyword in lower case.")
                                   (or (clairn.script:event-property event "pointerId") 1))
         (error () nil)))))
 
+;;; ---- drag and drop (the core does it as Chrome: dragstart, dragover,
+;;; drop... at the elements; files and text from other applications)
+
+(defun event-data-transfer (event)
+  (and (clairn.script:event-p event)
+       (clairn.script:event-property event "dataTransfer")))
+
+(defmethod ui:begin-drag ((backend clairn-backend) event text)
+  (let ((transfer (event-data-transfer event))
+        (window (backend-window backend)))
+    (when transfer
+      (clairn.script:dom-call window transfer "setData" "text/plain" text)
+      (clairn.script:set-dom-property window transfer "effectAllowed" "move"))))
+
+(defmethod ui:drag-files-p ((backend clairn-backend) event)
+  (let ((transfer (event-data-transfer event))
+        (window (backend-window backend)))
+    (and transfer
+         (clairn.script:dom-call window (clairn.script:dom-property window transfer "types")
+                                 "includes" "Files")
+         t)))
+
+(defmethod ui:event-files ((backend clairn-backend) event)
+  (let ((transfer (event-data-transfer event)))
+    (and transfer (clairn.script:file-paths (backend-window backend) transfer))))
+
 (defun element-rect (backend element)
   "The border box of ELEMENT in the coordinates of the viewport: x, y, width, height."
   (let ((window (backend-window backend)))

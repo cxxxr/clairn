@@ -73,7 +73,8 @@ links to are fetched).  APP-SHEETS: the style sheets of the application
          (sheets (mapcar (lambda (sheet) (as-stylesheet sheet url)) app-sheets))
          (page (make-page :url url :document document :width (view-width browser)
                           :height (view-height browser) :encoding "UTF-8"
-                          :data (list :app-sheets sheets))))
+                          ;; (:shown-document: no file dropped on it is opened)
+                          :data (list :app-sheets sheets :shown-document t))))
     (setf (clairn.dom:document-url document) url)
     (setf (page-engine page)
           (clairn.css:make-style-engine document

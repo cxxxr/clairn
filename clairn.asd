@@ -372,4 +372,5 @@
   :pathname "tests/ui-backend/"
   :serial t
   :components ((:file "backend")
-               (:file "lifecycle")))
+               (:file "lifecycle")
+               (:file "drag")))

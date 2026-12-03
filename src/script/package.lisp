@@ -70,7 +70,9 @@
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
    #:restore-form-state
-   #:user-choose-files #:user-drop-files
+   #:user-choose-files #:user-drop-files #:user-drop-text #:user-drag-outside-over
+   #:user-drag-outside-leave #:file-paths #:user-draggable-at #:user-element-drag-start
+   #:user-drag-image
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-wheel #:user-select-at #:user-select-to #:user-select-none

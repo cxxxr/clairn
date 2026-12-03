@@ -203,7 +203,8 @@ window runs."
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
 ;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE
-;;;   | close | quit
+;;;   | drag-file X Y (another application drags over the window) | drag-leave
+;;;   | drop-file X Y PATH... | drop-text X Y TEXT | close | quit
 ;;; "shot" writes what is on the window's surface to a PNG file.  "close" asks
 ;;; the window to close, as the close button of its frame does.
 
@@ -234,6 +235,53 @@ shows.")
         (let ((canvas (make-canvas (image-width image) (image-height image))))
           (replace (canvas-pixels canvas) (image-data image))
           (canvas-save-png canvas path))))))
+
+;;; Drag and drop from other applications: SDL gives SDL_EVENT_DROP_BEGIN,
+;;; SDL_EVENT_DROP_POSITION while it is over the window, then where it is
+;;; dropped an SDL_EVENT_DROP_FILE for each file (or SDL_EVENT_DROP_TEXT),
+;;; and SDL_EVENT_DROP_COMPLETE (alone when it left the window).  They are
+;;; the events (:drag-files-over x y), then (:drop-files x y paths) or
+;;; (:drop-text x y text), or (:drag-files-leave).
+
+(defvar *drop* nil
+  "What was dropped since SDL_EVENT_DROP_BEGIN: (paths . texts), newest first.")
+
+(defun sdl-drop-event (event)
+  "The event of the window for the SDL_DropEvent EVENT, or NIL."
+  (let ((type (cffi:mem-ref event :uint32 0))
+        (x (floor (cffi:mem-ref event :float 20)))
+        (y (floor (cffi:mem-ref event :float 24)))
+        (data (cffi:mem-ref event :pointer 40)))
+    (flet ((data ()
+             (and (not (cffi:null-pointer-p data))
+                  (cffi:foreign-string-to-lisp data :encoding :utf-8))))
+      (case type
+        (#x1002 (setf *drop* (cons '() '())) nil)                       ; BEGIN
+        (#x1004 (list :drag-files-over x y))                            ; POSITION
+        (#x1000 (let ((path (data)))                                    ; FILE
+                  (when path (push path (car (or *drop* (setf *drop* (cons '() '()))))))
+                  nil))
+        (#x1001 (let ((text (data)))                                    ; TEXT
+                  (when text (push text (cdr (or *drop* (setf *drop* (cons '() '()))))))
+                  nil))
+        (#x1003 (let ((drop *drop*))                                    ; COMPLETE
+                  (setf *drop* nil)
+                  (cond ((car drop) (list :drop-files x y (reverse (car drop))))
+                        ((cdr drop) (list :drop-text x y
+                                          (format nil "~{~A~^~%~}" (reverse (cdr drop)))))
+                        (t (list :drag-files-leave)))))))))
+
+(defun push-drop-event (type x y &optional string)
+  "For the tests: an SDL_DropEvent of TYPE at X, Y (STRING: its data)."
+  (let ((buffer (and string
+                     (cffi:with-foreign-string (p string :encoding :utf-8)
+                       (cffi:foreign-funcall "SDL_strdup" :pointer p :pointer)))))
+    (when buffer (push buffer *test-text-buffers*))
+    (push-sdl-event (lambda (e)
+                      (setf (cffi:mem-ref e :uint32 0) type
+                            (cffi:mem-ref e :float 20) (float x 1.0)
+                            (cffi:mem-ref e :float 24) (float y 1.0))
+                      (when buffer (setf (cffi:mem-ref e :pointer 40) buffer))))))
 
 (defun run-test-step (step window)
   "Do one step of CLAIRN_WINDOW_TEST.  Returns :QUIT to end."
@@ -294,6 +342,23 @@ shows.")
              (push-sdl-event (lambda (e)
                                (setf (cffi:mem-ref e :uint32 0) #x303
                                      (cffi:mem-ref e :pointer 24) buffer)))))))
+      ((string= name "drag-file")
+       (push-drop-event #x1002 0 0)
+       (push-drop-event #x1004 (first numbers) (second numbers)))
+      ((string= name "drag-leave") (push-drop-event #x1003 0 0))
+      ((member name '("drop-file" "drop-text") :test #'string=)
+       (let ((x (first numbers)) (y (second numbers)))
+         (push-drop-event #x1002 0 0)
+         (push-drop-event #x1004 x y)
+         (if (string= name "drop-file")
+             (dolist (path (cdddr words)) (push-drop-event #x1000 x y path))
+             ;; (the text: what is after X and Y)
+             (let* ((step (string-left-trim " " step))
+                    (a (position #\Space step))
+                    (b (and a (position #\Space step :start (1+ a))))
+                    (c (and b (position #\Space step :start (1+ b)))))
+               (push-drop-event #x1001 x y (if c (subseq step (1+ c)) ""))))
+         (push-drop-event #x1003 x y)))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))
@@ -458,6 +523,9 @@ when the window is closed."
                                        (floor (cffi:mem-ref event :float 32))
                                        (cffi:mem-ref event :uint8 24)
                                        (sdl-modifiers))))
+                     ((#x1000 #x1001 #x1002 #x1003 #x1004)  ; SDL_EVENT_DROP_*
+                      (let ((drop (sdl-drop-event event)))
+                        (when drop (dispatch drop))))
                      (#x403                                ; SDL_EVENT_MOUSE_WHEEL
                       (let ((dx (cffi:mem-ref event :float 24))
                             (dy (cffi:mem-ref event :float 28)))

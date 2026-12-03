@@ -737,6 +737,9 @@ the selection in its line (a collapsible space at the start is kept)."
   (:get "isContentEditable" :bool (e)
     (let ((v (get-attribute e "contenteditable")))
       (and v (not (ascii-equal v "false")))))
+  ;; (an enumerated attribute: "true", "false", else links and images are)
+  (:get "draggable" :bool (e) (element-draggable-p e))
+  (:set "draggable" (e (v :bool)) (set-attribute e "draggable" (if v "true" "false")))
   (:get "contentEditable" :str (e) (or (get-attribute e "contenteditable") "inherit"))
   (:set "contentEditable" (e (v :str)) (set-attribute e "contenteditable" v))
   (:get "tabIndex" :num (e)
@@ -790,7 +793,7 @@ the selection in its line (a collapsible space at the start is kept)."
       (popover-showing-p e))))
 
 (define-reflections "HTMLElement"
-  ("title") ("lang") ("dir") ("accessKey") ("draggable" "draggable" :bool)
+  ("title") ("lang") ("dir") ("accessKey")
   ("translate" "translate" :bool) ("spellcheck" "spellcheck" :bool) ("inert" "inert" :bool)
   ("autofocus" "autofocus" :bool) ("enterKeyHint") ("inputMode")
   ("autocapitalize"))

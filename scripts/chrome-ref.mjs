@@ -16,6 +16,8 @@
 //         mouse-down X Y [left|middle|right] [ctrl] [shift] [alt] [meta] [count=N]
 //         mouse-up X Y [BUTTON] [MODIFIERS] | mouse-move X Y [MODIFIERS]
 //         drag X1 Y1 X2 Y2 (X Y in Clairn's window, as click)
+//         drag-files X Y [PATH...] | drop-files X Y PATH... | drop-text X Y TEXT
+//         | drag-leave (dragged from another application)
 //         select-option SELECTOR VALUE | reload | goto URL
 //         resize W H (Clairn's window: the page area is H less the toolbar)
 //         zoom Z (as Clairn's Ctrl+plus: see --zoom)
@@ -36,7 +38,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
 const flags = new Set(argv.filter((a) => a.startsWith('--')));
@@ -227,6 +229,7 @@ try {
   // no entry before the page)
   await send('Page.resetNavigationHistory', {}, sessionId).catch(() => {});
   if (command === 'scenario') {
+    let outside = null, outsideAt = [0, 0];  // what another application drags over the page (drag-files)
     const mouse = (type, x, y, extra = {}) =>
       send('Input.dispatchMouseEvent', { type, x, y, button: 'none', ...extra }, sessionId);
     // Clairn's key names (src/platform/sbcl-window.lisp) -> DOM key, code, key code, text
@@ -344,7 +347,9 @@ try {
         await mouse('mouseReleased', x, y - 36, { button: 'left', clickCount: 1 });
       } else if (name === 'mouse-down' || name === 'mouse-up' || name === 'mouse-move') {
         const words = arg.split(/\s+/);
-        const [x, y] = words.slice(0, 2).map(Number);
+        // (drag-leave: where it was)
+        const [x, y] = name === 'drag-leave' ? outsideAt : words.slice(0, 2).map(Number);
+        outsideAt = [x, y];
         const button = words.includes('right') ? 'right' : words.includes('middle') ? 'middle' : 'left';
         const count = Number((words.find((w) => w.startsWith('count=')) || 'count=1').slice(6));
         const modifiers = (words.includes('alt') ? 1 : 0) | (words.includes('ctrl') ? 2 : 0) |
@@ -357,6 +362,28 @@ try {
           if (name === 'mouse-down') held.add(button); else held.delete(button);
           await mouse(name === 'mouse-down' ? 'mousePressed' : 'mouseReleased', x, y - 36,
                       { button, clickCount: count, modifiers, buttons: heldButtons() });
+        }
+      } else if (['drag-files', 'drop-files', 'drop-text', 'drag-leave'].includes(name)) {
+        // dragged from another application (Input.dispatchDragEvent), as
+        // Clairn's commands: drag-files X Y [PATH...] (over the page),
+        // drop-files X Y PATH..., drop-text X Y TEXT, drag-leave
+        const words = arg.split(/\s+/);
+        // (drag-leave: where it was)
+        const [x, y] = name === 'drag-leave' ? outsideAt : words.slice(0, 2).map(Number);
+        outsideAt = [x, y];
+        const data = name === 'drop-text'
+          ? { items: [{ mimeType: 'text/plain', data: arg.split(' ').slice(2).join(' ') }], dragOperationsMask: 19 }
+          : { items: [], files: words.slice(2).filter((w) => w).map((w) => resolve(w)), dragOperationsMask: 19 };
+        const drag = (type, d) => send('Input.dispatchDragEvent', { type, x, y: y - 36, data: d }, sessionId);
+        if (name === 'drag-leave') {
+          if (outside) await drag('dragCancel', outside);
+          outside = null;
+        } else {
+          // (where it enters, dragenter then dragover, as Chrome on Linux
+          // gets them from the system; a drop here fires a dragover first)
+          if (!outside) { await drag('dragEnter', data); outside = data; }
+          if (name === 'drag-files') await drag('dragOver', outside);
+          else { await drag('drop', data); outside = null; }
         }
       } else if (name === 'drag') {
         // press, move in five steps, release (as Clairn)
