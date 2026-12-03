@@ -199,3 +199,54 @@ r.onsuccess = () => { done(log); r.result.close(); };"))
   done([r.d instanceof Date && r.d.getTime() === 5, r.a.length, r.m.constructor.name, r.m.get(1), r.s, r.self === r, r.u[0]].join(' '));
   db.close();
 }).catch(fail);"))))
+
+(deftest idb-keys-of-proxies-and-key-path-cycles
+  (let ((w (make-test-window "<p>")))
+    ;; a proxy of an array is not an Array exotic object: not a key
+    (is-equal "!DataError 0"
+              (js w "[(() => { try { indexedDB.cmp(new Proxy([1], {}), 1) } catch (e) { return '!' + e.name } })(),
+indexedDB.cmp([1], [1])].join(' ')"))
+    ;; a key path array that contains itself does not convert (no end, as
+    ;; ECMA-262's join): RangeError, not the key path [\"\"]
+    (is-equal "RangeError a"
+              (idb-script w "open('t-loop', 1, (db) => {
+  const loop = []; loop.push(loop);
+  let r;
+  try { db.createObjectStore('s', { keyPath: loop }); r = 'created'; } catch (e) { r = e.name; }
+  const nested = [['a']];
+  done(r + ' ' + db.createObjectStore('t', { keyPath: nested }).keyPath);
+}).then((db) => db.close()).catch(fail);"))))
+
+(deftest idb-platform-values
+  (let ((w (make-test-window "<p>")))
+    ;; the geometry objects and ImageData are serializable: structuredClone
+    ;; and a store keep their interface and their data
+    (is-equal "DOMRect 4 DOMPoint 7 DOMMatrix 5 ImageData 2 9"
+              (js w "const c = structuredClone([new DOMRect(1, 2, 3, 4), new DOMPoint(7), new DOMMatrix([1, 0, 0, 1, 5, 6]), new ImageData(new Uint8ClampedArray([9, 0, 0, 0, 0, 0, 0, 0]), 2)]);
+[c[0].constructor.name, c[0].height, c[1].constructor.name, c[1].x, c[2].constructor.name, c[2].e, c[3].constructor.name, c[3].width, c[3].data[0]].join(' ')"))
+    (is-equal "true true 3 true 2 9"
+              (idb-script w "open('t-platform', 1, (db) => db.createObjectStore('s')).then(async (db) => {
+  const s = db.transaction('s', 'readwrite').objectStore('s');
+  s.put({ r: new DOMRectReadOnly(0, 0, 3, 1), m: new DOMMatrix(), i: new ImageData(new Uint8ClampedArray([9, 0, 0, 0, 0, 0, 0, 0]), 2) }, 1);
+  const v = await req(s.get(1));
+  done([Object.getPrototypeOf(v.r) === DOMRectReadOnly.prototype, v.r instanceof DOMRectReadOnly, v.r.width,
+        v.m.isIdentity, v.i.width, v.i.data[0]].join(' '));
+  db.close();
+}).catch(fail);"))))
+
+(deftest idb-methods-of-another-realm
+  ;; a method of IDBObjectStore.prototype of an iframe called on a store of
+  ;; the page works as the one of the page (and makes a request of the page)
+  (let ((w (make-test-window "<!doctype html><body><iframe id=f></iframe>")))
+    (is-equal "true b 2 true"
+              (idb-script w "const fw = document.getElementById('f').contentWindow;
+const put = fw.IDBObjectStore.prototype.put, count = fw.IDBObjectStore.prototype.count;
+open('t-realm', 1, (db) => db.createObjectStore('s')).then(async (db) => {
+  const s = db.transaction('s', 'readwrite').objectStore('s');
+  s.put('a', 1);
+  const r = put.call(s, 'b', 2);
+  const got = await req(s.get(2));
+  const n = await req(count.call(s));
+  done([r instanceof IDBRequest, got, n, Object.getPrototypeOf(r) !== fw.IDBRequest.prototype].join(' '));
+  db.close();
+}).catch(fail);"))))

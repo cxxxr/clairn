@@ -13,7 +13,10 @@ const err = (name, message) => new DOMException(message, name);
 const isObj = (x) => (typeof x === \"object\" && x !== null) || typeof x === \"function\";
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const toStr = (x) => `${x}`;
-const slotsOf = new WeakMap();
+const ownSlots = new WeakMap();
+const owners = $host.idbOwners(() => new WeakMap());
+const impl = {};
+const slotsOf = { get: (o) => ownSlots.get(o), set: (o, s) => { ownSlots.set(o, s); owners.set(o, impl); } };
 const slot = (o, kind) => {
 const s = isObj(o) && slotsOf.get(o);
 if (!s || (kind && s.kind !== kind && !(kind === \"request\" && s.kind === \"open\"))) throw new TypeError(\"Illegal invocation\");
@@ -66,7 +69,7 @@ for (let i = 0; i < v.length; i++) { const c = v.charCodeAt(i); s += HEX[c >> 8]
 return s + \" \";
 }
 if (!isObj(v)) return null;
-if (Array.isArray(v)) {
+if ($host.idbIsArray(v)) {
 if (seen.includes(v)) return null;
 seen.push(v);
 const n = v.length;
@@ -167,6 +170,8 @@ if (key) return [\"K\", id, enc({ type: key.type, extractable: key.extractable, 
 if (v instanceof P.File) return [\"F\", id, v.type, b64(v._bytes), v.name, v.lastModified];
 if (v instanceof P.Blob) return [\"F\", id, v.type, b64(v._bytes)];
 if (v instanceof P.FileList) return [\"L\", id, Array.from(v, enc)];
+const parts = P.platformParts(v);
+if (parts) return [\"P\", id, parts[0], enc(parts[1])];
 return [\"O\", id, props(Object.keys(v))];
 };
 return JSON.stringify(enc(root)).replace(/[\\u007f-￿]/g, (c) => \"\\\\u\" + HEX[c.charCodeAt(0) >> 8] + HEX[c.charCodeAt(0) & 255]);
@@ -235,6 +240,7 @@ f._bytes = unb64(x[3]);
 return (refs[x[1]] = f);
 }
 case \"L\": return (refs[x[1]] = P.fileList(x[2].map(dec)));
+case \"P\": return (refs[x[1]] = P.platformMake(x[2], dec(x[3])));
 }
 return undefined;
 };
@@ -243,7 +249,26 @@ return dec(JSON.parse(text));
 const identifier = /^[A-Za-z_$ª-￿][\\w$ª-￿]*$/;
 const validPath = (p) => p === \"\" || p.split(\".\").every((x) => identifier.test(x));
 const validKeyPath = (kp) => Array.isArray(kp) ? kp.length > 0 && kp.every(validPath) : validPath(kp);
-const toKeyPath = (kp) => isObj(kp) && typeof kp[Symbol.iterator] === \"function\" ? Array.from(kp, toStr) : toStr(kp);
+const joinsItself = (a) => {
+if (!Array.isArray(a)) return false;
+const path = [a], next = [0];
+while (path.length) {
+const top = path[path.length - 1], i = next[next.length - 1];
+if (i >= top.length) { path.pop(); next.pop(); continue; }
+next[next.length - 1] = i + 1;
+const x = top[i];
+if (Array.isArray(x)) {
+if (path.includes(x)) return true;
+path.push(x); next.push(0);
+}
+}
+return false;
+};
+const toKeyPathItem = (x) => {
+if (joinsItself(x)) throw new RangeError(\"Maximum call stack size exceeded\");
+return toStr(x);
+};
+const toKeyPath = (kp) => isObj(kp) && typeof kp[Symbol.iterator] === \"function\" ? Array.from(kp, toKeyPathItem) : toStr(kp);
 const FAIL = {};
 const evalPath = (value, kp) => {
 if (Array.isArray(kp)) {
@@ -1355,6 +1380,32 @@ return undefined;
 }
 class IDBCursorWithValue extends IDBCursor {
 get value() { return slot(this, \"cursor\").value; }
+}
+const classes = { IDBFactory, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor,
+IDBCursorWithValue, IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBRecord, DOMStringList };
+for (const iface of Object.keys(classes)) {
+const proto = classes[iface].prototype, table = impl[iface] = {};
+for (const key of Reflect.ownKeys(proto)) {
+if (key === \"constructor\") continue;
+const d = Object.getOwnPropertyDescriptor(proto, key);
+for (const part of [\"value\", \"get\", \"set\"]) {
+const f = d[part];
+if (typeof f !== \"function\") continue;
+const id = part + \" \" + String(key);
+table[id] = f;
+const w = { m(...args) {
+if (isObj(this) && !ownSlots.has(this)) {
+const other = owners.get(this);
+if (other && other !== impl && other[iface]) return Reflect.apply(other[iface][id], this, args);
+}
+return Reflect.apply(f, this, args);
+} }.m;
+Object.defineProperty(w, \"length\", { value: f.length, configurable: true });
+Object.defineProperty(w, \"name\", { value: f.name, configurable: true });
+d[part] = w;
+}
+Object.defineProperty(proto, key, d);
+}
 }
 const factory = new IDBFactory(TOKEN);
 return {

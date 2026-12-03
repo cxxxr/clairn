@@ -142,7 +142,11 @@ substituted."
   "The HTML that runs the .window.js / .any.js test at PATH."
   (let ((source (read-text (concat *root* path))))
     (with-output-to-string (out)
-      (format out "<!doctype html><meta charset=utf-8>~%<script src=/resources/testharness.js></script>~%<script src=/resources/testharnessreport.js></script>~%")
+      (format out "<!doctype html><meta charset=utf-8>~%")
+      ;; (as wptserve: the test is given the long timeout)
+      (when (search (format nil "~%// META: timeout=long") (concat (string #\Newline) source))
+        (format out "<meta name=timeout content=long>~%"))
+      (format out "<script src=/resources/testharness.js></script>~%<script src=/resources/testharnessreport.js></script>~%")
       (dolist (line (split-string source #\Newline))
         (when (string-prefix-p "// META: script=" line)
           (format out "<script src=\"~A\"></script>~%"

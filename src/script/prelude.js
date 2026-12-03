@@ -237,12 +237,13 @@
   def("DOMRectReadOnly", DOMRectReadOnly);
   def("DOMRect", DOMRect);
   helpers.makeRect = (x, y, w, h) => new DOMRect(x, y, w, h);
-  class DOMPoint {
+  class DOMPointReadOnly {
     constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
-    static fromPoint(p = {}) { return new DOMPoint(p.x, p.y, p.z, p.w); }
+    static fromPoint(p = {}) { return new this(p.x, p.y, p.z, p.w); }
   }
+  class DOMPoint extends DOMPointReadOnly {}
   def("DOMPoint", DOMPoint);
-  def("DOMPointReadOnly", DOMPoint);
+  def("DOMPointReadOnly", DOMPointReadOnly);
 
   helpers.mediaList = (text) => ({
     mediaText: text, length: text ? 1 : 0, item(i) { return i === 0 && text ? text : null; },
@@ -3630,6 +3631,31 @@
   helpers.makeCryptoKey = makeKey;
   // the serializable platform objects of the prelude, for structuredClone
   // (and so postMessage and history.state): the copy, or undefined
+  // the serializable geometry objects and ImageData as [interface, data],
+  // and back (structuredClone, IndexedDB)
+  helpers.platformParts = (v) => {
+    const p = Object.getPrototypeOf(v);
+    if (p === DOMRect.prototype || p === DOMRectReadOnly.prototype)
+      return [p === DOMRect.prototype ? "DOMRect" : "DOMRectReadOnly", [+v.x, +v.y, +v.width, +v.height]];
+    if (p === DOMPoint.prototype || p === DOMPointReadOnly.prototype)
+      return [p === DOMPoint.prototype ? "DOMPoint" : "DOMPointReadOnly", [+v.x, +v.y, +v.z, +v.w]];
+    if (p === DOMMatrix.prototype || p === DOMMatrixReadOnly.prototype)
+      return [p === DOMMatrix.prototype ? "DOMMatrix" : "DOMMatrixReadOnly", [+v.a, +v.b, +v.c, +v.d, +v.e, +v.f]];
+    if (p === ImageData.prototype) return ["ImageData", [v.width, v.height, new Uint8ClampedArray(v.data)]];
+    return null;
+  };
+  helpers.platformMake = (kind, data) => {
+    switch (kind) {
+      case "DOMRect": return new DOMRect(...data);
+      case "DOMRectReadOnly": return new DOMRectReadOnly(...data);
+      case "DOMPoint": return new DOMPoint(...data);
+      case "DOMPointReadOnly": return new DOMPointReadOnly(...data);
+      case "DOMMatrix": return new DOMMatrix(data);
+      case "DOMMatrixReadOnly": return new DOMMatrixReadOnly(data);
+      case "ImageData": return new ImageData(data[2], data[0], data[1]);
+    }
+    return undefined;
+  };
   helpers.cloneSerializable = (v) => {
     const s = keySlots.get(v);
     if (s) return makeKey(s.type, s.extractable, G.structuredClone(s.algorithm), s.usages.slice(), s.data);
@@ -3644,6 +3670,8 @@
       return b;
     }
     if (v instanceof FileList) return helpers.fileList(Array.from(v, (f) => helpers.cloneSerializable(f)));
+    const parts = helpers.platformParts(v);
+    if (parts) return helpers.platformMake(parts[0], parts[1]);
     if (isDOMException(v)) {
       const get = (k) => { const d = Object.getOwnPropertyDescriptor(v, k); return d && "value" in d ? String(d.value) : ""; };
       const e = new DOMException(get("message"), get("name"));
@@ -5191,7 +5219,7 @@
   helpers.clipboardDataText = (d) => d._data.has("text/plain") ? d._data.get("text/plain") : null;
   class CustomStateSet extends Set {}
   def("CustomStateSet", CustomStateSet);
-  class DOMMatrix {
+  class DOMMatrixReadOnly {
     constructor(init) {
       let v = [1, 0, 0, 1, 0, 0];
       if (Array.isArray(init) && init.length === 6) v = init.map(Number);
@@ -5207,7 +5235,7 @@
     get m42() { return this.f; } set m42(v) { this.f = v; }
     get isIdentity() { return this.a === 1 && this.b === 0 && this.c === 0 && this.d === 1 && this.e === 0 && this.f === 0; }
     multiply(o) {
-      const m = o instanceof DOMMatrix ? o : new DOMMatrix([o.a ?? 1, o.b ?? 0, o.c ?? 0, o.d ?? 1, o.e ?? 0, o.f ?? 0]);
+      const m = o instanceof DOMMatrixReadOnly ? o : new DOMMatrix([o.a ?? 1, o.b ?? 0, o.c ?? 0, o.d ?? 1, o.e ?? 0, o.f ?? 0]);
       return new DOMMatrix([this.a * m.a + this.c * m.b, this.b * m.a + this.d * m.b,
         this.a * m.c + this.c * m.d, this.b * m.c + this.d * m.d,
         this.a * m.e + this.c * m.f + this.e, this.b * m.e + this.d * m.f + this.f]);
@@ -5230,8 +5258,9 @@
     }
     toString() { return `matrix(${this.a}, ${this.b}, ${this.c}, ${this.d}, ${this.e}, ${this.f})`; }
   }
+  class DOMMatrix extends DOMMatrixReadOnly {}
   def("DOMMatrix", DOMMatrix);
-  def("DOMMatrixReadOnly", DOMMatrix);
+  def("DOMMatrixReadOnly", DOMMatrixReadOnly);
   def("WebKitCSSMatrix", DOMMatrix);
   helpers.makeMatrix = (a, b, c, d, e, f) => new DOMMatrix([a, b, c, d, e, f]);
 
@@ -5373,6 +5402,7 @@
         module = $host.idbModule()($host, {
           DOMException, EventTarget, structuredClone: G.structuredClone, Blob, File, FileList,
           fileList: helpers.fileList, cryptoKeySlots: helpers.cryptoKeySlots, makeCryptoKey: helpers.makeCryptoKey,
+          platformParts: helpers.platformParts, platformMake: helpers.platformMake,
         });
         module.IDBVersionChangeEvent = G.IDBVersionChangeEvent;
         for (const name of names) {
