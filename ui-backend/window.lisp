@@ -40,7 +40,7 @@
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
            #:install-application #:install-sheets #:resource-directory #:resource-file #:run-installed-application #:*installed-application*
-           #:application-windows #:backend-application
+           #:application-windows #:backend-application #:*event-filter* #:fit-browser
            #:print-rects #:poll-while #:*watched-css-files* #:install-watched-sheets))
 
 (in-package :clairn-ui/window)
@@ -61,6 +61,37 @@
   "html, body, #app { margin: 0; height: 100%; }
 body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
   "What the page of an application has besides ui.css.")
+
+(defparameter *menu-css*
+  ":root {
+  --ui-menu-bar-height: 30px;
+  --ui-menu-hover: light-dark(rgba(0, 0, 0, .075), rgba(255, 255, 255, .1));
+}
+/* the menu bar of the window (menus.lisp): above the page, which is below it */
+body.ui-has-menu-bar { padding-top: var(--ui-menu-bar-height); box-sizing: border-box; }
+.ui-native-menu-bar {
+  position: fixed; z-index: 996; top: 0; left: 0; right: 0; height: var(--ui-menu-bar-height);
+  box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 4px;
+  background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font);
+  border-bottom: 1px solid var(--ui-line); white-space: nowrap; overflow: hidden; user-select: none;
+}
+.ui-native-menu-bar .ui-menu-title { padding: 3px 10px; border-radius: calc(var(--ui-radius) - 1px); }
+.ui-native-menu-bar .ui-menu-title.ui-open, .ui-native-menu-bar .ui-menu-title.ui-highlight {
+  background: var(--ui-menu-hover);
+}
+/* its menus: in popup windows, else in the page */
+.ui-native-menu-layer { position: fixed; left: 0; top: 0; z-index: 997; }
+.ui-native-menu { padding: 6px; min-width: 11rem; box-sizing: border-box; }
+.ui-native-menu .ui-menu-item { gap: 36px; padding: 5px 12px; border-radius: calc(var(--ui-radius) - 1px); }
+.ui-native-menu .ui-menu-item:hover:not(.disabled) { background: none; color: inherit; }
+.ui-native-menu .ui-menu-item.selected:not(.disabled) { background: var(--ui-menu-hover); }
+.ui-native-menu .ui-menu-item.disabled { color: inherit; opacity: .45; }
+.ui-native-menu .ui-menu-key { opacity: .55; font-size: inherit; }
+.ui-native-menu .ui-menu-arrow { opacity: .7; }
+.ui-native-menu .ui-menu-separator { margin: 5px 0; }
+html.ui-menu-popup, html.ui-menu-popup body { background: var(--ui-surface); overflow: hidden; }
+html.ui-menu-popup .ui-native-menu { border-radius: 0; box-shadow: none; max-width: none; }"
+  "The look of the menu bar and of the menus of menus.lisp.")
 
 ;;; ---- frames
 
@@ -99,8 +130,8 @@ body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
   "Use the style sheets SHEETS (CSS texts or sheets) after ui.css: the
 look of the application, which a user's sheet given last overrides (in
 each of its windows)."
-  (let ((all (list* *ui-css* *base-css* sheets)))
-    (dolist (backend (backend-all-windows (application-backend application)))
+  (let ((all (list* *ui-css* *base-css* *menu-css* sheets)))
+    (dolist (backend (clairn-ui/backend:backend-every-page (application-backend application)))
       (browser-set-app-sheets (backend-browser backend) all))))
 
 (defun backend-application (backend)
@@ -167,7 +198,7 @@ window of its program (it has the main window's style sheets then)."
                            :app-sheets (if primary
                                            (clairn.browser:browser-app-sheets
                                             (backend-browser primary))
-                                           (list* *ui-css* *base-css* sheets)))
+                                           (list* *ui-css* *base-css* *menu-css* sheets)))
     (setf (backend-owner backend)
           (%make-application :backend backend
                              :log (and (null primary) (clairn.platform:getenv "CLAIRN_FRAME_LOG"))))))
@@ -192,7 +223,7 @@ when the page changed."
 (defun refresh-other-windows (backend)
   "UI:FLUSH ran in the frame of BACKEND's window: what it changed in the
 pages of the other windows is drawn in their next frames."
-  (dolist (other (backend-all-windows backend))
+  (dolist (other (clairn-ui/backend:backend-every-page backend))
     (unless (eq other backend)
       (let ((window (backend-platform-window other)))
         (when window
@@ -245,6 +276,10 @@ into the state of the interface when it is done (and then returns NIL)."
     (when *pollers*
       (clairn.platform:schedule-tick (reduce #'min (mapcar #'second *pollers*))))))
 
+(defvar *event-filter* nil
+  "NIL, or a function of an APPLICATION and an event of its window that
+returns true when it took the event, before the page: the menus (menus.lisp).")
+
 (defun application-event (application event &optional canvas)
   "Handle EVENT (as the window gives it: (:mouse-down x y button), (:key
 name ctrl alt shift), (:text string), (:resize w h), (:tick)...) as one
@@ -258,11 +293,20 @@ and the FRAME."
             (with-application (application)
               (let ((app-start (clairn.stages:now-ms))
                     (result (case (first event)
+                              ;; (what the menus take: the page does not get it)
+                              ((:key :key-up :text :mouse-down :mouse-up :mouse-move :wheel
+                                :moved :focus-out)
+                               (if (and *event-filter* (funcall *event-filter* application event))
+                                   t
+                                   (browser-page-event browser event)))
                               (:tick (run-pollers)
+                               (when *event-filter* (funcall *event-filter* application event))
                                (browser-page-event browser event))
                               ;; (another window changed the state)
                               (:refresh nil)
-                              (:resize (browser-resize browser (second event) (third event))
+                              (:resize
+                               (when *event-filter* (funcall *event-filter* application event))
+                               (browser-resize browser (second event) (third event))
                                t)
                               (t (browser-page-event browser event)))))
                 (prog1 (let ((flushed (application-flush application)))

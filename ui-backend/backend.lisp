@@ -38,7 +38,9 @@
            #:apply-window-options
            #:backend-primary #:backend-primary-p #:backend-windows #:backend-all-windows
            #:backend-interface #:backend-os-window #:backend-closed #:backend-owner
-           #:backend-platform-window #:install-window-commands))
+           #:backend-platform-window #:install-window-commands
+           #:backend-popups #:backend-every-page #:backend-menu-state #:element-rect
+           #:menu-bar-height))
 
 (in-package :clairn-ui/backend)
 
@@ -58,6 +60,10 @@
    ;; in the primary: the arguments of each UI:INSTALL-COMMANDS, given to
    ;; every window
    (commands :initform '() :accessor backend-commands)
+   ;; in the primary: the backends of the popup windows of the menus that
+   ;; are open (menus.lisp), and the state of the menus
+   (popups :initform '() :accessor backend-popups)
+   (menu-state :initform nil :accessor backend-menu-state)
    ;; true: the framework asked for UI:FLUSH
    (flush-requested :initform nil)
    ;; the title the application asked for, until the window takes it
@@ -86,6 +92,12 @@ a Clairn BROWSER."))
   "The backends of every window of BACKEND's application, the main one first."
   (let ((primary (backend-primary backend)))
     (cons primary (backend-windows primary))))
+
+(defun backend-every-page (backend)
+  "The backends of every page of BACKEND's application: its windows' and
+those of the popup windows of its menus."
+  (let ((primary (backend-primary backend)))
+    (append (backend-all-windows primary) (backend-popups primary))))
 
 ;; (what is the application's: the primary's)
 (defun backend-flush-requested (backend)
@@ -412,7 +424,8 @@ again when the window opens.)"
             (min-height (ui:pane-min-height interface))
             (icon (ui:interface-icon interface)))
         (when (and (integerp width) (integerp height))
-          (clairn.platform:set-window-size width height window))
+          ;; (the menu bar is above the interface: menus.lisp)
+          (clairn.platform:set-window-size width (+ height (menu-bar-height backend)) window))
         (when (or (integerp min-width) (integerp min-height))
           (clairn.platform:set-window-minimum-size (if (integerp min-width) min-width 0)
                                                    (if (integerp min-height) min-height 0)
@@ -438,6 +451,17 @@ again when the window opens.)"
   (let ((window (backend-platform-window backend)))
     (when window
       (clairn.platform:raise-window window))))
+
+(defun menu-bar-height (backend)
+  "The height (px of the window) of the menu bar of the window of BACKEND
+\(menus.lisp), 0 when it has none."
+  (let ((bar (first (clairn.css:query-selector-all (backend-document backend)
+                                                   ".ui-native-menu-bar"))))
+    (if bar
+        (multiple-value-bind (x y width height) (element-rect backend bar)
+          (declare (ignore x y width))
+          (ceiling (* height (clairn.browser:browser-zoom (backend-browser backend)))))
+        0)))
 
 (defun file-dialog-filters (filters)
   ;; (name extension...): the extensions without their dot

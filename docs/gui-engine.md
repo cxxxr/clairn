@@ -297,7 +297,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   - `post-window-event` は別のウィンドウに後でイベントを渡す(同じイベントは重ねない)。`raise-window` は前に出してキーボードを渡す。
   - GPU の描画: 1 つの装置がウィンドウごとに `SDL_ClaimWindowForGPUDevice` し、閉じるときに放す。
   - ポップアップ: `open-window` の `:popup :menu`(または `:tooltip`)と `:parent` で、親のウィンドウからの相対の位置
-    `:x :y` に `SDL_CreatePopupWindow`(Wayland の xdg_popup)で開く。親と一緒に閉じる。メニューに使うのはこれから。
+    `:x :y` に `SDL_CreatePopupWindow`(Wayland の xdg_popup)で開く。親と一緒に閉じる。メニューに使う(5.11)。
   - `CLAIRN_WINDOW_TEST`: `window N` で以後の手順を N 番目のウィンドウ(1 が主)に送る。`windows` は開いているウィンドウの題を出す。
 - **ui のバックエンド**(`ui-backend/`)。ウィンドウごとに `application`(BROWSER、文書、`clairn-backend`)を持つ。
   ほかのウィンドウのバックエンドは主のウィンドウのバックエンド(primary)を指し、アプリのもの(flush の求め、終わり、
@@ -316,6 +316,37 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
     (`tests/ui-backend/windows.lisp`)。
   - `clairn-ui/dev:restart-application` は、ほかのウィンドウのインターフェースを閉じてから入口を呼び直す。
   - 例: `ui-backend/examples/windows.lisp`(設定のウィンドウで名前と数を変えると、主のウィンドウも変わる)。
+
+### 5.11 メニュー
+
+`ui:install-commands` がメニューバーを作り、開いたメニューは OS のポップアップのウィンドウに出す(GTK、Linux の Electron と
+同じ形。dbusmenu や macOS の NSMenu は使わない)。`ui-backend/menus.lisp`、テストは `tests/ui-backend/menus.lisp`、
+使い方は [desktop-apps.md](desktop-apps.md) の「メニュー」。
+
+- **メニューバーはページの中の固定の要素**(`.ui-native-menu-bar`、`position: fixed` で上端。`body` に
+  `ui-has-menu-bar` を付けて `padding-top: var(--ui-menu-bar-height)`)。ページの外の帯(別の文書、別の
+  ブラウザ、ウィンドウを 2 つに分ける)にしなかったのは: 1 つの文書と 1 つのフレームのまま描け、アプリの CSS 変数と
+  スタイルシートがそのまま効き、同じレイアウトと文字の描き方で、ズームも一緒に変わる。ウィンドウの高さは
+  バーの分だけ足す(`menu-bar-height`)。
+- **開いたメニューの 1 段ごとに `application`**(BROWSER と文書)を作り、`open-window :popup :menu` で出す。
+  文書にはアプリのスタイルシートと、主のウィンドウの `getComputedStyle` で求めた `--ui-*` の値を写す。
+  大きさは中身を測って決める。ポップアップの `clairn-backend` の primary は主のウィンドウのもので、状態は 1 つ。
+  項目の有効、チェックは `autorun` で追従する。
+- **入力**: ウィンドウのイベントはページに渡す前に `clairn-ui/window:*event-filter*`(`menu-event`)を通る。
+  メニューが開いている間、または Alt、F10、メニューバーの上の押下はメニューのもので、ページには渡さない。
+  SDL はポップアップのメニューにキーボードを渡すので、キーはどちらのウィンドウに来ても同じに扱う。
+  主のウィンドウがフォーカスを失い、どのウィンドウもフォーカスを持たなくなったら閉じる(Wayland の popup_done は
+  `SDL_EVENT_WINDOW_CLOSE_REQUESTED` になる)。
+- **端で向きを変える**: SDL 3.4 の Wayland の xdg_positioner は、親の全体を anchor にし、constraint は SLIDE_X と SLIDE_Y
+  だけ(FLIP なし)。X11 も画面の中へずらす(`X11_ConstrainPopup`)。それで、ずらされたこと(Wayland は
+  `SDL_EVENT_WINDOW_MOVED` の位置、X11 は見せたあとの `SDL_GetWindowPosition`)を見て、こちらで向きを変えて
+  置き直す(右に入らないメニューの中のメニューは左に、下に入らない右クリックのメニューは点の上に、
+  バーのメニューは見出しの上に)。軸ごとに 1 回だけ。GNOME の Wayland と XWayland(`SDL_VIDEO_DRIVER=x11`)で確かめた。
+- **ポップアップを作れないとき**(ウィンドウなし、失敗、`CLAIRN_UI_MENUS=page`)は、同じコンポーネントを主のページの
+  `.ui-native-menu-layer` に重ねて描き、向きを変えるのもページの大きさで決める。テストはこの道を通る。
+- **標準のメニュー**: Edit はページにキー(Ctrl+Z など)として送り、View のズームはすべてのウィンドウの BROWSER の倍率を
+  変える。ページが取らなかったキー(Ctrl+Q、Ctrl+0 など)は `embedder` の `key-fn` で受ける。
+- clysm の `ui` には総称関数 `display-popup-menu` を足した(`popup-menu` が、バックエンドがページの外に出せればそちらを使う)。
 
 ## 6. clysm に入れる変更
 

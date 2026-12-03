@@ -1,0 +1,6 @@
+/* The look of ui-backend/examples/menus.lisp. */
+
+.notes-list { border: 0; border-right: 1px solid var(--ui-line); border-radius: 0; }
+.notes-text textarea, .notes-text { border-radius: 0; }
+.notes-text.nowrap textarea { white-space: pre; }
+.notes-status { padding: 4px 10px; border-top: 1px solid var(--ui-line); color: var(--ui-muted); }

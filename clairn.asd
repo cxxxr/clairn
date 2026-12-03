@@ -367,7 +367,8 @@
   :pathname "ui-backend/"
   :serial t
   :components ((:file "backend")
-               (:file "window")))
+               (:file "window")
+               (:file "menus")))
 
 (defsystem "clairn/ui-backend-tests"
   :depends-on ("clairn/ui-backend" "clairn/core")
@@ -375,4 +376,5 @@
   :serial t
   :components ((:file "backend")
                (:file "lifecycle")
-               (:file "windows")))
+               (:file "windows")
+               (:file "menus")))

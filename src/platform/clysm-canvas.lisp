@@ -1332,6 +1332,24 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
 
 (defun main-window () nil)
 
+(defun focused-os-window () nil)
+
+(defun window-position (&optional window)
+  (declare (ignore window))
+  nil)
+
+(defun set-window-position (x y &optional window)
+  (declare (ignore x y window))
+  nil)
+
+(defun window-fullscreen-p (&optional window)
+  (declare (ignore window))
+  nil)
+
+(defun set-window-fullscreen (fullscreen &optional window)
+  (declare (ignore fullscreen window))
+  nil)
+
 (defun current-window () nil)
 
 (defun run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)

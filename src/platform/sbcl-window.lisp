@@ -43,6 +43,11 @@
   "The window that has the keyboard (an OS-WINDOW), or NIL."
   (and *focused-window* (member *focused-window* *os-windows*) *focused-window*))
 
+(defun focused-os-window ()
+  "The window of the program that has the keyboard (an OS-WINDOW), or NIL
+when another program has it."
+  (focused-window))
+
 (defun window-sdl (window)
   "The SDL_Window of WINDOW (an OS-WINDOW; NIL: CURRENT-WINDOW), or NIL."
   (let ((window (or window (current-window))))
@@ -98,6 +103,37 @@ could be decoded."
                 (cffi:foreign-funcall "SDL_SetWindowIcon" :pointer sdl :pointer surface :uint8)
                 (cffi:foreign-funcall "SDL_DestroySurface" :pointer surface :void)
                 t))))))))
+
+(defun window-position (&optional window)
+  "Where WINDOW is: two values, X and Y, on the screen, or for a popup
+relative to the window it is a popup of (where the system put it, which
+may differ from where it was asked to be: it keeps popups on the screen).
+NIL when there is no window."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:with-foreign-object (xy :int32 2)
+        (cffi:foreign-funcall "SDL_GetWindowPosition" :pointer sdl :pointer xy
+                                                      :pointer (cffi:inc-pointer xy 4) :uint8)
+        (values (cffi:mem-aref xy :int32 0) (cffi:mem-aref xy :int32 1))))))
+
+(defun set-window-position (x y &optional window)
+  "Move WINDOW to X, Y: on the screen, or for a popup relative to the window
+it is a popup of."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:foreign-funcall "SDL_SetWindowPosition" :pointer sdl :int x :int y :uint8))))
+
+(defun window-fullscreen-p (&optional window)
+  "True when WINDOW fills the screen."
+  (let ((sdl (window-sdl window)))
+    (and sdl (logtest (cffi:foreign-funcall "SDL_GetWindowFlags" :pointer sdl :uint64) #x1))))
+
+(defun set-window-fullscreen (fullscreen &optional window)
+  "Make WINDOW fill the screen (FULLSCREEN true), or not."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:foreign-funcall "SDL_SetWindowFullscreen" :pointer sdl :uint8 (if fullscreen 1 0)
+                                                      :uint8))))
 
 (defun raise-window (&optional window)
   "Put WINDOW in front of the other windows, with the keyboard."
@@ -280,7 +316,9 @@ no window runs."
         ((= sym #x40000052) :up) ((= sym #x40000051) :down)
         ((= sym #x4000004B) :page-up) ((= sym #x4000004E) :page-down)
         ((= sym #x4000004A) :home) ((= sym #x4000004D) :end)
-        ((= sym #x4000003E) :f5)
+        ((= sym #x4000003E) :f5) ((= sym #x40000043) :f10) ((= sym #x40000044) :f11)
+        ;; (Alt alone: the menu bar)
+        ((or (= sym #x400000E2) (= sym #x400000E6)) :alt)
         ;; (with Ctrl only: see CTRL-ONLY-KEY-P)
         ((or (= sym 61) (= sym 43) (= sym 45) (= sym 48))
          (intern (string (code-char sym)) :keyword))
@@ -376,14 +414,17 @@ method: it forgets it too."
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
 ;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE
-;;;   | preedit START LENGTH [STRING] | close | window N | windows | quit
+;;;   | preedit START LENGTH [STRING] | close | window N | windows | keyup NAME | quit
 ;;; "preedit" is what an input method composes (SDL_EVENT_TEXT_EDITING; no
 ;;; STRING: it has nothing, as when it is canceled).
 ;;; "shot" writes what is on the window's surface to a PNG file.  "close" asks
 ;;; the window to close, as the close button of its frame does.  The steps
 ;;; go to the main window, or after "window N" to the Nth window open (1 is
-;;; the main one, 2 the first opened after it...).  "windows" prints the
-;;; titles of the windows open.
+;;; the main one, 2 the first opened after it...: a popup is a window too).
+;;; "windows" prints the titles of the windows open (a popup: "popup"),
+;;; with their sizes.  "key" names: a letter, left, right, up, down,
+;;; pagedown, end, home, return, backspace, escape, tab, f10, f11, alt;
+;;; "keyup NAME" releases the key (alt: the menu bar).
 
 (defvar *test-text-buffers* nil "UTF-8 strings referenced by queued test events.")
 
@@ -439,7 +480,15 @@ method: it forgets it too."
              (setf *test-window* chosen)
              (format t "no window ~A~%" (second words)))))
       ((string= name "windows")
-       (format t "windows:~{ ~S~}~%" (mapcar #'window-title *os-windows*)))
+       (format t "windows:~{ ~A~}~%"
+               (mapcar (lambda (w)
+                         (let ((canvas (os-window-canvas w)))
+                           (format nil "~S(~Dx~D~@[ at ~{~D,~D~}~])"
+                                   (if (os-window-popup w) "popup" (window-title w))
+                                   (canvas-width canvas) (canvas-height canvas)
+                                   (and (os-window-popup w)
+                                        (multiple-value-list (window-position w))))))
+                       *os-windows*)))
       ((string= name "wheel")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
@@ -472,18 +521,20 @@ method: it forgets it too."
                                (cffi:mem-ref e :float 28) (float (first numbers) 1.0)
                                (cffi:mem-ref e :float 32) (float (second numbers) 1.0)))
                        window))
-      ((string= name "key")
+      ((member name '("key" "keyup") :test #'string=)
        (let* ((key (second words))
               (sym (cond ((string= key "left") #x40000050) ((string= key "right") #x4000004F)
                          ((string= key "down") #x40000051) ((string= key "up") #x40000052)
                          ((string= key "pagedown") #x4000004E) ((string= key "end") #x4000004D)
                          ((string= key "home") #x4000004A) ((string= key "return") 13)
                          ((string= key "backspace") 8) ((string= key "escape") 27)
-                         ((string= key "tab") 9)
-                         (t (char-code (char key 0))))))
+                         ((string= key "tab") 9) ((string= key "f10") #x40000043)
+                         ((string= key "f11") #x40000044) ((string= key "alt") #x400000E2)
+                         (t (char-code (char key 0)))))
+              (down (string= name "key")))
          (push-sdl-event (lambda (e)
-                           (setf (cffi:mem-ref e :uint32 0) #x300
-                                 (cffi:mem-ref e :uint8 36) 1
+                           (setf (cffi:mem-ref e :uint32 0) (if down #x300 #x301)
+                                 (cffi:mem-ref e :uint8 36) (if down 1 0)
                                  (cffi:mem-ref e :uint32 28) sym
                                  (cffi:mem-ref e :uint16 32) mods))
                          window)))
@@ -603,16 +654,31 @@ the kinds of SDL's events are told apart."
          (unless (and (= w (canvas-width canvas)) (= h (canvas-height canvas)))
            (setf (os-window-canvas window) (make-canvas w h))
            (dispatch-window window (list :resize w h)))))
+      (#x205                                    ; SDL_EVENT_WINDOW_MOVED
+       ;; (a popup: where the system put it, relative to its parent; it
+       ;; keeps popups on the screen by sliding them)
+       (when (os-window-popup window)
+         (dispatch-window window (list :moved (cffi:mem-ref event :int32 20)
+                                       (cffi:mem-ref event :int32 24)))))
       (#x20E (setf *focused-window* window))    ; SDL_EVENT_WINDOW_FOCUS_GAINED
       (#x20F                                    ; SDL_EVENT_WINDOW_FOCUS_LOST
-       (when (eq *focused-window* window) (setf *focused-window* nil)))
+       (when (eq *focused-window* window) (setf *focused-window* nil))
+       ;; (a popup menu has the keyboard while it is open: it loses it when
+       ;; the user goes to another program; Alt pressed alone is forgotten)
+       (dispatch-window window '(:focus-out)))
       (#x300                                    ; SDL_EVENT_KEY_DOWN
        (let* ((sym (cffi:mem-ref event :uint32 28))
               (mod (cffi:mem-ref event :uint16 32))
               (name (sdl-key-name sym)))
-         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
+         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0))
+                    ;; (Alt held: once)
+                    (not (and (eq name :alt) (plusp (cffi:mem-ref event :uint8 37)))))
            (dispatch-window window (list :key name (logtest mod #x00C0) (logtest mod #x0300)
                                          (logtest mod #x0003))))))
+      (#x301                                    ; SDL_EVENT_KEY_UP
+       ;; (only Alt: alone, it goes to the menu bar)
+       (when (eq (sdl-key-name (cffi:mem-ref event :uint32 28)) :alt)
+         (dispatch-window window '(:key-up :alt))))
       (#x302                                    ; SDL_EVENT_TEXT_EDITING
        (dispatch-window window (text-editing-event event)))
       (#x303                                    ; SDL_EVENT_TEXT_INPUT
