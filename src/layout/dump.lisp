@@ -206,11 +206,13 @@ user does not scroll the page across.)"
 
 (defun content-extent (viewport)
   "The right and bottom edges of everything that can be scrolled to: the
-boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
-  (let ((right 0d0) (bottom 0d0))
+boxes and lines that are not inside a clipping box.  Fixed boxes do not
+count.  The third value is the left edge (0 or less)."
+  (let ((right 0d0) (bottom 0d0) (left 0d0))
     (labels ((note (x y w h)
                (when (and (plusp w) (plusp h))
-                 (setf right (max right (+ x w)) bottom (max bottom (+ y h)))))
+                 (setf right (max right (+ x w)) bottom (max bottom (+ y h))
+                       left (min left x))))
              (walk (box ox oy)
                ;; OX, OY: the origin of BOX's coordinates
                (let* ((inline (eq (box-kind box) :inline))
@@ -229,7 +231,7 @@ boxes and lines that are not inside a clipping box.  Fixed boxes do not count."
                        (walk child bx by)))))))
       (dolist (child (box-children viewport))
         (walk child 0d0 0d0)))
-    (values right bottom)))
+    (values right bottom left)))
 
 (defun box-clips-p (box)
   (let ((style (box-style box)))
@@ -324,12 +326,16 @@ for it at each step."
 
 (defun compute-scroll-extent (box)
   (multiple-value-bind (gutter-left gutter-right) (box-gutter box)
-  (let ((right 0d0) (bottom 0d0) (abs-right 0d0) (abs-bottom 0d0)
-        (left-edge (+ (box-border-left box) gutter-left)) (top-edge (box-border-top box)))
+  (let* ((right 0d0) (bottom 0d0) (abs-right 0d0) (abs-bottom 0d0)
+         (left-edge (+ (box-border-left box) gutter-left)) (top-edge (box-border-top box))
+         (right-edge (- (box-width box) (box-border-right box) gutter-right))
+         (left right-edge) (abs-left right-edge))
     (labels ((note (x y w h abs)
                (if abs
-                   (setf abs-right (max abs-right (+ x w)) abs-bottom (max abs-bottom (+ y h)))
-                   (setf right (max right (+ x w)) bottom (max bottom (+ y h)))))
+                   (setf abs-right (max abs-right (+ x w)) abs-bottom (max abs-bottom (+ y h))
+                         abs-left (min abs-left x))
+                   (setf right (max right (+ x w)) bottom (max bottom (+ y h))
+                         left (min left x))))
              (walk (b ox oy abs)
                (let* ((inline (eq (box-kind b) :inline))
                       (bx (if inline ox (+ ox (box-x b))))
@@ -347,10 +353,27 @@ for it at each step."
       (dolist (line (box-lines box))
         (note (line-x line) (line-y line) (line-width line) (line-height line) nil))
       (dolist (child (box-children box)) (walk child 0d0 0d0 nil)))
-    (values (max 0d0 (+ (- right left-edge) (- (box-padding-right box) gutter-right))
-                 (- abs-right left-edge))
+    (values (if (scrolls-from-the-right-p box)
+                ;; (measured from the right: the content overflows to the
+                ;; left, past the padding on the left, its block end)
+                (max 0d0 (- right-edge (- left (box-padding-left box)))
+                     (- right-edge abs-left))
+                (max 0d0 (+ (- right left-edge) (- (box-padding-right box) gutter-right))
+                     (- abs-right left-edge)))
             (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box))
                  (- abs-bottom top-edge))))))
+
+(defun scrolls-from-the-right-p (box)
+  "True when the scroll container BOX is scrolled from its right edge
+(scrollLeft 0) to the left (negative), as a vertical-rl one: its block
+axis goes from right to left."
+  (let ((style (box-style box)))
+    (and style (vertical-rl-style-p style))))
+
+(defun box-min-scroll-x (box)
+  "The smallest x the scroll container BOX can be scrolled to: 0, or
+negative when it scrolls from the right (SCROLLS-FROM-THE-RIGHT-P)."
+  (nth-value 2 (box-scroll-limits box)))
 
 (defun box-client-width (box)
   "The width of the padding box of BOX without its scrollbar gutters."
@@ -359,24 +382,28 @@ for it at each step."
 
 (defun box-scroll-limits (box)
   "How far the content of the scroll container BOX can be scrolled: the
-largest x and y (0 across or down when its overflow there does not scroll)."
+largest x and y (0 across or down when its overflow there does not
+scroll), and the smallest x (negative when it scrolls from the right:
+then the largest x is 0)."
   (multiple-value-bind (content-width content-height) (box-scroll-extent box)
-    (let ((style (box-style box))
-          (view-width (box-client-width box))
-          (view-height (- (box-height box) (box-border-top box) (box-border-bottom box))))
-      (values (if (member (sref style +overflow-x+) '(:auto :scroll))
-                  (max 0d0 (- content-width view-width))
-                  0d0)
+    (let* ((style (box-style box))
+           (view-width (box-client-width box))
+           (view-height (- (box-height box) (box-border-top box) (box-border-bottom box)))
+           (across (if (member (sref style +overflow-x+) '(:auto :scroll))
+                       (max 0d0 (- content-width view-width))
+                       0d0)))
+      (values (if (scrolls-from-the-right-p box) 0d0 across)
               (if (member (sref style +overflow-y+) '(:auto :scroll))
                   (max 0d0 (- content-height view-height))
-                  0d0)))))
+                  0d0)
+              (if (scrolls-from-the-right-p box) (- across) 0d0)))))
 
 (defun scroll-box-by (box dx dy)
   "Scroll the content of the scroll container BOX by DX, DY px, as far as
 it goes.  True when the scroll position changed."
-  (multiple-value-bind (max-x max-y) (box-scroll-limits box)
+  (multiple-value-bind (max-x max-y min-x) (box-scroll-limits box)
     (multiple-value-bind (sx sy) (box-scroll-offset box)
-      (let ((nx (max 0d0 (min max-x (+ sx dx))))
+      (let ((nx (max min-x (min max-x (+ sx dx))))
             (ny (max 0d0 (min max-y (+ sy dy)))))
         (unless (and (= nx sx) (= ny sy))
           (setf (getf (clairn.dom:node-plist (box-node box)) :scroll) (cons nx ny))

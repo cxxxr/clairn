@@ -2982,8 +2982,25 @@ the parts laid out (see RELAYOUT-PARTS)."
       (let ((bottom (+ (box-y root) (box-height root)
                        (margin-value (collapsed-bottom-margin root))))
             (right (+ (box-x root) (box-width root))))
-        (multiple-value-bind (extent-right extent-bottom) (content-extent viewport)
+        (multiple-value-bind (extent-right extent-bottom extent-left) (content-extent viewport)
           (setf bottom (max bottom extent-bottom)
-                right (max right extent-right)))
-        (setf (box-scroll-height viewport) (max (box-height viewport) bottom)
-              (box-scroll-width viewport) (max (box-width viewport) right))))))
+                right (max right extent-right))
+          (setf (box-scroll-height viewport) (max (box-height viewport) bottom))
+          (if (and (box-style root) (vertical-rl-style-p (box-style root)))
+              ;; the page of a vertical-rl root grows to the left of the
+              ;; initial containing block: it is scrolled from its right
+              ;; edge (scrollX 0) to the left (negative), and what
+              ;; overflows to the right cannot be scrolled to
+              (let ((left (min 0d0 extent-left (box-x root))))
+                (setf (getf (box-plist viewport) :scroll-left) left
+                      (box-scroll-width viewport) (- (box-width viewport) left)))
+              (progn
+                (remf (box-plist viewport) :scroll-left)
+                (setf (box-scroll-width viewport) (max (box-width viewport) right)))))))))
+
+(defun viewport-min-scroll-x (viewport)
+  "The scroll position across of the left edge of the page of VIEWPORT
+(laid out): 0, or less when the page grows to the left (a vertical-rl
+root).  The page scrolls across from it to it plus the scroll width less
+the width of the view."
+  (getf (box-plist viewport) :scroll-left 0d0))

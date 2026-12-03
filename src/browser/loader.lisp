@@ -992,7 +992,10 @@ it can be scrolled (the root element: the viewport), and those it sticks to
              (let ((boxes (page-boxes page)))
                (when boxes
                  (setf scrollable
-                       (edges (page-scroll-x page) (page-scroll-y page)
+                       ;; (x from the left edge: a vertical-rl page is
+                       ;; scrolled to the left of 0)
+                       (edges (- (page-scroll-x page) (clairn.layout:viewport-min-scroll-x boxes))
+                              (page-scroll-y page)
                               (- (clairn.layout:box-scroll-width boxes) (page-width page))
                               (- (clairn.layout:box-scroll-height boxes) (page-height page)))))))
             ((and box (clairn.layout:box-style box)
@@ -1008,7 +1011,7 @@ it can be scrolled (the root element: the viewport), and those it sticks to
                (multiple-value-bind (x y) (clairn.layout:box-scroll-offset box)
                  (multiple-value-bind (extent-x extent-y) (clairn.layout:box-scroll-extent box)
                    (setf scrollable
-                         (edges x y
+                         (edges (- x (clairn.layout:box-min-scroll-x box)) y
                                 (- (max client-width (clairn.layout:box-scroll-width box) extent-x)
                                    client-width)
                                 (- (max client-height (clairn.layout:box-scroll-height box)
@@ -1528,11 +1531,14 @@ width, height (its padding box)."
 
 (defun note-scroller-anchors (viewport)
   "The anchors of the scroll containers among the boxes of VIEWPORT that
-are scrolled down: a list of (element node y styles), Y the anchor's top
-relative to the scroll container's."
+are scrolled away from the start of their block axis: a list of
+(element node position styles axis), POSITION the anchor's top (AXIS :y)
+or, in a vertical writing mode, its left (:x) relative to the scroll
+container's."
   (let ((anchors '()))
     (dolist (box (scrollable-boxes viewport))
-      (when (and (plusp (nth-value 1 (clairn.layout:box-scroll-offset box)))
+      (when (and (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+                   (if (vertical-box-p box) (/= 0 sx) (plusp sy)))
                  (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
                           :none)))
         (multiple-value-bind (vx vy vw vh) (scroller-view box)
@@ -1542,16 +1548,27 @@ relative to the scroll container's."
               (let ((element (clairn.layout:box-node box))
                     (node (clairn.layout:box-node anchor)))
                 (push (list element node
-                            (- (nth-value 1 (clairn.layout:box-absolute-rect anchor))
-                               (nth-value 1 (clairn.layout:box-absolute-rect box)))
-                            (anchor-style-values node element))
+                            (anchor-offset anchor box (if (vertical-box-p box) :x :y))
+                            (anchor-style-values node element)
+                            (if (vertical-box-p box) :x :y))
                       anchors)))))))
     anchors))
+
+(defun vertical-box-p (box)
+  "True when BOX is in a vertical writing mode: its block axis is across."
+  (let ((style (clairn.layout:box-style box)))
+    (and style (clairn.css:vertical-writing-mode-p (svref style clairn.css:+writing-mode+)))))
+
+(defun anchor-offset (anchor box axis)
+  "Where ANCHOR is in BOX along AXIS (:x or :y), in px."
+  (multiple-value-bind (ax ay) (clairn.layout:box-absolute-rect anchor)
+    (multiple-value-bind (bx by) (clairn.layout:box-absolute-rect box)
+      (if (eq axis :x) (- ax bx) (- ay by)))))
 
 (defun adjust-scroller-anchors (page anchors)
   "After the layout of PAGE: scroll each scroll container of ANCHORS (of
 NOTE-SCROLLER-ANCHORS) by as much as its anchor moved in it."
-  (loop for (element node old-y styles) in anchors
+  (loop for (element node old styles axis) in anchors
         do (let ((box (and (clairn.dom:connected-p element) (clairn.dom:element-box element)))
                  (anchor (and (clairn.dom:connected-p node) (node-box node))))
              (when (and box anchor (clairn.layout:box-scrollable-p box)
@@ -1563,11 +1580,11 @@ NOTE-SCROLLER-ANCHORS) by as much as its anchor moved in it."
                         (do ((b anchor (clairn.layout:box-parent b)))
                             ((null b) nil)
                           (when (eq b box) (return t))))
-               (let ((delta (- (- (nth-value 1 (clairn.layout:box-absolute-rect anchor))
-                                  (nth-value 1 (clairn.layout:box-absolute-rect box)))
-                               old-y)))
+               (let ((delta (- (anchor-offset anchor box axis) old)))
                  (when (and (> (abs delta) 0.01d0)
-                            (clairn.layout:scroll-box-by box 0d0 delta)
+                            (if (eq axis :x)
+                                (clairn.layout:scroll-box-by box delta 0d0)
+                                (clairn.layout:scroll-box-by box 0d0 delta))
                             (page-window page))
                    (clairn.script:note-element-scroll element (page-window page))))))))
 
@@ -1582,15 +1599,25 @@ page is scrolled down), and keep where it is and the styles around it."
       (let ((anchors (note-scroller-anchors viewport)))
         (when anchors
           (setf (getf (page-data page) :scroller-anchors) anchors))))
-    (when (and viewport size (plusp (page-scroll-y page)))
+    (when (and viewport size
+               (if (vertical-page-p viewport)
+                   (/= 0 (page-scroll-x page))
+                   (plusp (page-scroll-y page))))
       (let ((box (find-scroll-anchor viewport (page-scroll-x page) (page-scroll-y page)
                                      (car size) (cdr size))))
         (when (and box (clairn.layout:box-node box))
           (let ((node (clairn.layout:box-node box)))
             (multiple-value-bind (x y) (clairn.layout:box-absolute-rect box)
-              (declare (ignore x))
               (setf (getf (page-data page) :scroll-anchor)
-                    (list node y (anchor-style-values node))))))))))
+                    (if (vertical-page-p viewport)
+                        (list node x (anchor-style-values node) :x)
+                        (list node y (anchor-style-values node) :y))))))))))
+
+(defun vertical-page-p (viewport)
+  "True when the root element of VIEWPORT is in a vertical writing mode:
+its block axis, along which the page is anchored (as Chrome), is across."
+  (let ((root (first (clairn.layout:box-children viewport))))
+    (and root (vertical-box-p root))))
 
 (defun node-box (node)
   "The box of the element or text NODE, or NIL."
@@ -1619,16 +1646,22 @@ unless the anchor went or the styles around it changed."
     (when scroller-anchors
       (adjust-scroller-anchors page scroller-anchors))
     (when anchor
-      (destructuring-bind (node old-y styles) anchor
+      (destructuring-bind (node old styles axis) anchor
         (let ((box (and (clairn.dom:connected-p node) (node-box node))))
           (when (and box (equalp styles (anchor-style-values node))
                      (not (scroll-anchor-excluded-p node)))
             (multiple-value-bind (x y) (clairn.layout:box-absolute-rect box)
-              (declare (ignore x))
-              (let ((delta (- y old-y)))
+              (let ((delta (- (if (eq axis :x) x y) old)))
                 (when (> (abs delta) 0.01d0)
-                  (setf (page-scroll-y page) (max 0d0 (+ (page-scroll-y page) delta))
-                        (getf (page-data page) :scroll-anchored) t))))))))))
+                  (if (eq axis :x)
+                      (let* ((viewport (page-boxes page))
+                             (min-x (clairn.layout:viewport-min-scroll-x viewport))
+                             (max-x (+ min-x (max 0d0 (- (clairn.layout:box-scroll-width viewport)
+                                                         (page-width page))))))
+                        (setf (page-scroll-x page)
+                              (max min-x (min max-x (+ (page-scroll-x page) delta)))))
+                      (setf (page-scroll-y page) (max 0d0 (+ (page-scroll-y page) delta))))
+                  (setf (getf (page-data page) :scroll-anchored) t))))))))))
 
 ;;; ---- images
 

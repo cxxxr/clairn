@@ -27,11 +27,11 @@
    #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
    #:frag-font #:frag-level
    #:layout-document #:relayout-parts #:*box-styles-generation* #:box-hit-extent #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect #:containing-block-chain
-   #:element-rect #:element-layout-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
+   #:element-rect #:element-layout-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:viewport-min-scroll-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
    #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
    #:*minimum-font-size*
    #:box-content-x #:box-content-y #:text-box-string
-   #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:box-scroll-limits #:scroll-container-at
+   #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:box-scroll-limits #:box-min-scroll-x #:scroll-container-at
    #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:flex-or-grid-item-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement #:layer-box #:*layer-piece* #:piece-of-box-p
    #:layer-3d-chain #:point-in-polygon-p
    #:text-position-at #:text-selection-rects #:control-text-index #:*char-under-point*
