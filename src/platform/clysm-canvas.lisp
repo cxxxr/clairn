@@ -1235,7 +1235,8 @@ of the host, or NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
   "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
   (when *tick-function* (funcall *tick-function* delay-ms)))
 
-(defun set-window-title (title)
+(defun set-window-title (title &optional window)
+  (declare (ignore window))
   (let ((host (host)))
     (when host (js:call host "setTitle" title))))
 
@@ -1282,23 +1283,70 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
   "(the window of the Electron shell: no size, icon or dialog of its own here)"
   nil)
 
-(defun set-window-size (width height)
+(defun set-window-size (width height &optional window)
   "(the window of the Electron shell keeps its size)"
-  (declare (ignore width height))
+  (declare (ignore width height window))
   nil)
 
-(defun set-window-minimum-size (width height)
-  (declare (ignore width height))
+(defun set-window-minimum-size (width height &optional window)
+  (declare (ignore width height window))
   nil)
 
-(defun set-window-icon (octets)
-  (declare (ignore octets))
+(defun set-window-icon (octets &optional window)
+  (declare (ignore octets window))
   nil)
 
-(defun show-file-dialog (kind continuation &key title filters location many)
+(defun set-text-input-area (x y w h)
+  "(the Electron shell: its page places the input method itself)"
+  (declare (ignore x y w h))
+  nil)
+
+(defun clear-text-composition ()
+  nil)
+
+(defun show-message-box (title message buttons &key type default cancel)
+  "(the Electron shell shows no message box here: NIL)"
+  (declare (ignore title message buttons type default cancel))
+  (values nil "no message box in the Electron shell"))
+
+(defun set-application-metadata (&key id name)
+  "(the Electron shell names its window itself)"
+  (declare (ignore id name))
+  nil)
+
+(defun set-window-class (id)
+  (declare (ignore id))
+  nil)
+
+(defun show-file-dialog (kind continuation &key title filters location many window)
   "(the Electron shell has no dialog here: NIL, CONTINUATION is not called)"
-  (declare (ignore kind continuation title filters location many))
+  (declare (ignore kind continuation title filters location many window))
   nil)
+
+;;; (the Electron shell has one window: no other is opened here)
+
+(defstruct (os-window (:constructor nil)))
+
+(defun open-window (handler &key title width height x y parent popup confirm-close)
+  "(the Electron shell has one window: NIL)"
+  (declare (ignore handler title width height x y parent popup confirm-close))
+  nil)
+
+(defun close-window (&optional window)
+  (declare (ignore window))
+  nil)
+
+(defun raise-window (&optional window)
+  (declare (ignore window))
+  nil)
+
+(defun post-window-event (window event)
+  (declare (ignore window event))
+  nil)
+
+(defun main-window () nil)
+
+(defun current-window () nil)
 
 (defun run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)
   "Show the window of the Electron shell and call HANDLER with each event

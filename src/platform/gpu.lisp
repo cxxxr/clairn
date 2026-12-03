@@ -115,7 +115,8 @@ p1 4, p2 4.")
 
 (defstruct (gpu (:constructor %make-gpu))
   (device nil)
-  (window nil)
+  (windows '())                         ; the SDL_Windows claimed
+
   (pipelines '())                       ; (format . pipeline)
   (vertex-shader nil) (fragment-shader nil)
   (nearest nil) (linear nil)
@@ -262,7 +263,8 @@ drawn on, when TARGET)."
     (error () nil)))
 
 (defun make-gpu (&optional window)
-  "The GPU device (made once), claiming WINDOW (an SDL_Window) when given."
+  "The GPU device (made once), claiming WINDOW (an SDL_Window) when given
+\(each window that draws with it is claimed once, GPU-RELEASE-WINDOW)."
   (unless *gpu*
     (unless (ensure-sdl-image)
       (error "SDL3 is not installed"))
@@ -284,12 +286,20 @@ drawn on, when TARGET)."
               (gpu-white gpu) (make-gpu-texture device 4 1 1)
               (gpu-stops gpu) (make-gpu-texture device 32 +gpu-stops-width+ +gpu-stops-height+))
         (setf *gpu* gpu))))
-  (when (and window (not (eql window (gpu-window *gpu*))))
+  (when (and window (not (member window (gpu-windows *gpu*) :test #'cffi:pointer-eq)))
     (unless (/= 0 (cffi:foreign-funcall "SDL_ClaimWindowForGPUDevice" :pointer (gpu-device *gpu*)
                                         :pointer window :uint8))
       (error "SDL_ClaimWindowForGPUDevice failed: ~A" (sdl-error)))
-    (setf (gpu-window *gpu*) window))
+    (push window (gpu-windows *gpu*)))
   *gpu*)
+
+(defun gpu-release-window (window)
+  "WINDOW (an SDL_Window) is about to be destroyed: the GPU device no longer
+draws on it."
+  (when (and *gpu* (member window (gpu-windows *gpu*) :test #'cffi:pointer-eq))
+    (cffi:foreign-funcall "SDL_ReleaseWindowFromGPUDevice" :pointer (gpu-device *gpu*)
+                                                           :pointer window :void)
+    (setf (gpu-windows *gpu*) (remove window (gpu-windows *gpu*) :test #'cffi:pointer-eq))))
 
 ;;; ---- uploads
 

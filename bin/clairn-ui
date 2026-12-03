@@ -125,6 +125,7 @@ case $cmd in
     status=0
     flock /tmp/clairn-native.lock sh -c 'date +%s > "$0"; exec "$@"' "$work/start-time" \
       "$CLYSM_DIR/bin/clysm" build --target native \
+      --load "$CLAIRN/scripts/clysm-ui-registry.lisp" \
       --asd "$CLAIRN/clairn.asd" --system clairn/ui-backend \
       --asd "$ASD" --system "$SYSTEM" \
       "$CLAIRN/ui-backend/install.lisp" "$work/start.lisp" \

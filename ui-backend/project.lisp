@@ -8,6 +8,9 @@
 ;;;; type "css" are its style sheets, in their order.  An optional file
 ;;;; clairn-ui.sexp holds a plist of the window's settings:
 ;;;;   (:title "Notes" :width 1100 :height 720)
+;;;; and :app-id, the name of the program for the desktop (the class of its
+;;;; windows; scripts/ui-package's NAME) when it is not the name of the
+;;;; system (on SBCL) or of the executable (built).
 ;;;; (Other keys are kept for other steps, as packaging.)
 ;;;;
 ;;;; For the build, BUILD-MAIN writes start.lisp, the last file of the
@@ -18,7 +21,7 @@
   (:use :cl)
   (:export #:project #:find-project #:project-directory #:project-asd #:project-system
            #:project-settings #:project-title #:project-width #:project-height
-           #:project-entry #:project-css-files #:project-source-files
+           #:project-entry #:project-css-files #:project-source-files #:project-app-id
            #:write-start-file #:project-error))
 
 (in-package :clairn-ui/project)
@@ -87,6 +90,11 @@ the only .asd there), loaded into ASDF."
 (defun project-title (project)
   (setting project :title (project-system project)))
 
+(defun project-app-id (project)
+  "The name of the program for the desktop (the class of its windows):
+:app-id, else the name of the system."
+  (setting project :app-id (project-system project)))
+
 (defun project-width (project) (setting project :width 1024))
 (defun project-height (project) (setting project :height 768))
 
@@ -129,6 +137,11 @@ calls the entry point."
                   (project-system project))
           (format out "(clairn-ui/window:install-sheets~{ ~S~})~%~%"
                   (mapcar #'namestring (project-css-files project)))
+          ;; (without :app-id the class of the windows is the name of the
+          ;; executable, which scripts/ui-package gives the .desktop file)
+          (let ((app-id (getf (project-settings project) :app-id)))
+            (when app-id
+              (format out "(setf clairn-ui/backend:*application-id* ~S)~%~%" app-id)))
           ;; (the entry point is read once the system is loaded: its package exists then)
           (format out "(clairn-ui/window:run-installed-application~%  :title ~S :width ~D :height ~D~%  :start ~A)~%"
                   (project-title project) (project-width project) (project-height project)

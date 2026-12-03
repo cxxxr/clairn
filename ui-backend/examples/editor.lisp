@@ -174,7 +174,10 @@ that the window goes on drawing frames meanwhile).")
   cached-font
   ;; the selection: from ANCHOR to POINT, each (line . column); DRAGGING
   ;; while the button pressed on the body is held
-  anchor point dragging)
+  anchor point dragging
+  ;; what an input method composes at the caret (not in the line yet), and
+  ;; the characters of it before its caret
+  (preedit "") (preedit-caret 0))
 
 (defvar *body-view* nil)
 
@@ -238,12 +241,34 @@ that the window goes on drawing frames meanwhile).")
     (loop for i from first below last
           for y = (- (* i +line-height+) top)
           for baseline = (+ y half-leading ascent)
-          do (let ((number (princ-to-string (1+ i))))
+          do (let ((number (princ-to-string (1+ i)))
+                   (text (line-text (svref *lines* i)))
+                   (preedit (body-view-preedit view)))
                (clairn.native-element:native-text
                 (- 44 (clairn.platform:text-width font number 0 (length number)))
                 baseline number font '(#x8a #x8c #x91))
-               (clairn.native-element:native-text 56 baseline (line-text (svref *lines* i))
-                                                  font '(#xd8 #xd8 #xd4))))))
+               (if (and (= i (car *cursor*)) (plusp (length preedit)))
+                   ;; what is composed, underlined, at the caret
+                   (let* ((column (min (cdr *cursor*) (length text)))
+                          (x (+ 56 (clairn.platform:text-width font text 0 column)))
+                          (w (clairn.platform:text-width font preedit 0 (length preedit))))
+                     (clairn.native-element:native-text
+                      56 baseline (concatenate 'string (subseq text 0 column) preedit
+                                               (subseq text column))
+                      font '(#xd8 #xd8 #xd4))
+                     (clairn.native-element:native-rect x (+ baseline 2) w 1 '(#xd8 #xd8 #xd4)))
+                   (clairn.native-element:native-text 56 baseline text font '(#xd8 #xd8 #xd4)))))))
+
+(defmethod clairn.native-element:native-caret-rect ((view body-view))
+  ;; (the input method shows its candidates there)
+  (let* ((font (body-view-font view))
+         (text (line-text (svref *lines* (car *cursor*))))
+         (column (min (cdr *cursor*) (length text)))
+         (preedit (body-view-preedit view)))
+    (list (+ 56 (clairn.platform:text-width font text 0 column)
+             (clairn.platform:text-width font preedit 0 (body-view-preedit-caret view)))
+          (- (* (car *cursor*) +line-height+) (body-view-top view))
+          1 +line-height+)))
 
 (defun body-view-scroll (view dy)
   (let* ((most (max 0 (- (* (length *lines*) +line-height+) (body-view-height view))))
@@ -255,8 +280,16 @@ that the window goes on drawing frames meanwhile).")
 (defmethod clairn.native-element:native-event ((view body-view) event)
   (case (first event)
     (:wheel (body-view-scroll view (third event)) t)
-    (:text (setf (body-view-anchor view) nil (body-view-point view) nil)
+    (:text (setf (body-view-anchor view) nil (body-view-point view) nil
+                 (body-view-preedit view) "")
      (map nil #'insert-character (second event)) t)
+    (:text-editing
+     (destructuring-bind (text &optional (start -1) length) (rest event)
+       (declare (ignore length))
+       (setf (body-view-preedit view) text
+             (body-view-preedit-caret view) (if (<= 0 start (length text)) start (length text)))
+       (body-view-changed view))
+     t)
     (:key
      (destructuring-bind (name &optional ctrl &rest more) (rest event)
        (declare (ignore more))

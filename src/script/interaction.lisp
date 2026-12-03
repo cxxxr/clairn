@@ -717,6 +717,9 @@ user last focused something with the pointer (and pressed no key since)."
             (logior (element-state element) clairn.css:+state-focus-visible+))
       (invalidate :state element :focus))
     (unless (eq old element)
+      ;; (what is composed with an input method stays, as Chrome)
+      (when (wdata :composition window)
+        (finish-composition window))
       (when old
         (setf (element-state old)
               (logandc2 (element-state old)
@@ -1997,7 +2000,11 @@ DELETE: :back or :forward removes the character next to a collapsed caret,
            (fire-input-event element "input" input-type data)))))
 
 (defun user-type-text (window text)
-  "The user typed TEXT.  True when a control (or a key handler) took it."
+  "The user typed TEXT.  True when a control (or a key handler) took it.
+While text is composed, TEXT is what the input method commits in its
+place (COMPOSITION)."
+  (when (window-composition window)
+    (return-from user-type-text (user-commit-composition window text)))
   (with-window (window)
     (keyboard-input window)
     (let ((handled nil))
@@ -2188,6 +2195,11 @@ there is one."
 (defun user-key (window key &key ctrl shift alt meta)
   "The user pressed KEY (a keyword such as :return, :backspace, :tab).
 True when the page took the key (the window should not use it)."
+  (when (window-composition window)
+    ;; (while text is composed the input method has the keys: Escape
+    ;; takes away what is composed, the others do nothing here)
+    (return-from user-key
+      (if (eq key :escape) (user-cancel-composition window) t)))
   (unless (eq key :escape) (note-user-activation window))
   (with-window (window)
     (keyboard-input window)

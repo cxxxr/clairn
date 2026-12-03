@@ -15,6 +15,17 @@
 ;;;; The framework asks for FLUSH (REQUEST-FLUSH): the window loop
 ;;;; (window.lisp) calls UI:FLUSH after each event, then brings the page up
 ;;;; to date and draws it.
+;;;;
+;;;; Each window of the system has a backend of its own, with its BROWSER
+;;;; and document: the main window's (the primary backend, UI:*BACKEND*)
+;;;; and one for each interface shown with UI:DISPLAY :WINDOW :SYSTEM (made
+;;;; by UI:DISPLAY-SYSTEM-WINDOW, window.lisp).  The framework keeps with
+;;;; each component and listener the backend it was made with, so nodes are
+;;;; made in the right document, listeners run with their window's backend
+;;;; and dialogs and menus opened there are shown there.  What belongs to the
+;;;; application is the primary's: the flush asked for (UI:FLUSH runs every
+;;;; observer, of every window), its end, the clipboard, the errors, the
+;;;; keys of the commands.
 
 (defpackage :clairn-ui/backend
   (:use :cl)
@@ -24,28 +35,83 @@
   (:export #:clairn-backend #:backend-browser #:backend-window #:backend-document
            #:backend-flush-requested #:backend-title #:backend-take-title
            #:backend-errors #:backend-root #:backend-ended #:backend-main-interface
-           #:apply-window-options))
+           #:apply-window-options
+           #:backend-primary #:backend-primary-p #:backend-windows #:backend-all-windows
+           #:backend-interface #:backend-os-window #:backend-closed #:backend-owner
+           #:backend-platform-window #:install-window-commands
+           #:*application-id* #:application-id
+           #:*message-box-function* #:*data-directory* #:data-directory))
 
 (in-package :clairn-ui/backend)
 
 (defclass clairn-backend ()
   ((browser :initarg :browser :reader backend-browser)
+   ;; NIL in the main window's backend; in another window's, the main one's
+   (primary :initarg :primary :initform nil)
+   ;; in the primary: the backends of the other windows that are open, oldest first
+   (windows :initform '() :accessor backend-windows)
+   ;; in another window's: the interface it shows, its window of the
+   ;; platform (or NIL without one: tests), true once it is closed
+   (interface :initform nil :accessor backend-interface)
+   (os-window :initform nil :accessor backend-os-window)
+   (closed :initform nil :accessor backend-closed)
+   ;; the APPLICATION (window.lisp) whose backend it is
+   (owner :initform nil :accessor backend-owner)
+   ;; in the primary: the arguments of each UI:INSTALL-COMMANDS, given to
+   ;; every window
+   (commands :initform '() :accessor backend-commands)
    ;; true: the framework asked for UI:FLUSH
-   (flush-requested :initform nil :accessor backend-flush-requested)
+   (flush-requested :initform nil)
    ;; the title the application asked for, until the window takes it
    (title :initform nil :accessor backend-title)
    (title-changed :initform nil :accessor title-changed)
    ;; the clipboard when the platform has none
-   (clipboard :initform nil :accessor backend-clipboard)
+   (clipboard :initform nil)
    ;; the messages of the errors that no restart was chosen for, newest first
-   (errors :initform '() :accessor backend-errors)
+   (errors :initform '())
    ;; true when the application has ended (UI:QUIT-APPLICATION): the window closes
-   (ended :initform nil :accessor backend-ended)
+   (ended :initform nil)
    ;; the main interface (UI:INTERFACE-DISPLAYED), whose size, minimum size
    ;; and icon the window has
    (main-interface :initform nil :accessor backend-main-interface))
   (:documentation "The backend of clysm's ui whose display is the document of
 a Clairn BROWSER."))
+
+(defun backend-primary (backend)
+  "The backend of the main window of BACKEND's application."
+  (or (slot-value backend 'primary) backend))
+
+(defun backend-primary-p (backend)
+  (null (slot-value backend 'primary)))
+
+(defun backend-all-windows (backend)
+  "The backends of every window of BACKEND's application, the main one first."
+  (let ((primary (backend-primary backend)))
+    (cons primary (backend-windows primary))))
+
+;; (what is the application's: the primary's)
+(defun backend-flush-requested (backend)
+  (slot-value (backend-primary backend) 'flush-requested))
+(defun (setf backend-flush-requested) (value backend)
+  (setf (slot-value (backend-primary backend) 'flush-requested) value))
+(defun backend-ended (backend)
+  (slot-value (backend-primary backend) 'ended))
+(defun (setf backend-ended) (value backend)
+  (setf (slot-value (backend-primary backend) 'ended) value))
+(defun backend-clipboard (backend)
+  (slot-value (backend-primary backend) 'clipboard))
+(defun (setf backend-clipboard) (value backend)
+  (setf (slot-value (backend-primary backend) 'clipboard) value))
+(defun backend-errors (backend)
+  (slot-value (backend-primary backend) 'errors))
+(defun (setf backend-errors) (value backend)
+  (setf (slot-value (backend-primary backend) 'errors) value))
+
+(defun backend-platform-window (backend)
+  "The window of the platform (a clairn.platform:os-window) BACKEND draws in, or NIL."
+  (if (backend-primary-p backend)
+      (clairn.platform:main-window)
+      (backend-os-window backend)))
 
 (defun backend-document (backend)
   (browser-document (backend-browser backend)))
@@ -177,7 +243,12 @@ keyword in lower case.")
   (setf (backend-flush-requested backend) t))
 
 (defmethod ui:resolve-container ((backend clairn-backend) container)
-  (cond ((null container) (backend-root backend))
+  (cond ((null container)
+         ;; (the page of another window: as the main one's "#app")
+         (if (backend-primary-p backend)
+             (backend-root backend)
+             (or (first (clairn.css:query-selector-all (backend-document backend) "#app"))
+                 (backend-root backend))))
         ((stringp container)
          (or (first (clairn.css:query-selector-all (backend-document backend) container))
              (error "UI: no element matches ~S" container)))
@@ -346,32 +417,55 @@ keyword in lower case.")
   (setf (backend-ended backend) t))
 
 (defmethod ui:interface-displayed ((backend clairn-backend) interface container)
-  ;; the interface shown in the page ("#app" or the body) is the main one
-  (when (member container '(nil "#app" "body") :test #'equal)
+  ;; the interface shown in the page ("#app" or the body) of the main
+  ;; window is the main one
+  (when (and (backend-primary-p backend)
+             (member container '(nil "#app" "body") :test #'equal))
     (setf (backend-main-interface backend) interface)
     (apply-window-options backend)
     t))
 
 (defun apply-window-options (backend)
-  "Give the window (if it is open) the size, minimum size and icon of the
-main interface of BACKEND.  (Called again when the window opens.)"
-  (let ((interface (backend-main-interface backend)))
-    (when (and interface (clairn.platform:window-open-p))
+  "Give the window of BACKEND (if it is open) the size, minimum size and
+icon of its interface: of the main interface for the main window.  (Called
+again when the window opens.)"
+  (let ((interface (if (backend-primary-p backend)
+                       (backend-main-interface backend)
+                       (backend-interface backend)))
+        (window (backend-platform-window backend)))
+    (when (and interface window)
       (let ((width (ui:interface-best-width interface))
             (height (ui:interface-best-height interface))
             (min-width (ui:pane-min-width interface))
             (min-height (ui:pane-min-height interface))
             (icon (ui:interface-icon interface)))
         (when (and (integerp width) (integerp height))
-          (clairn.platform:set-window-size width height))
+          (clairn.platform:set-window-size width height window))
         (when (or (integerp min-width) (integerp min-height))
           (clairn.platform:set-window-minimum-size (if (integerp min-width) min-width 0)
-                                                   (if (integerp min-height) min-height 0)))
+                                                   (if (integerp min-height) min-height 0)
+                                                   window))
         (when icon
           (let ((octets (handler-case (clairn.platform:read-file-octets (namestring icon))
                           (error () nil))))
-            (unless (and octets (clairn.platform:set-window-icon octets))
+            (unless (and octets (clairn.platform:set-window-icon octets window))
               (format *error-output* "~&; ui: no icon from ~A~%" icon))))))))
+
+;;; the other windows of the system (UI:DISPLAY-SYSTEM-WINDOW makes them:
+;;; window.lisp)
+
+(defmethod ui:close-system-window ((backend clairn-backend))
+  (unless (or (backend-primary-p backend) (backend-closed backend))
+    (let ((primary (backend-primary backend)))
+      (setf (backend-windows primary) (remove backend (backend-windows primary))
+            (backend-closed backend) t)
+      (when (backend-os-window backend)
+        (clairn.platform:close-window (backend-os-window backend))))))
+
+(defmethod ui:raise-system-window ((backend clairn-backend))
+  (let ((window (backend-platform-window backend)))
+    (when window
+      (clairn.platform:raise-window window))))
 
 (defun file-dialog-filters (filters)
   ;; (name extension...): the extensions without their dot
@@ -411,7 +505,9 @@ main interface of BACKEND.  (Called again when the window opens.)"
                             (ask))
                           (answer (if many paths (first paths)))))
                     :title title :filters (file-dialog-filters filters)
-                    :location location :many many))
+                    :location location :many many
+                    ;; (the dialog belongs to the window it was asked in)
+                    :window (backend-platform-window backend)))
         (ask))))
   nil)
 
@@ -427,6 +523,61 @@ main interface of BACKEND.  (Called again when the window opens.)"
       (progn (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text))
              nil)
     (error (e) (princ-to-string e))))
+
+;;; ---- the program for the desktop: its name, its message boxes, its
+;;; recent documents
+
+(defvar *application-id* nil
+  "The name of the program for the desktop, or NIL: the class of its windows
+\(the app_id of Wayland, WM_CLASS on X11), which the desktop matches with
+its .desktop file (scripts/ui-package: NAME.desktop, StartupWMClass=NAME),
+and the application of its recent documents.  bin/clairn-ui run sets it to
+the project's (:app-id of clairn-ui.sexp, else the name of its system).")
+
+(defun application-id ()
+  "*APPLICATION-ID*, else the name of the executable (not sbcl's), else
+\"clairn-ui\"."
+  (or *application-id*
+      (let* ((file (clairn.platform:program-file))
+             (name (and file (subseq file (1+ (or (position #\/ file :from-end t) -1))))))
+        (and name (plusp (length name)) (not (string= name "sbcl")) name))
+      "clairn-ui"))
+
+(defvar *message-box-function* 'clairn.platform:show-message-box
+  "The function that shows a message box of the system, with the arguments
+and the values of CLAIRN.PLATFORM:SHOW-MESSAGE-BOX (tests put another in
+its place).")
+
+(defun message-box-title (backend)
+  (or (let ((title (backend-title backend)))
+        (and title (plusp (length title)) title))
+      (let ((main (backend-main-interface backend)))
+        (and main (ui:interface-title main)))
+      (application-id)))
+
+(defmethod ui:backend-message-box ((backend clairn-backend) message &key detail buttons type cancel)
+  ;; the system's (SDL's: on Linux zenity, kdialog, else X11's), which waits
+  ;; for the answer; else (CLAIRN_MESSAGE_BOX=builtin, or none) a dialog of
+  ;; the page (UI's default)
+  (multiple-value-bind (chosen reason)
+      (if (equal (clairn.platform:getenv "CLAIRN_MESSAGE_BOX") "builtin")
+          (values nil "CLAIRN_MESSAGE_BOX=builtin")
+          (funcall *message-box-function* (message-box-title backend)
+                   (if (and detail (plusp (length detail)))
+                       (format nil "~A~%~%~A" message detail)
+                       message)
+                   buttons
+                   :type (cond ((equal type "error") :error)
+                               ((equal type "warning") :warning)
+                               (t :info))
+                   :default 0 :cancel cancel))
+    (or chosen
+        (progn
+          (format *error-output* "~&; ui: no message box of the system: ~A~%" reason)
+          (call-next-method)))))
+
+(defmethod ui:backend-add-recent-document ((backend clairn-backend) path)
+  (clairn-ui/recent:add-recent-document path :application (application-id)))
 
 ;;; ---- errors
 
@@ -451,8 +602,22 @@ main interface of BACKEND.  (Called again when the window opens.)"
                   (and (or (property "ctrlKey") (property "metaKey")) '(:ctrl))
                   (and (property "shiftKey") '(:shift))))))
 
-(defmethod ui:install-commands ((backend clairn-backend) &key (command-predicate (constantly t))
-                                                            (handlers t) &allow-other-keys)
+(defmethod ui:install-commands ((backend clairn-backend) &rest arguments &key &allow-other-keys)
+  ;; the keys of the commands work in every window: those open, and those
+  ;; opened later (INSTALL-WINDOW-COMMANDS)
+  (let ((primary (backend-primary backend)))
+    (setf (backend-commands primary) (append (backend-commands primary) (list arguments)))
+    (dolist (window (backend-all-windows primary))
+      (apply #'install-key-listener window arguments))))
+
+(defun install-window-commands (backend)
+  "Give BACKEND, of a window just opened, the keys of the commands the
+application installed."
+  (dolist (arguments (backend-commands (backend-primary backend)))
+    (apply #'install-key-listener backend arguments)))
+
+(defun install-key-listener (backend &key (command-predicate (constantly t)) (handlers t)
+                                     &allow-other-keys)
   (clairn.script:add-lisp-listener
    (backend-window backend) (backend-document backend) "keydown"
    (lambda (event)
@@ -466,11 +631,16 @@ main interface of BACKEND.  (Called again when the window opens.)"
          (let ((ui:*backend* backend))
            (ui:with-error-dialog (funcall action))))))))
 
-;;; ---- texts kept between runs: files of the data directory
-;;; ($CLAIRN_UI_DATA, else $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
+;;; ---- texts kept between runs and the files of the application's data
+;;; (UI:USER-DATA-FILE): files of the data directory ($CLAIRN_UI_DATA, else
+;;; $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
+
+(defvar *data-directory* nil
+  "The data directory in place of the environment's (tests), or NIL.")
 
 (defun data-directory ()
-  (let ((given (clairn.platform:getenv "CLAIRN_UI_DATA"))
+  "The directory of the application's data, a string ending in /, or NIL."
+  (let ((given (or *data-directory* (clairn.platform:getenv "CLAIRN_UI_DATA")))
         (xdg (clairn.platform:getenv "XDG_DATA_HOME"))
         (home (clairn.platform:getenv "HOME")))
     (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))
@@ -507,3 +677,15 @@ a digit, - or . as _."
                  (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text)))
         (error (e) (format *error-output* "~&; ui: cannot keep ~A: ~A~%" name e)))))
   text)
+
+(defmethod ui:backend-user-data-file ((backend clairn-backend) name)
+  (let ((directory (data-directory)))
+    (if directory
+        (let* ((path (clairn.util:concat directory name))
+               (slash (position #\/ path :from-end t)))
+          ;; (the directory is made: UI:WRITE-FILE writes there)
+          (handler-case (clairn.platform:ensure-directory (subseq path 0 (1+ slash)))
+            (error (e) (format *error-output* "~&; ui: cannot make the directory of ~A: ~A~%"
+                               path e)))
+          path)
+        (call-next-method))))

@@ -32,7 +32,7 @@
   (:import-from :clairn.platform)
   (:export #:attach-native-element #:detach-native-element #:native-object #:native-element-p
            #:native-invalidate #:native-size-changed
-           #:native-paint #:native-intrinsic-size #:native-event
+           #:native-paint #:native-intrinsic-size #:native-event #:native-caret-rect
            #:*native-items* #:native-item #:native-rect #:native-rrect #:native-border
            #:native-text #:native-image #:native-clip #:native-unclip #:native-font #:native-color
            #:native-element-items #:paint-native-element))
@@ -58,6 +58,14 @@ then 300 x 150, as an element without a natural size.  Either may be NIL.")
     (declare (ignore object))
     nil))
 
+(defgeneric native-caret-rect (object)
+  (:documentation "Where the caret of OBJECT is, while its element has the focus:
+\(x y w h), px from the top left corner of the content box, or NIL.  An
+input method shows its candidates there.")
+  (:method (object)
+    (declare (ignore object))
+    nil))
+
 (defgeneric native-event (object event)
   (:documentation "OBJECT gets EVENT, a list:
   (:mouse-down x y button count ctrl shift alt meta)
@@ -66,7 +74,14 @@ then 300 x 150, as an element without a natural size.  Either may be NIL.")
                              while a button pressed on it is held)
   (:wheel dx dy x y)         DX, DY: px to scroll (positive: right, down)
   (:key name ctrl alt shift) NAME a keyword, as the window gives it
-  (:text string)             text typed
+  (:text string)             text typed (or committed by an input method)
+  (:text-editing string start length)
+                             what an input method composes (its preedit),
+                             not typed yet: the object draws it (\"\": it has
+                             nothing now, as when it was canceled); from
+                             START (characters), LENGTH are the clause it
+                             converts (-1: not given).  The text it commits
+                             comes as (:text string) after.
   (:focus) (:blur)           the keys come, or stop coming, to it
 X, Y: px from the top left corner of the content box of the element.  The
 keys and the text come while the element has the focus (it gets it when

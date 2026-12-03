@@ -255,6 +255,7 @@
                (:file "cache")
                (:file "interaction")
                (:file "editing")
+               (:file "composition")
                (:file "canvas")
                (:file "media")))
 
@@ -265,6 +266,7 @@
   :components ((:file "package")
                (:file "dom")
                (:file "events")
+               (:file "composition")
                (:file "window")
                (:file "traversal")
                (:file "worker")
@@ -364,7 +366,8 @@
   :depends-on ("clairn" "clysm-ui")
   :pathname "ui-backend/"
   :serial t
-  :components ((:file "backend")
+  :components ((:file "recent")
+               (:file "backend")
                (:file "window")))
 
 (defsystem "clairn/ui-backend-tests"
@@ -373,4 +376,6 @@
   :serial t
   :components ((:file "backend")
                (:file "lifecycle")
+               (:file "windows")
+               (:file "desktop")
                (:file "drag")))

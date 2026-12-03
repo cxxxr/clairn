@@ -37,7 +37,11 @@
            ;; windows
            #:run-window #:set-window-title #:with-global-lock
            #:window-open-p #:set-window-size #:set-window-minimum-size #:set-window-icon #:show-file-dialog
+           #:os-window #:os-window-p #:open-window #:close-window #:raise-window #:post-window-event
+           #:main-window #:current-window
+           #:show-message-box #:set-application-metadata #:set-window-class
            #:clipboard-text #:set-clipboard-text
+           #:set-text-input-area #:clear-text-composition
            ;; things that happen later
            #:run-async #:post #:take-posted #:wait-for-posted #:schedule-tick
            #:run-shell-command))

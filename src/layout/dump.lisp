@@ -1016,9 +1016,10 @@ character before I with it (not for the scripts whose characters join)."
                    (+ x (pair-kerning font (char text (1- i)) (char text i)))
                    x)))))))
 
-(defun box-span-rects (box map from to scroll-x scroll-y)
+(defun box-span-rects (box map from to scroll-x scroll-y &optional baselines)
   "The rectangles (x y w h, page coordinates) of the part FROM to TO of
-the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
+the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP.  BASELINES:
+\(x y w h baseline), the y of the baseline of the text too."
   (flet ((processed (raw)
            (or (position-if (lambda (r) (>= r raw)) map) (1- (length map)))))
     (let ((start (processed from)) (end (processed to)) (rects '()))
@@ -1045,17 +1046,19 @@ the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP."
                                                0.01d0)))
                                      (box-fragments box))))
                   (when lead (decf left (frag-width lead)))))
-              (push (list (+ ox (frag-x frag) left) (+ oy (frag-y frag))
-                          (- right left) (frag-height frag))
+              (push (list* (+ ox (frag-x frag) left) (+ oy (frag-y frag))
+                           (- right left) (frag-height frag)
+                           (and baselines (list (+ oy (frag-baseline frag)))))
                     rects)))))
       (nreverse rects))))
 
-(defun text-selection-rects (viewport span &key (scroll-x 0d0) (scroll-y 0d0) within)
+(defun text-selection-rects (viewport span &key (scroll-x 0d0) (scroll-y 0d0) within baselines)
   "The rectangles (x y w h, page coordinates) of the selected text.  SPAN
 is called with each text node that is drawn: it gives the selected part
 of its data (start and end, in characters) or NIL.  WITHIN, when given, is
 a function of an element: false when no selected text is inside it (the
-boxes below its box are not looked at then)."
+boxes below its box are not looked at then).  BASELINES: (x y w h
+baseline), see BOX-SPAN-RECTS."
   (let ((rects '())
         (stack (list viewport)))
     (loop while stack
@@ -1068,19 +1071,19 @@ boxes below its box are not looked at then)."
                  (multiple-value-bind (from to) (funcall span node)
                    (when (and from (< from to))
                      (setf rects (revappend (box-span-rects box (text-offset-map box) from to
-                                                            scroll-x scroll-y)
+                                                            scroll-x scroll-y baselines)
                                             rects)))))))
     (nreverse rects)))
 
-(defun control-selection-rects (element raw from to &key (scroll-x 0d0) (scroll-y 0d0))
+(defun control-selection-rects (element raw from to &key (scroll-x 0d0) (scroll-y 0d0) baselines)
   "The rectangles of the part FROM to TO of RAW, the text that the form
-control ELEMENT shows."
+control ELEMENT shows.  BASELINES: (x y w h baseline), see BOX-SPAN-RECTS."
   (let ((rects '()))
     (when (and (element-box element) (< from to))
       (do-boxes (box (element-box element))
         (when (and (eq (box-kind box) :text) (box-fragments box))
           (setf rects (append rects (box-span-rects box (text-offset-map box raw) from to
-                                                    scroll-x scroll-y))))))
+                                                    scroll-x scroll-y baselines))))))
     rects))
 
 (defun control-text-index (element raw x y &key (scroll-x 0d0) (scroll-y 0d0))
