@@ -865,6 +865,13 @@ in the rectangle of the operation when it says one."
      (destructuring-bind (x y w h radii r g b &optional (a 1) (blur 0d0) inner) (rest op)
        (declare (ignore radii r g b a inner))
        (values x y w h (+ 2 (ceiling (* 2 blur))))))
+    (canvas-fill-polygon
+     (let ((points (second op)))
+       (let ((x0 (loop for v in points by #'cddr minimize v))
+             (y0 (loop for v in (rest points) by #'cddr minimize v))
+             (x1 (loop for v in points by #'cddr maximize v))
+             (y1 (loop for v in (rest points) by #'cddr maximize v)))
+         (values x0 y0 (- x1 x0) (- y1 y0) 2))))
     (:group
      (destructuring-bind (x y w h &rest rest) (second op)
        (declare (ignore rest))

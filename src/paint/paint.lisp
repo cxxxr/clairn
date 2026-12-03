@@ -5,7 +5,10 @@
 ;;;; coordinates in px):
 ;;;;
 ;;;;   #(:rect x y w h color)
-;;;;   #(:border x y w h widths colors styles)     each a list: top right bottom left
+;;;;   #(:border x y w h widths colors styles [radii])
+;;;;                                               each a list: top right bottom left
+;;;;                                               (RADII: the corners of a rounded
+;;;;                                               dotted or dashed border)
 ;;;;   #(:text x y w h string start end font color baseline-y)
 ;;;;   #(:image x y w h image)
 ;;;;   #(:gradient x y w h tiles)                  TILES: GRADIENT-TILE-SPEC
@@ -611,7 +614,14 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
                           (list (max 0d0 (- tl (max left top))) (max 0d0 (- tr (max right top)))
                                 (max 0d0 (- br (max right bottom)))
                                 (max 0d0 (- bl (max left bottom)))))))
-            (emit :border x y w h (list top right bottom left) colors styles))))))
+            (if (and radii
+                     (every (lambda (c) (color-equal c (first colors))) colors)
+                     (member (first styles) '(:dotted :dashed))
+                     (every (lambda (s) (eq s (first styles))) styles))
+                ;; dots or dashes of one color all around a rounded box:
+                ;; along the curves of the corners (RENDER-ROUNDED-DASHED-BORDER)
+                (emit :border x y w h (list top right bottom left) colors styles radii)
+                (emit :border x y w h (list top right bottom left) colors styles)))))))
 
 (defun paint-shadows (style x y w h radii inset-phase)
   "The box shadows of STYLE: the outer ones, or the inset ones."
@@ -2312,7 +2322,9 @@ where the page is on the canvas."
         (:border
          ;; (a border that is there stays visible: a hairline is one px)
          (setf (svref new 5)
-               (mapcar (lambda (w) (if (plusp w) (max 1d0 (* sx w)) w)) (svref item 5))))))
+               (mapcar (lambda (w) (if (plusp w) (max 1d0 (* sx w)) w)) (svref item 5)))
+         (when (> (length item) 8)
+           (setf (svref new 8) (radii (svref item 8)))))))
     new))
 
 (defun render-display-list (items canvas &rest args)
@@ -2550,7 +2562,8 @@ clipped to."
                            canvas x y w h (canvas-tiles (svref item 5) x y w h)))
                          (:border
                           (render-border canvas x y w h (svref item 5) (svref item 6)
-                                         (svref item 7)))))))))))
+                                         (svref item 7)
+                                         (and (> (length item) 8) (svref item 8))))))))))))
     canvas))
 
 ;;; ---- what the items of a display list cover
@@ -2849,7 +2862,10 @@ that they cover; the dots of a dotted one are drawn round, whole."
                                          (fill-band (half-color color) dashes nil
                                                     cx ye (- e d) 1d0))))))))))))))
 
-(defun render-border (canvas x y w h widths colors styles)
+(defun render-border (canvas x y w h widths colors styles &optional radii)
+  (when radii
+    (return-from render-border
+      (render-rounded-dashed-border canvas x y w h widths (first colors) (first styles) radii)))
   (let ((bands (loop for style in styles for color in colors for width in widths
                      for top-or-left in '(t nil nil t)
                      for length in (list w h w h)
@@ -2879,3 +2895,157 @@ rectangles: the top and the bottom take the corners."
         (side x (- (+ y h) bottom) w bottom bb)
         (side x (+ y top) left (max 0d0 (- h top bottom)) bl)
         (side (- (+ x w) right) (+ y top) right (max 0d0 (- h top bottom)) br)))))
+
+;;; ---- rounded dotted and dashed borders
+;;;
+;;; As Chrome: the dots or the dashes go along the line down the middle of
+;;; the border, round the corners, as along one closed path that starts
+;;; where the top side leaves the top-left corner and goes clockwise: a
+;;; whole number of dashes and gaps, the gaps stretched or shrunk to fit.
+
+(defun border-path-pieces (x y w h widths radii)
+  "The border of the box X Y W H (WIDTHS and RADII: top right bottom left,
+top-left top-right bottom-right bottom-left) as 8 pieces, clockwise from
+where the top side leaves the top-left corner: the top, the top-right
+corner, the right side, and so on.  A vector of (length corner . point):
+LENGTH along the line down the middle, CORNER true for a curve, and POINT
+a function of 0..1 that returns the point on the outer edge and the one
+on the inner edge (4 values)."
+  (destructuring-bind (top right bottom left) widths
+    (let* ((limit (/ (min w h) 2d0))
+           (corners
+             (loop for k from 0 below 4
+                   for radius in radii
+                   for wh in (list top top bottom bottom)    ; the side across
+                   for wv in (list left right right left)    ; the side up and down
+                   for sx in '(1 -1 -1 1)                    ; inwards
+                   for sy in '(1 1 -1 -1)
+                   for ox in (list x (+ x w) (+ x w) x)      ; the corner of the box
+                   for oy in (list y y (+ y h) (+ y h))
+                   collect (let* ((r (max 0d0 (min (coerce radius 'double-float) limit)))
+                                  (rix (max 0d0 (- r wv))) (riy (max 0d0 (- r wh))))
+                             ;; the outer center and radius, the inner center
+                             ;; and radii, the angle where the curve starts
+                             (vector (+ ox (* sx r)) (+ oy (* sy r)) r
+                                     (+ ox (* sx (+ wv rix))) (+ oy (* sy (+ wh riy)))
+                                     rix riy (* (+ 2 k) (/ pi 2))))))
+           (pieces '()))
+      (labels ((corner-point (c u)
+                 (let* ((angle (+ (svref c 7) (* u (/ pi 2))))
+                        (cos (cos angle)) (sin (sin angle)))
+                   (values (+ (svref c 0) (* (svref c 2) cos)) (+ (svref c 1) (* (svref c 2) sin))
+                           (+ (svref c 3) (* (svref c 5) cos)) (+ (svref c 4) (* (svref c 6) sin)))))
+               (corner-piece (c)
+                 ;; (the middle line is about a quarter of a circle)
+                 (push (list* (* (/ pi 2) (/ (+ (* 2 (svref c 2)) (svref c 5) (svref c 6)) 4))
+                              t
+                              (lambda (u) (corner-point c u)))
+                       pieces))
+               (straight-piece (a b)
+                 (multiple-value-bind (ax ay aix aiy) (corner-point a 1d0)
+                   (multiple-value-bind (bx by bix biy) (corner-point b 0d0)
+                     (push (list* (sqrt (+ (expt (/ (- (+ bx bix) (+ ax aix)) 2) 2)
+                                           (expt (/ (- (+ by biy) (+ ay aiy)) 2) 2)))
+                                  nil
+                                  (lambda (u)
+                                    (values (+ ax (* u (- bx ax))) (+ ay (* u (- by ay)))
+                                            (+ aix (* u (- bix aix))) (+ aiy (* u (- biy aiy))))))
+                           pieces)))))
+        (loop for k from 0 below 4
+              for c = (nth k corners)
+              for next = (nth (mod (1+ k) 4) corners)
+              do (straight-piece c next)
+                 (corner-piece next))
+        (coerce (nreverse pieces) 'simple-vector)))))
+
+(defun closed-dash-gap (length dash gap)
+  "How many dashes of DASH px go round a closed path LENGTH px long, and
+the gap between them (two values), as Chrome: the count that makes the
+gaps nearest GAP.  0 when not one fits."
+  (let* ((fewer (floor length (+ dash gap)))
+         (more (1+ fewer))
+         (more-gap (/ (- length (* more dash)) more)))
+    (if (and (plusp fewer)
+             (or (<= more-gap 0)
+                 (< (abs (- (/ (- length (* fewer dash)) fewer) gap)) (abs (- more-gap gap)))))
+        (values fewer (/ (- length (* fewer dash)) fewer))
+        (if (plusp more-gap) (values more more-gap) (values 0 0d0)))))
+
+(defun rounded-border-dashes (pieces widths style)
+  "Where the dots or the dashes of the border of STYLE go along PIECES
+\(from BORDER-PATH-PIECES): a list of (from to), distances along the line
+down the middle, or of dot centers (round dots); and true when the dots
+are round."
+  (let* ((total (loop for p across pieces sum (first p)))
+         (width (reduce #'max widths))
+         (dotted (eq style :dotted))
+         (thin (< width 3))
+         (dash (cond (dotted width) (thin (* 3 width)) (t (* 2 width))))
+         (gap (cond (dotted width) (thin (* 2 width)) (t width))))
+    (multiple-value-bind (count gap) (closed-dash-gap total dash gap)
+      (cond ((zerop count) (values (list (list 0d0 total)) nil))
+            ((and dotted (not thin))
+             ;; (a dot is centered where a dash would start)
+             (values (loop for i below count collect (* i (+ dash gap))) t))
+            (t
+             (values (loop for i below count
+                           for from = (* i (+ dash gap))
+                           collect (list from (+ from dash)))
+                     nil))))))
+
+(defun border-path-samples (pieces from to)
+  "The points (ox oy ix iy) of PIECES from FROM to TO along them: the ends
+of the pieces between and enough points on the curves."
+  (let ((samples '()) (start 0d0))
+    (loop for p across pieces
+          for length = (first p)
+          for corner = (second p)
+          for point = (cddr p)
+          for end = (+ start length)
+          do (when (and (<= start to) (<= from end))
+               (let ((ta (if (plusp length) (max 0d0 (/ (- from start) length)) 0d0))
+                     (tb (if (plusp length) (min 1d0 (/ (- to start) length)) 1d0))
+                     (steps (if corner 16 1)))
+                 (flet ((add (u)
+                          (push (multiple-value-list (funcall point u)) samples)))
+                   (add ta)
+                   (loop for i from 1 below steps
+                         for u = (/ i (float steps 1d0))
+                         when (< ta u tb) do (add u))
+                   (add tb))))
+             (setf start end))
+    (nreverse samples)))
+
+(defun render-rounded-dashed-border (canvas x y w h widths color style radii)
+  "The border of the box X Y W H with RADII, dotted or dashed (STYLE) in
+COLOR all around: the dots and the dashes along the curves of the corners."
+  (when (and (color-p color) (plusp (color-a color)))
+    (let ((pieces (border-path-pieces x y w h widths radii))
+          (r (color-r color)) (g (color-g color)) (b (color-b color)) (a (color-a color)))
+      (flet ((near (p q) (< (abs (- p q)) 1d-6)))
+        (multiple-value-bind (dashes round) (rounded-border-dashes pieces widths style)
+          (if round
+              ;; round dots as wide as the border, on the middle line
+              (let* ((d (reduce #'max widths)) (radius (/ d 2)))
+                (dolist (at dashes)
+                  (destructuring-bind (ox oy ix iy) (first (border-path-samples pieces at at))
+                    (clairn.platform:canvas-fill-rounded-rect
+                     canvas (- (/ (+ ox ix) 2) radius) (- (/ (+ oy iy) 2) radius) d d
+                     (list radius radius radius radius) r g b a))))
+              (dolist (dash dashes)
+                (let* ((samples (border-path-samples pieces (first dash) (second dash)))
+                       (xs (loop for (ox nil ix) in samples nconc (list ox ix)))
+                       (ys (loop for (nil oy nil iy) in samples nconc (list oy iy))))
+                  (if (and (= (length (remove-duplicates xs :test #'near)) 2)
+                           (= (length (remove-duplicates ys :test #'near)) 2))
+                      ;; a dash on a straight part: a rectangle
+                      (let ((x0 (reduce #'min xs)) (y0 (reduce #'min ys)))
+                        (clairn.platform:canvas-fill-rect
+                         canvas x0 y0 (- (reduce #'max xs) x0) (- (reduce #'max ys) y0)
+                         r g b a))
+                      (clairn.platform:canvas-fill-polygon
+                       canvas
+                       (nconc (loop for (ox oy) in samples nconc (list ox oy))
+                              (loop for (nil nil ix iy) in (reverse samples)
+                                    nconc (list ix iy)))
+                       r g b a))))))))))

@@ -25,6 +25,7 @@
            #:canvas-pop-clip #:canvas-save-png #:canvas-fill-gradient
            #:canvas-fill-gradient-tiles
            #:canvas-fill-rounded-rect #:canvas-push-layer #:canvas-pop-layer #:canvas-fill-mask
+           #:canvas-fill-polygon
            #:canvas-draw-transformed #:canvas-coverage #:canvas-keeps-pixels-p
            #:canvas-start-recording #:canvas-stop-recording #:canvas-replay-recording
            #:make-gpu #:gpu-available-p #:gpu-render-to-canvas #:gpu-render-recording #:gpu-render-offscreen #:gpu-submit-offscreen #:gpu-wait-fence #:gpu-window-p

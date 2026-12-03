@@ -83,3 +83,32 @@
               (loop for x in '(10 16 25 36 46) collect (page-pixel browser x 106)))
     (is-equal #x0000FF (page-pixel browser 1 109))
     (is-equal #xFF0000 (page-pixel browser 4 105))))
+
+(deftest closed-dashes-fit-the-path
+  ;; round a closed path: as many gaps as dashes, the count whose gaps
+  ;; are nearest the wanted one
+  (is-equal '(10 4d0) (multiple-value-list (clairn.paint::closed-dash-gap 100d0 6d0 4d0)))
+  (is-equal 11 (clairn.paint::closed-dash-gap 105d0 6d0 4d0))
+  (is-equal 0 (clairn.paint::closed-dash-gap 10d0 12d0 6d0)))
+
+#-(and clysm (not clysm-native))
+(deftest rounded-dotted-and-dashed-borders
+  ;; the dots and the dashes go round the curves of the corners (not the
+  ;; square corners of the box), starting where the top leaves the
+  ;; top-left corner, as Chrome
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'>
+<div style='width:300px;height:80px;border:2px dashed black;border-radius:18px'></div>
+<div style='width:200px;height:60px;border:6px dotted black;border-radius:30px'></div>")))
+    ;; dashed: nothing at the corner of the box; a dash from x 18; a gap
+    ;; after 6px; a dash on the curve of the top-left corner
+    (is-equal #xFFFFFF (page-pixel browser 1 1))
+    (is-equal #xFFFFFF (page-pixel browser 302 82))
+    (is-equal 0 (page-pixel browser 19 1))
+    (is-equal #xFFFFFF (page-pixel browser 25 1))
+    (is (< (page-pixel browser 12 1) #x808080))
+    ;; dotted: round dots centered on the middle line, the first where
+    ;; the top leaves the corner; none at the corner of the box
+    (is-equal #xFFFFFF (page-pixel browser 1 85))
+    (is-equal 0 (page-pixel browser 30 87))
+    (is-equal #xFFFFFF (page-pixel browser 36 87))))
