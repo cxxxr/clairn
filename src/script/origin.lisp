@@ -147,10 +147,21 @@ OPENER opens: its flags, when they propagate to auxiliary browsing contexts."
 
 ;;; ---- document.domain
 
+(defun origin-domain-document (window)
+  "The document that keeps the domain of the origin of WINDOW: its own, or
+for a document with the origin of the window that made it (about:blank,
+srcdoc), that of the maker, since the two share one origin."
+  (let* ((document (window-document window))
+         (plist (node-plist document))
+         (creator (getf plist :creator-document))
+         (key (window-origin-key window)))
+    (if (and creator (stringp key) (equal key (getf plist :creator-key)))
+        creator
+        document)))
+
 (defun origin-domain (window)
-  "The domain of the origin of WINDOW's document, which document.domain
-set, or NIL."
-  (getf (node-plist (window-document window)) :origin-domain))
+  "The domain of the origin of WINDOW, which document.domain set, or NIL."
+  (getf (node-plist (origin-domain-document window)) :origin-domain))
 
 (defun origin-host (window)
   "The host of the origin of WINDOW (NIL when it is opaque)."
@@ -203,7 +214,7 @@ set, or NIL."
     (unless (registrable-domain-suffix-p value effective)
       (dom-throw "SecurityError" "Failed to set the 'domain' property on 'Document': '~A' is not a suffix of '~A'." value effective))
     (unless (origin-keyed-p window)
-      (setf (getf (node-plist (window-document window)) :origin-domain)
+      (setf (getf (node-plist (origin-domain-document window)) :origin-domain)
             (parse-domain-string value)))))
 
 (defun origin-scheme (window)

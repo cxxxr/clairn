@@ -124,11 +124,23 @@ scheduled for its frame tree, at the next 16 ms from its time origin."
 (defun current-url (&optional (window *window*))
   (or (window-url window) (document-url (window-document window))))
 
+(defun origin-url (window)
+  "The URL that the origin of WINDOW comes from: that of its document when
+it is an about: document with the origin of its maker (the initial
+about:blank of a popup stays while its navigation is pending, or ends
+with a 204), else CURRENT-URL."
+  (let* ((document (window-document window))
+         (url (document-url document)))
+    (if (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+             (getf (node-plist document) :creator-origin))
+        url
+        (current-url window))))
+
 (defun window-origin (&optional (window *window*))
   "The serialized origin of WINDOW: that of its URL, or for a frame from
 srcdoc or about:blank, that of the window that made it; \"null\" for a
 document sandboxed without allow-same-origin."
-  (let ((url (current-url window)))
+  (let ((url (origin-url window)))
     (cond ((sandboxed-p :origin window) "null")
           ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
            (clairn.url:url-origin url))
@@ -145,7 +157,7 @@ for an opaque origin, the document that has it (EQUAL compares them)."
   (let ((document (window-document window)))
     (or (getf (node-plist document) :origin-key)
         (setf (getf (node-plist document) :origin-key)
-              (let ((url (current-url window))
+              (let ((url (origin-url window))
                     (plist (node-plist document)))
                 (cond ((member :origin (getf plist :sandbox-flags)) document)
                       ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
@@ -1174,7 +1186,8 @@ list of (serialized origin . origin key), from the parent up."
         (setf (document-url document) (clairn.url:parse-url "about:blank")
               (getf (node-plist document) :fallback-base) (document-base (window-document *window*))
               (getf (node-plist document) :creator-origin) (window-origin *window*)
-              (getf (node-plist document) :creator-key) (window-origin-key *window*))
+              (getf (node-plist document) :creator-key) (window-origin-key *window*)
+              (getf (node-plist document) :creator-document) (origin-domain-document *window*))
         (let ((window (make-frame-window element document)))
           (setf (window-ready-state window) "complete")
           window))))
@@ -1229,7 +1242,8 @@ response (its Content-Security-Policy sandbox, Origin-Agent-Cluster)."
                    (setf (getf (node-plist document) :fallback-base)
                          (document-base (window-document parent))
                          (getf (node-plist document) :creator-origin) (window-origin parent)
-                         (getf (node-plist document) :creator-key) (window-origin-key parent))
+                         (getf (node-plist document) :creator-key) (window-origin-key parent)
+                         (getf (node-plist document) :creator-document) (origin-domain-document parent))
                    (make-frame-window element document headers))))
     (when (and history old-entry)
       ;; (before its scripts run: their pushState comes after)
@@ -1333,7 +1347,8 @@ or :replace, the document loaded goes into the session history."
          (setf (document-url document) (clairn.url:parse-url "about:blank")
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
                (getf (node-plist document) :creator-origin) (window-origin parent)
-               (getf (node-plist document) :creator-key) (window-origin-key parent))
+               (getf (node-plist document) :creator-key) (window-origin-key parent)
+               (getf (node-plist document) :creator-document) (origin-domain-document parent))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
        (if initial
            (fire-frame-load element)

@@ -858,11 +858,11 @@ test window for the URL and pushes it on the list in the cons OPENED."
 
 (deftest same-origin-domain-follows-document-domain
   ;; a window of the same origin that set document.domain is of another
-  ;; origin-domain until the other sets it too (#298)
+  ;; origin-domain until the other sets it too; a srcdoc or about:blank
+  ;; frame shares the origin of its parent, and with it the domain (#298)
   (js-all "<!doctype html><body><iframe id=f srcdoc=x></iframe>"
     "f.contentDocument.body.textContent" "x"
-    "document.domain = 'example.com'; try { f.contentWindow.document; 'no' } catch (e) { e.name }" "SecurityError"
-    "String(f.contentDocument)" "null"))
+    "document.domain = 'example.com'; f.contentDocument.domain" "example.com"))
 
 (deftest origin-agent-cluster-is-kept-for-the-group
   ;; (HTML) Origin-Agent-Cluster: ?1 makes the origin origin-keyed in the
