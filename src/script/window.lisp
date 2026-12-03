@@ -1106,12 +1106,15 @@ one: the joint session history is told, with the entry before."
 now, goes into the session history: HISTORY (:push, :replace or NIL, none)
 as asked; as HTML, a frame that shows its initial about:blank is replaced;
 as Chrome, so is one whose document has not finished its load event (and
-pageshow), unless the user just did something."
+pageshow), unless the user just did something or it follows a link (a
+click, also a script's: LocalFrame::NavigationShouldReplaceCurrentHistoryEntry
+leaves out kAnchorClick; WPT joint-session-history-only-fully-active)."
   (let ((old (getf (node-plist element) :content-window)))
     (cond ((or (null history) (null old) (window-closed old)) nil)
           ((or (string= (clairn.url:url-string (document-url (window-document old)))
                         "about:blank")
                (and (not (wdata :load-event-finished old))
+                    (not *following-hyperlink*)
                     (not (user-activation-p old))))
            :replace)
           (t history))))

@@ -331,9 +331,15 @@ implies noopener unless rel=opener."
                      (not (member "opener" rel :test #'string=))))
             noreferrer)))
 
+(defvar *following-hyperlink* nil
+  "True while a link is followed (FOLLOW-HYPERLINK): as Chrome, a frame that
+navigates by a link before its load event ends is not replaced
+(FRAME-NAVIGATION-HISTORY).")
+
 (defun follow-hyperlink (element url &key user-new-context)
   "Follow the link ELEMENT (a or area) to URL (resolved), in its target."
-  (let ((target (element-target element)))
+  (let ((target (element-target element))
+        (*following-hyperlink* t))
     (multiple-value-bind (noopener noreferrer) (link-open-flags element target)
       (navigate-target *window* target url
                        :noopener noopener :noreferrer noreferrer

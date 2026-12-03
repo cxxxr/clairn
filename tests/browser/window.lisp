@@ -2766,7 +2766,8 @@ String(n)"))))
 (deftest a-frame-navigation-before-its-load-replaces
   ;; as Chrome (#277): a frame that navigates itself before its load event
   ;; and pageshow end (while it is parsed, in onload) replaces its entry;
-  ;; once they ended (a timer), it adds one
+  ;; once they ended (a timer), it adds one; a link followed (also by a
+  ;; script's click) adds one (#296)
   (flet ((run (script)
            (let ((browser (open-test-browser
                            (format nil "<iframe id=f src=\"data:text/html,<p>A</p><script>~A</script>\"></iframe>"
@@ -2775,7 +2776,8 @@ String(n)"))))
                      (browser-js browser "history.length")))))
     (is-equal "S 1" (run "location.href = 'data:text/html,S'"))
     (is-equal "S 1" (run "onload = () => location.href = 'data:text/html,S'"))
-    (is-equal "S 2" (run "onload = () => setTimeout(() => location.href = 'data:text/html,S', 10)"))))
+    (is-equal "S 2" (run "onload = () => setTimeout(() => location.href = 'data:text/html,S', 10)"))
+    (is-equal "S 2" (run "onload = () => { const a = document.createElement('a'); a.href = 'data:text/html,S'; document.body.append(a); a.click() }"))))
 
 #-(and clysm (not clysm-native))
 (deftest frame-in-a-frame-navigation-is-in-the-session-history
