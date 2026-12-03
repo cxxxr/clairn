@@ -1,4 +1,4 @@
-;;;; A project of an application of clysm's ui (bin/clairn-ui): its system
+;;;; A project of an application of clysm's ui (bin/stele): its system
 ;;;; of ASDF and its settings, read the same way to run it on SBCL
 ;;;; (dev.lisp) and to build it natively.
 ;;;;
@@ -6,7 +6,7 @@
 ;;;; clysm-ui, whose :ENTRY-POINT ("package:function") mounts the
 ;;;; application (UI:DISPLAY of its interface) and whose static files of
 ;;;; type "css" are its style sheets, in their order.  An optional file
-;;;; clairn-ui.sexp holds a plist of the window's settings:
+;;;; stele.sexp holds a plist of the window's settings:
 ;;;;   (:title "Notes" :width 1100 :height 720)
 ;;;; and :app-id, the name of the program for the desktop (the class of its
 ;;;; windows; scripts/ui-package's NAME) when it is not the name of the
@@ -35,7 +35,7 @@
   directory      ; pathname of the directory
   asd            ; pathname of the .asd
   system         ; name of the system (a string)
-  (settings '())) ; plist of clairn-ui.sexp
+  (settings '())) ; plist of stele.sexp
 
 (defun directory-pathname (namestring)
   (let ((path (pathname namestring)))
@@ -46,8 +46,10 @@
         path)))
 
 (defun read-settings (directory)
-  (let ((path (merge-pathnames "clairn-ui.sexp" directory)))
-    (if (probe-file path)
+  ;; (clairn-ui.sexp: a project made before the command was named stele)
+  (let ((path (find-if #'probe-file (list (merge-pathnames "stele.sexp" directory)
+                                          (merge-pathnames "clairn-ui.sexp" directory)))))
+    (if path
         (with-open-file (in path :external-format :utf-8)
           (let* ((*read-eval* nil)
                  (settings (read in nil '())))
@@ -69,7 +71,7 @@ the only .asd there), loaded into ASDF."
                          (project-error "no system ~A: no ~A.asd in ~A, and ASDF does not find it"
                                         system system (namestring directory))))
                     ((null asds)
-                     (project-error "no .asd in ~A (make a project with: clairn-ui new NAME)"
+                     (project-error "no .asd in ~A (make a project with: stele new NAME)"
                                     (namestring directory)))
                     ((rest asds)
                      (project-error "~D .asd files in ~A: choose one with --system NAME"
@@ -121,7 +123,7 @@ its system of type css, in their order."
           collect path))
 
 (defun project-source-files (project)
-  "The .asd and the Lisp files of the system (what bin/clairn-ui run --watch watches)."
+  "The .asd and the Lisp files of the system (what bin/stele run --watch watches)."
   (cons (project-asd project)
         (mapcar #'asdf:component-pathname (components project 'asdf:cl-source-file))))
 
@@ -133,7 +135,7 @@ calls the entry point."
     (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
       (with-standard-io-syntax
         (let ((*print-readably* nil) (*print-case* :downcase))
-          (format out ";;;; Written by bin/clairn-ui build: the last file of ~A.~%~%"
+          (format out ";;;; Written by bin/stele build: the last file of ~A.~%~%"
                   (project-system project))
           (format out "(clairn-ui/window:install-sheets~{ ~S~})~%~%"
                   (mapcar #'namestring (project-css-files project)))
@@ -157,7 +159,7 @@ calls the entry point."
     (write-char #\' out)))
 
 (defun build-main ()
-  "For the build (bin/clairn-ui): the project in $CLAIRN_UI_DIR (the system
+  "For the build (bin/stele): the project in $CLAIRN_UI_DIR (the system
 $CLAIRN_UI_SYSTEM, if not empty); write $CLAIRN_UI_OUT/start.lisp and print
 the settings for the shell."
   (flet ((env (name) (let ((value (sb-ext:posix-getenv name)))
@@ -173,8 +175,8 @@ the settings for the shell."
                   (shell-quote (project-title project))
                   (shell-quote (namestring (project-directory project))))
           (unless (project-entry project)
-            (format *error-output* "clairn-ui: warning: ~A has no :entry-point; its files must mount the application when they are loaded~%"
+            (format *error-output* "stele: warning: ~A has no :entry-point; its files must mount the application when they are loaded~%"
                     (project-system project))))
       (error (e)
-        (format *error-output* "clairn-ui: ~A~%" e)
+        (format *error-output* "stele: ~A~%" e)
         (sb-ext:exit :code 1)))))

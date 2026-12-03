@@ -266,7 +266,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   プログラムの横に `../lib/NAME/` があればそれを `LD_LIBRARY_PATH` の先頭に置いて自分を実行し直す
   (glibc は `LD_LIBRARY_PATH` を起動のときにしか読まない)。子のプロセスには元の値を戻す。
   古いランタイムのプログラムには `AppRun` が `LD_LIBRARY_PATH` を与える。
-- **リソース。** `clairn-ui/window:resource-directory` は `$CLAIRN_UI_RESOURCES` か
+- **リソース。** `clairn-ui/window:resource-directory` は `$STELE_RESOURCES` か
   `PREFIX/share/NAME/`(プログラムの位置から求める。作業ディレクトリによらない)。アプリのページの
   URL はこのディレクトリの `file://` で、アプリのスタイルシートもこの URL で読むので、
   `url(logo.png)` や `<img src="logo.png">` が届く。
@@ -342,7 +342,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   `SDL_EVENT_WINDOW_MOVED` の位置、X11 は見せたあとの `SDL_GetWindowPosition`)を見て、こちらで向きを変えて
   置き直す(右に入らないメニューの中のメニューは左に、下に入らない右クリックのメニューは点の上に、
   バーのメニューは見出しの上に)。軸ごとに 1 回だけ。GNOME の Wayland と XWayland(`SDL_VIDEO_DRIVER=x11`)で確かめた。
-- **ポップアップを作れないとき**(ウィンドウなし、失敗、`CLAIRN_UI_MENUS=page`)は、同じコンポーネントを主のページの
+- **ポップアップを作れないとき**(ウィンドウなし、失敗、`STELE_MENUS=page`)は、同じコンポーネントを主のページの
   `.ui-native-menu-layer` に重ねて描き、向きを変えるのもページの大きさで決める。テストはこの道を通る。
 - **標準のメニュー**: Edit はページにキー(Ctrl+Z など)として送り、View のズームはすべてのウィンドウの BROWSER の倍率を
   変える。ページが取らなかったキー(Ctrl+Q、Ctrl+0 など)は `embedder` の `key-fn` で受ける。
@@ -423,14 +423,14 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   テストは `scripts/test-native clairn/ui-backend-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
 - ページ向けに書いた `ui` のプログラム(`"#app"` に mount するもの)をそのままネイティブ版にする:
   `scripts/ui-build OUT TITLE CSS FILE...`(`ui-backend/install.lisp` がプログラムの前に application を作る)。
-  実行をまたぐテキストは `$CLAIRN_UI_DATA`(既定 `~/.local/share/clairn-ui/`)のファイル。
-- アプリを作る人のコマンド `bin/clairn-ui`(どのディレクトリからも使える。clysm は `$CLYSM`、既定 `~/src/clysm`)。
+  実行をまたぐテキストは `$STELE_DATA`(既定 `~/.local/share/clairn-ui/`)のファイル。
+- アプリを作る人のコマンド `bin/stele`(どのディレクトリからも使える。clysm は `$CLYSM`、既定 `~/src/clysm`)。
   プロジェクトは ASDF のシステム 1 つ(`:entry-point` が `display` する関数、CSS は `:static-file`、
-  ウィンドウの題と大きさは任意の `clairn-ui.sexp`)。
+  ウィンドウの題と大きさは任意の `stele.sexp`)。
   - `new NAME [DIR]`: ひな形(`ui-backend/template/`。メニューとコマンド、一覧、テキスト、ステータスバー)。
   - `run [--watch] [--swank PORT]`: SBCL で動かす(`ui-backend/dev.lisp`)。CSS は保存すると読み直す。
     `--watch` は Lisp のファイルを ASDF で読み直して描き直す。コンパイルの誤りはファイル、フォーム、
-    メッセージを出し、ウィンドウは前のコードのまま。`--swank` の評価(`clairn-ui eval FORM` も)は
+    メッセージを出し、ウィンドウは前のコードのまま。`--swank` の評価(`stele eval FORM` も)は
     ウィンドウのスレッドを止めて行い、終わると描き直す。`define-interface` の配置を変えたら
     `(clairn-ui/dev:restart-application)`。
   - `build [-O LEVEL] [-o OUT]`: `clysm build --target native`(`flock /tmp/clairn-native.lock`)。

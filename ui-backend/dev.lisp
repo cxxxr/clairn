@@ -1,8 +1,8 @@
-;;;; Developing an application of clysm's ui on SBCL (bin/clairn-ui run):
+;;;; Developing an application of clysm's ui on SBCL (bin/stele run):
 ;;;; the application's system is loaded with ASDF and its window opened;
 ;;;; its style sheets are read again when they are saved; with --watch its
 ;;;; Lisp files are compiled and loaded again when they are saved, and with
-;;;; --swank PORT a Swank server (SLIME, `bin/clairn-ui eval`) changes the
+;;;; --swank PORT a Swank server (SLIME, `bin/stele eval`) changes the
 ;;;; running application.  After each reload or evaluation every component
 ;;;; is rendered again (UI:REFRESH).
 ;;;;
@@ -14,7 +14,7 @@
 ;;;; printed with its file and the window goes on with the code it had.
 ;;;;
 ;;;; Not part of the system clairn/ui-backend (SBCL only, never in a
-;;;; native program): bin/clairn-ui loads it after scripts/ui-sbcl.lisp.
+;;;; native program): bin/stele loads it after scripts/ui-sbcl.lisp.
 
 (defpackage :clairn-ui/dev
   (:use :cl)
@@ -33,7 +33,7 @@
 
 (defun say (control &rest args)
   (fresh-line *error-output*)
-  (format *error-output* "clairn-ui: ~?~%" control args)
+  (format *error-output* "stele: ~?~%" control args)
   (finish-output *error-output*))
 
 (defun application ()
@@ -264,7 +264,7 @@ Others (completion, documentation) run as ever.")
     (let ((*standard-output* (make-broadcast-stream)))
       (funcall (find-symbol "QUICKLOAD" "QL") :swank :silent t)))
   (let ((eval-for-emacs (find-symbol "EVAL-FOR-EMACS" "SWANK")))
-    (sb-int:encapsulate eval-for-emacs 'clairn-ui
+    (sb-int:encapsulate eval-for-emacs 'stele
                         (lambda (function form &rest args)
                           (if (and (consp form) (symbolp (first form))
                                    (member (symbol-name (first form)) *evaluating-requests*
@@ -273,9 +273,9 @@ Others (completion, documentation) run as ever.")
                               (apply function form args)))))
   (let ((*standard-output* (make-broadcast-stream)))
     (funcall (find-symbol "CREATE-SERVER" "SWANK") :port port :dont-close t))
-  (say "Swank on port ~D (M-x slime-connect, or bin/clairn-ui eval FORM)" port))
+  (say "Swank on port ~D (M-x slime-connect, or bin/stele eval FORM)" port))
 
-;;; ---- `bin/clairn-ui eval`
+;;; ---- `bin/stele eval`
 
 (defun application-package ()
   "The package of the entry point, else CL-USER."

@@ -279,7 +279,7 @@ read as UTF-8."
   (let ((slash (position #\/ path :from-end t)))
     (and slash (subseq path 0 (1+ slash)))))
 
-(defun add-recent-document (path &key (file (recent-file)) (application "clairn-ui") exec)
+(defun add-recent-document (path &key (file (recent-file)) (application "stele") exec)
   "Add the file PATH (absolute) to the recent documents of the desktop, in
 FILE: opened by APPLICATION (the name of the program: the class of its
 windows), with the command EXEC.  True when FILE was written."

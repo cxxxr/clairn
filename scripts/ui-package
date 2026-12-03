@@ -444,7 +444,7 @@ This puts `bin/{args.name}`, `lib/{args.name}/`, {"`share/" + args.name + "/`, "
 
 {"The program finds `usr/lib/" + args.name + "/` itself (clysm's runtime)." if finds_libs else
  "This program was built with a clysm whose runtime does not look for `usr/lib/" + args.name + "/`: run it with AppRun, which sets LD_LIBRARY_PATH."}
-Settings of the program are kept in `~/.local/share/clairn-ui/` (`$CLAIRN_UI_DATA`).
+Settings of the program are kept in `~/.local/share/clairn-ui/` (`$STELE_DATA`).
 """
     write(os.path.join(app, "README.md"), readme)
 

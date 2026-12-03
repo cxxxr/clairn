@@ -1,6 +1,6 @@
 /* The look of __NAME__: ui.css's custom properties (--ui-*) set the theme,
    and the classes of the panes (:class "...") style single panes.  Saved
-   while `clairn-ui run` runs, this file is applied at once. */
+   while `stele run` runs, this file is applied at once. */
 :root {
   --ui-accent: light-dark(#2f6f5e, #7fd1b9);
   --ui-accent-fg: light-dark(#ffffff, #0b2a22);

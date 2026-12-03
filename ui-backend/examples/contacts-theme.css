@@ -2,7 +2,7 @@
    (~/src/clysm/examples/contacts), with CSS only: the custom properties of
    ui.css, and a few rules of its own.  Given at run time:
 
-     CLAIRN_UI_CSS=ui-backend/examples/contacts-theme.css build/contacts
+     STELE_CSS=ui-backend/examples/contacts-theme.css build/contacts
 
    (the window takes the file again when it is saved). */
 

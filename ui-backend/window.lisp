@@ -150,13 +150,13 @@ program that are open (UI:DISPLAY :WINDOW :SYSTEM), oldest first."
 ;;; src/platform/sbcl-font.lisp).  The page of the application has that
 ;;; directory as its URL, so <img src="logo.png"> and url(logo.png) in the
 ;;; program's style sheets are files there, wherever the program is run
-;;; from.  CLAIRN_UI_RESOURCES names the directory in place of it (while the
+;;; from.  STELE_RESOURCES names the directory in place of it (while the
 ;;; program is developed: scripts/ui-sbcl, or a build not yet packaged).
 
 (defun resource-directory ()
   "The directory of the program's resources, a string ending in /, or NIL
 when there is none."
-  (let ((given (clairn.platform:getenv "CLAIRN_UI_RESOURCES")))
+  (let ((given (clairn.platform:getenv "STELE_RESOURCES")))
     (if (and given (plusp (length given)))
         (if (clairn.util:string-suffix-p "/" given) given (clairn.util:concat given "/"))
         (let* ((file (clairn.platform:program-file))
@@ -506,7 +506,7 @@ closed.  The APPLICATION."
       (read-sequence octets in)
       (clairn.encoding:decode-utf8 octets))))
 
-;;; The user's style sheets: CLAIRN_UI_CSS names CSS files (separated by
+;;; The user's style sheets: STELE_CSS names CSS files (separated by
 ;;; colons), read when the program starts, after its own sheets (they
 ;;; override them), and read again when one is saved: the look of an
 ;;; application is changed as it runs.
@@ -515,13 +515,13 @@ closed.  The APPLICATION."
 
 (defvar *watched-css-files* '()
   "Paths of style sheets read like the user's, before them (and watched the
-same way): the application's own while it is developed (bin/clairn-ui run).")
+same way): the application's own while it is developed (bin/stele run).")
 
 (defun user-css-paths ()
   (append *watched-css-files* (env-css-paths)))
 
 (defun env-css-paths ()
-  (let ((value (clairn.platform:getenv "CLAIRN_UI_CSS")) (paths '()) (start 0))
+  (let ((value (clairn.platform:getenv "STELE_CSS")) (paths '()) (start 0))
     (when (and value (plusp (length value)))
       (loop for end = (or (position #\: value :start start) (length value))
             do (when (> end start) (push (subseq value start end) paths))
@@ -556,7 +556,7 @@ same way): the application's own while it is developed (bin/clairn-ui run).")
 
 (defun install-watched-sheets ()
   "Give the application of the program (INSTALL-APPLICATION) the style
-sheets of *WATCHED-CSS-FILES* and CLAIRN_UI_CSS, read again when one is saved."
+sheets of *WATCHED-CSS-FILES* and STELE_CSS, read again when one is saved."
   (set-sheets-with-user-css (install-application) '()))
 
 (defmacro install-sheets (&rest css-files)
@@ -574,7 +574,7 @@ style sheets, read when this form is compiled.  MAIN: a form evaluated in
 place of opening the window (a measurement, a test).  START: a form whose
 value, a function of no arguments, mounts the program once the window is
 open (as RUN-APPLICATION's START; a program built from a system with an
-entry point, bin/clairn-ui build), else NIL (the program mounted itself)."
+entry point, bin/stele build), else NIL (the program mounted itself)."
   `(progn
      ,@(when css-files
          `((set-application-sheets (install-application)

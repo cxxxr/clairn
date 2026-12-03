@@ -9,7 +9,7 @@
 ;;;;   scripts/ui-build build/menus "Menus" ui-backend/examples/menus.css \
 ;;;;     ui-backend/examples/menus.lisp
 ;;;;
-;;;; CLAIRN_UI_MENUS=page shows the menus in the window instead (as where
+;;;; STELE_MENUS=page shows the menus in the window instead (as where
 ;;;; there are no popup windows).
 
 (defpackage :clairn-ui/menus-example

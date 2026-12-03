@@ -121,7 +121,7 @@ scroll は開いたパレットの一覧を 400px ずつ下へ(新しく追加�
     すでに並べた部分の内側にある部分は飛ばすようにした。
   - **選択範囲の判定:** 選択範囲が項目と重なるかを、項目ごとに兄弟の位置を数えて比べていた(2,000 × 2,000)。
     選択範囲がつぶれているときは、始点の祖先の表で調べるようにした。
-- 実物のエディタ(`CLAIRN_BENCH_REPEAT=7 SDL_VIDEO_DRIVER=offscreen CLAIRN_UI_CSS=... scripts/ui-sbcl --main '(clairn-ui/bench:run)' ...`)では次のとおり(中央値、ms)。
+- 実物のエディタ(`CLAIRN_BENCH_REPEAT=7 SDL_VIDEO_DRIVER=offscreen STELE_CSS=... scripts/ui-sbcl --main '(clairn-ui/bench:run)' ...`)では次のとおり(中央値、ms)。
 
 | フレーム | なし | 19.5px | 24px |
 | --- | --- | --- | --- |

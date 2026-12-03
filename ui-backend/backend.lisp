@@ -555,17 +555,17 @@ again when the window opens.)"
   "The name of the program for the desktop, or NIL: the class of its windows
 \(the app_id of Wayland, WM_CLASS on X11), which the desktop matches with
 its .desktop file (scripts/ui-package: NAME.desktop, StartupWMClass=NAME),
-and the application of its recent documents.  bin/clairn-ui run sets it to
-the project's (:app-id of clairn-ui.sexp, else the name of its system).")
+and the application of its recent documents.  bin/stele run sets it to
+the project's (:app-id of stele.sexp, else the name of its system).")
 
 (defun application-id ()
   "*APPLICATION-ID*, else the name of the executable (not sbcl's), else
-\"clairn-ui\"."
+\"stele\"."
   (or *application-id*
       (let* ((file (clairn.platform:program-file))
              (name (and file (subseq file (1+ (or (position #\/ file :from-end t) -1))))))
         (and name (plusp (length name)) (not (string= name "sbcl")) name))
-      "clairn-ui"))
+      "stele"))
 
 (defvar *message-box-function* 'clairn.platform:show-message-box
   "The function that shows a message box of the system, with the arguments
@@ -656,7 +656,7 @@ application installed."
            (ui:with-error-dialog (funcall action))))))))
 
 ;;; ---- texts kept between runs and the files of the application's data
-;;; (UI:USER-DATA-FILE): files of the data directory ($CLAIRN_UI_DATA, else
+;;; (UI:USER-DATA-FILE): files of the data directory ($STELE_DATA, else
 ;;; $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
 
 (defvar *data-directory* nil
@@ -664,7 +664,7 @@ application installed."
 
 (defun data-directory ()
   "The directory of the application's data, a string ending in /, or NIL."
-  (let ((given (or *data-directory* (clairn.platform:getenv "CLAIRN_UI_DATA")))
+  (let ((given (or *data-directory* (clairn.platform:getenv "STELE_DATA")))
         (xdg (clairn.platform:getenv "XDG_DATA_HOME"))
         (home (clairn.platform:getenv "HOME")))
     (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))

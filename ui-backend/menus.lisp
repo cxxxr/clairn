@@ -23,7 +23,7 @@
 ;;;; primary is the main window's, as a window of the system), shown in a
 ;;;; popup window of its size; the popup of a menu inside a menu is a popup
 ;;;; of that popup.  Where there are no popup windows (SDL's offscreen
-;;;; driver, tests without a window, a failure, or CLAIRN_UI_MENUS=page) the
+;;;; driver, tests without a window, a failure, or STELE_MENUS=page) the
 ;;;; same menu is an element in the page of the window, where the popup
 ;;;; would have been.  The menus of UI:POPUP-MENU (right clicks, the menus
 ;;;; of presentations) are shown the same way (UI:DISPLAY-POPUP-MENU).
@@ -370,7 +370,7 @@ that an application sets (on :root, or on the element of its interface).")
 
 (defun popups-possible-p (state owner)
   (and (not (state-no-popups state))
-       (not (equal (clairn.platform:getenv "CLAIRN_UI_MENUS") "page"))
+       (not (equal (clairn.platform:getenv "STELE_MENUS") "page"))
        (backend-platform-window (application-backend owner))
        t))
 

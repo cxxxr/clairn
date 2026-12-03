@@ -1,6 +1,6 @@
 ;;;; __NAME__.asd — __NAME__, a desktop application written with clysm's ui
-;;;; and drawn by Clairn (run it with `clairn-ui run`, build it with
-;;;; `clairn-ui build`).
+;;;; and drawn by Clairn (run it with `stele run`, build it with
+;;;; `stele build`).
 
 (defsystem "__NAME__"
   :description "__NAME__: a list of items and an editor."
@@ -12,6 +12,6 @@
                 :serial t
                 :components ((:file "package")
                              (:file "main")))
-               ;; the style sheets, in order (read again when saved, under `clairn-ui run`)
+               ;; the style sheets, in order (read again when saved, under `stele run`)
                (:module "css"
                 :components ((:static-file "app.css")))))
