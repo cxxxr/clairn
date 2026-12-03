@@ -476,12 +476,15 @@ closed.  The APPLICATION."
                 :quit
                 (and changed t))))))
      :title title :width width :height height :confirm-close t)
+    ;; (what polled was for this window: another one, opened by the same
+    ;; program from a REPL (stele/dev:run), starts without it)
+    (setf *pollers* '())
     (when application (write-frame-log application))
     application))
 
 ;;; ---- a program written for a page
 ;;;
-;;; A program of clysm's ui written for a page mounts its interface when it
+;;; A program of Stele's framework written for a page mounts its interface when it
 ;;; is loaded (its toplevel forms), into "#app".  Built natively with this
 ;;; backend, the system clairn/stele makes an application when the
 ;;; program starts, before those forms, and makes its backend UI:*BACKEND*;
@@ -493,8 +496,12 @@ closed.  The APPLICATION."
   "The application of the program (INSTALL-APPLICATION), or NIL.")
 
 (defun install-application (&key (width 1024) (height 768))
-  "Make the application of the program and its backend UI:*BACKEND*.  The application."
-  (or *installed-application*
+  "Make the application of the program and its backend STELE/UI:*BACKEND*,
+unless it is made and has not ended (its window closed: a REPL opens
+another, stele/dev:run).  The application."
+  (or (and *installed-application*
+           (not (backend-ended (application-backend *installed-application*)))
+           *installed-application*)
       (let ((application (make-application :width width :height height)))
         (setf *installed-application* application
               stele/ui:*backend* (application-backend application))
