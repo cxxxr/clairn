@@ -207,6 +207,11 @@ two frames; then render again."
 \(after its interface's definition changed: new panes or layouts).  Its
 state in global variables stays."
   (call-on-ui (lambda ()
+                ;; (the other windows of the system close: the entry point
+                ;; opens them again if it opens them)
+                (dolist (interface (copy-list ui:*interfaces*))
+                  (when (ui:interface-system-window interface)
+                    (ui:quit-interface interface :force t)))
                 (dolist (root (copy-list ui::*roots*))
                   (ui:unmount root))
                 (start))))

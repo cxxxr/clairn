@@ -2,54 +2,184 @@
 
 (in-package :clairn.platform)
 
-(defvar *window* nil "The SDL_Window, while RUN-WINDOW runs.")
+;;; Several windows: RUN-WINDOW opens the main one and runs the loop of the
+;;; events; while it runs, OPEN-WINDOW opens others (and popups of a window,
+;;; at a place relative to it).  Each is an OS-WINDOW with its handler and
+;;; its canvas; the events of SDL go to the window their windowID names.
+;;; The functions that change a window (SET-WINDOW-TITLE...) take it as an
+;;; optional argument: by default the window whose handler runs, else the
+;;; main one.  Closing the main window ends RUN-WINDOW.
+
+(defvar *window* nil "The SDL_Window of the main window, while RUN-WINDOW runs.")
+
+(defstruct (os-window (:constructor %make-os-window))
+  (sdl nil)            ; the SDL_Window (NIL once closed)
+  (id 0)               ; its SDL_WindowID, which the events name
+  (handler nil)        ; (funcall handler event canvas)
+  (canvas nil)
+  (shown nil)          ; with the GPU: the recording it shows
+  (confirm-close nil)  ; true: its close button gives (:close-requested)
+  (parent nil)         ; the OS-WINDOW it is a popup of, or stays above
+  (popup nil)          ; NIL, :MENU or :TOOLTIP
+  (position nil)       ; (x . y) on the screen where it opens, or NIL: centred
+  (state :new)         ; :NEW (until it had (:init)), :OPEN, :CLOSING, :CLOSED
+  (events '()))        ; events posted to it (POST-WINDOW-EVENT), oldest first
+
+(defvar *os-windows* '() "The OS-WINDOWs that are open, the main one first.")
+(defvar *main-window* nil "The OS-WINDOW of RUN-WINDOW, while it runs.")
+(defvar *current-window* nil "The OS-WINDOW whose handler runs.")
+(defvar *focused-window* nil "The OS-WINDOW that has the keyboard, or NIL.")
+(defvar *gpu-windows* nil "True when the windows draw with the GPU (CLAIRN_GPU=1).")
+
+(defun main-window ()
+  "The main window (an OS-WINDOW) while RUN-WINDOW runs, else NIL."
+  *main-window*)
+
+(defun current-window ()
+  "The window whose handler runs (an OS-WINDOW), else the main one, else NIL."
+  (or *current-window* *main-window*))
+
+(defun focused-window ()
+  "The window that has the keyboard (an OS-WINDOW), or NIL."
+  (and *focused-window* (member *focused-window* *os-windows*) *focused-window*))
+
+(defun window-sdl (window)
+  "The SDL_Window of WINDOW (an OS-WINDOW; NIL: CURRENT-WINDOW), or NIL."
+  (let ((window (or window (current-window))))
+    (and window (os-window-sdl window))))
 
 (defvar *tick-at* nil "Internal real time at which the handler wants a (:tick) event.")
 
 (defun schedule-tick (delay-ms)
-  "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
+  "Have the windows' handlers called with (:tick) in DELAY-MS (or earlier)."
   (let ((at (+ (get-internal-real-time)
                (floor (* (max 0 delay-ms) internal-time-units-per-second) 1000))))
     (when (or (null *tick-at*) (< at *tick-at*))
       (setf *tick-at* at))))
 
-(defun set-window-title (title)
-  (when *window*
-    (cffi:with-foreign-string (p title :encoding :utf-8)
-      (cffi:foreign-funcall "SDL_SetWindowTitle" :pointer *window* :pointer p :uint8))))
+(defun set-window-title (title &optional window)
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:with-foreign-string (p title :encoding :utf-8)
+        (cffi:foreign-funcall "SDL_SetWindowTitle" :pointer sdl :pointer p :uint8)))))
 
 (defun window-open-p ()
   "True while RUN-WINDOW runs."
-  (and *window* t))
+  (and *main-window* t))
 
-(defun set-window-size (width height)
-  "Make the window (while RUN-WINDOW runs) WIDTH x HEIGHT."
-  (when *window*
-    (cffi:foreign-funcall "SDL_SetWindowSize" :pointer *window* :int width :int height :uint8)))
+(defun set-window-size (width height &optional window)
+  "Make WINDOW (by default the current one) WIDTH x HEIGHT."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:foreign-funcall "SDL_SetWindowSize" :pointer sdl :int width :int height :uint8))))
 
-(defun set-window-minimum-size (width height)
-  "The user cannot make the window smaller than WIDTH x HEIGHT (0: no limit)."
-  (when *window*
-    (cffi:foreign-funcall "SDL_SetWindowMinimumSize" :pointer *window*
-                                                     :int width :int height :uint8)))
+(defun set-window-minimum-size (width height &optional window)
+  "The user cannot make WINDOW smaller than WIDTH x HEIGHT (0: no limit)."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:foreign-funcall "SDL_SetWindowMinimumSize" :pointer sdl
+                                                       :int width :int height :uint8))))
 
-(defun set-window-icon (octets)
-  "Make the image file in OCTETS (PNG...) the icon of the window.  True
-when it could be decoded."
-  (when (and *window* (ensure-sdl-image))
-    (let ((image (decode-image-now octets)))
-      (when image
-        (cffi:with-pointer-to-vector-data (base (image-data image))
-          (let ((surface (cffi:foreign-funcall "SDL_CreateSurfaceFrom"
-                                               :int (image-width image) :int (image-height image)
-                                               :uint32 #x16362004 ; SDL_PIXELFORMAT_ARGB8888
-                                               :pointer base :int (* 4 (image-width image))
-                                               :pointer)))
-            (unless (cffi:null-pointer-p surface)
-              ;; (SDL keeps a copy)
-              (cffi:foreign-funcall "SDL_SetWindowIcon" :pointer *window* :pointer surface :uint8)
-              (cffi:foreign-funcall "SDL_DestroySurface" :pointer surface :void)
-              t)))))))
+(defun set-window-icon (octets &optional window)
+  "Make the image file in OCTETS (PNG...) the icon of WINDOW.  True when it
+could be decoded."
+  (let ((sdl (window-sdl window)))
+    (when (and sdl (ensure-sdl-image))
+      (let ((image (decode-image-now octets)))
+        (when image
+          (cffi:with-pointer-to-vector-data (base (image-data image))
+            (let ((surface (cffi:foreign-funcall "SDL_CreateSurfaceFrom"
+                                                 :int (image-width image) :int (image-height image)
+                                                 :uint32 #x16362004 ; SDL_PIXELFORMAT_ARGB8888
+                                                 :pointer base :int (* 4 (image-width image))
+                                                 :pointer)))
+              (unless (cffi:null-pointer-p surface)
+                ;; (SDL keeps a copy)
+                (cffi:foreign-funcall "SDL_SetWindowIcon" :pointer sdl :pointer surface :uint8)
+                (cffi:foreign-funcall "SDL_DestroySurface" :pointer surface :void)
+                t))))))))
+
+(defun raise-window (&optional window)
+  "Put WINDOW in front of the other windows, with the keyboard."
+  (let ((sdl (window-sdl window)))
+    (when sdl
+      (cffi:foreign-funcall "SDL_RaiseWindow" :pointer sdl :uint8))))
+
+(defun open-window (handler &key (title "") (width 640) (height 480) x y parent popup
+                                 confirm-close)
+  "Open another window while RUN-WINDOW runs; the OS-WINDOW, or NIL when no
+window runs (or SDL cannot make one).  HANDLER is called as RUN-WINDOW's is,
+with this window's events and canvas: (:init) first, once the caller's
+handler has returned, then the window is shown.  When HANDLER returns :QUIT
+the window closes (CLOSE-WINDOW).  CONFIRM-CLOSE: as for RUN-WINDOW, for
+this window's close button.  X, Y: where on the screen (NIL: centred).
+POPUP :MENU or :TOOLTIP opens a popup of the window PARENT (by default the
+current one) at X, Y relative to it (SDL_CreatePopupWindow; a popup of
+xdg-shell on Wayland): it has no frame, moves with PARENT and is closed with
+it.  Else PARENT, if given, is a window the new one stays above."
+  (unless *main-window*
+    (return-from open-window nil))
+  (let* ((parent (and (or parent popup) (or parent (current-window))))
+         (sdl (if popup
+                  (cffi:foreign-funcall "SDL_CreatePopupWindow" :pointer (os-window-sdl parent)
+                                        :int (or x 0) :int (or y 0) :int width :int height
+                                        ;; hidden, and SDL_WINDOW_POPUP_MENU or SDL_WINDOW_TOOLTIP
+                                        :uint64 (logior #x8 (ecase popup
+                                                              (:menu #x80000)
+                                                              (:tooltip #x40000)))
+                                        :pointer)
+                  (cffi:with-foreign-string (p title :encoding :utf-8)
+                    (cffi:foreign-funcall "SDL_CreateWindow" :pointer p :int width :int height
+                                          :uint64 #x28 ; resizable, hidden
+                                          :pointer)))))
+    (when (cffi:null-pointer-p sdl)
+      (format *error-output* "~&; cannot open a window: ~A~%"
+              (cffi:foreign-funcall "SDL_GetError" :string))
+      (return-from open-window nil))
+    (when (and parent (not popup))
+      (cffi:foreign-funcall "SDL_SetWindowParent" :pointer sdl :pointer (os-window-sdl parent)
+                                                  :uint8))
+    (let ((window (%make-os-window :sdl sdl
+                                   :id (cffi:foreign-funcall "SDL_GetWindowID" :pointer sdl :uint32)
+                                   :handler handler :canvas (make-canvas width height)
+                                   :confirm-close confirm-close :parent parent :popup popup
+                                   :position (and (not popup) x y (cons x y)))))
+      (when *gpu-windows* (make-gpu sdl))
+      (unless (eq popup :tooltip)
+        (cffi:foreign-funcall "SDL_StartTextInput" :pointer sdl :uint8))
+      (setf *os-windows* (append *os-windows* (list window)))
+      window)))
+
+(defun close-window (&optional window)
+  "Close WINDOW (by default the current one) once the handler that runs has
+returned, and the popups of it.  Closing the main window ends RUN-WINDOW."
+  (let ((window (or window (current-window))))
+    (when (and window (member (os-window-state window) '(:new :open)))
+      (setf (os-window-state window) :closing))))
+
+(defun post-window-event (window event)
+  "Have WINDOW's handler called with EVENT (a list) soon, after the handler
+that runs: in the window's thread, the way to bring another window up to
+date.  An event EQUAL to one already posted to WINDOW is not posted again."
+  (when (and window (member (os-window-state window) '(:new :open))
+             (not (member event (os-window-events window) :test #'equal)))
+    (setf (os-window-events window) (append (os-window-events window) (list event)))))
+
+(defun destroy-os-window (window)
+  "Destroy WINDOW and the windows that are popups of it (or stay above it)."
+  (dolist (child (copy-list *os-windows*))
+    (when (eq (os-window-parent child) window)
+      (destroy-os-window child)))
+  (let ((sdl (os-window-sdl window)))
+    (setf *os-windows* (remove window *os-windows*)
+          (os-window-state window) :closed
+          (os-window-sdl window) nil
+          (os-window-events window) '())
+    (when (eq *focused-window* window) (setf *focused-window* nil))
+    (when sdl
+      (gpu-release-window sdl)
+      (cffi:foreign-funcall "SDL_StopTextInput" :pointer sdl :uint8)
+      (cffi:foreign-funcall "SDL_DestroyWindow" :pointer sdl :void))))
 
 ;;; ---- file dialogs: SDL's, which ask the desktop (the XDG portal on
 ;;; Linux) and answer later, through a callback.  The callback only posts
@@ -80,16 +210,21 @@ when it could be decoded."
       (let ((continuation (second entry)))
         (post (lambda () (funcall continuation answer)))))))
 
-(defun show-file-dialog (kind continuation &key title filters location many)
+(defun show-file-dialog (kind continuation &key title filters location many window)
   "Ask the user for files in a dialog of the system: KIND is :OPEN, :SAVE or
 :DIRECTORY.  CONTINUATION is called later, in the loop of the window, with
 the list of the paths chosen (NIL: the dialog was cancelled) or with
 \(:ERROR message) when the system has no such dialog.  FILTERS: a list of
 \(name extension...).  LOCATION: the directory or file to start from.  MANY:
-several files may be chosen.  NIL (and CONTINUATION is not called) when no
-window runs."
-  (unless *window*
-    (return-from show-file-dialog nil))
+several files may be chosen.  WINDOW: the OS-WINDOW the dialog belongs to
+\(by default the current one).  NIL (and CONTINUATION is not called) when
+no window runs."
+  (let ((sdl (window-sdl window)))
+    (if sdl
+        (show-file-dialog-of sdl kind continuation title filters location many)
+        nil)))
+
+(defun show-file-dialog-of (sdl kind continuation title filters location many)
   (let* ((id (incf *file-dialog-id*))
          (memory '())
          (count (length filters))
@@ -117,7 +252,7 @@ window runs."
           (cffi:foreign-funcall "SDL_SetNumberProperty" :uint32 props :string "SDL.filedialog.nfilters"
                                                         :int64 count :uint8))
         (cffi:foreign-funcall "SDL_SetPointerProperty" :uint32 props :string "SDL.filedialog.window"
-                                                       :pointer *window* :uint8)
+                                                       :pointer sdl :uint8)
         (when location
           (cffi:with-foreign-string (p location :encoding :utf-8)
             (cffi:foreign-funcall "SDL_SetStringProperty" :uint32 props :string "SDL.filedialog.location"
@@ -203,42 +338,54 @@ window runs."
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
 ;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE
-;;;   | close | quit
+;;;   | close | window N | windows | quit
 ;;; "shot" writes what is on the window's surface to a PNG file.  "close" asks
-;;; the window to close, as the close button of its frame does.
+;;; the window to close, as the close button of its frame does.  The steps
+;;; go to the main window, or after "window N" to the Nth window open (1 is
+;;; the main one, 2 the first opened after it...).  "windows" prints the
+;;; titles of the windows open.
 
 (defvar *test-text-buffers* nil "UTF-8 strings referenced by queued test events.")
 
+(defvar *test-window* nil "The OS-WINDOW the steps of CLAIRN_WINDOW_TEST go to (NIL: the main one).")
+
 (defconstant +sdl-event-size+ 128) ; sizeof(SDL_Event)
 
-(defun push-sdl-event (fill)
+(defun push-sdl-event (fill &optional window)
+  "Push an SDL event that FILL fills, for WINDOW (an OS-WINDOW) if given."
   (cffi:with-foreign-object (event :uint8 +sdl-event-size+)
     (dotimes (i +sdl-event-size+) (setf (cffi:mem-aref event :uint8 i) 0))
+    (when window
+      (setf (cffi:mem-ref event :uint32 16) (os-window-id window)))
     (funcall fill event)
     (cffi:foreign-funcall "SDL_PushEvent" :pointer event :uint8)))
 
-(defvar *gpu-shown* nil
-  "When the window draws with the GPU: (recording width height) of what it
-shows.")
-
 (defun save-window-surface (window path)
-  (when *gpu-shown*
-    (destructuring-bind (recording width height) *gpu-shown*
-      (let ((canvas (make-canvas width height)))
-        (gpu-render-to-canvas recording canvas)
-        (canvas-save-png canvas path)
+  "Write what WINDOW (an OS-WINDOW) shows to the PNG file PATH."
+  (let ((canvas (os-window-canvas window)))
+    (when (and *gpu-windows* (os-window-shown window))
+      (let ((copy (make-canvas (canvas-width canvas) (canvas-height canvas))))
+        (gpu-render-to-canvas (os-window-shown window) copy)
+        (canvas-save-png copy path)
         (return-from save-window-surface))))
-  (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
+  (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer (os-window-sdl window)
+                                       :pointer)))
     (let ((image (sdl-surface-to-image surface)))
       (when image
         (let ((canvas (make-canvas (image-width image) (image-height image))))
           (replace (canvas-pixels canvas) (image-data image))
           (canvas-save-png canvas path))))))
 
-(defun run-test-step (step window)
+(defun window-title (window)
+  (cffi:foreign-funcall "SDL_GetWindowTitle" :pointer (os-window-sdl window) :string))
+
+(defun run-test-step (step)
   "Do one step of CLAIRN_WINDOW_TEST.  Returns :QUIT to end."
   (let* ((words (split-ascii-whitespace step))
          (name (first words))
+         (window (if (and *test-window* (member *test-window* *os-windows*))
+                     *test-window*
+                     *main-window*))
          (mods (logior (if (member "ctrl" words :test #'string=) #x40 0)
                        (if (member "alt" words :test #'string=) #x100 0)
                        (if (member "shift" words :test #'string=) #x1 0)))
@@ -246,14 +393,23 @@ shows.")
     (cond
       ((null name) nil)
       ((string= name "mod") (cffi:foreign-funcall "SDL_SetModState" :uint16 mods :void))
+      ((string= name "window")
+       (let ((chosen (nth (1- (or (first numbers) 1)) *os-windows*)))
+         (if chosen
+             (setf *test-window* chosen)
+             (format t "no window ~A~%" (second words)))))
+      ((string= name "windows")
+       (format t "windows:~{ ~S~}~%" (mapcar #'window-title *os-windows*)))
       ((string= name "wheel")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
-                               (cffi:mem-ref e :float 28) (float (- (first numbers)) 1.0)))))
+                               (cffi:mem-ref e :float 28) (float (- (first numbers)) 1.0)))
+                       window))
       ((string= name "hwheel")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x403
-                               (cffi:mem-ref e :float 24) (float (first numbers) 1.0)))))
+                               (cffi:mem-ref e :float 24) (float (first numbers) 1.0)))
+                       window))
       ((member name '("click" "down" "up") :test #'string=)
        ;; click X Y | down X Y [right|middle] | up X Y [right|middle]
        (let ((button (cond ((member "right" words :test #'string=) 3)
@@ -266,26 +422,31 @@ shows.")
                                           (cffi:mem-ref e :uint8 25) (if (= type #x401) 1 0)
                                           (cffi:mem-ref e :uint8 26) 1
                                           (cffi:mem-ref e :float 28) (float (first numbers) 1.0)
-                                          (cffi:mem-ref e :float 32) (float (second numbers) 1.0))))))
+                                          (cffi:mem-ref e :float 32) (float (second numbers) 1.0)))
+                                  window)))
            (unless (string= name "up") (press #x401))
            (unless (string= name "down") (press #x402)))))
       ((string= name "move")
        (push-sdl-event (lambda (e)
                          (setf (cffi:mem-ref e :uint32 0) #x400
                                (cffi:mem-ref e :float 28) (float (first numbers) 1.0)
-                               (cffi:mem-ref e :float 32) (float (second numbers) 1.0)))))
+                               (cffi:mem-ref e :float 32) (float (second numbers) 1.0)))
+                       window))
       ((string= name "key")
        (let* ((key (second words))
               (sym (cond ((string= key "left") #x40000050) ((string= key "right") #x4000004F)
                          ((string= key "down") #x40000051) ((string= key "up") #x40000052)
                          ((string= key "pagedown") #x4000004E) ((string= key "end") #x4000004D)
                          ((string= key "home") #x4000004A) ((string= key "return") 13)
+                         ((string= key "backspace") 8) ((string= key "escape") 27)
+                         ((string= key "tab") 9)
                          (t (char-code (char key 0))))))
          (push-sdl-event (lambda (e)
                            (setf (cffi:mem-ref e :uint32 0) #x300
                                  (cffi:mem-ref e :uint8 36) 1
                                  (cffi:mem-ref e :uint32 28) sym
-                                 (cffi:mem-ref e :uint16 32) mods)))))
+                                 (cffi:mem-ref e :uint16 32) mods))
+                         window)))
       ((string= name "text")
        (let ((text (subseq step (min (length step) (+ (search "text" step) 5)))))
          (cffi:with-foreign-string (p text :encoding :utf-8)
@@ -293,15 +454,13 @@ shows.")
              (push buffer *test-text-buffers*)
              (push-sdl-event (lambda (e)
                                (setf (cffi:mem-ref e :uint32 0) #x303
-                                     (cffi:mem-ref e :pointer 24) buffer)))))))
+                                     (cffi:mem-ref e :pointer 24) buffer))
+                             window)))))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))
       ((string= name "close")
-       (let ((id (cffi:foreign-funcall "SDL_GetWindowID" :pointer window :uint32)))
-         (push-sdl-event (lambda (e)
-                           (setf (cffi:mem-ref e :uint32 0) #x210
-                                 (cffi:mem-ref e :uint32 16) id)))))
+       (push-sdl-event (lambda (e) (setf (cffi:mem-ref e :uint32 0) #x210)) window))
       ((string= name "quit") :quit))))
 
 (defun utf-8-locale-for-x11 ()
@@ -319,6 +478,143 @@ C.UTF-8.  (Only the characters, LC_CTYPE, of glibc.)"
         (unless (utf-8-p (set-locale ""))
           (set-locale "C.UTF-8"))))))
 
+(defun present-window (window)
+  "Show what WINDOW (an OS-WINDOW) drew last."
+  (let ((sdl (os-window-sdl window))
+        (canvas (os-window-canvas window)))
+    (when sdl
+      (if *gpu-windows*
+          (when (os-window-shown window)
+            (gpu-present-recording sdl (os-window-shown window) (canvas-width canvas)
+                                   (canvas-height canvas)))
+          (present-canvas sdl canvas)))))
+
+(defun dispatch-window (window event)
+  "Call the handler of WINDOW (an OS-WINDOW) with EVENT and its canvas; show
+the canvas when it returns true, close WINDOW when it returns :QUIT."
+  (when (member (os-window-state window) '(:new :open))
+    (let ((*current-window* window)
+          (canvas (os-window-canvas window)))
+      (when *gpu-windows* (canvas-start-recording canvas))
+      (let ((result (funcall (os-window-handler window) event canvas))
+            (recording (and *gpu-windows* (canvas-stop-recording canvas))))
+        (cond ((eq result :quit) (close-window window))
+              (result
+               (when *gpu-windows* (setf (os-window-shown window) recording))
+               (present-window window)))))))
+
+(defun start-window (window)
+  "WINDOW (an OS-WINDOW) is new: its handler gets (:init), then it is shown."
+  (dispatch-window window '(:init))
+  (when (eq (os-window-state window) :new)
+    (setf (os-window-state window) :open)
+    (let ((sdl (os-window-sdl window)))
+      (unless (os-window-popup window)
+        ;; (at the size the handler may have given it)
+        (let ((position (os-window-position window)))
+          (cffi:foreign-funcall "SDL_SetWindowPosition" :pointer sdl
+                                :int (if position (car position) #x2FFF0000)
+                                :int (if position (cdr position) #x2FFF0000) :uint8)))
+      (cffi:foreign-funcall "SDL_ShowWindow" :pointer sdl :uint8)
+      (present-window window))))
+
+(defun event-window (event)
+  "The OS-WINDOW the SDL EVENT is for (its windowID), the main one for the
+events of no window, NIL for a window that is closed."
+  (let* ((type (cffi:mem-ref event :uint32 0))
+         ;; (the events of a window, the keyboard, the mouse, drops)
+         (id (and (or (<= #x200 type #x4FF) (<= #x1000 type #x10FF))
+                  (cffi:mem-ref event :uint32 16))))
+    (if (and id (plusp id))
+        (find id *os-windows* :key #'os-window-id)
+        *main-window*)))
+
+(defun close-requested (window)
+  "The user asked WINDOW to close (its close button; for the main window,
+also the system asking the program to end)."
+  (if (os-window-confirm-close window)
+      (dispatch-window window '(:close-requested))
+      (close-window window)))
+
+(defun handle-sdl-event (event window)
+  "Give WINDOW (an OS-WINDOW) what the SDL EVENT says: the one place where
+the kinds of SDL's events are told apart."
+  (let ((type (cffi:mem-ref event :uint32 0))
+        (canvas (os-window-canvas window)))
+    (case type
+      ((#x100 #x210)          ; SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED
+       (close-requested window))
+      (#x204 (present-window window))           ; SDL_EVENT_WINDOW_EXPOSED
+      (#x206                                    ; SDL_EVENT_WINDOW_RESIZED
+       (let ((w (cffi:mem-ref event :int32 20))
+             (h (cffi:mem-ref event :int32 24)))
+         (unless (and (= w (canvas-width canvas)) (= h (canvas-height canvas)))
+           (setf (os-window-canvas window) (make-canvas w h))
+           (dispatch-window window (list :resize w h)))))
+      (#x20E (setf *focused-window* window))    ; SDL_EVENT_WINDOW_FOCUS_GAINED
+      (#x20F                                    ; SDL_EVENT_WINDOW_FOCUS_LOST
+       (when (eq *focused-window* window) (setf *focused-window* nil)))
+      (#x300                                    ; SDL_EVENT_KEY_DOWN
+       (let* ((sym (cffi:mem-ref event :uint32 28))
+              (mod (cffi:mem-ref event :uint16 32))
+              (name (sdl-key-name sym)))
+         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
+           (dispatch-window window (list :key name (logtest mod #x00C0) (logtest mod #x0300)
+                                         (logtest mod #x0003))))))
+      (#x303                                    ; SDL_EVENT_TEXT_INPUT
+       (let ((text (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer 24)
+                                                :encoding :utf-8)))
+         (when (plusp (length text))
+           (dispatch-window window (list :text text)))))
+      (#x400                                    ; SDL_EVENT_MOUSE_MOTION
+       (dispatch-window window (list* :mouse-move (floor (cffi:mem-ref event :float 28))
+                                      (floor (cffi:mem-ref event :float 32))
+                                      (sdl-modifiers))))
+      (#x401                                    ; SDL_EVENT_MOUSE_BUTTON_DOWN
+       (let ((button (cffi:mem-ref event :uint8 24)))
+         (dispatch-window window (list* :mouse-down (floor (cffi:mem-ref event :float 28))
+                                        (floor (cffi:mem-ref event :float 32))
+                                        ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
+                                        button
+                                        ;; the click count
+                                        (max 1 (cffi:mem-ref event :uint8 26))
+                                        (sdl-modifiers)))))
+      (#x402                                    ; SDL_EVENT_MOUSE_BUTTON_UP
+       (dispatch-window window (list* :mouse-up (floor (cffi:mem-ref event :float 28))
+                                      (floor (cffi:mem-ref event :float 32))
+                                      (cffi:mem-ref event :uint8 24)
+                                      (sdl-modifiers))))
+      (#x403                                    ; SDL_EVENT_MOUSE_WHEEL
+       (let ((dx (cffi:mem-ref event :float 24))
+             (dy (cffi:mem-ref event :float 28)))
+         ;; with shift held, the wheel scrolls across
+         (when (and (zerop dx)
+                    (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16) #x0003))
+           (setf dx (- dy) dy 0))
+         ;; (with Ctrl it zooms)
+         (dispatch-window window (list :wheel (round (* 100 dx)) (round (* -100 dy))
+                                       (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16)
+                                                #x00C0))))))))
+
+(defun settle-windows ()
+  "What the handlers did to the windows: the new ones get (:init) and are
+shown, those closed are destroyed, those posted to get their events.  False
+when the main window is closed."
+  (loop repeat 100
+        do (dolist (window (copy-list *os-windows*))
+             (when (eq (os-window-state window) :new)
+               (start-window window)))
+           (dolist (window (copy-list *os-windows*))
+             (when (eq (os-window-state window) :closing)
+               (when (eq window *main-window*)
+                 (return-from settle-windows nil))
+               (destroy-os-window window)))
+           (let ((window (find-if #'os-window-events *os-windows*)))
+             (if window
+                 (dispatch-window window (pop (os-window-events window)))
+                 (return))))
+  t)
+
 (defun run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)
   "Open a window and call HANDLER with each event and the canvas to draw
 on: (funcall handler event canvas).  The first event is (:init), before
@@ -327,7 +623,8 @@ returns true the canvas is shown; when it returns :QUIT the window closes.
 When the user asks the window to close (the close button of its frame, or
 the system asks the program to end), it closes, or with CONFIRM-CLOSE true
 HANDLER gets (:close-requested) and closes it by returning :QUIT.  Returns
-when the window is closed."
+when the window is closed.  It is the main window: while it is open,
+OPEN-WINDOW opens others, and (:tick) goes to each window."
   (ensure-sdl-image)
   ;; (when SDL looks for a renderer, Mesa's Vulkan driver writes at its
   ;; level "info" that it cannot present where the X server has no DRI3:
@@ -341,21 +638,28 @@ when the window is closed."
   (when (zerop (cffi:foreign-funcall "SDL_Init" :uint32 #x20 :uint8))
     (error "SDL_Init failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
   (utf-8-locale-for-x11)
-  (let* ((window (cffi:with-foreign-string (p title :encoding :utf-8)
-                   (cffi:foreign-funcall "SDL_CreateWindow" :pointer p
-                                         :int width :int height
-                                         :uint64 #x28                     ; resizable, hidden
-                                         :pointer)))
-         (canvas (make-canvas width height))
+  (let* ((sdl (cffi:with-foreign-string (p title :encoding :utf-8)
+                (cffi:foreign-funcall "SDL_CreateWindow" :pointer p
+                                      :int width :int height
+                                      :uint64 #x28                     ; resizable, hidden
+                                      :pointer)))
+         (main (and (not (cffi:null-pointer-p sdl))
+                    (%make-os-window :sdl sdl
+                                     :id (cffi:foreign-funcall "SDL_GetWindowID" :pointer sdl
+                                                                                 :uint32)
+                                     :handler handler :canvas (make-canvas width height)
+                                     :confirm-close confirm-close)))
          ;; drawing with the GPU (CLAIRN_GPU=1): the canvas records, the
          ;; last frame recorded is drawn on the window
-         (gpu (and (not (cffi:null-pointer-p window)) (gpu-window-p)
-                   (progn (make-gpu window) t)))
-         (shown nil)
-         (*gpu-shown* nil)
-         (*window* window)
+         (*gpu-windows* (and main (gpu-window-p) (progn (make-gpu sdl) t)))
+         (*window* sdl)
+         (*main-window* main)
+         (*os-windows* (and main (list main)))
+         (*current-window* nil)
+         (*focused-window* nil)
          (*tick-at* nil)
          (*test-text-buffers* nil)
+         (*test-window* nil)
          ;; another thread wakes the loop with a user event
          (*wake-window* (lambda ()
                           (push-sdl-event (lambda (e) (setf (cffi:mem-ref e :uint32 0) #x8000)))))
@@ -363,116 +667,48 @@ when the window is closed."
          (arrow (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 0 :pointer))
          (test-steps (let ((script (getenv "CLAIRN_WINDOW_TEST")))
                        (and script (append (split-string script #\;) (list "quit"))))))
-    (when (cffi:null-pointer-p window)
+    (unless main
       (error "SDL_CreateWindow failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
-    (cffi:foreign-funcall "SDL_StartTextInput" :pointer window :uint8)
+    (cffi:foreign-funcall "SDL_StartTextInput" :pointer sdl :uint8)
     (unwind-protect
          (cffi:with-foreign-object (event :uint8 +sdl-event-size+)
-           (labels ((present ()
-                      (if gpu
-                          (when shown
-                            (gpu-present-recording window shown (canvas-width canvas)
-                                                   (canvas-height canvas)))
-                          (present-canvas window canvas)))
-                    (dispatch (lisp-event)
-                      (when gpu (canvas-start-recording canvas))
-                      (let ((result (funcall handler lisp-event canvas))
-                            (recording (and gpu (canvas-stop-recording canvas))))
-                        (cond ((eq result :quit) (return-from run-window nil))
-                              (result
-                               (when gpu
-                                 (setf shown recording
-                                       *gpu-shown* (list recording (canvas-width canvas)
-                                                         (canvas-height canvas))))
-                               (present))))))
-             (dispatch '(:init))
-             ;; (centred, at the size the handler may have given it)
-             (cffi:foreign-funcall "SDL_SetWindowPosition" :pointer window
-                                   :int #x2FFF0000 :int #x2FFF0000 :uint8)
-             (cffi:foreign-funcall "SDL_ShowWindow" :pointer window :uint8)
-             (present)
-             (loop
-               (when (and test-steps
-                          (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
-                                                                       :uint8)))
-                 ;; the queue is empty: the next step of the test
-                 (when (eq (run-test-step (pop test-steps) window) :quit)
-                   (return)))
-               ;; a tick is due: what was posted by other threads, or a timer
-               (when (or (and *tick-at* (>= (get-internal-real-time) *tick-at*))
-                         *posted*)
-                 (setf *tick-at* nil)
-                 (dispatch '(:tick)))
-               ;; nothing to do until the next event: the time to collect
-               (when (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
-                                                  :uint8))
-                 (collect-garbage-when-idle))
-               (when (plusp (wait-window-event
-                             event
-                             (cond (test-steps 1)
-                                   (*tick-at*
-                                    (max 1 (min 100 (floor (* 1000 (- *tick-at*
-                                                                     (get-internal-real-time)))
-                                                           internal-time-units-per-second))))
-                                   (t 100))))
-                 (let ((type (cffi:mem-ref event :uint32 0)))
-                   (case type
-                     ((#x100 #x210)          ; SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED
-                      (if confirm-close
-                          (dispatch '(:close-requested))
-                          (return)))
-                     (#x204 (present))                     ; SDL_EVENT_WINDOW_EXPOSED
-                     (#x206                                 ; SDL_EVENT_WINDOW_RESIZED
-                      (let ((w (cffi:mem-ref event :int32 20))
-                            (h (cffi:mem-ref event :int32 24)))
-                        (unless (and (= w (canvas-width canvas)) (= h (canvas-height canvas)))
-                          (setf canvas (make-canvas w h))
-                          (dispatch (list :resize w h)))))
-                     (#x300                                ; SDL_EVENT_KEY_DOWN
-                      (let* ((sym (cffi:mem-ref event :uint32 28))
-                             (mod (cffi:mem-ref event :uint16 32))
-                             (name (sdl-key-name sym)))
-                        (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
-                          (dispatch (list :key name (logtest mod #x00C0) (logtest mod #x0300)
-                                          (logtest mod #x0003))))))
-                     (#x303                                ; SDL_EVENT_TEXT_INPUT
-                      (let ((text (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer 24)
-                                                               :encoding :utf-8)))
-                        (when (plusp (length text))
-                          (dispatch (list :text text)))))
-                     (#x400                                ; SDL_EVENT_MOUSE_MOTION
-                      (dispatch (list* :mouse-move (floor (cffi:mem-ref event :float 28))
-                                       (floor (cffi:mem-ref event :float 32))
-                                       (sdl-modifiers))))
-                     (#x401                                ; SDL_EVENT_MOUSE_BUTTON_DOWN
-                      (let ((button (cffi:mem-ref event :uint8 24)))
-                        (dispatch (list* :mouse-down (floor (cffi:mem-ref event :float 28))
-                                         (floor (cffi:mem-ref event :float 32))
-                                         ;; SDL: 1 left, 2 middle, 3 right, 4 back, 5 forward
-                                         button
-                                         ;; the click count
-                                         (max 1 (cffi:mem-ref event :uint8 26))
-                                         (sdl-modifiers)))))
-                     (#x402                                ; SDL_EVENT_MOUSE_BUTTON_UP
-                      (dispatch (list* :mouse-up (floor (cffi:mem-ref event :float 28))
-                                       (floor (cffi:mem-ref event :float 32))
-                                       (cffi:mem-ref event :uint8 24)
-                                       (sdl-modifiers))))
-                     (#x403                                ; SDL_EVENT_MOUSE_WHEEL
-                      (let ((dx (cffi:mem-ref event :float 24))
-                            (dy (cffi:mem-ref event :float 28)))
-                        ;; with shift held, the wheel scrolls across
-                        (when (and (zerop dx)
-                                   (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16)
-                                            #x0003))
-                          (setf dx (- dy) dy 0))
-                        ;; (with Ctrl it zooms)
-                        (dispatch (list :wheel (round (* 100 dx)) (round (* -100 dy))
-                                        (logtest (cffi:foreign-funcall "SDL_GetModState" :uint16)
-                                                 #x00C0)))))))))))
-      (cffi:foreign-funcall "SDL_StopTextInput" :pointer window :uint8)
+           (loop
+             (unless (settle-windows) (return))
+             (when (and test-steps
+                        (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
+                                                                     :uint8)))
+               ;; the queue is empty: the next step of the test
+               (when (eq (run-test-step (pop test-steps)) :quit)
+                 (return)))
+             ;; a tick is due: what was posted by other threads, or a timer
+             (when (or (and *tick-at* (>= (get-internal-real-time) *tick-at*))
+                       *posted*)
+               (setf *tick-at* nil)
+               (dolist (window (copy-list *os-windows*))
+                 (dispatch-window window '(:tick))))
+             (unless (settle-windows) (return))
+             ;; nothing to do until the next event: the time to collect
+             (when (zerop (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer)
+                                                :uint8))
+               (collect-garbage-when-idle))
+             (when (plusp (wait-window-event
+                           event
+                           (cond (test-steps 1)
+                                 (*tick-at*
+                                  (max 1 (min 100 (floor (* 1000 (- *tick-at*
+                                                                   (get-internal-real-time)))
+                                                         internal-time-units-per-second))))
+                                 (t 100))))
+               (let ((window (event-window event)))
+                 (when window
+                   (handle-sdl-event event window))))))
+      (dolist (window (reverse *os-windows*))
+        (unless (eq window main)
+          (destroy-os-window window)))
+      (gpu-release-window sdl)
+      (cffi:foreign-funcall "SDL_StopTextInput" :pointer sdl :uint8)
       (cffi:foreign-funcall "SDL_DestroyCursor" :pointer hand :void)
       (cffi:foreign-funcall "SDL_DestroyCursor" :pointer arrow :void)
-      (cffi:foreign-funcall "SDL_DestroyWindow" :pointer window :void)
+      (cffi:foreign-funcall "SDL_DestroyWindow" :pointer sdl :void)
       (cffi:foreign-funcall "SDL_Quit" :void)
       (dolist (p *test-text-buffers*) (cffi:foreign-funcall "SDL_free" :pointer p :void)))))

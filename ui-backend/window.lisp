@@ -12,13 +12,24 @@
 ;;;;
 ;;;; Without a window (tests, measurements) APPLICATION-EVENT does the same
 ;;;; with the events given to it.
+;;;;
+;;;; An interface shown with UI:DISPLAY :WINDOW :SYSTEM has a window of the
+;;;; system of its own: an APPLICATION of its own too (a BROWSER, a
+;;;; document, a backend whose primary is the main window's), whose events
+;;;; are frames as the main window's are.  The state is the program's: when
+;;;; a frame of one window runs UI:FLUSH, the others get (:refresh) and draw
+;;;; what changed in their pages.  Without a window running, the other
+;;;; window is only its APPLICATION (tests give it events).
 
 (defpackage :clairn-ui/window
   (:use :cl)
   (:import-from :clairn-ui/backend
                 #:clairn-backend #:backend-browser #:backend-flush-requested
                 #:backend-take-title #:backend-ended #:backend-main-interface
-                #:apply-window-options)
+                #:apply-window-options #:backend-primary #:backend-windows
+                #:backend-all-windows #:backend-interface #:backend-os-window
+                #:backend-closed #:backend-owner #:backend-platform-window
+                #:install-window-commands)
   (:import-from :clairn.browser
                 #:make-browser #:browser-show-document #:browser-set-app-sheets
                 #:browser-page-event #:browser-settle #:browser-draw #:browser-resize
@@ -29,6 +40,7 @@
            #:frame #:frame-event #:frame-total #:frame-stages #:frame-app
            #:frame-summary #:*ui-css* #:application-sheets #:set-application-sheets
            #:install-application #:install-sheets #:resource-directory #:resource-file #:run-installed-application #:*installed-application*
+           #:application-windows #:backend-application
            #:print-rects #:poll-while #:*watched-css-files* #:install-watched-sheets))
 
 (in-package :clairn-ui/window)
@@ -85,9 +97,20 @@ body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
 
 (defun set-application-sheets (application sheets)
   "Use the style sheets SHEETS (CSS texts or sheets) after ui.css: the
-look of the application, which a user's sheet given last overrides."
-  (browser-set-app-sheets (application-browser application)
-                          (list* *ui-css* *base-css* sheets)))
+look of the application, which a user's sheet given last overrides (in
+each of its windows)."
+  (let ((all (list* *ui-css* *base-css* sheets)))
+    (dolist (backend (backend-all-windows (application-backend application)))
+      (browser-set-app-sheets (backend-browser backend) all))))
+
+(defun backend-application (backend)
+  "The APPLICATION whose backend is BACKEND."
+  (backend-owner backend))
+
+(defun application-windows (application)
+  "The APPLICATIONs of the other windows of the system of APPLICATION's
+program that are open (UI:DISPLAY :WINDOW :SYSTEM), oldest first."
+  (mapcar #'backend-owner (backend-windows (backend-primary (application-backend application)))))
 
 ;;; ---- the program's resources (images, fonts ...)
 ;;;
@@ -125,22 +148,29 @@ NIL when the program has no resource directory."
         (clairn.util:concat "file://" directory)
         "about:blank")))
 
-(defun make-application (&key (width 1024) (height 768) (sheets '()) (url (default-url)))
+(defun make-application (&key (width 1024) (height 768) (sheets '()) (url (default-url))
+                              primary)
   "A new application of WIDTH x HEIGHT whose page has ui.css and SHEETS.
 UI:*BACKEND* is to be bound to its backend to mount into it.  Its body has
 an empty element of id app, where programs written for a page mount
-\(\"#app\")."
+\(\"#app\").  PRIMARY: the backend of the main window, when this is another
+window of its program (it has the main window's style sheets then)."
   (let* ((browser (make-browser :width width :height height :live-animations t
                                  :partial-redraw t))
-         (backend (make-instance 'clairn-backend :browser browser))
+         (backend (make-instance 'clairn-backend :browser browser :primary primary))
          (document (make-blank-document :url url))
          (app (clairn.dom:make-element document "div")))
     (clairn.dom:set-attribute app "id" "app")
     (clairn.dom:append-child (clairn.dom:document-body document) app)
     (browser-show-document browser document
-                           :url url :app-sheets (list* *ui-css* *base-css* sheets))
-    (%make-application :backend backend
-                       :log (clairn.platform:getenv "CLAIRN_FRAME_LOG"))))
+                           :url url
+                           :app-sheets (if primary
+                                           (clairn.browser:browser-app-sheets
+                                            (backend-browser primary))
+                                           (list* *ui-css* *base-css* sheets)))
+    (setf (backend-owner backend)
+          (%make-application :backend backend
+                             :log (and (null primary) (clairn.platform:getenv "CLAIRN_FRAME_LOG"))))))
 
 (defmacro with-application ((application) &body body)
   "Evaluate BODY with UI:*BACKEND* the backend of APPLICATION."
@@ -154,9 +184,19 @@ when the page changed."
     (let ((backend (application-backend application)))
       (when (backend-flush-requested backend)
         (setf (backend-flush-requested backend) nil)
-        (ui:flush))
+        (ui:flush)
+        (refresh-other-windows backend))
       (clairn-ui/backend::reveal-pending-selections backend)))
   (browser-settle (application-browser application)))
+
+(defun refresh-other-windows (backend)
+  "UI:FLUSH ran in the frame of BACKEND's window: what it changed in the
+pages of the other windows is drawn in their next frames."
+  (dolist (other (backend-all-windows backend))
+    (unless (eq other backend)
+      (let ((window (backend-platform-window other)))
+        (when window
+          (clairn.platform:post-window-event window '(:refresh)))))))
 
 (defun note-frame (application frame)
   (push frame (application-frames application))
@@ -164,10 +204,12 @@ when the page changed."
     (when (> (length frames) (application-frames-limit application))
       (setf (application-frames application)
             (subseq frames 0 (floor (application-frames-limit application) 2)))))
-  (when (application-log application)
-    (push (frame-summary frame) (application-log-lines application))
-    (when (zerop (mod (length (application-log-lines application)) 50))
-      (write-frame-log application))))
+  ;; (the lines of every window go to the main one's log)
+  (let ((main (backend-owner (backend-primary (application-backend application)))))
+    (when (application-log main)
+      (push (frame-summary frame) (application-log-lines main))
+      (when (zerop (mod (length (application-log-lines main)) 50))
+        (write-frame-log main)))))
 
 (defun write-frame-log (application)
   "Write the lines of the frames to the file of CLAIRN_FRAME_LOG."
@@ -218,6 +260,8 @@ and the FRAME."
                     (result (case (first event)
                               (:tick (run-pollers)
                                (browser-page-event browser event))
+                              ;; (another window changed the state)
+                              (:refresh nil)
                               (:resize (browser-resize browser (second event) (third event))
                                t)
                               (t (browser-page-event browser event)))))
@@ -243,6 +287,87 @@ and the FRAME."
   "Draw the page of APPLICATION on CANVAS."
   (browser-draw (application-browser application) canvas))
 
+;;; ---- the other windows of the system
+
+(defmethod ui:display-system-window ((backend clairn-backend) interface &key x y width height)
+  (let* ((primary (backend-primary backend))
+         (best-width (ui:interface-best-width interface))
+         (best-height (ui:interface-best-height interface))
+         (width (if (integerp best-width) best-width (or width 480)))
+         (height (if (integerp best-height) best-height (or height 320)))
+         (application (make-application :width width :height height :primary primary))
+         (window-backend (application-backend application)))
+    (setf (backend-interface window-backend) interface)
+    ;; a window of the platform when one runs (else only the page, until
+    ;; the main window opens: OPEN-PLATFORM-WINDOWS)
+    (when (clairn.platform:window-open-p)
+      (unless (open-platform-window application :x x :y y)
+        ;; (a platform without other windows: a window in the page)
+        (return-from ui:display-system-window nil)))
+    (setf (backend-windows primary) (append (backend-windows primary) (list window-backend)))
+    (install-window-commands window-backend)
+    window-backend))
+
+(defun open-platform-window (application &key x y)
+  "Open the window of the platform of APPLICATION, another window of its
+program, at its size.  The window, or NIL."
+  (let* ((backend (application-backend application))
+         (browser (application-browser application))
+         (window (clairn.platform:open-window
+                  (window-handler application)
+                  :title (or (ui:pane-title (backend-interface backend)) "")
+                  :width (clairn.browser:browser-width browser)
+                  :height (clairn.browser:browser-height browser)
+                  :x x :y y :confirm-close t)))
+    (setf (backend-os-window backend) window)))
+
+(defun open-platform-windows (application)
+  "The main window of APPLICATION is open: the other windows its program
+showed before (as it was loaded) get their windows of the platform."
+  (dolist (backend (backend-windows (application-backend application)))
+    (unless (backend-os-window backend)
+      (open-platform-window (backend-owner backend)))))
+
+(defun fit-browser (application canvas)
+  "Lay the page of APPLICATION out at the size of CANVAS."
+  (let ((browser (application-browser application)))
+    (unless (and (= (clairn.browser:browser-width browser) (clairn.platform:canvas-width canvas))
+                 (= (clairn.browser:browser-height browser) (clairn.platform:canvas-height canvas)))
+      (browser-resize browser (clairn.platform:canvas-width canvas)
+                      (clairn.platform:canvas-height canvas)))))
+
+(defun window-handler (application)
+  "The handler of the window of the system of APPLICATION, which shows an
+interface of the program (UI:DISPLAY :WINDOW :SYSTEM): its events are frames
+as the main window's are; its close button is UI:QUIT-INTERFACE (which asks
+the interface's confirm function and closes it)."
+  (lambda (event canvas)
+    (let* ((backend (application-backend application))
+           (changed
+             (case (first event)
+               (:init
+                (fit-browser application canvas)
+                (application-flush application)
+                (application-draw application canvas)
+                (apply-window-options backend)
+                t)
+               (:close-requested
+                (with-application (application)
+                  (ui:with-error-dialog (ui:quit-interface (backend-interface backend))))
+                (unless (backend-closed backend)
+                  (when (application-flush application)
+                    (application-draw application canvas)
+                    t)))
+               (t (application-event application event canvas)))))
+      (let ((new-title (backend-take-title backend)))
+        (when new-title (clairn.platform:set-window-title new-title)))
+      (cond ((backend-ended backend)
+             ;; (the application ended in this window: the main one closes)
+             (clairn.platform:close-window (clairn.platform:main-window))
+             nil)
+            ((backend-closed backend) :quit)
+            (t (and changed t))))))
+
 ;;; ---- the window
 
 (defun run-application (start &key (title "") (width 1024) (height 768) (sheets '())
@@ -267,11 +392,7 @@ closed.  The APPLICATION."
          ((eq (first event) :init)
           (setf application
                 (or given (make-application :width width :height height :sheets sheets)))
-          (let ((browser (application-browser application)))
-            (unless (and (= (clairn.browser:browser-width browser) (clairn.platform:canvas-width canvas))
-                         (= (clairn.browser:browser-height browser) (clairn.platform:canvas-height canvas)))
-              (browser-resize browser (clairn.platform:canvas-width canvas)
-                              (clairn.platform:canvas-height canvas))))
+          (fit-browser application canvas)
           (when start
             (with-application (application)
               (ui:with-error-dialog (funcall start))))
@@ -280,6 +401,7 @@ closed.  The APPLICATION."
           (let ((new-title (backend-take-title (application-backend application))))
             (clairn.platform:set-window-title (or new-title title)))
           (apply-window-options (application-backend application))
+          (open-platform-windows application)
           ;; (the ticks of what polls: asked before the window was open)
           (when *pollers* (clairn.platform:schedule-tick 16))
           (if (backend-ended (application-backend application)) :quit t))
