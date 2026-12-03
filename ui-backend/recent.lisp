@@ -11,12 +11,12 @@
 ;;;; is written to another file of the directory that is renamed over the
 ;;;; old one, as GLib does: a reader never sees half of it.
 
-(defpackage :clairn-ui/recent
+(defpackage :stele/recent
   (:use :cl)
   (:export #:recent-file #:*recent-file* #:add-recent-document #:update-recent-text #:file-uri
            #:mime-type #:iso-time))
 
-(in-package :clairn-ui/recent)
+(in-package :stele/recent)
 
 (defvar *recent-file* nil
   "The file of the recent documents in place of the desktop's (tests), or NIL.")

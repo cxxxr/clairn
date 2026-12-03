@@ -36,7 +36,7 @@ stele run --swank 4005    # and a REPL server (SLIME: M-x slime-connect)
   (evaluated in the package of the entry point).
 - A redefined function takes effect when it is called by name: give
   callbacks as symbols (`:print-function 'item-title`), not `#'item-title`.
-- When the interface's panes or layouts change, `(clairn-ui/dev:restart-application)`
+- When the interface's panes or layouts change, `(stele/dev:restart-application)`
   shows it again (the state in `defstate` variables stays).
 
 ## Build it (native executable)

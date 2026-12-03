@@ -16,15 +16,15 @@
 ;;;; Not part of the system clairn/ui-backend (SBCL only, never in a
 ;;;; native program): bin/stele loads it after scripts/ui-sbcl.lisp.
 
-(defpackage :clairn-ui/dev
+(defpackage :stele/dev
   (:use :cl)
-  (:import-from :clairn-ui/project
+  (:import-from :stele/project
                 #:find-project #:project-system #:project-asd #:project-title
                 #:project-width #:project-height #:project-entry #:project-css-files
                 #:project-source-files #:project-app-id)
   (:export #:run-project #:on-ui #:refresh #:reload #:restart-application #:eval-string))
 
-(in-package :clairn-ui/dev)
+(in-package :stele/dev)
 
 (defvar *project* nil "The project that runs.")
 (defvar *ui-thread* nil "The window's thread.")
@@ -37,7 +37,7 @@
   (finish-output *error-output*))
 
 (defun application ()
-  (clairn-ui/window:install-application))
+  (stele/window:install-application))
 
 (defun relative-name (path)
   "PATH relative to the project's directory when it is inside."
@@ -150,7 +150,7 @@ it waits for."
            (unwind-protect
                 (handler-case
                     (setf values (multiple-value-list
-                                  (clairn-ui/window:with-application ((application))
+                                  (stele/window:with-application ((application))
                                     (funcall function))))
                   (error (e) (setf failure e)))
              (sb-thread:signal-semaphore done))))
@@ -165,7 +165,7 @@ the application's backend, then render again (REFRESH).  Its values."
     (refresh)))
 
 (defun refresh-now ()
-  (handler-case (clairn-ui/window:with-application ((application))
+  (handler-case (stele/window:with-application ((application))
                   (ui:refresh))
     (error (e) (say "error while rendering again: ~A" e))))
 
@@ -197,7 +197,7 @@ two frames; then render again."
         (sb-thread:wait-on-semaphore parked :timeout 1)
         (unwind-protect
              (let ((*ui-parked* t))
-               (clairn-ui/window:with-application ((application))
+               (stele/window:with-application ((application))
                  (funcall function)))
           (sb-thread:signal-semaphore release)
           (refresh)))))
@@ -241,7 +241,7 @@ when it loaded."
 
 (defun watch ()
   (note-dates)
-  (clairn-ui/window:poll-while (lambda ()
+  (stele/window:poll-while (lambda ()
                                  (when (changed-files)
                                    (say "~{~A~^, ~} changed" (mapcar #'relative-name (changed-files)))
                                    (reload))
@@ -311,10 +311,10 @@ request of Swank: the window waits meanwhile).  The values of the last, as a str
 open its window and handle its events until it is closed."
   (setf *project* (find-project directory system))
   ;; (the class of the window: the project's name, not "sbcl")
-  (setf clairn-ui/backend:*application-id* (project-app-id *project*))
-  (setf clairn-ui/window:*watched-css-files*
+  (setf stele/backend:*application-id* (project-app-id *project*))
+  (setf stele/window:*watched-css-files*
         (mapcar #'namestring (project-css-files *project*)))
-  (clairn-ui/window:install-watched-sheets)
+  (stele/window:install-watched-sheets)
   (unless (load-system :initial t)
     (sb-ext:exit :code 1 :abort t))
   (setf *ui-thread* sb-thread:*current-thread*)
@@ -324,7 +324,7 @@ open its window and handle its events until it is closed."
       (error (e) (say "no Swank server: ~A" e))))
   (say "~A runs~:[~;; Lisp files are reloaded when saved~]; style sheets are read again when saved"
        (project-system *project*) watch)
-  (clairn-ui/window:run-application
+  (stele/window:run-application
    (lambda ()
      (handler-bind ((error (lambda (e)
                              (say "error in the entry point ~A: ~A"

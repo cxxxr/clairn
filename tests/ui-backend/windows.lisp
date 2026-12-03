@@ -6,17 +6,17 @@
 ;;;; out, which needs fonts: SBCL (scripts/ui-sbcl --main) and the native
 ;;;; program.
 
-(defpackage :clairn-ui.windows-tests
+(defpackage :stele.windows-tests
   (:use :cl :clairn.test)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:make-application #:application-event #:application-browser
                 #:application-backend #:application-flush #:with-application
                 #:application-windows #:backend-application)
-  (:import-from :clairn-ui/backend
+  (:import-from :stele/backend
                 #:backend-document #:backend-closed #:backend-ended #:backend-take-title
                 #:backend-primary #:backend-main-interface))
 
-(in-package :clairn-ui.windows-tests)
+(in-package :stele.windows-tests)
 
 (defun body-text (application)
   (with-output-to-string (out)
@@ -137,7 +137,7 @@ window's application and its interface."
     (multiple-value-bind (application other second)
         (open-two :confirm-destroy-function (lambda (i) (declare (ignore i)) (incf asked) allow)
                   :destroy-callback (lambda (i) (declare (ignore i)) (incf destroyed)))
-      (let ((handler (clairn-ui/window::window-handler other))
+      (let ((handler (stele/window::window-handler other))
             (canvas (clairn.platform:make-canvas 320 200)))
         ;; its close button asks the interface's confirm function
         (is (not (eq :quit (funcall handler '(:close-requested) canvas))))

@@ -74,7 +74,7 @@ CLAIRN_BENCH_REPEAT=10 CLAIRN_BENCH_FRAMES=1 [CLAIRN_NATIVE_BODY=1] build/editor
 
 `ui-backend/examples/bench.lisp` に「click in the body」(本文の中央とその 40 px 下を交互に、
 :mouse-down と :mouse-up。ダブルクリックにならない)を足した。
-`SDL_VIDEO_DRIVER=offscreen scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp`。
+`SDL_VIDEO_DRIVER=offscreen scripts/ui-sbcl --main '(stele/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp`。
 1 回のクリックは 2 フレーム(押す、離す)。フレームの中央値、ms。
 
 | | フレームの中央値 | 最大 | 内訳 |
@@ -121,7 +121,7 @@ scroll は開いたパレットの一覧を 400px ずつ下へ(新しく追加�
     すでに並べた部分の内側にある部分は飛ばすようにした。
   - **選択範囲の判定:** 選択範囲が項目と重なるかを、項目ごとに兄弟の位置を数えて比べていた(2,000 × 2,000)。
     選択範囲がつぶれているときは、始点の祖先の表で調べるようにした。
-- 実物のエディタ(`CLAIRN_BENCH_REPEAT=7 SDL_VIDEO_DRIVER=offscreen STELE_CSS=... scripts/ui-sbcl --main '(clairn-ui/bench:run)' ...`)では次のとおり(中央値、ms)。
+- 実物のエディタ(`CLAIRN_BENCH_REPEAT=7 SDL_VIDEO_DRIVER=offscreen STELE_CSS=... scripts/ui-sbcl --main '(stele/bench:run)' ...`)では次のとおり(中央値、ms)。
 
 | フレーム | なし | 19.5px | 24px |
 | --- | --- | --- | --- |
@@ -347,7 +347,7 @@ total は gpu を含む。中央値、ms。
 ネイティブ版として動かし、ウィンドウなしで操作を送って 1 フレームごとに測る(`ui-backend/examples/bench.lisp`)。
 
 ```sh
-scripts/ui-build --main '(clairn-ui/bench:run)' build/editor-bench "" ui-backend/examples/editor.css \
+scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" ui-backend/examples/editor.css \
   ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp && build/editor-bench
 ```
 

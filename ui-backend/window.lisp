@@ -21,9 +21,9 @@
 ;;;; what changed in their pages.  Without a window running, the other
 ;;;; window is only its APPLICATION (tests give it events).
 
-(defpackage :clairn-ui/window
+(defpackage :stele/window
   (:use :cl)
-  (:import-from :clairn-ui/backend
+  (:import-from :stele/backend
                 #:clairn-backend #:backend-browser #:backend-flush-requested
                 #:backend-take-title #:backend-ended #:backend-main-interface
                 #:apply-window-options #:backend-primary #:backend-windows
@@ -43,7 +43,7 @@
            #:application-windows #:backend-application #:*event-filter* #:fit-browser
            #:print-rects #:poll-while #:*watched-css-files* #:install-watched-sheets))
 
-(in-package :clairn-ui/window)
+(in-package :stele/window)
 
 ;;; ---- the framework's style sheet, read when this file is compiled
 
@@ -131,7 +131,7 @@ html.ui-menu-popup .ui-native-menu { border-radius: 0; box-shadow: none; max-wid
 look of the application, which a user's sheet given last overrides (in
 each of its windows)."
   (let ((all (list* *ui-css* *base-css* *menu-css* sheets)))
-    (dolist (backend (clairn-ui/backend:backend-every-page (application-backend application)))
+    (dolist (backend (stele/backend:backend-every-page (application-backend application)))
       (browser-set-app-sheets (backend-browser backend) all))))
 
 (defun backend-application (backend)
@@ -217,13 +217,13 @@ when the page changed."
         (setf (backend-flush-requested backend) nil)
         (ui:flush)
         (refresh-other-windows backend))
-      (clairn-ui/backend::reveal-pending-selections backend)))
+      (stele/backend::reveal-pending-selections backend)))
   (browser-settle (application-browser application)))
 
 (defun refresh-other-windows (backend)
   "UI:FLUSH ran in the frame of BACKEND's window: what it changed in the
 pages of the other windows is drawn in their next frames."
-  (dolist (other (clairn-ui/backend:backend-every-page backend))
+  (dolist (other (stele/backend:backend-every-page backend))
     (unless (eq other backend)
       (let ((window (backend-platform-window other)))
         (when window
@@ -487,7 +487,7 @@ closed.  The APPLICATION."
 ;;; program starts, before those forms, and makes its backend UI:*BACKEND*;
 ;;; the last form of the program opens its window:
 ;;;   clysm build --target native --system clairn/ui-backend app.lisp \
-;;;     --eval '(clairn-ui/window:run-installed-application :title "App" :css-files ("app.css"))'
+;;;     --eval '(stele/window:run-installed-application :title "App" :css-files ("app.css"))'
 
 (defvar *installed-application* nil
   "The application of the program (INSTALL-APPLICATION), or NIL.")

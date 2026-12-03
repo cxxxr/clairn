@@ -10,7 +10,7 @@
 #   the system clairn/app or the directory app/, and no system of clairn.asd
 #   but clairn/app and clairn/app-tests depends on clairn/app.
 # - the same for the backend of clysm's ui (ui-backend/, docs/gui-engine.md):
-#   the core does not name clairn-ui/..., clairn/ui-backend or ui-backend/, and
+#   the core does not name stele/..., clairn/ui-backend or ui-backend/, and
 #   the browser application (app/) does not either.
 #   scripts/lint [FILE...]
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,7 +49,7 @@ if [ -n "$hits" ]; then
   status=1
 fi
 # the core and the browser application do not refer to the backend of ui
-hits=$(grep -rn -E 'clairn-ui/|clairn/ui-backend|(^|[^A-Za-z0-9_.-])ui-backend/' \
+hits=$(grep -rn -E 'stele/|clairn/ui-backend|(^|[^A-Za-z0-9_.-])ui-backend/' \
          --include='*.lisp' --include='*.js' src app tests | grep -v '^tests/ui-backend/')
 if [ -n "$hits" ]; then
   echo "the core or the application refers to ui-backend (docs/gui-engine.md):"

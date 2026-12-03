@@ -15,7 +15,7 @@ StartupWMClass is NAME.  TITLE: the name shown in menus (NAME).  ICON: a PNG
 (square; 256x256 or larger is best), scaled to the hicolor sizes when Pillow
 is there.  RESOURCES: a directory copied to share/NAME/: the page of the
 application has it as its URL (<img src="logo.png">, url(logo.png) in the
-program's style sheets), clairn-ui/window:resource-file names a file of it.
+program's style sheets), stele/window:resource-file names a file of it.
 FONT: a font file put in share/NAME/fonts/, which fontconfig chooses from as
 from the system's (so the program shows its text where the system has no
 font for it).  LIB: another library the program opens (dlopen) to ship.
@@ -444,7 +444,7 @@ This puts `bin/{args.name}`, `lib/{args.name}/`, {"`share/" + args.name + "/`, "
 
 {"The program finds `usr/lib/" + args.name + "/` itself (clysm's runtime)." if finds_libs else
  "This program was built with a clysm whose runtime does not look for `usr/lib/" + args.name + "/`: run it with AppRun, which sets LD_LIBRARY_PATH."}
-Settings of the program are kept in `~/.local/share/clairn-ui/` (`$STELE_DATA`).
+Settings of the program are kept in `~/.local/share/stele/` (`$STELE_DATA`).
 """
     write(os.path.join(app, "README.md"), readme)
 

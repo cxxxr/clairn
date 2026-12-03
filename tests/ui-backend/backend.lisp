@@ -4,15 +4,15 @@
 ;;;; needs fonts: the native program only (scripts/test-native
 ;;;; clairn/ui-backend-tests).
 
-(defpackage :clairn-ui.tests
+(defpackage :stele.tests
   (:use :cl :clairn.test)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:make-application #:application-event #:application-browser
                 #:application-backend #:application-flush #:with-application
                 #:frame-total)
-  (:import-from :clairn-ui/backend #:backend-document))
+  (:import-from :stele/backend #:backend-document))
 
-(in-package :clairn-ui.tests)
+(in-package :stele.tests)
 
 (defun app-document (application)
   (backend-document (application-backend application)))

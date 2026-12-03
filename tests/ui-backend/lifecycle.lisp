@@ -3,13 +3,13 @@
 ;;;; functions, the files and the dialog that asks for a path.  Nothing here
 ;;;; lays out, so they run without fonts (and on SBCL: scripts/ui-sbcl --main).
 
-(defpackage :clairn-ui.lifecycle-tests
+(defpackage :stele.lifecycle-tests
   (:use :cl :clairn.test)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:make-application #:application-backend #:application-flush #:with-application)
-  (:import-from :clairn-ui/backend #:backend-ended #:backend-main-interface))
+  (:import-from :stele/backend #:backend-ended #:backend-main-interface))
 
-(in-package :clairn-ui.lifecycle-tests)
+(in-package :stele.lifecycle-tests)
 
 (ui:define-interface note ()
   ()
@@ -68,7 +68,7 @@
 
 (deftest ui-files-are-read-and-written-as-utf-8
   (let ((application (make-application :width 300 :height 200))
-        (path (format nil "/var/tmp/clairn-ui-test-~D.txt" (random 1000000))))
+        (path (format nil "/var/tmp/stele-test-~D.txt" (random 1000000))))
     (with-application (application)
       (unwind-protect
            (progn
@@ -92,7 +92,7 @@
       (is-equal 1 (length ui::*dialogs*)))
     (application-flush application)
     (let ((input (first (clairn.css:query-selector-all
-                         (clairn-ui/backend:backend-document (application-backend application))
+                         (stele/backend:backend-document (application-backend application))
                          "input"))))
       (is input)
       (is-equal "/var/tmp/a.txt" (and input (clairn.script:control-value input))))
@@ -104,4 +104,4 @@
 
 (deftest ui-file-dialog-filters-lose-their-dots
   (is-equal '(("Notes" "md" "txt") ("All" "*"))
-            (clairn-ui/backend::file-dialog-filters '(("Notes" ".md" "txt") ("All" "*")))))
+            (stele/backend::file-dialog-filters '(("Notes" ".md" "txt") ("All" "*")))))

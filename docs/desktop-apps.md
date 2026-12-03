@@ -4,8 +4,8 @@
 1 つの実行ファイルにする仕組み(Electron の Chromium と Node.js の代わりに、Clairn と clysm を使う)。
 実行時にブラウザも Electron も Node.js も要らない。開発中は同じプログラムを SBCL の上で動かし、
 保存したコードとスタイルシートを動いているウィンドウに反映する。コマンドは `bin/stele`、
-プロジェクトの設定ファイルは `stele.sexp`、環境変数は `STELE_*`(実装は `ui-backend/`、Lisp のパッケージは
-`clairn-ui/...` のまま)。
+プロジェクトの設定ファイルは `stele.sexp`、環境変数は `STELE_*`、Lisp のパッケージは `stele/...`、
+データの保存先は `~/.local/share/stele/`(実装は `ui-backend/`、ASDF のシステムは `clairn/ui-backend`)。
 
 使い方の説明は clysm のマニュアルの
 [18 章 ネイティブのデスクトップアプリケーション(Clairn)](https://github.com/cxxxr/clysm/blob/main/docs/ui/guide/18-native.md)
@@ -93,7 +93,7 @@ scripts/ui-build build/menus "Menus" ui-backend/examples/menus.css ui-backend/ex
 |---|---|
 | `STELE_CSS` | アプリのあとに読むスタイルシート(`:` 区切り)。保存すると読み込み直す |
 | `STELE_RESOURCES` | リソースのディレクトリ(なければ実行ファイルの `../share/NAME/`) |
-| `STELE_DATA` | `store-text` と `user-data-file` の保存先(なければ `$XDG_DATA_HOME/clairn-ui`、それもなければ `~/.local/share/clairn-ui`) |
+| `STELE_DATA` | `store-text` と `user-data-file` の保存先(なければ `$XDG_DATA_HOME/stele`、それもなければ `~/.local/share/stele`) |
 | `CLAIRN_FRAME_LOG` | フレームごとの時間の内訳を書くファイル |
 | `CLAIRN_FILE_DIALOG=builtin` | OS のファイルダイアログの代わりにパスを入力するダイアログ |
 | `CLAIRN_MESSAGE_BOX=builtin` | OS のメッセージボックスの代わりにページの中のダイアログ(待てないので、`message-box` はすぐ `cancel` を返す) |
@@ -136,7 +136,7 @@ SDL 3.4 は、zenity も kdialog もなく X11 のディスプレイも開けな
 (`clairn.platform:show-message-box`)。メッセージボックスが出ている間、ウィンドウは描き直されない。
 
 **ウィンドウのクラス**(Wayland の app_id、X11 の WM_CLASS)はプログラムの名前にする
-(`clairn-ui/backend:application-id`)。`stele run` ではシステムの名前(`stele.sexp` の `:app-id` があればそれ)、
+(`stele/backend:application-id`)。`stele run` ではシステムの名前(`stele.sexp` の `:app-id` があればそれ)、
 ネイティブ版では実行ファイルの名前(`stele.sexp` に `:app-id` があればそれ)。`scripts/ui-package` の
 `NAME.desktop` の `StartupWMClass=NAME` と合うので、デスクトップがウィンドウをそのアプリとして扱う(アイコン、ドック)。
 SDL3 の `SDL_HINT_APP_ID` とアプリのメタデータ(`clairn.platform:set-application-metadata`)をウィンドウを開く前に与え、

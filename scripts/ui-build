@@ -32,9 +32,9 @@ for c in $css; do list="$list \"$(cd "$(dirname "$c")" && pwd)/$(basename "$c")\
 mkdir -p "$(dirname "$out")"
 # the style sheets, before the files of the program (they measure what they mount)
 sheets="$(cd "$(dirname "$out")" && pwd)/.$(basename "$out")-sheets.lisp"
-echo "(clairn-ui/window:install-sheets $list)" > "$sheets"
+echo "(stele/window:install-sheets $list)" > "$sheets"
 # (CLYSM_UI: another directory of clysm's ui, as a branch's)
 CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8} exec "$CLYSM" build $target --load "$here/clysm-ui-registry.lisp" \
   --asd "$root/clairn.asd" --system clairn/ui-backend $extra "$root/ui-backend/install.lisp" "$sheets" $files \
-  --eval "(clairn-ui/window:run-installed-application :title \"$title\" :main ${main:-nil})" \
+  --eval "(stele/window:run-installed-application :title \"$title\" :main ${main:-nil})" \
   -o "$out"

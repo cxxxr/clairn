@@ -16,14 +16,14 @@
 ;;;;   scripts/ui-build build/editor "Editor" ui-backend/examples/editor.css \
 ;;;;     ui-backend/examples/editor.lisp
 
-(defpackage :clairn-ui/editor
+(defpackage :stele/editor
   (:use :cl :ui)
   (:export #:*lines* #:*folders* #:*palette-open* #:*palette-text* #:*cursor* #:*search*
            #:search-body
            #:folder #:folder-open #:line #:line-text #:insert-character
            #:open-palette #:close-palette #:palette-matches))
 
-(in-package :clairn-ui/editor)
+(in-package :stele/editor)
 
 ;;; ---- the state
 
@@ -107,7 +107,7 @@ that the window goes on drawing frames meanwhile).")
                       (dotimes (pass *search-passes* n)
                         (setf n (count-if (lambda (line) (search text line)) lines))))))))
     (setf *search* :running)
-    (clairn-ui/window:poll-while
+    (stele/window:poll-while
      (lambda ()
        (multiple-value-bind (done n) (clairn.platform:background-result handle)
          (if done (progn (setf *search* n) nil) t))))))

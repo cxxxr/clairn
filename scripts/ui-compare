@@ -38,7 +38,7 @@ $links</head><body><div id="app"></div>
 </script></body></html>
 HTML
 # the program drawn by Clairn
-"$here/ui-build" --main '(clairn-ui/window:print-rects)' "$out/rects" "" "$css" "$@" \
+"$here/ui-build" --main '(stele/window:print-rects)' "$out/rects" "" "$css" "$@" \
   > "$out/build.log" 2>&1 || { tail -20 "$out/build.log"; exit 1; }
 "$out/rects" > "$out/ours.jsonl" || exit 1
 port=$((20000 + $$ % 10000))

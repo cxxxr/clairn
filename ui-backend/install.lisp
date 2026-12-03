@@ -5,4 +5,4 @@
 ;;;; clairn/ui-backend: the image that builds the program loads the system,
 ;;;; and makes no application.)
 
-(clairn-ui/window:install-application)
+(stele/window:install-application)

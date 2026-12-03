@@ -4,17 +4,17 @@
 ;;;; (recently-used.xbel) and the name of the program.  Nothing here lays
 ;;;; out (scripts/ui-sbcl --main, as lifecycle.lisp).
 
-(defpackage :clairn-ui.desktop-tests
+(defpackage :stele.desktop-tests
   (:use :cl :clairn.test)
-  (:import-from :clairn-ui/window #:make-application #:with-application)
-  (:import-from :clairn-ui/backend #:*message-box-function* #:*data-directory*
+  (:import-from :stele/window #:make-application #:with-application)
+  (:import-from :stele/backend #:*message-box-function* #:*data-directory*
                 #:*application-id* #:application-id)
-  (:import-from :clairn-ui/recent #:update-recent-text #:file-uri #:mime-type))
+  (:import-from :stele/recent #:update-recent-text #:file-uri #:mime-type))
 
-(in-package :clairn-ui.desktop-tests)
+(in-package :stele.desktop-tests)
 
 (defun temporary-directory ()
-  (format nil "/var/tmp/clairn-ui-test-~D-~D/" (clairn.platform:current-time-ms) (random 1000000)))
+  (format nil "/var/tmp/stele-test-~D-~D/" (clairn.platform:current-time-ms) (random 1000000)))
 
 (defun remove-files (directory names)
   (dolist (name names)
@@ -181,7 +181,7 @@
   (let* ((directory (temporary-directory))
          (file (clairn.util:concat directory "share/recently-used.xbel"))
          (application (make-application :width 300 :height 200))
-         (clairn-ui/recent:*recent-file* file)
+         (stele/recent:*recent-file* file)
          (*application-id* "notes"))
     (unwind-protect
          (with-application (application)

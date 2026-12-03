@@ -17,14 +17,14 @@
 ;;;; program (its style sheets and the form that opens its window), and
 ;;;; prints the settings for the shell.
 
-(defpackage :clairn-ui/project
+(defpackage :stele/project
   (:use :cl)
   (:export #:project #:find-project #:project-directory #:project-asd #:project-system
            #:project-settings #:project-title #:project-width #:project-height
            #:project-entry #:project-css-files #:project-source-files #:project-app-id
            #:write-start-file #:project-error))
 
-(in-package :clairn-ui/project)
+(in-package :stele/project)
 
 (define-condition project-error (simple-error) ())
 
@@ -137,15 +137,15 @@ calls the entry point."
         (let ((*print-readably* nil) (*print-case* :downcase))
           (format out ";;;; Written by bin/stele build: the last file of ~A.~%~%"
                   (project-system project))
-          (format out "(clairn-ui/window:install-sheets~{ ~S~})~%~%"
+          (format out "(stele/window:install-sheets~{ ~S~})~%~%"
                   (mapcar #'namestring (project-css-files project)))
           ;; (without :app-id the class of the windows is the name of the
           ;; executable, which scripts/ui-package gives the .desktop file)
           (let ((app-id (getf (project-settings project) :app-id)))
             (when app-id
-              (format out "(setf clairn-ui/backend:*application-id* ~S)~%~%" app-id)))
+              (format out "(setf stele/backend:*application-id* ~S)~%~%" app-id)))
           ;; (the entry point is read once the system is loaded: its package exists then)
-          (format out "(clairn-ui/window:run-installed-application~%  :title ~S :width ~D :height ~D~%  :start ~A)~%"
+          (format out "(stele/window:run-installed-application~%  :title ~S :width ~D :height ~D~%  :start ~A)~%"
                   (project-title project) (project-width project) (project-height project)
                   (if entry (format nil "(lambda () (~A))" entry) "nil")))))))
 

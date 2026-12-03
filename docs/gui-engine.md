@@ -266,7 +266,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   プログラムの横に `../lib/NAME/` があればそれを `LD_LIBRARY_PATH` の先頭に置いて自分を実行し直す
   (glibc は `LD_LIBRARY_PATH` を起動のときにしか読まない)。子のプロセスには元の値を戻す。
   古いランタイムのプログラムには `AppRun` が `LD_LIBRARY_PATH` を与える。
-- **リソース。** `clairn-ui/window:resource-directory` は `$STELE_RESOURCES` か
+- **リソース。** `stele/window:resource-directory` は `$STELE_RESOURCES` か
   `PREFIX/share/NAME/`(プログラムの位置から求める。作業ディレクトリによらない)。アプリのページの
   URL はこのディレクトリの `file://` で、アプリのスタイルシートもこの URL で読むので、
   `url(logo.png)` や `<img src="logo.png">` が届く。
@@ -314,7 +314,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
     どのウィンドウで `quit-application` しても主のウィンドウが閉じてアプリが終わる。
   - ウィンドウが動いていないとき(テスト)は、ほかのウィンドウは `application` だけになり、`application-event` で操作する
     (`tests/ui-backend/windows.lisp`)。
-  - `clairn-ui/dev:restart-application` は、ほかのウィンドウのインターフェースを閉じてから入口を呼び直す。
+  - `stele/dev:restart-application` は、ほかのウィンドウのインターフェースを閉じてから入口を呼び直す。
   - 例: `ui-backend/examples/windows.lisp`(設定のウィンドウで名前と数を変えると、主のウィンドウも変わる)。
 
 ### 5.11 メニュー
@@ -332,7 +332,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   文書にはアプリのスタイルシートと、主のウィンドウの `getComputedStyle` で求めた `--ui-*` の値を写す。
   大きさは中身を測って決める。ポップアップの `clairn-backend` の primary は主のウィンドウのもので、状態は 1 つ。
   項目の有効、チェックは `autorun` で追従する。
-- **入力**: ウィンドウのイベントはページに渡す前に `clairn-ui/window:*event-filter*`(`menu-event`)を通る。
+- **入力**: ウィンドウのイベントはページに渡す前に `stele/window:*event-filter*`(`menu-event`)を通る。
   メニューが開いている間、または Alt、F10、メニューバーの上の押下はメニューのもので、ページには渡さない。
   SDL はポップアップのメニューにキーボードを渡すので、キーはどちらのウィンドウに来ても同じに扱う。
   主のウィンドウがフォーカスを失い、どのウィンドウもフォーカスを持たなくなったら閉じる(Wayland の popup_done は
@@ -423,7 +423,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   テストは `scripts/test-native clairn/ui-backend-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
 - ページ向けに書いた `ui` のプログラム(`"#app"` に mount するもの)をそのままネイティブ版にする:
   `scripts/ui-build OUT TITLE CSS FILE...`(`ui-backend/install.lisp` がプログラムの前に application を作る)。
-  実行をまたぐテキストは `$STELE_DATA`(既定 `~/.local/share/clairn-ui/`)のファイル。
+  実行をまたぐテキストは `$STELE_DATA`(既定 `~/.local/share/stele/`)のファイル。
 - アプリを作る人のコマンド `bin/stele`(どのディレクトリからも使える。clysm は `$CLYSM`、既定 `~/src/clysm`)。
   プロジェクトは ASDF のシステム 1 つ(`:entry-point` が `display` する関数、CSS は `:static-file`、
   ウィンドウの題と大きさは任意の `stele.sexp`)。
@@ -432,7 +432,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
     `--watch` は Lisp のファイルを ASDF で読み直して描き直す。コンパイルの誤りはファイル、フォーム、
     メッセージを出し、ウィンドウは前のコードのまま。`--swank` の評価(`stele eval FORM` も)は
     ウィンドウのスレッドを止めて行い、終わると描き直す。`define-interface` の配置を変えたら
-    `(clairn-ui/dev:restart-application)`。
+    `(stele/dev:restart-application)`。
   - `build [-O LEVEL] [-o OUT]`: `clysm build --target native`(`flock /tmp/clairn-native.lock`)。
     アプリだけを変えたビルドも全体をやり直す(C の部品をハッシュで覚えても、アプリの 1 文字の変更で
     Wasm の関数の番号がずれ、174 の部品のどれも同じにならなかった)。

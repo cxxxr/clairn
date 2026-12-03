@@ -12,11 +12,11 @@
 ;;;;   scripts/ui-build build/album "アルバム" ui-backend/examples/album.css \
 ;;;;     ui-backend/examples/album.lisp
 
-(defpackage :clairn-ui/album-example
+(defpackage :stele/album-example
   (:use :cl :ui)
   (:export #:*photos* #:*selected* #:*large* #:add-photos #:album #:viewer))
 
-(in-package :clairn-ui/album-example)
+(in-package :stele/album-example)
 
 ;;; ---- 状態
 

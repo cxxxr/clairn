@@ -7,17 +7,17 @@
 ;;;; window come (APPLICATION-EVENT).  Pointing lays out, which needs fonts:
 ;;;; SBCL (scripts/ui-sbcl --main) and the native program.
 
-(defpackage :clairn-ui.menus-tests
+(defpackage :stele.menus-tests
   (:use :cl :clairn.test)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:make-application #:application-event #:application-browser
                 #:application-backend #:application-flush #:with-application)
-  (:import-from :clairn-ui/backend #:backend-document #:backend-errors #:element-rect)
-  (:import-from :clairn-ui/menus
+  (:import-from :stele/backend #:backend-document #:backend-errors #:element-rect)
+  (:import-from :stele/menus
                 #:state-levels #:state-bar #:level-kind #:level-x #:level-y
                 #:level-width #:level-height))
 
-(in-package :clairn-ui.menus-tests)
+(in-package :stele.menus-tests)
 
 (ui:defstate *log* '() "What the items did, the latest first.")
 (ui:defstate *saved* t)
@@ -88,7 +88,7 @@ then end it (its menus stop following the state)."
   (mapcar #'text-of (select-all application selector)))
 
 (defun state-of (application)
-  (clairn-ui/backend:backend-menu-state (application-backend application)))
+  (stele/backend:backend-menu-state (application-backend application)))
 
 (defun open-menus (application)
   (state-levels (state-of application)))
@@ -373,7 +373,7 @@ then end it (its menus stop following the state)."
     (press application (title application "File"))
     (point application (item application "Quit"))
     (press application (item application "Quit"))
-    (is (clairn-ui/backend:backend-ended (application-backend application)))))
+    (is (stele/backend:backend-ended (application-backend application)))))
 
 ;;; ---- the menus of POPUP-MENU
 

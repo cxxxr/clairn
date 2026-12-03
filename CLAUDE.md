@@ -2,7 +2,7 @@
 
 Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`。
 コアをネイティブの GUI アプリの画面を描くエンジンとしても使う計画(clysm の `ui` と組み合わせる)は `docs/gui-engine.md`。
-その仕組みの名前は **Stele**(コマンド `bin/stele`、設定 `stele.sexp`、環境変数 `STELE_*`。使い方は `docs/desktop-apps.md`)。
+その仕組みの名前は **Stele**(コマンド `bin/stele`、設定 `stele.sexp`、環境変数 `STELE_*`、パッケージ `stele/...`。使い方は `docs/desktop-apps.md`)。
 
 ## 動かし方
 
@@ -13,7 +13,7 @@ scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
 scripts/native-build && scripts/clairn-native open URL  # clysm のネイティブ版(Node.js なし)でビルドして実行
 scripts/test-native               # テスト(clysm のネイティブ版)
-scripts/ui-sbcl --main '(clairn-ui/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp
+scripts/ui-sbcl --main '(stele/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp
                                   # clysm の ui のプログラムを SBCL で動かす(ネイティブのビルドなしに測る、sb-sprof)
 ```
 

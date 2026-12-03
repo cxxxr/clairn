@@ -29,7 +29,7 @@ try:
     s = socket.create_connection(("127.0.0.1", port))
 except OSError as e:
     sys.exit("stele eval: no application on port %d (stele run --swank %d): %s" % (port, port, e))
-request = "(clairn-ui/dev:eval-string %s)" % lisp_string(form)
+request = "(stele/dev:eval-string %s)" % lisp_string(form)
 send(s, '(:emacs-rex (swank:eval-and-grab-output %s) "COMMON-LISP-USER" t 1)' % lisp_string(request))
 status = 0
 while True:

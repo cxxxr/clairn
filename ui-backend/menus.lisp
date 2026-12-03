@@ -29,7 +29,7 @@
 ;;;; of presentations) are shown the same way (UI:DISPLAY-POPUP-MENU).
 ;;;;
 ;;;; The menus take the events of the windows before their pages
-;;;; (clairn-ui/window:*event-filter*): the pointer and the keys while a menu
+;;;; (stele/window:*event-filter*): the pointer and the keys while a menu
 ;;;; is open, a press on the menu bar, F10, Alt alone and Alt with the
 ;;;; mnemonic of a menu.  The function of the chosen item is called inside
 ;;;; UI:WITH-ERROR-DIALOG.
@@ -41,13 +41,13 @@
 ;;;; menu goes to the other side: above the menu bar, to the left of the
 ;;;; menu it opens from, above and to the left of the pointer.
 
-(defpackage :clairn-ui/menus
+(defpackage :stele/menus
   (:use :cl)
-  (:import-from :clairn-ui/backend
+  (:import-from :stele/backend
                 #:clairn-backend #:backend-primary #:backend-primary-p #:backend-document
                 #:backend-browser #:backend-owner #:backend-platform-window #:backend-popups
                 #:backend-menu-state #:element-rect)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:make-application #:application-backend #:application-browser
                 #:application-flush #:application-draw #:application-event #:with-application
                 #:fit-browser)
@@ -56,7 +56,7 @@
            #:level-x #:level-y #:level-width #:level-height
            #:menus-open-p #:close-menus #:*standard-labels* #:menu-element))
 
-(in-package :clairn-ui/menus)
+(in-package :stele/menus)
 
 ;;; ---- the state
 
@@ -353,7 +353,7 @@ that an application sets (on :root, or on the element of its interface).")
 (defun theme-style (application)
   "The custom properties of the interface of APPLICATION's page, as a style attribute."
   (let* ((backend (application-backend application))
-         (window (clairn-ui/backend:backend-window backend))
+         (window (stele/backend:backend-window backend))
          (document (backend-document backend))
          (element (or (first (clairn.css:query-selector-all document ".ui-interface"))
                       (clairn.dom:document-body document))))
@@ -380,7 +380,7 @@ opens from, else its owner's window; and where that is (px of the owner's window
   (let* ((levels (state-levels (level-state level)))
          (before (loop for (a b) on levels when (eq b level) return a)))
     (if (and before (level-popup before) (eq (level-kind level) :submenu))
-        (values (clairn-ui/backend:backend-os-window (application-backend (level-popup before)))
+        (values (stele/backend:backend-os-window (application-backend (level-popup before)))
                 (level-x before) (level-y before))
         (values (backend-platform-window (application-backend (level-owner level))) 0 0))))
 
@@ -432,7 +432,7 @@ window, else in the page of its owner's window."
                                                         :y (- (level-y level) py)
                                                         :width width :height height))))
           (cond (window
-                 (setf (clairn-ui/backend:backend-os-window backend) window)
+                 (setf (stele/backend:backend-os-window backend) window)
                  t)
                 (t
                  ;; (no popup windows here: the menus are in the pages from now on)
@@ -448,8 +448,8 @@ window, else in the page of its owner's window."
           (ui:unmount (level-node level) :backend backend))
         (setf (backend-popups (state-primary state))
               (remove backend (backend-popups (state-primary state))))
-        (when (clairn-ui/backend:backend-os-window backend)
-          (clairn.platform:close-window (clairn-ui/backend:backend-os-window backend))))
+        (when (stele/backend:backend-os-window backend)
+          (clairn.platform:close-window (stele/backend:backend-os-window backend))))
       (setf (level-popup level) nil (level-node level) nil))))
 
 (defun show-in-page (state level)
@@ -519,7 +519,7 @@ slid the popup over what it opens from, turn it over."
       (when moved
         (clairn.platform:set-window-position
          (- (level-x level) px) (- (level-y level) py)
-         (clairn-ui/backend:backend-os-window (application-backend (level-popup level))))))))
+         (stele/backend:backend-os-window (application-backend (level-popup level))))))))
 
 (defun close-level (state level)
   (discard-popup state level)
@@ -915,7 +915,7 @@ are used in place of these.")
                 (:in (or (find-if (lambda (z) (> z (+ zoom 1d-3))) *zoom-levels*) zoom))
                 (:out (or (find-if (lambda (z) (< z (- zoom 1d-3))) (reverse *zoom-levels*)) zoom)))))
     (close-menus state)
-    (dolist (backend (clairn-ui/backend:backend-all-windows primary))
+    (dolist (backend (stele/backend:backend-all-windows primary))
       (clairn.browser:browser-set-zoom (backend-browser backend) new)
       (let ((window (backend-platform-window backend)))
         (when window (clairn.platform:post-window-event window '(:refresh)))))))
@@ -1032,4 +1032,4 @@ one was used."
                                             :anchor (list x y x y)))
     t))
 
-(setf clairn-ui/window:*event-filter* 'menu-event)
+(setf stele/window:*event-filter* 'menu-event)

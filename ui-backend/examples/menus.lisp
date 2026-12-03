@@ -12,11 +12,11 @@
 ;;;; STELE_MENUS=page shows the menus in the window instead (as where
 ;;;; there are no popup windows).
 
-(defpackage :clairn-ui/menus-example
+(defpackage :stele/menus-example
   (:use :cl :ui)
   (:export #:*notes* #:*current* #:*wrap* #:*dirty* #:*status* #:notes))
 
-(in-package :clairn-ui/menus-example)
+(in-package :stele/menus-example)
 
 (defstate *notes* (list "Groceries" "Ideas" "Travel") "The titles of the notes.")
 (defstate *current* "Groceries" "The note that is selected, or NIL.")

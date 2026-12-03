@@ -27,7 +27,7 @@
 ;;;; observer, of every window), its end, the clipboard, the errors, the
 ;;;; keys of the commands.
 
-(defpackage :clairn-ui/backend
+(defpackage :stele/backend
   (:use :cl)
   (:import-from :clairn.browser
                 #:browser #:browser-document #:browser-window-of-page #:browser-width
@@ -44,7 +44,7 @@
            #:*application-id* #:application-id
            #:*message-box-function* #:*data-directory* #:data-directory))
 
-(in-package :clairn-ui/backend)
+(in-package :stele/backend)
 
 (defclass clairn-backend ()
   ((browser :initarg :browser :reader backend-browser)
@@ -601,7 +601,7 @@ its place).")
           (call-next-method)))))
 
 (defmethod ui:backend-add-recent-document ((backend clairn-backend) path)
-  (clairn-ui/recent:add-recent-document path :application (application-id)))
+  (stele/recent:add-recent-document path :application (application-id)))
 
 ;;; ---- errors
 
@@ -657,7 +657,7 @@ application installed."
 
 ;;; ---- texts kept between runs and the files of the application's data
 ;;; (UI:USER-DATA-FILE): files of the data directory ($STELE_DATA, else
-;;; $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
+;;; $XDG_DATA_HOME/stele, else ~/.local/share/stele)
 
 (defvar *data-directory* nil
   "The data directory in place of the environment's (tests), or NIL.")
@@ -669,8 +669,8 @@ application installed."
         (home (clairn.platform:getenv "HOME")))
     (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))
       (cond ((and given (plusp (length given))) (dir given))
-            ((and xdg (plusp (length xdg))) (clairn.util:concat (dir xdg) "clairn-ui/"))
-            (home (clairn.util:concat (dir home) ".local/share/clairn-ui/"))
+            ((and xdg (plusp (length xdg))) (clairn.util:concat (dir xdg) "stele/"))
+            (home (clairn.util:concat (dir home) ".local/share/stele/"))
             (t nil)))))
 
 (defun stored-text-path (name)

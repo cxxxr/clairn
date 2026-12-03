@@ -4,18 +4,18 @@
 ;;;; is printed (the median and the slowest of the frames that changed the
 ;;;; page).
 ;;;;
-;;;;   scripts/ui-build --main '(clairn-ui/bench:run)' build/editor-bench "" \
+;;;;   scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" \
 ;;;;     ui-backend/examples/editor.css ui-backend/examples/editor.lisp \
 ;;;;     ui-backend/examples/bench.lisp && build/editor-bench
 
-(defpackage :clairn-ui/bench
+(defpackage :stele/bench
   (:use :cl)
-  (:import-from :clairn-ui/window
+  (:import-from :stele/window
                 #:*installed-application* #:application-event #:application-browser
                 #:application-flush #:frame-total #:frame-stages #:frame-app)
   (:export #:run))
 
-(in-package :clairn-ui/bench)
+(in-package :stele/bench)
 
 (defvar *frames* '())
 (defvar *canvas* nil "The canvas the frames are drawn on, as in a window.")
@@ -129,9 +129,9 @@ for the next one after it."
     (clairn.browser:browser-draw (application-browser application) canvas)
     (format t "~&first frame: ~,1F ms (~D lines, ~D folders)~%"
             (- (clairn.stages:now-ms) start)
-            (length clairn-ui/editor:*lines*) (length clairn-ui/editor:*folders*))
+            (length stele/editor:*lines*) (length stele/editor:*folders*))
     ;; (the native body gets the keys once pressed: editor.lisp)
-    (when clairn-ui/editor::*native-body*
+    (when stele/editor::*native-body*
       (multiple-value-bind (x y) (center ".body")
         (send (list :mouse-down x y 1))
         (send (list :mouse-up x y 1))))
@@ -139,19 +139,19 @@ for the next one after it."
     (measure ("type in the body")
       (send '(:key :x))
       (send '(:text "x")))
-    (note "focus: ~A, line 1: ~S" (focused) (clairn-ui/editor:line-text (svref clairn-ui/editor:*lines* 0)))
+    (note "focus: ~A, line 1: ~S" (focused) (stele/editor:line-text (svref stele/editor:*lines* 0)))
     ;; (typing while a search goes over the lines on another thread: the
     ;; frames are not to wait for it)
     (let ((start (clairn.stages:now-ms)))
-      (clairn-ui/editor:search-body "line 9")
+      (stele/editor:search-body "line 9")
       (measure ("type while searching")
         (send '(:key :x))
         (send '(:text "x"))
         (send '(:tick)))
-      (note "search after the frames: ~S" clairn-ui/editor:*search*)
-      (loop while (eq clairn-ui/editor:*search* :running)
+      (note "search after the frames: ~S" stele/editor:*search*)
+      (loop while (eq stele/editor:*search* :running)
             do (send '(:tick)))
-      (note "search: ~S lines, ~,1F ms in all" clairn-ui/editor:*search*
+      (note "search: ~S lines, ~,1F ms in all" stele/editor:*search*
             (- (clairn.stages:now-ms) start)))
     ;; (CLAIRN_BENCH_REPEAT: opened that many times, closed between them)
     (measure ("open the palette" :times *repeat*)
@@ -163,7 +163,7 @@ for the next one after it."
           (multiple-value-bind (x y) (center ".body")
             (send (list :mouse-down x y 1))
             (send (list :mouse-up x y 1))))))
-    (note "palette open: ~A, focus: ~A, ~D rows" clairn-ui/editor:*palette-open* (focused)
+    (note "palette open: ~A, focus: ~A, ~D rows" stele/editor:*palette-open* (focused)
           (length (clairn.css:query-selector-all
                    (clairn.browser:browser-document (application-browser *installed-application*))
                    ".command")))
@@ -191,10 +191,10 @@ for the next one after it."
               (clairn.dom:text-content (first (last rows))))))
     (measure ("type in the palette" :times 4)
       (send (list :text (string (char "save" i)))))
-    (note "palette text: ~S, ~D matches" clairn-ui/editor:*palette-text*
-          (length (clairn-ui/editor:palette-matches)))
+    (note "palette text: ~S, ~D matches" stele/editor:*palette-text*
+          (length (stele/editor:palette-matches)))
     (send '(:key :escape))
-    (note "palette open after Escape: ~A, focus: ~A" clairn-ui/editor:*palette-open* (focused))
+    (note "palette open after Escape: ~A, focus: ~A" stele/editor:*palette-open* (focused))
     (multiple-value-bind (x y) (center ".body")
       (send (list :mouse-move x y))
       (measure ("scroll the body")
@@ -205,9 +205,9 @@ for the next one after it."
         (measure ("select by dragging")
           (send (list :mouse-move (+ x0 (* 23 i)) (+ y0 (* 20 i)))))
         (send (list :mouse-up (+ x0 230) (+ y0 200) 1))
-        (when clairn-ui/editor::*native-body*
-          (note "selection: ~S" (clairn-ui/editor::body-view-selection
-                                 clairn-ui/editor::*body-view*))))
+        (when stele/editor::*native-body*
+          (note "selection: ~S" (stele/editor::body-view-selection
+                                 stele/editor::*body-view*))))
       ;; (a click, a press and its release, at the center of the body and
       ;; 40 px below it in turn: no double click)
       (measure ("click in the body")
@@ -223,4 +223,4 @@ for the next one after it."
                 (describe-node (clairn.browser::node-at (application-browser *installed-application*) x y))))
         (send (list :mouse-down x y 1))
         (send (list :mouse-up x y 1))))
-    (note "open folders: ~D" (count-if #'clairn-ui/editor:folder-open clairn-ui/editor:*folders*))))
+    (note "open folders: ~D" (count-if #'stele/editor:folder-open stele/editor:*folders*))))

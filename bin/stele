@@ -91,7 +91,7 @@ case $cmd in
       --eval "(handler-bind ((warning #'muffle-warning))
                 (load $(lisp_string "$CLAIRN/ui-backend/project.lisp"))
                 (load $(lisp_string "$CLAIRN/ui-backend/dev.lisp")))" \
-      --eval "(clairn-ui/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
+      --eval "(stele/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
     ;;
 
   build)
@@ -111,7 +111,7 @@ case $cmd in
     mkdir -p "$work"
     settings=$(CLAIRN_UI_DIR=$dir CLAIRN_UI_SYSTEM=$system CLAIRN_UI_OUT=$work \
       sbcl --noinform --non-interactive --no-userinit --eval '(require :asdf)' \
-        --load "$CLAIRN/ui-backend/project.lisp" --eval '(clairn-ui/project::build-main)') || exit 1
+        --load "$CLAIRN/ui-backend/project.lisp" --eval '(stele/project::build-main)') || exit 1
     eval "$settings"
     [ -n "$out" ] || out=$dir/build/$SYSTEM
     case $out in /*) ;; *) out=$(pwd)/$out ;; esac

@@ -11,11 +11,11 @@
 ;;;;
 ;;;; In a browser (or Electron), :WINDOW :SYSTEM is a window inside the page.
 
-(defpackage :clairn-ui/windows-example
+(defpackage :stele/windows-example
   (:use :cl :ui)
   (:export #:*name* #:*count* #:main-window #:settings #:open-settings))
 
-(in-package :clairn-ui/windows-example)
+(in-package :stele/windows-example)
 
 (defstate *name* "world" "Who is greeted.")
 (defstate *count* 0 "What the buttons count.")
