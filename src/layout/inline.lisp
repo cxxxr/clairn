@@ -2142,7 +2142,7 @@ depend on them."
 layout of the inline content (which is then kept): a difference signals
 an error.  (CLAIRN_VERIFY_INLINE in the environment.)")
 
-(defstruct (text-template (:conc-name tt-))
+(defstruct (text-template (:conc-name tt-) (:copier nil)) ; (COPY-TEXT-TEMPLATE is below)
   container-style content-width content-x content-y cx quirks
   (usable t)                 ; NIL: the styles do not allow a copy
   (line nil)                 ; the line of the first container, or NIL
