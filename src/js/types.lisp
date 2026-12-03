@@ -254,6 +254,27 @@
   ;; :wasm-memory), MAXIMUM the maximum number of pages or NIL
   buffer (maximum nil))
 
+(defstruct (js-wasm-module (:include js-object) (:conc-name wasm-module-object-))
+  ;; a WebAssembly.Module: MODULE is the decoded and validated WASM-MODULE
+  module)
+
+(defstruct (js-wasm-instance (:include js-object) (:conc-name wasm-instance-object-))
+  ;; a WebAssembly.Instance: INSTANCE is the WASM-INSTANCE, EXPORTS the
+  ;; frozen exports object
+  instance exports)
+
+(defstruct (js-wasm-table (:include js-object) (:conc-name wasm-table-))
+  ;; a WebAssembly.Table, which is also the table of the instances that
+  ;; import or define it: ELEMENTS a simple vector (:null for a null
+  ;; reference), TYPE :funcref or :externref, MAXIMUM NIL or a number
+  (entries #()) (type :funcref) (maximum nil))
+
+(defstruct (js-wasm-global (:include js-object) (:conc-name wasm-global-))
+  ;; a WebAssembly.Global, which is also the global of the instances:
+  ;; TYPE :i32 :i64 :f32 :f64 :funcref :externref, VALUE in the
+  ;; representation of the interpreter (see wasm-exec.lisp)
+  (type :i32) (mutable nil) (value 0))
+
 (defstruct (js-typed-array (:include js-object) (:conc-name ta-))
   (kind :uint8)                 ; :int8 :uint8 :uint8c :int16 :uint16 :int32 :uint32
                                 ; :float32 :float64 :bigint64 :biguint64

@@ -2426,6 +2426,29 @@ if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(r
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done);
 });
 });
+if (G.WebAssembly) {
+const W = G.WebAssembly, compile = W.compile, instantiate = W.instantiate;
+const wasmBytes = (source) => Promise.resolve(source).then((response) => {
+if (!(response instanceof Response))
+throw new TypeError(\"WebAssembly: Argument 0 must be provided and must be a Response or Response promise\");
+const type = response.headers.get(\"content-type\");
+if (type === null || type.trim().toLowerCase() !== \"application/wasm\")
+throw new TypeError(\"WebAssembly: Incorrect response MIME type. Expected 'application/wasm'.\");
+if (response.type !== \"basic\" && response.type !== \"cors\" && response.type !== \"default\")
+throw new TypeError(\"WebAssembly: Response type is not allowed\");
+if (!response.ok) throw new TypeError(\"WebAssembly: HTTP status code is not ok\");
+if (response.bodyUsed) throw new TypeError(\"WebAssembly: Response body has already been used\");
+return response.arrayBuffer();
+});
+const methods = {
+compileStreaming(source) { return wasmBytes(source).then((b) => compile(b)); },
+instantiateStreaming(source, importObject = undefined) {
+return wasmBytes(source).then((b) => instantiate(b, importObject));
+},
+};
+for (const name of [\"compileStreaming\", \"instantiateStreaming\"])
+Object.defineProperty(W, name, { value: methods[name], writable: true, enumerable: true, configurable: true });
+}
 class XMLHttpRequestEventTarget extends EventTarget {}
 const xhrEvents = [\"loadstart\", \"progress\", \"abort\", \"error\", \"load\", \"timeout\", \"loadend\"];
 handlers(XMLHttpRequestEventTarget, xhrEvents);

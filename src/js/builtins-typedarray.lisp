@@ -1441,6 +1441,10 @@ Array built-ins have not defined it)."
     (put proto *symbol-to-string-tag* "DataView" +attr-configurable+)))
 
 ;;; ---- structuredClone
+
+(defvar *structured-clone-for-storage* nil
+  "True while StructuredSerializeForStorage runs (a WebAssembly.Module cannot be cloned).")
+
 ;;;
 ;;; Serialization and deserialization in one pass over the object graph,
 ;;; with the memory map of the HTML Standard (cycles and shared references
@@ -1585,8 +1589,14 @@ embedder when the global object has one)."
       ((or (js-promise-p value) (js-weakmap-p value) (js-weakset-p value) (js-weakref-p value)
            (js-finalization-registry-p value) (js-generator-p value)
            (js-iterator-object-p value) (js-module-namespace-p value) (host-object-p value)
-           (js-text-codec-p value) (js-arguments-p value) (js-wasm-memory-p value))
+           (js-text-codec-p value) (js-arguments-p value) (js-wasm-memory-p value)
+           (js-wasm-instance-p value) (js-wasm-table-p value) (js-wasm-global-p value))
        (throw-data-clone-error "~A could not be cloned" (object-to-string value)))
+      ;; a WebAssembly.Module shares its compiled code (the same agent cluster)
+      ((js-wasm-module-p value)
+       (when *structured-clone-for-storage*
+         (throw-data-clone-error "A WebAssembly.Module could not be stored"))
+       (remember (wasm-new-module-object (wasm-module-object-module value))))
       ((let ((copy (sc-platform-clone value))) (and copy (remember copy))))
       (t (sc-copy-properties value (remember (make-object)) memory)))))
 

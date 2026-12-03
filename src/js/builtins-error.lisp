@@ -6,7 +6,7 @@
   (when (and (js-object-p options) (js-has-property options (key "cause")))
     (define-data-property error (key "cause") (js-get options (key "cause")) +attr-hidden+)))
 
-(defun make-error-constructor (realm name proto default-key parent)
+(defun make-error-constructor (realm name proto default-key parent &optional (global t))
   (let ((ctor (make-native-constructor
                name 1
                (native (new-target message options &fn fn)
@@ -22,7 +22,7 @@
     (put proto "name" name +attr-hidden+)
     (put proto "message" "" +attr-hidden+)
     (setf (intrinsic default-key realm) proto)
-    (defglobal name ctor)
+    (when global (defglobal name ctor))
     ctor))
 
 (define-realm-initializer init-error (realm)
