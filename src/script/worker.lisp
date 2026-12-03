@@ -239,8 +239,8 @@ or undefined) and start it."
            (lambda () (funcall fetch url :cache t
                                :referrer (document-url (window-document parent))
                                :destination :script))
-           (lambda (&optional status reason headers body final)
-             (declare (ignore reason))
+           (lambda (&optional status reason headers body final &rest more)
+             (declare (ignore reason more))
              (unless (or (window-closed parent) (worker-terminated worker))
                (if (and status (< status 400) body)
                    (start-worker worker (decode-script body headers nil) (or final url))
@@ -498,8 +498,8 @@ called with NIL, or with the kind and the status of the failure."
     (clairn.loop:start-async
      loop
      (lambda () (funcall fetch url :destination :script))
-     (lambda (&optional status reason headers body final)
-       (declare (ignore reason final))
+     (lambda (&optional status reason headers body final &rest more)
+       (declare (ignore reason final more))
        (cond
          ((registration-removed reg))
          ((not (and status (< status 400) body))
@@ -859,13 +859,17 @@ values are strings, \"true\" for a boolean that is)."
          (t nil)))
   :undefined)
 
-(defun usable-fetch-result (result mode)
+(defun usable-fetch-result (result mode &optional init)
   "RESULT (of a fetch event) as the request of MODE may use it: Fetch, an
-opaque response is a network error for a request that is not no-cors."
-  (if (and (consp result) (string= (sixth result) "opaque")
-           (not (string= mode "no-cors")))
-      nil
-      result))
+opaque response is a network error for a request that is not no-cors, and
+an opaqueredirect one for a request whose redirect mode (of INIT) is not
+manual."
+  (cond ((not (consp result)) result)
+        ((and (string= (sixth result) "opaque") (not (string= mode "no-cors"))) nil)
+        ((and (string= (sixth result) "opaqueredirect")
+              (not (equal (cdr (assoc "redirect" init :test #'string=)) "manual")))
+         nil)
+        (t result)))
 
 (defun fetch-through-service-worker (window url network callback &key (method "GET") headers
                                                                       body (mode "cors")
@@ -890,7 +894,7 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
            (lambda (result)
              (cond ((eq result :fallback)
                     (unless (window-closed window) (from-network)))
-                   (t (setf result (usable-fetch-result result mode))
+                   (t (setf result (usable-fetch-result result mode init))
                       (clairn.loop:post-task
                        loop (lambda ()
                               (unless (window-closed window)
@@ -932,7 +936,10 @@ body final-url type).  INIT: as for DISPATCH-FETCH-EVENT."
                 (min 20 (or (clairn.loop:next-delay (worker-loop worker)) 20)))))
     (cond ((not done) :fallback)
           ((consp result)
-           (setf result (usable-fetch-result result mode))
+           (setf result (usable-fetch-result result mode
+                                             (if (string= mode "navigate")
+                                                 '(("redirect" . "manual"))
+                                                 init)))
            (if (and result (string= (fifth result) ""))
                (list* (first result) (second result) (third result) (fourth result) url
                       (nthcdr 5 result))

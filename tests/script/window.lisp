@@ -509,7 +509,8 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache referrer destination)
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
                          (declare (ignore cache referrer destination))
                          (push (list url method (cdr (assoc "Content-Type" headers :test #'string=))
                                      (and body (length body)))
@@ -528,7 +529,8 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn.script:make-host
-                :fetch (lambda (url &key method headers body cache referrer destination)
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
                          (declare (ignore method body cache))
                          (push (list url (cdr (assoc "Sec-Fetch-Dest" headers :test #'string=))
                                      (clairn.url:url-string referrer) destination)

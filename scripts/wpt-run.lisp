@@ -122,8 +122,14 @@ __dir__ beside it, as wptserve reads them."
             for comma = (and start (position #\, pipe :start (+ start 7)))
             for end = (and comma (position #\) pipe :start comma))
             while end
-            collect (cons (ascii-downcase (subseq pipe (+ start 7) comma))
-                          (subseq pipe (1+ comma) end))))))
+            collect (let ((value (subseq pipe (1+ comma) end)))
+                      ;; (header(NAME,VALUE,True): the third argument, append)
+                      (dolist (flag '(",True" ",False"))
+                        (when (string-suffix-p flag value)
+                          (setf value (subseq value 0 (- (length value) (length flag))))))
+                      (cons (ascii-downcase
+                             (strip-ascii-whitespace (subseq pipe (+ start 7) comma)))
+                            (strip-ascii-whitespace value)))))))
 
 (defun serve (url &key method headers body cache &allow-other-keys)
   "The host's fetch: every host name and port of the test origins
@@ -157,8 +163,17 @@ substituted."
                       (handler-response path parsed :headers headers :method (or method "GET")
                                                     :body body)
                     (if status
-                        (values status (if (< status 300) "OK" "Found") response-headers
-                                (if (stringp body) (string-to-utf8 body) body) url)
+                        (let ((body (if (stringp body) (string-to-utf8 body) body)))
+                          ;; (wptserve sets Content-Length)
+                          (values status (if (< status 300) "OK" "Found")
+                                  (if (assoc "content-length" response-headers
+                                             :test #'string=)
+                                      response-headers
+                                      (append response-headers
+                                              (list (cons "content-length"
+                                                          (princ-to-string
+                                                           (length (or body "")))))))
+                                  body url))
                         (values 501 "Not Implemented" type
                                 (string-to-utf8 "the handler is not written in src/wpt.lisp")
                                 url))))

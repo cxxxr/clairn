@@ -3,14 +3,19 @@
 
 (in-package :clairn.script)
 
-(defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty))
-  "Fetch with clairn.net.  Five values: status, reason, headers (alist),
-body (octets), final URL string; NIL when the request fails.  REFERRER and
-DESTINATION are as for clairn.net:fetch."
+(defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty)
+                             mode (credentials :same-origin) (redirect :follow) origin
+                             force-preflight)
+  "Fetch with clairn.net.  Six values: status, reason, headers (alist),
+body (octets), final URL string and the type of the response; NIL when the
+request fails.  The others are as for clairn.net:fetch."
   (declare (ignore cache))
   (let ((response (handler-case
                       (clairn.net:fetch url :method method :headers headers :body body
-                                            :referrer referrer :destination destination)
+                                            :referrer referrer :destination destination
+                                            :mode mode :credentials credentials
+                                            :redirect redirect :origin origin
+                                            :force-preflight force-preflight)
                     (error () nil))))
     (and response
          (values (clairn.net:response-status response)
@@ -20,7 +25,8 @@ DESTINATION are as for clairn.net:fetch."
                  (let ((final (clairn.net:response-url response)))
                    (cond ((null final) url)
                          ((stringp final) final)
-                         (t (clairn.url:url-string final))))))))
+                         (t (clairn.url:url-string final))))
+                 (clairn.net:response-type response)))))
 
 (defun value-octets (value)
   "The octets of a request body: a string (as UTF-8), a BufferSource, or NIL."
@@ -51,19 +57,37 @@ DESTINATION are as for clairn.net:fetch."
               (cons (str (svref v 0)) (str (svref v 1)))))
           (if (js-object-p value) (js-array-to-list value) '())))
 
+(defun keyword-option (value choices default)
+  "The keyword of CHOICES whose name is VALUE (a string of a member of a
+Request: \"no-cors\" ...), else DEFAULT."
+  (or (and value (find value choices :key (lambda (k) (ascii-downcase (symbol-name k)))
+                               :test #'string=))
+      default))
+
 (defnative "fetch" ((url :str) (method :str) headers body (sync :bool) &optional callback init)
   ;; -> for a synchronous request: [status, reason, [[name, value]...], bytes, url, type]
   ;; or null; else the callback gets that later.  INIT: [[name, value]...],
   ;; the other members of the Request (mode, destination, cache, credentials,
-  ;; ...) that its fetch event sees; TYPE: "opaque" when the service worker
-  ;; gave an opaque response, "" from the network.
+  ;; redirect ...) that its fetch event sees, and forcePreflight
+  ;; (XMLHttpRequest with upload listeners).  The mode, credentials and
+  ;; redirect of a request of a document with a URL make it a CORS request
+  ;; (clairn.net:fetch).  TYPE: that of the response ("basic", "cors",
+  ;; "opaque", "opaqueredirect"; that of the response of the service worker).
   (let* ((window *window*)
          (resolved (or (resolve-url url) url))
          (headers (string-pairs headers))
          (init (string-pairs init))
-         (mode (or (cdr (assoc "mode" init :test #'string=)) "cors"))
-         (destination (or (cdr (assoc "destination" init :test #'string=)) ""))
-         (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination")
+         (option (lambda (name) (cdr (assoc name init :test #'string=))))
+         (mode (or (funcall option "mode") "cors"))
+         (destination (or (funcall option "destination") ""))
+         (credentials (keyword-option (funcall option "credentials")
+                                      '(:omit :same-origin :include) :same-origin))
+         (redirect (keyword-option (funcall option "redirect")
+                                   '(:follow :error :manual) :follow))
+         (force-preflight (equal (funcall option "forcePreflight") "true"))
+         (origin (let ((u (current-url window)))
+                   (and u (not (stringp u)) (window-origin window))))
+         (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination" "forcePreflight")
                                                  :test #'string=))
                           init))
          (body (value-octets body))
@@ -71,12 +95,17 @@ DESTINATION are as for clairn.net:fetch."
     (flet ((request ()
              (funcall fetch resolved :method method :headers headers :body body
                                      :referrer (document-url (window-document window))
-                                     :destination :empty)))
+                                     :destination :empty
+                                     :mode (keyword-option mode '(:cors :no-cors :same-origin)
+                                                           nil)
+                                     :credentials credentials :redirect redirect
+                                     :origin origin :force-preflight force-preflight)))
       (cond
         (sync
-         (multiple-value-bind (status reason response-headers response-body final) (request)
+         (multiple-value-bind (status reason response-headers response-body final type)
+             (request)
            (if status
-               (fetch-result status reason response-headers response-body final)
+               (fetch-result status reason response-headers response-body final type)
                :null)))
         (t
          ;; (through the service worker that controls the window)

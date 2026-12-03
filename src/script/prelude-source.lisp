@@ -2427,12 +2427,19 @@ if (r[5] === \"opaque\" || (request.mode === \"no-cors\" && !sameOriginURL(r[4])
 resolve(Response._opaque([r[0], r[1], r[2], r[3], r[4]]));
 return;
 }
+if (r[5] === \"opaqueredirect\") {
+const o = new Response(null, { status: 200 });
+o.status = 0; o.type = \"opaqueredirect\"; o.url = r[4];
+o._internal = [r[0], r[1], r[2], r[3], r[4]];
+resolve(o);
+return;
+}
 const response = new Response(null, { status: r[0] === 204 || r[0] < 200 ? 200 : r[0], statusText: r[1], headers: r[2] });
 response.status = r[0];
 response._bytes = r[0] === 101 || r[0] === 204 || r[0] === 205 || r[0] === 304 ? null : r[3];
 response.url = r[4];
 response.redirected = r[4] !== request.url;
-response.type = \"basic\";
+response.type = r[5] === \"cors\" ? \"cors\" : \"basic\";
 resolve(response);
 };
 if (signal) signal.addEventListener(\"abort\", () => { if (!settled) { settled = true; reject(signal.reason); } }, { once: true });
@@ -2471,18 +2478,25 @@ Object.defineProperty(W, name, { value: methods[name], writable: true, enumerabl
 class XMLHttpRequestEventTarget extends EventTarget {}
 const xhrEvents = [\"loadstart\", \"progress\", \"abort\", \"error\", \"load\", \"timeout\", \"loadend\"];
 handlers(XMLHttpRequestEventTarget, xhrEvents);
-class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {}
+class XMLHttpRequestUpload extends XMLHttpRequestEventTarget {
+addEventListener(type, listener, options) { this._listened = true; return super.addEventListener(type, listener, options); }
+}
 const forbiddenHeaders = new Set([\"accept-charset\", \"accept-encoding\", \"connection\", \"content-length\", \"cookie\", \"cookie2\", \"date\", \"dnt\", \"expect\", \"host\", \"keep-alive\", \"origin\", \"referer\", \"te\", \"trailer\", \"transfer-encoding\", \"upgrade\", \"via\"]);
 class XMLHttpRequest extends XMLHttpRequestEventTarget {
 constructor() {
 super();
 this.readyState = 0; this.status = 0; this.statusText = \"\"; this.responseURL = \"\";
-this.responseType = \"\"; this.timeout = 0; this.withCredentials = false;
+this.responseType = \"\"; this.timeout = 0; this._withCredentials = false;
 this.upload = new XMLHttpRequestUpload();
 this._headers = []; this._response = null; this._bytes = null; this._sent = false;
 this._generation = 0; this._override = null; this._text = null;
 }
 _state(n) { this.readyState = n; fire(this, \"readystatechange\"); }
+get withCredentials() { return this._withCredentials; }
+set withCredentials(v) {
+if ((this.readyState !== 0 && this.readyState !== 1) || this._sent) throw new DOMException(\"The value may only be set if the object's state is UNSENT or OPENED.\", \"InvalidStateError\");
+this._withCredentials = !!v;
+}
 open(method, url, async = true) {
 const resolved = $host.resolveURL(String(url));
 if (resolved === null) throw new DOMException(\"Invalid URL\", \"SyntaxError\");
@@ -2526,12 +2540,15 @@ this._sent = false; this.readyState = 4; fire(this, \"readystatechange\");
 fire(this, \"load\", p, G.ProgressEvent); fire(this, \"loadend\", p, G.ProgressEvent);
 };
 if (this._url.startsWith(\"blob:\")) { const r = blobResult(this._url); if (this._async) $host.queueTask(() => finish(r)); else finish(r); return; }
+const u = this.upload;
+const fields = [[\"mode\", \"cors\"], [\"credentials\", this._withCredentials ? \"include\" : \"same-origin\"],
+[\"forcePreflight\", String(bytes !== null && (!!u._listened || xhrEvents.some((t) => typeof u[\"on\" + t] === \"function\")))]];
 if (this._async) {
 fire(this, \"loadstart\", {}, G.ProgressEvent);
 if (this.timeout > 0) G.setTimeout(() => { if (generation === this._generation && this.readyState !== 4) { this._generation++; this.readyState = 4; fire(this, \"readystatechange\"); fire(this, \"timeout\", {}, G.ProgressEvent); fire(this, \"loadend\", {}, G.ProgressEvent); } }, this.timeout);
-$host.fetch(this._url, this._method, this._headers, bytes, false, finish);
+$host.fetch(this._url, this._method, this._headers, bytes, false, finish, fields);
 } else {
-const r = $host.fetch(this._url, this._method, this._headers, bytes, true);
+const r = $host.fetch(this._url, this._method, this._headers, bytes, true, undefined, fields);
 finish(r);
 if (!r) throw new DOMException(\"Failed to load \" + this._url, \"NetworkError\");
 }
@@ -3005,10 +3022,10 @@ return;
 const fail = (e) => { event._settleHandled[1](e); respond(null); };
 responded.then((r) => {
 if (!(r instanceof Response) || r.type === \"error\" || r.bodyUsed) return fail(new TypeError(\"The response is not usable.\"));
-if (r.type === \"opaque\" && r._internal) {
+if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
 const o = r._internal;
 event._settleHandled[0]();
-respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], \"opaque\"]);
+respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], r.type]);
 return;
 }
 return r.arrayBuffer().then((buffer) => {
@@ -3313,7 +3330,9 @@ sendBeacon(url, data) {
 const resolved = $host.resolveURL(String(url));
 if (resolved === null) throw new TypeError(\"sendBeacon: invalid URL\");
 const [body, type] = extractBody(data === undefined ? null : data);
-$host.fetch(resolved, \"POST\", type ? [[\"Content-Type\", type]] : [], body, false, noop);
+const safe = !type || /^(application\\/x-www-form-urlencoded|multipart\\/form-data|text\\/plain)(;|$)/i.test(type);
+$host.fetch(resolved, \"POST\", type ? [[\"Content-Type\", type]] : [], body, false, noop,
+[[\"mode\", safe ? \"no-cors\" : \"cors\"], [\"credentials\", \"include\"]]);
 return true;
 },
 userAgentData: {

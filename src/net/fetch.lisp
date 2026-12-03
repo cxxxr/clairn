@@ -8,7 +8,8 @@
                 #:percent-decode #:percent-decode-to-string)
   (:import-from :clairn/net/http
                 #:response #:make-response #:response-status #:response-body #:response-url
-                #:response-header #:response-headers-all #:http-error #:http-request)
+                #:response-header #:response-headers #:response-headers-all #:response-type
+                #:http-error #:http-request)
   (:import-from :clairn/net/profile
                 #:profile-changed #:profile-directory #:read-records #:register-profile-part
                 #:write-records)
@@ -21,7 +22,7 @@
            #:response-encoding #:cookie-header-for #:store-cookie
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
-           #:*http-transport*
+           #:*http-transport* #:clear-preflight-cache #:cors-unsafe-header-names
            #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response))
 (in-package :clairn/net/fetch)
 
@@ -599,7 +600,8 @@ origin to another, nothing from https to http.  NIL when none is sent."
 (scripts, fonts, fetch() and XMLHttpRequest).")
 
 (defun request-headers (url &key (method "GET") headers referrer (destination :document)
-                                tainted-origin (referer-from referrer))
+                                tainted-origin (referer-from referrer) origin
+                                (cors (eq destination :empty)))
   "The headers of a request for URL: HEADERS, then Accept (unless HEADERS
 have one), Referer and Origin.  REFERRER is the URL of the document that
 makes the request (NIL for one that the user typed).  DESTINATION is
@@ -608,22 +610,25 @@ XMLHttpRequest, which are CORS requests: Origin goes to another origin).
 TAINTED-ORIGIN: the request was redirected from another origin than the
 document's (Fetch: a redirect-tainted origin), so an Origin sent is null.
 REFERER-FROM: the URL that Referer is made from, when it is not REFERRER
-(after redirects: the Referer of the request before), or :NONE."
+(after redirects: the Referer of the request before), or :NONE.  ORIGIN:
+the serialized origin of the client when it is not that of REFERRER
+(\"null\" is sent then).  CORS: the request is in the cors mode (Origin goes
+to another origin even by GET); by default, one for :empty."
   (let* ((url (as-url url))
          (client (and referrer (as-url referrer)))
-         (client-origin (and client (url-origin client)))
+         (client-origin (or origin (and client (url-origin client))))
          (referer (and referer-from (not (eq referer-from :none))
                        (request-referrer referer-from url)))
          (origin
-           (and client-origin (string/= client-origin "null")
-                (cond ((and (eq destination :empty)
-                            (string/= client-origin (url-origin url)))
+           (and client-origin (or origin (string/= client-origin "null"))
+                (cond ((and cors
+                            (or tainted-origin (string/= client-origin (url-origin url))))
                        client-origin)
                       ((member method '("GET" "HEAD") :test #'string=) nil)
                       ;; (Fetch) a request that is neither GET nor HEAD: its
                       ;; origin, "null" where the policy sends no referrer
                       ((eq destination :empty) client-origin)
-                      ((and (potentially-trustworthy-url-p client)
+                      ((and client (potentially-trustworthy-url-p client)
                             (not (potentially-trustworthy-url-p url)))
                        "null")
                       (t client-origin)))))
@@ -645,8 +650,229 @@ COOKIE-HEADER-FOR) that the document at INITIATOR starts (NIL: the user)."
         ((member method '("GET" "HEAD") :test #'string=) :lax)
         (t :cross-site)))
 
+;;; ---- CORS (Fetch Standard)
+;;;
+;;; A request of fetch() or XMLHttpRequest has a mode, a credentials mode
+;;; and a redirect mode (FETCH's :MODE, :CREDENTIALS, :REDIRECT).  Its
+;;; response tainting starts "basic" and becomes "cors" (no-cors: "opaque")
+;;; when the request goes to another origin than the client's: then the
+;;; responses must pass the CORS check, and a request that is not simple
+;;; is preceded by a preflight (OPTIONS).
+
+(defparameter +cors-safelisted-methods+ '("GET" "HEAD" "POST"))
+
+(defparameter +cors-safelisted-response-headers+
+  '("cache-control" "content-language" "content-length" "content-type" "expires"
+    "last-modified" "pragma"))
+
+(defun cors-unsafe-char-p (c)
+  "A CORS-unsafe request-header byte."
+  (let ((code (char-code c)))
+    (or (and (< code #x20) (/= code 9)) (= code #x7f)
+        (find c "\"():<>?@[\\]{}"))))
+
+(defun simple-range-p (value)
+  "Fetch: a simple range header value, bytes=START-[END]."
+  (and (string-prefix-p "bytes=" value)
+       (let* ((rest (subseq value 6))
+              (dash (position #\- rest))
+              (start (and dash (subseq rest 0 dash)))
+              (end (and dash (subseq rest (1+ dash)))))
+         (and dash (plusp (length start))
+              (every #'ascii-digit-p start) (every #'ascii-digit-p end)
+              (or (zerop (length end))
+                  (<= (parse-integer start) (parse-integer end)))))))
+
+(defun cors-safelisted-request-header-p (name value)
+  (let ((name (ascii-downcase name)))
+    (and (<= (length value) 128)
+         (cond ((string= name "accept") (notany #'cors-unsafe-char-p value))
+               ((or (string= name "accept-language") (string= name "content-language"))
+                (every (lambda (c) (or (ascii-alphanumeric-p c) (find c " *,-.;="))) value))
+               ((string= name "content-type")
+                (and (notany #'cors-unsafe-char-p value)
+                     (member (content-type-mime value)
+                             '("application/x-www-form-urlencoded" "multipart/form-data"
+                               "text/plain")
+                             :test #'string=)
+                     t))
+               ((string= name "range") (simple-range-p value))
+               (t nil)))))
+
+(defun cors-unsafe-header-names (headers)
+  "Fetch: the CORS-unsafe request-header names of HEADERS (an alist),
+lowercase, sorted and without duplicates."
+  (let ((unsafe '()) (safelisted '()) (size 0))
+    (loop for (name . value) in headers
+          do (if (cors-safelisted-request-header-p name value)
+                 (progn (push (ascii-downcase name) safelisted)
+                        (incf size (length value)))
+                 (push (ascii-downcase name) unsafe)))
+    (when (> size 1024) (setf unsafe (append safelisted unsafe)))
+    (sort (remove-duplicates unsafe :test #'string=) #'string<)))
+
+(defun header-values (response name)
+  "The values of the headers NAME of RESPONSE combined (\", \"), or NIL."
+  (let ((values (response-headers-all response name)))
+    (and values (format nil "~{~A~^, ~}" values))))
+
+(defun cors-check (response origin include)
+  "Fetch: the CORS check of RESPONSE for a request from ORIGIN (serialized)
+that includes credentials when INCLUDE."
+  (let ((allow (header-values response "access-control-allow-origin")))
+    (and allow
+         (or (and (string= allow "*") (not include))
+             (and (string= allow origin)
+                  (or (not include)
+                      (equal (header-values response "access-control-allow-credentials")
+                             "true")))))))
+
+(defun header-list-values (response name)
+  "The comma-separated values of the headers NAME, trimmed (empty ones left
+out), or :FAIL when one is not a token."
+  (let ((value (header-values response name)))
+    (if (null value)
+        '()
+        (let ((items (loop for part in (split-string value #\,)
+                           for item = (strip-ascii-whitespace part)
+                           when (plusp (length item)) collect item)))
+          (if (every (lambda (item)
+                       (every (lambda (c) (or (ascii-alphanumeric-p c) (find c "!#$%&'*+-.^_`|~")))
+                              item))
+                     items)
+              items
+              :fail)))))
+
+;;; The CORS-preflight cache: entries (origin url include kind name expiry),
+;;; KIND :method or :header, EXPIRY in the milliseconds of CURRENT-TIME-MS.
+(defvar *preflight-cache* '())
+
+(defun clear-preflight-cache () (setf *preflight-cache* '()))
+
+(defun preflight-cache-match-p (origin url include kind name)
+  (let ((now (clairn.platform:current-time-ms)))
+    (setf *preflight-cache* (delete-if (lambda (e) (<= (sixth e) now)) *preflight-cache*))
+    (some (lambda (e)
+            (destructuring-bind (o u i k n x) e
+              (declare (ignore x))
+              (and (string= o origin) (string= u url) (eq k kind) (eq i include)
+                   (or (if (eq kind :method) (string= n name) (ascii-equal n name))
+                       (and (string= n "*") (not include)
+                            (not (and (eq kind :header) (ascii-equal name "authorization"))))))))
+          *preflight-cache*)))
+
+(defun preflight-cache-add (origin url include kind name max-age)
+  (setf *preflight-cache*
+        (cons (list origin url include kind name
+                    (+ (clairn.platform:current-time-ms) (* 1000 max-age)))
+              (delete-if (lambda (e)
+                           (and (string= (first e) origin) (string= (second e) url)
+                                (eq (third e) include) (eq (fourth e) kind)
+                                (string= (fifth e) name)))
+                         *preflight-cache*))))
+
+(defun normalized-method= (allowed method)
+  "ALLOWED (of Access-Control-Allow-Methods) names METHOD: the methods that
+Fetch normalizes compare without case."
+  (if (member method '("DELETE" "GET" "HEAD" "OPTIONS" "POST" "PUT") :test #'string=)
+      (ascii-equal allowed method)
+      (string= allowed method)))
+
+(defun cors-preflight (url method headers origin include referrer referer-from force)
+  "Fetch: the CORS-preflight fetch for a request of METHOD with the author
+HEADERS to URL from ORIGIN, unless the preflight cache answers for it.
+INCLUDE: the request includes credentials.  FORCE: one is sent even for a
+simple request (XMLHttpRequest with upload listeners).  Signals an
+HTTP-ERROR when the preflight fails."
+  (let* ((names (cors-unsafe-header-names headers))
+         (key (url-string url))
+         (method-needed (and (or force (not (member method +cors-safelisted-methods+
+                                                    :test #'string=)))
+                             (not (preflight-cache-match-p origin key include :method method))))
+         (names-needed (remove-if (lambda (name)
+                                    (preflight-cache-match-p origin key include :header name))
+                                  names)))
+    (when (or method-needed names-needed)
+      (let* ((request-headers
+               (append (list (cons "Accept" "*/*")
+                             (cons "Access-Control-Request-Method" method))
+                       (and names (list (cons "Access-Control-Request-Headers"
+                                              (format nil "~{~A~^,~}" names))))
+                       (remove "Accept"
+                               (request-headers url :method "OPTIONS" :referrer referrer
+                                                    :referer-from referer-from :origin origin
+                                                    :destination :empty :cors t)
+                               :key #'car :test #'ascii-equal)))
+             (response (progn
+                         (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
+                         (funcall (or *http-transport* #'http-request)
+                                  url :method "OPTIONS" :headers request-headers :body nil)))
+             (status (response-status response)))
+        (unless (and (cors-check response origin include) (<= 200 status 299))
+          (http-error "CORS preflight for ~A failed" (url-string url)))
+        (let ((methods (header-list-values response "access-control-allow-methods"))
+              (allowed (header-list-values response "access-control-allow-headers")))
+          (when (or (eq methods :fail) (eq allowed :fail))
+            (http-error "CORS preflight for ~A: bad header" (url-string url)))
+          (when (and (null methods) force) (setf methods (list method)))
+          (unless (or (member method +cors-safelisted-methods+ :test #'string=)
+                      (some (lambda (m) (normalized-method= m method)) methods)
+                      (and (member "*" methods :test #'string=) (not include)))
+            (http-error "CORS preflight for ~A: method ~A is not allowed" (url-string url) method))
+          (dolist (name names)
+            (unless (or (member name allowed :test #'ascii-equal)
+                        (and (member "*" allowed :test #'string=) (not include)
+                             (string/= name "authorization")))
+              (http-error "CORS preflight for ~A: header ~A is not allowed" (url-string url) name)))
+          (let* ((age (header-values response "access-control-max-age"))
+                 (max-age (if (and age (plusp (length age)) (every #'ascii-digit-p age))
+                              (min (parse-integer age) 7200)
+                              5)))
+            (dolist (m methods)
+              (preflight-cache-add origin key include :method
+                                   (if (normalized-method= m method) method m) max-age))
+            (dolist (name allowed)
+              (preflight-cache-add origin key include :header (ascii-downcase name) max-age))))))))
+
+(defun cors-filter-headers (response include)
+  "The headers of the CORS filtered response of RESPONSE: the safelisted
+ones and those of Access-Control-Expose-Headers (all of them for *, unless
+the request includes credentials)."
+  (let* ((exposed (header-list-values response "access-control-expose-headers"))
+         (exposed (if (eq exposed :fail) '() exposed))
+         (all (and (member "*" exposed :test #'string=) (not include))))
+    (remove-if-not (lambda (header)
+                     (let ((name (car header)))
+                       (and (not (member name '("set-cookie" "set-cookie2") :test #'ascii-equal))
+                            (or all
+                                (member name +cors-safelisted-response-headers+
+                                        :test #'ascii-equal)
+                                (member name exposed :test #'ascii-equal)))))
+                   (response-headers response))))
+
+(defun filtered-response (response tainting include)
+  "RESPONSE as the filtered response of the response TAINTING (:basic, :cors
+or :opaque; INCLUDE: the request included credentials)."
+  (ecase tainting
+    (:basic (setf (response-headers response)
+                  (remove-if (lambda (h) (member (car h) '("set-cookie" "set-cookie2")
+                                                 :test #'ascii-equal))
+                             (response-headers response))
+                  (response-type response) "basic"))
+    (:cors (setf (response-headers response) (cors-filter-headers response include)
+                 (response-type response) "cors"))
+    (:opaque (setf (response-type response) "opaque")))
+  response)
+
+(defun http-url-p (url)
+  (and (member (url-scheme url) '("http" "https") :test #'string=) t))
+
+;;; ---- fetch, following redirects
+
 (defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
-                        site-for-cookies initiator (destination :document))
+                        site-for-cookies initiator (destination :document)
+                        mode (credentials :same-origin) (redirect :follow) origin
+                        force-preflight)
   "Fetch URL (a string or URL), following redirects.  The final RESPONSE.
 REFERRER (a URL or string) is the document that makes the request, and
 DESTINATION what it is for (see REQUEST-HEADERS): they give Referer, Origin
@@ -654,27 +880,53 @@ and Accept.  SITE-FOR-COOKIES is the URL of the top-level document of a
 subresource request (SameSite cookies are not sent to another site; see
 CROSS-SITE-P), or NIL for a top-level navigation.  INITIATOR is the URL of
 the document that starts a top-level navigation (NIL for the user): from
-another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
+another site, the Strict cookies are not sent (nor the Lax ones but by GET).
+MODE (:cors, :no-cors or :same-origin; NIL: a request without CORS) with
+ORIGIN (the serialized origin of the client) makes a request of fetch() or
+XMLHttpRequest: CREDENTIALS (:omit, :same-origin or :include) says when
+cookies are sent and stored, REDIRECT (:follow, :error or :manual) what a
+redirect does, and FORCE-PREFLIGHT sends a preflight even for a simple
+request.  Its response has a RESPONSE-TYPE and the headers of the filtered
+response.  A network error signals an HTTP-ERROR."
   (clairn.stages:with-stage (:fetch)
     (fetch-1 url method headers body max-redirects referrer site-for-cookies initiator
-             destination)))
+             destination (and origin mode) credentials redirect origin force-preflight)))
 
 (defun fetch-1 (url method headers body max-redirects referrer site-for-cookies initiator
-                destination)
+                destination &optional mode (credentials :same-origin) (redirect :follow)
+                              origin force-preflight)
   (let* ((url (if (stringp url)
                   (or (parse-url url) (http-error "invalid URL ~S" url))
                   url))
          (referrer (and referrer (as-url referrer)))
-         (client-origin (and referrer (url-origin referrer)))
+         (client-origin (or origin (and referrer (url-origin referrer))))
          ;; (Fetch) the referrer of the request: at each redirect, what the
          ;; Referer of the request before was (an origin stays an origin)
          (referer-from referrer)
-         (tainted nil))
+         (tainted nil)
+         ;; (Fetch) the response tainting of a request with a MODE
+         (tainting :basic)
+         (redirected nil))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
+      (when mode
+        (cond ((and redirected (not (http-url-p url)))
+               (http-error "a redirect to ~A" (url-string url)))
+              ((or (string= (url-scheme url) "data")
+                   (and (eq tainting :basic)
+                        (or (not (http-url-p url)) (string= (url-origin url) origin)))))
+              ((eq mode :same-origin)
+               (http-error "~A is not of the same origin" (url-string url)))
+              ((eq mode :no-cors)
+               (unless (eq redirect :follow)
+                 (http-error "a no-cors request to ~A must follow redirects" (url-string url)))
+               (setf tainting :opaque))
+              ((eq tainting :opaque))
+              (t (setf tainting :cors))))
       (cond
         ((string= (url-scheme url) "data")
-         (return (data-url-response url)))
+         (return (let ((response (data-url-response url)))
+                   (if mode (filtered-response response :basic nil) response))))
         ((string= (url-scheme url) "blob")
          (return (blob-url-response url method)))
         ((string= (url-scheme url) "file")
@@ -685,34 +937,71 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
         ((string= (url-scheme url) "about")
          (return (make-response :status 200 :reason "OK" :url url
                                 :headers '(("content-type" . "text/html;charset=utf-8"))))))
-      (let* ((cookie (cookie-header-for
-                      url :site-for-cookies site-for-cookies
-                          :context (and (null site-for-cookies)
-                                        (navigation-cookie-context url method initiator))))
-             (request-headers (append (request-headers url :method method :headers headers
-                                                           :referrer referrer
-                                                           :referer-from referer-from
-                                                           :destination destination
-                                                           :tainted-origin tainted)
-                                      (and cookie (list (cons "Cookie" cookie)))))
+      (let* ((include (or (null mode) (eq credentials :include)
+                          (and (eq credentials :same-origin) (eq tainting :basic))))
+             (cors-origin (if tainted "null" client-origin))
+             (cookie (and include
+                          (cookie-header-for
+                           url :site-for-cookies site-for-cookies
+                               :context (and (null site-for-cookies)
+                                             (navigation-cookie-context url method initiator)))))
+             (request-headers
+               (progn
+                 (when (eq tainting :cors)
+                   (cors-preflight url method headers cors-origin (eq credentials :include)
+                                   referrer referer-from force-preflight))
+                 (append (request-headers url :method method :headers headers
+                                              :referrer referrer
+                                              :referer-from referer-from
+                                              :destination destination
+                                              :tainted-origin tainted
+                                              :origin (and mode client-origin)
+                                              :cors (if mode
+                                                        (eq mode :cors)
+                                                        (eq destination :empty)))
+                         (and cookie (list (cons "Cookie" cookie))))))
              (referer (cdr (assoc "Referer" request-headers :test #'ascii-equal)))
              (response (funcall (or *http-transport* #'http-request)
                                 url :method method :headers request-headers :body body))
              (status (response-status response)))
         (setf (response-url response) url)
-        (dolist (set-cookie (response-headers-all response "set-cookie"))
-          (store-cookie url set-cookie :site-for-cookies site-for-cookies))
+        (when include
+          (dolist (set-cookie (response-headers-all response "set-cookie"))
+            (store-cookie url set-cookie :site-for-cookies site-for-cookies)))
+        (when (and (eq tainting :cors)
+                   (not (cors-check response cors-origin (eq credentials :include))))
+          (http-error "the CORS check for ~A failed" (url-string url)))
         (let ((location (response-header response "location")))
           (cond ((and location (member status '(301 302 303 307 308)))
+                 (when mode
+                   (case redirect
+                     (:error (http-error "a redirect from ~A" (url-string url)))
+                     (:manual (setf (response-type response) "opaqueredirect")
+                      (return response))))
                  (when (minusp (decf max-redirects))
                    (http-error "too many redirects"))
                  (let ((next (parse-url location url)))
                    (unless next (http-error "bad Location ~S" location))
                    (when (and (null (url-fragment next)) (url-fragment url))
                      (setf (url-fragment next) (url-fragment url)))
-                   (when (or (= status 303)
+                   ;; (Fetch) a redirect to a URL with credentials, in the
+                   ;; cors tainting or to another origin in the cors mode
+                   (when (and mode
+                              (or (plusp (length (url-username next)))
+                                  (plusp (length (url-password next))))
+                              (or (eq tainting :cors)
+                                  (and (eq mode :cors)
+                                       (string/= (url-origin next) client-origin))))
+                     (http-error "a redirect to a URL with credentials"))
+                   (when (or (and (= status 303) (string/= method "HEAD"))
                              (and (member status '(301 302)) (string= method "POST")))
-                     (setf method "GET" body nil))
+                     (setf method "GET" body nil
+                           headers (remove-if (lambda (h)
+                                                (member (car h)
+                                                        '("content-encoding" "content-language"
+                                                          "content-location" "content-type")
+                                                        :test #'ascii-equal))
+                                              headers)))
                    ;; (Fetch) from a URL of another origin than the document's
                    ;; to one of yet another: the origin is tainted
                    (when (and client-origin
@@ -720,9 +1009,12 @@ another site, the Strict cookies are not sent (nor the Lax ones but by GET)."
                               (string/= client-origin (url-origin url)))
                      (setf tainted t))
                    (setf url next
+                         redirected t
                          referer-from (cond ((null referrer) nil)
                                             (referer (or (parse-url referer) :none))
                                             (t :none)))))
+                (mode (return (filtered-response response tainting
+                                                 (eq credentials :include))))
                 (t (return response))))))))
 
 ;;; ---- which encoding a document is in

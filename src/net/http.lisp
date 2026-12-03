@@ -9,8 +9,8 @@
   (:import-from :clairn/compress)
   (:import-from :clairn.platform)
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
-           #:response-body #:response-url #:response-header #:response-headers-all
-           #:http-error #:serialize-request #:parse-response #:http-request
+           #:response-body #:response-url #:response-type #:response-header
+           #:response-headers-all #:http-error #:serialize-request #:parse-response #:http-request
            #:*user-agent* #:*accept-language* #:*host-resolver-rules* #:map-host))
 (in-package :clairn/net/http)
 
@@ -26,7 +26,11 @@
   (reason "" :type string)
   (headers '())            ; alist ((lowercase-name . value) ...), in order
   (body (make-octets 0))
-  (url nil))               ; the URL that produced this response (after redirects)
+  (url nil)                ; the URL that produced this response (after redirects)
+  ;; (Fetch) the type of the filtered response of a request with a mode
+  ;; (FETCH's :MODE): "basic", "cors", "opaque" or "opaqueredirect"; NIL
+  ;; for one without
+  (type nil))
 
 (defun response-header (response name)
   "Value of the first header NAME (lowercase) of RESPONSE, or NIL."

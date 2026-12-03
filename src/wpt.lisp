@@ -343,12 +343,911 @@ with its method, Content-Length and Content-Type in X-Request-* headers."
                     (cons "content-type" "text/plain"))
               body))))
 
+;;; ---- the stash (wptserve's request.server.stash): what one request of
+;;; a test leaves for another, by a token
+
+(defvar *stash* (make-hash-table :test 'equal))
+
+(defun stash-put (key value)
+  (setf (gethash key *stash*) value))
+
+(defun stash-take (key)
+  "The value put under KEY, which is taken away; NIL when there is none."
+  (and key
+       (multiple-value-bind (value found) (gethash key *stash*)
+         (when found (remhash key *stash*))
+         value)))
+
+(defun param (get name)
+  "The first value of the query parameter NAME (request.GET[name]), or NIL."
+  (cdr (assoc name get :test #'string=)))
+
+(defun lowercase-headers (headers)
+  (mapcar (lambda (h) (cons (ascii-downcase (car h)) (cdr h))) headers))
+
+(defun form-encode (string)
+  "Python's urllib.parse.quote_plus of STRING (UTF-8)."
+  (with-output-to-string (out)
+    (loop for byte across (string-to-utf8 string)
+          for c = (code-char byte)
+          do (cond ((= byte 32) (write-char #\+ out))
+                   ((and (< byte 128) (or (ascii-alphanumeric-p c) (find c "_.-~")))
+                    (write-char c out))
+                   (t (format out "%~2,'0X" byte))))))
+
+(defun body-string (body)
+  (cond ((null body) "")
+        ((stringp body) body)
+        (t (octets-to-latin1 body))))
+
+(defun json-string (string)
+  "STRING as a JSON string literal (Python's json.dumps)."
+  (with-output-to-string (out)
+    (write-char #\" out)
+    (loop for c across string
+          for code = (char-code c)
+          do (case c
+               (#\" (write-string "\\\"" out))
+               (#\\ (write-string "\\\\" out))
+               (#\Newline (write-string "\\n" out))
+               (#\Return (write-string "\\r" out))
+               (#\Tab (write-string "\\t" out))
+               (t (if (or (< code 32) (> code 126))
+                      (if (> code #xffff)
+                          (let ((v (- code #x10000)))
+                            (format out "\\u~(~4,'0X~)\\u~(~4,'0X~)"
+                                    (+ #xd800 (ash v -10)) (+ #xdc00 (logand v #x3ff))))
+                          (format out "\\u~(~4,'0X~)" code))
+                      (write-char c out)))))
+    (write-char #\" out)))
+
+(defun json-object (alist)
+  "The JSON object of ALIST: string keys to values that are strings,
+integers or JSON texts (:json text)."
+  (format nil "{~{~A~^, ~}}"
+          (loop for (key . value) in alist
+                collect (format nil "~A: ~A" (json-string key)
+                                (cond ((stringp value) (json-string value))
+                                      ((integerp value) (princ-to-string value))
+                                      ((and (consp value) (eq (car value) :json)) (cdr value))
+                                      (t "null"))))))
+
+;;; fetch/api/resources
+
+(defun fetch-preflight (url headers &key (method "GET") &allow-other-keys)
+  "fetch/api/resources/preflight.py: Access-Control-Allow-* by the query
+(?origin=, ?credentials, ?allow_headers= ...); the stash of ?token= tells
+whether a preflight came (x-did-preflight) and with what headers."
+  (let* ((get (query-parameters (url-query url)))
+         (token (param get "token"))
+         (data (or (stash-take token)
+                   (list :control-request-headers "" :preflight "0" :preflight-referrer ""
+                         :preflight-user-agent "" :options-count 0 :fail-next nil)))
+         (out (list (cons "content-type" "text/plain"))))
+    (flet ((add (name value) (setf out (append out (list (cons name value)))))
+           (put () (when token (stash-put token data))))
+      (if (and (string/= method "OPTIONS") (getf data :fail-next))
+          (setf (getf data :fail-next) nil)
+          (if (param get "origin")
+              (dolist (origin (split-string-by (param get "origin") ", "))
+                (add "access-control-allow-origin" origin))
+              (add "access-control-allow-origin" "*")))
+      (cond
+        ((param get "clear-stash")
+         (values 200 out (if (equal (getf data :preflight) "1") "1" "0")))
+        ((param get "options-count")
+         (put)
+         (values 200 out (princ-to-string (getf data :options-count))))
+        ((param get "fail-next")
+         (setf (getf data :fail-next) t)
+         (put)
+         (values 200 out "1"))
+        (t
+         (when (param get "credentials") (add "access-control-allow-credentials" "true"))
+         (cond
+           ((string= method "OPTIONS")
+            (cond
+              ((not (header-value headers "Access-Control-Request-Method"))
+               (values 400 out "ERROR: No access-control-request-method in preflight!"))
+              ((not (equal (header-value headers "Accept") "*/*"))
+               (values 400 out "ERROR: Invalid access in preflight!"))
+              (t
+               (when (param get "control_request_headers")
+                 (setf (getf data :control-request-headers)
+                       (or (header-value headers "Access-Control-Request-Headers") :none)))
+               (when (param get "max_age") (add "access-control-max-age" (param get "max_age")))
+               (when (param get "allow_headers")
+                 (add "access-control-allow-headers" (param get "allow_headers")))
+               (when (param get "allow_methods")
+                 (add "access-control-allow-methods" (param get "allow_methods")))
+               (setf (getf data :preflight) "1"
+                     (getf data :preflight-referrer) (or (header-value headers "Referer") "")
+                     (getf data :preflight-user-agent) (or (header-value headers "User-Agent") ""))
+               (incf (getf data :options-count))
+               (put)
+               (values (or (parse-integer (or (param get "preflight_status") "") :junk-allowed t)
+                           200)
+                       out ""))))
+           ((and (param get "checkUserAgentHeaderInPreflight")
+                 (not (equal (header-value headers "User-Agent")
+                             (getf data :preflight-user-agent))))
+            (values 400 out "ERROR: No user-agent header in preflight"))
+           (t
+            (add "access-control-expose-headers"
+                 "x-did-preflight, x-control-request-headers, x-referrer, x-preflight-referrer, x-origin")
+            (add "x-did-preflight" (getf data :preflight))
+            (unless (eq (getf data :control-request-headers) :none)
+              (add "x-control-request-headers" (getf data :control-request-headers)))
+            (add "x-preflight-referrer" (getf data :preflight-referrer))
+            (add "x-referrer" (or (header-value headers "Referer") ""))
+            (add "x-origin" (or (header-value headers "Origin") ""))
+            (put)
+            (values 200 out ""))))))))
+
+(defun split-string-by (string separator)
+  "STRING split at each SEPARATOR (a string)."
+  (loop with start = 0
+        for pos = (search separator string :start2 start)
+        collect (subseq string start pos)
+        while pos
+        do (setf start (+ pos (length separator)))))
+
+(defun fetch-redirect (url headers &key (method "GET") body &allow-other-keys)
+  "fetch/api/resources/redirect.py: a redirect (?redirect_status=, 302) to
+?location=, with the parameters of the query and &count=N added (unless
+?simple); the stash of ?token= counts the redirects and preflights, and
+?max_count= ends the redirects with the count."
+  (let* ((get (query-parameters (url-query url)))
+         (post (and (stringp (body-string body))
+                    (query-parameters (body-string body))))
+         (token (param get "token"))
+         (data (or (stash-take token) (list :count 0 :preflight "0")))
+         (out (list (cons "content-type" "text/plain") (cons "cache-control" "no-cache")
+                    (cons "pragma" "no-cache")))
+         (status 302))
+    (flet ((add (name value) (setf out (append out (list (cons name value))))))
+      (let ((origin (header-value headers "Origin")))
+        (if origin
+            (progn (add "access-control-allow-origin" origin)
+                   (add "access-control-allow-credentials" "true"))
+            (add "access-control-allow-origin" "*")))
+      (when (string= method "OPTIONS")
+        (when (param get "allow_headers")
+          (add "access-control-allow-headers" (param get "allow_headers")))
+        (setf (getf data :preflight) "1")
+        (unless (param get "redirect_preflight")
+          (when token (stash-put token data))
+          (return-from fetch-redirect (values 200 out ""))))
+      (let ((s (or (param get "redirect_status") (param post "redirect_status"))))
+        (when s (setf status (or (parse-integer s :junk-allowed t) 302))))
+      (incf (getf data :count))
+      (let ((location (param get "location")))
+        (when location
+          (unless (param get "simple")
+            (let* ((colon (position #\: location))
+                   (scheme (and colon
+                                (every (lambda (c) (or (ascii-alphanumeric-p c) (find c "+-.")))
+                                       (subseq location 0 colon))
+                                (ascii-downcase (subseq location 0 colon)))))
+              (when (or (null scheme) (string= scheme "http") (string= scheme "https"))
+                (setf location
+                      (with-output-to-string (o)
+                        (write-string location o)
+                        (write-string (if (find #\? location) "&" "?") o)
+                        (format o "~{~A~^&~}"
+                                (loop for (k . v) in (remove-duplicates get :key #'car
+                                                                            :test #'string=
+                                                                            :from-end t)
+                                      collect (concat (form-encode k) "=" (form-encode v))))
+                        (format o "&count=~D" (getf data :count)))))))
+          (add "location" location)))
+      (when (param get "redirect_referrerpolicy")
+        (add "referrer-policy" (param get "redirect_referrerpolicy")))
+      (when token
+        (stash-put token data)
+        (let ((max (param get "max_count")))
+          (when (and max (> (getf data :count) (parse-integer max :junk-allowed t)))
+            (return-from fetch-redirect
+              (values 200 '() (princ-to-string (1- (getf data :count))))))))
+      (values status out ""))))
+
+(defun clean-stash (url headers &key &allow-other-keys)
+  "fetch/api/resources/clean-stash.py: \"1\" when ?token= had something in
+the stash (taken), else \"0\"."
+  (declare (ignore headers))
+  (let ((token (param (query-parameters (url-query url)) "token")))
+    (multiple-value-bind (value found) (gethash token *stash*)
+      (declare (ignore value))
+      (remhash token *stash*)
+      (values 200 '() (if found "1" "0")))))
+
+(defun inspect-headers (url headers &key &allow-other-keys)
+  "fetch/api/resources/inspect-headers.py: the request headers of
+?headers=a|b as x-request-a ...; ?cors allows every origin."
+  (let* ((get (query-parameters (url-query url)))
+         (checked (and (param get "headers") (split-string (param get "headers") #\|)))
+         (out '()))
+    (flet ((add (name value) (setf out (append out (list (cons name value))))))
+      (dolist (name checked)
+        (let ((value (header-value headers name)))
+          (when value (add (ascii-downcase (concat "x-request-" name)) value))))
+      (when (param get "cors")
+        (add "access-control-allow-origin" (or (header-value headers "Origin") "*"))
+        (add "access-control-allow-credentials" "true")
+        (add "access-control-allow-methods" "GET, POST, HEAD")
+        (add "access-control-expose-headers"
+             (format nil "~{x-request-~A~^, ~}" checked))
+        (add "access-control-allow-headers"
+             (or (param get "allow_headers")
+                 (format nil "~{~A~^, ~}" (mapcar (lambda (h) (ascii-downcase (car h))) headers)))))
+      (add "content-type" "text/plain")
+      (values 200 out ""))))
+
+(defun fetch-method (url headers &key (method "GET") body &allow-other-keys)
+  "fetch/api/resources/method.py: the method and content headers of the
+request in x-request-* headers, its body as the body; ?cors allows CORS."
+  (let ((get (query-parameters (url-query url))))
+    (flet ((h (name) (or (header-value headers name) "NO")))
+      (values 200
+              (append (and (param get "cors")
+                           '(("access-control-allow-origin" . "*")
+                             ("access-control-allow-credentials" . "true")
+                             ("access-control-allow-methods" . "GET, POST, PUT, FOO")
+                             ("access-control-allow-headers" . "x-test, x-foo")
+                             ("access-control-expose-headers" . "x-request-method")))
+                      (list (cons "x-request-method" method)
+                            (cons "x-request-content-type" (h "Content-Type"))
+                            (cons "x-request-content-length" (h "Content-Length"))
+                            (cons "x-request-content-encoding" (h "Content-Encoding"))
+                            (cons "x-request-content-language" (h "Content-Language"))
+                            (cons "x-request-content-location" (h "Content-Location"))))
+              (or body "")))))
+
+(defun redirect-empty-location (url headers &key &allow-other-keys)
+  "fetch/api/resources/redirect-empty-location.py: a redirect (?status=,
+302) with an empty Location."
+  (declare (ignore headers))
+  (values (or (parse-integer (or (param (query-parameters (url-query url)) "status") "")
+                             :junk-allowed t)
+              302)
+          '(("location" . ""))
+          ""))
+
+;;; service-workers/service-worker/resources
+
+(defun cookie-value (headers name)
+  "The value of the cookie NAME in the Cookie header of HEADERS, or NIL."
+  (let ((cookie (header-value headers "Cookie")))
+    (and cookie
+         (loop for part in (split-string cookie #\;)
+               for item = (strip-ascii-whitespace part)
+               for eq = (position #\= item)
+               when (and eq (string= (subseq item 0 eq) name))
+                 return (subseq item (1+ eq))))))
+
+(defparameter +png-image+
+  ;; the 16x16 PNG of fetch-access-control.py
+  "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsQAAA7EAZUrDhsAAAAhSURBVDhPY3wro/KfgQLABKXJBqMGjBoAAqMGDLwBDAwAEsoCTFWunmQAAAAASUVORK5CYII=")
+
+(defun base64-decode (string)
+  (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        (bytes '()) (bits 0) (count 0))
+    (loop for c across string
+          for v = (position c alphabet)
+          when v
+            do (setf bits (logior (ash (logand bits #xffff) 6) v))
+               (incf count 6)
+               (when (>= count 8)
+                 (decf count 8)
+                 (push (logand (ash bits (- count)) #xff) bytes)))
+    (coerce (nreverse bytes) '(vector (unsigned-byte 8)))))
+
+(defun fetch-access-control (url headers &key (method "GET") body &allow-other-keys)
+  "service-workers/service-worker/resources/fetch-access-control.py: the
+Access-Control-Allow-* of ?ACAOrigin=, ?ACAHeaders=, ?ACAMethods=,
+?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, 401 for ?AuthFail
+(and ?Auth: no credentials are sent here), else a script that calls
+report() with the request (method, headers, GET, POST, body, cookie)."
+  (let* ((get (query-parameters (url-query url)))
+         (body (body-string body))
+         (out (cons (cons "x-serviceworker-serverheader" "SetInTheServer")
+                    (access-control-query-headers get))))
+    (flet ((add (name value) (setf out (append out (list (cons name value))))))
+      (cond
+        ((or (param get "Auth") (param get "AuthFail"))
+         (add "www-authenticate" "Basic realm=\"Restricted\"")
+         (values 401 out "Authentication canceled"))
+        ((param get "PNGIMAGE")
+         (add "content-type" "image/png")
+         (values 200 out (base64-decode +png-image+)))
+        (t
+         (let ((post (and (search "application/x-www-form-urlencoded"
+                                  (or (header-value headers "Content-Type") ""))
+                          (query-parameters body))))
+           (values 200 out
+                   (format nil "report( ~A )"
+                           (json-object
+                            (list (cons "jsonpResult" "success")
+                                  (cons "method" method)
+                                  (cons "headers"
+                                        (cons :json (json-object
+                                                     (remove-duplicates
+                                                      (lowercase-headers headers)
+                                                      :key #'car :test #'string= :from-end t))))
+                                  (cons "body" body)
+                                  (cons "files" (cons :json "[]"))
+                                  (cons "GET" (cons :json (json-object
+                                                           (remove-duplicates
+                                                            get :key #'car :test #'string=
+                                                                :from-end t))))
+                                  (cons "POST" (cons :json (json-object
+                                                            (remove-duplicates
+                                                             post :key #'car :test #'string=
+                                                                  :from-end t))))
+                                  (cons "username" "undefined")
+                                  (cons "password" "undefined")
+                                  (cons "cookie" (or (cookie-value headers "cookie")
+                                                     "undefined"))))))))))))
+
+(defun access-control-query-headers (get)
+  "The Access-Control-* headers of ?ACAOrigin=a,b, ?ACAHeaders=,
+?ACAMethods=, ?ACACredentials= and ?ACEHeaders= (the service worker tests)."
+  (append (and (param get "ACAOrigin")
+               (mapcar (lambda (item) (cons "access-control-allow-origin" item))
+                       (split-string (param get "ACAOrigin") #\,)))
+          (loop for (suffix . name) in '(("Headers" . "headers") ("Methods" . "methods")
+                                         ("Credentials" . "credentials"))
+                for value = (param get (concat "ACA" suffix))
+                when value collect (cons (concat "access-control-allow-" name) value))
+          (and (param get "ACEHeaders")
+               (list (cons "access-control-expose-headers" (param get "ACEHeaders"))))))
+
+(defun sw-redirect (url headers &key &allow-other-keys)
+  "service-workers/service-worker/resources/redirect.py: a redirect
+(?Status=, 302) to ?Redirect=, with the Access-Control-* of the query."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (values (or (parse-integer (or (param get "Status") "") :junk-allowed t) 302)
+            (cons (cons "location" (or (param get "Redirect") ""))
+                  (access-control-query-headers get))
+            "")))
+
+;;; xhr/resources (the CORS tests)
+
+(defun allow-origin (headers &optional credentials)
+  "Access-Control-Allow-Origin with the Origin of the request (none when it
+has none), and Access-Control-Allow-Credentials: true when CREDENTIALS."
+  (append (let ((origin (header-value headers "Origin")))
+            (and origin (list (cons "access-control-allow-origin" origin))))
+          (and credentials (list (cons "access-control-allow-credentials" "true")))))
+
+(defun server-error ()
+  "What wptserve answers when a handler raises an exception."
+  (values 500 '(("content-type" . "text/plain")) "Internal Server Error"))
+
+(defun stash-state (token)
+  "The state left under TOKEN (taken away), \"Uninitialized\" when there is
+none or it is empty (getState of the xhr handlers)."
+  (let ((state (stash-take token)))
+    (if (or (null state) (equal state "")) "Uninitialized" state)))
+
+(defun present-p (value)
+  "Whether the header VALUE is there and not empty (Python's truth of it)."
+  (and value (plusp (length value))))
+
+(defun request-cookie-names (headers)
+  "The names of the cookies in the Cookie header (request.cookies)."
+  (let ((cookie (header-value headers "Cookie")))
+    (and cookie
+         (loop for part in (split-string cookie #\;)
+               for item = (strip-ascii-whitespace part)
+               for eq = (position #\= item)
+               when (and eq (plusp eq)) collect (subseq item 0 eq)))))
+
+(defun cookie-date (universal-time)
+  "UNIVERSAL-TIME as the date of Expires (Wdy, DD Mon YYYY HH:MM:SS GMT)."
+  (multiple-value-bind (s m h day month year weekday) (decode-universal-time universal-time 0)
+    (format nil "~A, ~2,'0D ~A ~D ~2,'0D:~2,'0D:~2,'0D GMT"
+            (nth weekday '("Mon" "Tue" "Wed" "Thu" "Fri" "Sat" "Sun"))
+            day (nth (1- month) '("Jan" "Feb" "Mar" "Apr" "May" "Jun" "Jul" "Aug"
+                                  "Sep" "Oct" "Nov" "Dec"))
+            year h m s)))
+
+(defun set-cookie-header (name value seconds)
+  "The Set-Cookie of wptserve's response.set_cookie(NAME, VALUE, expires=
+timedelta(seconds=SECONDS))."
+  (cons "set-cookie" (format nil "~A=~A; Path=/; Expires=~A" name value
+                             (cookie-date (+ (get-universal-time) seconds)))))
+
+(defun xhr-basic-allow (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-basic-allow.py: allows the origin of the
+request, with credentials."
+  (declare (ignore url))
+  (values 200 (cons (cons "content-type" "text/plain") (allow-origin headers t))
+          "PASS: Cross-domain access allowed."))
+
+(defun xhr-basic-allow-star (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-basic-allow-star.py: allows every origin (*)."
+  (declare (ignore url headers))
+  (values 200 '(("content-type" . "text/plain") ("access-control-allow-origin" . "*"))
+          "PASS: Cross-domain access allowed."))
+
+(defun xhr-basic-allow-no-credentials (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-basic-allow-no-credentials.py: allows the
+origin of the request, without credentials."
+  (declare (ignore url))
+  (values 200 (cons (cons "content-type" "text/plain") (allow-origin headers))
+          "PASS: Cross-domain access allowed."))
+
+(defun xhr-reset-token (url headers &key &allow-other-keys)
+  "xhr/resources/reset-token.py: empties the stash of ?token=."
+  (let ((token (param (query-parameters (url-query url)) "token")))
+    (if token
+        (progn (stash-put token "")
+               (values 200 (allow-origin headers) "PASS"))
+        (server-error))))
+
+(defun xhr-preflight-denied (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-denied.py: a preflight that is
+answered without allowing the method; the stash of ?token= tells whether
+the request after it came (?command=reset, ?command=complete)."
+  (let* ((get (query-parameters (url-query url)))
+         (token (param get "token"))
+         (state (stash-state token))
+         (command (param get "command"))
+         (out (append '(("cache-control" . "no-store"))
+                      (allow-origin headers)
+                      '(("access-control-max-age" . "1")))))
+    (flet ((fail (message) (values 400 out (concat "FAIL: " message)))
+           (put (state) (stash-put token state)))
+      (cond ((equal command "reset")
+             (if (string= method "GET")
+                 (progn (put "") (values 200 out "Server state reset"))
+                 (fail "Invalid Method.")))
+            ((string= state "Uninitialized")
+             (if (string= method "OPTIONS")
+                 (progn (put "Denied") (values 200 out "This request should not be displayed."))
+                 (fail state)))
+            ((string= state "Denied")
+             (if (and (string= method "GET") (equal command "complete"))
+                 (progn (put "") (values 200 out "Request successfully blocked."))
+                 (progn (put "Deny Ignored") (fail "The request was not denied."))))
+            ((string= state "Deny Ignored")
+             (put "")
+             (fail state))
+            (t (put "") (fail "Unknown Error."))))))
+
+(defun xhr-redirect-cors (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/redirect-cors.py: a redirect (302) to ?location= (also of
+the preflight with ?redirect_preflight); ?allow_origin allows the origin
+and ?allow_header= the header."
+  (let* ((get (query-parameters (url-query url)))
+         (location (param get "location"))
+         (status 200)
+         (out '()))
+    (unless location (return-from xhr-redirect-cors (server-error)))
+    (flet ((add (name value) (setf out (append out (list (cons name value))))))
+      (cond ((string= method "OPTIONS")
+             (when (query-has-p get "redirect_preflight")
+               (setf status 302)
+               (add "location" location))
+             (add "access-control-allow-methods" "GET")
+             (add "access-control-max-age" "1"))
+            ((string= method "GET")
+             (setf status 302)
+             (add "location" location)))
+      (when (query-has-p get "allow_origin")
+        (setf out (append out (allow-origin headers))))
+      (when (query-has-p get "allow_header")
+        (add "access-control-allow-headers" (param get "allow_header")))
+      (values status out ""))))
+
+(defun xhr-delay (url headers &key &allow-other-keys)
+  "xhr/resources/delay.py: TEST_DELAY, allowing every origin (the delay of
+?ms= is not waited for)."
+  (declare (ignore url headers))
+  (values 200 '(("access-control-allow-origin" . "*") ("access-control-allow-methods" . "YO")
+                ("content-type" . "text/plain"))
+          "TEST_DELAY"))
+
+(defun xhr-basic-put-allow (url headers &key (method "GET") body &allow-other-keys)
+  "xhr/resources/access-control-basic-put-allow.py: allows PUT (and its
+preflight) from the origin of the request; the body of the PUT is echoed."
+  (declare (ignore url))
+  (let ((type '("content-type" . "text/plain")))
+    (cond ((string= method "OPTIONS")
+           (values 200 (append (list type '("access-control-allow-credentials" . "true")
+                                     '("access-control-allow-methods" . "PUT"))
+                               (allow-origin headers))
+                   ""))
+          ((string= method "PUT")
+           (values 200 (cons type (allow-origin headers t))
+                   (concat "PASS: Cross-domain access allowed." (string #\Newline)
+                           (body-string body))))
+          (t (values 200 (list type) (concat "Wrong method: " method))))))
+
+(defun preflight-cache-states (url headers method states)
+  "The state machine of the access-control-basic-preflight-cache*.py
+handlers, by the stash of ?token=: an entry of STATES is (state methods
+status headers content next-state); a request that no entry matches gets
+\"FAIL method: state\" (status 200)."
+  (let* ((token (param (query-parameters (url-query url)) "token"))
+         (state (stash-state token))
+         (entry (or (find-if (lambda (e) (and (string= (first e) state)
+                                              (member method (second e) :test #'string=)))
+                             states)
+                    (list state '() 200 '() (concat "FAIL " method ": " state) nil))))
+    (destructuring-bind (status extra content next) (cddr entry)
+      (when next (stash-put token next))
+      (values status (append (allow-origin headers t) extra) content))))
+
+(defun xhr-basic-preflight-cache (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-basic-preflight-cache.py: a preflight for
+PUT cached for 10 seconds; a second preflight fails the PUT after it."
+  (multiple-value-bind (status out content)
+      (preflight-cache-states
+       url headers method
+       '(("Uninitialized" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT")
+                                           ("access-control-max-age" . "10"))
+          "" "OPTIONSSent")
+         ("OPTIONSSent" ("PUT") 200 () "PASS: First PUT request." "FirstPUTSent")
+         ("FirstPUTSent" ("PUT") 200 () "PASS: Second PUT request. Preflight worked." nil)
+         ("FirstPUTSent" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT"))
+          "" "FAILSecondOPTIONSSent")
+         ("FAILSecondOPTIONSSent" ("PUT") 400 ()
+          "FAIL PUT: Second OPTIONS request was sent. Preflight failed." nil)))
+    ;; (fail() of this handler answers 400)
+    (values (if (string-prefix-p "FAIL" content) 400 status) out content)))
+
+(defun xhr-basic-preflight-cache-invalidation (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-basic-preflight-cache-invalidation.py: a
+cached preflight for PUT; a request with a new method or header needs a
+second preflight."
+  (preflight-cache-states
+   url headers method
+   '(("Uninitialized" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT")
+                                       ("access-control-max-age" . "10"))
+      "" "OPTIONSSent")
+     ("OPTIONSSent" ("PUT") 200 () "PASS: First PUT request." "FirstPUTSent")
+     ("FirstPUTSent" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT, XMETHOD")
+                                      ("access-control-allow-headers" . "x-test"))
+      "" "SecondOPTIONSSent")
+     ("FirstPUTSent" ("PUT") 200 () "FAIL PUT: Second PUT request sent without preflight" nil)
+     ("SecondOPTIONSSent" ("PUT" "XMETHOD") 200 () "PASS: Second OPTIONS request was sent."
+      nil))))
+
+(defun xhr-basic-preflight-cache-timeout (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-basic-preflight-cache-timeout.py: a
+preflight cached for 1 second; the PUT after it needs a second preflight."
+  (preflight-cache-states
+   url headers method
+   '(("Uninitialized" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT")
+                                       ("access-control-allow-headers" . "x-test")
+                                       ("access-control-max-age" . "1"))
+      "" "OPTIONSSent")
+     ("OPTIONSSent" ("PUT") 200 () "PASS: First PUT request." "FirstPUTSent")
+     ("FirstPUTSent" ("OPTIONS") 200 (("access-control-allow-methods" . "PUT")
+                                      ("access-control-allow-headers" . "x-test"))
+      "" "SecondOPTIONSSent")
+     ("FirstPUTSent" ("PUT") 200 () "FAIL PUT: Second PUT request sent without preflight" nil)
+     ("SecondOPTIONSSent" ("PUT") 200 () "PASS: Second OPTIONS request was sent." nil))))
+
+(defun xhr-options-not-supported (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-basic-options-not-supported.py: allows the
+origin of a simple request (500 without Origin); a preflight is 400."
+  (declare (ignore url))
+  (let ((out '(("cache-control" . "no-store"))))
+    (cond ((string= method "OPTIONS") (values 400 out ""))
+          ((header-value headers "Origin")
+           (values 200 (append out (allow-origin headers t)) ""))
+          (t (values 500 out "")))))
+
+(defun xhr-preflight-invalid-status (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-invalid-status.py: the
+preflight answers with the status ?code= (allowing x-pass)."
+  (let* ((text (param (query-parameters (url-query url)) "code"))
+         (code (and text (handler-case (parse-integer (strip-ascii-whitespace text))
+                           (parse-error () nil))))
+         (status 200)
+         (out '()))
+    (when (string= method "OPTIONS")
+      (when (and code (/= code 0)) (setf status code))
+      (setf out (list '("access-control-max-age" . "1")
+                      '("access-control-allow-headers" . "x-pass"))))
+    (values status (append out '(("cache-control" . "no-store")) (allow-origin headers)) "")))
+
+(defun xhr-basic-denied (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-basic-denied.py: no Access-Control-* (CORS
+fails)."
+  (declare (ignore url headers))
+  (values 200 '(("cache-control" . "no-store") ("content-type" . "text/plain"))
+          "FAIL: Cross-domain access allowed."))
+
+(defun xhr-no-custom-header-on-preflight (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/no-custom-header-on-preflight.py: 400 when the preflight
+carries X-Test; the request after it answers PASS (from the stash of
+?token=) when it carries X-Test."
+  (let ((token (param (query-parameters (url-query url)) "token"))
+        (out '(("access-control-allow-origin" . "*") ("access-control-allow-headers" . "x-test")
+               ("access-control-max-age" . "0")))
+        (test (present-p (header-value headers "X-Test"))))
+    (cond ((string= method "OPTIONS")
+           (if test
+               (values 400 out "FAIL: Invalid header in preflight request.")
+               (progn (stash-put token "PASS") (values 200 out ""))))
+          (test (values 200 out (stash-state token)))
+          (t (values 400 out "FAIL: X-Test header missing in request")))))
+
+(defun xhr-origin-header (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-origin-header.py: the Origin of the request
+in the body (allowing every origin)."
+  (declare (ignore url))
+  (let ((origin (header-value headers "Origin")))
+    (if origin
+        (values 200 '(("content-type" . "text/plain") ("cache-control" . "no-cache, no-store")
+                      ("access-control-allow-external" . "true")
+                      ("access-control-allow-origin" . "*"))
+                (format nil "PASS: Cross-domain access allowed.~%HTTP_ORIGIN: ~A" origin))
+        (server-error))))
+
+(defun xhr-cookie (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-cookie.py: deletes the cookies of the
+request and sets ?cookie_name= to COOKIE (allowing the origin with
+credentials)."
+  (let ((name (param (query-parameters (url-query url)) "cookie_name")))
+    (values 200
+            (append '(("cache-control" . "no-store"))
+                    (allow-origin headers t)
+                    (mapcar (lambda (cookie) (set-cookie-header cookie "deleted" -86400))
+                            (request-cookie-names headers))
+                    (and (present-p name)
+                         (list (set-cookie-header name "COOKIE" 86400))))
+            "")))
+
+(defun xhr-allow-with-body (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-allow-with-body.py: PASS, allowing every
+origin and method and X-Requested-With."
+  (declare (ignore url headers))
+  (values 200 '(("cache-control" . "no-store")
+                ("access-control-allow-headers" . "X-Requested-With")
+                ("access-control-max-age" . "0") ("access-control-allow-origin" . "*")
+                ("access-control-allow-methods" . "*") ("vary" . "Accept-Encoding")
+                ("content-type" . "text/plain"))
+          "PASS"))
+
+(defun xhr-preflight-no-cookie (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-must-not-contain-cookie.py:
+400 when the preflight carries the cookie foo; the request after it
+answers its value."
+  (declare (ignore url))
+  (let ((foo (cookie-value headers "foo")))
+    (if (and (string= method "OPTIONS") (present-p foo))
+        (values 400 '() "")
+        (values 200 (append '(("cache-control" . "no-store"))
+                            (allow-origin headers t)
+                            '(("access-control-allow-headers" . "X-Proprietary-Header")
+                              ("connection" . "close")))
+                (or foo "")))))
+
+(defun xhr-preflight-headers-origin (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-headers-origin.py: 400
+when Access-Control-Request-Headers of the preflight names origin; the
+request after it answers its X-Pass."
+  (declare (ignore url))
+  (let ((out '(("cache-control" . "no-store") ("access-control-allow-origin" . "*"))))
+    (if (string= method "OPTIONS")
+        (let ((requested (header-value headers "Access-Control-Request-Headers")))
+          (cond ((null requested) (server-error))
+                ((search "origin" (ascii-downcase requested))
+                 (values 400 out "Error: 'origin' included in Access-Control-Request-Headers"))
+                (t (values 200 (append out '(("access-control-allow-headers" . "x-pass"))) ""))))
+        (let ((pass (header-value headers "X-Pass")))
+          (if pass (values 200 out pass) (server-error))))))
+
+(defun xhr-preflight-header-sorted (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-header-sorted.py: 400
+unless Access-Control-Request-Headers of the preflight is sorted."
+  (declare (ignore url))
+  (let ((names "x-custom-s,x-custom-test,x-custom-u,x-custom-ua,x-custom-v")
+        (out (cons '("cache-control" . "no-store") (allow-origin headers))))
+    (cond ((string= method "OPTIONS")
+           (values (if (equal names (header-value headers "Access-Control-Request-Headers"))
+                       200 400)
+                   (append out (list '("access-control-max-age" . "0")
+                                     (cons "access-control-allow-headers" names)))
+                   ""))
+          ((present-p (header-value headers "X-Custom-S")) (values 200 out "PASS"))
+          (t (values 400 out "FAIL")))))
+
+(defun xhr-preflight-header-lowercase (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-header-lowercase.py:
+allows X-Test when Access-Control-Request-Headers of the preflight names
+x-test (lowercase), else 400."
+  (declare (ignore url))
+  (let ((out '(("cache-control" . "no-store") ("access-control-allow-origin" . "*")
+               ("access-control-max-age" . "0"))))
+    (cond ((string= method "OPTIONS")
+           (let ((requested (header-value headers "Access-Control-Request-Headers")))
+             (cond ((null requested) (server-error))
+                   ((member "x-test" (mapcar (lambda (name) (string-trim " " name))
+                                             (split-string requested #\,))
+                            :test #'string=)
+                    (values 200 (append out '(("access-control-allow-headers" . "X-Test"))) ""))
+                   (t (values 400 out "")))))
+          ((string= method "GET")
+           (if (present-p (header-value headers "X-Test"))
+               (values 200 out "PASS")
+               (values 400 out "")))
+          (t (values 200 out "")))))
+
+(defun xhr-safelisted-response-headers (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-basic-cors-safelisted-response-headers.py:
+the CORS-safelisted response headers and x-test, allowing every origin."
+  (declare (ignore url headers))
+  (values 200 '(("content-type" . "text/plain") ("cache-control" . "no cache")
+                ("content-language" . "en") ("expires" . "Fri, 30 Oct 1998 14:19:41 GMT")
+                ("last-modified" . "Tue, 15 Nov 1994 12:45:26 GMT") ("pragma" . "no-cache")
+                ("x-test" . "foobar") ("access-control-allow-origin" . "*"))
+          "PASS: Cross-domain access allowed."))
+
+(defun xhr-safelisted-request-headers (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-basic-cors-safelisted-request-headers.py:
+the Accept, Accept-Language, Content-Language and Content-Type of a POST
+(a preflight is 400)."
+  (declare (ignore url))
+  (if (string/= method "POST")
+      (values 400 '(("cache-control" . "no-store")) "")
+      (values 200 (cons '("cache-control" . "no-store") (allow-origin headers t))
+              (with-output-to-string (out)
+                (dolist (name '("Accept" "Accept-Language" "Content-Language" "Content-Type"))
+                  (let ((value (header-value headers name)))
+                    (format out "~A: ~A~%" name (if (present-p value) value "<None>"))))))))
+
+(defun xhr-preflight-returns-origin (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-header-returns-origin.py:
+the preflight allows the origin and X-Test; the request after it allows
+every origin and answers PASS when it carries X-Test."
+  (declare (ignore url))
+  (cond ((string= method "OPTIONS")
+         (values 200 (append (allow-origin headers)
+                             '(("access-control-allow-headers" . "X-Test")))
+                 ""))
+        ((string= method "GET")
+         (if (present-p (header-value headers "X-Test"))
+             (values 200 '(("access-control-allow-origin" . "*") ("content-type" . "text/plain"))
+                     "PASS")
+             (values 400 '(("access-control-allow-origin" . "*")) "")))
+        (t (values 200 '() ""))))
+
+(defun xhr-preflight-allow-headers-star (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-preflight-request-allow-headers-returns-star.py:
+the preflight allows every origin and header (*); the request after it
+answers PASS when it carries X-Test."
+  (declare (ignore url))
+  (cond ((string= method "OPTIONS")
+         (values 200 '(("access-control-allow-origin" . "*")
+                       ("access-control-allow-headers" . "*"))
+                 ""))
+        ((string= method "GET")
+         (if (present-p (header-value headers "X-Test"))
+             (values 200 '(("access-control-allow-origin" . "*") ("content-type" . "text/plain"))
+                     "PASS")
+             (values 400 '(("access-control-allow-origin" . "*")) "")))
+        (t (values 200 '() ""))))
+
+(defun xhr-allow-lists (url headers &key &allow-other-keys)
+  "xhr/resources/access-control-allow-lists.py: Access-Control-Allow-Origin,
+-Headers and -Methods of ?origin=, ?headers= and ?methods=; the request
+headers as a JSON object."
+  (let ((get (query-parameters (url-query url))))
+    (values 200
+            (loop for (key . name) in '(("origin" . "access-control-allow-origin")
+                                        ("headers" . "access-control-allow-headers")
+                                        ("methods" . "access-control-allow-methods"))
+                  when (query-has-p get key) collect (cons name (param get key)))
+            (json-object (remove-duplicates (lowercase-headers headers)
+                                            :key #'car :test #'string= :from-end t)))))
+
+(defun basic-credentials (headers)
+  "The user name and password of the Basic Authorization of HEADERS
+(request.auth): (values user password), NIL without it."
+  (let ((authorization (header-value headers "Authorization")))
+    (when (and authorization (> (length authorization) 6)
+               (ascii-equal (subseq authorization 0 6) "Basic "))
+      (let* ((text (octets-to-latin1
+                    (base64-decode (strip-ascii-whitespace (subseq authorization 6)))))
+             (colon (position #\: text)))
+        (if colon
+            (values (subseq text 0 colon) (subseq text (1+ colon)))
+            (values text ""))))))
+
+(defun xhr-auth-basic (url headers &key (method "GET") &allow-other-keys)
+  "xhr/resources/access-control-auth-basic.py: 401 unless the Basic user
+name is ?uid=; the user name and password in the body (a preflight allows
+PUT)."
+  (let ((uid (param (query-parameters (url-query url)) "uid"))
+        (out (cons '("cache-control" . "no-store") (allow-origin headers t))))
+    (if (string= method "OPTIONS")
+        (values 200 (append out '(("access-control-allow-methods" . "PUT"))) "")
+        (multiple-value-bind (user password) (basic-credentials headers)
+          (if (or (not (present-p user)) (not (equal user uid)))
+              (values 401 (append out '(("www-authenticate"
+                                         . "Basic realm='Test Realm/Cross Origin'")))
+                      "Authentication cancelled")
+              (values 200 out (concat "User: " user ", Password: " password)))))))
+
+(defun xhr-redirect (url headers &key &allow-other-keys)
+  "xhr/resources/redirect.py: a redirect (?code=, 302) to ?location= (by
+default back here with ?followed, which answers \"MAGIC HAPPENED\")."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (code (or (parse-integer (or (param get "code") "") :junk-allowed t) 302))
+         (location (or (param get "location") (concat (url-path-string url) "?followed"))))
+    (when (string-prefix-p "redirect.py" location)
+      (setf location (format nil "~A&code=~D" location code)))
+    (if (assoc "followed" get :test #'string=)
+        (values 200 '(("content:type" . "text/plain")) "MAGIC HAPPENED")
+        (values code (list (cons "location" location)) "TEST"))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
         (cons "fetch/api/resources/echo-content.py" #'echo-content)
+        (cons "fetch/api/resources/preflight.py" #'fetch-preflight)
+        (cons "xhr/resources/redirect.py" #'xhr-redirect)
+        (cons "fetch/api/resources/redirect.py" #'fetch-redirect)
+        (cons "fetch/api/resources/clean-stash.py" #'clean-stash)
+        (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)
+        (cons "fetch/api/resources/method.py" #'fetch-method)
+        (cons "fetch/api/resources/redirect-empty-location.py" #'redirect-empty-location)
+        (cons "service-workers/service-worker/resources/fetch-access-control.py"
+              #'fetch-access-control)
+        (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
         (cons "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"
-              #'send-oac-header)))
+              #'send-oac-header)
+        (cons "xhr/resources/access-control-basic-allow.py" #'xhr-basic-allow)
+        (cons "xhr/resources/access-control-basic-allow-star.py" #'xhr-basic-allow-star)
+        (cons "xhr/resources/access-control-basic-allow-no-credentials.py"
+              #'xhr-basic-allow-no-credentials)
+        (cons "xhr/resources/reset-token.py" #'xhr-reset-token)
+        (cons "xhr/resources/access-control-preflight-denied.py" #'xhr-preflight-denied)
+        (cons "xhr/resources/redirect-cors.py" #'xhr-redirect-cors)
+        (cons "xhr/resources/delay.py" #'xhr-delay)
+        (cons "xhr/resources/access-control-basic-put-allow.py" #'xhr-basic-put-allow)
+        (cons "xhr/resources/access-control-basic-preflight-cache.py"
+              #'xhr-basic-preflight-cache)
+        (cons "xhr/resources/access-control-basic-preflight-cache-invalidation.py"
+              #'xhr-basic-preflight-cache-invalidation)
+        (cons "xhr/resources/access-control-basic-preflight-cache-timeout.py"
+              #'xhr-basic-preflight-cache-timeout)
+        (cons "xhr/resources/access-control-basic-options-not-supported.py"
+              #'xhr-options-not-supported)
+        (cons "xhr/resources/access-control-preflight-request-invalid-status.py"
+              #'xhr-preflight-invalid-status)
+        (cons "xhr/resources/access-control-basic-denied.py" #'xhr-basic-denied)
+        (cons "xhr/resources/no-custom-header-on-preflight.py"
+              #'xhr-no-custom-header-on-preflight)
+        (cons "xhr/resources/access-control-origin-header.py" #'xhr-origin-header)
+        (cons "xhr/resources/access-control-cookie.py" #'xhr-cookie)
+        (cons "xhr/resources/access-control-allow-with-body.py" #'xhr-allow-with-body)
+        (cons "xhr/resources/access-control-preflight-request-must-not-contain-cookie.py"
+              #'xhr-preflight-no-cookie)
+        (cons "xhr/resources/access-control-preflight-request-headers-origin.py"
+              #'xhr-preflight-headers-origin)
+        (cons "xhr/resources/access-control-preflight-request-header-sorted.py"
+              #'xhr-preflight-header-sorted)
+        (cons "xhr/resources/access-control-preflight-request-header-lowercase.py"
+              #'xhr-preflight-header-lowercase)
+        (cons "xhr/resources/access-control-basic-cors-safelisted-response-headers.py"
+              #'xhr-safelisted-response-headers)
+        (cons "xhr/resources/access-control-basic-cors-safelisted-request-headers.py"
+              #'xhr-safelisted-request-headers)
+        (cons "xhr/resources/access-control-preflight-request-header-returns-origin.py"
+              #'xhr-preflight-returns-origin)
+        (cons "xhr/resources/access-control-preflight-request-allow-headers-returns-star.py"
+              #'xhr-preflight-allow-headers-star)
+        (cons "xhr/resources/access-control-allow-lists.py" #'xhr-allow-lists)
+        (cons "xhr/resources/access-control-auth-basic.py" #'xhr-auth-basic)))
 
 (defun handler-response (path url &key headers (method "GET") body)
   "The response of the Python handler at PATH (relative to the root of the
