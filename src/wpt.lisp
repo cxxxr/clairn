@@ -13,7 +13,7 @@
   (:export #:*browser-host* #:*alternate-host* #:+ports+
            #:wpt-domains #:wpt-host-p #:wpt-port-p
            #:sub-path-p #:substitute-template #:template-error
-           #:parse-headers-file))
+           #:parse-headers-file #:query-parameters))
 
 (in-package :clairn/wpt)
 

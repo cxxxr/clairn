@@ -68,6 +68,26 @@
   helpers.nan = NaN;
   helpers.toArray = (x) => Array.from(x);
   helpers.emptyList = () => { const a = []; a.item = () => null; return a; };
+  // A DOMStringList of NAMES (location.ancestorOrigins); that of IndexedDB
+  // (src/script/indexeddb.js) is loaded only when a script uses it
+  {
+    const lists = new WeakMap();
+    const names = (list) => { const n = lists.get(list); if (!n) throw new TypeError("Illegal invocation"); return n; };
+    const proto = {
+      get length() { return names(this).length; },
+      item(i) { const n = names(this); i = i >>> 0; return i < n.length ? n[i] : null; },
+      contains(s) { return names(this).includes(String(s)); },
+      [Symbol.iterator]() { return names(this)[Symbol.iterator](); },
+      [Symbol.toStringTag]: "DOMStringList",
+    };
+    helpers.domStringList = (list) => {
+      const l = Object.create(proto);
+      const n = Array.from(list);
+      lists.set(l, n);
+      n.forEach((name, i) => Object.defineProperty(l, i, { value: name, enumerable: true }));
+      return Object.preventExtensions(l);
+    };
+  }
   // The WindowProxy of a tab or a frame (src/script/context.lisp): it
   // stands for the window that the tab or the frame shows now, also after
   // it navigates.  RESOLVE() gives that window's global object, or null

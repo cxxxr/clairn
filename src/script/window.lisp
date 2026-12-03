@@ -265,6 +265,19 @@ the link followed (the file is saved, the document stays)."
                                         "newURL" (js-string resolved))))))))
       (t (funcall (host-navigate (window-host window)) resolved :replace replace)))))
 
+(defun location-ancestor-origins (window)
+  "location.ancestorOrigins of WINDOW: a DOMStringList, the same each time;
+a new empty one once WINDOW has no document (its frame was removed or
+navigated)."
+  (let ((slot (if (window-closed window) :ancestor-origins-gone :ancestor-origins-list)))
+    (or (wdata slot window)
+        (setf (wdata slot window)
+              (call-helper "domStringList"
+                           (js-list (if (window-closed window)
+                                        '()
+                                        (mapcar (lambda (entry) (js-string (car entry)))
+                                                (wdata :ancestor-origins window)))))))))
+
 (defun location-navigate (string &key replace)
   "location.href = STRING, location.assign and location.replace: STRING is
 resolved against the document of the script that calls (HTML: the entry
@@ -290,7 +303,7 @@ browsing context does nothing.)"
   (:set "href" (w (v :str)) (location-navigate v))
   (:get "origin" :str (w) (url-component (let ((u (current-url))) (and (not (stringp u)) u))
                                          :origin))
-  (:get "ancestorOrigins" :any (w) (call-helper "emptyList"))
+  (:get "ancestorOrigins" :any (w) (location-ancestor-origins w))
   (:method "assign" :void (w (url :str)) (location-navigate url))
   (:method "replace" :void (w (url :str)) (location-navigate url :replace t))
   (:method "reload" :void (w)
@@ -1034,7 +1047,8 @@ replaces the window that the frame had."
     (let ((window (make-window document :host host :loop (window-loop parent)
                                         :url (document-url document) :parent parent))
           (traversal (getf (node-plist element) :frame-traversal)))
-      (setf (wdata :frame-element window) element)
+      (setf (wdata :frame-element window) element
+            (wdata :ancestor-origins window) (frame-ancestor-origins window parent element))
       ;; the name of the browsing context: the name attribute of the iframe,
       ;; and it stays when the frame navigates (a safeframe of ads reads
       ;; its creative from window.name)
@@ -1077,6 +1091,57 @@ replaces the window that the frame had."
     (loop for j from i below (or (wdata :indexed-frames window) 0)
           do (delete-property global j))
     (setf (wdata :indexed-frames window) i)))
+
+;;; (HTML) location.ancestorOrigins: the origins of the documents the frame
+;;; is in, from its parent to the top, as they were when its document was
+;;; made.  An iframe whose referrerpolicy (as it was when the navigation
+;;; began) would send no referrer to the document hides its parent's
+;;; origin: "null", and so the origins after it that are its own (those of
+;;; the documents of that origin the parent is in, up to another).
+
+(defun frame-referrer-policy (element)
+  "The referrerpolicy attribute of the iframe ELEMENT as a policy (\"\" when
+none or not one); a frame or an object has none."
+  (let ((value (and (eq (element-local-name element) (load-time-value (intern-name "iframe")))
+                    (eq (element-namespace element) :html)
+                    (get-attribute element "referrerpolicy"))))
+    (if value
+        (find (ascii-downcase value)
+              '("no-referrer" "no-referrer-when-downgrade" "same-origin" "origin"
+                "strict-origin" "origin-when-cross-origin" "strict-origin-when-cross-origin"
+                "unsafe-url")
+              :test #'string=)
+        "")))
+
+(defun snapshot-frame-referrer-policy (element)
+  "The navigation of the frame ELEMENT begins: the referrer policy of its
+container goes with it (HTML: beginning navigation)."
+  (setf (getf (node-plist element) :frame-referrer-policy)
+        (or (frame-referrer-policy element) "")))
+
+(defun frame-ancestor-origins (window parent element)
+  "The ancestor origins of the frame WINDOW, of PARENT and in ELEMENT: a
+list of (serialized origin . origin key), from the parent up."
+  (let* ((policy (or (getf (node-plist element) :frame-referrer-policy)
+                     (frame-referrer-policy element) ""))
+         (parent-key (window-origin-key parent))
+         (key (window-origin-key window))
+         (downgrade (and (string-prefix-p "https:" (window-origin parent))
+                         (not (string-prefix-p "https:" (window-origin window)))))
+         (mask (cond ((string= policy "no-referrer"))
+                     ((string= policy "same-origin") (not (equal key parent-key)))
+                     ((member policy '("strict-origin" "strict-origin-when-cross-origin"
+                                       "no-referrer-when-downgrade")
+                              :test #'string=)
+                      downgrade)))
+         (above (wdata :ancestor-origins parent)))
+    (if mask
+        (cons (cons "null" (vector))
+              (loop for rest on above
+                    while (equal (cdr (first rest)) parent-key)
+                    collect (cons "null" (vector)) into masked
+                    finally (return (append masked rest))))
+        (cons (cons (window-origin parent) parent-key) above))))
 
 (defun frame-window (element)
   "The window of the iframe ELEMENT (an about:blank document until its own is loaded)."
@@ -1236,7 +1301,8 @@ or :replace, the document loaded goes into the session history."
   (let ((parent *window*)
          (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
          (history (frame-navigation-history element history))
-         (generation (incf (getf (node-plist element) :frame-generation 0))))
+         (generation (progn (snapshot-frame-referrer-policy element)
+                            (incf (getf (node-plist element) :frame-generation 0)))))
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))
        (let ((document (build-html-document nil)))
@@ -1290,9 +1356,10 @@ or :replace, the document loaded goes into the session history."
                        ;; without a load event
                        (:download (frame-window element)
                         (frame-stopped-delaying-load element))
-                       (t (frame-window element)
+                       ;; (an object shows no document for the others)
+                       (t (unless (object-element-p element) (frame-window element))
                           (fire-frame-load element)))))
-                  (t (frame-window element)
+                  (t (unless (object-element-p element) (frame-window element))
                      (fire-frame-load element))))))
           :headers *frame-request-headers* :mode "navigate" :destination "iframe"
           :worker controller))))))
@@ -1369,6 +1436,7 @@ it, or reloaded it), each frame goes to its entry as it was."
       (remf (node-plist element) :lazy-frame-load)
       (cond (srcdoc
              (incf (getf (node-plist element) :frame-generation 0))
+             (snapshot-frame-referrer-policy element)
              (frame-delays-load element)
              (queue-task
               (lambda ()
@@ -1427,6 +1495,29 @@ document, with its state.  Nothing when the frame is gone."
     (when (and (in-main-document-p element)
                (null (getf (node-plist element) :content-window)))
       (frame-window element))))
+
+;;; (HTML) An object element whose data is a document (HTML, XML, text) or
+;;; about:blank shows it in its nested browsing context, as an iframe; it
+;;; loads from a task.  (The object that shows an image or a plugin, and
+;;; its fallback content, are not done here.)
+
+(defun object-element-p (element)
+  (and (eq (element-local-name element) (load-time-value (intern-name "object")))
+       (eq (element-namespace element) :html)))
+
+(defun object-data-changed (element)
+  "The object ELEMENT was inserted, or its data attribute changed: its
+document is loaded from a task."
+  (let ((generation (incf (getf (node-plist element) :object-generation 0))))
+    (queue-task
+     (lambda ()
+       (when (and (in-main-document-p element)
+                  (= generation (getf (node-plist element) :object-generation 0)))
+         (let* ((data (get-attribute element "data"))
+                (url (and data (plusp (length (strip-ascii-whitespace data)))
+                          (resolve-url data (node-owner element)))))
+           (when url
+             (load-frame-url element url))))))))
 
 (defun frame-loaded (window)
   "The load event of WINDOW was fired: when it is a frame, that of its element follows."

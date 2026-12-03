@@ -14,7 +14,8 @@
 # test origins (www1.web-platform.test, {{ports[http][1]}}, not-web-platform.test,
 # ...) reaches the checkout, .sub. files have their templates ({{host}},
 # {{domains[www1]}}, ...) substituted and .headers files give the headers
-# (src/wpt.lisp).  The .py handlers of wptserve are not run.
+# (src/wpt.lisp).  The .py handlers of wptserve are not run, but for
+# common/redirect.py.
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$here")" || exit 1
 : "${WPT_ROOT:?set WPT_ROOT to the web-platform-tests checkout}"

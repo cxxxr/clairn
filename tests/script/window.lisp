@@ -196,6 +196,39 @@
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
 
+(deftest location-ancestor-origins
+  ;; (HTML) the origins of the documents a frame is in, from its parent up;
+  ;; an iframe with referrerpolicy=no-referrer (same-origin, to a document
+  ;; of another origin) hides its parent's origin, and the origins of that
+  ;; origin just above it, from its document and the frames in it (#283)
+  (js-all "<!doctype html><body><script>var got = []; onmessage = e => got.push(e.data)</script>
+<iframe id=f srcdoc=\"<iframe id=g srcdoc='x'></iframe><iframe id=n referrerpolicy=no-referrer srcdoc='<iframe srcdoc=y></iframe>'></iframe>\"></iframe>
+<iframe id=h referrerpolicy=no-referrer></iframe>
+<iframe id=s referrerpolicy=same-origin srcdoc='x'></iframe>
+<iframe id=d referrerpolicy=same-origin src=\"data:text/html,<script>parent.postMessage(Array.from(location.ancestorOrigins).join(), '*')</script>\"></iframe></body>"
+    "location.ancestorOrigins.length + ',' + Object.prototype.toString.call(location.ancestorOrigins)" "0,[object DOMStringList]"
+    "var fw = f.contentWindow; Array.from(fw.location.ancestorOrigins).join()" "https://example.com"
+    "var fd = f.contentDocument; Array.from(fd.getElementById('g').contentWindow.location.ancestorOrigins).join()" "https://example.com,https://example.com"
+    "Array.from(fd.getElementById('n').contentWindow.location.ancestorOrigins).join()" "null,null"
+    "Array.from(fd.getElementById('n').contentWindow.frames[0].location.ancestorOrigins).join()" "https://example.com,null,null"
+    "Array.from(h.contentWindow.location.ancestorOrigins).join() + ',' + Array.from(s.contentWindow.location.ancestorOrigins).join()" "null,https://example.com"
+    "got.join()" "null"
+    "var a = fw.location.ancestorOrigins; (a === fw.location.ancestorOrigins) + ',' + a.item(0) + ',' + a.item(1) + ',' + a.contains('https://example.com') + ',' + a[0]" "true,https://example.com,null,true,https://example.com"
+    ;; (the referrerpolicy as the navigation began)
+    "h.referrerPolicy = ''; Array.from(h.contentWindow.location.ancestorOrigins).join()" "null"
+    ;; (a Location without a document: a new empty list)
+    "var l = fw.location; f.remove(); (l.ancestorOrigins !== a) + ',' + l.ancestorOrigins.length + ',' + (l.ancestorOrigins === l.ancestorOrigins)" "true,0,true"))
+
+(deftest object-elements-show-documents
+  ;; (HTML) an object whose data is a document shows it in its nested
+  ;; browsing context, loaded from a task (#283)
+  (js-all "<!doctype html><body><script>var got = []; onmessage = e => got.push(e.data)</script>
+<object id=d data=\"data:text/html,<script>parent.postMessage(location.ancestorOrigins[0] + ' ' + (parent === top), '*')</script>\"></object></body>"
+    "got.join()" "https://example.com true"
+    "var o = document.createElement('object'); o.setAttribute('referrerpolicy', 'no-referrer'); o.data = 'about:blank'; var loads = 0; o.onload = () => loads++; document.body.append(o); String(o.contentWindow)" "null"
+    "loads + ' ' + Array.from(o.contentWindow.location.ancestorOrigins).join() + ' ' + (o.contentDocument.defaultView === o.contentWindow) + ' ' + (o.contentWindow.frameElement === o)" "1 https://example.com true true"
+    "var w = o.contentWindow; o.remove(); String(o.contentWindow) + ' ' + w.closed" "null true"))
+
 (deftest removed-frames-are-let-go
   ;; the table of the WindowProxies of the frames (in the top-level window)
   ;; keeps no frame that is removed: it kept the element, and with it the

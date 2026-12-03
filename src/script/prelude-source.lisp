@@ -62,6 +62,24 @@ helpers.compileHandler = (body) => new Function(\"event\", body);
 helpers.nan = NaN;
 helpers.toArray = (x) => Array.from(x);
 helpers.emptyList = () => { const a = []; a.item = () => null; return a; };
+{
+const lists = new WeakMap();
+const names = (list) => { const n = lists.get(list); if (!n) throw new TypeError(\"Illegal invocation\"); return n; };
+const proto = {
+get length() { return names(this).length; },
+item(i) { const n = names(this); i = i >>> 0; return i < n.length ? n[i] : null; },
+contains(s) { return names(this).includes(String(s)); },
+[Symbol.iterator]() { return names(this)[Symbol.iterator](); },
+[Symbol.toStringTag]: \"DOMStringList\",
+};
+helpers.domStringList = (list) => {
+const l = Object.create(proto);
+const n = Array.from(list);
+lists.set(l, n);
+n.forEach((name, i) => Object.defineProperty(l, i, { value: name, enumerable: true }));
+return Object.preventExtensions(l);
+};
+}
 helpers.windowProxy = (resolve, sameOrigin, localize) => {
 const R = Reflect;
 const crossNames = new Set([\"closed\", \"close\", \"focus\", \"blur\", \"postMessage\", \"window\",
