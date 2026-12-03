@@ -11,7 +11,7 @@
       (asdf:initialize-source-registry (uiop:read-file-form conf)))))
 
 (defsystem "__NAME__"
-  :description "__NAME__: a list of items and an editor."
+  :description "__NAME__: Hello, world!"
   :version "0.1.0"
   :depends-on ("stele")
   ;; the function that shows the window's contents when the program starts

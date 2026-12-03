@@ -9,8 +9,8 @@ Node.js. During development it runs on SBCL and starts in a few seconds.
 | file | what it is |
 |---|---|
 | `__NAME__.asd` | the ASDF system: its source files, its style sheets, and `:entry-point`, the function that shows the window |
-| `src/package.lisp` | the package (it uses `ui`) |
-| `src/main.lisp` | the state, the commands (menu items and keys), the interface and `main` |
+| `src/package.lisp` | the package (it uses `stele/ui`) |
+| `src/main.lisp` | the state (`*clicks*`), the window's interface (a greeting, a button, a count) and `main` |
 | `css/app.css` | the look: the theme in `--ui-*` custom properties, and classes of panes |
 | `stele.sexp` | the window: `:title`, `:width`, `:height`; `:app-id`, the class of the window (default: the name of the system, or of the executable) |
 | `asdf.conf` | where Stele (Clairn, with `stele.asd`) is on this machine (not in git; `stele run` and `stele build` write it when it is missing). The `.asd` reads it when ASDF does not know the system `stele`, so SLIME, Lem or a plain SBCL can load the system with `(asdf:load-asd ".../__NAME__.asd")` and `(asdf:load-system "__NAME__")` |
@@ -45,10 +45,10 @@ terminal, `run` returns when the window is closed:
   the code it had.
 - With `--swank PORT`, what SLIME evaluates (`C-c C-c`, `C-x C-e`, the REPL)
   runs while the window waits between two frames, and then the window is
-  rendered again. From a shell: `stele eval '(setf *status* "hello")'`
+  rendered again. From a shell: `stele eval '(setf *clicks* 100)'`
   (evaluated in the package of the entry point).
 - A redefined function takes effect when it is called by name: give
-  callbacks as symbols (`:print-function 'item-title`), not `#'item-title`.
+  callbacks as symbols (`:callback 'click`), not `#'click`.
 - When the interface's panes or layouts change, `(stele/dev:restart-application)`
   shows it again (the state in `defstate` variables stays).
 

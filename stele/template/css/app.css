@@ -1,18 +1,7 @@
-/* The look of __NAME__: ui.css's custom properties (--ui-*) set the theme,
-   and the classes of the panes (:class "...") style single panes.  Saved
-   while `stele run` runs, this file is applied at once. */
-:root {
-  --ui-accent: light-dark(#2f6f5e, #7fd1b9);
-  --ui-accent-fg: light-dark(#ffffff, #0b2a22);
-  --ui-selected: light-dark(#dcefe8, #1f3d35);
-  --ui-radius: 4px;
-  /* --ui-font, --ui-bg, --ui-surface, --ui-fg, --ui-muted, --ui-line,
-     --ui-gap and --ui-control-height are the others */
-}
-/* color-scheme: dark gives the dark values of light-dark() */
+/* The look of __NAME__ (applied at once when saved while `stele run` runs).
+   ui.css's custom properties (--ui-accent, --ui-font, --ui-bg...) set the
+   theme; the :class of a pane styles it. */
+:root { --ui-accent: light-dark(#2f6f5e, #7fd1b9); }
 .app { height: 100%; }
-.item-list { border-right: 1px solid var(--ui-line); background: var(--ui-surface); }
-.status-bar {
-  padding: 2px 10px; font-size: 12px; color: var(--ui-muted);
-  border-top: 1px solid var(--ui-line); background: var(--ui-surface);
-}
+.main { height: 100%; justify-content: center; }
+.greeting { font-size: 32px; }

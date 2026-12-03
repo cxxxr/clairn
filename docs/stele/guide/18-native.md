@@ -77,10 +77,10 @@ stele: reload failed (src/main.lisp):
 **式を評価する** には、SLIME で `C-c C-c` や REPL を使うか、シェルから `stele eval` を使います。式はエントリーポイントのパッケージで評価され、評価のあとでウィンドウが描き直されます。
 
 ```sh
-stele eval '(setf *status* "hello from eval")'
+stele eval '(setf *clicks* 100)'
 ```
 
-コールバックはシンボルで渡すと、関数を定義し直したときに新しい定義が使われます（`:print-function 'item-title`。`#'item-title` だと古い関数を持ち続けます）。インターフェースのペインやレイアウトを変えたときは、インターフェースを作り直します。`defstate` の変数の値はそのまま残ります。
+コールバックはシンボルで渡すと、関数を定義し直したときに新しい定義が使われます（`:callback 'click`。`#'click` だと古い関数を持ち続けます）。インターフェースのペインやレイアウトを変えたときは、インターフェースを作り直します。`defstate` の変数の値はそのまま残ります。
 
 ```lisp
 (stele/dev:restart-application)
@@ -127,7 +127,7 @@ stele build -O 1          # C のコンパイルを軽くする（開発中の�
 notes/
   notes.asd          ASDF のシステム
   src/package.lisp   パッケージ（stele/ui を use する）
-  src/main.lisp      状態、コマンド、インターフェース、main
+  src/main.lisp      状態、インターフェース、main（Hello, world! とボタン）
   css/app.css        見た目
   stele.sexp     ウィンドウのタイトルと大きさ
   README.md
@@ -146,18 +146,35 @@ notes/
                 :components ((:static-file "app.css")))))
 ```
 
-`main` はブラウザで動かすプログラムと同じです。
+`src/main.lisp` は、あいさつとボタンと押した回数だけのウィンドウです。`main` はブラウザで動かすプログラムと同じです。
 
 ```lisp
+(defstate *clicks* 0)
+
+(defun click (data interface)
+  (declare (ignore data interface))
+  (incf *clicks*))
+
+(define-interface main-window ()
+  ()
+  (:panes
+   (greeting title-pane :text "Hello, world!" :class "greeting")
+   (button push-button :text "Click me" :callback 'click)
+   (count title-pane :text (computed (format nil "Clicked ~D time~:P" *clicks*))))
+  (:layouts
+   (main column-layout '(greeting button count) :adjust :center :class "main"))
+  (:default-initargs :title "Notes" :class "app"))
+
 (defun main ()
-  (display (make-instance 'main-window))
-  (install-commands *backend*))
+  (display (make-instance 'main-window)))
 ```
+
+メニューとキーのあるコマンド（`define-command` と `(install-commands *backend*)`）は [7章](07-commands-and-menus.md)、リストや編集欄などのペインは [5章](05-panes.md) を見てください。
 
 `stele.sexp` はウィンドウの最初の設定です。ないときは、タイトルがシステムの名前、大きさが 1024×768 になります。
 
 ```lisp
-(:title "Notes" :width 960 :height 640)
+(:title "Notes" :width 480 :height 320)
 ```
 
 インターフェースの `:best-width`、`:best-height`、`:min-width`、`:min-height`、`:icon` も使えます（[12.5](12-windows.md#125-アプリケーションのウィンドウ)）。
@@ -179,8 +196,8 @@ notes/
   --ui-accent: #2f6f5e;
   --ui-radius: 6px;
 }
-.status-bar {
-  background: #fff3c4;
+.greeting {
+  font-size: 40px;
 }
 ```
 
