@@ -191,6 +191,12 @@ number of required arguments."
 (defvar *calling-window* nil
   "The window whose script called a member of another window (a frame, its parent).")
 
+(defvar *entry-window* nil
+  "While an event listener runs: the window of the realm of the listener
+(HTML: the entry settings object; a listener of the parent on an event of
+its frame resolves the URLs of location.href in the parent).  NIL in a
+script that the document runs.")
+
 (defun in-window-form (this-var type form)
   "FORM, run inside the window THIS-VAR when the interface is that of windows
 and the call came from another window (a frame and its parent)."

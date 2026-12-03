@@ -138,6 +138,37 @@
     (is-equal "0,1,2"
               (js w "[...f.contentDocument.querySelectorAll('p')].map(p => p.textContent).join()"))))
 
+(deftest document-write-is-parsed-at-once
+  ;; HTML: what a script writes is parsed before document.write returns;
+  ;; an external script that it writes runs when the writer ends
+  (let ((w (make-test-window "<!doctype html><body><script>var order = []; document.write('<p id=w>x</p><script src=\"data:text/javascript,order.push(2)\"></scr' + 'ipt>'); order.push(document.getElementById('w') ? 'found' : 'none'); order.push(1)</script><script>order.push(3)</script>")))
+    (is-equal "found,1,2,3" (js w "order.join()"))))
+
+(deftest document-write-one-character-at-a-time
+  ;; a character reference, an end tag or "<![CDATA[" that one write cuts
+  ;; is read when the next write completes it (WPT document-write/034, 042)
+  (let ((w (make-test-window "<!doctype html><body><script>for (const c of '<svg><![CDATA[x]]></svg><textarea><b></textarea>') document.write(c); document.write('<p>&not')</script>in;abc</p>")))
+    (is-equal "svg:x|textarea:<b>|p:∉abc"
+              (js w "[...document.body.children].filter(e => e.localName != 'script').map(e => e.localName + ':' + e.textContent).join('|')"))))
+
+(deftest document-open-write-close
+  ;; open() empties the document, write() adds to a new parser, close()
+  ;; ends it; a write after the load opens the document again
+  (let ((w (make-test-window "<!doctype html><body><p>old</p><iframe id=f></iframe>")))
+    (is-equal "<p id=\"n\">new</p>|complete"
+              (js w "var d = f.contentDocument; d.open(); d.write('<p id=n>new'); d.write('</p>'); d.close(); d.body.innerHTML + '|' + d.readyState"))
+    (is-equal "true" (js w "f.contentDocument.open() === f.contentDocument"))
+    (is-equal "replaced"
+              (js w "f.contentDocument.close(); f.contentDocument.write('<b>replaced</b>'); f.contentDocument.close(); f.contentDocument.body.textContent"))))
+
+(deftest unload-window-fires-pagehide-and-unload
+  ;; pagehide then unload, the parent before its frames; document.open
+  ;; does nothing while the document unloads
+  (let ((w (make-test-window "<!doctype html><body><p id=p>kept</p><script>var log = []; addEventListener('pagehide', e => log.push('pagehide' + e.persisted)); addEventListener('unload', () => { document.open(); log.push('unload') })</script><iframe srcdoc=\"<script>addEventListener('unload', () => parent.log.push('child'))</script>\"></iframe>")))
+    (clairn.script:unload-window w)
+    (is-equal "pagehidefalse,unload,child|kept"
+              (js w "log.join() + '|' + document.getElementById('p').textContent"))))
+
 (deftest a-srcdoc-document-is-in-no-quirks-mode
   ;; the document of an iframe srcdoc is never in quirks mode, whatever its
   ;; doctype (Chrome: CSS1Compat)
@@ -275,6 +306,16 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     "got.slice(1).join()" "href,replace"
     "w.location = \"data:text/html,<script>parent.postMessage('assign', '*')<\\/script>\"; 'x'" "x"
     "got.slice(1).join()" "href,replace,assign"))
+
+(deftest location-resolves-against-the-entry-document
+  ;; HTML (entry settings object; WPT location_replace_session_history): a
+  ;; listener of the parent that calls a function of its frame, which
+  ;; sets the frame's location, resolves the URL against the parent; the
+  ;; frame's own listener resolves it against the frame (whose base, data:,
+  ;; takes no relative URL)
+  (js-all "<!doctype html><body><iframe id=f srcdoc=\"<base href='data:,x'><script>function go() { try { location.assign('next'); return 'ok' } catch (e) { return e.name } }; var got = []; addEventListener('own', () => got.push(go()))</script>\"></iframe>"
+    "var w = f.contentWindow; w.addEventListener('parent', () => w.got.push(w.go())); w.dispatchEvent(new w.Event('own')); w.dispatchEvent(new w.Event('parent')); w.got.join()"
+    "SyntaxError,ok"))
 
 (deftest location-keeps-its-prototype-and-stays-extensible
   ;; HTML (WPT location-prototype-setting-same-origin,

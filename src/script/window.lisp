@@ -236,7 +236,7 @@ the link followed (the file is saved, the document stays)."
   (let* ((window *window*)
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
-         (resolved (resolve-url string (window-document (or *calling-window* window))))
+         (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
          (url (and resolved (clairn.url:parse-url resolved))))
     (cond
       ((null url) nil)
@@ -273,7 +273,7 @@ not a URL throws a SyntaxError.  (HTML: the Location of a window without a
 browsing context does nothing.)"
   (when (window-closed *window*)
     (return-from location-navigate nil))
-  (let ((url (resolve-url string (window-document (or *calling-window* *window*)))))
+  (let ((url (resolve-url string (window-document (or *entry-window* *calling-window* *window*)))))
     (unless url
       (dom-throw "SyntaxError" (format nil "'~A' is not a valid URL." string)))
     (navigate-to url :replace replace)))
@@ -654,7 +654,11 @@ NIL for one that is not given."
                              (if (eq target :undefined) nil (str target))
                              (if (eq features :undefined) nil (str features))))
   (:method "close" :void (w) (close-window-from-script w))
-  (:method "stop" :void (w) nil)
+  (:method "stop" :void (w)
+    ;; (HTML: it aborts the parser of the document that loads; then
+    ;; document.open does nothing.  The parser itself goes on here.)
+    (when (and (window-parser w) (not (wdata :script-created w)))
+      (setf (wdata :parser-aborted w) t)))
   (:method "focus" :void (w) (focus-window-from-script w))
   (:method "blur" :void (w) nil)
   (:method "print" :void (w) nil)
@@ -1472,6 +1476,27 @@ its workers and frames."
 
 ;;; ---- the back/forward cache
 
+(defun unload-window (window)
+  "The page of WINDOW is left and not kept (DESTROY-WINDOW follows).  As
+HTML (unload a document and its descendants) and Chrome: pagehide (not
+persisted), then unload, on WINDOW, then on the windows of its frames."
+  (let ((windows (list window)))
+    (loop while windows
+          do (let ((w (pop windows)))
+               (unless (window-closed w)
+                 ;; (HTML: document.open does nothing from now on, the
+                 ;; ignore-opens-during-unload counter)
+                 (setf (wdata :unloading w) t)
+                 (with-window (w)
+                   (handler-case
+                       (progn
+                         (fire-event w "pagehide" :iface "PageTransitionEvent"
+                                                  :fields (list "persisted" nil))
+                         (fire-event w "unload")
+                         (microtask-checkpoint w))
+                     (js-condition (c) (report-js-condition c))))
+                 (setf windows (append (connected-frames w) windows)))))))
+
 (defun freeze-window (window)
   "The page of WINDOW is left and kept in the back/forward cache.  As
 HTML: pagehide (persisted), then freeze on the document; then its tasks,
@@ -1504,6 +1529,8 @@ the document, then pageshow (persisted); then what waited runs."
 
 (defun install-realm-hooks (window)
   (let ((realm (window-realm window)))
+    ;; (the window of a function of this realm: *ENTRY-WINDOW*)
+    (setf (realm-hook realm :window) window)
     ;; a function of this window called by the script of another (a frame,
     ;; its parent) works for this window: its DOM, its DOMExceptions, its
     ;; microtasks.  A built-in one, as a member of Window, keeps the

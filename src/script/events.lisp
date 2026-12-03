@@ -614,36 +614,39 @@ handlers that belong to the window follow at once."
         (this (wrap-target data))
         (window *window*))
     (setf (event-in-passive event) (listener-passive listener))
-    (js-entry
-      (let ((previous (wdata :current-event window)))
-        ;; window.event is undefined for the listeners inside shadow trees
-        (setf (wdata :current-event window) (if (shadow-root-of data) nil event))
-        (unwind-protect
-             (cond
-               ((and (listener-handler listener) (window-p data)
-                     (string= (event-iface event) "ErrorEvent"))
-                ;; window.onerror(message, source, lineno, colno, error)
-                (let ((r (call-function callback this
-                                        (event-field event "message" (js-string ""))
-                                        (event-field event "filename" (js-string ""))
-                                        (event-field event "lineno" 0)
-                                        (event-field event "colno" 0)
-                                        (event-field event "error" :undefined))))
-                  (when (eq r t) (setf (event-canceled event) t))))
-               ;; a listener of Lisp (ADD-LISP-LISTENER): called with the
-               ;; event itself, also when the scripts of the page do not run
-               ((functionp callback)
-                (funcall callback event))
-               ((callable-p callback)
-                (let ((r (call-function callback this (event-js event))))
-                  (when (and (listener-handler listener) (eq r nil))
-                    (event-prevent-default event))))
-               ((js-object-p callback)
-                (let ((f (property callback "handleEvent")))
-                  (if (callable-p f)
-                      (call-function f callback (event-js event))
-                      (js-type-error "handleEvent is not a function")))))
-          (setf (wdata :current-event window) previous))))
+    (let ((*entry-window* (or (and (not (functionp callback)) (callable-p callback)
+                                   (realm-hook (clairn.js::function-realm callback) :window))
+                              window)))
+      (js-entry
+        (let ((previous (wdata :current-event window)))
+          ;; window.event is undefined for the listeners inside shadow trees
+          (setf (wdata :current-event window) (if (shadow-root-of data) nil event))
+          (unwind-protect
+               (cond
+                 ((and (listener-handler listener) (window-p data)
+                       (string= (event-iface event) "ErrorEvent"))
+                  ;; window.onerror(message, source, lineno, colno, error)
+                  (let ((r (call-function callback this
+                                          (event-field event "message" (js-string ""))
+                                          (event-field event "filename" (js-string ""))
+                                          (event-field event "lineno" 0)
+                                          (event-field event "colno" 0)
+                                          (event-field event "error" :undefined))))
+                    (when (eq r t) (setf (event-canceled event) t))))
+                 ;; a listener of Lisp (ADD-LISP-LISTENER): called with the
+                 ;; event itself, also when the scripts of the page do not run
+                 ((functionp callback)
+                  (funcall callback event))
+                 ((callable-p callback)
+                  (let ((r (call-function callback this (event-js event))))
+                    (when (and (listener-handler listener) (eq r nil))
+                      (event-prevent-default event))))
+                 ((js-object-p callback)
+                  (let ((f (property callback "handleEvent")))
+                    (if (callable-p f)
+                        (call-function f callback (event-js event))
+                        (js-type-error "handleEvent is not a function")))))
+            (setf (wdata :current-event window) previous)))))
     (setf (event-in-passive event) nil)))
 
 ;;; ---- listeners of Lisp

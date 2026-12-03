@@ -161,7 +161,8 @@ and (status name message) for each subtest; or (:error message)."
          (url (concat (origin (search ".https." file)) page
                       (if query (subseq path query) "")))
          (html (if js (cdr *generated*) (read-text (concat *root* file))))
-         (clairn.script:*console-to-stderr* nil)
+         ;; (WPT_CONSOLE=1: the console of the pages goes to stderr)
+         (clairn.script:*console-to-stderr* (and (sb-ext:posix-getenv "WPT_CONSOLE") t))
          ;; (as WPT runs browsers: window.open needs no user activation)
          (clairn.script:*block-popups* nil)
          (clairn.browser::*script-log* nil)

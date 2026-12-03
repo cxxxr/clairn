@@ -21,7 +21,8 @@
            #:parser-original-mode #:parser-template-modes #:parser-open #:parser-formatting
            #:parser-head #:parser-form #:parser-context #:parser-frameset-ok
            #:parser-foster-parenting #:parser-ignore-lf #:parser-table-text #:parser-text-node
-           #:parser-text-buf #:parser-text-loaded #:preprocess-input #:insert-input
+           #:parser-text-buf #:parser-text-loaded #:preprocess-input #:insert-input #:parser-tail #:parser-pause
+           #:parser-write-mark
            #:parser-line-column))
 (in-package :clairn/html/parser)
 
@@ -144,6 +145,14 @@
   ;; where the next document.write goes: (INPUT POS INDEX), valid while the
   ;; tokenizer has not moved on from POS in INPUT since the last write
   (write-mark nil)
+  ;; NIL, or the number of characters at the end of the input that the
+  ;; tokenizer does not reach yet: it stops before them (the insertion point
+  ;; of document.write, or the end of the input of a parser that
+  ;; document.open made) without the end of the file; a token not finished
+  ;; there is read again from its start when it goes on
+  (tail nil)
+  ;; set (by the script hook) to have the tokenizer return after the token
+  (pause nil)
   ;; -- tree builder
   (document nil)
   (scripting nil)
