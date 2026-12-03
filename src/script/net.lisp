@@ -89,6 +89,25 @@ DESTINATION are as for clairn.net:fetch."
                     3 0)))
     (js-string (clairn.encoding:decode octets encoding :start start))))
 
+;;; blob: URLs: URL.createObjectURL puts the Blob in the store of the browser
+;;; (clairn.net), where a navigation and the other windows find it
+
+(defnative "registerBlobURL" ((url :str) (type :str) bytes)
+  (clairn.net:register-blob-url
+   url type (or (clairn.js:buffer-source-bytes bytes) (make-octets 0)))
+  :undefined)
+
+(defnative "revokeBlobURL" ((url :str))
+  (clairn.net:revoke-blob-url url)
+  :undefined)
+
+(defnative "blobURLEntry" ((url :str))
+  ;; -> [type, bytes] or null
+  (multiple-value-bind (type bytes) (clairn.net:blob-url-entry url)
+    (if bytes
+        (js-list (list (js-string type) (octets-object (copy-seq bytes))))
+        :null)))
+
 ;;; CompressionStream and DecompressionStream: the chunks go one by one
 
 (defun compression-format (format)

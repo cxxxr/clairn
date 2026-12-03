@@ -481,8 +481,15 @@
     }
     static canParse(url, base) { return !!$host.parseURL(String(url), base === undefined ? undefined : String(base)); }
     static parse(url, base) { try { return new URL(url, base); } catch (e) { return null; } }
-    static createObjectURL(blob) { const u = "blob:" + G.origin + "/" + G.crypto.randomUUID(); blobURLs.set(u, blob); return u; }
-    static revokeObjectURL(u) { blobURLs.delete(u); }
+    // (File API: the blob URL store is the browser's, so that a navigation
+    // or another window finds the URL; blobURLs keeps the Blob objects of this realm)
+    static createObjectURL(blob) {
+      const u = "blob:" + G.origin + "/" + G.crypto.randomUUID();
+      blobURLs.set(u, blob);
+      if (blob instanceof Blob) $host.registerBlobURL(u, blob.type, blob._bytes);
+      return u;
+    }
+    static revokeObjectURL(u) { u = String(u); blobURLs.delete(u); $host.revokeBlobURL(u); }
     _set(part, value) {
       const href = $host.setURLPart(this._parts[0], part, String(value));
       if (href) { this._parts = $host.parseURL(href); if (this._params && part !== "search") this._params._list = $host.decodeForm(this._parts[8].slice(1)); }
@@ -2495,7 +2502,10 @@
     });
   }
 
-  const blobResult = (url) => { const b = blobURLs.get(url); return b ? [200, "OK", [["content-type", b.type], ["content-length", String(b.size)]], b._bytes, url] : null; };
+  const blobResult = (url) => {
+    const b = blobURLs.get(url), e = b ? [b.type, b._bytes] : $host.blobURLEntry(url);
+    return e ? [200, "OK", [["content-type", e[0]], ["content-length", String(e[1].length)]], e[1], url] : null;
+  };
   def("fetch", function fetch(input, init) {
     return new Promise((resolve, reject) => {
       let request;

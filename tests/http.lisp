@@ -449,3 +449,19 @@
     (is-equal "null" (origin "http://example.com/post" :method "POST"))
     (is-equal nil (origin "https://other.org/i.png" :destination :image))
     (is-equal nil (origin "https://other.org/" :method "GET"))))
+
+;;; blob: URLs (File API, the blob URL store)
+
+(deftest blob-url-store
+  ;; a registered URL is fetched (without its fragment); GET only; once
+  ;; revoked, a network error
+  (let ((url "blob:https://example.com/0b6c3e2e-store-test"))
+    (register-blob-url url "text/html" (string-to-utf8 "<p>b</p>"))
+    (is-equal "<p>b</p>" (body-string (fetch url)))
+    (is-equal "<p>b</p>" (body-string (fetch (concat url "#frag"))))
+    (is-equal "text/html" (response-header (fetch url) "content-type"))
+    (is-equal "8" (response-header (fetch url) "content-length"))
+    (is-equal :error (handler-case (fetch url :method "POST") (http-error () :error)))
+    (revoke-blob-url url)
+    (is-equal nil (blob-url-entry url))
+    (is-equal :error (data-url-body url))))

@@ -2778,6 +2778,26 @@ String(n)"))))
     (is-equal "S 2" (run "onload = () => setTimeout(() => location.href = 'data:text/html,S', 10)"))))
 
 #-(and clysm (not clysm-native))
+(deftest navigation-to-a-blob-url
+  ;; File API (#285): an iframe and location go to a blob: URL that
+  ;; URL.createObjectURL made (the store is the browser's, so another
+  ;; window can fetch it too); a revoked URL loads nothing.  (The page is of
+  ;; a data: URL, so the frame is of another, opaque, origin.)
+  (let ((browser (open-test-browser
+                  "<script>var u = URL.createObjectURL(new Blob(['<p>B</p>'], {type: 'text/html'}))</script><iframe id=f></iframe><script>f.src = u</script>")))
+    (is-equal "B blob:null/" (frame-js browser "f" "document.body.textContent + ' ' + location.href.slice(0, 10)"))
+    (frame-js browser "f" "fetch(location.href).then(r => r.text()).then(t => window.got = t); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "<p>B</p>" (frame-js browser "f" "window.got"))
+    (is-equal "#h" (frame-js browser "f" "history.pushState(null, '', location.href + '#h'); location.hash"))
+    (browser-js browser "URL.revokeObjectURL(u); var g = document.createElement('iframe'); g.id = 'g'; g.src = u; document.body.append(g); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "" (frame-js browser "g" "document.body ? document.body.textContent : ''"))
+    (browser-js browser "location.href = URL.createObjectURL(new Blob(['<p>top</p>'], {type: 'text/html'})); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "top blob:" (browser-js browser "document.body.textContent + ' ' + location.protocol"))))
+
+#-(and clysm (not clysm-native))
 (deftest frame-in-a-frame-navigation-is-in-the-session-history
   ;; as Chrome (WPT joint-session-history-only-fully-active): a link
   ;; followed in a frame of a frame, then one in the frame: two entries;
