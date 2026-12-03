@@ -13,7 +13,8 @@ mkdir -p build
 if [ -z "$CLAIRN_TEST_NO_BUILD" ]; then
   # (the tests are compiled with -O1: the C compiles in half the time; the
   # programs that are measured keep clysm's -O2)
-  CLYSM_NATIVE_OPT=${CLYSM_NATIVE_OPT:--O1} "$CLYSM" build --target native --asd "$root/clairn.asd" --system "$system" \
+  CLYSM_NATIVE_OPT=${CLYSM_NATIVE_OPT:--O1} "$CLYSM" build --target native \
+    --asd "$root/clairn.asd" --system "$system" \
     --eval '(clairn.test:run-tests-and-exit)' -o "$out" || exit 1
 fi
 jobs=${CLAIRN_TEST_JOBS:-8}

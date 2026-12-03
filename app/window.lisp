@@ -128,6 +128,8 @@ shortcuts take theirs, the page (BROWSER-PAGE-EVENT) the rest."
                 (setf (tab-url-text tab) (concat (tab-url-text tab) (second event)))
                 t)
                (t (page))))
+        ;; (what an input method composes: the URL field has none)
+        (:text-editing (and (not (tab-url-focus tab)) (page)))
         (:key
          (destructuring-bind (name &optional ctrl alt shift) (rest event)
            (declare (ignore shift))

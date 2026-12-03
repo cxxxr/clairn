@@ -184,6 +184,30 @@
     (browser-event browser (list :text "z"))
     (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
 
+(defmethod clairn.native-element:native-caret-rect ((swatch swatch))
+  (and (swatch-take swatch) (list 7 3 1 12)))
+
+(deftest native-element-gets-the-text-composed
+  ;; (what an input method composes comes before what it commits; the
+  ;; object says where its caret is, for the input method's candidates)
+  (let* ((browser (native-browser *sheet* "<div id=n></div>"))
+         (element (by-id browser "n"))
+         (swatch (make-swatch :take t)))
+    (attach-native-element element swatch)
+    (browser-settle browser)
+    (browser-event browser (list :mouse-down 30 40 1))
+    (browser-event browser (list :mouse-up 30 40 1))
+    (setf (swatch-events swatch) '())
+    (browser-event browser (list :text-editing "か" 1 0))
+    (browser-event browser (list :text-editing "" 0 0))
+    (browser-event browser (list :text "か"))
+    (is-equal '((:text-editing "か" 1 0) (:text-editing "" 0 0) (:text "か"))
+              (reverse (swatch-events swatch)))
+    (multiple-value-bind (x y) (clairn.layout:element-rect element)
+      ;; (the content box: inside a border of 2px and a padding of 4px)
+      (is-equal (list (round (+ x 6 7)) (round (+ y 6 3)) 1 12)
+                (clairn.browser::text-input-caret browser)))))
+
 (deftest native-element-loses-the-keys-to-a-focused-field
   ;; (a field that the program focuses, as the input of a palette that a
   ;; key in the native element opened, takes the keys)

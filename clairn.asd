@@ -255,6 +255,7 @@
                (:file "cache")
                (:file "interaction")
                (:file "editing")
+               (:file "composition")
                (:file "canvas")
                (:file "media")))
 
@@ -265,6 +266,7 @@
   :components ((:file "package")
                (:file "dom")
                (:file "events")
+               (:file "composition")
                (:file "window")
                (:file "traversal")
                (:file "worker")
@@ -355,21 +357,27 @@
   :serial t
   :components ((:file "window")))
 
-;;; The backend of clysm's GUI framework (docs/gui-engine.md): applications
-;;; written with clysm's ui, drawn by the core.  It needs the system
-;;; clysm-ui (~/src/clysm/ui/clysm-ui.asd): clysm only (WebAssembly and
-;;; native).  Nothing of the core nor of the browser application refers to it.
+;;; Stele's backend for Clairn (docs/gui-engine.md): applications written with
+;;; Stele's GUI framework (the system stele, stele.asd), drawn by the core in
+;;; a native window.  Nothing of the core nor of the browser application
+;;; refers to it.
 
-(defsystem "clairn/ui-backend"
-  :depends-on ("clairn" "clysm-ui")
-  :pathname "ui-backend/"
+(defsystem "clairn/stele"
+  :depends-on ("clairn" "stele")
+  :pathname "stele/"
+  :serial t
+  :components ((:file "recent")
+               (:file "backend")
+               (:file "window")
+               (:file "menus")))
+
+(defsystem "clairn/stele-tests"
+  :depends-on ("clairn/stele" "clairn/core")
+  :pathname "tests/stele/"
   :serial t
   :components ((:file "backend")
-               (:file "window")))
-
-(defsystem "clairn/ui-backend-tests"
-  :depends-on ("clairn/ui-backend" "clairn/core")
-  :pathname "tests/ui-backend/"
-  :serial t
-  :components ((:file "backend")
-               (:file "lifecycle")))
+               (:file "lifecycle")
+               (:file "windows")
+               (:file "desktop")
+               (:file "drag")
+               (:file "menus")))

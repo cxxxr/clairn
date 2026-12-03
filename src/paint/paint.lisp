@@ -45,7 +45,7 @@
            #:*image-at-scale*
            #:*progress-phase* #:*painted-indeterminate-progress*
            #:scroll-layer-box-p #:*reuse-paint*
-           #:display-list-extents #:extents-damage))
+           #:display-list-extents #:extents-damage #:paint-box-image))
 
 (in-package :clairn.paint)
 
@@ -2207,6 +2207,18 @@ when the root has none.  Returns the color and the box it came from."
                             (max (box-height viewport) (box-scroll-height viewport)))))
       (paint-atomic viewport 0d0 0d0)
       (paint-top-layer viewport))
+    (coerce *items* 'simple-vector)))
+
+(defun paint-box-image (box)
+  "The display list of BOX and what is in it alone, where they are on the
+page (the picture of a dragged element; not the positioned boxes in it
+that are painted with a stacking context around it)."
+  (let ((*items* (make-array 64 :adjustable t :fill-pointer 0))
+        (*propagated* nil)
+        (*paint-cull* nil)
+        (*reuse-paint* nil))
+    (multiple-value-bind (x y) (box-absolute-position box)
+      (paint-atomic box x y))
     (coerce *items* 'simple-vector)))
 
 (defun paint-top-layer (viewport)

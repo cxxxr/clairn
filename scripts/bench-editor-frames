@@ -1,5 +1,5 @@
 #!/bin/sh
-# The frames of the editor of ui-backend/examples on SBCL (docs/perf.md):
+# The frames of the editor of stele/examples on SBCL (docs/perf.md):
 #   scripts/bench-editor-frames [RUNS] [check]
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$(dirname "$here")" || exit 1

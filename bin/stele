@@ -1,0 +1,172 @@
+#!/bin/sh
+# Stele: make, run and build desktop applications written with Stele's GUI
+# framework (stele/ui/, the package STELE/UI) and drawn by Clairn
+# (docs/desktop-apps.md).
+#
+#   stele new NAME [DIR]           make a project in DIR (default ./NAME)
+#   stele run [OPTIONS]            run the project on SBCL
+#       --watch                    reload the Lisp files when they are saved
+#       --swank PORT               a Swank server (SLIME; `stele eval`)
+#       --width W --height H --title T    the window (else stele.sexp)
+#   stele build [OPTIONS]          build the project into a native executable
+#       -o OUT                     (default build/NAME)
+#       -O LEVEL                   the C compiler's optimization (default 2; 1 builds faster)
+#   stele eval [--port PORT] FORM  evaluate FORM in the running application
+#                                  (run --swank PORT; default 4005)
+#   stele package [ARGS]           package the executable (scripts/ui-package)
+#
+# The project is the current directory (or -C DIR) with its only .asd (or
+# --system NAME).  Clairn is the checkout this script is in (Stele's framework
+# is its stele/ui/, the system stele).  Only build needs clysm: $CLYSM (its
+# directory, or its bin/clysm), else ~/src/clysm.  This script may be linked
+# from a directory on PATH.
+set -e
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+CLAIRN=$(cd "$(dirname "$self")/.." && pwd)
+case ${CLYSM:-} in
+  "") CLYSM_DIR=$HOME/src/clysm ;;
+  */bin/clysm) CLYSM_DIR=$(cd "$(dirname "$CLYSM")/.." && pwd) ;;
+  *) CLYSM_DIR=$(cd "$CLYSM" && pwd) ;;
+esac
+export CLAIRN CLYSM_DIR
+
+die() { echo "stele: $*" >&2; exit 1; }
+usage() { sed -n '2,/^set -e/p' "$self" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+
+# the Lisp forms take strings as Lisp string literals
+lisp_string() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# asdf.conf of the project in $1: where Clairn (with stele.asd) is on this
+# machine, for the .asd to read when ASDF does not know the system stele
+# (SLIME, Lem or a plain SBCL).  It is not in git; run and build write it
+# when it is missing.
+write_asdf_conf() {
+  {
+    echo ";; Where Stele (Clairn's stele.asd) is on this machine, written by stele (not"
+    echo ";; in git): the .asd reads it when ASDF does not know the system stele."
+    echo "(:source-registry (:directory $(lisp_string "$CLAIRN/")) :inherit-configuration)"
+  } > "$1/asdf.conf"
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+case $cmd in
+  new)
+    name=$1; dir=${2:-$1}
+    [ -n "$name" ] || die "usage: stele new NAME [DIR]"
+    printf '%s' "$name" | grep -Eq '^[a-z][a-z0-9-]*$' ||
+      die "NAME is the name of the system and of its package: lowercase letters, digits and -, as notes or my-app"
+    [ -e "$dir/$name.asd" ] && die "$dir/$name.asd exists"
+    title=$(printf '%s' "$name" | sed 's/-/ /g' | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
+    template=$CLAIRN/stele/template
+    mkdir -p "$dir/src" "$dir/css"
+    subst() { sed "s/__NAME__/$name/g; s/__TITLE__/$title/g" "$template/$1" > "$dir/$2"; }
+    subst app.asd "$name.asd"
+    subst stele.sexp stele.sexp
+    subst src/package.lisp src/package.lisp
+    subst src/main.lisp src/main.lisp
+    subst css/app.css css/app.css
+    subst README.md README.md
+    subst gitignore .gitignore
+    write_asdf_conf "$dir"
+    echo "made $dir: $name.asd, src/, css/, stele.sexp, asdf.conf, README.md"
+    echo "  cd $dir && $CLAIRN/bin/stele run --watch"
+    ;;
+
+  run)
+    dir=. system="" watch=nil swank=nil width=nil height=nil title=nil
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -C) dir=$2; shift 2 ;;
+        --system) system=$2; shift 2 ;;
+        --watch) watch=t; shift ;;
+        --swank) swank=$2; shift 2 ;;
+        --width) width=$2; shift 2 ;;
+        --height) height=$2; shift 2 ;;
+        --title) title=$(lisp_string "$2"); shift 2 ;;
+        *) die "run: unknown option $1" ;;
+      esac
+    done
+    case $swank in nil|[0-9]*) ;; *) die "run: --swank takes a port number" ;; esac
+    case $width$height in *[!0-9nil]*) die "run: --width and --height take numbers" ;; esac
+    [ -n "$system" ] && system=$(lisp_string "$system") || system=nil
+    dir=$(cd "$dir" && pwd)
+    [ -e "$dir/asdf.conf" ] || write_asdf_conf "$dir"
+    exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
+      --eval '(setf sb-impl::*default-external-format* :utf-8)' \
+      --load "$CLAIRN/scripts/ui-sbcl.lisp" \
+      --load "$CLAIRN/stele/install.lisp" \
+      --eval "(handler-bind ((warning #'muffle-warning))
+                (load $(lisp_string "$CLAIRN/stele/project.lisp"))
+                (load $(lisp_string "$CLAIRN/stele/dev.lisp")))" \
+      --eval "(stele/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
+    ;;
+
+  build)
+    dir=. system="" out="" opt=""
+    while [ $# -gt 0 ]; do
+      case $1 in
+        -C) dir=$2; shift 2 ;;
+        --system) system=$2; shift 2 ;;
+        -o) out=$2; shift 2 ;;
+        -O) opt=-O$2; shift 2 ;;
+        -O*) opt=$1; shift ;;
+        *) die "build: unknown option $1" ;;
+      esac
+    done
+    [ -x "$CLYSM_DIR/bin/clysm" ] || die "build: no clysm in $CLYSM_DIR (set CLYSM to its directory)"
+    dir=$(cd "$dir" && pwd)
+    [ -e "$dir/asdf.conf" ] || write_asdf_conf "$dir"
+    work=$dir/build/.stele
+    mkdir -p "$work"
+    settings=$(CLAIRN_UI_DIR=$dir CLAIRN_UI_SYSTEM=$system CLAIRN_UI_OUT=$work \
+      sbcl --noinform --non-interactive --no-userinit --eval '(require :asdf)' \
+        --load "$CLAIRN/stele/project.lisp" --eval '(stele/project::build-main)') || exit 1
+    eval "$settings"
+    [ -n "$out" ] || out=$dir/build/$SYSTEM
+    case $out in /*) ;; *) out=$(pwd)/$out ;; esac
+    mkdir -p "$(dirname "$out")"
+    log=$out.log
+    [ -n "$opt" ] && export CLYSM_NATIVE_OPT=$opt
+    export CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8}
+    echo "stele: building $out (${CLYSM_NATIVE_OPT:--O2}; the whole log in $log)" >&2
+    echo "stele: waiting for other native builds (flock /tmp/clairn-native.lock)" >&2
+    # (one native build at a time: each takes several GB)
+    status=0
+    flock /tmp/clairn-native.lock sh -c 'date +%s > "$0"; exec "$@"' "$work/start-time" \
+      "$CLYSM_DIR/bin/clysm" build --target native \
+      --asd "$CLAIRN/clairn.asd" --system clairn/stele \
+      --asd "$ASD" --system "$SYSTEM" \
+      "$CLAIRN/stele/install.lisp" "$work/start.lisp" \
+      -o "$out" > "$log" 2>&1 || status=$?
+    end=$(date +%s); start=$(cat "$work/start-time" 2>/dev/null || echo "$end")
+    # what concerns the project's own files, and the errors
+    grep -n -e "$DIR" -e 'ERROR' -e 'error:' "$log" | grep -v '^[0-9]*:; wrote' | head -40 >&2 || true
+    if [ $status -ne 0 ] || [ ! -x "$out" ]; then
+      echo "stele: the build failed; the end of $log:" >&2
+      tail -25 "$log" >&2
+      exit 1
+    fi
+    echo "stele: wrote $out in $((end - start)) s ($(du -h "$out" | cut -f1))" >&2
+    ;;
+
+  eval)
+    port=4005
+    [ "${1:-}" = --port ] && { port=$2; shift 2; }
+    [ $# = 1 ] || die "usage: stele eval [--port PORT] FORM"
+    exec python3 "$CLAIRN/scripts/ui-swank-eval.py" "$port" "$1"
+    ;;
+
+  package)
+    [ -x "$CLAIRN/scripts/ui-package" ] || die "package: not there yet (scripts/ui-package)"
+    exec "$CLAIRN/scripts/ui-package" "$@"
+    ;;
+
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 1 ;;
+esac

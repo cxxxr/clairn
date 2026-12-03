@@ -1,4 +1,4 @@
-;;;; The frames of the editor of ui-backend/examples/editor.lisp (with
+;;;; The frames of the editor of stele/examples/editor.lisp (with
 ;;;; editor.css) on SBCL, without clysm: the same DOM is built here in Lisp
 ;;;; (a body of 10,000 lines, 50 folders, a palette of 2,000 commands) and
 ;;;; each operation is one frame (the change, then settling and drawing),
@@ -29,8 +29,6 @@
 
 (in-package :clairn-bench/editor)
 
-(defparameter *ui-css-path* (merge-pathnames "src/clysm/ui/ui.css" (user-homedir-pathname)))
-
 (defun file-text (path)
   (with-open-file (in path :element-type '(unsigned-byte 8) :if-does-not-exist nil)
     (if in
@@ -41,11 +39,13 @@
 
 (defparameter *here* (directory-namestring (or *load-truename* *default-pathname-defaults*)))
 
+(defparameter *ui-css-path* (merge-pathnames "../stele/ui/ui.css" *here*))
+
 (defun sheets ()
   (list (file-text *ui-css-path*)
         "html, body { margin: 0; height: 100%; }
 body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
-        (file-text (merge-pathnames "../ui-backend/examples/editor.css" *here*))
+        (file-text (merge-pathnames "../stele/examples/editor.css" *here*))
         (let ((height (clairn.platform:getenv "CLAIRN_BENCH_CV")))
           (if (and height (plusp (length height)))
               (format nil ".command { content-visibility: auto; contain-intrinsic-size: auto ~Apx }"

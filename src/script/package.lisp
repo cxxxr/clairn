@@ -70,7 +70,9 @@
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
    #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
    #:restore-form-state
-   #:user-choose-files #:user-drop-files
+   #:user-choose-files #:user-drop-files #:user-drop-text #:user-drag-outside-over
+   #:user-drag-outside-leave #:file-paths #:user-draggable-at #:user-element-drag-start
+   #:user-drag-image
    ;; events of the user
    #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
    #:user-mouse-down #:user-mouse-up #:user-wheel #:user-select-at #:user-select-to #:user-select-none
@@ -79,6 +81,8 @@
    #:user-select-all #:selection-node-span #:selection-text-spans #:selection-intersects-p #:selection-intersection-test #:selection-string #:take-selection-dirty
    #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
+   #:user-compose #:user-commit-composition #:user-cancel-composition #:user-finish-composition
+   #:composing-p #:composition-spans
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
    #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done #:queue-content-visibility-events

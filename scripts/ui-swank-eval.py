@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Evaluate forms in an application run by `bin/clairn-ui run --swank PORT`
-(bin/clairn-ui eval [--port PORT] FORM): a small client of Swank.  The forms
+"""Evaluate forms in an application run by `bin/stele run --swank PORT`
+(bin/stele eval [--port PORT] FORM): a small client of Swank.  The forms
 are read in the package of the application's entry point; the window waits
 while they run and is rendered again after.  Prints the values, or the error
 (exit status 1)."""
@@ -28,8 +28,8 @@ port, form = int(sys.argv[1]), sys.argv[2]
 try:
     s = socket.create_connection(("127.0.0.1", port))
 except OSError as e:
-    sys.exit("clairn-ui eval: no application on port %d (clairn-ui run --swank %d): %s" % (port, port, e))
-request = "(clairn-ui/dev:eval-string %s)" % lisp_string(form)
+    sys.exit("stele eval: no application on port %d (stele run --swank %d): %s" % (port, port, e))
+request = "(stele/dev:eval-string %s)" % lisp_string(form)
 send(s, '(:emacs-rex (swank:eval-and-grab-output %s) "COMMON-LISP-USER" t 1)' % lisp_string(request))
 status = 0
 while True:
@@ -55,7 +55,7 @@ while True:
         # (:debug thread level (condition type extras) restarts frames conts)
         import re
         m = re.match(r'\(:debug \d+ \d+ \("((?:[^"\\]|\\.)*)"', msg, re.S)
-        sys.stderr.write("clairn-ui eval: error: %s\n" % (m.group(1) if m else msg[:400]))
+        sys.stderr.write("stele eval: error: %s\n" % (m.group(1) if m else msg[:400]))
         status = 1
         thread = msg.split()[1]
         send(s, '(:emacs-rex (swank:throw-to-toplevel) "COMMON-LISP-USER" %s 2)' % thread)

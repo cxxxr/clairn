@@ -153,7 +153,25 @@ handles when it did not (the click count of a press is counted here)."
                      (values (send-native-event element (list :wheel (/ dx zoom) (/ dy zoom) lx ly))
                              event)))
                  (values nil event)))))
-        ((:key :text)
+        ((:key :text :text-editing)
          (let ((element (native-focused-element browser)))
            (values (and element (send-native-event element event)) event)))
         (t (values nil event))))))
+
+(defun native-caret-window-rect (browser element)
+  "The caret of the native ELEMENT (NATIVE-CARET-RECT) in window px: (x y
+w h), or NIL."
+  (let ((rect (clairn.native-element:native-caret-rect
+               (clairn.native-element:native-object element)))
+        (box (clairn.dom:element-box element)))
+    (when (and rect box)
+      (destructuring-bind (x y w h) rect
+        (let ((sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
+          (multiple-value-bind (bx by) (clairn.layout:element-rect element :scroll-x sx :scroll-y sy
+                                                                            :transforms nil)
+            (view-rect-in-window
+             browser
+             (+ (- bx sx) (clairn.layout:box-border-left box) (clairn.layout:box-padding-left box) x)
+             (+ (- by sy) (browser-view-top browser)
+                (clairn.layout:box-border-top box) (clairn.layout:box-padding-top box) y)
+             w h)))))))

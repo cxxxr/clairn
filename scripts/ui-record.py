@@ -12,7 +12,7 @@ STEPS: one step a line ('#' starts a comment):
   move X Y            move the pointer
   type TEXT           type TEXT (UTF-8 too)
   key NAME            a key of xdotool (Return, ctrl+p, Escape ...)
-  css FILE            the user's style sheet becomes FILE (CLAIRN_UI_CSS: the
+  css FILE            the user's style sheet becomes FILE (STELE_CSS: the
                       window takes it again when it changes); "css -" none
   wait MS             wait (shots every 100 ms meanwhile)
   shot [NAME]         a shot, also kept as OUT-DIR/NAME.png
@@ -79,7 +79,7 @@ def main():
 
     css = os.path.join(out, "user.css")
     open(css, "w").close()
-    env = {**os.environ, "DISPLAY": DISPLAY, "CLAIRN_UI_CSS": css}
+    env = {**os.environ, "DISPLAY": DISPLAY, "STELE_CSS": css}
     env.pop("SDL_VIDEO_DRIVER", None)
     app = subprocess.Popen([program], env=env, stdout=subprocess.DEVNULL,
                            stderr=open(os.path.join(out, "program.log"), "w"))

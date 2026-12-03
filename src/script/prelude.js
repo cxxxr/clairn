@@ -585,9 +585,11 @@
   // (the files of a FileList given to input.files, or null)
   helpers.fileListFiles = (l) => l instanceof FileList ? Array.from(l) : null;
   // a file that the user gave (a file chooser, a drop): BYTES a Uint8Array
-  helpers.makeFile = (name, bytes, type) => {
+  // (PATH: where it is, which the application reads: FILE-PATHS)
+  helpers.makeFile = (name, bytes, type, path) => {
     const f = new File([], name, { type });
     f._bytes = bytes;
+    if (path) Object.defineProperty(f, "_path", { value: path });
     return f;
   };
 
@@ -5023,13 +5025,99 @@
     const t = String(type).toLowerCase();
     return t === "text" ? "text/plain" : t === "url" ? "text/uri-list" : t;
   };
+  const effectsAllowed = ["none", "copy", "copyLink", "copyMove", "link", "linkMove", "move", "all", "uninitialized"];
+  // an item of the drag data store: a string of a type, or a file
+  class DataTransferItem {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    get kind() { return this._file ? "file" : "string"; }
+    get type() { return this._file ? this._file.type : this._type; }
+    getAsString(callback) {
+      if (this._file || typeof callback !== "function" || this._dt._mode === "protected") return;
+      const value = this._dt._data.get(this._type);
+      if (value !== undefined) $host.queueTask(() => callback(value));
+    }
+    getAsFile() { return this._file && this._dt._mode !== "protected" ? this._file : null; }
+  }
+  def("DataTransferItem", DataTransferItem);
+  const dataItem = (dt, type, file) => {
+    const item = Object.create(DataTransferItem.prototype);
+    item._dt = dt; item._type = type; item._file = file;
+    return item;
+  };
+  // the items: a list made again when the store changes
+  class DataTransferItemList {
+    constructor() { throw new TypeError("Illegal constructor"); }
+    get length() { return this._dt._itemsArray().length; }
+    add(data, type) {
+      const dt = this._dt;
+      if (dt._mode !== "rw") return null;
+      if (data instanceof File) {
+        (dt._files || (dt._files = [])).push(data);
+        dt._fileList = null;
+        return dataItem(dt, "", data);
+      }
+      const t = dataType(type);
+      if (dt._data.has(t)) throw new DOMException("An item already exists for type '" + t + "'.", "NotSupportedError");
+      dt._data.set(t, String(data));
+      return dataItem(dt, t, null);
+    }
+    remove(index) {
+      const dt = this._dt;
+      if (dt._mode !== "rw") throw new DOMException("The list is not in read/write mode.", "InvalidStateError");
+      const item = dt._itemsArray()[index >>> 0];
+      if (!item) return;
+      if (item._file) { dt._files.splice(dt._files.indexOf(item._file), 1); dt._fileList = null; }
+      else dt._data.delete(item._type);
+    }
+    clear() { const dt = this._dt; if (dt._mode !== "rw") return; dt._data.clear(); dt._files = dt._files && []; dt._fileList = null; }
+    item(i) { return this._dt._itemsArray()[i >>> 0] || null; }
+    *[Symbol.iterator]() { yield* this._dt._itemsArray(); }
+  }
+  def("DataTransferItemList", DataTransferItemList);
   class DataTransfer {
-    constructor() { this._data = new Map(); this._mode = "rw"; this.dropEffect = "none"; this.effectAllowed = "none"; this.files = helpers.fileList(); this.items = helpers.emptyList(); }
-    get types() { const t = Array.from(this._data.keys()); if (this._files) t.push("Files"); return t; }
+    constructor() {
+      this._data = new Map(); this._mode = "rw"; this._dropEffect = "none"; this._effectAllowed = "none";
+      this._files = null; this._fileList = null; this._image = null; this._dropEffectSet = false; this._items = null;
+    }
+    get dropEffect() { return this._dropEffect; }
+    // (as Chrome, only that of a drag: not that of new DataTransfer() nor a clipboard event)
+    set dropEffect(v) { v = String(v); if (this._dnd && (v === "none" || v === "copy" || v === "link" || v === "move")) { this._dropEffect = v; this._dropEffectSet = true; } }
+    get effectAllowed() { return this._effectAllowed; }
+    set effectAllowed(v) { v = String(v); if (this._dnd && this._mode === "rw" && effectsAllowed.includes(v)) this._effectAllowed = v; }
+    get types() {
+      let t = Array.from(this._data.keys());
+      // (as Chrome, the events at the target see the data in this order)
+      if (this._targetOrder) {
+        const first = ["text/plain", "text/uri-list", "text/html"];
+        t = first.filter((k) => this._data.has(k)).concat(t.filter((k) => !first.includes(k)).sort());
+      }
+      if (this._files) t.push("Files");
+      return Object.freeze(t);
+    }
+    get files() {
+      if (this._mode === "protected" || !this._files) return this._emptyFiles || (this._emptyFiles = helpers.fileList());
+      return this._fileList || (this._fileList = helpers.fileList(this._files));
+    }
+    get items() {
+      if (!this._items) {
+        const items = Object.create(DataTransferItemList.prototype);
+        items._dt = this;
+        // (items[0]...: a proxy reads them from the store)
+        this._items = new Proxy(items, {
+          get: (o, k) => typeof k === "string" && /^[0-9]+$/.test(k) ? o.item(+k) || undefined : Reflect.get(o, k, o),
+          has: (o, k) => typeof k === "string" && /^[0-9]+$/.test(k) ? +k < o.length : Reflect.has(o, k) });
+      }
+      return this._items;
+    }
+    _itemsArray() {
+      const a = Array.from(this._data.keys(), (t) => dataItem(this, t, null));
+      if (this._files) for (const f of this._files) a.push(dataItem(this, "", f));
+      return a;
+    }
     getData(type) { return this._mode === "protected" ? "" : this._data.get(dataType(type)) || ""; }
     setData(type, data) { if (this._mode === "rw") this._data.set(dataType(type), String(data)); }
     clearData(type) { if (this._mode !== "rw") return; if (type === undefined) this._data.clear(); else this._data.delete(dataType(type)); }
-    setDragImage() {}
+    setDragImage(image, x, y) { if (this._mode === "rw" && image instanceof G.Element) this._image = [image, Math.trunc(+x || 0), Math.trunc(+y || 0)]; }
   }
   def("DataTransfer", DataTransfer);
   // the dataTransfer of a drag of the selection (TEXT: its text)
@@ -5044,24 +5132,46 @@
       }
     } catch (e) {}
     d.setData("text/plain", text);
-    d.effectAllowed = "uninitialized";
+    d._effectAllowed = "uninitialized";
     return d;
   };
-  // the dataTransfer of files dragged from outside the page: they are
-  // seen in a drop (in the other events, only that there are files)
-  helpers.makeFileDragData = (files) => {
+  // the dataTransfer of a drag of an element (as Chrome): a link has its
+  // URL and its markup, an image its URL and its markup, another element
+  // nothing (the page gives it in dragstart)
+  helpers.makeElementDragData = (kind, element) => {
     const d = new DataTransfer();
-    const list = helpers.fileList(files), none = helpers.fileList();
-    d._files = files;
-    Object.defineProperty(d, "files", { get: () => d._mode === "ro" ? list : none, configurable: true });
-    const items = files.map((f) => ({ kind: "file", type: f.type, getAsFile: () => d._mode === "ro" ? f : null, getAsString() {} }));
-    items.item = (i) => items[i] || null;
-    d.items = items;
+    const url = kind === "link" ? element.href : kind === "image" ? element.currentSrc || element.src : "";
+    if (kind === "link") {
+      d.setData("text/uri-list", url); d.setData("text/plain", url); d.setData("text/html", element.outerHTML);
+    } else if (kind === "image") {
+      d.setData("text/uri-list", url); d.setData("text/html", element.outerHTML);
+    }
+    d._effectAllowed = "uninitialized";
     return d;
   };
-  helpers.setDragState = (d, mode, effectAllowed, dropEffect) => {
-    d._mode = mode; d.effectAllowed = effectAllowed; d.dropEffect = dropEffect;
+  // the dataTransfer of what is dragged from outside the page: FILES (in
+  // the drop, else none: only that there are files) or TEXT
+  helpers.makeOutsideDragData = (files, text) => {
+    const d = new DataTransfer();
+    if (files) d._files = files;
+    if (typeof text === "string") d._data.set("text/plain", text);
+    return d;
   };
+  helpers.makeFileDragData = (files) => helpers.makeOutsideDragData(files, null);
+  // (TARGET: for an event at the target, which sees the data as Chrome
+  // gives it there)
+  helpers.setDragState = (d, mode, effectAllowed, dropEffect, target) => {
+    d._mode = mode; d._effectAllowed = effectAllowed; d._dropEffect = dropEffect; d._dropEffectSet = false;
+    d._targetOrder = !!target; d._dnd = true;
+  };
+  // after a dragenter or a dragover: [effectAllowed, dropEffect, whether the page set it]
+  helpers.dragResult = (d) => [d._effectAllowed, d._dropEffect, d._dropEffectSet];
+  // the image that dragstart gave (setDragImage): [element, x, y], or null
+  helpers.dragImage = (d) => d._image;
+  // the paths of the files of a drop (FILE-PATHS)
+  helpers.filePaths = (d) => d._files ? d._files.map((f) => f._path || f.name) : [];
+  // the text that a drop gives a text control or an editing host, or null
+  helpers.dragText = (d) => d._data.has("text/plain") ? d._data.get("text/plain") : d._data.has("text/uri-list") ? d._data.get("text/uri-list") : null;
   // the clipboardData of copy, cut and paste (TEXT: what is pasted, or null)
   helpers.makeClipboardData = (text) => {
     const d = new DataTransfer();
