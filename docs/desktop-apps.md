@@ -8,6 +8,17 @@ clysm の GUI フレームワーク `ui` で書いたプログラムを、Clairn
 [18 章 ネイティブのデスクトップアプリケーション(Clairn)](https://github.com/cxxxr/clysm/blob/main/docs/ui/guide/18-native.md)
 にある(`ui` そのものは同じマニュアルのほかの章)。設計と測った数字は [gui-engine.md](gui-engine.md)。
 
+## まず見る例
+
+`ui-backend/examples/album.lisp`(200 行ほど)は、写真をドロップすると並ぶアルバム。ファイルマネージャからのドロップ、
+OS のメニュー、日本語の入力、別の OS ウィンドウ(説明を変えるとそちらもすぐ変わる)、OS のダイアログを 1 つずつ使っている。
+
+```sh
+scripts/ui-sbcl "アルバム" ui-backend/examples/album.css ui-backend/examples/album.lisp
+scripts/ui-build build/album "アルバム" ui-backend/examples/album.css ui-backend/examples/album.lisp
+build/album
+```
+
 ## コマンド
 
 `bin/clairn-ui`(PATH の通ったディレクトリからリンクしてよい)。

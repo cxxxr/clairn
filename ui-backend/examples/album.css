@@ -1,0 +1,48 @@
+/* The look of ui-backend/examples/album.lisp. */
+
+:root {
+  --ui-accent: light-dark(#d9480f, #ff8a4c);
+  --ui-selected: light-dark(#fff0e6, #3a2419);
+  --ui-bg: light-dark(#f6f4f1, #1b1a19);
+  --ui-surface: light-dark(#ffffff, #252321);
+}
+
+.ui-interface > .album-main { padding: 0; }
+.album-photos { overflow: auto; background: var(--ui-bg); }
+
+/* no photos yet: one large place to drop them */
+.album-empty { height: 100%; display: flex; align-items: center; justify-content: center;
+               padding: 32px; box-sizing: border-box; }
+.album-drop { width: min(520px, 100%); padding: 48px 24px; text-align: center;
+              border: 2px dashed light-dark(#cfc7bf, #4a4541); border-radius: 18px;
+              background: var(--ui-surface); }
+.album-plus { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 50%;
+              background: var(--ui-accent); color: #fff; font-size: 40px; line-height: 62px; }
+.album-invite { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.album-hint { margin: 0; color: var(--ui-muted); }
+
+/* the photos */
+.album-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+              gap: 16px; padding: 20px; }
+.album-grid.large { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.album-card { margin: 0; padding: 8px 8px 10px; border-radius: 12px; background: var(--ui-surface);
+              border: 2px solid transparent; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); cursor: pointer; }
+.album-card:hover { box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16); }
+.album-card.selected { border-color: var(--ui-accent); background: var(--ui-selected); }
+.album-card img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover;
+                  border-radius: 8px; background: light-dark(#e9e4de, #33302d); }
+.album-card figcaption { margin-top: 8px; font-size: 13px; white-space: nowrap; overflow: hidden;
+                         text-overflow: ellipsis; }
+
+/* the caption and the button */
+.album-editor { padding: 10px 16px; align-items: center; border-top: 1px solid var(--ui-line);
+                background: var(--ui-surface); }
+.album-label { font-weight: 700; }
+.album-status { padding: 4px 16px; font-size: 12px; color: var(--ui-muted);
+                border-top: 1px solid var(--ui-line); background: var(--ui-surface); }
+
+/* the window of one photo */
+.viewer { height: 100%; display: flex; flex-direction: column; background: #111; color: #eee; }
+.viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.viewer-caption { margin: 0; padding: 10px 16px; text-align: center; font-size: 15px; }
+.viewer-none { align-items: center; justify-content: center; color: #aaa; }
