@@ -41,7 +41,9 @@ build/album
 | `stele package PROGRAM OUT-DIR --name NAME ...` | 配る形(AppDir、`install.sh`、tar.gz、`--appimage`)にする(`scripts/ui-package`) |
 
 REPL(SLIME、Lem、素の SBCL)からは、`(asdf:load-system "stele/dev")` のあと `(stele/dev:run "NAME")`
-(システムの名前かプロジェクトのディレクトリ)でウィンドウが別のスレッドで開く(macOS では閉じるまで戻らない)。
+(システムの名前かプロジェクトのディレクトリ)でウィンドウが開く。ウィンドウは Lisp のメインスレッドで動き
+(GNOME の Wayland のタイトルバーも macOS のウィンドウもメインスレッドだけ)、SLIME や Lem の REPL からは
+すぐに戻る。端末の REPL からは閉じるまで戻らない。
 
 `run` と `build` は `-C DIR` で別のディレクトリのプロジェクトを、`--system NAME` で `.asd` が複数あるときのシステムを選べる。
 clysm(`build` だけが使う)は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clysm`。

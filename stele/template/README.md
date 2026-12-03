@@ -26,8 +26,10 @@ stele run --watch         # and reload the Lisp files when they are saved
 stele run --swank 4005    # and a REPL server (SLIME: M-x slime-connect)
 ```
 
-From a REPL (SLIME, Lem, a plain SBCL), the window opens in a thread of its
-own and the REPL stays usable (on macOS `run` returns when it is closed):
+From a REPL (SLIME, Lem, a plain SBCL): the window runs in the main thread
+of the Lisp (where GNOME draws its title bar on Wayland, and where macOS has
+its windows), and SLIME's or Lem's REPL stays usable; from a REPL in a
+terminal, `run` returns when the window is closed:
 
 ```lisp
 (asdf:load-asd #p"/path/to/__NAME__/__NAME__.asd")

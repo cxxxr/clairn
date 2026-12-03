@@ -113,7 +113,8 @@ stele build -O 1               # build/hello。-O 1 は C のコンパイルが�
 (asdf:load-system "hello")
 ```
 
-ウィンドウも REPL から開ける(別のスレッドで開くので、REPL はそのまま使える。macOS では閉じるまで戻らない):
+ウィンドウも REPL から開ける(Lisp のメインスレッドで開くので、SLIME や Lem の REPL はそのまま使える。
+端末の REPL からは閉じるまで戻らない):
 
 ```lisp
 (asdf:load-system "stele/dev")

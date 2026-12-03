@@ -14,7 +14,7 @@
 ;;;; printed with its file and the window goes on with the code it had.
 ;;;;
 ;;;; From a REPL (SLIME, Lem, a plain SBCL), RUN opens the window of a
-;;;; project in a thread of its own:
+;;;; project in the main thread (asked from the REPL's thread):
 ;;;;   (asdf:load-system "stele/dev")
 ;;;;   (stele/dev:run "notes")          ; a system, or the project's directory
 ;;;; and in SLIME its evaluations wait for the window as with --swank.
@@ -371,28 +371,41 @@ knows (a string or a symbol), or a project's directory."
                  (uiop:native-namestring (merge-pathnames project)))
                 nil))))
 
-(defun run (project &key system watch width height title (thread #-darwin t #+darwin nil))
+(defun run (project &key system watch width height title thread)
   "Open the window of PROJECT from a REPL: PROJECT is the name of its system
 \(once its .asd is loaded: \"notes\" or :notes) or its directory.  WATCH,
-WIDTH, HEIGHT, TITLE as stele run's options.  With THREAD (by default but
-on macOS, where windows live in the main thread) the window runs in a
-thread of its own and RUN returns it; the REPL stays usable (change the
-application with ON-UI or EVAL-STRING, or from SLIME, whose evaluations
-wait for the window).  Without, RUN returns when the window is closed.
-NIL when the system cannot be loaded."
+WIDTH, HEIGHT, TITLE as stele run's options.
+
+The window runs in the main thread of the Lisp, where the desktop wants it
+\(GNOME's frame on Wayland, libdecor's GTK plugin, is drawn only there;
+macOS has its windows there).  Called from another thread, as SLIME's and
+Lem's REPLs are, RUN asks the main thread (which waits for input) to run
+it and returns T at once: the REPL stays usable (change the application
+with ON-UI or EVAL-STRING, or from SLIME, whose evaluations wait for the
+window).  Called in the main thread (a REPL in a terminal), it returns
+when the window is closed.  With THREAD true the window runs in a thread
+of its own (RUN returns it), without the frame of GNOME on Wayland.  NIL
+when the system cannot be loaded or a window already runs."
   (when (and *ui-thread* (sb-thread:thread-alive-p *ui-thread*))
     (say "a window already runs (~A); close it first" (project-system *project*))
     (return-from run nil))
   (multiple-value-bind (directory found) (project-directory-of project)
     (park-swank-evaluations)
-    (flet ((open-window ()
-             (run-project directory :system (or system found) :watch watch
-                                    :width width :height height :title title)))
-      (if thread
-          (let ((out *standard-output*) (err *error-output*))
-            (sb-thread:make-thread (lambda ()
-                                     ;; (its messages where RUN was called)
-                                     (let ((*standard-output* out) (*error-output* err))
-                                       (open-window)))
-                                   :name "stele window"))
-          (open-window)))))
+    (let ((out *standard-output*) (err *error-output*)
+          (main (sb-thread:main-thread)))
+      (flet ((open-window ()
+               ;; (its messages where RUN was called)
+               (let ((*standard-output* out) (*error-output* err))
+                 (handler-case
+                     (run-project directory :system (or system found) :watch watch
+                                            :width width :height height :title title)
+                   (error (e) (say "the window ended with an error: ~A" e) nil)))))
+        (cond (thread
+               (sb-thread:make-thread #'open-window :name "stele window"))
+              ((or (eq sb-thread:*current-thread* main)
+                   (not (sb-thread:thread-alive-p main)))
+               (open-window))
+              (t
+               (sb-thread:interrupt-thread main (lambda ()
+                                                  (sb-sys:with-interrupts (open-window))))
+               t))))))

@@ -88,7 +88,7 @@ stele eval '(setf *status* "hello from eval")'
 
 ### REPL から動かす
 
-SLIME、Lem、素の SBCL の REPL からも動かせます。システム `stele/dev` を読み、`stele/dev:run` にシステムの名前かプロジェクトのディレクトリを渡すと、ウィンドウが別のスレッドで開き、REPL はそのまま使えます。
+SLIME、Lem、素の SBCL の REPL からも動かせます。システム `stele/dev` を読み、`stele/dev:run` にシステムの名前かプロジェクトのディレクトリを渡すと、ウィンドウが開きます。
 
 ```lisp
 (asdf:load-asd #p"~/work/notes/notes.asd")   ; asdf.conf から Clairn の場所もわかる
@@ -100,7 +100,7 @@ SLIME、Lem、素の SBCL の REPL からも動かせます。システム `stel
 - `run` のキーワード引数は `stele run` のオプションと同じです（`:watch`、`:width`、`:height`、`:title`、`:system`）。
 - ウィンドウが開いている間は、`(stele/dev:eval-string "...")`（アプリのパッケージで評価）や `(stele/dev:on-ui (lambda () ...))`（ウィンドウのスレッドで実行して描き直す）で変えます。SLIME から評価したものは、`--swank` のときと同じく、ウィンドウを待たせて評価され、そのあと描き直されます。
 - `(stele/dev:reload)` は変えたファイルを読み込み直します（`:watch t` なら保存したときに自動で）。ウィンドウを閉じれば、もう一度 `run` できます。
-- macOS ではウィンドウがメインスレッドでしか動かないので、`run` はウィンドウを閉じるまで戻りません。REPL を使いながら動かすには `stele run --swank 4005` と `M-x slime-connect` を使います。
+- ウィンドウは Lisp のメインスレッドで動きます（GNOME の Wayland でタイトルバーが付くのも、macOS でウィンドウが動くのもメインスレッドだけです）。SLIME や Lem の REPL は別のスレッドなので、`run` はメインスレッドに頼んですぐに戻り、REPL はそのまま使えます。端末の REPL（メインスレッドそのもの）から呼ぶと、ウィンドウを閉じるまで戻りません。`:thread t` を渡すとウィンドウを別のスレッドで動かします（GNOME の Wayland ではタイトルバーが付きません）。
 
 ### 実行ファイルを作る
 
