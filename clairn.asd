@@ -366,7 +366,8 @@
   :depends-on ("clairn" "clysm-ui")
   :pathname "ui-backend/"
   :serial t
-  :components ((:file "backend")
+  :components ((:file "recent")
+               (:file "backend")
                (:file "window")
                (:file "menus")))
 
@@ -377,4 +378,6 @@
   :components ((:file "backend")
                (:file "lifecycle")
                (:file "windows")
+               (:file "desktop")
+               (:file "drag")
                (:file "menus")))

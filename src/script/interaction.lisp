@@ -394,7 +394,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
     (when bytes
       (let ((name (subseq path (1+ (or (position #\/ path :from-end t) -1)))))
         (call-helper "makeFile" (js-string name) (octets-object bytes)
-                     (js-string (file-name-type name)))))))
+                     (js-string (file-name-type name)) (js-string path))))))
 
 (defun file-input-p (element)
   (and (html-named-p element "input") (string= (input-type element) "file")))
@@ -441,32 +441,36 @@ True when ELEMENT is a file input that is not disabled."
 
 (defun user-drop-files (window node x y paths)
   "Files from outside the page (PATHS) are dropped on NODE (viewport
-coordinates X, Y): dragenter and dragover, then drop when dragover was
-canceled or NODE is a file input, whose files they become unless the
-drop is canceled.  First value true when the page took them; the second,
-when nothing there takes them, the path of the file to open instead (as
-Chrome does)."
+coordinates X, Y): drop when the last dragover was canceled or NODE is a
+file input, whose files they become unless the drop is canceled (and
+first dragenter and dragover, when they were not dragged over the page
+before: USER-DRAG-OUTSIDE-OVER).  First value true when the page took
+them; the second, when nothing there takes them, the path of the file to
+open instead (as Chrome does)."
   (with-window (window)
-    (let* ((target (event-target-element node))
-           (files (remove nil (mapcar #'path-file paths)))
-           (data (call-helper "makeFileDragData" (js-list files))))
+    (let ((target (event-target-element node))
+          (files (remove nil (mapcar #'path-file paths))))
       (cond
-        ((or (null target) (null files)) (values nil nil))
-        (t
-         (drag-state data "protected" "all" "copy")
-         (drag-event target "dragenter" data x y)
-         (let ((canceled (not (drag-event target "dragover" data x y)))
-               (input (and (file-input-p target) (not (control-disabled-p target)) target)))
-           (cond
-             ((or canceled input)
-              (drag-state data "ro" "all" "copy")
-              (when (and (drag-event target "drop" data x y) (not canceled) input)
-                (choose-files input files))
-              (values t nil))
-             (t
-              (drag-state data "protected" "all" "none")
-              (drag-event target "dragleave" data x y)
-              (values nil (first paths))))))))))
+        ((or (null target) (null files))
+         (user-drag-outside-leave window x y)
+         (values nil nil))
+        ((drop-outside window node x y files nil) (values t nil))
+        (t (values nil (first paths)))))))
+
+(defun user-drop-text (window node x y text &key index text-node offset)
+  "TEXT from another application is dropped on NODE (viewport coordinates
+X, Y): drop when the last dragover was canceled or NODE is editable,
+where it goes unless the drop is canceled (INDEX: the character of the
+value of the text control at the pointer; TEXT-NODE, OFFSET: those of
+the editing host).  True when the page took it."
+  (with-window (window)
+    (drop-outside window node x y '() text :index index :text-node text-node :offset offset)))
+
+(defun file-paths (window data)
+  "The paths of the files of the DataTransfer DATA (of a drop): what the
+application reads (a list of strings)."
+  (with-window (window)
+    (mapcar #'lisp-value (js-array-to-list (call-helper "filePaths" data)))))
 
 ;;; ---- the state of the form controls in the session history
 
@@ -2552,23 +2556,160 @@ is in its selection (a press there may drag it)."
            (let ((at (control-units-offset control chars)))
              (and (< start end) (<= start at) (< at end)))))))
 
-(defun drag-event (target type data x y)
+;;; The drag (as Chrome's DragController and EventHandler): (wdata :drag
+;;; window) of the window the drag started in (or the top-level window for
+;;; one from outside the page), a plist:
+;;;   :kind      :selection, :control (the selection of a text control),
+;;;              :element (a draggable element, a link, an image) or
+;;;              :outside (files or text from another application)
+;;;   :data      the DataTransfer
+;;;   :source    the node dragged (NIL from outside)
+;;;   :allowed   the effectAllowed the source left in dragstart
+;;;   :target    the element under the pointer at the last step
+;;;   :over-only true when the next step fires only dragover (Chrome fires
+;;;              dragenter, without dragover, at the step that changes the
+;;;              target, then dragover from the next one)
+;;;   :operation what a drop there would do, from the last dragenter or
+;;;              dragover: "copy", "move", "link" or NIL (no drop)
+;;;   :canceled  true when the page canceled that event
+;;;   :range :host  what a dragged selection is (it is moved from an
+;;;              editing host or a text control)
+;;;   :files     the Files dragged from outside
+
+(defun drag-event (target type data x y &key (buttons 1))
   "Dispatch the DragEvent TYPE at the node TARGET.  True unless canceled."
   (let ((cancelable (not (member type '("dragleave" "dragend") :test #'string=))))
     (dispatch-event target
                     (make-js-event "DragEvent" type :bubbles t :cancelable cancelable :composed t
-                                   :fields (append (mouse-event-fields target x y)
+                                   :fields (append (mouse-event-fields target x y :buttons buttons)
                                                    (list "dataTransfer" data))))))
 
-(defun drag-state (data mode effect-allowed drop-effect)
+(defun drag-state (data mode effect-allowed drop-effect &optional target)
+  "Make DATA what the next drag event sees: its MODE, effectAllowed and
+dropEffect; TARGET true for an event at the target (not at the source)."
   (call-helper "setDragState" data (js-string mode) (js-string effect-allowed)
-               (js-string drop-effect)))
+               (js-string drop-effect) (and target t)))
 
 (defun drop-target-editable (element)
   "What a drop at ELEMENT inserts into: a text control, an editing host, or NIL."
   (cond ((null element) nil)
         ((text-control-p element) element)
         (t (find-editing-host element))))
+
+(defun effect-operations (allowed)
+  "The operations that the effectAllowed ALLOWED lets a drop do."
+  (cond ((member allowed '("uninitialized" "all") :test #'string=) '("copy" "link" "move"))
+        ((string= allowed "copyLink") '("copy" "link"))
+        ((string= allowed "copyMove") '("copy" "move"))
+        ((string= allowed "linkMove") '("link" "move"))
+        ((member allowed '("copy" "link" "move") :test #'string=) (list allowed))
+        (t '())))
+
+(defun default-operation (allowed)
+  "The drop effect of dragenter and dragover, and the operation when the
+page canceled them without setting it (Chrome's DefaultOperationForDrag)."
+  (let ((ops (effect-operations allowed)))
+    (cond ((null ops) "none")
+          ((= (length ops) 3) "copy")
+          ((member "move" ops :test #'string=) "move")
+          (t (first ops)))))
+
+(defun drag-text (data)
+  "The text that a drop of DATA puts into a text control or an editing
+host, or NIL."
+  (lisp-value (call-helper "dragText" data)))
+
+(defun drag-files-p (drag)
+  (and (eq (getf drag :kind) :outside) (getf drag :files) t))
+
+(defun drag-default-into (drag target)
+  "What takes a drop of DRAG at TARGET when the page does not: the text
+control or the editing host the text goes into, the file input that
+takes the files, or NIL."
+  (cond ((null target) nil)
+        ((and (eq (getf drag :kind) :outside) (not (drag-text (getf drag :data))))
+         ;; (files, or what is not known yet)
+         (and (file-input-p target) (not (control-disabled-p target)) target))
+        ((drag-text (getf drag :data)) (drop-target-editable target))))
+
+(defun drag-operation (drag target canceled)
+  "The operation of a drop at TARGET after its dragenter or dragover
+(CANCELED: the page canceled it), or NIL."
+  (if canceled
+      (destructuring-bind (allowed effect set)
+          (mapcar #'lisp-value (js-array-to-list (call-helper "dragResult" (getf drag :data))))
+        (declare (ignore allowed))
+        (let ((allowed (getf drag :allowed)))
+          (cond ((not set) (let ((op (default-operation allowed)))
+                             (and (string/= op "none") op)))
+                ((member effect (effect-operations allowed) :test #'equal) effect)
+                (t nil))))
+      (let ((into (drag-default-into drag target)))
+        (cond ((null into) nil)
+              ((and (getf drag :host) (connected-p (getf drag :host))
+                    (not (file-input-p into)))
+               "move")
+              (t "copy")))))
+
+(defun shown-allowed (allowed)
+  "The effectAllowed that dragenter, dragover and dragleave show: the
+source's, or all (as Chrome, when the source left it uninitialized)."
+  (if (string= allowed "uninitialized") "all" allowed))
+
+(defun fire-source-drag (drag x y &key (buttons 1))
+  "The drag event at the source of DRAG (dragged from the page)."
+  (let ((source (getf drag :source)))
+    (when (and source (connected-p source))
+      (drag-state (getf drag :data) "protected" (getf drag :allowed) "none")
+      (drag-event source "drag" (getf drag :data) x y :buttons buttons))))
+
+(defun drag-step (window node x y)
+  "One step of the drag of WINDOW, the pointer at NODE (viewport
+coordinates X, Y), as Chrome: when the element under it changed, drag
+at the source, dragenter there and dragleave at the one it left;
+otherwise drag and dragover.  Two values: true when a drop there would
+be taken, and what would take it when the page does not (DRAG-DEFAULT-INTO)."
+  (let* ((drag (wdata :drag window))
+         (data (getf drag :data))
+         (target (event-target-element node))
+         (old (getf drag :target))
+         (allowed (shown-allowed (getf drag :allowed)))
+         (fired nil) (canceled nil))
+    (cond
+      ((not (eq target old))
+       (fire-source-drag drag x y)
+       (when target
+         (drag-state data "protected" allowed (default-operation (getf drag :allowed)) t)
+         (setf fired t
+               canceled (not (drag-event target "dragenter" data x y))))
+       (let ((operation (and fired (drag-operation drag target canceled))))
+         (when (and old (connected-p old))
+           (drag-state data "protected" allowed "none" t)
+           (drag-event old "dragleave" data x y))
+         (setf (getf drag :target) target
+               (getf drag :over-only) (and target t)
+               (getf drag :operation) operation
+               (getf drag :canceled) canceled)))
+      (target
+       (unless (getf drag :over-only) (fire-source-drag drag x y))
+       (drag-state data "protected" allowed (default-operation (getf drag :allowed)) t)
+       (setf canceled (not (drag-event target "dragover" data x y))
+             (getf drag :over-only) nil
+             (getf drag :operation) (drag-operation drag target canceled)
+             (getf drag :canceled) canceled))
+      (t (setf (getf drag :operation) nil)))
+    (setf (wdata :drag window) drag)
+    (values (and (getf drag :operation) t)
+            (and (not canceled) (drag-default-into drag (getf drag :target))))))
+
+(defun begin-drag (window kind source data &rest more)
+  "dragstart was not canceled: the drag of SOURCE (KIND) with DATA begins."
+  (setf (wdata :drag window)
+        (list* :kind kind :data data :source source :target nil :operation nil
+               :allowed (or (lisp-value (first (js-array-to-list (call-helper "dragResult" data))))
+                            "uninitialized")
+               more))
+  t)
 
 (defun user-drag-start (window node x y)
   "The user drags the selection of WINDOW, pressed at the text NODE
@@ -2581,13 +2722,11 @@ begin."
            (text (selection-string window))
            (data (call-helper "makeDragData" (js-string text))))
       (when (and r (not (range-collapsed-p r)) (drag-event node "dragstart" data x y))
-        (setf (wdata :drag window)
-              (list :data data :source node :target nil :accept nil
+        (begin-drag window :selection node data
                     :range (make-live-range (dom-range-start-node r) (dom-range-start-offset r)
                                             (dom-range-end-node r) (dom-range-end-offset r))
                     :host (let ((parent (node-parent node)))
-                            (and (element-p parent) (find-editing-host parent)))))
-        t))))
+                            (and (element-p parent) (find-editing-host parent))))))))
 
 (defun control-drag-start (window control x y)
   "The user drags the selected text of the text CONTROL: dragstart at it.
@@ -2598,80 +2737,151 @@ begin."
            (data (call-helper "makeClipboardData" (js-string text))))
       (drag-state data "rw" "uninitialized" "none")
       (when (and (< start end) (drag-event control "dragstart" data x y))
-        (setf (wdata :drag window)
-              (list :data data :source control :target nil :accept nil
-                    :range (list start end) :host control))
-        t))))
+        (begin-drag window :control control data :range (list start end) :host control)))))
+
+;;; ---- dragging an element (as Chrome)
+;;;
+;;; A press of the main button on an element with draggable="true", a link
+;;; or an image does not select: moved 4 px (Chrome's drag threshold) it
+;;; drags the element (dragstart there, at the place pressed; canceled, the
+;;; mouse events go on and nothing is selected).  A link carries its URL
+;;; and its markup, an image its URL and its markup; the page gives the
+;;; data of the others in dragstart (setData).
+
+(defun element-draggable-p (element)
+  "The IDL attribute draggable of ELEMENT: its attribute draggable says
+\"true\" or \"false\", else links (with href) and images are."
+  (let ((value (get-attribute element "draggable")))
+    (cond ((and value (ascii-equal value "true")) t)
+          ((and value (ascii-equal value "false")) nil)
+          ((html-named-p element "img") t)
+          ((html-named-p element "a") (has-attribute element "href"))
+          (t nil))))
+
+(defun user-draggable-at (window node)
+  "What a press at NODE of WINDOW drags when the pointer moves (Chrome's
+DraggableNode): the element and :image (an image), :element
+(draggable=\"true\") or :link (a link), or NIL when the press selects
+instead (it is in a text control or an editing host, or nothing around
+it is draggable)."
+  (declare (ignore window))
+  (let* ((node (event-target-element node))
+         (editable (and node (or (text-control-p node) (find-editing-host node)))))
+    (do ((n node (node-parent n)))
+        ((not (element-p n)) nil)
+      (let ((value (get-attribute n "draggable")))
+        (cond
+          ;; draggable="false": not this one (but what is around it)
+          ((and value (ascii-equal value "false")))
+          ((and (html-named-p n "img") (element-box n))
+           (return (values n :image)))
+          ;; (an editable element: the text there is selected)
+          (editable (return nil))
+          ((and value (ascii-equal value "true"))
+           (return (values n :element)))
+          ((and (html-named-p n "a") (has-attribute n "href"))
+           (return (values n :link))))))))
+
+(defun user-element-drag-start (window element kind x y)
+  "The user drags ELEMENT of WINDOW (KIND, from USER-DRAGGABLE-AT),
+pressed at X, Y (viewport coordinates): dragstart there.  True when the
+page let the drag begin."
+  (with-window (window)
+    (when (connected-p element)
+      (let ((data (call-helper "makeElementDragData"
+                               (js-string (string-downcase (symbol-name kind))) (wrap element))))
+        (drag-state data "rw" "uninitialized" "none")
+        (when (drag-event element "dragstart" data x y)
+          (begin-drag window :element element data))))))
+
+(defun user-drag-image (window)
+  "The element that the page gave for the picture of the drag
+(setDragImage in dragstart) and where the pointer is on it: element, x,
+y.  NIL when it gave none (or it is not shown)."
+  (with-window (window)
+    (let* ((drag (wdata :drag window))
+           (image (and drag (call-helper "dragImage" (getf drag :data)))))
+      (when (and image (not (member image '(:null :undefined))))
+        (destructuring-bind (element x y) (js-array-to-list image)
+          (let ((element (unwrap-node element)))
+            (when (and (element-p element) (connected-p element) (element-box element))
+              (values element x y))))))))
 
 (defun user-drag-over (window node x y)
-  "The dragged selection is over NODE: dragenter (and dragleave at the
-element it left) when the element under it changed, then dragover.  True
-when a drop there would be taken.  Second value: the text control or the
-editing host the text would go into (the page did not cancel dragover:
-the browser shows where it goes), or NIL."
+  "The dragged selection or element is over NODE: one step of the drag
+(DRAG-STEP).  True when a drop there would be taken.  Second value: the
+text control or the editing host the text would go into (the page did
+not cancel dragover: the browser shows where it goes), or NIL."
   (with-window (window)
-    (let ((drag (wdata :drag window)))
-      (when drag
-        (let ((data (getf drag :data))
-              (target (event-target-element node))
-              (old (getf drag :target)))
-          (drag-state data "protected" "all" "copy")
-          (unless (eq target old)
-            (when target (drag-event target "dragenter" data x y))
-            (when (and old (connected-p old))
-              (drag-state data "protected" "all" "none")
-              (drag-event old "dragleave" data x y)
-              (drag-state data "protected" "all" "copy"))
-            (setf (getf drag :target) target))
-          (let* ((canceled (and target (not (drag-event target "dragover" data x y))))
-                 (into (and target (not canceled) (drop-target-editable target))))
-            (setf (getf drag :accept) (and target (or canceled into) t))
-            (setf (wdata :drag window) drag)
-            (values (getf drag :accept) into)))))))
+    (when (wdata :drag window)
+      (multiple-value-bind (accept into) (drag-step window node x y)
+        (values accept (and into (not (file-input-p into)) into))))))
+
+(defun finish-drag (window node x y &key index text offset)
+  "The drag of WINDOW ends at NODE: drop when a drop there is taken, and
+unless the page cancels it the text goes into the text control or the
+editing host there (INDEX, TEXT, OFFSET: see USER-DROP) or the files into
+the file input; otherwise drag and dragleave.  Then dragend at the
+source.  True when it was dropped."
+  (let ((drag (wdata :drag window)))
+    (unless (eq (event-target-element node) (getf drag :target))
+      ;; (the pointer is somewhere else than at the last step)
+      (drag-step window node x y)
+      (setf drag (wdata :drag window)))
+    (setf (wdata :drag window) nil)
+    (let* ((data (getf drag :data))
+           (source (getf drag :source))
+           (target (getf drag :target))
+           (operation (getf drag :operation))
+           (into (drag-default-into drag target))
+           (host (getf drag :host))
+           (dropped (and target (connected-p target) operation)))
+      (cond
+        (dropped
+         (drag-state data "ro" (getf drag :allowed) operation t)
+         (when (and (drag-event target "drop" data x y) into)
+           (if (file-input-p into)
+               (when (getf drag :files)
+                 (choose-files into (files-for-input into (getf drag :files))))
+               (let ((string (or (drag-text data) ""))
+                     (range (getf drag :range))
+                     (move (and (string= operation "move") host (connected-p host))))
+                 (cond
+                   ((zerop (length string)))
+                   ((and (text-control-p into) index)
+                    (drop-into-control into index string (and move (list host range))))
+                   ((and text (not (text-control-p into)) (contains-p into text))
+                    (drop-into-host into text offset string (and move host) range)))))))
+        (t
+         ;; (as Chrome, this dragleave has the source's effectAllowed)
+         (fire-source-drag drag x y :buttons 0)
+         (when (and target (connected-p target))
+           (drag-state data "protected" (getf drag :allowed) "none" t)
+           (drag-event target "dragleave" data x y :buttons 0))))
+      (when (and source (connected-p source))
+        (drag-state data "protected" (getf drag :allowed) (if dropped operation "none"))
+        (drag-event source "dragend" data x y :buttons 0))
+      (and dropped t))))
 
 (defun user-drop (window node x y &key index text offset)
-  "The dragged selection is let go at NODE: drop, when the last dragover
-took it; unless the page cancels it, the text goes into the text control
-there (INDEX: the character of its value at the pointer) or into the
-editing host (TEXT, OFFSET: the character there).  Then dragend.  (No
-mouseup or click follows a drag.)"
+  "The dragged selection or element is let go at NODE: drop, when the
+last dragover took it; unless the page cancels it, the text goes into
+the text control there (INDEX: the character of its value at the
+pointer) or into the editing host (TEXT, OFFSET: the character there).
+Then dragend.  (No mouseup or click follows a drag.)"
   (with-window (window)
     (let ((drag (wdata :drag window)))
-      (setf (wdata :drag window) nil
-            (wdata :press window) nil
+      (setf (wdata :press window) nil
             (wdata :buttons window) 0)
       (clear-active-chain window)
       (when drag
-        (let* ((data (getf drag :data))
-               (source (getf drag :source))
-               (target (event-target-element node))
-               (into (drop-target-editable target))
-               (host (getf drag :host))
-               (move (and into host (connected-p host)))
-               (effect (if move "move" "copy"))
-               (dropped nil))
-          (when (and target (getf drag :accept) (eq target (getf drag :target)))
-            (setf dropped t)
-            (drag-state data "ro" "uninitialized" effect)
-            (when (and (drag-event target "drop" data x y) into)
-              (let ((string (let ((set (call-helper "clipboardDataText" data)))
-                              (if (stringp set) (lisp-string set) "")))
-                    (range (getf drag :range)))
-                (cond
-                  ((zerop (length string)))
-                  ((and (text-control-p into) index)
-                   (drop-into-control into index string (and move (list host range))))
-                  ((and text (not (text-control-p into)) (contains-p into text))
-                   (drop-into-host into text offset string (and move host) range))))))
-          (when (connected-p source)
-            (drag-state data "protected" "uninitialized" (if dropped effect "none"))
-            (drag-event source "dragend" data x y))
-          t)))))
+        (finish-drag window node x y :index index :text text :offset offset)
+        t))))
 
 (defun user-drag-cancel (window x y)
-  "The user canceled the drag (Escape): as Chrome, dragleave at the element
-under it and dragend, both with dropEffect none, and nothing is dropped.
-(No mouseup or click follows.)"
+  "The user canceled the drag (Escape): as Chrome, drag at the source,
+dragleave at the element under it and dragend, both with dropEffect
+none, and nothing is dropped.  (No mouseup or click follows.)"
   (with-window (window)
     (let ((drag (wdata :drag window)))
       (setf (wdata :drag window) nil
@@ -2682,13 +2892,88 @@ under it and dragend, both with dropEffect none, and nothing is dropped.
         (let ((data (getf drag :data))
               (target (getf drag :target))
               (source (getf drag :source)))
-          (drag-state data "protected" "all" "none")
+          (fire-source-drag drag x y :buttons 0)
+          (drag-state data "protected" (getf drag :allowed) "none" t)
           (when (and target (connected-p target))
-            (drag-event target "dragleave" data x y))
-          (when (connected-p source)
-            (drag-state data "protected" "uninitialized" "none")
-            (drag-event source "dragend" data x y))
+            (drag-event target "dragleave" data x y :buttons 0))
+          (when (and source (connected-p source))
+            (drag-state data "protected" (getf drag :allowed) "none")
+            (drag-event source "dragend" data x y :buttons 0))
           t)))))
+
+;;; ---- dragging from outside the page (files, text)
+;;;
+;;; What another application drags over the window: the page gets
+;;; dragenter, dragover and dragleave (with the types only: "Files" while
+;;; it is not known what comes), then drop with the files or the text.
+;;; A file input takes the files, a text control or an editing host the
+;;; text, unless the page cancels the drop.
+
+(defun outside-data (files text)
+  (call-helper "makeOutsideDragData"
+               (if (or files (null text)) (js-list files) :null)
+               (if text (js-string text) :null)))
+
+(defun outside-drag (window files text)
+  "The drag from outside of WINDOW, begun with FILES (Files) or TEXT when
+there is none yet."
+  (or (let ((drag (wdata :drag window)))
+        (and drag (eq (getf drag :kind) :outside) drag))
+      (setf (wdata :drag window)
+            (list :kind :outside :source nil :target nil :operation nil :allowed "all"
+                  :files files :data (outside-data files text)))))
+
+(defun outside-step (window node x y)
+  "A step of the drag from outside: the first one is two (dragenter, then
+dragover, as Chrome gets them)."
+  (let ((first (null (getf (wdata :drag window) :target))))
+    (multiple-value-bind (accept into) (drag-step window node x y)
+      (if (and first (getf (wdata :drag window) :over-only))
+          (drag-step window node x y)
+          (values accept into)))))
+
+(defun user-drag-outside-over (window node x y)
+  "Something from another application is dragged over NODE of WINDOW
+(viewport coordinates X, Y): dragenter, dragover and dragleave as the
+pointer moves.  True when a drop there would be taken."
+  (with-window (window)
+    (let ((drag (wdata :drag window)))
+      (when (or (null drag) (eq (getf drag :kind) :outside))
+        (outside-drag window '() nil)
+        (values (outside-step window node x y))))))
+
+(defun user-drag-outside-leave (window x y)
+  "What another application dragged left the window (or was dropped
+elsewhere): dragleave at the element it was over.  True when it was
+dragged over the page."
+  (with-window (window)
+    (let ((drag (wdata :drag window)))
+      (when (and drag (eq (getf drag :kind) :outside))
+        (setf (wdata :drag window) nil)
+        (let ((target (getf drag :target)))
+          (when (and target (connected-p target))
+            (drag-state (getf drag :data) "protected" "all" "none" t)
+            (drag-event target "dragleave" (getf drag :data) x y :buttons 0)))
+        t))))
+
+(defun drop-outside (window node x y files text &key index text-node offset)
+  "FILES or TEXT from outside are dropped at NODE: FINISH-DRAG.  True when
+the page took them."
+  (let ((drag (wdata :drag window)))
+    (cond
+      ((and drag (not (eq (getf drag :kind) :outside)))
+       (return-from drop-outside nil))
+      (drag
+       ;; (what comes is known now: what takes it when the page does not)
+       (setf (getf drag :files) files
+             (getf drag :data) (outside-data files text))
+       (unless (getf drag :canceled)
+         (setf (getf drag :operation) (drag-operation drag (getf drag :target) nil)))
+       (setf (wdata :drag window) drag))
+      (t
+       (outside-drag window files text)
+       (outside-step window node x y)))
+    (finish-drag window node x y :index index :text text-node :offset offset)))
 
 (defun delete-dragged (host range)
   "Moving the dragged text: it is taken from the editing host HOST (or the

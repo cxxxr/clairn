@@ -3106,6 +3106,67 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                     "0::0")
               lines)))
 
+(defparameter *drag-page*
+  "<body style='margin:0'><div id=s draggable=true style='width:100px;height:50px'>drag me</div><div id=d style='width:200px;height:100px;margin-top:50px'>drop</div><a id=l href='https://example.com/x' style='display:block;width:100px'>link</a><textarea id=t style='display:block;margin:0;width:200px;height:40px'>ab</textarea><input type=file id=f style='display:block;width:200px;height:30px'><script>var log = [], mode = {}; for (const t of ['dragstart', 'drag', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend']) document.addEventListener(t, (e) => { const x = e.dataTransfer; log.push(t + '@' + (e.target.id || e.target.nodeName) + ':' + x.effectAllowed + ':' + x.dropEffect + ':' + x.types.join('+') + ':' + x.getData('text/plain') + (t === 'drop' ? ':' + [...x.files].map((f) => f.name) : '')); }, true); for (const t of ['mousedown', 'mouseup', 'click', 'change', 'input']) document.addEventListener(t, (e) => log.push(t + '@' + (e.target.id || e.target.nodeName)), true); s.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', 'hi'); e.dataTransfer.setData('x-a', 'a'); if (mode.ea) e.dataTransfer.effectAllowed = mode.ea; if (mode.cancel) e.preventDefault(); }); d.addEventListener('dragover', (e) => { e.preventDefault(); if (mode.de) e.dataTransfer.dropEffect = mode.de; }); d.addEventListener('drop', (e) => e.preventDefault()); document.addEventListener('mousedown', (e) => { if (mode.nodrag) e.preventDefault(); });</script>"
+  "A page to drag on: S is draggable, D cancels dragover (and sets the
+dropEffect MODE.DE), L is a link, T a textarea and F a file input; LOG has
+the drag events (type@target:effectAllowed:dropEffect:types:text).  MODE.EA
+is the effectAllowed that dragstart sets, MODE.CANCEL cancels dragstart,
+MODE.NODRAG mousedown.")
+
+#-(and clysm (not clysm-native))
+(deftest elements-are-dragged-as-chrome-drags-them
+  ;; as Chrome: past 4 pixels a draggable element gets dragstart, then each
+  ;; move fires drag at it and dragenter (and dragleave at the last one) or
+  ;; dragover at the element under the pointer; the drop where dragover was
+  ;; canceled, with the dropEffect that effectAllowed allows, and dragend.
+  ;; A dropEffect that effectAllowed does not allow fails the drop
+  ;; (dragleave, dragend with none); a canceled dragstart leaves the mouse
+  ;; events, a canceled mousedown starts no drag
+  (let ((lines (script-output
+                (test-data-url *drag-page*)
+                '("mouse-move 20 56" "mouse-down 20 56" "mouse-move 24 56" "mouse-move 30 166" "mouse-move 32 166" "mouse-up 32 166" "eval log.join(' ')" "eval mode = {}; log = []; ''"
+                  "eval mode.ea = 'copyMove'; mode.de = 'link'; ''" "mouse-move 20 56" "mouse-down 20 56" "mouse-move 24 56" "mouse-move 30 166" "mouse-move 32 166" "mouse-up 32 166" "eval log.join(' ')" "eval mode = {}; log = []; ''"
+                  "eval mode.cancel = 1; ''" "mouse-move 20 56" "mouse-down 20 56" "mouse-move 24 56" "mouse-move 30 166" "mouse-move 32 166" "mouse-up 32 166" "eval log.join(' ')" "eval mode = {}; log = []; ''"
+                  "eval mode.nodrag = 1; ''" "mouse-move 20 56" "mouse-down 20 56" "mouse-move 24 56" "mouse-move 30 166" "mouse-move 32 166" "mouse-up 32 166" "eval log.join(' ')"))))
+    (is-equal (list "mousedown@s dragstart@s:uninitialized:none:: drag@s:uninitialized:none:text/plain+x-a: dragenter@s:all:copy:text/plain+x-a: dragover@s:all:copy:text/plain+x-a: drag@s:uninitialized:none:text/plain+x-a: dragenter@d:all:copy:text/plain+x-a: dragleave@s:all:none:text/plain+x-a: dragover@d:all:copy:text/plain+x-a: drop@d:uninitialized:copy:text/plain+x-a:hi: dragend@s:uninitialized:copy:text/plain+x-a:"
+                    "mousedown@s dragstart@s:uninitialized:none:: drag@s:copyMove:none:text/plain+x-a: dragenter@s:copyMove:move:text/plain+x-a: dragover@s:copyMove:move:text/plain+x-a: drag@s:copyMove:none:text/plain+x-a: dragenter@d:copyMove:move:text/plain+x-a: dragleave@s:copyMove:none:text/plain+x-a: dragover@d:copyMove:move:text/plain+x-a: drag@s:copyMove:none:text/plain+x-a: dragleave@d:copyMove:none:text/plain+x-a: dragend@s:copyMove:none:text/plain+x-a:"
+                    "mousedown@s dragstart@s:uninitialized:none:: mouseup@d click@BODY"
+                    "mousedown@s mouseup@d click@BODY")
+              (remove "" lines :test #'string=))))
+
+#-(and clysm (not clysm-native))
+(deftest links-and-files-from-outside-are-dropped
+  ;; as Chrome: a link carries its URL (text/uri-list, text/plain and
+  ;; text/html), and dropped in a textarea inserts it; files from another
+  ;; application show as Files, go to a file input (input, change) or to
+  ;; the element that canceled dragover; text from one goes into a textarea
+  ;; where it is dropped
+  (let ((lines (script-output
+                (test-data-url *drag-page*)
+                '("mouse-move 20 245" "mouse-down 20 245" "mouse-move 25 245" "mouse-move 30 275"
+                  "mouse-move 32 275" "mouse-up 32 275" "eval t.value" "eval log.join(' ')" "eval mode = {}; log = []; ''"
+                  "drag-files 30 166" "drag-files 32 320" "drag-files 33 320"
+                  "drop-files 33 320 tests/data/files/hello.txt" "eval log.join(' ')" "eval mode = {}; log = []; ''"
+                  "drag-files 30 166" "drop-files 30 166 tests/data/files/hello.txt tests/data/files/data.json"
+                  "eval log.join(' ')" "eval mode = {}; log = []; ''" "drag-files 30 280" "drag-leave" "drop-text 30 280 yo" "eval t.value + ' ' + log.join(' ')"))))
+    (is-equal (list "abhttps://example.com/x"
+                    "mousedown@l dragstart@l:uninitialized:none:text/uri-list+text/plain+text/html:https://example.com/x drag@l:uninitialized:none:text/uri-list+text/plain+text/html: dragenter@l:all:copy:text/plain+text/uri-list+text/html: dragover@l:all:copy:text/plain+text/uri-list+text/html: drag@l:uninitialized:none:text/uri-list+text/plain+text/html: dragenter@t:all:copy:text/plain+text/uri-list+text/html: dragleave@l:all:none:text/plain+text/uri-list+text/html: dragover@t:all:copy:text/plain+text/uri-list+text/html: drop@t:uninitialized:copy:text/plain+text/uri-list+text/html:https://example.com/x: input@t dragend@l:uninitialized:copy:text/uri-list+text/plain+text/html:"
+                    "dragenter@d:all:copy:Files: dragover@d:all:copy:Files: dragenter@f:all:copy:Files: dragleave@d:all:none:Files: dragover@f:all:copy:Files: drop@f:all:copy:Files::hello.txt input@f change@f"
+                    "dragenter@d:all:copy:Files: dragover@d:all:copy:Files: drop@d:all:copy:Files::hello.txt,data.json"
+                    "abhtyotps://example.com/x dragenter@t:all:copy:Files: dragover@t:all:copy:Files: dragleave@t:all:none:Files: dragenter@t:all:copy:text/plain: dragover@t:all:copy:text/plain: drop@t:all:copy:text/plain:yo: input@t")
+              (remove "" lines :test #'string=))))
+
+#-(and clysm (not clysm-native))
+(deftest data-transfer-holds-the-data-of-a-drag
+  ;; as Chrome: DataTransfer's types (lowercase, text as text/plain, frozen),
+  ;; getData, items, clearData; dropEffect and effectAllowed only in a drag;
+  ;; draggable reflects the attribute (true for links and images)
+  (is-equal (list "text/plain+text/uri-list+x-foo+text/html,a,f,4,string/text/plain,none,none,true,none,none,text/plain+x-foo+text/html,x-foo+text/html,0,0,true,false,true,true,true,false,false")
+            (remove "" (script-output (test-data-url *drag-page*)
+                                      '("eval (() => { const x = new DataTransfer(); x.setData('text', 'a'); x.setData('text/uri-list', 'u'); x.setData('X-Foo', 'f'); x.items.add('b', 'text/html'); const r = [x.types.join('+'), x.getData('text/plain'), x.getData('x-foo'), x.items.length, x.items[0].kind + '/' + x.items[0].type, x.effectAllowed, x.dropEffect, Object.isFrozen(x.types)]; x.dropEffect = 'bogus'; x.dropEffect = 'link'; x.effectAllowed = 'copyLink'; r.push(x.dropEffect, x.effectAllowed); x.clearData('text/uri-list'); r.push(x.types.join('+')); x.items.remove(0); r.push(x.types.join('+'), x.files.length); x.clearData(); r.push(x.types.length, s.draggable, d.draggable, l.draggable, String(document.createElement('img').draggable)); d.draggable = true; r.push(d.getAttribute('draggable')); l.draggable = false; r.push(l.getAttribute('draggable'), l.draggable); return r.join(); })()"))
+                    :test #'string=)))
+
 #-(and clysm (not clysm-native))
 (deftest frames-are-shown-without-scripts
   ;; as Chrome with JavaScript off (#211): the documents of iframes (srcdoc
@@ -3124,7 +3185,8 @@ draws (those of :image and :mask items, and of masks of :layer items)."
 (deftest dragging-the-selected-text
   ;; as Chrome: a press on the selected text and a move drag it
   ;; (dragstart at the text, dragenter, dragleave, dragover, drop and
-  ;; dragend, and no more mouse events); a drop into a textarea inserts
+  ;; dragend, and no more mouse events; the move that enters an element
+  ;; fires its dragenter, not its dragover); a drop into a textarea inserts
   ;; it there and selects it; from an editing host it is moved; a click on
   ;; the selection collapses it; a page that cancels dragover gets the drop
   (let* ((html "<body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0'>hello world here</p><textarea id=t style='display:block;margin:0;width:300px;height:60px'>xy</textarea><div id=e contenteditable style='height:40px'>ed</div><script>log=[];for (const k of ['mousedown','mouseup','click','mousemove','dragstart','dragenter','dragover','dragleave','drop','dragend','input']) document.addEventListener(k, ev => { if ((k=='mousemove'||k=='dragover') && log.length && log[log.length-1].startsWith(k)) return; log.push(k + '@' + (ev.target.id||ev.target.nodeName) + (ev.dataTransfer?('['+ev.dataTransfer.getData('text/plain')+'|'+ev.dataTransfer.dropEffect+']'):'') + (k=='input'?ev.inputType:'')) }, true)</script>")
@@ -3143,8 +3205,8 @@ draws (those of :image and :mask items, and of masks of :layer items)."
                    "eval JSON.stringify([log.join(' '), p.textContent])"
                    "mouse-down 20 46" "mouse-up 20 46"
                    "eval JSON.stringify([getSelection().toString(), getSelection().anchorOffset])"))))
-    (is-equal '("[\"mousemove@p mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] dragenter@t[|copy] dragleave@p[|none] dragover@t[|copy] drop@t[hello|copy] input@tinsertFromDrop dragend@#text[|copy]\",\"xyhello\",2,7,\"t\"]"
-                "[\"mousemove@e mousedown@e mousemove@e dragstart@#text[e|none] dragenter@e[|copy] dragover@e[|copy] dragenter@t[|copy] dragleave@e[|none] dragover@t[|copy] drop@t[e|move] input@edeleteByDrag input@tinsertFromDrop dragend@#text[|move]\",\"xyhelleo\",\"d\"]"
+    (is-equal '("[\"mousemove@p mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] dragenter@t[|copy] dragleave@p[|none] drop@t[hello|copy] input@tinsertFromDrop dragend@#text[|copy]\",\"xyhello\",2,7,\"t\"]"
+                "[\"mousemove@e mousedown@e mousemove@e dragstart@#text[e|none] dragenter@e[|copy] dragover@e[|copy] dragenter@t[|copy] dragleave@e[|none] drop@t[e|move] input@edeleteByDrag input@tinsertFromDrop dragend@#text[|move]\",\"xyhelleo\",\"d\"]"
                 "[\"mousedown@p mousemove@p dragstart@#text[hello|none] dragenter@p[|copy] dragover@p[|copy] drop@p[hello|copy] got hello dragend@#text[|copy]\",\"hello world here\"]"
                 "[\"\",2]")
               (remove "" lines :test #'string=))))

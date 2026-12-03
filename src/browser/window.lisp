@@ -1667,15 +1667,17 @@ editing host or native element), in window px: (x y w h), or NIL."
       (apply #'clairn.platform:set-text-input-area rect))))
 
 (defun draw-drag (browser canvas)
-  "While the selected text is dragged, as Chrome: a caret where it would
-be dropped, and its picture (only the text), translucent, moved with the
-pointer."
+  "While the selected text or an element is dragged, as Chrome: a caret
+where text would be dropped, and its picture (of the text, only the
+text), translucent, moved with the pointer."
   (let ((press (browser-press browser)))
     (when (and (eq (getf press :kind) :page) (getf press :dragging)
                (eq (getf press :page) (browser-page browser))
                (null (browser-error browser)))
       (draw-drop-caret browser canvas (getf press :drop-caret))
-      (draw-drag-image browser canvas press))))
+      (if (getf press :drag-element)
+          (draw-element-drag-image browser canvas press)
+          (draw-drag-image browser canvas press)))))
 
 (defun draw-drop-caret (browser canvas caret)
   "The caret CARET (see DROP-CARET): a line 1px wide in the color of the
@@ -1771,6 +1773,64 @@ press."
                :zoom zoom)
               (clairn.platform:canvas-pop-clip canvas)))
           (clairn.platform:canvas-pop-layer canvas))))))
+
+(defun element-drag-items (browser press element page)
+  "What the picture of the dragged ELEMENT of PAGE shows: the element
+alone (as Chrome), or for an inline one (a link) its text.  Kept in
+PRESS while the display list of the page is the same."
+  (let ((cached (getf press :drag-items))
+        (key (list (page-display-list page) element)))
+    (if (equal (car cached) key)
+        (cdr cached)
+        (let* ((box (clairn.dom:element-box element))
+               (items (if (and box (not (member (clairn.layout:box-kind box)
+                                                '(:inline :text :br))))
+                          (element-image-items page element)
+                          (drag-image-items (page-display-list page)))))
+          (setf (getf (browser-press browser) :drag-items) (cons key items))
+          items))))
+
+(defun draw-element-drag-image (browser canvas press)
+  "The picture of the dragged element, 75% opaque (as Chrome): where it
+is, moved by as much as the pointer moved since the press, or the
+element the page gave (setDragImage) with the pointer at the point it
+said."
+  (let* ((image (getf press :drag-image))
+         (element (if image (first image) (getf press :drag-element)))
+         (frame (pressed-frame browser element))
+         (view (or (and frame (view-of-frame browser frame)) (top-view browser)))
+         (page (frame-view-page view))
+         (from (getf press :drag-from))
+         (at (getf press :drag-at))
+         (zoom (browser-zoom browser)))
+    (when (and page (page-display-list page) from at (clairn.dom:connected-p element)
+               (clairn.dom:element-box element))
+      (multiple-value-bind (x y w h)
+          (clairn.layout:element-rect element :scroll-x (frame-view-sx view)
+                                              :scroll-y (frame-view-sy view))
+        (when (and (plusp w) (plusp h))
+          (multiple-value-bind (wx wy)
+              (window-point browser (+ (frame-view-x view) (- x (frame-view-sx view)))
+                            (+ (frame-view-y view) (- y (frame-view-sy view))) t)
+            (let ((dx (coerce (if image
+                                  (- (first at) (* zoom (second image)) wx)
+                                  (- (first at) (first from)))
+                              'double-float))
+                  (dy (coerce (if image
+                                  (- (second at) (* zoom (third image)) wy)
+                                  (- (second at) (second from)))
+                              'double-float))
+                  (items (element-drag-items browser press element page)))
+              (clairn.platform:canvas-push-layer canvas (+ wx dx) (+ wy dy) (* w zoom) (* h zoom)
+                                                 (list 0d0 0d0 0d0 0d0) 0.75d0)
+              (clairn.platform:canvas-push-clip canvas (+ wx dx) (+ wy dy) (* w zoom) (* h zoom))
+              (clairn.paint:render-display-list
+               items canvas
+               :scroll-x (frame-view-sx view) :scroll-y (frame-view-sy view)
+               :origin-x (+ (frame-view-x view) dx) :origin-y (+ (frame-view-y view) dy)
+               :zoom zoom)
+              (clairn.platform:canvas-pop-clip canvas)
+              (clairn.platform:canvas-pop-layer canvas))))))))
 
 (defun caret-color (element)
   "The color of the caret in ELEMENT: its caret-color, or (auto) the color
@@ -2035,15 +2095,61 @@ True when one did."
 (defun browser-drop-files (browser x y paths)
   "The files at PATHS (strings) are dropped at X, Y: the page gets the drag
 events and a file input takes them; when nothing takes them, the first
-file is opened (as Chrome).  True when it has to be drawn again."
+file is opened (as Chrome; not in place of a document that the program
+shows, BROWSER-SHOW-DOCUMENT).  True when it has to be drawn again."
   (let ((node (pointer-node browser x y)))
-    (when (and node (ensure-input-window browser))
+    (when (ensure-input-window browser)
       (multiple-value-bind (taken path)
-          (clairn.script:user-drop-files (click-window browser node) node
+          (clairn.script:user-drop-files (browser-window browser) node
                                          x (- y (browser-view-top browser)) paths)
-        (when (and (not taken) path (plusp (length path)) (char= (char path 0) #\/))
+        (when (and (not taken) path (plusp (length path)) (char= (char path 0) #\/)
+                   (browser-page browser)
+                   (not (getf (page-data (browser-page browser)) :shown-document)))
           (browser-navigate-soon browser (concat "file://" path)))
         t))))
+
+(defun drop-position (browser node x y)
+  "Where text dropped at NODE (X, Y in the window) goes: the character of
+the value of the text control there (INDEX), or the text node and the
+character of an editing host (TEXT, OFFSET).  Three values."
+  (let* ((view (or (and node (view-of-frame browser (pressed-frame browser node)))
+                   (top-view browser)))
+         (control (and node (form-control-around node)))
+         (index (and control (clairn.script:text-control-p control)
+                     (control-index view control x y))))
+    (multiple-value-bind (text offset) (if control (values nil nil) (page-text-position view x y))
+      (values index text offset))))
+
+(defun browser-drop-text (browser x y text)
+  "TEXT from another application is dropped at X, Y: the page gets the drag
+events and a text control or an editing host there takes it.  True when
+it has to be drawn again."
+  (let ((node (pointer-node browser x y)))
+    (when (ensure-input-window browser)
+      (multiple-value-bind (index text-node offset) (drop-position browser node x y)
+        (clairn.script:user-drop-text (browser-window browser) node
+                                      x (- y (browser-view-top browser)) text
+                                      :index index :text-node text-node :offset offset))
+      (take-selection-redraw browser)
+      t)))
+
+(defun browser-drag-outside (browser x y)
+  "What another application drags is over X, Y: the page gets dragenter,
+dragover and dragleave."
+  (setf *pointer* (cons x y))
+  (when (and (browser-page browser) (ensure-input-window browser))
+    (clairn.script:user-drag-outside-over (browser-window browser) (pointer-node browser x y)
+                                          x (- y (browser-view-top browser)))
+    nil))
+
+(defun browser-drag-outside-leave (browser)
+  "What another application dragged left the window: dragleave."
+  (when (browser-window browser)
+    (clairn.script:user-drag-outside-leave
+     (browser-window browser)
+     (if *pointer* (car *pointer*) 0)
+     (- (if *pointer* (cdr *pointer*) 0) (browser-view-top browser)))
+    nil))
 
 (defun pointer-node (browser x y)
   "The node that a press at X, Y in the page area goes to: what is there,
@@ -2102,11 +2208,18 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                   ;; on the selected text: it may be dragged (BROWSER-DRAG)
                   (drag (and view (not shift) (eql count 1)
                              (selected-text-at view node x y)))
+                  ;; on a draggable element, a link, an image: it may be
+                  ;; dragged, and the pointer does not select (as Chrome)
+                  (element (and view (not drag) (not shift) (eql count 1)
+                                (multiple-value-list
+                                 (clairn.script:user-draggable-at window node))))
                   (select (and view (not drag)
                                (start-selection view node x y count shift))))
              (when drag
                (setf (getf (browser-press browser) :drag) (list* x y drag)))
-             (when select
+             (when (first element)
+               (setf (getf (browser-press browser) :element-drag) (list* x y element)))
+             (when (and select (not (first element)))
                (setf (getf (browser-press browser) :select) select))))
          (take-selection-redraw browser)))
       (t
@@ -2135,16 +2248,10 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                   ;; (a drag canceled with Escape: no mouseup or click)
                   nil)
                  ((getf press :dragging)
-                  ;; the dragged text is dropped there (no mouseup or click)
-                  (let* ((view (or (and node (view-of-frame browser (pressed-frame browser node)))
-                                   (top-view browser)))
-                         (control (and node (form-control-around node)))
-                         (index (and control (clairn.script:text-control-p control)
-                                     (control-index view control x y))))
-                    (multiple-value-bind (text offset)
-                        (if control (values nil nil) (page-text-position view x y))
-                      (clairn.script:user-drop window node x (- y (browser-view-top browser))
-                                               :index index :text text :offset offset)))
+                  ;; what is dragged is dropped there (no mouseup or click)
+                  (multiple-value-bind (index text offset) (drop-position browser node x y)
+                    (clairn.script:user-drop window node x (- y (browser-view-top browser))
+                                             :index index :text text :offset offset))
                   ;; (drawn again: the picture of the dragged text goes)
                   (take-selection-redraw browser)
                   (return-from browser-mouse-up t))
@@ -2718,9 +2825,34 @@ itself drags.  True when the window has to be drawn again."
        (cond
          ((not (eq (getf press :page) (browser-page browser))) nil)
          ((getf press :dragging)
-          ;; the selected text is dragged (its picture follows the pointer)
+          ;; the selected text or the element is dragged (its picture
+          ;; follows the pointer)
           (drag-over browser x y)
           t)
+         ((getf press :element-drag)
+          ;; pressed on an element that may be dragged: moved far enough
+          ;; (Chrome's threshold, 4 px), it is
+          (destructuring-bind (px py element kind) (getf press :element-drag)
+            (when (>= (max (abs (- x px)) (abs (- y py))) 4)
+              (setf (getf (browser-press browser) :element-drag) nil)
+              ;; (as Chrome: the page gets the mousemove of this move first)
+              (setf *pending-hover* (list (clairn.platform:current-time-ms) x y))
+              (apply-pending-hover browser)
+              (setf (getf (browser-press browser) :hovered) (list x y))
+              (when (clairn.script:user-element-drag-start (getf press :window) element kind
+                                                           px (- py (browser-view-top browser)))
+                (pointer-cancel browser press x y)
+                (setf (getf (browser-press browser) :dragging) t
+                      (getf (browser-press browser) :drag-element) element
+                      (getf (browser-press browser) :drag-image)
+                      (multiple-value-bind (image ix iy)
+                          (clairn.script:user-drag-image (getf press :window))
+                        (and image (list image ix iy)))
+                      (getf (browser-press browser) :drag-from) (list px py))
+                ;; (as Chrome: dragenter, then dragover, where it starts)
+                (drag-over browser x y)
+                (drag-over browser x y)
+                t))))
          ((getf press :drag)
           ;; pressed on the selected text: moved far enough, it is dragged
           (destructuring-bind (px py text offset) (getf press :drag)
@@ -2731,11 +2863,15 @@ itself drags.  True when the window has to be drawn again."
               ;; then no more mouse events until the drop)
               (setf *pending-hover* (list (clairn.platform:current-time-ms) x y))
               (apply-pending-hover browser)
+              (setf (getf (browser-press browser) :hovered) (list x y))
               (when (clairn.script:user-drag-start (getf press :window) text
                                                    px (- py (browser-view-top browser)))
+                (pointer-cancel browser press x y)
                 (setf (getf (browser-press browser) :dragging) t
                       (getf (browser-press browser) :drag-source) text
                       (getf (browser-press browser) :drag-from) (list px py))
+                ;; (as Chrome: dragenter, then dragover, where it starts)
+                (drag-over browser x y)
                 (drag-over browser x y)
                 t))))
          (t
@@ -2747,8 +2883,16 @@ itself drags.  True when the window has to be drawn again."
           (drag-selection browser press x y))))
       (t nil))))
 
+(defun pointer-cancel (browser press x y)
+  "A drag began: as Chrome, pointercancel at what is under the pointer
+\(X, Y), without a position."
+  (let ((node (or (pressed-frame-node browser press x y) (pointer-node browser x y))))
+    (when node
+      (clairn.script:dispatch-mouse-event (getf press :window) "pointercancel" node 0 0
+                                          :cancelable nil))))
+
 (defun drag-over (browser x y)
-  "The dragged text is over X, Y: the page gets dragenter, dragover and the
+  "What is dragged is over X, Y: the page gets dragenter, dragover and the
 rest; the press keeps where the pointer is (:drag-at) and where the caret
 that shows where the text would go is (:drop-caret, see DROP-CARET)."
   (let ((press (browser-press browser))
@@ -2860,7 +3004,8 @@ has the keys."
   ;; when the page is zoomed in), a page 87.5 % of the view
   (let ((line (/ 40d0 (browser-zoom browser)))
         (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float)))
-    (when (member (first event) '(:mouse-move :mouse-down :mouse-up :drop-files))
+    (when (member (first event) '(:mouse-move :mouse-down :mouse-up :drop-files :drop-text
+                                  :drag-files-over))
       ;; (from here on positions are those of the view: see VIEW-POINT)
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
         (setf event (list* (first event) x y (nthcdr 3 event)))))
@@ -2909,7 +3054,11 @@ has the keys."
          (when (getf (browser-press browser) :select)
            ;; (beyond an edge, the selection scrolls it: SELECTION-AUTOSCROLL)
            (clairn.platform:schedule-tick 16))
-         (when (and (browser-window browser) (not (getf (browser-press browser) :dragging)))
+         (when (and (browser-window browser) (not (getf (browser-press browser) :dragging))
+                    ;; (the page got the mousemove of this move: a drag
+                    ;; that the page did not let begin)
+                    (not (equal (getf (browser-press browser) :hovered)
+                                (list (second event) (third event)))))
            ;; (while text is dragged, the page gets drag events, not
            ;; mouse events)
            ;; the hover state and the mouse events wait until the pointer
@@ -2923,10 +3072,18 @@ has the keys."
              dragged)))
       (:mouse-down (apply #'browser-mouse-down browser (rest event)))
       (:mouse-up (apply #'browser-mouse-up browser (rest event)))
+      ;; from another application: (:drag-files-over x y) while it is
+      ;; dragged over the window (what it is is not known yet),
+      ;; (:drag-files-leave) when it leaves, then (:drop-files x y paths) or
+      ;; (:drop-text x y text) where it is dropped
+      (:drag-files-over (browser-drag-outside browser (second event) (third event)))
+      (:drag-files-leave (browser-drag-outside-leave browser))
       (:drop-files
-       ;; (:drop-files x y paths): files from outside are dropped there
        (destructuring-bind (x y paths) (rest event)
          (browser-drop-files browser x y paths)))
+      (:drop-text
+       (destructuring-bind (x y text) (rest event)
+         (browser-drop-text browser x y text)))
       (:text-editing
        ;; (:text-editing text start length): what the input method composes
        (destructuring-bind (text &optional start length) (rest event)
@@ -3118,6 +3275,7 @@ without input is a flicker."
 and, for pages with scripts:
   click-on SELECTOR | dblclick-on SELECTOR | hover-on SELECTOR | focus-on SELECTOR
   choose-files SELECTOR PATH... (as a file chooser would) | drop-files X Y PATH...
+  drag-files X Y (dragged from another application) | drag-leave | drop-text X Y TEXT
   eval JS | wait MS | print-text SELECTOR | print-value SELECTOR
   print-count SELECTOR | print-html SELECTOR | print-errors | dump-dom
 EVENT-FN (browser event) handles an event of the window (the
@@ -3193,6 +3351,20 @@ draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
                       (clairn.script:user-choose-files (click-window browser element)
                                                        element (rest words)))
            (format t "no file input ~A~%" (first words)))))
+      ((string= name "drag-files")
+       (if (and (first numbers) (second numbers))
+           (funcall event-fn browser (list :drag-files-over (first numbers) (second numbers)))
+           (format t "bad command ~A~%" command)))
+      ((string= name "drag-leave")
+       (funcall event-fn browser (list :drag-files-leave)))
+      ((string= name "drop-text")
+       ;; drop-text X Y TEXT (the rest of the line)
+       (let* ((a (position #\Space rest))
+              (b (and a (position #\Space rest :start (1+ a)))))
+         (if (and (first numbers) (second numbers) b)
+             (funcall event-fn browser (list :drop-text (first numbers) (second numbers)
+                                             (subseq rest (1+ b))))
+             (format t "bad command ~A~%" command))))
       ((string= name "drop-files")
        (let ((words (split-ascii-whitespace rest)))
          (if (and (first numbers) (second numbers))

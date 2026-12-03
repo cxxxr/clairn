@@ -307,6 +307,147 @@ no window runs."
         (cffi:foreign-funcall "SDL_DestroyProperties" :uint32 props :void)))
     t))
 
+;;; ---- message boxes and the name of the program for the system
+
+(defun ensure-sdl ()
+  "True when SDL3 is loaded (it is loaded on the first call, with SDL3_image
+if it is there: loading a library again would unload it, and SDL's hints
+with it)."
+  (or (ensure-sdl-image)
+      (cffi:foreign-library-loaded-p 'libsdl3)
+      (handler-case (progn (cffi:use-foreign-library libsdl3) t)
+        (error () nil))))
+
+(cffi:define-foreign-library libx11 (t (:or "libX11.so.6" "libX11.so")))
+
+(defun ensure-x11 ()
+  "True when Xlib is loaded (it is loaded on the first call)."
+  (or (cffi:foreign-library-loaded-p 'libx11)
+      (handler-case (progn (cffi:use-foreign-library libx11) t)
+        (error () nil))))
+
+(defun program-on-path-p (name)
+  "True when an executable NAME is in a directory of $PATH."
+  (let ((path (getenv "PATH")) (start 0))
+    (loop while (and path (< start (length path)))
+          do (let* ((end (or (position #\: path :start start) (length path)))
+                    (directory (subseq path start end)))
+               (when (and (plusp (length directory))
+                          (file-exists-p (concat directory "/" name)))
+                 (return t))
+               (setf start (1+ end))))))
+
+(defun x-display-p ()
+  "True when the X display of $DISPLAY opens."
+  (let ((display (getenv "DISPLAY")))
+    (and display (plusp (length display))
+         (ensure-x11)
+         (let ((connection (cffi:foreign-funcall "XOpenDisplay" :pointer (cffi:null-pointer)
+                                                                :pointer)))
+           (and (not (cffi:null-pointer-p connection))
+                (progn (cffi:foreign-funcall "XCloseDisplay" :pointer connection :int)
+                       t))))))
+
+(defun message-box-flags (type)
+  (logior (case type (:error #x10) (:warning #x20) (t #x40))
+          #x80))                        ; SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT
+
+(defun show-message-box (title message buttons &key (type :info) (default 0) cancel)
+  "Show MESSAGE in a message box of the system titled TITLE, with BUTTONS (a
+list of strings, from left to right), and wait until the user answers:
+the index of the button chosen, or CANCEL when the box is closed without
+one.  TYPE: :INFO, :WARNING or :ERROR.  DEFAULT is the button of the Return
+key, CANCEL that of Escape.  NIL, and the reason as the second value, when
+the system shows none (SDL's message box: on Linux zenity, kdialog, else
+its own on X11).  The window (while RUN-WINDOW runs) is its parent."
+  (unless (ensure-sdl)
+    (return-from show-message-box (values nil "no SDL3")))
+  ;; (SDL 3.4 ends the program when it falls back to its box of X11 and no
+  ;; X display opens: Wayland without zenity and kdialog)
+  #-darwin
+  (unless (or (program-on-path-p "zenity") (program-on-path-p "kdialog") (x-display-p))
+    (return-from show-message-box (values nil "no zenity, kdialog or X display")))
+  (let* ((n (length buttons))
+         (memory '())
+         ;; SDL_MessageBoxButtonData: flags (Uint32), buttonID (int), text
+         (button-data (cffi:foreign-alloc :uint8 :count (* 16 (max n 1))))
+         ;; SDL_MessageBoxData: flags, window, title, message, numbuttons,
+         ;; buttons, colorScheme
+         (data (cffi:foreign-alloc :uint8 :count 56)))
+    (flet ((c-string (string)
+             (let ((p (cffi:foreign-string-alloc string :encoding :utf-8)))
+               (push p memory)
+               p)))
+      (unwind-protect
+           (progn
+             (loop for text in buttons
+                   for i from 0
+                   for base = (* 16 i)
+                   do (setf (cffi:mem-ref button-data :uint32 base)
+                            (logior (if (eql i default) 1 0) ; RETURNKEY_DEFAULT
+                                    (if (eql i cancel) 2 0)) ; ESCAPEKEY_DEFAULT
+                            (cffi:mem-ref button-data :int (+ base 4)) i
+                            (cffi:mem-ref button-data :pointer (+ base 8)) (c-string text)))
+             (setf (cffi:mem-ref data :uint32 0) (message-box-flags type)
+                   (cffi:mem-ref data :pointer 8) (or *window* (cffi:null-pointer))
+                   (cffi:mem-ref data :pointer 16) (c-string title)
+                   (cffi:mem-ref data :pointer 24) (c-string message)
+                   (cffi:mem-ref data :int 32) n
+                   (cffi:mem-ref data :pointer 40) button-data
+                   (cffi:mem-ref data :pointer 48) (cffi:null-pointer))
+             (cffi:with-foreign-object (id :int)
+               (setf (cffi:mem-ref id :int) -1)
+               (if (zerop (cffi:foreign-funcall "SDL_ShowMessageBox" :pointer data :pointer id
+                                                                     :uint8))
+                   (values nil (cffi:foreign-funcall "SDL_GetError" :string))
+                   (let ((chosen (cffi:mem-ref id :int)))
+                     (if (and (<= 0 chosen) (< chosen n)) chosen cancel)))))
+        (dolist (p memory) (cffi:foreign-free p))
+        (cffi:foreign-free button-data)
+        (cffi:foreign-free data)))))
+
+(defun set-application-metadata (&key id name)
+  "Name the program for the system, before RUN-WINDOW opens its window: ID
+is the class of its windows (the app_id of Wayland, the class of X11's
+WM_CLASS), which the desktop matches with the program's .desktop file
+\(NAME.desktop, StartupWMClass=NAME); NAME is the name shown to the user.
+Without an ID the class is the name of the executable (\"sbcl\" on SBCL)."
+  (when (ensure-sdl)
+    (flet ((property (key value)
+             (cffi:with-foreign-string (p value :encoding :utf-8)
+               (cffi:foreign-funcall "SDL_SetAppMetadataProperty" :string key :pointer p :uint8))))
+      (when (and id (plusp (length id)))
+        (cffi:with-foreign-string (p id :encoding :utf-8)
+          (cffi:foreign-funcall "SDL_SetHint" :string "SDL_APP_ID" :pointer p :uint8))
+        (property "SDL.app.metadata.identifier" id))
+      (when (and name (plusp (length name)))
+        (property "SDL.app.metadata.name" name))
+      t)))
+
+(defun set-window-class (id)
+  "On X11, make ID the instance of the WM_CLASS of the window (while
+RUN-WINDOW runs, before it is shown) as well as its class
+\(SET-APPLICATION-METADATA): SDL makes the instance the name of the
+executable.  True when it was set."
+  (when (and *window* id (plusp (length id))
+             (equal (cffi:foreign-funcall "SDL_GetCurrentVideoDriver" :string) "x11"))
+    (let* ((props (cffi:foreign-funcall "SDL_GetWindowProperties" :pointer *window* :uint32))
+           (display (cffi:foreign-funcall "SDL_GetPointerProperty" :uint32 props
+                                          :string "SDL.window.x11.display"
+                                          :pointer (cffi:null-pointer) :pointer))
+           (xid (cffi:foreign-funcall "SDL_GetNumberProperty" :uint32 props
+                                      :string "SDL.window.x11.window" :int64 0 :int64)))
+      (when (and (not (cffi:null-pointer-p display)) (/= xid 0) (ensure-x11))
+        (cffi:with-foreign-string (name id :encoding :utf-8)
+          (cffi:with-foreign-object (hint :pointer 2)
+            ;; XClassHint: res_name, res_class
+            (setf (cffi:mem-aref hint :pointer 0) name
+                  (cffi:mem-aref hint :pointer 1) name)
+            (cffi:foreign-funcall "XSetClassHint" :pointer display :unsigned-long xid
+                                                  :pointer hint :int)
+            (cffi:foreign-funcall "XFlush" :pointer display :int)
+            t))))))
+
 (defun sdl-key-name (sym)
   "The keyword for an SDL key code, or NIL."
   (cond ((= sym 13) :return) ((= sym 27) :escape) ((= sym 8) :backspace) ((= sym 9) :tab)
@@ -414,7 +555,9 @@ method: it forgets it too."
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
 ;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE
-;;;   | preedit START LENGTH [STRING] | close | window N | windows | keyup NAME | quit
+;;;   | preedit START LENGTH [STRING] | drag-file X Y (another application drags
+;;;   over the window) | drag-leave | drop-file X Y PATH... | drop-text X Y TEXT
+;;;   | close | window N | windows | keyup NAME | quit
 ;;; "preedit" is what an input method composes (SDL_EVENT_TEXT_EDITING; no
 ;;; STRING: it has nothing, as when it is canceled).
 ;;; "shot" writes what is on the window's surface to a PNG file.  "close" asks
@@ -456,6 +599,59 @@ method: it forgets it too."
         (let ((canvas (make-canvas (image-width image) (image-height image))))
           (replace (canvas-pixels canvas) (image-data image))
           (canvas-save-png canvas path))))))
+
+;;; Drag and drop from other applications: SDL gives SDL_EVENT_DROP_BEGIN,
+;;; SDL_EVENT_DROP_POSITION while it is over the window, then where it is
+;;; dropped an SDL_EVENT_DROP_FILE for each file (or SDL_EVENT_DROP_TEXT),
+;;; and SDL_EVENT_DROP_COMPLETE (alone when it left the window).  They are
+;;; the events (:drag-files-over x y), then (:drop-files x y paths) or
+;;; (:drop-text x y text), or (:drag-files-leave).
+
+(defvar *drops* '()
+  "For each window (an OS-WINDOW) that a drag is over, what was dropped
+since SDL_EVENT_DROP_BEGIN: (window paths . texts), newest first.")
+
+(defun sdl-drop-event (event window)
+  "The event of WINDOW (an OS-WINDOW) for the SDL_DropEvent EVENT, or NIL."
+  (let ((type (cffi:mem-ref event :uint32 0))
+        (x (floor (cffi:mem-ref event :float 20)))
+        (y (floor (cffi:mem-ref event :float 24)))
+        (data (cffi:mem-ref event :pointer 40)))
+    (flet ((data ()
+             (and (not (cffi:null-pointer-p data))
+                  (cffi:foreign-string-to-lisp data :encoding :utf-8)))
+           (drop ()
+             (cdr (or (assoc window *drops*)
+                      (car (push (list* window '() '()) *drops*))))))
+      (case type
+        (#x1002 (setf *drops* (remove window *drops* :key #'car)) nil)  ; BEGIN
+        (#x1004 (list :drag-files-over x y))                            ; POSITION
+        (#x1000 (let ((path (data)))                                    ; FILE
+                  (when path (push path (car (drop))))
+                  nil))
+        (#x1001 (let ((text (data)))                                    ; TEXT
+                  (when text (push text (cdr (drop))))
+                  nil))
+        (#x1003 (let ((drop (cdr (assoc window *drops*))))              ; COMPLETE
+                  (setf *drops* (remove window *drops* :key #'car))
+                  (cond ((car drop) (list :drop-files x y (reverse (car drop))))
+                        ((cdr drop) (list :drop-text x y
+                                          (format nil "~{~A~^~%~}" (reverse (cdr drop)))))
+                        (t (list :drag-files-leave)))))))))
+
+(defun push-drop-event (window type x y &optional string)
+  "For the tests: an SDL_DropEvent of TYPE at X, Y (STRING: its data) for
+WINDOW (an OS-WINDOW)."
+  (let ((buffer (and string
+                     (cffi:with-foreign-string (p string :encoding :utf-8)
+                       (cffi:foreign-funcall "SDL_strdup" :pointer p :pointer)))))
+    (when buffer (push buffer *test-text-buffers*))
+    (push-sdl-event (lambda (e)
+                      (setf (cffi:mem-ref e :uint32 0) type
+                            (cffi:mem-ref e :float 20) (float x 1.0)
+                            (cffi:mem-ref e :float 24) (float y 1.0))
+                      (when buffer (setf (cffi:mem-ref e :pointer 40) buffer)))
+                    window)))
 
 (defun window-title (window)
   (cffi:foreign-funcall "SDL_GetWindowTitle" :pointer (os-window-sdl window) :string))
@@ -559,6 +755,23 @@ method: it forgets it too."
                                      (cffi:mem-ref e :int32 32) (or (first numbers) -1)
                                      (cffi:mem-ref e :int32 36) (or (second numbers) -1)))
                              window)))))
+      ((string= name "drag-file")
+       (push-drop-event window #x1002 0 0)
+       (push-drop-event window #x1004 (first numbers) (second numbers)))
+      ((string= name "drag-leave") (push-drop-event window #x1003 0 0))
+      ((member name '("drop-file" "drop-text") :test #'string=)
+       (let ((x (first numbers)) (y (second numbers)))
+         (push-drop-event window #x1002 0 0)
+         (push-drop-event window #x1004 x y)
+         (if (string= name "drop-file")
+             (dolist (path (cdddr words)) (push-drop-event window #x1000 x y path))
+             ;; (the text: what is after X and Y)
+             (let* ((step (string-left-trim " " step))
+                    (a (position #\Space step))
+                    (b (and a (position #\Space step :start (1+ a))))
+                    (c (and b (position #\Space step :start (1+ b)))))
+               (push-drop-event window #x1001 x y (if c (subseq step (1+ c)) ""))))
+         (push-drop-event window #x1003 x y)))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))
@@ -704,6 +917,9 @@ the kinds of SDL's events are told apart."
                                       (floor (cffi:mem-ref event :float 32))
                                       (cffi:mem-ref event :uint8 24)
                                       (sdl-modifiers))))
+      ((#x1000 #x1001 #x1002 #x1003 #x1004)     ; SDL_EVENT_DROP_*
+       (let ((drop (sdl-drop-event event window)))
+         (when drop (dispatch-window window drop))))
       (#x403                                    ; SDL_EVENT_MOUSE_WHEEL
        (let ((dx (cffi:mem-ref event :float 24))
              (dy (cffi:mem-ref event :float 28)))

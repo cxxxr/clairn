@@ -40,6 +40,7 @@
            #:os-window #:os-window-p #:open-window #:close-window #:raise-window #:post-window-event
            #:main-window #:current-window #:focused-os-window #:window-position
            #:set-window-position #:window-fullscreen-p #:set-window-fullscreen
+           #:show-message-box #:set-application-metadata #:set-window-class
            #:clipboard-text #:set-clipboard-text
            #:set-text-input-area #:clear-text-composition
            ;; things that happen later

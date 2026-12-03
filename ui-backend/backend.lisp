@@ -40,7 +40,9 @@
            #:backend-interface #:backend-os-window #:backend-closed #:backend-owner
            #:backend-platform-window #:install-window-commands
            #:backend-popups #:backend-every-page #:backend-menu-state #:element-rect
-           #:menu-bar-height))
+           #:menu-bar-height
+           #:*application-id* #:application-id
+           #:*message-box-function* #:*data-directory* #:data-directory))
 
 (in-package :clairn-ui/backend)
 
@@ -304,6 +306,32 @@ keyword in lower case.")
                                   (or (clairn.script:event-property event "pointerId") 1))
         (error () nil)))))
 
+;;; ---- drag and drop (the core does it as Chrome: dragstart, dragover,
+;;; drop... at the elements; files and text from other applications)
+
+(defun event-data-transfer (event)
+  (and (clairn.script:event-p event)
+       (clairn.script:event-property event "dataTransfer")))
+
+(defmethod ui:begin-drag ((backend clairn-backend) event text)
+  (let ((transfer (event-data-transfer event))
+        (window (backend-window backend)))
+    (when transfer
+      (clairn.script:dom-call window transfer "setData" "text/plain" text)
+      (clairn.script:set-dom-property window transfer "effectAllowed" "move"))))
+
+(defmethod ui:drag-files-p ((backend clairn-backend) event)
+  (let ((transfer (event-data-transfer event))
+        (window (backend-window backend)))
+    (and transfer
+         (clairn.script:dom-call window (clairn.script:dom-property window transfer "types")
+                                 "includes" "Files")
+         t)))
+
+(defmethod ui:event-files ((backend clairn-backend) event)
+  (let ((transfer (event-data-transfer event)))
+    (and transfer (clairn.script:file-paths (backend-window backend) transfer))))
+
 (defun element-rect (backend element)
   "The border box of ELEMENT in the coordinates of the viewport: x, y, width, height."
   (let ((window (backend-window backend)))
@@ -520,6 +548,61 @@ again when the window opens.)"
              nil)
     (error (e) (princ-to-string e))))
 
+;;; ---- the program for the desktop: its name, its message boxes, its
+;;; recent documents
+
+(defvar *application-id* nil
+  "The name of the program for the desktop, or NIL: the class of its windows
+\(the app_id of Wayland, WM_CLASS on X11), which the desktop matches with
+its .desktop file (scripts/ui-package: NAME.desktop, StartupWMClass=NAME),
+and the application of its recent documents.  bin/clairn-ui run sets it to
+the project's (:app-id of clairn-ui.sexp, else the name of its system).")
+
+(defun application-id ()
+  "*APPLICATION-ID*, else the name of the executable (not sbcl's), else
+\"clairn-ui\"."
+  (or *application-id*
+      (let* ((file (clairn.platform:program-file))
+             (name (and file (subseq file (1+ (or (position #\/ file :from-end t) -1))))))
+        (and name (plusp (length name)) (not (string= name "sbcl")) name))
+      "clairn-ui"))
+
+(defvar *message-box-function* 'clairn.platform:show-message-box
+  "The function that shows a message box of the system, with the arguments
+and the values of CLAIRN.PLATFORM:SHOW-MESSAGE-BOX (tests put another in
+its place).")
+
+(defun message-box-title (backend)
+  (or (let ((title (backend-title backend)))
+        (and title (plusp (length title)) title))
+      (let ((main (backend-main-interface backend)))
+        (and main (ui:interface-title main)))
+      (application-id)))
+
+(defmethod ui:backend-message-box ((backend clairn-backend) message &key detail buttons type cancel)
+  ;; the system's (SDL's: on Linux zenity, kdialog, else X11's), which waits
+  ;; for the answer; else (CLAIRN_MESSAGE_BOX=builtin, or none) a dialog of
+  ;; the page (UI's default)
+  (multiple-value-bind (chosen reason)
+      (if (equal (clairn.platform:getenv "CLAIRN_MESSAGE_BOX") "builtin")
+          (values nil "CLAIRN_MESSAGE_BOX=builtin")
+          (funcall *message-box-function* (message-box-title backend)
+                   (if (and detail (plusp (length detail)))
+                       (format nil "~A~%~%~A" message detail)
+                       message)
+                   buttons
+                   :type (cond ((equal type "error") :error)
+                               ((equal type "warning") :warning)
+                               (t :info))
+                   :default 0 :cancel cancel))
+    (or chosen
+        (progn
+          (format *error-output* "~&; ui: no message box of the system: ~A~%" reason)
+          (call-next-method)))))
+
+(defmethod ui:backend-add-recent-document ((backend clairn-backend) path)
+  (clairn-ui/recent:add-recent-document path :application (application-id)))
+
 ;;; ---- errors
 
 (defmethod ui:choose-restart ((backend clairn-backend) condition restarts)
@@ -572,11 +655,16 @@ application installed."
          (let ((ui:*backend* backend))
            (ui:with-error-dialog (funcall action))))))))
 
-;;; ---- texts kept between runs: files of the data directory
-;;; ($CLAIRN_UI_DATA, else $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
+;;; ---- texts kept between runs and the files of the application's data
+;;; (UI:USER-DATA-FILE): files of the data directory ($CLAIRN_UI_DATA, else
+;;; $XDG_DATA_HOME/clairn-ui, else ~/.local/share/clairn-ui)
+
+(defvar *data-directory* nil
+  "The data directory in place of the environment's (tests), or NIL.")
 
 (defun data-directory ()
-  (let ((given (clairn.platform:getenv "CLAIRN_UI_DATA"))
+  "The directory of the application's data, a string ending in /, or NIL."
+  (let ((given (or *data-directory* (clairn.platform:getenv "CLAIRN_UI_DATA")))
         (xdg (clairn.platform:getenv "XDG_DATA_HOME"))
         (home (clairn.platform:getenv "HOME")))
     (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))
@@ -613,3 +701,15 @@ a digit, - or . as _."
                  (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text)))
         (error (e) (format *error-output* "~&; ui: cannot keep ~A: ~A~%" name e)))))
   text)
+
+(defmethod ui:backend-user-data-file ((backend clairn-backend) name)
+  (let ((directory (data-directory)))
+    (if directory
+        (let* ((path (clairn.util:concat directory name))
+               (slash (position #\/ path :from-end t)))
+          ;; (the directory is made: UI:WRITE-FILE writes there)
+          (handler-case (clairn.platform:ensure-directory (subseq path 0 (1+ slash)))
+            (error (e) (format *error-output* "~&; ui: cannot make the directory of ~A: ~A~%"
+                               path e)))
+          path)
+        (call-next-method))))
