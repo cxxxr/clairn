@@ -621,7 +621,7 @@ of the page that navigates)."
              (script-x 0d0))
         (cond
           ((and current (clairn.url:url-fragment url)
-                (loop for (key) on request by #'cddr always (eq key :referrer))
+                (loop for (key) on request by #'cddr always (member key '(:referrer :history)))
                 (clairn.url:url-equal url (page-url current) :fragment nil))
            ;; the same document: only scroll
            (setf (page-url current) url
@@ -770,7 +770,7 @@ of the page that navigates)."
                  (*frame-restore* (frame-restore-table
                                    browser index (lambda (e) (same-page-entry-p e entry)))))
              (browser-load browser (first entry) (second entry)
-                           :referrer (entry-referrer entry)))
+                           :referrer (entry-referrer entry) :history t))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
            (when (fifth entry)
@@ -817,7 +817,8 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
         (let* ((loaded (let ((*load-history-position*
                                (cons (max 1 (length history)) (max 0 index))))
                          (browser-load browser url scroll
-                                       :referrer (page-navigation-referrer old))))
+                                       :referrer (page-navigation-referrer old)
+                                       :reload t)))
                (new (and loaded (browser-page browser))))
           ;; as Chrome: the entries of the old document are those of the
           ;; new one (going back to one of them is within the document)

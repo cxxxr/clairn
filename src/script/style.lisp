@@ -2109,8 +2109,14 @@ the element under :SHEET-CACHE as (key . sheet)."
       (unless (equal href (getf (node-plist element) :load-fired))
         (setf (getf (node-plist element) :load-fired) href)
         (queue-task (lambda ()
-                      (flush-layout)       ; the browser fetches the sheet
-                      (fire-event element "load")))))))
+                      (if (member "modulepreload"
+                                  (split-ascii-whitespace
+                                   (ascii-downcase (or (get-attribute element "rel") "")))
+                                  :test #'string=)
+                          (fire-event element (if (preload-module element) "load" "error"))
+                          (progn
+                            (flush-layout) ; the browser fetches the sheet
+                            (fire-event element "load")))))))))
 
 (defun sheet-owner-disconnected (element)
   (invalidate :sheets element))

@@ -1590,6 +1590,13 @@ size over its density (of a srcset candidate)."
                (funcall callback url
                         (and image (/ (clairn.platform:image-width image) (or density 1)))
                         (and image (/ (clairn.platform:image-height image) (or density 1)))))))
+      (when url
+        ;; (the service worker of the document answers it: CONTROLLED-RESPONSE)
+        (multiple-value-bind (response handled)
+            (controlled-response (page-document page) url "image" :element element)
+          (when handled
+            (fetch-image url :response response)
+            (return-from load-element-image (finish)))))
       (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
           (finish)
           (clairn.loop:start-async (page-loop page)
@@ -1951,6 +1958,8 @@ smooth scroll (a page that no window runs scripts in)."
      :frame-response (lambda (status headers body final)
                        (frame-response-document page status headers body final))
      :window-created (lambda (window)
+                       (when (eq (clairn.script:window-document window) (page-document page))
+                         (note-client-window (page-document page) window))
                        (unless (page-window page)
                          (setf (page-window page) window)
                          ;; (the document timeline counts from where
@@ -2211,6 +2220,7 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        (note-client-window document window)
         (when *frame-restore*
           (clairn.script:restore-frame-entries window))
         ;; (a JSON document is in no-quirks mode, as Chrome's)

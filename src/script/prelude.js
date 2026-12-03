@@ -2278,7 +2278,8 @@
   const bodyBytes = (b) => (b === null ? null : typeof b === "string" ? encoder.encode(b) : b);
   class Request {
     constructor(input, init = {}) {
-      const from = input instanceof Request ? input : null;
+      // (also a Request of another window: a frame's fetch(new Request(...)))
+      const from = input instanceof Request || (input !== null && typeof input === "object" && typeof input.url === "string" && Object.getPrototypeOf(input) && Object.getPrototypeOf(input).constructor && Object.getPrototypeOf(input).constructor.name === "Request") ? input : null;
       this.url = from ? from.url : $host.resolveURL(String(input));
       if (this.url === null) throw new TypeError("Failed to parse URL from " + input);
       if (!from && /^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*@/i.test(this.url)) throw new TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: " + input);
@@ -2288,11 +2289,16 @@
       this.mode = init.mode || (from ? from.mode : "cors");
       this.cache = init.cache || (from ? from.cache : "default");
       this.redirect = init.redirect || (from ? from.redirect : "follow");
-      this.referrer = "about:client"; this.referrerPolicy = init.referrerPolicy || "";
-      this.integrity = init.integrity || ""; this.keepalive = !!init.keepalive;
+      this.referrer = "about:client";
+      this.referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : from ? from.referrerPolicy : "";
+      this.integrity = init.integrity !== undefined ? String(init.integrity) : from ? from.integrity : "";
+      this.keepalive = init.keepalive !== undefined ? !!init.keepalive : from ? from.keepalive : false;
       this.signal = init.signal || (from ? from.signal : new G.AbortController().signal);
-      this.destination = "";
-      this.isReloadNavigation = false; this.isHistoryNavigation = false;
+      this.destination = from ? from.destination : "";
+      // (Fetch: an init that is not empty clears the navigation flags)
+      const kept = from && Object.keys(init).length === 0;
+      this.isReloadNavigation = kept ? from.isReloadNavigation : false;
+      this.isHistoryNavigation = kept ? from.isHistoryNavigation : false;
       this._bytes = null; this._stream = null; this._used = false;
       if (init.body !== undefined && init.body !== null) {
         if (init.body instanceof ReadableStream) {
@@ -2326,8 +2332,13 @@
       }
     }
     get ok() { return this.status >= 200 && this.status <= 299; }
-    clone() { const r = new Response(null, { statusText: this.statusText, headers: this.headers }); r.status = this.status; this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; return r; }
+    clone() { const r = new Response(null, { statusText: this.statusText, headers: this.headers }); r.status = this.status; this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; if (this._internal) r._internal = this._internal; return r; }
     static error() { const r = new Response(null, { status: 200 }); r.status = 0; r.type = "error"; return r; }
+    // (Fetch) the opaque filtered response of a no-cors request to another
+    // origin: nothing of it shows; INTERNAL ([status, statusText,
+    // [[name, value]...], bytes, url]) is what a service worker gives the
+    // page, and what a cache keeps
+    static _opaque(internal) { const r = new Response(null, { status: 200 }); r.status = 0; r.type = "opaque"; r._internal = internal; return r; }
     static redirect(url, status = 302) { return new Response(null, { status, headers: { location: String(url) } }); }
     static json(data, init = {}) { const r = new Response(JSON.stringify(data), init); if (!r.headers.has("content-type") || init.headers === undefined) r.headers.set("content-type", "application/json"); return r; }
   }
@@ -2374,6 +2385,7 @@
     }
     _entries() { return $host.cacheEntries(this._id); }
     _response(e) {
+      if (e[8] === "opaque") return Response._opaque([e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]]);
       const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
       r.status = e[4]; r.url = e[7]; r.type = e[8];
       r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
@@ -2440,7 +2452,9 @@
           if (what === "addAll" && queryCache(add.map((a) => [0, a[0], a[1], a[2], 0, "", a[5]]), r).length > 0) throw new DOMException("Failed to execute 'addAll' on 'Cache': duplicate requests (" + r.url + ")", "InvalidStateError");
           for (const e of queryCache(entries, r)) remove.push(e[0]);
           entries = entries.filter((e) => !remove.includes(e[0]));
-          add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type]);
+          const o = response._internal;
+          if (response.type === "opaque" && o) add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3], o[4], "opaque"]);
+          else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type]);
         });
         $host.cacheWrite(this._id, remove, add);
       });
@@ -2529,6 +2543,9 @@
     const b = blobURLs.get(url), e = b ? [b.type, b._bytes] : $host.blobURLEntry(url);
     return e ? [200, "OK", [["content-type", e[0]], ["content-length", String(e[1].length)]], e[1], url] : null;
   };
+  const sameOriginURL = (url) => {
+    try { return new G.URL(url).origin === G.location.origin; } catch (e) { return true; }
+  };
   def("fetch", function fetch(input, init) {
     return new Promise((resolve, reject) => {
       let request;
@@ -2540,6 +2557,12 @@
         if (settled) return;
         settled = true;
         if (!r) { reject(new TypeError("Failed to fetch")); return; }
+        // (a no-cors request that ends at another origin, or the opaque
+        // response of a service worker)
+        if (r[5] === "opaque" || (request.mode === "no-cors" && !sameOriginURL(r[4]))) {
+          resolve(Response._opaque([r[0], r[1], r[2], r[3], r[4]]));
+          return;
+        }
         const response = new Response(null, { status: r[0] === 204 || r[0] < 200 ? 200 : r[0], statusText: r[1], headers: r[2] });
         response.status = r[0];
         response._bytes = r[0] === 101 || r[0] === 204 || r[0] === 205 || r[0] === 304 ? null : r[3];
@@ -2550,8 +2573,13 @@
       };
       if (signal) signal.addEventListener("abort", () => { if (!settled) { settled = true; reject(signal.reason); } }, { once: true });
       if (request.url.startsWith("blob:")) { $host.queueTask(() => done(blobResult(request.url))); return; }
-      if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done), reject);
-      else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done);
+      // (what the fetch event of a service worker sees of the request)
+      const fields = [["mode", request.mode], ["destination", request.destination], ["cache", request.cache],
+                    ["credentials", request.credentials], ["redirect", request.redirect],
+                    ["integrity", request.integrity], ["keepalive", String(request.keepalive)],
+                    ["referrerPolicy", request.referrerPolicy]];
+      if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
+      else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
     });
   });
 
@@ -3120,7 +3148,7 @@
       // the fetch event of a request of a page (worker.lisp): the response
       // goes back with serviceWorkerRespond (undefined: to the network;
       // null: a network error)
-      helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination, clientId, resultingClientId, referrer) => {
+      helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination, clientId, resultingClientId, referrer, init) => {
         const respond = (r) => $host.serviceWorkerRespond(id, r);
         let request;
         try {
@@ -3129,6 +3157,10 @@
         request.mode = mode; request.destination = destination;
         if (referrer) request.referrer = referrer;
         if (mode === "navigate") request.redirect = "manual";
+        for (const [k, v] of init || []) {
+          if (k === "keepalive" || k === "isReloadNavigation" || k === "isHistoryNavigation") request[k] = v === "true";
+          else request[k] = v;
+        }
         const event = new FetchEvent("fetch", { request, clientId, resultingClientId, cancelable: true });
         extend(event, () => {
           const responded = event._responded;
@@ -3142,9 +3174,15 @@
           const fail = (e) => { event._settleHandled[1](e); respond(null); };
           responded.then((r) => {
             if (!(r instanceof Response) || r.type === "error" || r.bodyUsed) return fail(new TypeError("The response is not usable."));
+            if (r.type === "opaque" && r._internal) {
+              const o = r._internal;
+              event._settleHandled[0]();
+              respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], "opaque"]);
+              return;
+            }
             return r.arrayBuffer().then((buffer) => {
               event._settleHandled[0]();
-              respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url]);
+              respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url, r.type]);
             }, fail);
           }, fail);
         }).catch(noop);
@@ -4476,6 +4514,16 @@
       }, () => rejectAll(list, "NotSupportedError", "The element has no supported sources."));
     };
 
+    // (what a service worker sees of the request: HTML's CORS settings of
+    // the crossorigin attribute)
+    const mediaRequestFields = (e) => {
+      const c = e.getAttribute("crossorigin");
+      const v = c === null ? null : c.toLowerCase();
+      return [["mode", c === null ? "no-cors" : "cors"],
+              ["destination", e.localName === "video" ? "video" : "audio"],
+              ["credentials", c === null || v === "use-credentials" ? "include" : "same-origin"]];
+    };
+
     // fetch URL; DONE gets the info of mediaParse, or null when the data
     // do not come or are not media
     const fetchMedia = (e, s, url, done) => {
@@ -4487,7 +4535,7 @@
           if (g !== s.gen) return;
           const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300));
           done(ok ? $host.mediaParse(e, r[3]) : null);
-        });
+        }, mediaRequestFields(e));
       });
       if (e.getAttribute("preload") !== null && e.getAttribute("preload").toLowerCase() === "none" &&
           !e.hasAttribute("autoplay")) {
@@ -4738,7 +4786,24 @@
   // ---- fonts
   class FontFace {
     constructor(family, source, descriptors = {}) { this.family = family; this.source = source; this.status = "unloaded"; Object.assign(this, { style: "normal", weight: "normal", stretch: "normal", display: "auto" }, descriptors); this.loaded = Promise.resolve(this); }
-    load() { this.status = "loaded"; return Promise.resolve(this); }
+    // (the font file of a url() source is fetched as Fetch says, so a
+    // service worker sees the request: cors, same-origin, destination
+    // "font"; the font is not used)
+    load() {
+      if (this._load) return this._load;
+      const m = typeof this.source === "string" && /url\(\s*(['"]?)([^'")]*)\1\s*\)/.exec(this.source);
+      let url = null;
+      try { if (m) url = new G.URL(m[2], G.document ? G.document.baseURI : undefined).href; } catch (e) { url = null; }
+      if (!url) { this.status = "loaded"; return (this._load = Promise.resolve(this)); }
+      this.status = "loading";
+      this._load = this.loaded = new Promise((resolve, reject) => {
+        $host.fetch(url, "GET", [], null, false, (r) => {
+          if (r && r[0] >= 200 && r[0] < 300) { this.status = "loaded"; resolve(this); }
+          else { this.status = "error"; reject(new G.DOMException("A network error occurred.", "NetworkError")); }
+        }, [["mode", "cors"], ["destination", "font"], ["credentials", "same-origin"]]);
+      });
+      return this._load;
+    }
   }
   class FontFaceSet extends EventTarget {
     constructor() { super(); this._set = new Set(); this.status = "loaded"; this.ready = Promise.resolve(this); }

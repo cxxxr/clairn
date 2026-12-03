@@ -281,7 +281,7 @@ fs_path).  Signals TEMPLATE-ERROR when a variable is unknown."
 (defun query-has-p (parameters name)
   (and (assoc name parameters :test #'string=) t))
 
-(defun send-oac-header (url headers)
+(defun send-oac-header (url headers &key &allow-other-keys)
   "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py:
 a page with the Origin-Agent-Cluster header of ?header= (none without it)
 that answers the messages of helpers.mjs; ?redirect-first redirects (302)
@@ -315,7 +315,7 @@ to itself without that parameter first."
     <script type=\"module\" src=\"send-header-page-script.mjs\"></script>
     "))))
 
-(defun redirect (url headers)
+(defun redirect (url headers &key &allow-other-keys)
   "common/redirect.py: a redirect (?status=, 302 without it) to ?location=."
   (declare (ignore headers))
   (let ((get (query-parameters (url-query url))))
@@ -326,16 +326,37 @@ to itself without that parameter first."
                   (cons "content-type" "text/plain"))
             "")))
 
+(defun echo-content (url headers &key (method "GET") body &allow-other-keys)
+  "fetch/api/resources/echo-content.py: the body of the request as text/plain,
+with its method, Content-Length and Content-Type in X-Request-* headers."
+  (declare (ignore url))
+  (flet ((header (name)
+           (or (cdr (assoc name headers :test #'ascii-equal)) "NO")))
+    (let ((body (or body "")))
+      (values 200
+              (list (cons "x-request-method" method)
+                    (cons "x-request-content-length"
+                          (if (plusp (length body))
+                              (princ-to-string (length body))
+                              (header "Content-Length")))
+                    (cons "x-request-content-type" (header "Content-Type"))
+                    (cons "content-type" "text/plain"))
+              body))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
+        (cons "fetch/api/resources/echo-content.py" #'echo-content)
+        (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
         (cons "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"
               #'send-oac-header)))
 
-(defun handler-response (path url &key headers)
+(defun handler-response (path url &key headers (method "GET") body)
   "The response of the Python handler at PATH (relative to the root of the
 tests, as \"a/b.py\") for a request for URL (a string or a URL) with the
-request HEADERS: (values status headers body), the headers lowercase and the
-body a string.  NIL when the handler is not written here."
+request HEADERS, METHOD and BODY (a string or octets): (values status
+headers body), the headers lowercase and the body a string or octets.  NIL
+when the handler is not written here."
   (let ((entry (assoc path +handlers+ :test #'string=)))
     (when entry
-      (funcall (cdr entry) (if (stringp url) (parse-url url) url) headers))))
+      (funcall (cdr entry) (if (stringp url) (parse-url url) url) headers
+               :method method :body body))))

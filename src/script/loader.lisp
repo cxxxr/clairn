@@ -55,15 +55,30 @@
                         "UTF-8")))
       (clairn.encoding:decode octets encoding :start (if bom length 0)))))
 
-(defun fetch-script (url &optional element)
-  "The text of the script at URL (a string), or NIL.  Blocks."
+(defun fetch-script (url &optional element module)
+  "The text of the script at URL (a string), or NIL.  Blocks.  ELEMENT: the
+script element; MODULE: the script is a module (or is imported by one)."
   (multiple-value-bind (status reason headers body)
       (let* ((worker (wdata :controller))
              (result (if (and worker (not (worker-terminated worker))
                               (or (string-prefix-p "http:" url) (string-prefix-p "https:" url)))
                          ;; (the fetch event of the controller first)
-                         (service-worker-response-now worker url :destination "script"
-                                                                 :client-id (window-client-id))
+                         (service-worker-response-now
+                          worker url :destination "script" :client-id (window-client-id)
+                                     :mode (if (or module (and element
+                                                               (get-attribute element "crossorigin")))
+                                               "cors"
+                                               "no-cors")
+                                     :init (list (cons "credentials"
+                                                       (if (and element
+                                                                (or (not module)
+                                                                    (get-attribute element "crossorigin")))
+                                                           (script-request-credentials element)
+                                                           "same-origin"))
+                                                 (cons "integrity"
+                                                       (script-integrity
+                                                        element url
+                                                        (if module :module :classic)))))
                          :fallback)))
         (if (eq result :fallback)
             (funcall (host-fetch (window-host *window*)) url :cache t
@@ -72,6 +87,29 @@
     (declare (ignore reason))
     (and status (< status 400) body
          (decode-script body headers element))))
+
+(defun script-request-mode (element kind)
+  "The mode of the request of the script ELEMENT (of KIND): as its
+crossorigin attribute says (HTML's CORS settings); a module is cors."
+  (if (or (eq kind :module) (get-attribute element "crossorigin")) "cors" "no-cors"))
+
+(defun script-integrity (element url kind)
+  "The integrity metadata of the request of the script at URL (of ELEMENT,
+or NIL for an import): its integrity attribute, else for a module that of
+the import map (HTML: resolve a module integrity metadata)."
+  (or (and element (get-attribute element "integrity"))
+      (and (eq kind :module)
+           (cdr (assoc url (wdata :import-map-integrity) :test #'string=)))
+      ""))
+
+(defun script-request-credentials (element)
+  (let ((value (get-attribute element "crossorigin")))
+    (cond ((null value) (if (string= (ascii-downcase (or (get-attribute element "type") ""))
+                                     "module")
+                            "same-origin"
+                            "include"))
+          ((string= (ascii-downcase value) "use-credentials") "include")
+          (t "same-origin"))))
 
 (defun script-source-url (element)
   (let ((src (get-attribute element "src")))
@@ -131,7 +169,7 @@
 (defun run-external-script (element &optional text)
   "Fetch (unless TEXT is given) and run the external script of ELEMENT; its load or error event."
   (let* ((url (script-source-url element))
-         (text (or text (and url (fetch-script url element)))))
+         (text (or text (and url (fetch-script url element (eq (script-kind element) :module))))))
     (cond (text
            ;; (HTML: its document.write does not open the document again)
            (incf-wdata :ignore-destructive-writes)
@@ -147,10 +185,18 @@
   (let ((map (js-entry (call-function (property (property (window-js *window*) "JSON") "parse")
                                       :undefined (js-string (text-content element))))))
     (when (js-object-p map)
-      (let ((imports (property map "imports")))
+      (let ((imports (property map "imports"))
+            (integrity (property map "integrity")))
         (when (js-object-p imports)
           (dolist (name (own-property-names imports))
-            (push (cons name (str (property imports name))) (wdata :import-map))))))))
+            (push (cons name (str (property imports name))) (wdata :import-map))))
+        ;; (the URLs are resolved against the base URL of the document)
+        (when (js-object-p integrity)
+          (dolist (name (own-property-names integrity))
+            (let ((url (resolve-module-specifier name "")))
+              (when url
+                (push (cons url (str (property integrity name)))
+                      (wdata :import-map-integrity))))))))))
 
 (defun resolve-module-specifier (specifier referrer)
   "The URL string of the module SPECIFIER imported from REFERRER, or NIL."
@@ -168,6 +214,17 @@
                (and url (clairn.url:url-string url)))))
           (t nil))))
 
+(defun preload-module (link)
+  "<link rel=modulepreload>: fetch the module of LINK (as an import would,
+with its integrity) and keep it for the imports.  True when it was fetched."
+  (let ((url (resolve-url (get-attribute link "href"))))
+    (and url
+         (or (assoc url (wdata :module-sources) :test #'string=)
+             (let ((text (fetch-script url link t)))
+               (when text
+                 (push (cons url text) (wdata :module-sources))
+                 t))))))
+
 (defun load-module (specifier referrer)
   (let* ((specifier (lisp-string specifier))
          (referrer (if (stringp referrer) (lisp-string referrer) ""))
@@ -177,7 +234,7 @@
     (let ((cached (assoc url (wdata :module-sources) :test #'string=)))
       (if cached
           (values (cdr cached) url)
-          (let ((text (fetch-script url)))
+          (let ((text (fetch-script url nil t)))
             (unless text
               (throw-js-error :type-error "Failed to fetch the module ~A" url))
             (push (cons url text) (wdata :module-sources))
@@ -439,7 +496,9 @@ the text of a script inside it is not)."
                                (run-ordered-scripts window))
                               (text (run-external-script element text))
                               (t (fire-event element "error")))))))
-                :mode "no-cors" :destination "script")))
+                :mode (script-request-mode element kind) :destination "script"
+                :init (list (cons "credentials" (script-request-credentials element))
+                            (cons "integrity" (script-integrity element url kind))))))
             ((and (null (get-attribute element "src"))
                   (plusp (length (child-text-content element))))
              (setf (getf (node-plist element) :script-started) t)

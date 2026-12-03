@@ -52,6 +52,7 @@
    #:window-data #:destroy-window #:unload-window #:freeze-window #:thaw-window
    ;; service workers (worker.lisp)
    #:service-worker-for-navigation #:service-worker-navigation-response
+   #:service-worker-subresource-response
    #:*navigation-controller*
    ;; the top-level browsing contexts (context.lisp)
    #:browsing-context #:make-browsing-context #:browsing-context-p #:attach-context

@@ -307,7 +307,7 @@ browsing context does nothing.)"
   (:method "assign" :void (w (url :str)) (location-navigate url))
   (:method "replace" :void (w (url :str)) (location-navigate url :replace t))
   (:method "reload" :void (w)
-    (funcall (host-navigate (window-host w)) (current-url-string) :replace t))
+    (funcall (host-navigate (window-host w)) (current-url-string) :replace t :reload t))
   (:method "toString" :str (w) (current-url-string)))
 
 (loop for (name . part) in *url-parts*
@@ -362,7 +362,7 @@ browsing context does nothing.)"
     (check-fully-active w)
     (cond ((not (navigation-allowed-p w)))
           ((zerop delta)
-           (funcall (host-navigate (window-host w)) (current-url-string) :replace t))
+           (funcall (host-navigate (window-host w)) (current-url-string) :replace t :reload t))
           (t (funcall (host-history-go (window-host w)) delta)))))
 
 (defun url-rewritable-p (document-url target)
@@ -1023,7 +1023,8 @@ replaces the window that the frame had."
     ;; are entries of the joint session history, which the top-level page
     ;; keeps (HOST-FRAME-HISTORY); it has no title of its own
     (setf (host-navigate host)
-          (lambda (url &rest keys &key download replace &allow-other-keys)
+          (lambda (url &rest keys &key download replace reload method body content-type
+                   &allow-other-keys)
             (unless (window-closed parent)
               (if download
                   ;; (a link with the download attribute: as Chrome, the
@@ -1031,8 +1032,19 @@ replaces the window that the frame had."
                   ;; frame's document is the referrer)
                   (apply (host-navigate (window-host parent)) url
                          :referrer (document-url document) keys)
-                  (with-window (parent)
-                    (load-frame-url element url nil (if replace :replace :push))))))
+                  (let ((posted (getf (node-plist element) :frame-request)))
+                    (with-window (parent)
+                      (load-frame-url
+                       element url nil (if replace :replace :push)
+                       (cond (method (list :method method :body body
+                                           :content-type content-type))
+                             ;; (the reload of a form submission sends it again)
+                             ((and reload posted (string= (first posted) url))
+                              (list :method (second posted) :body (third posted)
+                                    :content-type (cdr (assoc "Content-Type" (fourth posted)
+                                                              :test #'string=))
+                                    :reload t))
+                             (reload (list :reload t)))))))))
           (host-history-push host) (lambda (url replace state)
                                      (let ((window (getf (node-plist element) :content-window)))
                                        (when (and window (eq (window-host window) host))
@@ -1296,12 +1308,14 @@ FINAL has none (a reload of page.html#foo stays at #foo)."
           ((and fragment (not (find #\# final))) (concat final "#" fragment))
           (t final))))
 
-(defun load-frame-url (element url-string &optional initial history)
+(defun load-frame-url (element url-string &optional initial history request)
   "Navigate the iframe ELEMENT of the current window to URL-STRING.
 INITIAL: the iframe was just inserted; then about:blank fires the load
 event at once, as in Chrome (a script that inserts an iframe and then sets
 onload and src is not told of the about:blank document).  HISTORY: :push
-or :replace, the document loaded goes into the session history."
+or :replace, the document loaded goes into the session history.  REQUEST:
+a plist, :method, :body and :content-type of a form submission, :reload
+(location.reload()) or :traverse (a history traversal)."
   (let ((parent *window*)
          (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
          (history (frame-navigation-history element history))
@@ -1327,17 +1341,27 @@ or :replace, the document loaded goes into the session history."
       (t
        (frame-delays-load element)
        (let ((fetch (host-fetch (window-host parent)))
-             (controller (service-worker-for-navigation url-string)))
+             (controller (service-worker-for-navigation url-string))
+             (method (or (getf request :method) "GET"))
+             (body (getf request :body))
+             (headers (if (getf request :content-type)
+                          (cons (cons "Content-Type" (getf request :content-type))
+                                *frame-request-headers*)
+                          *frame-request-headers*)))
+         ;; (a reload of the document of a form submission sends it again)
+         (setf (getf (node-plist element) :frame-request)
+               (and (string/= method "GET") (list url-string method body headers)))
          (fetch-through-service-worker
           parent url-string
           ;; (Fetch) the destination and the referrer of the request: servers
           ;; answer an iframe differently (MDN's runner.html is a warning
           ;; page at the top level, and forbidden without a Referer)
-          (lambda () (funcall fetch url-string :cache t :headers *frame-request-headers*
+          (lambda () (funcall fetch url-string :cache (string= method "GET") :headers headers
+                                                :method method :body body
                                                 :referrer (document-url (window-document parent))
                                                 :destination :iframe))
-          (lambda (&optional status reason headers body final)
-            (declare (ignore reason))
+          (lambda (&optional status reason headers body final &rest more)
+            (declare (ignore reason more))
             (unless (or (window-closed parent)
                         (/= generation (getf (node-plist element) :frame-generation 0)))
               (with-window (parent)
@@ -1365,17 +1389,26 @@ or :replace, the document loaded goes into the session history."
                           (fire-frame-load element)))))
                   (t (unless (object-element-p element) (frame-window element))
                      (fire-frame-load element))))))
-          :headers *frame-request-headers* :mode "navigate" :destination "iframe"
-          :worker controller))))))
+          :headers headers :method method :body body :mode "navigate" :destination "iframe"
+          :worker controller
+          :init (navigation-request-init :reload (getf request :reload)
+                                         :history (getf request :traverse))))))))
 
 (defun default-frame-response (headers body)
-  "The FRAME-RESPONSE of a host without a browser: an HTML (or XML or plain
-text) response is parsed as HTML; anything else shows nothing."
+  "The FRAME-RESPONSE of a host without a browser: an HTML (or XML)
+response is parsed as HTML; plain text is a text document (in a <pre>, its
+contentType text/plain); anything else shows nothing."
   (let ((type (clairn.net:content-type-mime
                (cdr (assoc "content-type" headers :test #'string=)))))
-    (when (or (null type) (search "html" type) (search "xml" type)
-              (string= type "text/plain"))
-      (values :document (decode-script body headers nil)))))
+    (cond ((equal type "text/plain")
+           (values :document
+                   (with-output-to-string (out)
+                     (write-string "<pre>" out)
+                     (clairn.dom:escape-html-text (decode-script body headers nil) out)
+                     (write-string "</pre>" out))
+                   "text/plain"))
+          ((or (null type) (search "html" type) (search "xml" type))
+           (values :document (decode-script body headers nil))))))
 
 (defun frame-elements (document)
   "The iframe and frame elements of DOCUMENT, in tree order."
@@ -1487,7 +1520,7 @@ document, with its state.  Nothing when the frame is gone."
              ;; (LOAD-FRAME-URL counts the generation up by one)
              (setf (getf (node-plist element) :frame-traversal)
                    (list key state (1+ (getf (node-plist element) :frame-generation 0))))
-             (with-window (parent) (load-frame-url element url)))))))
+             (with-window (parent) (load-frame-url element url nil nil '(:traverse t))))))))
 
 (defun frame-connected (element)
   (unless (getf (node-plist element) :frame-started)

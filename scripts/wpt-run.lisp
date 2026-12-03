@@ -71,7 +71,7 @@ __dir__ beside it, as wptserve reads them."
 (www1.web-platform.test:8000, web-platform.test:8443 ...) reaches the files
 of the checkout, as with wptserve.  .sub. files have their templates
 substituted."
-  (declare (ignore method body cache))
+  (declare (ignore cache))
   (let ((parsed (and (not (string-prefix-p "data:" url)) (clairn.url:parse-url url))))
     (cond
       ((string-prefix-p "data:" url) (clairn.script::default-fetch url))
@@ -93,10 +93,11 @@ substituted."
                  ((string-suffix-p ".py" path)
                   ;; a Python handler of wptserve, written in Lisp (src/wpt.lisp)
                   (multiple-value-bind (status response-headers body)
-                      (handler-response path parsed :headers headers)
+                      (handler-response path parsed :headers headers :method (or method "GET")
+                                                    :body body)
                     (if status
                         (values status (if (< status 300) "OK" "Found") response-headers
-                                (string-to-utf8 body) url)
+                                (if (stringp body) (string-to-utf8 body) body) url)
                         (values 501 "Not Implemented" type
                                 (string-to-utf8 "the handler is not written in src/wpt.lisp")
                                 url))))
