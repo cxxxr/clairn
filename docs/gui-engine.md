@@ -279,6 +279,44 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
 - **glibc。** プログラムとライブラリは作った機械の glibc 以降を要る(README.md に書く)。Ubuntu の
   SDL3 は glibc 2.43 の記号を使うので、古いシステムに配るには古い glibc の上で SDL3 を作って入れる。
 
+### 5.10 複数のウィンドウ
+
+`ui:display` に `:window :system` を渡すと、インターフェースを OS の別のウィンドウに出す
+(`:window t` はページの中の窓のまま。OS のウィンドウのないバックエンド、ブラウザと Electron では `:window t` と同じ)。
+
+- **プラットフォーム**(`src/platform/sbcl-window.lisp`、SBCL とネイティブ版で共用)。`run-window` が主のウィンドウを開いてループを回し、
+  その間 `open-window` がほかのウィンドウを開く。ウィンドウは `os-window`(SDL のウィンドウ、ハンドラ、キャンバス、
+  GPU の記録)。SDL のイベントは windowID(どの種類も 16 バイト目)でウィンドウに振り分け、ウィンドウのない
+  イベント(`SDL_EVENT_QUIT`)は主のウィンドウへ行く。種類ごとの解釈は `handle-sdl-event` の 1 つの `case` にある
+  (IME やドロップのイベントはそこに節を足す)。`(:tick)` はすべてのウィンドウに配る。
+  - ハンドラの中で開いたウィンドウは、そのハンドラが返ってから `(:init)` を受けて見える(主のウィンドウと同じ順)。
+    閉じる(`close-window`、ハンドラが `:quit` を返す)のも、ハンドラが返ってから。主のウィンドウを閉じると `run-window` が終わる。
+  - `set-window-title`、`set-window-size`、`set-window-minimum-size`、`set-window-icon` は省略できる引数にウィンドウを取る
+    (既定は今ハンドラが動いているウィンドウ、なければ主のウィンドウ)。`show-file-dialog` の `:window` は親のウィンドウ。
+    これまでの 1 つのウィンドウの呼び出しはそのまま動く。
+  - `post-window-event` は別のウィンドウに後でイベントを渡す(同じイベントは重ねない)。`raise-window` は前に出してキーボードを渡す。
+  - GPU の描画: 1 つの装置がウィンドウごとに `SDL_ClaimWindowForGPUDevice` し、閉じるときに放す。
+  - ポップアップ: `open-window` の `:popup :menu`(または `:tooltip`)と `:parent` で、親のウィンドウからの相対の位置
+    `:x :y` に `SDL_CreatePopupWindow`(Wayland の xdg_popup)で開く。親と一緒に閉じる。メニューに使うのはこれから。
+  - `CLAIRN_WINDOW_TEST`: `window N` で以後の手順を N 番目のウィンドウ(1 が主)に送る。`windows` は開いているウィンドウの題を出す。
+- **ui のバックエンド**(`ui-backend/`)。ウィンドウごとに `application`(BROWSER、文書、`clairn-backend`)を持つ。
+  ほかのウィンドウのバックエンドは主のウィンドウのバックエンド(primary)を指し、アプリのもの(flush の求め、終わり、
+  クリップボード、エラー、コマンドのキー)は primary にある。`ui:*backend*` は主のウィンドウのもの 1 つのまま。
+  - バックエンドをウィンドウごとにした理由: `ui` はコンポーネントとリスナーごとに作ったときのバックエンドを覚えている
+    (`observer-backend`、リスナーの閉包)。それで、描き直しはそのウィンドウの文書にノードを作り、リスナーはそのウィンドウの
+    バックエンドで動き、そこから開いたダイアログやメニューはそのウィンドウのオーバーレイに出る(`ui` の `shown-here-p`)。
+    `viewport-size`、`set-title`、`overlay-container`、`node-rect` も、バックエンドを見るだけでウィンドウごとに正しくなる。
+    1 つのバックエンドで複数の文書を扱うと、総称関数のどれもが「どの文書か」を別に知る必要がある。
+  - 状態(`defstate`、モデル、`autorun`)はプログラムに 1 つ。`ui:flush` はどのウィンドウの観察者も動かすので、
+    あるウィンドウのフレームで flush したら、ほかのウィンドウに `(:refresh)` を送り、そのフレームでページを整えて描く。
+  - ほかのウィンドウの閉じるボタンは `ui:quit-interface`(確かめの関数を通す)、主のウィンドウの閉じるボタンは
+    これまでどおり `ui:quit-application :confirm t`。`quit-application` はほかのウィンドウも閉じる。
+    どのウィンドウで `quit-application` しても主のウィンドウが閉じてアプリが終わる。
+  - ウィンドウが動いていないとき(テスト)は、ほかのウィンドウは `application` だけになり、`application-event` で操作する
+    (`tests/ui-backend/windows.lisp`)。
+  - `clairn-ui/dev:restart-application` は、ほかのウィンドウのインターフェースを閉じてから入口を呼び直す。
+  - 例: `ui-backend/examples/windows.lisp`(設定のウィンドウで名前と数を変えると、主のウィンドウも変わる)。
+
 ## 6. clysm に入れる変更
 
 | 変更 | 理由 |
@@ -382,6 +420,9 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 - **見た目を確かめる**: 同じ `ui` のアプリを Chrome(`dom-backend`)と Clairn で描き、`scripts/layout-diff` と同じ方法で
   全要素の矩形を比べる。GPU の描画は、ソフトウェアラスタライザの画像と比べる。
 - 速さの記録は `docs/perf.md` に、これまでと同じ書き方で足す。
+
+- 複数のウィンドウ(5.10)を、`CLAIRN_WINDOW_TEST` で SBCL とネイティブ版の 2 つのウィンドウを操作して確かめる
+  (`SDL_VIDEO_DRIVER=offscreen`。`CLAIRN_GPU=1` も)。
 
 ## 9. 決めていないこと
 
