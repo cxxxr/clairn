@@ -93,6 +93,7 @@ table that testharness.js later fills).")
         ((or (string-suffix-p ".xml" path) (string-suffix-p ".xhtml" path)) "application/xml")
         ((string-suffix-p ".svg" path) "image/svg+xml")
         ((string-suffix-p ".txt" path) "text/plain")
+        ((string-suffix-p ".wasm" path) "application/wasm")
         (t "text/html")))
 
 (defvar *generated* nil "path -> text, for the wrappers of .window.js and .any.js tests")
@@ -112,6 +113,17 @@ __dir__ beside it, as wptserve reads them."
                    ((probe-file plain) (parse-headers-file (read-text plain)))))))
     (append (load-headers (concat (directory-namestring file) "__dir__"))
             (load-headers file))))
+
+(defun pipe-headers (query)
+  "The headers that the pipe=header(NAME,VALUE)|... of QUERY sets, as wptserve's pipes."
+  (let ((pipe (cdr (assoc "pipe" (clairn/wpt::query-parameters query) :test #'string=))))
+    (when pipe
+      (loop for start = (search "header(" pipe) then (search "header(" pipe :start2 end)
+            for comma = (and start (position #\, pipe :start (+ start 7)))
+            for end = (and comma (position #\) pipe :start comma))
+            while end
+            collect (cons (ascii-downcase (subseq pipe (+ start 7) comma))
+                          (subseq pipe (1+ comma) end))))))
 
 (defun serve (url &key method headers body cache &allow-other-keys)
   "The host's fetch: every host name and port of the test origins
@@ -157,7 +169,8 @@ substituted."
                                                   path)))
                          (found (probe-file file)))
                     (if (and found (pathname-name found))
-                        (let* ((extra (headers-file file parsed headers))
+                        (let* ((extra (append (pipe-headers query)
+                                              (headers-file file parsed headers)))
                                (response-headers
                                  (append (if (assoc "content-type" extra :test #'ascii-equal)
                                              '()

@@ -132,6 +132,8 @@
                (:file "builtins-string")
                (:file "builtins-regexp")
                (:file "builtins-typedarray")
+               (:file "wasm-module")
+               (:file "wasm-exec")
                (:file "builtins-wasm")
                (:file "builtins-json")
                (:file "builtins-date")

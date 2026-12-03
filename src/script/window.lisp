@@ -389,7 +389,8 @@ fully active) throws."
 
 (defun history-set-state (window state url replace)
   (check-fully-active window)
-  (let ((state (call-function (property (window-js window) "structuredClone") :undefined state))
+  (let ((state (let ((clairn.js:*structured-clone-for-storage* t))
+                 (call-function (property (window-js window) "structuredClone") :undefined state)))
         (new (if (nullish url) (current-url-string) (resolve-url (str url)))))
     (unless new (dom-throw "SecurityError" "The URL is not valid"))
     (unless (url-rewritable-p (current-url-string) new)

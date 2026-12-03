@@ -106,7 +106,9 @@
 ;;;;
 ;;;; BINARY DATA.  (make-array-buffer octets) (make-uint8-array octets)
 ;;;; (buffer-source-bytes value) -> the octets of an ArrayBuffer or a view;
-;;;; (structured-clone value); see builtins-typedarray.lisp.
+;;;; (structured-clone value); see builtins-typedarray.lisp.  Bind
+;;;; *STRUCTURED-CLONE-FOR-STORAGE* to T around a clone that is kept beyond the
+;;;; agent cluster (history.pushState's state): a WebAssembly.Module then throws.
 ;;;;
 ;;;; TIME.  (setf (time-zone-hook realm) fn): see builtins-date.lisp.
 ;;;; CONSOLE.  The default console prints; bind or set *CONSOLE-OUTPUT* to a
@@ -133,7 +135,7 @@
           utf16-to-lisp-string lisp-string-to-utf16
           ;; binary data (builtins-typedarray.lisp)
           make-array-buffer make-uint8-array make-typed-array buffer-source-bytes
-          structured-clone detach-array-buffer))
+          structured-clone *structured-clone-for-storage* detach-array-buffer))
 
 ;;; ---- values
 

@@ -170,6 +170,7 @@ if (key) return [\"K\", id, enc({ type: key.type, extractable: key.extractable, 
 if (v instanceof P.File) return [\"F\", id, v.type, b64(v._bytes), v.name, v.lastModified];
 if (v instanceof P.Blob) return [\"F\", id, v.type, b64(v._bytes)];
 if (v instanceof P.FileList) return [\"L\", id, Array.from(v, enc)];
+if (typeof WebAssembly === \"object\" && v instanceof WebAssembly.Module) throw err(\"DataCloneError\", \"A WebAssembly.Module could not be stored.\");
 const parts = P.platformParts(v);
 if (parts) return [\"P\", id, parts[0], enc(parts[1])];
 return [\"O\", id, props(Object.keys(v))];
@@ -858,7 +859,10 @@ const db = (t) => [t.conn.origin, t.conn.name];
 const cloneForStorage = (t, value) => {
 const state = t.state;
 t.state = \"inactive\";
-try { return clone(value); } finally { t.state = state; }
+let c;
+try { c = clone(value); } finally { t.state = state; }
+serialize(c);
+return c;
 };
 const toCount = (count, method) => {
 if (count === undefined) return 0;
