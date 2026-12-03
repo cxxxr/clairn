@@ -613,3 +613,14 @@ open requests, the transactions).")
   ;; FUNCTION runs at the end of the next microtask checkpoint
   (when function (push function (wdata :checkpoint-cleanups)))
   :undefined)
+
+(defnative "idbIsArray" (value)
+  ;; whether VALUE is an Array exotic object (a proxy of an array is not)
+  (jbool (js-array-p value)))
+
+(defvar *idb-owners* nil
+  "A WeakMap that the realms share: an IDB object to the methods of its realm
+(indexeddb.js).")
+
+(defnative "idbOwners" ((make :fn))
+  (or *idb-owners* (setf *idb-owners* (call-function make :undefined))))
