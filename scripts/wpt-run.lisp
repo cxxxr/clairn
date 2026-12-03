@@ -12,7 +12,7 @@
   (:use :cl :clairn.util)
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
-                #:substitute-template #:parse-headers-file))
+                #:substitute-template #:parse-headers-file #:query-parameters))
 (in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
@@ -90,6 +90,20 @@ substituted."
                             *report-script*)))
                  ((and *generated* (string= path (car *generated*)))
                   (text (cdr *generated*)))
+                 ;; (the handler common/redirect.py of wptserve)
+                 ((string= path "common/redirect.py")
+                  (let* ((parameters (query-parameters query))
+                         (status (or (parse-integer (or (cdr (assoc "status" parameters
+                                                                    :test #'string=))
+                                                        "")
+                                                    :junk-allowed t)
+                                     302)))
+                    (values status "Redirect"
+                            (list (cons "location" (or (cdr (assoc "location" parameters
+                                                                   :test #'string=))
+                                                       ""))
+                                  (cons "content-type" "text/plain"))
+                            (string-to-utf8 "") url)))
                  (t
                   ;; (wptserve's alias)
                   (let* ((file (concat *root* (if (string= path "resources/WebIDLParser.js")
