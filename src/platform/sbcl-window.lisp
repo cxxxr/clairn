@@ -951,7 +951,19 @@ when the main window is closed."
                  (return))))
   t)
 
-(defun run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)
+(defun run-window (handler &rest options &key title width height confirm-close)
+  "Open a window and call HANDLER with each event and the canvas to draw
+on (%RUN-WINDOW).  On SBCL, with the traps of floating point masked, as
+clysm's programs (WebAssembly and native) run: where there is no GPU, SDL
+draws the window with Mesa's llvmpipe, whose threads take the modes of the
+thread that makes them, and a trap there (a thread that is not Lisp's)
+ends the program with SIGFPE."
+  (declare (ignore title width height confirm-close))
+  #+sbcl (sb-int:with-float-traps-masked (:overflow :invalid :divide-by-zero :inexact :underflow)
+           (apply #'%run-window handler options))
+  #-sbcl (apply #'%run-window handler options))
+
+(defun %run-window (handler &key (title "Clairn") (width 1280) (height 800) confirm-close)
   "Open a window and call HANDLER with each event and the canvas to draw
 on: (funcall handler event canvas).  The first event is (:init), before
 the window is shown (the handler can set its size and icon).  When HANDLER
