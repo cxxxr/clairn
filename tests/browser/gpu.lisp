@@ -271,3 +271,23 @@ the fallback (when a GPU device can be made)."
       (clairn.platform:canvas-draw-text c font "Wvkq" 0 4 8 120 120 0 60)
       (clairn.platform:canvas-fill-gradient c 120 90 100 30 0
                                             '((0 0 0 0 1) (1 250 200 0 1))))))
+
+(deftest rounded-dashed-border-polygons
+  ;; the dashes on the curves are polygons, the others rectangles; the
+  ;; GPU draws them as the rasterizer (when a device can be made)
+  (flet ((draw (canvas)
+           (clairn.paint::render-rounded-dashed-border
+            canvas 10d0 10d0 200d0 70d0 '(6d0 6d0 6d0 6d0) (clairn.css:make-color 200 0 0)
+            :dashed '(24d0 24d0 24d0 24d0))))
+    (let ((recording (clairn.platform:make-canvas 240 100)))
+      (clairn.platform:canvas-start-recording recording)
+      (draw recording)
+      (let ((ops (map 'list #'cdr (clairn.platform::recording-ops
+                                   (clairn.platform:canvas-stop-recording recording)))))
+        (is (find 'clairn.platform:canvas-fill-polygon ops :key #'first))
+        (is (find 'clairn.platform:canvas-fill-rect ops :key #'first))))
+    (when (clairn.platform:gpu-available-p)
+      (multiple-value-bind (small big)
+          (gpu-compare #'draw)
+        (is (< small (* 0.001 240 160)))
+        (is-equal 0 big)))))

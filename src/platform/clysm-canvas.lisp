@@ -401,6 +401,14 @@
     const m = Math.min(w, h) / 2;
     ctx.roundRect(x, y, w, h, radii.map((r) => Math.max(0, Math.min(r, m))));
   },
+  fillPolygon(ctx, points, r, g, b, a) {
+    ctx.beginPath();
+    ctx.moveTo(points[0], points[1]);
+    for (let i = 2; i + 1 < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+    ctx.closePath();
+    this.fill(ctx, r, g, b, a);
+    ctx.fill('nonzero');
+  },
   fillRRect(ctx, x, y, w, h, radii, r, g, b, a, blur, inner) {
     ctx.save();
     ctx.beginPath();
@@ -1067,6 +1075,14 @@ INNER: (x y w h radii) of a rounded rectangle that is left out."
            (coerce radii 'vector) r g b a blur
            (and inner (vector (first inner) (second inner) (third inner) (fourth inner)
                               (coerce (fifth inner) 'vector))))
+  canvas)
+
+(defun canvas-fill-polygon (canvas points r g b &optional (a 1))
+  "Fill the polygon POINTS (a list x0 y0 x1 y1 ..., closed, the nonzero
+rule) with the color R,G,B at opacity A."
+  (when (>= (length points) 6)
+    (js:call (gfx) "fillPolygon" (canvas-context canvas)
+             (map 'vector (lambda (v) (coerce v 'double-float)) points) r g b a))
   canvas)
 
 (defun tiles-js-arguments (tiles)
