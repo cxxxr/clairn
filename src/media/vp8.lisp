@@ -10,7 +10,8 @@
 
 (defpackage :clairn/media/vp8
   (:use :cl :clairn.util :clairn/media/vp8-tables)
-  (:export #:make-vp8-decoder #:vp8-decode-frame #:vp8-error))
+  (:export #:make-vp8-decoder #:vp8-decode-frame #:vp8-key-frame-size #:vp8-error
+           #:+vp8-max-pixels+))
 (in-package :clairn/media/vp8)
 
 (define-condition vp8-error (error)
@@ -19,6 +20,25 @@
 
 (defun vp8-fail (text)
   (error 'vp8-error :text text))
+
+(defconstant +vp8-max-pixels+ (* 8192 8192)
+  "The most pixels a frame may have.  The header allows 16383x16383 (libvpx
+in Chrome limits each side to 16384, and Chrome a frame to 2^28 pixels);
+this decoder keeps the RGBA octets and the planes in arrays whose offsets
+are fixnums (31 bits on clysm), so a key frame that says more is an error
+rather than a buffer of a gigabyte.")
+
+(defun vp8-key-frame-size (octets &key (start 0) (end (length octets)))
+  "The width and height a VP8 key frame in OCTETS from START to END says;
+NIL for an inter frame or data that are not a key frame."
+  (let ((p (+ start 3)))
+    (when (and (>= (- end start) 10)
+               (not (logbitp 0 (aref octets start)))
+               (= (aref octets p) #x9D) (= (aref octets (+ p 1)) #x01)
+               (= (aref octets (+ p 2)) #x2A))
+      (let ((w (logand (logior (aref octets (+ p 3)) (ash (aref octets (+ p 4)) 8)) #x3FFF))
+            (h (logand (logior (aref octets (+ p 5)) (ash (aref octets (+ p 6)) 8)) #x3FFF)))
+        (and (plusp w) (plusp h) (values w h))))))
 
 (deftype s16-vector () '(simple-array (signed-byte 16) (*)))
 (deftype fixnum-vector () '(simple-array fixnum (*)))
@@ -1216,6 +1236,8 @@ to be shown.  Signals vp8-error for data it cannot decode."
                    (h (logand (logior (aref data (+ p 5)) (ash (aref data (+ p 6)) 8)) #x3FFF)))
                (when (or (zerop w) (zerop h))
                  (vp8-fail "empty frame"))
+               (when (> (* w h) +vp8-max-pixels+)
+                 (vp8-fail "frame too large"))
                (unless (and (= w (dec-width dec)) (= h (dec-height dec)))
                  (setup-size dec w h)))
              (incf p 7)

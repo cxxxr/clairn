@@ -72,9 +72,35 @@ element another resource to try."
         (when had-size (media-changed element :image))))
     :undefined))
 
+(defun video-size-at (media time)
+  "The size of the video of MEDIA at TIME (seconds), as (width . height):
+the size its key frame before the frame at TIME says (a VP8 stream may
+change its size at a key frame), else the size of the track; NIL when
+MEDIA has no video."
+  (when (clairn.media:media-video-codec media)
+    (let* ((frames (clairn.media:media-frames media))
+           (index (clairn.media:frame-index-at media time))
+           (key (and index
+                     (eq (clairn.media:media-video-codec media) :vp8)
+                     (loop for i downfrom index to 0
+                           when (clairn.media:frame-key (aref frames i)) return i))))
+      (multiple-value-bind (width height)
+          (and key
+               (let ((frame (aref frames key)))
+                 (clairn.media:vp8-key-frame-size
+                  (clairn.media:media-data media)
+                  :start (clairn.media:frame-offset frame)
+                  :end (+ (clairn.media:frame-offset frame) (clairn.media:frame-size frame)))))
+        (if width
+            (cons width height)
+            (let ((width (clairn.media:media-width media))
+                  (height (clairn.media:media-height media)))
+              (and width height (cons width height))))))))
+
 (defnative "mediaShow" (node (time :num) (poster :bool))
   ;; the frame at TIME (seconds) is the one to paint, or the poster frame
-  ;; while POSTER is true
+  ;; while POSTER is true.  -> the size of the video at TIME, [width,
+  ;; height] (it changes where a key frame of another size starts), or null
   (let ((element (unwrap-node node)))
     (when element
       (let ((plist (node-plist element)))
@@ -82,8 +108,18 @@ element another resource to try."
                      (eq (getf plist :show-poster) poster))
           (setf (getf (node-plist element) :media-time) time
                 (getf (node-plist element) :show-poster) poster)
-          (media-changed element :paint))))
-    :undefined))
+          (media-changed element :paint)
+          (let* ((media (getf plist :media))
+                 (size (and media (video-size-at media time))))
+            (when (and size (plusp (car size)) (plusp (cdr size))
+                       (not (equal size (getf plist :video-size))))
+              (setf (getf (node-plist element) :video-size) size)
+              (media-changed element :image)))))
+      (let ((size (and (getf (node-plist element) :media)
+                       (getf (node-plist element) :video-size))))
+        (if size
+            (js-list (list (js-number (car size)) (js-number (cdr size))))
+            :null)))))
 
 ;;; ---- the frame to paint
 

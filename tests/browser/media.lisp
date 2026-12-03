@@ -100,3 +100,25 @@
     (browser-js browser "b.currentTime = 0.1; 'x'")
     (clairn.browser::browser-run-loop browser)
     (is (pixel-near-p (page-pixel browser 50 150) 255 0 0))))
+
+(deftest video-follows-a-change-of-its-size
+  ;; a key frame of another size in the stream (400x300, then 200x150 from
+  ;; about 1.5 s): videoWidth and videoHeight follow, resize fires, and the
+  ;; box takes the new natural size (as Chrome)
+  (let* ((webm (media-data-url "400x300-red-resize-200x150-green.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=v src='~A'></video>
+<script>var resizes = 0; v.addEventListener('resize', () => resizes++);</script>" webm))))
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "400x300 400x300 1"
+              (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))
+    (browser-js browser "v.currentTime = 3; 'x'")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "200x150 200x150 2"
+              (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))
+    ;; and back at the start
+    (browser-js browser "v.currentTime = 0; 'x'")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "400x300 400x300 3"
+              (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))))
