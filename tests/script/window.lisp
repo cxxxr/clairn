@@ -67,6 +67,7 @@
     "u.searchParams.get('y') + u.searchParams.has('z'); " "2false"
     "u.searchParams.append('z', 'a b'); u.search + ' ' + u.href" "?x=1&y=2&z=a+b https://user:pw@example.org:8080/a/b?x=1&y=2&z=a+b#h"
     "u.hash = 'new'; u.pathname = '/p'; u.href" "https://user:pw@example.org:8080/p?x=1&y=2&z=a+b#new"
+    "var v = new URL('https://a.test:8443/x'); var r = []; v.host = 'b.test'; r.push(v.host); v.host = 'c.test:'; r.push(v.host); v.host = 'd.test:9000'; r.push(v.host); v.host = 'e.test:443'; r.push(v.host); v.host = '[::1]'; r.push(v.host); r.join(' ')" "b.test:8443 c.test:8443 d.test:9000 e.test [::1]"
     "try { new URL('nope') } catch (e) { e.constructor.name + URL.canParse('nope') + URL.canParse('a', 'http://x/') }" "TypeErrorfalsetrue"
     "var p = new URLSearchParams({a: '1', b: 'あ'}); p.set('a', '2'); p.delete('zz'); [...p].join('|') + p.toString()" "a,2|b,あa=2&b=%E3%81%82"
     "new TextDecoder().decode(new TextEncoder().encode('日本語'))" "日本語"
