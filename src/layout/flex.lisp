@@ -63,12 +63,6 @@ percentage height."
   (or (eql a b)
       (and (realp a) (realp b) (< (abs (- a b)) 0.005d0))))
 
-(defun replaced-ratio (box)
-  "The aspect ratio (width / height) of the replaced BOX, or NIL."
-  (or (nth-value 2 (replaced-natural-size box))
-      (let ((ratio (aspect-ratio-number (sref (box-style box) +aspect-ratio+))))
-        (and (realp ratio) (plusp ratio) ratio))))
-
 (defun replaced-box-p (box)
   (member (box-kind box) '(:replaced :inline-replaced)))
 

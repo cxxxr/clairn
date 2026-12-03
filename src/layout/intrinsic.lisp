@@ -343,13 +343,29 @@ ratio, and a natural size of 0 in the contained axes."
     (and (= (length tokens) 1) (token-number-p (svref tokens 0))
          (coerce (cdr (svref tokens 0)) 'double-float))))
 
+(defun specified-ratio-p (style)
+  "True when the aspect-ratio of STYLE is a ratio without auto: it is the
+ratio of a replaced box, in place of its natural one (CSS Sizing 4, 7.1)."
+  (let ((value (sref style +aspect-ratio+)))
+    (and (consp value) (not (eq (first value) :auto)))))
+
+(defun replaced-ratio (box)
+  "The aspect ratio (width / height) of the replaced BOX, or NIL: that of
+aspect-ratio when it has no auto, else its natural one, else that of
+aspect-ratio (auto <ratio>)."
+  (let* ((style (box-style box))
+         (value (aspect-ratio-number (sref style +aspect-ratio+)))
+         (given (and (realp value) (plusp value) value)))
+    (if (and given (specified-ratio-p style))
+        given
+        (or (nth-value 2 (replaced-natural-size box)) given))))
+
 (defun replaced-intrinsic-width (box)
   (let* ((style (box-style box))
          (width (sref style +width+))
-         (height (sref style +height+))
-         (ratio-value (aspect-ratio-number (sref style +aspect-ratio+))))
-    (multiple-value-bind (nw nh ratio) (replaced-natural-size box)
-      (let ((ratio (or ratio (and (realp ratio-value) ratio-value))))
+         (height (sref style +height+)))
+    (multiple-value-bind (nw nh) (replaced-natural-size box)
+      (let ((ratio (replaced-ratio box)))
         (cond ((floatp width)
                (if (border-box-p style)
                    (max 0d0 (- width (horizontal-padding-border style)))
@@ -364,10 +380,9 @@ ratio, and a natural size of 0 in the contained axes."
          (h-edges (horizontal-edges box))
          (v-edges (vertical-edges box))
          (width-value (sref style +width+))
-         (height-value (sref style +height+))
-         (ratio-value (aspect-ratio-number (sref style +aspect-ratio+))))
-    (multiple-value-bind (nw nh ratio) (replaced-natural-size box)
-      (let ((ratio (or ratio (and (realp ratio-value) ratio-value)))
+         (height-value (sref style +height+)))
+    (multiple-value-bind (nw nh) (replaced-natural-size box)
+      (let ((ratio (replaced-ratio box))
             (width (and (not (keywordp width-value))
                         (content-size width-value cb-width h-edges style)))
             (height (and (not (keywordp height-value))
@@ -385,7 +400,9 @@ ratio, and a natural size of 0 in the contained axes."
               (t
                (setf width (or nw (and nh ratio (* nh ratio))
                                (and ratio (min 300d0 cb-width)) 300d0)
-                     height (or nh (and ratio (/ width ratio)) 150d0))
+                     ;; (a ratio given without auto: the height is the width's)
+                     height (or (and ratio (specified-ratio-p style) (/ width ratio))
+                                nh (and ratio (/ width ratio)) 150d0))
                ;; a natural size with only a ratio fills the available width
                (when (and (null nw) (null nh) ratio)
                  (setf width (max 0d0 (- cb-width h-edges (box-margin-left box)
