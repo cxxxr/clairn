@@ -257,6 +257,7 @@
                (:file "worker")
                (:file "cache")
                (:file "interaction")
+               (:file "navigation")
                (:file "editing")
                (:file "composition")
                (:file "canvas")
@@ -314,6 +315,7 @@
   :pathname "tests/browser/"
   :serial t
   :components ((:file "window")
+               (:file "navigation")
                (:file "stacking")
                (:file "canvas")
                (:file "svg-text")

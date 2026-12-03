@@ -181,7 +181,11 @@ its scripts run."
           (setf (getf (node-plist document) :creator-origin) (window-origin opener)
                 (getf (node-plist document) :creator-key) (window-origin-key opener)
                 (getf (node-plist document) :fallback-base)
-                (document-base (window-document opener)))))))
+                (document-base (window-document opener)))
+          ;; (the origin key cached before: the Navigation API's first
+          ;; entry asked for it when the window was made)
+          (remf (node-plist document) :origin-key)
+          (navigation-origin-changed window)))))
   (with-window (window)
     ;; window.opener: replaceable (a script may set it, or null to let go)
     (let ((global (window-js window)))

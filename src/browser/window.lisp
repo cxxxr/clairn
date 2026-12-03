@@ -43,7 +43,10 @@
   (partial-redraw nil)       ; true: the canvas keeps what BROWSER-DRAW drew last, nothing else draws on it
   (drawn nil)                ; what BROWSER-DRAW drew last (a DRAWN), when PARTIAL-REDRAW
   (space-key nil)            ; true: the last event was the space key (see BROWSER-PAGE-EVENT)
-  (context nil))             ; its clairn.script browsing context (window.open, window.name)
+  (context nil)              ; its clairn.script browsing context (window.open, window.name)
+  ;; the entries of the Navigation API of its documents (the tenth of each
+  ;; history entry: ENTRY-NAV)
+  (navigation (clairn.script:make-nav-history)))
 
 (defparameter *page-cache-limit* 3
   "How many pages that were left the back/forward cache keeps (Chrome: 6).")
@@ -51,6 +54,19 @@
 (defvar *cache-left-page* t
   "False while a navigation replaces the current entry: the page left has
 no entry to come back to.")
+
+(defun entry-nav (entry)
+  "The NAV-ENTRY (Navigation API) of the history ENTRY of the page, or NIL."
+  (nth 9 entry))
+
+(defun (setf entry-nav) (nav entry)
+  (loop while (< (length entry) 10)
+        do (setf (cdr (last entry)) (list nil)))
+  (setf (nth 9 entry) nav))
+
+(defun page-nav (page)
+  "The current NAV-ENTRY of the document of PAGE, or NIL."
+  (and page (page-window page) (clairn.script:window-nav-entry (page-window page))))
 
 (defun browser-url (browser)
   (let ((page (browser-page browser)))
@@ -245,6 +261,14 @@ position changed."
                                       (append (browser-pending browser) (list delta)))
                                 (setf (browser-pending browser) (list :go delta)))
                             (clairn.platform:schedule-tick 0))
+              ;; navigation.traverseTo(): to the entry NAV of the page or
+              ;; of a frame (false when there is none)
+              :history-go-to (lambda (nav)
+                               (let ((index (nav-entry-index browser page nav)))
+                                 (when index
+                                   (funcall (getf (page-hooks page) :history-go)
+                                            (- index (browser-index browser)))
+                                   t)))
               ;; a frame of the page got a file to save
               :download (lambda (response suggested)
                           (request-download browser response suggested))
@@ -273,8 +297,35 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
                        (eq (fourth (aref history index)) page))
               (frame-entry-at browser page nil index path))))))
 
-(defun history-push-state (browser page url replace state)
-  "pushState, replaceState or a new fragment: the URL changes, the document stays."
+(defun nav-entry-index (browser page nav)
+  "The index of the history entry of PAGE where it (or a frame) is at the
+NAV-ENTRY NAV, nearest the current one; NIL when there is none."
+  (let ((history (browser-history browser))
+        (index (browser-index browser))
+        (best nil))
+    (when nav
+      (loop for i from 0 below (length history)
+            for entry = (aref history i)
+            do (when (and (eq (fourth entry) page)
+                          (if (seventh entry)
+                              (eq (sixth (seventh entry)) nav)
+                              (eq (entry-nav entry) nav)))
+                 (when (or (null best) (< (abs (- i index)) (abs (- best index))))
+                   (setf best i))))
+      ;; the entry where a frame was before it added its first
+      (unless best
+        (let ((initial (find nav (getf (page-data page) :frame-initial) :key #'sixth)))
+          (when initial
+            (loop for i from 0 below (length history)
+                  for step = (seventh (aref history i))
+                  do (when (and step (eq (fourth (aref history i)) page)
+                                (frame-step-p step (first initial) (fifth initial)))
+                       (return (setf best (1- i)))))))))
+    best))
+
+(defun history-push-state (browser page url replace state &optional (nav (page-nav page)))
+  "pushState, replaceState or a new fragment: the URL changes, the document
+stays.  NAV: the NAV-ENTRY of the entry."
   (let ((history (browser-history browser))
         (parsed (clairn.url:parse-url url)))
     (when parsed (setf (page-url page) parsed))
@@ -285,13 +336,15 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
                  for i from top below (length history)
                  for entry = (aref history i)
                  while (or (= i top) (and (seventh entry) (eq (fourth entry) page)))
-                 do (setf (first entry) url (third entry) state (fourth entry) page)))
+                 do (setf (first entry) url (third entry) state (fourth entry) page
+                          (entry-nav entry) nav)))
           (t
            (remember-scroll browser)
            (setf (fill-pointer history) (1+ (browser-index browser)))
-           (vector-push-extend (list url (browser-scroll-y browser) state page
-                                     (browser-scroll-x browser) nil)
-                               history)
+           (let ((entry (list url (browser-scroll-y browser) state page
+                              (browser-scroll-x browser) nil)))
+             (setf (entry-nav entry) nav)
+             (vector-push-extend entry history))
            (setf (browser-index browser) (1- (length history)))
            (trim-page-cache browser)))
     (note-url-changed browser)))
@@ -307,8 +360,8 @@ shown loaded, applied now that the page has its history entry."
             (frame-changes (getf (page-data page) :load-frame-history)))
         (remf (page-data page) :load-history)
         (remf (page-data page) :load-frame-history)
-        (loop for (url replace state) in changes
-              do (history-push-state browser page url replace state))
+        (loop for (url replace state nav) in changes
+              do (history-push-state browser page url replace state nav))
         ;; (and the entries of its frames)
         (dolist (arguments frame-changes)
           (apply #'frame-history-step browser page arguments))))))
@@ -399,10 +452,12 @@ or the one before the entries that frames added."
           do (decf index))
     index))
 
-(defun frame-history-step (browser page element url replace state key old-url old-state old-key)
+(defun frame-history-step (browser page element url replace state key old-url old-state old-key
+                           &optional new-nav old-nav)
   "A frame of PAGE (the iframe ELEMENT) added an entry URL, STATE of its
 document KEY, or replaced its entry with it (REPLACE).  OLD-URL, OLD-STATE
-and OLD-KEY: the frame's entry before."
+and OLD-KEY: the frame's entry before.  NEW-NAV and OLD-NAV: their
+NAV-ENTRY (Navigation API)."
   (let* ((history (browser-history browser))
          (index (browser-index browser))
          (current (and (<= 0 index (1- (length history))) (aref history index)))
@@ -415,27 +470,31 @@ and OLD-KEY: the frame's entry before."
                            while (eq (fourth entry) page)
                            do (when (frame-step-p (seventh entry) element path)
                                 (return (seventh entry))))))
-           (cond (step (setf (rest step) (list url state key path)))
+           (cond (step (setf (rest step) (list url state key path new-nav)))
                  (t (let ((initial (find-if (lambda (s) (frame-step-p s element path))
                                             (getf (page-data page) :frame-initial))))
-                      (when initial (setf (rest initial) (list url state key path))))))))
+                      (when initial
+                        (setf (rest initial) (list url state key path new-nav))))))))
         (t
          (unless (find-if (lambda (s) (frame-step-p s element path))
                           (getf (page-data page) :frame-initial))
-           (push (list element old-url old-state old-key path)
+           (push (list element old-url old-state old-key path old-nav)
                  (getf (page-data page) :frame-initial)))
          (remember-scroll browser)
          (setf (fill-pointer history) (1+ index))
-         (vector-push-extend (list (first current) (second current) (third current) page
-                                   (fifth current) nil (list element url state key path))
-                             history)
+         ;; (the entries of the page after it are gone)
+         (clairn.script:navigation-prune-forward (browser-navigation browser))
+         (let ((entry (list (first current) (second current) (third current) page
+                            (fifth current) nil (list element url state key path new-nav))))
+           (setf (entry-nav entry) (entry-nav current))
+           (vector-push-extend entry history))
          (setf (browser-index browser) (1- (length history)))
          (trim-page-cache browser))))))
 
 (defun frame-entry-at (browser page element index
                        &optional (path (and element (clairn.script:frame-path element))))
-  "(url state key): the entry of the frame ELEMENT (or the one at PATH) of
-PAGE at the entry INDEX."
+  "(url state key nav): the entry of the frame ELEMENT (or the one at PATH)
+of PAGE at the entry INDEX."
   (let* ((history (browser-history browser))
          (step (or (loop for i from index downto 0
                          for entry = (aref history i)
@@ -444,7 +503,7 @@ PAGE at the entry INDEX."
                               (return (seventh entry))))
                    (find-if (lambda (s) (frame-step-p s element path))
                             (getf (page-data page) :frame-initial)))))
-    (and step (subseq (rest step) 0 3))))
+    (and step (list (second step) (third step) (fourth step) (sixth step)))))
 
 (defun frame-restore-table (browser index same-p)
   "((path url state key) ...): the entries of the frames at the entry INDEX,
@@ -478,8 +537,8 @@ since is found where it is: its path.)"
                           (first step)))
              (entry (frame-entry-at browser page element to path)))
         (when entry
-          (destructuring-bind (url state key) entry
-            (clairn.script:traverse-frame element url state key)))))))
+          (destructuring-bind (url state key &optional nav) entry
+            (clairn.script:traverse-frame element url state key nav)))))))
 
 ;;; ---- the back/forward cache
 ;;;
@@ -592,6 +651,7 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
           (window (page-window page)))
       (when parsed (setf (page-url page) parsed))
       (when window
+        (clairn.script:navigation-restored window (entry-nav entry))
         (clairn.script:thaw-window window)
         (unless (eq entry (getf (page-data page) :cached-entry))
           ;; another entry of the document than the one that was left
@@ -599,7 +659,7 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
                                 (browser-history browser))))
             (when (or (null from)
                       (/= (top-entry-index browser from) (top-entry-index browser index)))
-              (clairn.script:notify-popstate window (first entry) (third entry))
+              (clairn.script:notify-popstate window (first entry) (third entry) (entry-nav entry))
               (set-scroll browser (second entry) (or (fifth entry) 0d0)))
             (when from (traverse-frames browser page from index)))))
       (remf (page-data page) :cached-entry))
@@ -718,12 +778,18 @@ of the page that navigates)."
   (when (let* ((index (browser-index browser))
                (new (if (and replace (>= index 0)) index (1+ index)))
                (*load-history-position* (cons (1+ new) new))
-               (*cache-left-page* (not (and replace (>= index 0)))))
+               (*cache-left-page* (not (and replace (>= index 0))))
+               (clairn.script:*navigation-load*
+                 (list (browser-navigation browser)
+                       (cond ((getf request :reload) :reload)
+                             ((and replace (>= index 0)) :replace)
+                             (t :push)))))
           (apply #'browser-load browser url-string nil
                  (loop for (k v) on request by #'cddr
                        unless (eq k :replace) append (list k v))))
     (let ((history (browser-history browser))
           (entry (list (browser-url browser) 0d0 nil (browser-page browser) 0d0 nil)))
+      (setf (entry-nav entry) (page-nav (browser-page browser)))
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t
@@ -744,13 +810,19 @@ of the page that navigates)."
         (cond
           ((and page (page-window page) (eq (fourth entry) page))
            ;; an entry of the document that is shown: the scripts are told
-           (let ((from (browser-index browser)))
+           (let ((from (browser-index browser))
+                 (old-url (page-url page)))
              (setf (browser-index browser) index)
              ;; (not when only the entries of frames differ)
              (when (/= (top-entry-index browser from) (top-entry-index browser index))
                (let ((parsed (clairn.url:parse-url (first entry))))
                  (when parsed (setf (page-url page) parsed)))
-               (clairn.script:notify-popstate (page-window page) (first entry) (third entry))
+               (unless (clairn.script:notify-popstate (page-window page) (first entry) (third entry)
+                                                      (entry-nav entry))
+                 ;; the navigate event canceled it: the page stays
+                 (setf (browser-index browser) from
+                       (page-url page) old-url)
+                 (return-from browser-go nil))
                (note-url-changed browser)
                ;; scroll restoration "auto": as Chrome, an entry with a fragment
                ;; whose target is there goes to the target; otherwise to where the
@@ -763,8 +835,16 @@ of the page that navigates)."
              (traverse-frames browser page from index))
            t)
           ((and (fourth entry) (member (fourth entry) (browser-cached browser)))
+           (when (and page (page-window page))
+             (clairn.script:navigation-traverse-away (page-window page) (entry-nav entry)))
            (restore-cached-page browser index))
           ((let ((*load-history-position* (cons (length history) index))
+                 (clairn.script:*navigation-load*
+                   (progn
+                     (when (and page (page-window page))
+                       (clairn.script:navigation-traverse-away (page-window page)
+                                                               (entry-nav entry)))
+                     (list (browser-navigation browser) :traverse (entry-nav entry))))
                  (*restore-form-state* (sixth entry))
                  ;; (its frames go to their entries)
                  (*frame-restore* (frame-restore-table
@@ -773,6 +853,13 @@ of the page that navigates)."
                            :referrer (entry-referrer entry) :history t))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
+           (let ((nav (page-nav (browser-page browser)))
+                 (old (entry-nav entry)))
+             ;; (the entries that had the document left are of this one)
+             (when nav
+               (loop for e across history
+                     do (when (or (eq e entry) (and old (eq (entry-nav e) old)))
+                          (setf (entry-nav e) nav)))))
            (when (fifth entry)
              (set-scroll browser (browser-scroll-y browser) (fifth entry)))
            (trim-page-cache browser)
@@ -815,7 +902,9 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
           (clairn.script:destroy-window (page-window old)))
         (setf (browser-page browser) nil)
         (let* ((loaded (let ((*load-history-position*
-                               (cons (max 1 (length history)) (max 0 index))))
+                               (cons (max 1 (length history)) (max 0 index)))
+                             (clairn.script:*navigation-load*
+                               (list (browser-navigation browser) :reload)))
                          (browser-load browser url scroll
                                        :referrer (page-navigation-referrer old)
                                        :reload t)))

@@ -62,7 +62,10 @@
    #:host #:make-host #:host-p
    #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric
    #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
-   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:host-frame-entry #:traverse-frame #:frame-path #:frame-at-path #:restore-frame-entries
+   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:host-frame-entry #:host-history-go-to #:traverse-frame #:frame-path #:frame-at-path #:restore-frame-entries
+   ;; the Navigation API (navigation.lisp)
+   #:make-nav-history #:*navigation-load* #:navigation-init #:window-nav-entry #:window-nav-history
+   #:navigation-traverse #:navigation-traverse-away #:navigation-restored #:navigation-prune-forward
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
    #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-removed #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
@@ -203,14 +206,20 @@ nothing, so that a window works without a browser."
   ;; (url-string replace state) : pushState / replaceState / a fragment changed the URL
   (history-push (lambda (url replace state) (declare (ignore url replace state))))
   (history-go (lambda (delta) (declare (ignore delta))))
+  ;; (nav-entry) -> true when the session history goes to the entry
+  ;; NAV-ENTRY (navigation.traverseTo()); NIL: by its distance (HISTORY-GO)
+  (history-go-to nil)
   (history-length (lambda () 1))
   ;; (iframe-element url-string replace state key old-url old-state old-key) :
   ;; a frame (of any depth) pushed or replaced an entry of the joint session
   ;; history: pushState, a fragment, a navigation to another document.  KEY
   ;; names the document of the entry (FRAME-DOCUMENT-KEY); the OLD- ones are
   ;; the frame's entry before (TRAVERSE-FRAME takes them back)
-  (frame-history (lambda (element url replace state key old-url old-state old-key)
-                   (declare (ignore element url replace state key old-url old-state old-key))))
+  ;; NEW-NAV and OLD-NAV: the NAV-ENTRY of the frame's entry and the one before
+  (frame-history (lambda (element url replace state key old-url old-state old-key
+                          &optional new-nav old-nav)
+                   (declare (ignore element url replace state key old-url old-state old-key
+                                    new-nav old-nav))))
   ;; (path) -> (url-string state key) or NIL: the entry of the session
   ;; history that the frame at PATH (FRAME-PATH) goes to as it is made
   ;; again, while the page or a frame loads the document of an entry

@@ -1906,9 +1906,13 @@ smooth scroll (a page that no window runs scripts in)."
                            (funcall f url replace state)
                            ;; while the page loads it has no history entry
                            ;; yet: the window adds these to it (ADOPT-LOAD-HISTORY)
+                           ;; (with the entry of the Navigation API it made)
                            (setf (getf (page-data page) :load-history)
                                  (append (getf (page-data page) :load-history)
-                                         (list (list url replace state)))))))
+                                         (list (list url replace state
+                                                     (and (page-window page)
+                                                          (clairn.script:window-nav-entry
+                                                           (page-window page))))))))))
      :history-go (lambda (delta)
                    (let ((f (hook :history-go)))
                      (if f
@@ -1917,6 +1921,9 @@ smooth scroll (a page that no window runs scripts in)."
                          ;; goes there once the page has its entries)
                          (unless (getf (page-data page) :pending-go)
                            (setf (getf (page-data page) :pending-go) delta)))))
+     :history-go-to (lambda (nav)
+                      (let ((f (hook :history-go-to)))
+                        (and f (funcall f nav))))
      :history-length (lambda () (page-history-length page))
      :frame-history (lambda (&rest arguments)
                       (let ((f (hook :frame-history)))
@@ -2237,6 +2244,11 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn.script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        ;; its entry of the Navigation API (the browser keeps the entries:
+        ;; *NAVIGATION-LOAD*)
+        (destructuring-bind (&optional history kind target)
+            (shiftf clairn.script:*navigation-load* nil)
+          (clairn.script:navigation-init window history kind target))
         (note-client-window document window)
         (when *frame-restore*
           (clairn.script:restore-frame-entries window))

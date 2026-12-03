@@ -230,6 +230,17 @@ its own); false when it goes over the limit, and it is ignored."
                (console-output :warn "Throttling navigation to prevent the browser from hanging.")))
            nil))))
 
+;;; (the Navigation API: navigation.lisp)
+(defvar *navigation-load* nil
+  "While the browser loads the document of a top-level navigable:
+\(history kind target), the NAV-HISTORY of the navigable, how the document
+goes into it (:push, :replace, :reload or :traverse) and, for :traverse,
+the NAV-ENTRY it goes to.  NIL: a new navigable.")
+
+(defvar *navigation-api-state* :none
+  "While navigation.navigate() or reload() navigates: the state it gives
+the new entry, in a list.  :NONE: none (another navigation).")
+
 (defun navigate-to (string &key replace download)
   "location.href = STRING and the like.  DOWNLOAD: the download attribute of
 the link followed (the file is saved, the document stays)."
@@ -244,26 +255,53 @@ the link followed (the file is saved, the document stays)."
       ((string= (clairn.url:url-scheme url) "javascript")
        (navigate-to-javascript-url window resolved))
       (download
-       (funcall (host-navigate (window-host window)) resolved :download download))
+       (unless (eq (navigation-fire-for window :push resolved :download (js-string download))
+                   :cancel)
+         (funcall (host-navigate (window-host window)) resolved :download download)))
       ((same-document-url-p url)
-       (let ((old (current-url-string)))
-         (unless (string= old resolved)
-           (set-current-url resolved)
-           ;; (before scrolling: the history keeps where the old entry was scrolled to)
-           (funcall (host-history-push (window-host window)) resolved replace :null)
-           ;; as Chrome (HTML, "update document for history step
-           ;; application"): the new entry has no state, and popstate fires
-           ;; at once, before the scroll; hashchange from a task
-           (setf (wdata :history-state window) :null)
-           (fire-event window "popstate" :iface "PopStateEvent" :fields (list "state" :null)))
-         (scroll-to-fragment (clairn.url:url-fragment url))
-         (unless (string= old resolved)
-           (queue-task
-            (lambda ()
-              (fire-event *window* "hashchange" :iface "HashChangeEvent"
-                          :fields (list "oldURL" (js-string old)
-                                        "newURL" (js-string resolved))))))))
-      (t (funcall (host-navigate (window-host window)) resolved :replace replace)))))
+       (let* ((old (current-url-string))
+              (same (string= old resolved))
+              (kind (if (or replace same) :replace :push)))
+         ;; the navigate event (Navigation API): it may cancel the
+         ;; navigation or take it over
+         (when (eq (navigation-fire-for window kind resolved :same-document t
+                                                             :hash-change (not same))
+                   :continue)
+           (cond (same (navigation-commit window :replace nil t))
+                 (t
+                  (set-current-url resolved)
+                  ;; as Chrome (HTML, "update document for history step
+                  ;; application"): the new entry has no state, and popstate
+                  ;; fires at once, before the scroll; hashchange from a task
+                  (setf (wdata :history-state window) :null)
+                  ;; (before scrolling: the history keeps where the old entry was scrolled to)
+                  (navigation-commit window kind
+                                     (lambda ()
+                                       (funcall (host-history-push (window-host window))
+                                                resolved replace :null))
+                                     t)
+                  (fire-event window "popstate" :iface "PopStateEvent"
+                                     :fields (list "state" :null))))
+           (scroll-to-fragment (clairn.url:url-fragment url))
+           (unless same
+             (queue-task
+              (lambda ()
+                (fire-event *window* "hashchange" :iface "HashChangeEvent"
+                            :fields (list "oldURL" (js-string old)
+                                          "newURL" (js-string resolved)))))))))
+      (t
+       (when (eq (navigation-fire-for window (if replace :replace :push) resolved) :continue)
+         (navigation-pending-state window)
+         (funcall (host-navigate (window-host window)) resolved :replace replace))))))
+
+(defun navigation-fire-for (window kind url &rest keys)
+  "NAVIGATION-FIRE for a navigation of WINDOW that a script or the user
+started: none when the document that started it is of another origin."
+  (let ((source (or *entry-window* *calling-window*)))
+    (if (and source (not (eq source window))
+             (not (equal (window-origin-key source) (window-origin-key window))))
+        :continue
+        (apply #'navigation-fire window kind url keys))))
 
 (defun location-ancestor-origins (window)
   "location.ancestorOrigins of WINDOW: a DOMStringList, the same each time;
@@ -306,8 +344,7 @@ browsing context does nothing.)"
   (:get "ancestorOrigins" :any (w) (location-ancestor-origins w))
   (:method "assign" :void (w (url :str)) (location-navigate url))
   (:method "replace" :void (w (url :str)) (location-navigate url :replace t))
-  (:method "reload" :void (w)
-    (funcall (host-navigate (window-host w)) (current-url-string) :replace t :reload t))
+  (:method "reload" :void (w) (navigation-reload w))
   (:method "toString" :str (w) (current-url-string)))
 
 (loop for (name . part) in *url-parts*
@@ -361,8 +398,7 @@ browsing context does nothing.)"
   (:method "go" :void (w &optional (delta :int))
     (check-fully-active w)
     (cond ((not (navigation-allowed-p w)))
-          ((zerop delta)
-           (funcall (host-navigate (window-host w)) (current-url-string) :replace t :reload t))
+          ((zerop delta) (navigation-reload w))
           (t (funcall (host-history-go (window-host w)) delta)))))
 
 (defun url-rewritable-p (document-url target)
@@ -397,10 +433,14 @@ fully active) throws."
       (dom-throw "SecurityError"
                  (format nil "A history state object with URL '~A' cannot be created in a document with URL '~A'."
                          new (current-url-string))))
-    (when (navigation-allowed-p window)
-      (setf (wdata :history-state window) state)
-      (set-current-url new)
-      (funcall (host-history-push (window-host window)) new replace state))))
+    (when (and (navigation-allowed-p window)
+               ;; the navigate event (Navigation API): it may cancel it, or
+               ;; take it over (then it is done)
+               (eq (navigation-fire window (if replace :replace :push) new
+                                    :same-document t :classic-state state)
+                   :continue))
+      (let ((*navigation-api-state* :none))
+        (navigation-url-update window new (if replace :replace :push) state)))))
 
 ;;; ---- storage
 ;;;
@@ -672,7 +712,10 @@ NIL for one that is not given."
     ;; (HTML: it aborts the parser of the document that loads; then
     ;; document.open does nothing.  The parser itself goes on here.)
     (when (and (window-parser w) (not (wdata :script-created w)))
-      (setf (wdata :parser-aborted w) t)))
+      (setf (wdata :parser-aborted w) t))
+    ;; (and the navigation that the navigate event is for: Navigation API)
+    (when (wdata :nav-history w)
+      (with-window (w) (call-helper "navStop"))))
   (:method "focus" :void (w) (focus-window-from-script w))
   (:method "blur" :void (w) nil)
   (:method "print" :void (w) nil)
@@ -1053,6 +1096,10 @@ replaces the window that the frame had."
           (host-history-go host) (lambda (delta)
                                    (unless (window-closed parent)
                                      (funcall (host-history-go (window-host parent)) delta)))
+          (host-history-go-to host) (lambda (nav)
+                                      (let ((go-to (host-history-go-to (window-host parent))))
+                                        (and go-to (not (window-closed parent))
+                                             (funcall go-to nav))))
           (host-frame-history host) (lambda (&rest arguments)
                                       (unless (window-closed parent)
                                         (apply (host-frame-history (window-host parent))
@@ -1082,9 +1129,20 @@ replaces the window that the frame had."
                    ;; (its frames go to their entries too: FRAME-ENTRY-TO-RESTORE)
                    (wdata :history-restoring window) t))
             (t (setf (getf (node-plist element) :frame-key) (list :document))))
+      ;; its entry of the Navigation API (the navigable is the iframe)
+      (let ((kind (getf (node-plist element) :nav-load))
+            (target (and traversal
+                         (= (third traversal) (getf (node-plist element) :frame-generation 0))
+                         (fourth traversal))))
+        (remf (node-plist element) :nav-load)
+        (setf (getf (node-plist element) :nav-history)
+              (navigation-init window (getf (node-plist element) :nav-history)
+                               (if (and (eq kind :traverse) (null target)) :replace kind)
+                               target)))
       (setf (wdata :frame-entry window)
             (list (clairn.url:url-string (document-url document))
-                  (or (wdata :history-state window) :null)))
+                  (or (wdata :history-state window) :null)
+                  (window-nav-entry window)))
       (funcall (host-window-created host) window)
       (sync-frame-properties parent)
       window)))
@@ -1168,7 +1226,9 @@ list of (serialized origin . origin key), from the parent up."
         (setf (document-url document) (clairn.url:parse-url "about:blank")
               (getf (node-plist document) :fallback-base) (document-base (window-document *window*))
               (getf (node-plist document) :creator-origin) (window-origin *window*)
-              (getf (node-plist document) :creator-key) (window-origin-key *window*))
+              (getf (node-plist document) :creator-key) (window-origin-key *window*)
+              ;; (the initial about:blank: the Navigation API leaves it out)
+              (getf (node-plist document) :initial-about-blank) t)
         (let ((window (make-frame-window element document)))
           (setf (window-ready-state window) "complete")
           window))))
@@ -1178,10 +1238,12 @@ list of (serialized origin . origin key), from the parent up."
 one: the joint session history is told, with the entry before."
   (let* ((element (wdata :frame-element window))
          (old (or (wdata :frame-entry window) (list url :null)))
-         (key (getf (node-plist element) :frame-key)))
-    (setf (wdata :frame-entry window) (list url state))
+         (key (getf (node-plist element) :frame-key))
+         (nav (window-nav-entry window)))
+    (setf (wdata :frame-entry window) (list url state nav))
     (funcall (host-frame-history (window-host window))
-             element url replace state key (first old) (second old) key)))
+             element url replace state key (first old) (second old) key
+             nav (third old))))
 
 (defun frame-navigation-history (element history)
   "How the navigation of the iframe ELEMENT to a new document, which starts
@@ -1211,6 +1273,7 @@ document of CONTENT-TYPE, for the XML parser."
          (old (getf (node-plist element) :content-window))
          (old-entry (and old (wdata :frame-entry old)))
          (old-key (getf (node-plist element) :frame-key))
+         (old-nav (and old (window-nav-entry old)))
          (document (make-document :url url :content-type (or content-type "text/html")))
          (window (progn
                    ;; (a JSON document is in no-quirks mode, as Chrome's; so is
@@ -1229,7 +1292,8 @@ document of CONTENT-TYPE, for the XML parser."
       (funcall (host-frame-history (window-host parent))
                element (clairn.url:url-string url) (eq history :replace) :null
                (getf (node-plist element) :frame-key)
-               (first old-entry) (second old-entry) old-key))
+               (first old-entry) (second old-entry) old-key
+               (window-nav-entry window) old-nav))
     (handler-case (load-document-with-scripts window html :xml (and xml content-type))
       (js-condition (c) (report-js-condition c)))
     window))
@@ -1322,6 +1386,13 @@ a plist, :method, :body and :content-type of a form submission, :reload
          (history (frame-navigation-history element history))
          (generation (progn (snapshot-frame-referrer-policy element)
                             (incf (getf (node-plist element) :frame-generation 0)))))
+    ;; how the document goes into the entries of the Navigation API
+    ;; (NAVIGATION-INIT, as the frame's window is made)
+    (setf (getf (node-plist element) :nav-load)
+          (cond ((getf request :traverse) :traverse)
+                ((getf request :reload) :reload)
+                ((eq history :push) :push)
+                (t :replace)))
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))
        (let ((document (build-html-document nil)))
@@ -1329,6 +1400,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
                (getf (node-plist document) :creator-origin) (window-origin parent)
                (getf (node-plist document) :creator-key) (window-origin-key parent))
+         (when initial (setf (getf (node-plist document) :initial-about-blank) t))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
        (if initial
            (fire-frame-load element)
@@ -1463,7 +1535,8 @@ it, or reloaded it), each frame goes to its entry as it was."
           (src (get-attribute element "src"))
           (restore (and initial (frame-entry-to-restore element))))
       (when (and restore (string/= (first restore) "about:srcdoc"))
-        (destructuring-bind (url state key) restore
+        (destructuring-bind (url state key &optional nav) restore
+          (declare (ignore nav))
           ;; (LOAD-FRAME-URL counts the generation up by one)
           (setf (getf (node-plist element) :frame-traversal)
                 (list key state (1+ (getf (node-plist element) :frame-generation 0))))
@@ -1506,21 +1579,24 @@ loads what its src asked for."
     (when (and load (in-main-document-p element))
       (apply #'load-frame-url element load))))
 
-(defun traverse-frame (element url state key)
+(defun traverse-frame (element url state key &optional nav)
   "The user went back or forward to the entry URL, STATE of the iframe
-ELEMENT, whose document KEY names: within the document the frame shows, its
+ELEMENT, whose document KEY names (NAV: its NAV-ENTRY): within the document the frame shows, its
 scripts are told (popstate); otherwise the frame loads URL as the entry's
 document, with its state.  Nothing when the frame is gone."
   (let* ((window (getf (node-plist element) :content-window))
          (parent (and window (wdata :parent-window window))))
     (when (and window parent (not (window-closed parent)) (not (window-closed window)))
       (cond ((eq key (getf (node-plist element) :frame-key))
-             (setf (wdata :frame-entry window) (list url state))
-             (notify-popstate window url state))
+             (let ((old (wdata :frame-entry window)))
+               (setf (wdata :frame-entry window) (list url state nav))
+               (unless (notify-popstate window url state nav)
+                 (setf (wdata :frame-entry window) old))))
             (t
              ;; (LOAD-FRAME-URL counts the generation up by one)
              (setf (getf (node-plist element) :frame-traversal)
-                   (list key state (1+ (getf (node-plist element) :frame-generation 0))))
+                   (list key state (1+ (getf (node-plist element) :frame-generation 0)) nav))
+             (navigation-traverse-away window nav)
              (with-window (parent) (load-frame-url element url nil nil '(:traverse t))))))))
 
 (defun frame-connected (element)
