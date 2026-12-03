@@ -4286,7 +4286,15 @@
     const potentiallyPlaying = (e, s) => !s.paused && !endedPlayback(e, s) && s.ready >= 3 && !s.seeking;
     const endedPlayback = (e, s) => s.ready >= 1 && isFinite(s.duration) && s.rate >= 0 &&
       position(s) >= s.duration && !e.hasAttribute("loop");
-    const show = (e, s) => $host.mediaShow(e, position(s), s.showPoster);
+    // (the size of the video changes where a key frame of another size
+    // starts: videoWidth and videoHeight follow, and resize fires)
+    const show = (e, s) => {
+      const size = $host.mediaShow(e, position(s), s.showPoster);
+      if (size && s.hasVideo && s.ready >= 1 && (size[0] !== s.width || size[1] !== s.height)) {
+        s.width = size[0]; s.height = size[1];
+        if (e.localName === "video") queueEvent(e, s, "resize");
+      }
+    };
     const stopClock = (s) => {
       if (s.clockAt !== null) {
         s.time = position(s);

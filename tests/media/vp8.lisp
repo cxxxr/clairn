@@ -104,6 +104,28 @@
     (is-equal 30 (length sums))
     (is-equal *vp8-chrome-sums* sums)))
 
+(deftest vp8-key-frame-sizes
+  ;; the size a key frame says, without decoding it; NIL for inter frames
+  (let* ((octets (read-file-octets "tests/data/media/vp8-170x126.ivf"))
+         (frames (ivf-frames octets)))
+    (is-equal '(170 126)
+              (multiple-value-list
+               (clairn.media:vp8-key-frame-size octets :start (car (first frames))
+                                                       :end (cdr (first frames)))))
+    (is (null (clairn.media:vp8-key-frame-size octets :start (car (second frames))
+                                                      :end (cdr (second frames)))))))
+
+(deftest vp8-frame-size-limit
+  ;; a key frame that says 16383x16383 is an error before anything is
+  ;; allocated for it
+  (let* ((octets (read-file-octets "tests/data/media/vp8-170x126.ivf"))
+         (frame (first (ivf-frames octets)))
+         (data (subseq octets (car frame) (cdr frame))))
+    (setf (aref data 6) #xFF (aref data 7) #x3F (aref data 8) #xFF (aref data 9) #x3F)
+    (is (> (* 16383 16383) clairn.media:+vp8-max-pixels+))
+    (is (handler-case (progn (clairn.media:vp8-decode-frame (clairn.media:make-vp8-decoder) data) nil)
+          (clairn/media/vp8:vp8-error (e) (search "too large" (princ-to-string e)))))))
+
 (deftest vp8-bad-data
   (flet ((fails-p (octets)
            (handler-case (progn (clairn.media:vp8-decode-frame (clairn.media:make-vp8-decoder) octets)
