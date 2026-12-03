@@ -1654,6 +1654,18 @@ scrollIntoView() aligns (CSSOM View): :start, :end, :center, :nearest."
               start)
              (t (- end view-size)))))))
 
+(defun physical-alignments (node block inline)
+  "The alignments across and down, for scrollIntoView(), of the BLOCK and
+INLINE ones in the scroll container (or root element) NODE: in a vertical
+writing mode the block axis is across, from the right in vertical-rl."
+  (let* ((style (and node (clairn.dom:element-p node) (clairn.dom:element-style node)))
+         (mode (and style (svref style clairn.css:+writing-mode+))))
+    (cond ((not (and mode (clairn.css:vertical-writing-mode-p mode)))
+           (values inline block))
+          ((member mode '(:vertical-lr :sideways-lr))
+           (values block inline))
+          (t (values (case block (:start :end) (:end :start) (t block)) inline)))))
+
 (defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to
                                           (behavior :instant) rect smooth-to)
   "Scroll the scroll containers around ELEMENT and the page so that it is
@@ -1707,11 +1719,12 @@ smooth scroll (a page that no window runs scripts in)."
                  ;; to show X Y W H with the margins, as the scroll-padding of NODE
                  (multiple-value-bind (pt pr pb pl)
                      (clairn.layout:element-scroll-paddings node vw vh)
-                   (let ((nx (scroll-alignment-position (- x ml) (+ w ml mr) (+ vx pl)
-                                                        (max 0d0 (- vw pl pr)) inline))
-                         (ny (scroll-alignment-position (- y mt) (+ h mt mb) (+ vy pt)
-                                                        (max 0d0 (- vh pt pb)) block)))
-                     (values (and nx (- nx pl)) (and ny (- ny pt)))))))
+                   (multiple-value-bind (across down) (physical-alignments node block inline)
+                     (let ((nx (scroll-alignment-position (- x ml) (+ w ml mr) (+ vx pl)
+                                                          (max 0d0 (- vw pl pr)) across))
+                           (ny (scroll-alignment-position (- y mt) (+ h mt mb) (+ vy pt)
+                                                          (max 0d0 (- vh pt pb)) down)))
+                       (values (and nx (- nx pl)) (and ny (- ny pt))))))))
           ;; (those that its chain of containing blocks goes through)
           (dolist (c (rest (clairn.layout:containing-block-chain box)))
             (when (clairn.layout:box-scrollable-p c)
@@ -1744,7 +1757,10 @@ smooth scroll (a page that no window runs scripts in)."
                          (clairn.dom:document-element (page-document page)))
                 (when (or nx ny)
                   (let ((f (or scroll-to (page-hook page :scroll-to)))
-                        (sx (max 0d0 (or nx (page-scroll-x page))))
+                        (sx (max (if (page-boxes page)
+                                     (clairn.layout:viewport-min-scroll-x (page-boxes page))
+                                     0d0)
+                                 (or nx (page-scroll-x page))))
                         (sy (max 0d0 (or ny (page-scroll-y page)))))
                     (setf final-x sx final-y sy)
                     (cond ((clairn.script:smooth-behavior-p
@@ -1808,7 +1824,8 @@ smooth scroll (a page that no window runs scripts in)."
      :scroll-position (lambda ()
                         ;; (scrolled down, a new layout may move the scroll:
                         ;; scroll anchoring)
-                        (when (plusp (page-scroll-y page)) (page-flush page))
+                        (when (or (plusp (page-scroll-y page)) (/= 0 (page-scroll-x page)))
+                          (page-flush page))
                         (values (page-scroll-x page) (page-scroll-y page)))
      :scroll-to (lambda (x y)
                   (let ((f (hook :scroll-to)))
@@ -2120,10 +2137,12 @@ as its document goes, and fire scroll at it (as the top-level page does: SET-SCR
   (unless (page-boxes page) (page-flush page))
   (let* ((boxes (page-boxes page))
          (old-x (page-scroll-x page)) (old-y (page-scroll-y page))
-         (nx (max 0d0 (if boxes
-                          (min (coerce x 'double-float)
-                               (- (clairn.layout:box-scroll-width boxes) (page-width page)))
-                          (coerce x 'double-float))))
+         (min-x (if boxes (clairn.layout:viewport-min-scroll-x boxes) 0d0))
+         (nx (max min-x (if boxes
+                            (min (coerce x 'double-float)
+                                 (+ min-x (- (clairn.layout:box-scroll-width boxes)
+                                             (page-width page))))
+                            (coerce x 'double-float))))
          (ny (max 0d0 (if boxes
                           (min (coerce y 'double-float)
                                (- (clairn.layout:box-scroll-height boxes) (page-height page)))

@@ -143,8 +143,14 @@ that BROWSER has."
   (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
     (if boxes (clairn.layout:box-scroll-width boxes) 0d0)))
 
+(defun min-scroll-x (browser)
+  "Where the page is scrolled across at its left edge: 0, or negative when
+it grows to the left (the root element is vertical-rl)."
+  (let ((boxes (and (browser-page browser) (page-boxes (browser-page browser)))))
+    (if boxes (clairn.layout:viewport-min-scroll-x boxes) 0d0)))
+
 (defun max-scroll-x (browser)
-  (max 0d0 (- (content-width browser) (view-width browser))))
+  (+ (min-scroll-x browser) (max 0d0 (- (content-width browser) (view-width browser)))))
 
 (defun user-scroll-x (browser dx)
   "Where the user scrolls the page across by DX: nowhere when the overflow
@@ -158,7 +164,7 @@ of the viewport is hidden across (scripts still can)."
   "Scroll the page to Y (and X), as far as it goes.  True when the scroll
 position changed."
   (let ((new (max 0d0 (min (max-scroll browser) (coerce y 'double-float))))
-        (new-x (max 0d0 (min (max-scroll-x browser) (coerce x 'double-float)))))
+        (new-x (max (min-scroll-x browser) (min (max-scroll-x browser) (coerce x 'double-float)))))
     (unless (and (= new (browser-scroll-y browser)) (= new-x (browser-scroll-x browser)))
       (setf (browser-scroll-y browser) new
             (browser-scroll-x browser) new-x)
@@ -580,7 +586,8 @@ farthest from the current entry beyond *PAGE-CACHE-LIMIT*."
       (prepare-page browser page))
     ;; where the page was scrolled: no scroll event, as Chrome
     (setf (browser-scroll-y browser) (min (page-scroll-y page) (max-scroll browser))
-          (browser-scroll-x browser) (min (page-scroll-x page) (max-scroll-x browser)))
+          (browser-scroll-x browser) (max (min-scroll-x browser)
+                                          (min (page-scroll-x page) (max-scroll-x browser))))
     (let ((parsed (clairn.url:parse-url (first entry)))
           (window (page-window page)))
       (when parsed (setf (page-url page) parsed))
@@ -654,7 +661,7 @@ of the page that navigates)."
                (when last
                  (let ((parsed (clairn.url:parse-url (first last))))
                    (when parsed (setf fragment (clairn.url:url-fragment parsed))))))
-             (when (or (plusp (page-scroll-y page)) (plusp (page-scroll-x page)))
+             (when (or (plusp (page-scroll-y page)) (/= 0 (page-scroll-x page)))
                (setf script-y (page-scroll-y page)
                      script-x (page-scroll-x page)
                      (page-scroll-y page) 0d0
@@ -1227,7 +1234,8 @@ page does not scroll that way."
         (when (> total (+ area 1))
           (let* ((track (- (browser-width browser) 10))
                  (thumb (max 24d0 (* track (/ area total)))))
-            (values (* (- track thumb) (/ (browser-scroll-x browser) (- total area)))
+            (values (* (- track thumb) (/ (- (browser-scroll-x browser) (min-scroll-x browser))
+                                          (- total area)))
                     thumb track))))))
 
 (defun draw-scrollbar (browser canvas)
@@ -1322,7 +1330,9 @@ X, Y.  True when something scrolled."
          (declare (ignore left))
          (when (and thumb (> track thumb))
            (set-scroll browser (browser-scroll-y browser)
-                       (* (max-scroll-x browser) (/ (- x grab) (- track thumb))))))))))
+                       (+ (min-scroll-x browser)
+                          (* (- (max-scroll-x browser) (min-scroll-x browser))
+                             (/ (- x grab) (- track thumb)))))))))))
 
 ;;; ---- the list of an open select element (clairn.script keeps which one is open)
 
@@ -2656,15 +2666,20 @@ when one did."
                (and box (clairn.layout:box-scroll-offset box)))))))
 
 (defun scroller-limits (browser scroller)
-  "How far SCROLLER can be scrolled: the largest x and y."
+  "How far SCROLLER can be scrolled: the largest x and y, and the smallest
+x (negative when it is scrolled from the right, as in vertical-rl)."
   (let ((frame (cddr scroller)))
     (cond ((and (eq (first scroller) :viewport) frame)
            (let ((boxes (page-boxes frame)))
              (if boxes
-                 (values (max 0d0 (- (clairn.layout:box-scroll-width boxes) (page-width frame)))
-                         (max 0d0 (- (clairn.layout:box-scroll-height boxes) (page-height frame))))
-                 (values 0d0 0d0))))
-          ((eq (first scroller) :viewport) (values (max-scroll-x browser) (max-scroll browser)))
+                 (let ((min-x (clairn.layout:viewport-min-scroll-x boxes)))
+                   (values (+ min-x (max 0d0 (- (clairn.layout:box-scroll-width boxes)
+                                                (page-width frame))))
+                           (max 0d0 (- (clairn.layout:box-scroll-height boxes) (page-height frame)))
+                           min-x))
+                 (values 0d0 0d0 0d0))))
+          ((eq (first scroller) :viewport)
+           (values (max-scroll-x browser) (max-scroll browser) (min-scroll-x browser)))
           (t (clairn.layout:box-scroll-limits (scroller-box scroller))))))
 
 (defun scroller-script-target (browser scroller)
@@ -2696,8 +2711,8 @@ going, as far as it goes; KIND :key or :wheel.  True when it moves."
 or :fragment says how.  True when it moves."
   (multiple-value-bind (cx cy) (scroller-position browser scroller)
     (when cx
-      (multiple-value-bind (max-x max-y) (scroller-limits browser scroller)
-        (let* ((tx (max 0d0 (min max-x (coerce (round x) 'double-float))))
+      (multiple-value-bind (max-x max-y min-x) (scroller-limits browser scroller)
+        (let* ((tx (max min-x (min max-x (coerce (round x) 'double-float))))
                (ty (max 0d0 (min max-y (coerce (round y) 'double-float))))
                (going (user-scroll-of browser scroller))
                (distance (max (abs (- tx cx)) (abs (- ty cy)))))
