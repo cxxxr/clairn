@@ -623,3 +623,19 @@ set as a script sets it, has three lines; and the textarea."
         (is (eq :fixed (clairn.layout::height-sizing
                         (clairn.dom:element-box (nth-element browser ".tree" 0)))))
         (is (laid-out-as-whole-p browser))))))
+
+(deftest svg-attribute-change-paints-again
+  ;; an attribute of an element of an inline <svg> (font-size, d, fill...)
+  ;; says what its picture is: the <svg> is painted again even when no
+  ;; style or box changed
+  (let* ((browser (partial-browser "body { margin: 0 }"
+                                   "<svg width=\"200\" height=\"100\"><text x=\"0\" y=\"40\" font-size=\"30px\">Hello</text></svg>"))
+         (text (nth-element browser "text" 0))
+         (page (browser-page browser)))
+    (draw-pixels browser)
+    (let ((items (clairn.browser::page-display-list page)))
+      (clairn.dom:set-attribute text "font-size" "60px")
+      (is (clairn.browser::page-paint-dirty page))
+      (browser-settle browser)
+      (draw-pixels browser)
+      (is (not (eq items (clairn.browser::page-display-list page)))))))

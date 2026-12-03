@@ -1024,7 +1024,13 @@ in their number)."
                                  (not (gethash "style" (selector-attributes page))))
                             :style
                             kind)
-                        node detail old))
+                        node detail old)
+     ;; (an attribute of an SVG element (font-size, fill, d...) says what
+     ;; its picture is, which the styles do not: the <svg> is painted again
+     ;; from its markup, see SVG-ELEMENT-IMAGE)
+     (when (and (eq kind :attribute) (clairn.dom:element-p node)
+                (eq (clairn.dom:element-namespace node) :svg))
+       (setf (page-paint-dirty page) t)))
     (:scroll
      (note-content-visibility-change page)
      ;; a scroll container scrolled: painted again, but for a scroll layer,
