@@ -329,54 +329,191 @@ and (status name message) for each subtest; or (:error message)."
                     when (test-file-p rel) collect rel)
               #'string<))))
 
+;;; ---- running the files
+;;;
+;;; Most of the time of a run is spent waiting: a test that never finishes
+;;; keeps its file until the timeout of testharness.js (10 or 60 seconds),
+;;; and the files ran one after another in one process, whose heap also grew
+;;; until it was exhausted.  So the files are run by worker processes
+;;; (WPT_JOBS of them at once, 6 by default), +BATCH-SIZE+ files a process.
+;;; A worker that dies (an exhausted heap) costs the file it was running:
+;;; the files after it go to a new worker.  The output is the same, in the
+;;; same order, as one process would print.
+
+(defparameter +batch-size+ 3)
+
+(defun run-one (file)
+  "The result of FILE: (status (code name message)...) or (:error message)."
+  (handler-case (sb-ext:with-timeout 180 (run-file file))
+    (sb-ext:timeout () (list :error "timeout"))
+    (storage-condition () (list :error "storage exhausted"))
+    (error (e) (list :error (remove #\Newline (format nil "~A" e))))))
+
+(defun report (file result)
+  "Print the lines of FILE's RESULT; return the passed and total subtests
+and whether the file passed completely."
+  (cond ((eq (first result) :error)
+         (format t "ERROR 0/1 ~A: ~A~%" file
+                 (let ((m (second result))) (subseq m 0 (min 200 (length m)))))
+         (values 0 1 nil))
+        (t
+         (let* ((tests (rest result))
+                (ok (count 0 tests :key #'first))
+                (n (max 1 (length tests)))
+                (clean (and tests (= ok (length tests)))))
+           (format t "~A ~D/~D ~A~@[ (harness status ~A)~]~%"
+                   (if clean "PASS" "FAIL") ok n file
+                   (and (string/= (first result) "0") (first result)))
+           (when *verbose*
+             (dolist (test tests)
+               (unless (eql (first test) 0)
+                 (format t "    ~[PASS~;FAIL~;TIMEOUT~;NOTRUN~:;?~] ~A~%        ~A~%"
+                         (first test) (second test)
+                         ;; (the start and the end of a long message:
+                         ;; assert_throws_dom puts the function first)
+                         (let ((m (third test)))
+                           (if (> (length m) 400)
+                               (concat (subseq m 0 150) " ... "
+                                       (subseq m (- (length m) 250)))
+                               m))))))
+           (values ok n clean)))))
+
+(defparameter +record-mark+ "@@wpt-run ")
+
+(defun run-worker (files)
+  "In a worker: run FILES; the result of each is a record: a mark line with
+the counts and the file, then the lines that REPORT prints."
+  (dolist (file files)
+    (let* ((counts nil)
+           (text (with-output-to-string (*standard-output*)
+                   (setf counts (multiple-value-list (report file (run-one file)))))))
+      (destructuring-bind (ok n clean) counts
+        (format t "~A~D ~D ~D ~A~%~A" +record-mark+ ok n (if clean 1 0) file text))
+      (finish-output))))
+
+(defvar *here* (directory-namestring *load-truename*))
+
+(defun start-worker (files output)
+  (sb-ext:run-program "sbcl"
+                      (append (list "--dynamic-space-size" "4GB" "--noinform" "--non-interactive"
+                                    "--no-userinit"
+                                    "--eval" "(setf sb-impl::*default-external-format* :utf-8)"
+                                    "--load" (concat *here* "sbcl-load.lisp")
+                                    "--load" (concat *here* "wpt-run.lisp")
+                                    "--" "--worker")
+                              (and *verbose* (list "-v"))
+                              files)
+                      :search t :wait nil :input nil :output output
+                      :if-output-exists :supersede :error t))
+
+(defun read-records (output)
+  "The records in the file OUTPUT of a worker: (file ok n clean text)..."
+  (let ((records '()) (current nil) (lines '()))
+    (flet ((finish ()
+             (when current
+               (push (append current (list (format nil "~{~A~%~}" (reverse lines))))
+                     records))
+             (setf lines '())))
+      (with-open-file (in output :external-format :utf-8 :if-does-not-exist nil)
+        (when in
+          (loop for line = (read-line in nil) while line
+                do (if (string-prefix-p +record-mark+ line)
+                       (let ((parts (split-string (subseq line (length +record-mark+)) #\Space)))
+                         (finish)
+                         (setf current
+                               (list (format nil "~{~A~^ ~}" (nthcdr 3 parts))
+                                     (parse-integer (first parts))
+                                     (parse-integer (second parts))
+                                     (string= (third parts) "1"))))
+                       (when current (push line lines))))))
+      (finish))
+    (nreverse records)))
+
+(defun jobs ()
+  (let ((value (sb-ext:posix-getenv "WPT_JOBS")))
+    (max 1 (or (and value (parse-integer value :junk-allowed t)) 6))))
+
+(defun run-files (files on-result)
+  "Run FILES in workers, calling ON-RESULT with the file and (ok n clean text)
+as each worker finishes."
+  (let ((queue (loop for rest on files by (lambda (l) (nthcdr +batch-size+ l))
+                     collect (subseq rest 0 (min +batch-size+ (length rest)))))
+        (done (make-hash-table :test #'equal))
+        (running '())
+        (count 0)
+        (prefix (format nil "/tmp/clairn-wpt-~D-" (sb-unix:unix-getpid))))
+    (loop
+      (loop while (and queue (< (length running) (jobs)))
+            do (let ((batch (pop queue))
+                     (output (format nil "~A~D.out" prefix (incf count))))
+                 (push (list (start-worker batch output) batch output) running)))
+      (when (null running) (return))
+      (sleep 0.2)
+      (dolist (entry running)
+        (destructuring-bind (process batch output) entry
+          (unless (sb-ext:process-alive-p process)
+            (setf running (remove entry running))
+            (dolist (record (read-records output))
+              (setf (gethash (first record) done) t)
+              (funcall on-result (first record) (rest record)))
+            (ignore-errors (delete-file output))
+            ;; a worker that died: the first file without a result killed it,
+            ;; and the rest go to another worker
+            (let ((missing (remove-if (lambda (f) (gethash f done)) batch)))
+              (when missing
+                (setf (gethash (first missing) done) t)
+                (funcall on-result (first missing)
+                         (list 0 1 nil
+                               (format nil "ERROR 0/1 ~A: the worker died (exit code ~A)~%"
+                                       (first missing) (sb-ext:process-exit-code process))))
+                (when (rest missing)
+                  (push (rest missing) queue))))
+            (sb-ext:process-close process)))))))
+
 (defun run-all (paths)
-  (let ((grand-pass 0) (grand-total 0) (grand-files 0) (grand-clean 0))
-    (dolist (path paths)
-      (let ((pass 0) (total 0) (files 0) (clean 0))
-        (dolist (file (files-under path))
-          (let ((result (handler-case
-                            (sb-ext:with-timeout 180 (run-file file))
-                          (sb-ext:timeout () (list :error "timeout"))
-                          (storage-condition () (list :error "storage exhausted"))
-                          (error (e) (list :error (remove #\Newline (format nil "~A" e)))))))
-            (incf files)
-            (cond ((eq (first result) :error)
-                   (incf total)
-                   (format t "ERROR 0/1 ~A: ~A~%" file
-                           (let ((m (second result))) (subseq m 0 (min 200 (length m))))))
-                  (t
-                   (let* ((tests (rest result))
-                          (ok (count 0 tests :key #'first))
-                          (n (max 1 (length tests))))
-                     (incf pass ok) (incf total n)
-                     (when (and tests (= ok (length tests))) (incf clean))
-                     (format t "~A ~D/~D ~A~@[ (harness status ~A)~]~%"
-                             (if (and tests (= ok (length tests))) "PASS" "FAIL") ok n file
-                             (and (string/= (first result) "0") (first result)))
-                     (when *verbose*
-                       (dolist (test tests)
-                         (unless (eql (first test) 0)
-                           (format t "    ~[PASS~;FAIL~;TIMEOUT~;NOTRUN~:;?~] ~A~%        ~A~%"
-                                   (first test) (second test)
-                                   ;; (the start and the end of a long message:
-                                   ;; assert_throws_dom puts the function first)
-                                   (let ((m (third test)))
-                                     (if (> (length m) 400)
-                                         (concat (subseq m 0 150) " ... "
-                                                 (subseq m (- (length m) 250)))
-                                         m)))))))))
-            (finish-output)))
-        (format t "== ~A: ~D of ~D subtests pass (~,1F%); ~D of ~D files pass completely~%"
-                path pass total (if (plusp total) (* 100.0 (/ pass total)) 0) clean files)
-        (incf grand-pass pass) (incf grand-total total)
-        (incf grand-files files) (incf grand-clean clean)))
-    (when (rest paths)
-      (format t "== total: ~D of ~D subtests pass (~,1F%); ~D of ~D files pass completely~%"
-              grand-pass grand-total
-              (if (plusp grand-total) (* 100.0 (/ grand-pass grand-total)) 0)
-              grand-clean grand-files))))
+  "Run the files under PATHS, printing their results in order (as soon as the
+ones before them are known) and the totals of each path."
+  (let* ((groups (mapcar (lambda (path) (cons path (files-under path))) paths))
+         (order (loop for g in groups append (mapcar (lambda (f) (cons g f)) (rest g))))
+         (results (make-hash-table :test #'equal))
+         (sums (make-hash-table :test #'eq))
+         (grand (list 0 0 0 0)))
+    (labels ((summary (label sum)
+               (destructuring-bind (pass total clean files) sum
+                 (format t "== ~A: ~D of ~D subtests pass (~,1F%); ~D of ~D files pass completely~%"
+                         label pass total (if (plusp total) (* 100.0 (/ pass total)) 0)
+                         clean files)))
+             (flush ()
+               (loop while (and order (gethash (cdr (first order)) results))
+                     do (destructuring-bind (group . file) (pop order)
+                          (destructuring-bind (ok n clean text) (gethash file results)
+                            (write-string text)
+                            (let ((sum (or (gethash group sums)
+                                           (setf (gethash group sums) (list 0 0 0 0)))))
+                              (dolist (s (list sum grand))
+                                (incf (first s) ok) (incf (second s) n)
+                                (when clean (incf (third s)))
+                                (incf (fourth s))))
+                            ;; the last file of its path
+                            (unless (and order (eq (car (first order)) group))
+                              (summary (first group) (gethash group sums)))))
+                        (finish-output))))
+      ;; (paths without files)
+      (dolist (g groups)
+        (unless (rest g) (setf (gethash g sums) (list 0 0 0 0))))
+      (run-files (remove-duplicates (mapcar #'cdr order) :test #'string= :from-end t)
+                 (lambda (file result)
+                   (setf (gethash file results) result)
+                   (flush)))
+      (dolist (g groups)
+        (unless (rest g) (summary (first g) (gethash g sums))))
+      (when (rest paths)
+        (summary "total" grand)))))
 
 (let* ((args (rest (member "--" sb-ext:*posix-argv* :test #'string=)))
+       (worker (and (member "--worker" args :test #'string=) t))
        (*verbose* (and (member "-v" args :test #'string=) t))
-       (paths (remove "-v" args :test #'string=)))
-  (run-all (or paths '("dom/nodes" "dom/events" "dom/collections" "dom/lists" "dom/traversal"))))
+       (paths (remove-if (lambda (a) (member a '("-v" "--worker") :test #'string=)) args)))
+  (if worker
+      (run-worker paths)
+      (run-all (or paths '("dom/nodes" "dom/events" "dom/collections" "dom/lists" "dom/traversal")))))

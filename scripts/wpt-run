@@ -9,6 +9,9 @@
 # Default: dom/nodes dom/events dom/collections dom/lists dom/traversal.
 # Prints one line a file (passed/total subtests) and totals; -v lists the
 # subtests that fail with their messages.
+# The files run in worker processes, a few files each, WPT_JOBS (6 by
+# default) at once: most of a run is waiting for tests that time out, and a
+# worker's heap stays small.  The output is the same as in one process.
 # As with wptserve, the tests run at http://web-platform.test:8000/ (.https.
 # files at https://web-platform.test:8443/), every host name and port of the
 # test origins (www1.web-platform.test, {{ports[http][1]}}, not-web-platform.test,
