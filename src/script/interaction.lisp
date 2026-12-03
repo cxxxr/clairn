@@ -346,6 +346,8 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
 
 (defun reset-form (form)
   (dolist (control (form-controls form))
+    (when (getf (node-plist control) :opaque-ranges)
+      (opaque-ranges-value-set control))
     (remf (node-plist control) :value)
     (remf (node-plist control) :dirty-value)
     (when (getf (node-plist control) :checked)
@@ -1977,10 +1979,13 @@ DELETE: :back or :forward removes the character next to a collapsed caret,
                             (lisp-string (concat (subseq units 0 start) text-units
                                                  (subseq units end)))
                             input-type data
-                            (+ start (length text-units)))))))
+                            (+ start (length text-units))
+                            start end)))))
 
-(defun edit-control-value (element new-value input-type data &optional caret)
-  "The user changes the value of the text control ELEMENT; the caret goes to CARET."
+(defun edit-control-value (element new-value input-type data &optional caret from to)
+  "The user changes the value of the text control ELEMENT; the caret goes to
+CARET.  FROM and TO, when known: the units of the old value that were
+replaced (its OpaqueRanges move by them)."
   (when (fire-input-event element "beforeinput" input-type data)
     (let ((max (let ((s (get-attribute element "maxlength")))
                  (and s (parse-integer s :junk-allowed t)))))
@@ -1990,8 +1995,10 @@ DELETE: :back or :forward removes the character next to a collapsed caret,
     (cond ((string= new-value (control-value element))
            (when caret (set-caret element (min caret (length (js-string new-value))))))
           (t
-           (setf (getf (node-plist element) :value) new-value
-                 (getf (node-plist element) :dirty-value) t)
+           (let ((old (control-value element)))
+             (setf (getf (node-plist element) :value) new-value
+                   (getf (node-plist element) :dirty-value) t)
+             (opaque-ranges-value-changed element old new-value from to))
            (if caret
                (set-caret element (min caret (length (js-string new-value))))
                (progn (remf (node-plist element) :selection-start)

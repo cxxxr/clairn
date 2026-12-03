@@ -245,6 +245,7 @@
                (:file "animations")
                (:file "traversal")
                (:file "range")
+               (:file "opaque-range")
                (:file "net")
                (:file "crypto")
                (:file "indexeddb-source")

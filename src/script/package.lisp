@@ -151,6 +151,11 @@ nothing, so that a window works without a browser."
   ;; the characters FROM to TO of the text, one for each line they are on
   ;; (FROM = TO: the caret there, no width)
   (text-rects (lambda (node from to) (declare (ignore node from to)) nil))
+  ;; (element from to) -> a list of (x y width height), page coordinates:
+  ;; the characters FROM to TO of the value that the text control ELEMENT
+  ;; shows, one for each row they are on (FROM = TO: the caret there, no
+  ;; width); NIL when it shows no text
+  (control-text-rects (lambda (element from to) (declare (ignore element from to)) nil))
   ;; (x y), viewport coordinates -> the text node and the character
   ;; offset nearest to the point, or NIL
   (caret-position (lambda (x y) (declare (ignore x y)) nil))

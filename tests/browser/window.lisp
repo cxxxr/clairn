@@ -4398,3 +4398,17 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
           (is (<= 14 h 24)))))
     (clairn.browser:browser-event browser '(:text "漢字"))
     (is-equal "漢字" (browser-js browser "i.value"))))
+
+#-(and clysm (not clysm-native))
+(deftest opaque-range-geometry
+  ;; the rectangles of an OpaqueRange come from the text in the control; a
+  ;; collapsed one is the caret, a hidden or disconnected one is empty
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><input id=i value='Hello world' style='font:16px monospace;width:300px'></body>")))
+    (browser-js browser "var i = document.getElementById('i'), r = i.createValueRange(0, 5), c = i.createValueRange(3, 3), b = i.getBoundingClientRect()")
+    (is-equal "1 true true true"
+              (browser-js browser "var q = r.getBoundingClientRect(); [r.getClientRects().length, q.width > 20, q.left >= b.left && q.right <= b.right, q.top >= b.top && q.bottom <= b.bottom].join(' ')"))
+    (is-equal "0 0 true"
+              (browser-js browser "var k = c.getBoundingClientRect(); [c.getClientRects().length, k.width, k.height > 0].join(' ')"))
+    (is-equal "0 0"
+              (browser-js browser "i.style.display = 'none'; var z = r.getBoundingClientRect(); [z.width, z.height].join(' ')"))))
