@@ -1295,6 +1295,14 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
   (declare (ignore octets))
   nil)
 
+(defun set-text-input-area (x y w h)
+  "(the Electron shell: its page places the input method itself)"
+  (declare (ignore x y w h))
+  nil)
+
+(defun clear-text-composition ()
+  nil)
+
 (defun show-file-dialog (kind continuation &key title filters location many)
   "(the Electron shell has no dialog here: NIL, CONTINUATION is not called)"
   (declare (ignore kind continuation title filters location many))

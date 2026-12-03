@@ -38,6 +38,7 @@
            #:run-window #:set-window-title #:with-global-lock
            #:window-open-p #:set-window-size #:set-window-minimum-size #:set-window-icon #:show-file-dialog
            #:clipboard-text #:set-clipboard-text
+           #:set-text-input-area #:clear-text-composition
            ;; things that happen later
            #:run-async #:post #:take-posted #:wait-for-posted #:schedule-tick
            #:run-shell-command))

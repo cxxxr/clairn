@@ -255,6 +255,7 @@
                (:file "cache")
                (:file "interaction")
                (:file "editing")
+               (:file "composition")
                (:file "canvas")
                (:file "media")))
 
@@ -265,6 +266,7 @@
   :components ((:file "package")
                (:file "dom")
                (:file "events")
+               (:file "composition")
                (:file "window")
                (:file "traversal")
                (:file "worker")

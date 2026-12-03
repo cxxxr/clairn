@@ -35,6 +35,24 @@ clysm は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clys
 | `CLAIRN_HEAP_MB` | `run` の SBCL のヒープ(既定 4096) |
 | `CLYSM_NATIVE_JOBS` | `build` の C のコンパイルの並列数(既定 8) |
 
+## 日本語入力(IME)
+
+SDL のウィンドウは IME の変換中の文字(preedit)を自分で描き(SDL のヒント `SDL_IME_IMPLEMENTED_UI` に
+`composition`)、候補のウィンドウは IME に任せる。SDL の `SDL_EVENT_TEXT_EDITING` はイベント
+`(:text-editing text start length)` になり(`start` から `length` 文字が変換中の文節。-1 はない)、確定した文字は
+これまでどおり `(:text string)` で来る。
+
+- `input`、`textarea`、contenteditable では Chrome と同じに、変換中の文字を値や DOM に入れ、下線を付けて描く
+  (変換中の文節は太い下線)。ページには compositionstart、compositionupdate、beforeinput と input
+  (inputType `insertCompositionText`、isComposing true)、確定で compositionend が出る(`src/script/composition.lisp`)。
+  空の preedit と Escape は取り消し(元に戻す)、ほかを押すとそのまま確定する。変換中のキーは IME のもので、ページには行かない。
+- フォーカスのある入力欄のキャレットを `SDL_SetTextInputArea` で知らせ、候補がそこに出る。
+- ネイティブ要素には `(:text-editing ...)` がそのまま渡る(自分で描く。docs/gui-engine.md 5.6)。
+- 確かめ方: `CLAIRN_WINDOW_TEST` の `preedit START LENGTH [STRING]` が `SDL_EVENT_TEXT_EDITING` を合成する。
+  Wayland では SDL がコンポジタに入力の位置を送るたびにコンポジタの持つ preedit(合成したものは知らないので空)が
+  送り返されて取り消されるので、合成したイベントで確かめるときは `SDL_VIDEO_DRIVER=x11` にする
+  (本物の IME では mutter が変換中の文字を送り直す。同じ preedit が続けて来ても何もしない)。
+
 ## ファイル
 
 - `bin/clairn-ui`: コマンド

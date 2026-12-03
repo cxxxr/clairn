@@ -79,6 +79,8 @@
    #:user-select-all #:selection-node-span #:selection-text-spans #:selection-intersects-p #:selection-intersection-test #:selection-string #:take-selection-dirty
    #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
    #:text-control-p
+   #:user-compose #:user-commit-composition #:user-cancel-composition #:user-finish-composition
+   #:composing-p #:composition-spans
    #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
    #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
    #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done #:queue-content-visibility-events

@@ -1563,6 +1563,109 @@ the text there (or its caret-color)."
                 (fill-view-rect browser canvas (- x sx) (+ (- y sy) (browser-view-top browser))
                                 w h r g b)))))))))
 
+(defun draw-composition (browser canvas)
+  "The text being composed with an input method is underlined, as Chrome:
+a line 1px thick in the color of the text, 2px under the clause that the
+input method converts."
+  (dolist (view (drawn-views browser))
+    (let ((window (frame-view-window view))
+          (page (frame-view-page view)))
+      (when (and window page (page-boxes page))
+        (multiple-value-bind (where start end clause-start clause-end)
+            (clairn.script:composition-spans window)
+          (when where
+            (let* ((control (clairn.dom:element-p where))
+                   (element (if control where (clairn.dom:node-parent where)))
+                   (sx (frame-view-sx view)) (sy (frame-view-sy view))
+                   (value (and control (clairn.script:control-value where))))
+              (flet ((rects (from to)
+                       (if control
+                           (clairn.layout:control-selection-rects where value from to
+                                                                  :scroll-x sx :scroll-y sy
+                                                                  :baselines t)
+                           (clairn.layout:text-selection-rects
+                            (page-boxes page)
+                            (lambda (node) (and (eq node where) (values from to)))
+                            :within (lambda (e) (clairn.dom:contains-p e where))
+                            :scroll-x sx :scroll-y sy :baselines t))))
+                (when (and (clairn.dom:element-p element) (clairn.dom:element-box element))
+                  (apply #'push-view-clip browser canvas (frame-view-clip view))
+                  (when control
+                    ;; (inside the padding box of the control)
+                    (let ((box (clairn.dom:element-box where)))
+                      (multiple-value-bind (bx by bw bh)
+                          (clairn.layout:element-rect where :scroll-x sx :scroll-y sy)
+                        (let ((left (+ bx (clairn.layout:box-border-left box))))
+                          (push-view-clip browser canvas
+                                          (+ left (frame-view-x view) (- sx))
+                                          (+ by (frame-view-y view) (- sy))
+                                          (- (+ bx bw) (clairn.layout:box-border-right box) left)
+                                          bh)))))
+                  (multiple-value-bind (r g b) (caret-color element)
+                    (flet ((underline (rects thickness)
+                             (dolist (rect rects)
+                               (destructuring-bind (x y w h baseline) rect
+                                 (declare (ignore y h))
+                                 (fill-view-rect browser canvas
+                                                 (+ (frame-view-x view) (- x sx))
+                                                 (+ (frame-view-y view) (- baseline sy)
+                                                    (underline-gap element))
+                                                 w thickness r g b)))))
+                      (underline (rects start end) 1)
+                      (when (< clause-start clause-end)
+                        (underline (rects clause-start clause-end) 2))))
+                  (when control (clairn.platform:canvas-pop-clip canvas))
+                  (clairn.platform:canvas-pop-clip canvas))))))))))
+
+(defun underline-gap (element)
+  "How far below the baseline the line under the text being composed in
+ELEMENT goes: a third of the descent of its font."
+  (let ((font (native-element-font element)))
+    (if font (max 1 (round (clairn.platform:font-descent font) 3)) 1)))
+
+(defun view-rect-in-window (browser x y w h)
+  "The rectangle X Y W H of the view (see VIEW-POINT) in window px, as
+integers: (x y w h)."
+  (let ((zoom (browser-zoom browser)))
+    (multiple-value-bind (wx wy) (window-point browser x y t)
+      (list (round wx) (round wy) (max 1 (round (* w zoom))) (max 1 (round (* h zoom)))))))
+
+(defun text-input-caret (browser)
+  "Where the user types in BROWSER (the caret of the focused text control,
+editing host or native element), in window px: (x y w h), or NIL."
+  (let ((native (native-focused-element browser)))
+    (if native
+        (native-caret-window-rect browser native)
+        (let* ((window (key-window browser))
+               (view (and window (find window (drawn-views browser) :key #'frame-view-window)))
+               (element (and view (clairn.script:focused-element window)))
+               (sx (and view (frame-view-sx view))) (sy (and view (frame-view-sy view)))
+               (rect
+                 (cond ((or (null element) (null (clairn.dom:element-box element))) nil)
+                       ((clairn.script:text-control-p element)
+                        (let ((value (clairn.script:control-value element))
+                              (end (getf (clairn.dom:node-plist element) :selection-end)))
+                          (clairn.layout:control-caret-rect
+                           element value (if (and (integerp end) (<= 0 end (length value)))
+                                             end
+                                             (length value))
+                           :scroll-x sx :scroll-y sy)))
+                       (t
+                        (multiple-value-bind (node offset upstream)
+                            (clairn.script:editable-caret window)
+                          (and node (clairn.layout:editable-caret-rect
+                                     node offset :upstream upstream :scroll-x sx :scroll-y sy)))))))
+          (when rect
+            (destructuring-bind (x y w h) rect
+              (view-rect-in-window browser (+ (frame-view-x view) (- x sx))
+                                   (+ (frame-view-y view) (- y sy)) w h)))))))
+
+(defun tell-text-input-area (browser)
+  "Tell the input method where the user types (it shows its candidates there)."
+  (let ((rect (text-input-caret browser)))
+    (when rect
+      (apply #'clairn.platform:set-text-input-area rect))))
+
 (defun draw-drag (browser canvas)
   "While the selected text is dragged, as Chrome: a caret where it would
 be dropped, and its picture (only the text), translucent, moved with the
@@ -1735,6 +1838,7 @@ rest are the rectangles filled (window px and color), or :UNKNOWN."
         (draw-selection browser canvas)
         (draw-control-selection browser canvas)
         (draw-editable-caret browser canvas)
+        (draw-composition browser canvas)
         (cons (append (multiple-value-list (scrollbar-thumb browser :y))
                       (multiple-value-list (scrollbar-thumb browser :x)))
               (reverse (car *overlay-marks*))))))
@@ -1835,8 +1939,11 @@ or the rectangle (x0 y0 x1 y1) the canvas is clipped to."
     (draw-selection browser canvas)
     (draw-control-selection browser canvas)
     (draw-editable-caret browser canvas)
+    (draw-composition browser canvas)
     (draw-drag browser canvas)
     (clairn.platform:canvas-pop-clip canvas)
+    (when (clairn.platform:window-open-p)
+      (tell-text-input-area browser))
     (draw-select-list browser canvas)
     (draw-scrollbar browser canvas)
     (values width height)))
@@ -2718,19 +2825,41 @@ pointer: its own controls, another browsing context shown)."
 page and its default actions do with it.  Positions are those of the
 canvas (BROWSER-VIEW-TOP is the top of the page area).  True when BROWSER
 has to be drawn again.  The application calls BROWSER-SETTLE after."
-  ;; as Chrome: an arrow key scrolls 40 px (of the window: fewer CSS px
-  ;; when the page is zoomed in), a page 87.5 % of the view
-  (let ((line (/ 40d0 (browser-zoom browser)))
-        (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float))
-        (after-space (browser-space-key browser)))
+  (let ((after-space (browser-space-key browser))
+        (composing (browser-composing-p browser)))
     ;; the space key types a space (see USER-KEY); the window of SDL also
     ;; reports the text of the same press, (:text " "), which is not typed
     ;; again (the Electron shell reports the key only).  A space typed
-    ;; otherwise (an input method) comes without the key.
-    (unless (eq (first event) :tick)
+    ;; otherwise (an input method) comes without the key.  (While text is
+    ;; composed, the keys are the input method's: they type nothing.)
+    (unless (member (first event) '(:tick :text-editing))
       (setf (browser-space-key browser)
             (and (eq (first event) :key) (eq (second event) :space)
-                 (not (third event)) (not (fourth event)))))
+                 (not (third event)) (not (fourth event)) (not composing))))
+    (when (and composing (eq (first event) :mouse-down))
+      ;; (a press elsewhere: what is composed stays, as Chrome)
+      (clairn.script:user-finish-composition (key-window browser)))
+    (when composing
+      (unless (member (first event) '(:text :text-editing))
+        ;; (the composition that ends otherwise than by the input method,
+        ;; with Escape, a press, a script: it forgets it too)
+        (return-from browser-page-event
+          (multiple-value-prog1 (browser-page-event-1 browser event after-space)
+            (unless (browser-composing-p browser)
+              (clairn.platform:clear-text-composition))))))
+    (browser-page-event-1 browser event after-space)))
+
+(defun browser-composing-p (browser)
+  "True while text is composed with an input method in the window that
+has the keys."
+  (let ((window (key-window browser)))
+    (and window (clairn.script:composing-p window))))
+
+(defun browser-page-event-1 (browser event after-space)
+  ;; as Chrome: an arrow key scrolls 40 px (of the window: fewer CSS px
+  ;; when the page is zoomed in), a page 87.5 % of the view
+  (let ((line (/ 40d0 (browser-zoom browser)))
+        (page-step (coerce (floor (* 0.875d0 (view-height browser))) 'double-float)))
     (when (member (first event) '(:mouse-move :mouse-down :mouse-up :drop-files))
       ;; (from here on positions are those of the view: see VIEW-POINT)
       (multiple-value-bind (x y) (view-point browser (second event) (third event))
@@ -2738,7 +2867,7 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
     ;; (the native elements get theirs first: native.lisp)
     (multiple-value-bind (taken rest) (native-page-event browser event)
       (when taken
-        (return-from browser-page-event t))
+        (return-from browser-page-event-1 t))
       (setf event rest))
     (case (first event)
       (:init t)
@@ -2798,6 +2927,16 @@ has to be drawn again.  The application calls BROWSER-SETTLE after."
        ;; (:drop-files x y paths): files from outside are dropped there
        (destructuring-bind (x y paths) (rest event)
          (browser-drop-files browser x y paths)))
+      (:text-editing
+       ;; (:text-editing text start length): what the input method composes
+       (destructuring-bind (text &optional start length) (rest event)
+         (and (ensure-input-window browser)
+              (clairn.script:user-compose (key-window browser) text
+                                          :caret (and start (>= start 0) start)
+                                          :clause-length (if (and length (plusp length))
+                                                             length
+                                                             0))
+              t)))
       (:text
        (let ((text (if (and after-space (plusp (length (second event)))
                             (char= (char (second event) 0) #\Space))

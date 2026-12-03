@@ -157,6 +157,42 @@ window runs."
 (else they type text: a :text event).  What they do is the application's."
   (member name '(:= :+ :- :|0|)))
 
+;;; ---- input methods: the window draws the text being composed (SDL's
+;;; IME_IMPLEMENTED_UI "composition": the events :text-editing), the input
+;;; method its list of candidates, where the caret is.
+
+(defvar *text-input-area* nil
+  "What SET-TEXT-INPUT-AREA gave SDL last: (window x y w h).")
+
+(defun set-text-input-area (x y w h)
+  "Tell the input method where the caret is (the rectangle X Y W H of the
+window, px): it shows its candidates there."
+  (when *window*
+    (let ((area (list (cffi:pointer-address *window*) x y w h)))
+      (unless (equal area *text-input-area*)
+        (setf *text-input-area* area)
+        (cffi:with-foreign-object (rect :uint8 16)
+          (setf (cffi:mem-ref rect :int32 0) x (cffi:mem-ref rect :int32 4) y
+                (cffi:mem-ref rect :int32 8) w (cffi:mem-ref rect :int32 12) h)
+          (cffi:foreign-funcall "SDL_SetTextInputArea" :pointer *window* :pointer rect :int 0
+                                                       :uint8))))))
+
+(defun text-editing-event (event)
+  "(:text-editing text start length) of SDL_EVENT_TEXT_EDITING: TEXT, what
+the input method composes (\"\": nothing, as when it was canceled); from
+START (characters), LENGTH characters are selected (the clause it
+converts); -1: not given."
+  (let ((p (cffi:mem-ref event :pointer 24)))
+    (list :text-editing
+          (if (cffi:null-pointer-p p) "" (cffi:foreign-string-to-lisp p :encoding :utf-8))
+          (cffi:mem-ref event :int32 32) (cffi:mem-ref event :int32 36))))
+
+(defun clear-text-composition ()
+  "The text being composed was committed or taken away without the input
+method: it forgets it too."
+  (when *window*
+    (cffi:foreign-funcall "SDL_ClearComposition" :pointer *window* :uint8)))
+
 (defvar *clipboard* "" "The clipboard when no window runs (SDL's needs its video).")
 
 (defun clipboard-text ()
@@ -203,7 +239,9 @@ window runs."
 ;;; to the window as real SDL events (so the event decoding is tested too):
 ;;;   wheel N (notches down) | hwheel N (notches right) | click X Y
 ;;;   | key NAME [ctrl|alt|shift] | text STRING | mod [ctrl|alt|shift] | wait MS | shot FILE
-;;;   | close | quit
+;;;   | preedit START LENGTH [STRING] | close | quit
+;;; "preedit" is what an input method composes (SDL_EVENT_TEXT_EDITING; no
+;;; STRING: it has nothing, as when it is canceled).
 ;;; "shot" writes what is on the window's surface to a PNG file.  "close" asks
 ;;; the window to close, as the close button of its frame does.
 
@@ -280,6 +318,7 @@ shows.")
                          ((string= key "down") #x40000051) ((string= key "up") #x40000052)
                          ((string= key "pagedown") #x4000004E) ((string= key "end") #x4000004D)
                          ((string= key "home") #x4000004A) ((string= key "return") 13)
+                         ((string= key "escape") 27)
                          (t (char-code (char key 0))))))
          (push-sdl-event (lambda (e)
                            (setf (cffi:mem-ref e :uint32 0) #x300
@@ -294,6 +333,17 @@ shows.")
              (push-sdl-event (lambda (e)
                                (setf (cffi:mem-ref e :uint32 0) #x303
                                      (cffi:mem-ref e :pointer 24) buffer)))))))
+      ((string= name "preedit")
+       ;; preedit START LENGTH [STRING]
+       (let ((text (format nil "~{~A~^ ~}" (nthcdr 3 words))))
+         (cffi:with-foreign-string (p text :encoding :utf-8)
+           (let ((buffer (cffi:foreign-funcall "SDL_strdup" :pointer p :pointer)))
+             (push buffer *test-text-buffers*)
+             (push-sdl-event (lambda (e)
+                               (setf (cffi:mem-ref e :uint32 0) #x302
+                                     (cffi:mem-ref e :pointer 24) buffer
+                                     (cffi:mem-ref e :int32 32) (or (first numbers) -1)
+                                     (cffi:mem-ref e :int32 36) (or (second numbers) -1))))))))
       ((string= name "wait") (sleep (/ (or (first numbers) 100) 1000)))
       ((string= name "shot") (save-window-surface window (second words))
        (format t "shot ~A~%" (second words)))
@@ -338,6 +388,8 @@ when the window is closed."
   ;; (the close button of the last window would also be an SDL_EVENT_QUIT)
   (cffi:foreign-funcall "SDL_SetHint" :string "SDL_QUIT_ON_LAST_WINDOW_CLOSE"
                                       :string (if confirm-close "0" "1") :uint8)
+  ;; (the window draws the text being composed with an input method)
+  (cffi:foreign-funcall "SDL_SetHint" :string "SDL_IME_IMPLEMENTED_UI" :string "composition" :uint8)
   (when (zerop (cffi:foreign-funcall "SDL_Init" :uint32 #x20 :uint8))
     (error "SDL_Init failed: ~A" (cffi:foreign-funcall "SDL_GetError" :string)))
   (utf-8-locale-for-x11)
@@ -435,6 +487,8 @@ when the window is closed."
                         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0)))
                           (dispatch (list :key name (logtest mod #x00C0) (logtest mod #x0300)
                                           (logtest mod #x0003))))))
+                     (#x302                                ; SDL_EVENT_TEXT_EDITING
+                      (dispatch (text-editing-event event)))
                      (#x303                                ; SDL_EVENT_TEXT_INPUT
                       (let ((text (cffi:foreign-string-to-lisp (cffi:mem-ref event :pointer 24)
                                                                :encoding :utf-8)))

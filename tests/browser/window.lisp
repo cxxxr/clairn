@@ -4249,3 +4249,56 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
         (is-equal "\"xa b<div>c</div>\"" (type-in "e" sdl)))
       ;; the key alone; a space typed without the key (an input method)
       (is-equal "\"a bc  d\"" (type-in "i" '((:key :space nil nil nil) (:text " ") (:text " d")))))))
+
+#-(and clysm (not clysm-native))
+(deftest text-composed-with-an-input-method
+  ;; the events of SDL's window for an input method (docs/desktop-apps.md):
+  ;; what it composes, (:text-editing text start length), goes into the
+  ;; field; what it commits, (:text ...), takes its place, once, whether
+  ;; the empty preedit that ends it comes after or before; the keys that
+  ;; reach the window meanwhile (the space that converts) type nothing
+  (let ((browser (open-test-browser "<body style='margin:0'><input id=i style='display:block;font:16px monospace'><textarea id=t></textarea><div id=e contenteditable style='height:30px'>x</div>")))
+    (flet ((type-in (id events)
+             (click-element browser (format nil "#~A" id))
+             (dolist (event events)
+               (clairn.browser:browser-event browser event))
+             (browser-js browser (format nil "JSON.stringify(~A.value ?? ~A.innerHTML)" id id))))
+      (let ((ime '((:text "a") (:text-editing "か" 1 0) (:text-editing "かん" 2 0)
+                   (:key :space nil nil nil) (:text-editing "漢" 0 1) (:text "漢")
+                   (:text-editing "" 0 0) (:key :space nil nil nil) (:text " ") (:text "b"))))
+        (is-equal "\"a漢 b\"" (type-in "i" ime))
+        (is-equal "\"a漢 b\"" (type-in "t" ime))
+        (is-equal "\"xa漢 b\"" (type-in "e" ime)))
+      (is-equal "\"a漢 bか\"" (type-in "i" '((:key :end nil nil nil) (:text-editing "か" 1 0)
+                                                (:text-editing "" 0 0) (:text "か"))))
+      ;; Escape takes it away
+      (is-equal "\"a漢 bか\"" (type-in "i" '((:key :end nil nil nil) (:text-editing "ん" 1 0)
+                                                (:key :escape nil nil nil))))
+      (is (not (clairn.browser::browser-composing-p browser))))
+    ;; while it composes: underlined (a line 1px thick, 2px under the clause
+    ;; converted), and the input method is told where the caret is
+    (click-element browser "#i")
+    (browser-js browser "i.value = ''")
+    (clairn.browser:browser-event browser '(:text-editing "漢字" 0 1))
+    (clairn.browser:browser-settle browser)
+    (let* ((canvas (clairn.platform:make-canvas 800 600))
+           ;; (the caret is drawn too)
+           (marks (remove-if (lambda (m) (> (fourth m) 2))
+                             (cdr (clairn.browser::overlay-signature browser canvas))))
+           (caret (clairn.browser::text-input-caret browser)))
+      (is-equal '(1 2) (sort (remove-duplicates (mapcar (lambda (m) (round (fourth m))) marks)) #'<))
+      ;; (the thin line under both characters, the thick one under the first)
+      (let ((thin (find 1 marks :key (lambda (m) (round (fourth m)))))
+            (thick (find 2 marks :key (lambda (m) (round (fourth m))))))
+        (is (and thin thick (= (first thin) (first thick))
+                 (< (* 1.5 (third thick)) (third thin)))))
+      (is caret)
+      (when caret
+        (destructuring-bind (x y w h) caret
+          ;; (at the start of the field: the caret is before the clause)
+          (is (<= 0 x 4))
+          (is (<= +view-top+ y (+ +view-top+ 6)))
+          (is (= w 1))
+          (is (<= 14 h 24)))))
+    (clairn.browser:browser-event browser '(:text "漢字"))
+    (is-equal "漢字" (browser-js browser "i.value"))))
