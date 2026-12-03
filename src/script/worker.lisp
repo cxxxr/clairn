@@ -56,7 +56,11 @@
     "devicePixelRatio" "getComputedStyle" "scrollTo" "scroll" "scrollBy"
     "alert" "confirm" "prompt" "open" "stop" "focus" "blur" "print"
     "moveTo" "moveBy" "resizeTo" "resizeBy" "captureEvents" "releaseEvents"
-    "Window" "SharedWorker")
+    "Window" "SharedWorker"
+    ;; (the Navigation API)
+    "navigation" "Navigation" "NavigationHistoryEntry" "NavigationDestination"
+    "NavigationTransition" "NavigationActivation" "NavigationCurrentEntryChangeEvent"
+    "NavigateEvent")
   "The members of the global of a window that the global of a worker does not have.")
 
 (defparameter *shared-worker-hidden-globals* '("postMessage" "onmessage" "onmessageerror")

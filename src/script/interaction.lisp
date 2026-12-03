@@ -2378,14 +2378,18 @@ are looked at then."
 in its document leaves the scroll where it is."
   (equal (wdata :scroll-restoration window) "manual"))
 
-(defun notify-popstate (window url-string state)
-  "The user went back or forward to an entry of this document.  As HTML
-(traverse the history): popstate fires now, before the window restores the
-scroll; hashchange is a task, so it sees the restored scroll."
+(defun notify-popstate (window url-string state &optional nav-target)
+  "The user went back or forward to an entry of this document (NAV-TARGET:
+its NAV-ENTRY).  As HTML (traverse the history): the navigate event first,
+which may cancel it (then NIL); popstate fires now, before the window
+restores the scroll; hashchange is a task, so it sees the restored scroll."
+  (unless (navigation-traverse window nav-target)
+    (return-from notify-popstate nil))
   (with-window (window)
     (let ((old (current-url-string)))
       (set-current-url url-string)
       (setf (wdata :history-state window) (or state :null))
+      (navigation-traverse-commit window nav-target)
       (fire-event window "popstate" :iface "PopStateEvent"
                                     :fields (list "state" (or state :null)))
       ;; hashchange: as Chrome, when only the fragment differs (from an
@@ -2397,7 +2401,8 @@ scroll; hashchange is a task, so it sees the restored scroll."
            (lambda ()
              (fire-event *window* "hashchange" :iface "HashChangeEvent"
                                                :fields (list "oldURL" (js-string old)
-                                                             "newURL" (js-string url-string))))))))))
+                                                             "newURL" (js-string url-string)))))))))
+  t)
 
 (defun run-animation-frames (window)
   (declare (ignore window))
