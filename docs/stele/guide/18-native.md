@@ -80,7 +80,7 @@ stele: reload failed (src/main.lisp):
 stele eval '(setf *clicks* 100)'
 ```
 
-コールバックはシンボルで渡すと、関数を定義し直したときに新しい定義が使われます（`:callback 'click`。`#'click` だと古い関数を持ち続けます）。インターフェースのペインやレイアウトを変えたときは、インターフェースを作り直します。`defstate` の変数の値はそのまま残ります。
+コールバックはシンボルで渡すと、関数を定義し直したときに新しい定義が使われます（`:callback 'click`。`#'click` だと古い関数を持ち続けます）。ペインとレイアウトはインターフェースを作るときに一度だけ作られるので、`define-interface` の中身（ペイン、レイアウト、その `:text` などの引数）を変えて保存するか評価すると、アプリケーションを作り直します（エントリーポイントをもう一度呼びます。ログに `stele: an interface was defined again: the application starts again` と出ます）。`defstate` の変数の値はそのまま残り、ペインの中の状態（入力欄に打った文字など）は初めに戻ります。`define-interface` の中身が変わらなければ、同じファイルのほかの定義を変えても作り直しません。自分で作り直すには次を評価します。
 
 ```lisp
 (stele/dev:restart-application)
@@ -419,6 +419,6 @@ Clairn での `message-box` は OS のメッセージボックス（SDL3。Linux
 
 **`libSDL3.so.0` が見つからない**: 開発のマシンでは SDL3 と SDL3_image を入れます。配った先では `AppRun`（または `install.sh` で入れた `bin/NAME`）から起動すると、同梱した `usr/lib/NAME/` が使われます。`usr/bin/NAME` を `usr/lib/NAME/` から離れた場所に移さないでください。
 
-**スタイルシートを変えても、Lisp を変えても反映されない**: Lisp は `--watch` のときだけ読み込み直されます。関数を `#'名前` で渡したコールバックは古い定義のままです。ペインやレイアウトを変えたら `(stele/dev:restart-application)` を評価します。ウィンドウの最初の大きさ（`:best-width` など）はプログラムを起動し直したときに使われます。
+**スタイルシートを変えても、Lisp を変えても反映されない**: Lisp は `--watch` のときだけ読み込み直されます。関数を `#'名前` で渡したコールバックは古い定義のままです。`define-interface` の外で作ったペイン（関数の中の `make-instance` など）を変えたときは `(stele/dev:restart-application)` を評価します。ウィンドウの最初の大きさ（`:best-width` など）はプログラムを起動し直したときに使われます。
 
 **ファイルのダイアログが出ない**: XDG デスクトップポータルがない環境では、パスを入力するダイアログになります。テストでは `CLAIRN_FILE_DIALOG=builtin` で常にそうできます。

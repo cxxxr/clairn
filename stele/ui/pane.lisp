@@ -1688,6 +1688,9 @@ by the initarg :LAYOUT); without layouts, its panes in a column."
              (loop for (key value) on initargs by #'cddr
                    unless (member key '(:accessor :reader)) collect key and collect value)))
       `(progn
+         ;; (what was defined: a tool for development tells by it that the
+         ;; definition changed and the interfaces must be made again)
+         (setf (get ',name 'interface-definition) '(,superclasses ,slots ,@options))
          (defmodel ,name (,@superclasses interface)
            (,@slots
             ,@(mapcar (lambda (pane) `(,(car pane) :initform nil ,@(slot-options (cddr pane)))) panes)

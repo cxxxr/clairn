@@ -49,8 +49,10 @@ terminal, `run` returns when the window is closed:
   (evaluated in the package of the entry point).
 - A redefined function takes effect when it is called by name: give
   callbacks as symbols (`:callback 'click`), not `#'click`.
-- When the interface's panes or layouts change, `(stele/dev:restart-application)`
-  shows it again (the state in `defstate` variables stays).
+- When a `define-interface` changes (its panes, layouts or their initargs,
+  as `:text`), saving or evaluating it starts the application again: the
+  entry point is called again; `defstate` variables keep their values.
+  `(stele/dev:restart-application)` does it by hand.
 
 ## Build it (native executable)
 

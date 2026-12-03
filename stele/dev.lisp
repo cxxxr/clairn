@@ -190,12 +190,34 @@ they call were redefined)."
                                 (refresh-now)))))
   nil)
 
+(defun interface-definitions ()
+  "(class-name . definition) of each interface class: what its
+DEFINE-INTERFACE says (STELE/UI::INTERFACE-DEFINITION), which is EQUAL to
+the one before unless the form changed."
+  (loop for method in (sb-mop:generic-function-methods #'stele/ui::make-interface-panes)
+        for class = (first (sb-mop:method-specializers method))
+        for name = (and (typep class 'class) (class-name class))
+        when name
+          collect (cons name (get name 'stele/ui::interface-definition))))
+
+(defun show-changes (definitions)
+  "Show what changed after code was loaded or evaluated: render again, or,
+when the DEFINE-INTERFACE of an interface changed since DEFINITIONS (its
+panes, layouts or their initargs: they are made once, with the interface),
+take the application off the window and call the entry point again."
+  (if (set-difference (interface-definitions) definitions :test #'equal)
+      (progn (say "an interface was defined again: the application starts again")
+             (restart-application))
+      (refresh)))
+
 (defun call-with-ui-parked (function)
   "Call FUNCTION in this thread while the window's thread waits between
-two frames; then render again."
+two frames; then show what changed (SHOW-CHANGES)."
   (if (in-ui-p)
-      (multiple-value-prog1 (funcall function) (refresh))
-      (let ((parked (sb-thread:make-semaphore)) (release (sb-thread:make-semaphore)))
+      (let ((definitions (interface-definitions)))
+        (multiple-value-prog1 (funcall function) (show-changes definitions)))
+      (let ((definitions (interface-definitions))
+            (parked (sb-thread:make-semaphore)) (release (sb-thread:make-semaphore)))
         (clairn.platform:post (lambda ()
                                 (sb-thread:signal-semaphore parked)
                                 (sb-thread:wait-on-semaphore release)))
@@ -205,9 +227,12 @@ two frames; then render again."
         (unwind-protect
              (let ((*ui-parked* t))
                (stele/window:with-application ((application))
-                 (funcall function)))
-          (sb-thread:signal-semaphore release)
-          (refresh)))))
+                 ;; (shown before the window goes on: an interface defined
+                 ;; again is made again before it draws a frame with the
+                 ;; old one, whose class lost or changed its panes)
+                 (unwind-protect (funcall function)
+                   (show-changes definitions))))
+          (sb-thread:signal-semaphore release)))))
 
 (defun restart-application ()
   "Take the application off the window and call the entry point again
@@ -237,13 +262,14 @@ state in global variables stays."
         unless (eql date (file-date path)) collect path))
 
 (defun reload ()
-  "Compile and load what changed of the system, then render again.  True
-when it loaded."
-  (let ((changed (changed-files)))
+  "Compile and load what changed of the system, then show it (SHOW-CHANGES).
+True when it loaded."
+  (let ((changed (changed-files))
+        (definitions (interface-definitions)))
     (when (member (project-asd *project*) changed :test #'equal)
       (handler-case (asdf:load-asd (project-asd *project*))
         (error (e) (say "~A: ~A" (relative-name (project-asd *project*)) e))))
-    (prog1 (and (load-system) (progn (refresh) t))
+    (prog1 (and (load-system) (progn (show-changes definitions) t))
       (note-dates))))
 
 (defun watch ()
