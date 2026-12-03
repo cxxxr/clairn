@@ -189,15 +189,28 @@ style and stretch, the best faces whose unicode-range has a character of the tex
                                              :test #'equal)))
                                chosen))
                (new (subseq new 0 (min *web-font-limit* (length new))))
+               ;; (those that the service worker of the document answers,
+               ;; first: CONTROLLED-RESPONSE)
+               (answered (mapcar (lambda (face)
+                                   (multiple-value-bind (response handled)
+                                       (controlled-response
+                                        (page-document page) (font-source-url face) "font"
+                                        :referrer (clairn.css:font-face-referrer face)
+                                        :mode "cors" :credentials "same-origin")
+                                     (if handled (list response) :network)))
+                                 new))
                (responses (clairn.platform:pmap
                            (lambda (face)
-                             ;; (as Chrome, the Referer is the URL of the style sheet)
-                             (fetch-resource (font-source-url face)
-                                             :referrer (or (clairn.css:font-face-referrer face)
-                                                           (page-url page))
-                                             :site-for-cookies (document-site-for-cookies
-                                                                (page-document page))
-                                             :destination :font))
+                             (let ((known (nth (position face new) answered)))
+                               (if (consp known)
+                                   (first known)
+                                   ;; (as Chrome, the Referer is the URL of the style sheet)
+                                   (fetch-resource (font-source-url face)
+                                                   :referrer (or (clairn.css:font-face-referrer face)
+                                                                 (page-url page))
+                                                   :site-for-cookies (document-site-for-cookies
+                                                                      (page-document page))
+                                                   :destination :font))))
                            new)))
           (loop for face in new
                 for response in responses

@@ -76,6 +76,18 @@
         (handler-response oac (concat base "?header=%3F0&redirect-first="))
       (is (eql 302 status))
       (is-equal (concat "/" oac "?header=?0") (cdr (assoc "location" headers :test #'string=)))))
+  ;; echo-content.py: the body of the request, its method and type
+  (multiple-value-bind (status headers body)
+      (handler-response "fetch/api/resources/echo-content.py"
+                        "http://web-platform.test:8000/fetch/api/resources/echo-content.py"
+                        :method "POST" :body "a=1"
+                        :headers '(("Content-Type" . "application/x-www-form-urlencoded")))
+    (is (eql 200 status))
+    (is-equal "a=1" body)
+    (is-equal '("POST" "3" "application/x-www-form-urlencoded" "text/plain")
+              (mapcar (lambda (name) (cdr (assoc name headers :test #'string=)))
+                      '("x-request-method" "x-request-content-length"
+                        "x-request-content-type" "content-type"))))
   (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py"))))
 
 (deftest host-resolver-rules

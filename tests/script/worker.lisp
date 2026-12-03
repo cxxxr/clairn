@@ -232,10 +232,10 @@ self.addEventListener('fetch', e => {
   else if (path.endsWith('/frame.html')) e.respondWith(new Response('<p>framed ' + e.request.mode + ' ' + e.request.destination + ' ' + (e.resultingClientId === ''), {headers: {'content-type': 'text/html'}}));
 });")
 
-(defun fetch-sw-window (&key controlled (url "https://example.com/a/page.html"))
-  "A window of URL whose network serves sw.js (*FETCH-SERVICE-WORKER-SCRIPT*)
-and net.txt; CONTROLLED: its navigation went through the service worker of
-its scope."
+(defun fetch-sw-window (&key controlled (url "https://example.com/a/page.html")
+                             (script *fetch-service-worker-script*))
+  "A window of URL whose network serves sw.js (SCRIPT) and net.txt;
+CONTROLLED: its navigation went through the service worker of its scope."
   (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
          (host (clairn.script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination)
@@ -244,7 +244,7 @@ its scope."
                                   (values status "" (list (cons "content-type" type))
                                           (map '(vector (unsigned-byte 8)) #'char-code text) url)))
                            (cond ((search "/sw.js" url)
-                                  (reply 200 *fetch-service-worker-script* "text/javascript"))
+                                  (reply 200 script "text/javascript"))
                                  ((search "/net.txt" url) (reply 200 "net"))
                                  (t (reply 404 "none")))))))
          (window (let ((clairn.script:*navigation-controller*
@@ -287,6 +287,46 @@ its scope."
         (is-equal "precached,put by the page,none" (run "log.join()"))))
     (setf clairn.script::*caches* '())
     (is-equal 1 (length clairn.loop::*background-loops*))
+    (dolist (reg clairn.script::*service-worker-registrations*)
+      (clairn.script::make-redundant (clairn.script::registration-active reg)))))
+
+(defparameter *request-fields-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  const r = e.request, path = new URL(r.url).pathname;
+  if (path.endsWith('/fields')) e.respondWith(new Response([r.cache, r.integrity, r.keepalive, r.credentials, r.destination].join(' ')));
+  else if (path.endsWith('/opaque')) e.respondWith(fetch('https://other.example/net.txt', {mode: 'no-cors'}));
+  else if (path.endsWith('/plain')) e.respondWith(new Response('just text', {headers: {'content-type': 'text/plain'}}));
+  else if (path.endsWith('/post') || path.endsWith('/frame.html'))
+    e.respondWith(r.text().then(b => new Response('<p>' + [r.method, b, r.isReloadNavigation, r.isHistoryNavigation].join(' '), {headers: {'content-type': 'text/html'}})));
+});")
+
+(deftest service-worker-request-fields
+  ;; Fetch: the fetch event sees cache, integrity, keepalive and the
+  ;; credentials of the request; a no-cors request to another origin gives
+  ;; an opaque response (and a cors request may not use one); the POST of
+  ;; a form into an iframe and its reload go to the fetch event (the reload
+  ;; with isReloadNavigation); a text/plain response is a text document
+  (let ((clairn.script::*service-worker-registrations* '())
+        (clairn.script::*service-workers-loaded-from* nil)
+        (clairn.net:*profile-directory* nil)
+        (clairn.script:*console-to-stderr* nil)
+        (first (fetch-sw-window :script *request-fields-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *request-fields-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; fetch('fields', {cache: 'no-store', integrity: 'sha256-x', keepalive: true, credentials: 'omit'}).then(r => r.text()).then(t => log.push(t)); 'x'"))
+        (is-equal "no-store sha256-x true omit " (run "log.join()"))
+        (is-equal "x" (run "log = []; fetch('opaque', {mode: 'no-cors'}).then(r => log.push(r.type + ' ' + r.status)).then(() => fetch('opaque')).then(r => log.push('cors ' + r.type), e => log.push(e.name)); 'x'"))
+        (is-equal "opaque 0,TypeError" (run "log.join()"))
+        (is-equal "x" (run "log = []; var f = document.createElement('iframe'); f.name = 'target'; f.src = 'frame.html'; f.onload = () => log.push(f.contentDocument.body.textContent); document.body.append(f); 'x'"))
+        (is-equal "GET  false false" (run "log.join()"))
+        (is-equal "x" (run "log = []; var form = document.createElement('form'); form.method = 'post'; form.action = 'post'; form.target = 'target'; form.innerHTML = '<input name=a value=1>'; document.body.append(form); form.submit(); 'x'"))
+        (is-equal "POST a=1 false false" (run "log.join()"))
+        (is-equal "x" (run "log = []; f.contentWindow.location.reload(); 'x'"))
+        (is-equal "POST a=1 true false" (run "log.join()"))
+        (is-equal "x" (run "log = []; f.src = 'plain'; 'x'"))
+        (is-equal "text/plain just text" (run "f.contentDocument.contentType + ' ' + f.contentDocument.body.textContent"))))
     (dolist (reg clairn.script::*service-worker-registrations*)
       (clairn.script::make-redundant (clairn.script::registration-active reg)))))
 

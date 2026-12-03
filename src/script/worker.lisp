@@ -798,11 +798,15 @@ a client of a service worker of its origin (clients.claim, matchAll)."
 (defun dispatch-fetch-event (worker callback &key url (method "GET") headers body
                                                   (mode "cors") (destination "")
                                                   (client-id "") (resulting-client-id "")
-                                                  (referrer ""))
+                                                  (referrer "") init)
   "Fire the fetch event of the service WORKER for a request; CALLBACK is
 called in the main flow (in a task of the worker) with :FALLBACK (to the
 network), NIL (a network error) or the list (status reason headers body
-url) of the response."
+url type) of the response (TYPE: that of the Response, \"opaque\" for a
+no-cors response of another origin).  INIT: ((name . value) ...), other
+members of the Request (cache, credentials, redirect, integrity,
+referrerPolicy, keepalive, isReloadNavigation, isHistoryNavigation; the
+values are strings, \"true\" for a boolean that is)."
   (service-worker-host-for worker)
   (unless (ensure-service-worker-running worker)
     (return-from dispatch-fetch-event (funcall callback :fallback)))
@@ -821,7 +825,11 @@ url) of the response."
                        (if body (octets-object body) :null)
                        (js-string mode) (js-string destination)
                        (js-string client-id) (js-string resulting-client-id)
-                       (js-string referrer)))))
+                       (js-string referrer)
+                       (js-list (mapcar (lambda (pair)
+                                          (js-list (list (js-string (car pair))
+                                                         (js-string (cdr pair)))))
+                                        init))))))
      window)))
 
 (defun answer-fetch-event (id result)
@@ -832,7 +840,8 @@ url) of the response."
 
 (defnative "serviceWorkerRespond" ((id :int) result)
   ;; RESULT: undefined (to the network), null (a network error) or
-  ;; [status, statusText, [[name, value]...], bytes, url]
+  ;; [status, statusText, [[name, value]...], bytes, url, type] (of an
+  ;; opaque response, those of the response it hides)
   (answer-fetch-event
    id
    (cond ((eq result :undefined) :fallback)
@@ -845,19 +854,31 @@ url) of the response."
                               (cons (str (svref p 0)) (str (svref p 1)))))
                           (js-array-to-list (svref v 2)))
                   (copy-seq (or (clairn.js:buffer-source-bytes (svref v 3)) (make-octets 0)))
-                  (str (svref v 4)))))
+                  (str (svref v 4))
+                  (if (> (length v) 5) (str (svref v 5)) "default"))))
          (t nil)))
   :undefined)
+
+(defun usable-fetch-result (result mode)
+  "RESULT (of a fetch event) as the request of MODE may use it: Fetch, an
+opaque response is a network error for a request that is not no-cors."
+  (if (and (consp result) (string= (sixth result) "opaque")
+           (not (string= mode "no-cors")))
+      nil
+      result))
 
 (defun fetch-through-service-worker (window url network callback &key (method "GET") headers
                                                                       body (mode "cors")
                                                                       (destination "")
-                                                                      (worker :controller))
+                                                                      (worker :controller)
+                                                                      init)
   "Fetch URL for WINDOW: through the fetch event of WORKER (:CONTROLLER: the
 controller of WINDOW) when there is one, else with NETWORK (a function
 called away from the main flow that returns the values of a host fetch).
 CALLBACK gets in the main flow, on the loop of WINDOW, status, reason,
-headers, body and final URL (no values: a network error)."
+headers, body, final URL and the type of the response of the service
+worker (\"opaque\" ...; none from the network) (no values: a network
+error).  INIT: as for DISPATCH-FETCH-EVENT."
   (let ((worker (if (eq worker :controller) (wdata :controller window) worker))
         (loop (window-loop window)))
     (flet ((from-network ()
@@ -869,16 +890,19 @@ headers, body and final URL (no values: a network error)."
            (lambda (result)
              (cond ((eq result :fallback)
                     (unless (window-closed window) (from-network)))
-                   (t (clairn.loop:post-task
+                   (t (setf result (usable-fetch-result result mode))
+                      (clairn.loop:post-task
                        loop (lambda ()
                               (unless (window-closed window)
                                 (if result
-                                    (destructuring-bind (status reason headers body final) result
+                                    (destructuring-bind (status reason headers body final type)
+                                        result
                                       (funcall callback status reason headers body
-                                               (if (string= final "") url final)))
+                                               (if (string= final "") url final)
+                                               type))
                                     (funcall callback))))))))
            :url url :method method :headers headers :body body :mode mode
-           :destination destination
+           :destination destination :init init
            :client-id (if (string= mode "navigate") "" (window-client-id window))
            :referrer (let ((url (document-url (window-document window))))
                        (if (or (null url) (stringp url)) "" (clairn.url:url-string url))))
@@ -888,40 +912,89 @@ headers, body and final URL (no values: a network error)."
 ;; until the response comes)
 (defun service-worker-response-now (worker url &key (method "GET") headers body (mode "no-cors")
                                                     (destination "") (client-id "")
-                                                    (resulting-client-id ""))
+                                                    (resulting-client-id "") (referrer "")
+                                                    init)
   "Fire the fetch event of the service WORKER and wait for its response:
 :FALLBACK (to the network), NIL (a network error) or (status reason headers
-body final-url)."
+body final-url type).  INIT: as for DISPATCH-FETCH-EVENT."
   (let ((done nil) (result :fallback)
         (deadline (+ (clairn.platform:current-time-ms) *navigation-timeout-ms*)))
     (dispatch-fetch-event worker (lambda (r) (setf done t result r))
                           :url url :method method :headers headers :body body
                           :mode mode :destination destination :client-id client-id
-                          :resulting-client-id resulting-client-id)
+                          :resulting-client-id resulting-client-id :referrer referrer
+                          :init init)
     (loop until done
           do (clairn.loop:run-ready (worker-loop worker))
              (unless done
                (when (> (clairn.platform:current-time-ms) deadline) (return))
                (clairn.platform:wait-for-posted
                 (min 20 (or (clairn.loop:next-delay (worker-loop worker)) 20)))))
-    (if done
-        (if (and (consp result) (string= (fifth result) ""))
-            (append (butlast result) (list url))
-            result)
-        :fallback)))
+    (cond ((not done) :fallback)
+          ((consp result)
+           (setf result (usable-fetch-result result mode))
+           (if (and result (string= (fifth result) ""))
+               (list* (first result) (second result) (third result) (fourth result) url
+                      (nthcdr 5 result))
+               result))
+          (t result))))
 
-(defun service-worker-navigation-response (worker url &key (method "GET") headers body)
+(defun navigation-request-init (&key reload history)
+  "The INIT (DISPATCH-FETCH-EVENT) of the request of a navigation: RELOAD
+(location.reload(), history.go(0)) or HISTORY (a traversal of the session
+history)."
+  (append (cond (reload '(("cache" . "no-cache")))
+                ;; (HTML: a traversal takes its document from the cache when it can)
+                (history '(("cache" . "force-cache"))))
+          (and reload '(("isReloadNavigation" . "true")))
+          (and history '(("isHistoryNavigation" . "true")))
+          '(("credentials" . "include"))))
+
+(defun service-worker-navigation-response (worker url &key (method "GET") headers body
+                                                         reload history)
   "The response of the service WORKER to the navigation to URL (a
 clairn.net response), NIL when it leaves it to the network (or does not
-answer in time).  Signals an error when it gives a network error."
+answer in time).  Signals an error when it gives a network error.  RELOAD
+and HISTORY: as for NAVIGATION-REQUEST-INIT."
   (let ((result (service-worker-response-now worker url :method method :headers headers
                                                         :body body :mode "navigate"
-                                                        :destination "document")))
+                                                        :destination "document"
+                                                        :init (navigation-request-init
+                                                               :reload reload :history history))))
     (cond ((eq result :fallback) nil)
           ((null result) (error "The service worker gave a network error for ~A" url))
-          (t (destructuring-bind (status reason headers body final) result
+          (t (destructuring-bind (status reason headers body final &rest more) result
+               (declare (ignore more))
                (clairn.net:make-response :status status :reason reason :headers headers
                                          :body body :url (clairn.url:parse-url final)))))))
+
+;;; The subresources of a controlled document that the browser fetches
+;;; (style sheets, images, fonts) go through the fetch event too: the
+;;; browser asks in the main flow, before it fetches.
+
+(defun service-worker-subresource-response (window url &key (destination "") (mode "no-cors")
+                                                            (credentials "include")
+                                                            referrer (integrity ""))
+  "The response of the controller of WINDOW to the request of URL (a
+string) for a subresource of DESTINATION (\"style\", \"image\", \"font\"
+...): :FALLBACK when WINDOW has no controller, or it leaves the request to
+the network; NIL for a network error; else (status reason headers body
+final-url type).  INTEGRITY: the integrity metadata of the request (an
+integrity attribute).  Waits for the response."
+  (let ((worker (and window (wdata :controller window))))
+    (if (and worker (not (worker-terminated worker)) (not (window-closed window))
+             (or (string-prefix-p "http:" url) (string-prefix-p "https:" url)))
+        (service-worker-response-now
+         worker url :mode mode :destination destination
+                    :client-id (window-client-id window)
+                    :referrer (cond ((stringp referrer) referrer)
+                                    (referrer (clairn.url:url-string referrer))
+                                    (t (let ((u (document-url (window-document window))))
+                                         (if (or (null u) (stringp u))
+                                             ""
+                                             (clairn.url:url-string u)))))
+                    :init (list (cons "credentials" credentials) (cons "integrity" integrity)))
+        :fallback)))
 
 ;;; ---- clients
 ;;;

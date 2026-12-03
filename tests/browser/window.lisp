@@ -3469,6 +3469,44 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
          (clrhash clairn.browser::*image-cache*)))))
 
 #-(and clysm (not clysm-native))
+(deftest service-worker-answers-subresources
+  ;; as Chrome: the style sheets (also @import) of a page that a service
+  ;; worker controls go to its fetch event (destination style, mode no-cors
+  ;; or as crossorigin says) and its response is used; what it leaves goes
+  ;; to the network
+  (with-fake-sites (log `(("https://a.test/r.html" "text/html"
+                           "<script>navigator.serviceWorker.register('sw.js')</script>")
+                          ("https://a.test/sw.js" "text/javascript"
+                           "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  const r = e.request, p = new URL(r.url).pathname;
+  if (p.endsWith('.css') && p !== '/net.css')
+    e.respondWith(new Response((p === '/s.css' ? '@import \"i.css\"; ' : '') + 'p' + p.slice(1, 2) + ' { --d: \"' + [r.destination, r.mode, r.credentials].join(' ') + '\" }', {headers: {'content-type': 'text/css'}}));
+});")
+                          ("https://a.test/p.html" "text/html"
+                           "<link rel=stylesheet href=s.css><link rel=stylesheet href=c.css crossorigin><link rel=stylesheet href=net.css><ps>s</ps><pi>i</pi><pc>c</pc><pn>n</pn>")
+                          ("https://a.test/net.css" "text/css" "pn { --d: \"network\" }")))
+    (let ((saved (list clairn.script::*service-worker-registrations*
+                       clairn.script::*service-workers-loaded-from*)))
+      (setf clairn.script::*service-worker-registrations* '()
+            clairn.script::*service-workers-loaded-from* nil)
+      (unwind-protect
+           (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                       :scripting t)))
+             (clairn.browser:browser-navigate browser "https://a.test/r.html")
+             (clairn.browser::browser-run-loop browser)
+             (clairn.browser:browser-navigate browser "https://a.test/p.html")
+             (clairn.browser::browser-run-loop browser)
+             (is-equal "\"style no-cors include\",\"style no-cors include\",\"style cors same-origin\",\"network\""
+                       (browser-js browser "['ps', 'pi', 'pc', 'pn'].map(n => getComputedStyle(document.querySelector(n)).getPropertyValue('--d')).join()"))
+             (is (null (requests-for log "https://a.test/s.css")))
+             (is (requests-for log "https://a.test/net.css")))
+        (dolist (reg clairn.script::*service-worker-registrations*)
+          (clairn.script::make-redundant (clairn.script::registration-active reg)))
+        (setf clairn.script::*service-worker-registrations* (first saved)
+              clairn.script::*service-workers-loaded-from* (second saved))))))
+
+#-(and clysm (not clysm-native))
 (deftest urls-in-a-style-sheet-have-the-sheet-as-referrer
   ;; as Chrome: the Referer of a background image and of a font of a style
   ;; sheet is the URL of the sheet; an image of the document has the

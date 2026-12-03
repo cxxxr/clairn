@@ -35,23 +35,37 @@ DESTINATION are as for clairn.net:fetch."
        octets
        (coerce octets '(simple-array (unsigned-byte 8) (*))))))
 
-(defun fetch-result (status reason headers body final)
+(defun fetch-result (status reason headers body final &optional type)
   (js-list (list (js-number status) (js-string (or reason ""))
                  (js-list (mapcar (lambda (h)
                                     (js-list (list (js-string (car h)) (js-string (cdr h)))))
                                   headers))
                  (octets-object (or body (make-octets 0)))
-                 (js-string final))))
+                 (js-string final)
+                 (js-string (or type "")))))
 
-(defnative "fetch" ((url :str) (method :str) headers body (sync :bool) &optional callback)
-  ;; -> for a synchronous request: [status, reason, [[name, value]...], bytes, url] or null;
-  ;; else the callback gets that later.
+(defun string-pairs (value)
+  "The JavaScript array of [name, value] pairs VALUE as an alist of strings."
+  (mapcar (lambda (pair)
+            (let ((v (js-array-to-vector pair)))
+              (cons (str (svref v 0)) (str (svref v 1)))))
+          (if (js-object-p value) (js-array-to-list value) '())))
+
+(defnative "fetch" ((url :str) (method :str) headers body (sync :bool) &optional callback init)
+  ;; -> for a synchronous request: [status, reason, [[name, value]...], bytes, url, type]
+  ;; or null; else the callback gets that later.  INIT: [[name, value]...],
+  ;; the other members of the Request (mode, destination, cache, credentials,
+  ;; ...) that its fetch event sees; TYPE: "opaque" when the service worker
+  ;; gave an opaque response, "" from the network.
   (let* ((window *window*)
          (resolved (or (resolve-url url) url))
-         (headers (mapcar (lambda (pair)
-                            (let ((v (js-array-to-vector pair)))
-                              (cons (str (svref v 0)) (str (svref v 1)))))
-                          (if (js-object-p headers) (js-array-to-list headers) '())))
+         (headers (string-pairs headers))
+         (init (string-pairs init))
+         (mode (or (cdr (assoc "mode" init :test #'string=)) "cors"))
+         (destination (or (cdr (assoc "destination" init :test #'string=)) ""))
+         (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination")
+                                                 :test #'string=))
+                          init))
          (body (value-octets body))
          (fetch (host-fetch (window-host window))))
     (flet ((request ()
@@ -68,16 +82,17 @@ DESTINATION are as for clairn.net:fetch."
          ;; (through the service worker that controls the window)
          (fetch-through-service-worker
           window resolved #'request
-          (lambda (&optional status reason response-headers response-body final)
+          (lambda (&optional status reason response-headers response-body final type)
             (unless (window-closed window)
               (with-window (window)
                 (when (callable-p callback)
                   (call-reporting callback :undefined
                                   (if status
                                       (fetch-result status reason response-headers
-                                                    response-body final)
+                                                    response-body final type)
                                       :null))))))
-          :method method :headers headers :body body)
+          :method method :headers headers :body body :mode mode :destination destination
+          :init init)
          :undefined)))))
 
 (defnative "decodeText" (bytes (label :str))

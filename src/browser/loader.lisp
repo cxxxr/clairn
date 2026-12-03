@@ -89,6 +89,72 @@ for clairn.net:fetch (part of the key when of another site)."
                    (setf (gethash key *resource-cache*) response)))
                response)))))
 
+;;; The subresources of a document that a service worker controls (its
+;;; style sheets, images and fonts) go to the fetch event of the worker
+;;; first (clairn.script:service-worker-subresource-response), in the main
+;;; flow; the response that the worker gives is the document's own (not
+;;; in *RESOURCE-CACHE*), each URL asked once.  The document knows the
+;;; window it is shown in from :CLIENT-WINDOW of its plist.
+
+(defun note-client-window (document window)
+  "DOCUMENT is shown in the script WINDOW (whose controller its subresources go to)."
+  (setf (getf (clairn.dom:node-plist document) :client-window) window))
+
+(defun cors-request-mode (element)
+  "The mode and credentials mode of the request of ELEMENT's resource (an
+img, a link): by its crossorigin attribute, as HTML's CORS settings."
+  (let ((value (and element (clairn.dom:element-p element)
+                    (clairn.dom:get-attribute element "crossorigin"))))
+    (cond ((null value) (values "no-cors" "include"))
+          ((string= (ascii-downcase value) "use-credentials") (values "cors" "include"))
+          (t (values "cors" "same-origin")))))
+
+(defun controlled-response (document url destination &key element referrer
+                                                          (mode nil mode-p) credentials)
+  "When a service worker controls DOCUMENT and answers the request of URL
+(a string or URL) for DESTINATION (\"image\", \"style\", \"font\"): its
+response (NIL for a network error) and T; else NIL and NIL (the request
+goes to the network).  The mode is that of ELEMENT's crossorigin, or MODE
+and CREDENTIALS.  In the main flow only."
+  (let* ((window (and document (getf (clairn.dom:node-plist document) :client-window)))
+         (url (if (stringp url) (clairn.url:parse-url url) url))
+         (key (and window url (clairn.url:url-string url :fragment nil))))
+    (unless (and key (member (clairn.url:url-scheme url) '("http" "https") :test #'string=))
+      (return-from controlled-response (values nil nil)))
+    (let* ((table (or (getf (clairn.dom:node-plist document) :controlled-responses)
+                      (setf (getf (clairn.dom:node-plist document) :controlled-responses)
+                            (make-hash-table :test 'equal))))
+           (known (gethash key table)))
+      (when known
+        (return-from controlled-response
+          (case known
+            (:fallback (values nil nil))
+            (:error (values nil t))
+            (t (values known t)))))
+      (multiple-value-bind (element-mode element-credentials) (cors-request-mode element)
+        (let* ((result (clairn.script:service-worker-subresource-response
+                        window key :destination destination
+                                   :mode (if mode-p mode element-mode)
+                                   :credentials (or credentials element-credentials)
+                                   :referrer referrer
+                                   :integrity (or (and element (clairn.dom:element-p element)
+                                                       (clairn.dom:get-attribute element "integrity"))
+                                                  "")))
+               (response (and (consp result)
+                              (destructuring-bind (status reason headers body final &rest more)
+                                  result
+                                (declare (ignore more))
+                                (clairn.net:make-response
+                                 :status status :reason reason :headers headers
+                                 :body (or body (make-octets 0))
+                                 :url (or (clairn.url:parse-url final) url))))))
+          (setf (gethash key table) (cond ((eq result :fallback) :fallback)
+                                          ((null result) :error)
+                                          (t response)))
+          (if (eq result :fallback)
+              (values nil nil)
+              (values response t)))))))
+
 (defun document-site-for-cookies (document)
   "The site for cookies of the requests of DOCUMENT (clairn.net:cross-site-p):
 the URL of the top-level document, or :opaque in a frame under a frame of
@@ -273,13 +339,25 @@ rules in the @import rules."
            (referrer (or (clairn.css:stylesheet-referrer sheet)
                          (clairn.dom:document-url document)))
            (site (document-site-for-cookies document))
+           ;; (those that the service worker of the document answers, first)
+           (answered (mapcar (lambda (import)
+                               (let ((url (clairn.url:parse-url (cdr import) base)))
+                                 (if url
+                                     (multiple-value-bind (response handled)
+                                         (controlled-response document url "style"
+                                                              :referrer referrer)
+                                       (if handled (list response) :network))
+                                     :network)))
+                             imports))
            (loaded
              (clairn.platform:pmap
               (lambda (import)
                 (let* ((url (clairn.url:parse-url (cdr import) base))
-                       (response (and url (fetch-resource url :referrer referrer
-                                                              :site-for-cookies site
-                                                              :destination :style))))
+                       (known (nth (position import imports) answered))
+                       (response (cond ((consp known) (first known))
+                                       (url (fetch-resource url :referrer referrer
+                                                                :site-for-cookies site
+                                                                :destination :style)))))
                   (and response
                        (< (clairn.net:response-status response) 400)
                        (let* ((clairn.css:*base-url* url)
@@ -310,6 +388,17 @@ fetched (several at a time)."
          (links (remove-if-not #'linked-sheet-owner-p owners))
          (site (document-site-for-cookies document))
          (responses (make-hash-table :test 'eq)))
+    ;; (those that the service worker of the document answers, first)
+    (setf links (remove-if (lambda (link)
+                             (let ((url (link-url link base)))
+                               (and url
+                                    (not (cached-link-sheet link url))
+                                    (multiple-value-bind (response handled)
+                                        (controlled-response document url "style" :element link)
+                                      (when handled
+                                        (setf (gethash link responses) response))
+                                      handled))))
+                           links))
     (loop for link in links
           for response in (clairn.platform:pmap
                            (lambda (link)
@@ -563,7 +652,7 @@ type is the response's, which gives it that sheet."
 
 (defun response-document-text (response &key frame)
   "The HTML text of the document that shows RESPONSE, its encoding, and
-its content type when it is not text/html (a JSON response).
+its content type when it is not text/html (a JSON or text response).
 FRAME: the document is that of an iframe; then an XML document is shown
 as itself (as Chrome does), not as its tree: the values are its text, its
 encoding, its MIME type and T (the text is to be read by the XML parser).
@@ -585,7 +674,8 @@ shown as itself at the top level does not come here: see LOAD-PAGE.)"
     (:text (multiple-value-bind (text encoding)
                (clairn.net:decode-document response :default "UTF-8")
              (declare (ignore text))
-             (values (text-document-html response) encoding)))
+             ;; (document.contentType is that of the response: text/plain ...)
+             (values (text-document-html response) encoding (response-mime-type response))))
     (:download (error 'download-response :response response))))
 
 ;;; ---- XML documents
@@ -879,14 +969,16 @@ taken.  The path saved to."
 document had (document.referrer), or NIL.")
 
 (defun load-page (url &key (width 1280) (height 720) scripting method body content-type
-                          download referrer)
+                          download referrer reload history)
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
 event loop of the page (RUN-PAGE-LOOP, or the ticks of the window).
 Signals DOWNLOAD-RESPONSE when the response is a file to save, or when
 DOWNLOAD (a link's download attribute: T or a file name) says so.
 REFERRER: the URL of the page that navigates (a link, a form, a script),
-NIL for a URL that the user gave."
+NIL for a URL that the user gave.  RELOAD: the navigation reloads the page;
+HISTORY: it goes to an entry of the session history (what the fetch event
+of a service worker sees)."
   ;; pages that run scripts are fetched the way scripts see the browser
   ;; (navigator.userAgent): sites choose what they send by it
   (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
@@ -902,7 +994,8 @@ NIL for a URL that the user gave."
                           controller (if (stringp url) url (clairn.url:url-string url))
                           :method (or method "GET") :body body
                           :headers (and content-type
-                                        (list (cons "Content-Type" content-type)))))
+                                        (list (cons "Content-Type" content-type)))
+                          :reload reload :history history))
                     (if (or body (and method (string/= method "GET")))
                         (clairn.net:fetch url :method method :body body :referrer referrer
                                               :initiator referrer
@@ -1641,15 +1734,18 @@ style sheet) at REFERRER, under SITE-FOR-COOKIES (see fetch-resource)."
   (fetch-resource url-string :referrer referrer :site-for-cookies site-for-cookies
                              :destination :image))
 
-(defun fetch-image (url-string &key referrer site-for-cookies)
+(defun fetch-image (url-string &key referrer site-for-cookies (response nil response-p))
   "The decoded image at URL-STRING (cached), or NIL.  REFERRER: the URL of
 the document (or style sheet) that shows it; SITE-FOR-COOKIES: as for
-fetch-resource."
-  (let ((cached (gethash url-string *image-cache*)))
+fetch-resource.  RESPONSE: the response to decode (of a service worker:
+CONTROLLED-RESPONSE), not fetched; NIL for a network error."
+  (let ((cached (and (not response-p) (gethash url-string *image-cache*))))
     (cond ((eq cached :failed) nil)
           (cached cached)
           (t
-           (let* ((response (fetch-image-resource url-string referrer site-for-cookies))
+           (let* ((response (if response-p
+                                response
+                                (fetch-image-resource url-string referrer site-for-cookies)))
                   (image (and response
                               (< (clairn.net:response-status response) 400)
                               (handler-case
@@ -1849,7 +1945,16 @@ not inside a root."
                 ;; (a part is looked at itself too)
                 (when (clairn.dom:element-p root) (visit root))
                 (clairn.dom:do-descendants (node root) (visit node)))))
-    (let ((new (remove-if (lambda (url) (gethash (car url) *image-cache*)) urls)))
+    (let ((new (remove-if (lambda (url)
+                            (or (gethash (car url) *image-cache*)
+                                ;; (the service worker of the document answers it)
+                                (multiple-value-bind (response handled)
+                                    (controlled-response document (car url) "image"
+                                                         :referrer (cdr url))
+                                  (when handled
+                                    (fetch-image (car url) :response response))
+                                  handled)))
+                          urls)))
       ;; the files are fetched several at a time, then decoded one by one;
       ;; as Chrome, the Referer of an image of a style sheet is the sheet's URL
       (let ((referrer (clairn.dom:document-url document))
