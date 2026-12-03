@@ -27,7 +27,7 @@
                 #:clairn-backend #:backend-browser #:backend-flush-requested
                 #:backend-take-title #:backend-ended #:backend-main-interface
                 #:apply-window-options #:backend-primary #:backend-windows
-                #:backend-all-windows #:backend-interface #:backend-os-window
+                #:backend-interface #:backend-os-window
                 #:backend-closed #:backend-owner #:backend-platform-window
                 #:install-window-commands #:application-id)
   (:import-from :clairn.browser
