@@ -5,7 +5,7 @@
   (:use :cl :clairn.test :clairn.util)
   (:import-from :clairn/wpt
                 #:substitute-template #:template-error #:wpt-host-p #:wpt-port-p
-                #:sub-path-p #:parse-headers-file #:handler-response)
+                #:sub-path-p #:parse-headers-file #:handler-response #:pipe-headers #:pipe-status)
   (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host))
 
 (in-package :clairn.tests.wpt)
@@ -76,7 +76,26 @@
         (handler-response oac (concat base "?header=%3F0&redirect-first="))
       (is (eql 302 status))
       (is-equal (concat "/" oac "?header=?0") (cdr (assoc "location" headers :test #'string=)))))
-  (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py"))))
+  (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py")))
+  ;; (the stash of fetch/api/resources: a value is taken once)
+  (let ((base "http://web-platform.test:8000/fetch/api/resources/"))
+    (is-equal "null" (nth-value 2 (handler-response "fetch/api/resources/stash-take.py" (concat base "stash-take.py?key=k1"))))
+    (handler-response "fetch/api/resources/stash-put.py" (concat base "stash-put.py?key=k1&value=loaded"))
+    (is-equal "\"loaded\"" (nth-value 2 (handler-response "fetch/api/resources/stash-take.py" (concat base "stash-take.py?key=k1"))))
+    (is-equal "null" (nth-value 2 (handler-response "fetch/api/resources/stash-take.py" (concat base "stash-take.py?key=k1"))))))
+
+(deftest wpt-pipe-headers
+  ;; (wptserve's pipes) ?pipe=header(name,value) adds a header to the response
+  (is-equal '(("content-security-policy" . "sandbox allow-scripts"))
+            (pipe-headers "pipe=header(Content-Security-Policy,sandbox%20allow-scripts)"))
+  (is-equal '(("a" . "x,y") ("b" . "1"))
+            (pipe-headers "q=1&pipe=sub|header(A,x\\,y)|header(B,1)"))
+  (is-equal nil (pipe-headers "pipe=sub"))
+  (is-equal 204 (pipe-status "pipe=status(204)|header(Origin-Agent-Cluster,?1)"))
+  (is-equal '(("origin-agent-cluster" . "?1"))
+            (pipe-headers "pipe=status(204)|header(Origin-Agent-Cluster,?1)"))
+  (is-equal nil (pipe-status "pipe=sub"))
+  (is-equal nil (pipe-headers nil)))
 
 (deftest host-resolver-rules
   (let ((*host-resolver-rules*

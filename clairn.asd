@@ -240,6 +240,7 @@
                (:file "html")
                (:file "style")
                (:file "context")
+               (:file "origin")
                (:file "window")
                (:file "observers")
                (:file "animations")

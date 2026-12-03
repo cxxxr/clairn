@@ -15,7 +15,7 @@
   (:export #:*browser-host* #:*alternate-host* #:+ports+
            #:wpt-domains #:wpt-host-p #:wpt-port-p
            #:sub-path-p #:substitute-template #:template-error
-           #:parse-headers-file #:handler-response))
+           #:parse-headers-file #:handler-response #:pipe-headers #:pipe-status))
 
 (in-package :clairn/wpt)
 
@@ -140,6 +140,55 @@ character no token matches."
                       (flet ((decode (s) (percent-decode-to-string (substitute #\Space #\+ s))))
                         (cons (decode (subseq part 0 eq))
                               (if eq (decode (subseq part (1+ eq))) "")))))))
+
+(defun pipe-functions (query)
+  "The functions of the ?pipe= of QUERY (wptserve's pipes), in order: a
+list of (name argument...), as (\"header\" \"Name\" \"value\").  They are
+separated by |; a backslash escapes a comma or a parenthesis in an argument."
+  (let ((pipe (cdr (assoc "pipe" (query-parameters query) :test #'string=)))
+        (functions '()))
+    (when pipe
+      (let ((i 0) (n (length pipe)))
+        (loop while (< i n)
+              do (let ((open (position #\( pipe :start i))
+                        (bar (position #\| pipe :start i)))
+                   (if (or (null open) (and bar (< bar open)))
+                       ;; (a function without arguments: "sub")
+                       (progn (push (list (string-trim " " (subseq pipe i (or bar n)))) functions)
+                              (setf i (if bar (1+ bar) n)))
+                       (let ((args '()) (current (make-string-output-stream)) (start i))
+                         (setf i (1+ open))
+                         (loop while (< i n)
+                               do (let ((c (char pipe i)))
+                                    (cond ((and (char= c #\\) (< (1+ i) n))
+                                           (incf i)
+                                           (write-char (char pipe i) current))
+                                          ((char= c #\,)
+                                           (push (get-output-stream-string current) args))
+                                          ((char= c #\)) (return))
+                                          (t (write-char c current))))
+                                  (incf i))
+                         (push (get-output-stream-string current) args)
+                         (push (cons (string-trim " " (subseq pipe start open))
+                                     (mapcar (lambda (a) (string-trim " " a)) (nreverse args)))
+                               functions)
+                         ;; (past the ")" and the "|" after it)
+                         (setf i (let ((bar (position #\| pipe :start (min n (1+ i)))))
+                                   (if bar (1+ bar) n))))))))
+      (nreverse functions))))
+
+(defun pipe-headers (query)
+  "The headers that the header(name,value) pipes of the ?pipe= of QUERY
+add (wptserve's pipes.header), names lowercase."
+  (loop for (name . args) in (pipe-functions query)
+        when (and (string= name "header") (>= (length args) 2))
+          collect (cons (ascii-downcase (first args)) (second args))))
+
+(defun pipe-status (query)
+  "The status that a status(code) pipe of the ?pipe= of QUERY gives, or NIL."
+  (loop for (name . args) in (pipe-functions query)
+        when (and (string= name "status") args)
+          return (parse-integer (first args) :junk-allowed t)))
 
 (defun random-uuid ()
   (let ((hex "0123456789abcdef"))
@@ -326,8 +375,41 @@ to itself without that parameter first."
                   (cons "content-type" "text/plain"))
             "")))
 
+(defvar *stash* (make-hash-table :test #'equal)
+  "The values of fetch/api/resources/stash-put.py by their keys.")
+
+(defun stash-put (url headers)
+  "fetch/api/resources/stash-put.py: keep ?value= under ?key=."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (setf (gethash (or (cdr (assoc "key" get :test #'string=)) "") *stash*)
+          (or (cdr (assoc "value" get :test #'string=)) ""))
+    (values 200 (list (cons "content-type" "text/plain")
+                      (cons "access-control-allow-origin" "*"))
+            "done")))
+
+(defun stash-take (url headers)
+  "fetch/api/resources/stash-take.py: the value kept under ?key= (taken
+away), as JSON: null when there is none."
+  (declare (ignore headers))
+  (let* ((key (or (cdr (assoc "key" (query-parameters (url-query url)) :test #'string=)) ""))
+         (value (gethash key *stash*)))
+    (remhash key *stash*)
+    (values 200 (list (cons "content-type" "application/json")
+                      (cons "access-control-allow-origin" "*"))
+            (if value
+                (with-output-to-string (out)
+                  (write-char #\" out)
+                  (loop for c across value
+                        do (when (member c '(#\" #\\)) (write-char #\\ out))
+                           (write-char c out))
+                  (write-char #\" out))
+                "null"))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
+        (cons "fetch/api/resources/stash-put.py" #'stash-put)
+        (cons "fetch/api/resources/stash-take.py" #'stash-take)
         (cons "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"
               #'send-oac-header)))
 

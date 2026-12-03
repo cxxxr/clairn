@@ -296,6 +296,12 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
          (url-string (resolve-url action (node-owner form)))
          (url (and url-string (clairn.url:parse-url url-string))))
     (cond
+      ;; (HTML: a document sandboxed without allow-forms submits nothing)
+      ((sandboxed-p :forms (document-window (node-owner form))))
+      ;; (nor does a form whose document is not that of a window: it cannot
+      ;; navigate, as a form of a document made by createHTMLDocument)
+      ((let ((w (document-window (node-owner form))))
+         (or (null w) (not (eq (window-document w) (node-owner form))))))
       ((string= method "dialog")
        (do ((p (node-parent form) (node-parent p)))
            ((null p))

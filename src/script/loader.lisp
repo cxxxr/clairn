@@ -193,6 +193,9 @@
       (parser-script element))))
 
 (defun parser-script (element)
+  ;; (the scripts of a document whose scripts are off do not run: JavaScript
+  ;; turned off, or sandboxed without allow-scripts)
+  (when (wdata :scripts-off) (return-from parser-script nil))
   (when (and (not (getf (node-plist element) :script-started))
              (null (get-attribute element "src"))
              (zerop (length (text-content element))))
@@ -292,7 +295,7 @@ it; the report of its first error goes in the document)."
                                                                  :content-type xml
                                                                  :script-hook (script-hook window)))))
             (when errors (clairn.html:insert-xml-error-report document errors)))
-          (let ((parser (clairn.html:make-parser html :document document :scripting t
+          (let ((parser (clairn.html:make-parser html :document document :scripting (not (wdata :scripts-off window))
                                                       :encoding encoding
                                                       :script-hook (script-hook window))))
             (setf (window-parser window) parser)
@@ -572,7 +575,7 @@ Returns DOCUMENT."
             (wdata :close-requested) nil
             (wdata :blocking-scripts) nil
             (window-parser window)
-            (clairn.html:make-parser "" :document document :scripting t
+            (clairn.html:make-parser "" :document document :scripting (not (wdata :scripts-off window))
                                         :script-hook (script-hook window)))
       (set-ready-state window "loading"))
     document))

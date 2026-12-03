@@ -12,7 +12,8 @@
   (:use :cl :clairn.util)
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
-                #:substitute-template #:parse-headers-file #:handler-response))
+                #:substitute-template #:parse-headers-file #:handler-response
+                #:pipe-headers #:pipe-status))
 (in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
@@ -95,7 +96,8 @@ substituted."
                   (multiple-value-bind (status response-headers body)
                       (handler-response path parsed :headers headers)
                     (if status
-                        (values status (if (< status 300) "OK" "Found") response-headers
+                        (values status (if (< status 300) "OK" "Found")
+                                (append response-headers (pipe-headers query))
                                 (string-to-utf8 body) url)
                         (values 501 "Not Implemented" type
                                 (string-to-utf8 "the handler is not written in src/wpt.lisp")
@@ -107,7 +109,8 @@ substituted."
                                                   path)))
                          (found (probe-file file)))
                     (if (and found (pathname-name found))
-                        (let* ((extra (headers-file file parsed headers))
+                        (let* ((extra (append (headers-file file parsed headers)
+                                              (pipe-headers query)))
                                (response-headers
                                  (append (if (assoc "content-type" extra :test #'ascii-equal)
                                              '()
@@ -127,8 +130,12 @@ substituted."
                                 (error (e)
                                   (values 500 "Internal Server Error" type
                                           (string-to-utf8 (princ-to-string e)) url)))
-                              (values 200 "OK" response-headers
-                                      (clairn.platform:read-file-octets file) url)))
+                              (let ((status (or (pipe-status query) 200)))
+                                (values status (if (< status 300) "OK" "Status") response-headers
+                                        (if (= status 204)
+                                            (make-array 0 :element-type '(unsigned-byte 8))
+                                            (clairn.platform:read-file-octets file))
+                                        url))))
                         (values 404 "Not Found" type (string-to-utf8 "not found") url))))))))
       (t nil))))
 

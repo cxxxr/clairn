@@ -191,6 +191,13 @@ number of required arguments."
 (defvar *calling-window* nil
   "The window whose script called a member of another window (a frame, its parent).")
 
+(defvar *accessing-window* nil
+  "The window whose script went into the realm of another window through a
+function of it that is not built in, as the trap of a WindowProxy that the
+other made (one WindowProxy for each frame, whichever realm made it): the
+window that accesses the WindowProxy, of which its checks of the origin
+ask.  NIL in the realm that the script runs in.")
+
 (defvar *entry-window* nil
   "While an event listener runs: the window of the realm of the listener
 (HTML: the entry settings object; a listener of the parent on an event of
