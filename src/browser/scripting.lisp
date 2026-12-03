@@ -1929,6 +1929,7 @@ smooth scroll (a page that no window runs scripts in)."
      :style-engine (lambda () (page-engine page))
      :animation-frame (lambda () (tick-animations-for-frame page))
      :frame-host (lambda (element document) (make-frame-page-host page element document))
+     :frame-removed (lambda (element) (remf (clairn.dom:node-plist element) :frame-page))
      :frame-response (lambda (status headers body final)
                        (frame-response-document page status headers body final))
      :window-created (lambda (window)

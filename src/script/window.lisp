@@ -1461,7 +1461,11 @@ its workers and frames."
     (terminate-worker worker))
   (service-worker-client-gone window)
   (dolist (frame (wdata :frames window))
-    (unless (window-closed frame) (destroy-window frame)))
+    (unless (window-closed frame) (destroy-window frame))
+    ;; (the WindowProxies of the frames of the page that goes: the table of
+    ;; the top-level window would keep them, when this is a frame)
+    (let ((element (wdata :frame-element frame)))
+      (when element (forget-frame-window-proxy element window))))
   (clairn.js:forget-finished-calls)
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))

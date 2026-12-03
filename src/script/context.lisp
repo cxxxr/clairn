@@ -107,6 +107,20 @@ are of the same origin (WINDOW-ORIGIN-KEY)."
               element
               (getf (node-plist element) :window-proxy) proxy))))
 
+;;; A frame that is removed lets go of its WindowProxy (an iframe put back
+;;; has a new browsing context, and a new WindowProxy): the table of the
+;;; top-level window would otherwise keep the element, and with it the
+;;; documents and windows that the frame showed, as long as the page.
+
+(defun forget-frame-window-proxy (element window)
+  "The iframe ELEMENT of WINDOW's document is removed: its WindowProxy is no
+longer in the table of the top-level window."
+  (let ((proxy (getf (node-plist element) :window-proxy)))
+    (when proxy
+      (let ((proxies (wdata :window-proxies (top-window window))))
+        (when proxies (remhash proxy proxies)))
+      (remf (node-plist element) :window-proxy))))
+
 (defun proxy-window (object)
   "The window that the WindowProxy OBJECT stands for now, or NIL."
   (let ((context (gethash object *proxy-contexts*)))

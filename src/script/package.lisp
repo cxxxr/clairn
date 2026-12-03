@@ -64,7 +64,7 @@
    #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:host-frame-entry #:traverse-frame #:frame-path #:frame-at-path #:restore-frame-entries
    #:host-alert #:host-confirm #:host-prompt
    #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
-   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
+   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-removed #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
    #:host-image-for-url #:host-image-url #:element-canvas-image #:element-video-image
    ;; loading
    #:make-scripting-parser #:run-document-scripts #:finish-document-load
@@ -238,6 +238,10 @@ nothing, so that a window works without a browser."
   ;; document DOCUMENT is being loaded, or NIL (the window then has a host
   ;; without layout)
   (frame-host (lambda (element document) (declare (ignore element document)) nil))
+  ;; (iframe-element): the frame is removed and its window has gone: the
+  ;; host lets go of what it kept for it in the element (a script may keep
+  ;; the element)
+  (frame-removed (lambda (element) (declare (ignore element))))
   ;; (status headers body final-url-string) -> how an iframe shows the
   ;; response to its navigation: :DOCUMENT and the HTML text of the
   ;; document to show; :DOWNLOAD when the response is a file, which the
