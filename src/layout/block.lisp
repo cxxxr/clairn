@@ -372,6 +372,7 @@ logical coordinates (vertical.lisp).")
         ;; (an orthogonal flow)
         (eq box *vertical-root*)
         (and (not *in-vertical-layout*) (vertical-style-p style))
+        (nested-root-p box)
         (null (box-parent box))
         (eq (box-kind (box-parent box)) :viewport)
         (not (eq (sref style +float+) :none))
@@ -602,6 +603,11 @@ whose containing block's content box starts at BFC-X (BFC coordinates of
 FCTX).  Sets the box's size, margins and x (relative to the containing
 block's content box); the caller sets y.  Returns how far the box has to
 move down (clearance beside floats)."
+  (when (and (member (box-kind box) '(:flex :grid :table))
+             (or (orthogonal-root-p box) (nested-root-p box)))
+    ;; a vertical writing mode in a horizontal container (vertical.lisp)
+    (return-from layout-block-level
+      (layout-block box cb-width cb-height fctx bfc-x bfc-y)))
   (ecase (box-kind box)
     (:block (layout-block box cb-width cb-height fctx bfc-x bfc-y))
     (:replaced (layout-replaced-block box cb-width cb-height) 0d0)
@@ -733,6 +739,11 @@ below the legend; the border is drawn through its middle, around it)."
                 (box-border-top box) (max border height)))))))
 
 (defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
+  (when (nested-root-p box)
+    ;; a horizontal writing mode in a vertical subtree (vertical.lisp)
+    (layout-nested-horizontal box cb-width cb-height)
+    (setf (box-x box) (box-margin-left box))
+    (return-from layout-block 0d0))
   (when (orthogonal-root-p box)
     ;; a vertical writing mode in a horizontal container (vertical.lisp)
     (return-from layout-block
@@ -1092,6 +1103,9 @@ AVAILABLE (the space for its content box)."
   "Lay out BOX as an independent formatting context (a float, an
 inline-block, an absolutely positioned box, a table cell): its width
 shrinks to fit when auto.  Sets its size and margins; not its position."
+  (when (nested-root-p box)
+    (return-from layout-independent
+      (layout-nested-horizontal box cb-width cb-height)))
   (when (orthogonal-root-p box)
     (return-from layout-independent
       (layout-vertical-independent box cb-width cb-height available-width)))

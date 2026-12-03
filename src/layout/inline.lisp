@@ -420,6 +420,13 @@ white space as its white-space property says."
                  ((:all-small-caps :all-petite-caps) :all)
                  (t nil)))
          (small-font (and caps (style-font style 0.7d0)))
+         ;; in a vertical line (VERTICAL.LISP): text-orientation: upright
+         ;; advances each character 1em; text-combine-upright: all sets
+         ;; the whole text in 1em
+         (vertical-advance
+           (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
+                 ((eq (sref style +text-orientation+) :vertical-upright)
+                  (clairn.platform:font-size font))))
          (small nil)                    ; the current part is in SMALL-FONT
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
@@ -440,7 +447,14 @@ white space as its white-space property says."
                (let ((end (length out))
                      (font (if small small-font font)))
                  (when (> end part-start)
-                   (let ((width (+ (clairn.platform:text-width font out part-start end)
+                   (let ((width (cond
+                                  ((eq vertical-advance :combine)
+                                   (/ (* (clairn.platform:font-size font) (- end part-start))
+                                      (max 1 (length (string-trim " " raw)))))
+                                  (vertical-advance
+                                   (* (- end part-start) (+ vertical-advance letter-spacing)))
+                                  (t
+                                   (+ (clairn.platform:text-width font out part-start end)
                                    (* letter-spacing (- end part-start))
                                    ;; the font may kern the two characters
                                    ;; that the parts are split between (kana)
@@ -450,7 +464,7 @@ white space as its white-space property says."
                                    (if trim
                                        (* -0.5d0 (clairn.platform:char-width
                                                   font (char out part-start)))
-                                       0d0)))
+                                       0d0)))))
                          (part nil))
                      (setf part (make-part :text box part-start end width))
                      (setf (part-trim part) trim)
@@ -494,14 +508,15 @@ white space as its white-space property says."
                (flush-word)
                (note-text-context)
                (vector-push-extend #\Space out)
-               (let ((end (length out)))
+               (let ((end (length out))
+                     (width (+ (if (realp vertical-advance)
+                                   vertical-advance
+                                   (clairn.platform:font-space-width font))
+                               letter-spacing word-spacing)))
                  (push (make-segment
                         :kind :space
-                        :parts (list (make-part :text box (1- end) end
-                                                (+ (clairn.platform:font-space-width font)
-                                                   letter-spacing word-spacing)))
-                        :width (+ (clairn.platform:font-space-width font)
-                                  letter-spacing word-spacing)
+                        :parts (list (make-part :text box (1- end) end width))
+                        :width width
                         :wrap wrap :preserve preserved)
                        *segments*)
                  (setf part-start end)))
@@ -853,6 +868,12 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
   "Distance from the top margin edge of the atomic inline BOX to its baseline."
   (let ((margin-top (box-margin-top box)))
     (cond
+      ((nested-root-p box)
+       ;; a horizontal writing mode in a vertical line: its middle on the
+       ;; central baseline of the line (as Chrome)
+       (let ((font (style-font (box-style (box-parent box)))))
+         (+ margin-top (/ (box-height box) 2)
+            (/ (- (clairn.platform:font-ascent font) (clairn.platform:font-descent font)) 2))))
       ((eq (box-kind box) :ruby)
        (+ margin-top (or (box-baseline box) (box-height box))))
       ((and (null (box-pseudo box)) (html-element-named (box-node box) "input")

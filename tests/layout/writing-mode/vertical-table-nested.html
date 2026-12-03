@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.v { writing-mode: vertical-rl; border: 1px solid #036; }
+.vg { writing-mode: vertical-rl; display: grid; grid-template-columns: 40px auto; gap: 5px; border: 1px solid #000; }
+td { border: 1px solid #c00; }
+.h { writing-mode: horizontal-tb; border: 1px solid #0a0; }
+</style></head><body>
+<div class="vg" id="g"><div id="a">一</div><div id="b">二番目</div><div id="c">三</div></div>
+<table class="v" id="t"><tr><td>表の</td><td>縦書き</td></tr><tr><td>二行目</td><td>セル</td></tr></table>
+<div class="v" id="n"><p>縦の段落</p><div class="h" id="h">横書きの箱</div><p>続き</p></div>
+<div class="v" id="n2" style="writing-mode: vertical-lr; width: 150px"><p>左から</p><div class="h" id="h2" style="padding: 3px 5px 7px 9px">横書きの長い文章は幅で折り返される</div><p>右へ</p></div>
+<div class="v" id="n3"><p>行の中の <span class="h" style="display: inline-block" id="h3">横</span> 箱</p></div>
+</body></html>

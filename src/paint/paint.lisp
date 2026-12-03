@@ -1213,6 +1213,22 @@ others are turned clockwise."
          (size (clairn.platform:font-size font))
          (top y)
          (i start))
+    (when (and (eq (sref style +text-combine-upright+) :all)
+               (< start end))
+      ;; text-combine-upright: the text set across the column in 1em,
+      ;; narrowed when it is wider
+      (let* ((s (string-trim " " (subseq text start end)))
+             (gw (clairn.platform:text-width font s))
+             (scale (if (> gw size) (/ size gw) 1d0))
+             (left (+ x (/ (- w (* gw scale)) 2)))
+             (base (+ top (/ (frag-height frag) 2) (* 0.38d0 size))))
+        (if (< scale 1d0)
+            (progn
+              (emit :transform left (- base size) gw (* 2 size) scale 0d0 0d0 1d0 left base)
+              (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base)
+              (emit :untransform))
+            (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base))
+        (return-from paint-vertical-text)))
     (loop while (< i end)
           do (let* ((upright (upright-char-p (char text i) orientation))
                     (j (if upright
@@ -1220,16 +1236,19 @@ others are turned clockwise."
                            (or (position-if (lambda (c) (upright-char-p c orientation))
                                             text :start i :end end)
                                end)))
-                    (length (+ (clairn.platform:text-width font text i j)
+                    (glyph (clairn.platform:text-width font text i j))
+                    ;; text-orientation: upright advances each character
+                    ;; 1em (as the layout)
+                    (length (+ (if (eq orientation :upright) (* size (- j i)) glyph)
                                (* letter-spacing (- j i)))))
                (if upright
-                   (let ((left (+ x (/ (- w length) 2)))
+                   (let ((left (+ x (/ (- w glyph) 2)))
                           (raised (find (char text i) *raised-chars*))
                           ;; the em box centered in the advance
                           (base (+ top (/ length 2) (* 0.38d0 size))))
                      (when raised
                        (setf left (+ left (* 0.6d0 size)) base (- base (* 0.6d0 size))))
-                     (emit :text left (- base (* 0.88d0 size)) length size
+                     (emit :text left (- base (* 0.88d0 size)) glyph size
                            text i j font color base))
                    (progn
                      ;; drawn on a line from (X, TOP) to the right, turned
@@ -1241,6 +1260,47 @@ others are turned clockwise."
                (incf top length)
                (setf i j)))))
 
+(defun cjk-language-p (box)
+  "True when the language of the element of BOX (or of its nearest
+ancestor that has one) is Japanese, Korean or Chinese."
+  (let ((node (do ((b box (box-parent b)))
+                  ((null b) nil)
+                (when (and (box-node b) (clairn.dom:element-p (box-node b)))
+                  (return (box-node b))))))
+    (do ((e node (clairn.dom:node-parent e)))
+        ((not (clairn.dom:element-p e)) nil)
+      (let ((lang (or (clairn.dom:get-attribute e "lang")
+                      (clairn.dom:get-attribute e "xml:lang"))))
+        (when lang
+          (let ((l (ascii-downcase lang)))
+            (return (and (>= (length l) 2)
+                         (member (subseq l 0 2) '("ja" "ko" "zh") :test #'string=)
+                         (or (= (length l) 2) (char= (char l 2) #\-))
+                         t))))))))
+
+(defun paint-vertical-decorations (box frag x y font color)
+  "The text decorations of FRAG in a vertical line (the column at X, Y):
+as Chrome, the underline is on the right of the text in Japanese, Korean
+and Chinese and on its left otherwise, the overline on the other side,
+and the line-through in the middle."
+  (let ((decorations (decoration-lines box)))
+    (when decorations
+      (let* ((size (clairn.platform:font-size font))
+             (thickness (max 1d0 (fround (/ size 16d0))))
+             (center (+ x (/ (frag-width frag) 2)))
+             (right (+ center (* 0.55d0 size)))
+             (left (- center (* 0.55d0 size) thickness))
+             (cjk (cjk-language-p box)))
+        (dolist (decoration decorations)
+          (destructuring-bind (line decoration-color line-style) decoration
+            (declare (ignore line-style))
+            (let ((lx (ecase line
+                        (:underline (if cjk right left))
+                        (:overline (if cjk left right))
+                        (:line-through (- center (/ thickness 2))))))
+              (emit :rect (ffloor lx) y thickness (frag-height frag)
+                    (if (color-p decoration-color) decoration-color color)))))))))
+
 (defun paint-text-fragment (frag ox oy)
   (let* ((box (frag-box frag))
          (style (box-style box)))
@@ -1249,6 +1309,8 @@ others are turned clockwise."
                (clairn/css/container::vertical-writing-mode-p (sref style +writing-mode+)))
       (paint-vertical-text box frag (+ ox (frag-x frag)) (+ oy (frag-y frag)) (frag-font frag)
                            (sref style +color+) (+ ox (frag-baseline frag)))
+      (paint-vertical-decorations box frag (+ ox (frag-x frag)) (+ oy (frag-y frag))
+                                  (frag-font frag) (sref style +color+))
       (return-from paint-text-fragment))
     (when (and (visible-p style)
                (or (frag-text frag) (> (frag-end frag) (frag-start frag))))

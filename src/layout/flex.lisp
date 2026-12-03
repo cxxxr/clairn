@@ -49,7 +49,9 @@ percentage height."
   (or (getf (box-plist box) :item-cache)
       (let* ((style (box-style box))
              (ic (make-item-cache
-                  :dependent (height-dependent-p box)
+                  ;; (the inline size of a box in a vertical writing
+                  ;; mode is its height)
+                  :dependent (or (height-dependent-p box) (orthogonal-root-p box))
                   :pct-padding (or (percentish-p (sref style +padding-left+))
                                    (percentish-p (sref style +padding-right+))
                                    (percentish-p (sref style +padding-top+))
@@ -73,6 +75,9 @@ percentage height."
   "Lay out BOX with a border box WIDTH wide.  HEIGHT: NIL (the box's own
 height), :AUTO (as if its height were auto) or the height of the border
 box.  AUTO-HEIGHT: the height of the box is automatic."
+  (when (orthogonal-root-p box)
+    (return-from do-layout-item
+      (layout-orthogonal-item box width height cb-width cb-height)))
   (let ((style (box-style box)))
     (flet ((imposed (h)
              (cond ((null h) nil)
@@ -416,6 +421,11 @@ container."
                     (definite-size style +max-width+ content-width pb))))
          (basis (sref style +flex-basis+))
          (v (if (eq basis :auto) width-value basis))
+         ;; a box in a vertical writing mode: its content size is its block
+         ;; size in the height of the container
+         (orthogonal (and (orthogonal-root-p box)
+                          (let ((*orthogonal-inline-size* definite-height))
+                            (orthogonal-intrinsic-widths box))))
          (base (or (and (not (keywordp v)) (width-content-size v content-width pb style))
                    (and (member v '(:min-content :max-content :fit-content :stretch))
                         (intrinsic-keyword-width box v content-width))
@@ -424,13 +434,14 @@ container."
                      (and (realp ratio) (not (replaced-box-p box))
                           (let ((h (specified-height box definite-height)))
                             (and h (* h ratio)))))
+                   orthogonal
                    (max-content-width box)))
          (min-value (sref style +min-width+))
          (min (cond ((eq min-value :auto)
                      ;; the automatic minimum size
                      (if (scroll-container-p style)
                          0d0
-                         (let ((content (min-content-width box)))
+                         (let ((content (or orthogonal (min-content-width box))))
                            (when specified (setf content (min content specified)))
                            (when max (setf content (min content max)))
                            content)))

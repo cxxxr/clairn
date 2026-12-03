@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.row { display: flex; gap: 10px; border: 1px solid #000; }
+.v { writing-mode: vertical-rl; border: 2px solid #036; padding: 4px; }
+</style></head><body>
+<div class="row" id="r1"><div class="v" id="a">縦書きの項目</div><div id="b">横の項目</div><div class="v" id="c"><p>段落一</p><p>段落二</p></div></div>
+<div class="row" id="r2" style="height: 100px"><div class="v" id="d">高さに合わせて折り返す長い文章</div></div>
+<div class="row" id="r3" style="flex-direction: column; align-items: flex-start"><div class="v" id="e">列の中</div></div>
+</body></html>
