@@ -6,3 +6,4 @@
 .qlot/
 build/
 .claude/worktrees/
+.code-map/
