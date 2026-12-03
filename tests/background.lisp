@@ -30,3 +30,29 @@
 (deftest background-error-gives-nil
   (is-equal (wait-for (clairn.platform:run-in-background (lambda () (error "no"))))
             nil))
+
+(deftest background-error-is-the-third-value
+  ;; a failure is told from a result of NIL, and from work that runs
+  (let ((failed (clairn.platform:run-in-background (lambda () (error "no such file"))))
+        (empty (clairn.platform:run-in-background (lambda () nil))))
+    (wait-for failed)
+    (wait-for empty)
+    (multiple-value-bind (done result error) (clairn.platform:background-result failed)
+      (is done)
+      (is (null result))
+      (is (typep error 'error))
+      (is-equal "no such file" (and error (princ-to-string error))))
+    (multiple-value-bind (done result error) (clairn.platform:background-result empty)
+      (is done)
+      (is (null result))
+      (is (null error)))))
+
+(deftest background-work-that-runs-is-not-done
+  ;; (in a page there is no other thread: the work is done at once)
+  #-(and clysm (not clysm-native))
+  (let ((handle (clairn.platform:run-in-background (lambda () (sleep 0.5) :finished))))
+    (multiple-value-bind (done result error) (clairn.platform:background-result handle)
+      (is (not done))
+      (is (null result))
+      (is (null error)))
+    (is-equal (wait-for handle) :finished)))

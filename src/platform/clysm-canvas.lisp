@@ -1295,6 +1295,20 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
   (declare (ignore octets))
   nil)
 
+(defun show-message-box (title message buttons &key type default cancel)
+  "(the Electron shell shows no message box here: NIL)"
+  (declare (ignore title message buttons type default cancel))
+  (values nil "no message box in the Electron shell"))
+
+(defun set-application-metadata (&key id name)
+  "(the Electron shell names its window itself)"
+  (declare (ignore id name))
+  nil)
+
+(defun set-window-class (id)
+  (declare (ignore id))
+  nil)
+
 (defun show-file-dialog (kind continuation &key title filters location many)
   "(the Electron shell has no dialog here: NIL, CONTINUATION is not called)"
   (declare (ignore kind continuation title filters location many))

@@ -136,6 +136,147 @@ window runs."
         (cffi:foreign-funcall "SDL_DestroyProperties" :uint32 props :void)))
     t))
 
+;;; ---- message boxes and the name of the program for the system
+
+(defun ensure-sdl ()
+  "True when SDL3 is loaded (it is loaded on the first call, with SDL3_image
+if it is there: loading a library again would unload it, and SDL's hints
+with it)."
+  (or (ensure-sdl-image)
+      (cffi:foreign-library-loaded-p 'libsdl3)
+      (handler-case (progn (cffi:use-foreign-library libsdl3) t)
+        (error () nil))))
+
+(cffi:define-foreign-library libx11 (t (:or "libX11.so.6" "libX11.so")))
+
+(defun ensure-x11 ()
+  "True when Xlib is loaded (it is loaded on the first call)."
+  (or (cffi:foreign-library-loaded-p 'libx11)
+      (handler-case (progn (cffi:use-foreign-library libx11) t)
+        (error () nil))))
+
+(defun program-on-path-p (name)
+  "True when an executable NAME is in a directory of $PATH."
+  (let ((path (getenv "PATH")) (start 0))
+    (loop while (and path (< start (length path)))
+          do (let* ((end (or (position #\: path :start start) (length path)))
+                    (directory (subseq path start end)))
+               (when (and (plusp (length directory))
+                          (file-exists-p (concat directory "/" name)))
+                 (return t))
+               (setf start (1+ end))))))
+
+(defun x-display-p ()
+  "True when the X display of $DISPLAY opens."
+  (let ((display (getenv "DISPLAY")))
+    (and display (plusp (length display))
+         (ensure-x11)
+         (let ((connection (cffi:foreign-funcall "XOpenDisplay" :pointer (cffi:null-pointer)
+                                                                :pointer)))
+           (and (not (cffi:null-pointer-p connection))
+                (progn (cffi:foreign-funcall "XCloseDisplay" :pointer connection :int)
+                       t))))))
+
+(defun message-box-flags (type)
+  (logior (case type (:error #x10) (:warning #x20) (t #x40))
+          #x80))                        ; SDL_MESSAGEBOX_BUTTONS_LEFT_TO_RIGHT
+
+(defun show-message-box (title message buttons &key (type :info) (default 0) cancel)
+  "Show MESSAGE in a message box of the system titled TITLE, with BUTTONS (a
+list of strings, from left to right), and wait until the user answers:
+the index of the button chosen, or CANCEL when the box is closed without
+one.  TYPE: :INFO, :WARNING or :ERROR.  DEFAULT is the button of the Return
+key, CANCEL that of Escape.  NIL, and the reason as the second value, when
+the system shows none (SDL's message box: on Linux zenity, kdialog, else
+its own on X11).  The window (while RUN-WINDOW runs) is its parent."
+  (unless (ensure-sdl)
+    (return-from show-message-box (values nil "no SDL3")))
+  ;; (SDL 3.4 ends the program when it falls back to its box of X11 and no
+  ;; X display opens: Wayland without zenity and kdialog)
+  #-darwin
+  (unless (or (program-on-path-p "zenity") (program-on-path-p "kdialog") (x-display-p))
+    (return-from show-message-box (values nil "no zenity, kdialog or X display")))
+  (let* ((n (length buttons))
+         (memory '())
+         ;; SDL_MessageBoxButtonData: flags (Uint32), buttonID (int), text
+         (button-data (cffi:foreign-alloc :uint8 :count (* 16 (max n 1))))
+         ;; SDL_MessageBoxData: flags, window, title, message, numbuttons,
+         ;; buttons, colorScheme
+         (data (cffi:foreign-alloc :uint8 :count 56)))
+    (flet ((c-string (string)
+             (let ((p (cffi:foreign-string-alloc string :encoding :utf-8)))
+               (push p memory)
+               p)))
+      (unwind-protect
+           (progn
+             (loop for text in buttons
+                   for i from 0
+                   for base = (* 16 i)
+                   do (setf (cffi:mem-ref button-data :uint32 base)
+                            (logior (if (eql i default) 1 0) ; RETURNKEY_DEFAULT
+                                    (if (eql i cancel) 2 0)) ; ESCAPEKEY_DEFAULT
+                            (cffi:mem-ref button-data :int (+ base 4)) i
+                            (cffi:mem-ref button-data :pointer (+ base 8)) (c-string text)))
+             (setf (cffi:mem-ref data :uint32 0) (message-box-flags type)
+                   (cffi:mem-ref data :pointer 8) (or *window* (cffi:null-pointer))
+                   (cffi:mem-ref data :pointer 16) (c-string title)
+                   (cffi:mem-ref data :pointer 24) (c-string message)
+                   (cffi:mem-ref data :int 32) n
+                   (cffi:mem-ref data :pointer 40) button-data
+                   (cffi:mem-ref data :pointer 48) (cffi:null-pointer))
+             (cffi:with-foreign-object (id :int)
+               (setf (cffi:mem-ref id :int) -1)
+               (if (zerop (cffi:foreign-funcall "SDL_ShowMessageBox" :pointer data :pointer id
+                                                                     :uint8))
+                   (values nil (cffi:foreign-funcall "SDL_GetError" :string))
+                   (let ((chosen (cffi:mem-ref id :int)))
+                     (if (and (<= 0 chosen) (< chosen n)) chosen cancel)))))
+        (dolist (p memory) (cffi:foreign-free p))
+        (cffi:foreign-free button-data)
+        (cffi:foreign-free data)))))
+
+(defun set-application-metadata (&key id name)
+  "Name the program for the system, before RUN-WINDOW opens its window: ID
+is the class of its windows (the app_id of Wayland, the class of X11's
+WM_CLASS), which the desktop matches with the program's .desktop file
+\(NAME.desktop, StartupWMClass=NAME); NAME is the name shown to the user.
+Without an ID the class is the name of the executable (\"sbcl\" on SBCL)."
+  (when (ensure-sdl)
+    (flet ((property (key value)
+             (cffi:with-foreign-string (p value :encoding :utf-8)
+               (cffi:foreign-funcall "SDL_SetAppMetadataProperty" :string key :pointer p :uint8))))
+      (when (and id (plusp (length id)))
+        (cffi:with-foreign-string (p id :encoding :utf-8)
+          (cffi:foreign-funcall "SDL_SetHint" :string "SDL_APP_ID" :pointer p :uint8))
+        (property "SDL.app.metadata.identifier" id))
+      (when (and name (plusp (length name)))
+        (property "SDL.app.metadata.name" name))
+      t)))
+
+(defun set-window-class (id)
+  "On X11, make ID the instance of the WM_CLASS of the window (while
+RUN-WINDOW runs, before it is shown) as well as its class
+\(SET-APPLICATION-METADATA): SDL makes the instance the name of the
+executable.  True when it was set."
+  (when (and *window* id (plusp (length id))
+             (equal (cffi:foreign-funcall "SDL_GetCurrentVideoDriver" :string) "x11"))
+    (let* ((props (cffi:foreign-funcall "SDL_GetWindowProperties" :pointer *window* :uint32))
+           (display (cffi:foreign-funcall "SDL_GetPointerProperty" :uint32 props
+                                          :string "SDL.window.x11.display"
+                                          :pointer (cffi:null-pointer) :pointer))
+           (xid (cffi:foreign-funcall "SDL_GetNumberProperty" :uint32 props
+                                      :string "SDL.window.x11.window" :int64 0 :int64)))
+      (when (and (not (cffi:null-pointer-p display)) (/= xid 0) (ensure-x11))
+        (cffi:with-foreign-string (name id :encoding :utf-8)
+          (cffi:with-foreign-object (hint :pointer 2)
+            ;; XClassHint: res_name, res_class
+            (setf (cffi:mem-aref hint :pointer 0) name
+                  (cffi:mem-aref hint :pointer 1) name)
+            (cffi:foreign-funcall "XSetClassHint" :pointer display :unsigned-long xid
+                                                  :pointer hint :int)
+            (cffi:foreign-funcall "XFlush" :pointer display :int)
+            t))))))
+
 (defun sdl-key-name (sym)
   "The keyword for an SDL key code, or NIL."
   (cond ((= sym 13) :return) ((= sym 27) :escape) ((= sym 8) :backspace) ((= sym 9) :tab)

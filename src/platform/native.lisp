@@ -194,30 +194,35 @@ where /proc/self/exe is not (macOS)."
 
 ;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
 ;;; another thread of the OS while the window goes on drawing frames.
-;;; BACKGROUND-RESULT does not wait: (values done-p result).  An error in
-;;; FUNCTION gives the result NIL.
+;;; BACKGROUND-RESULT does not wait: (values done-p result error).  An error
+;;; in FUNCTION gives the result NIL and the error (a condition) as the
+;;; third value, which is NIL otherwise.
 ;;; (A thread of the OS of clysm's runtime, which shares the heap: its
 ;;; result comes through a mailbox.)
 
 (defstruct (background (:constructor make-background (thread mailbox)))
-  thread mailbox (done nil) (value nil))
+  thread mailbox (done nil) (value nil) (error nil))
 
 (defun run-in-background (function)
   (let* ((mailbox (sys:make-mailbox))
          (thread (sys:make-os-thread
                   (lambda ()
-                    (sys:mailbox-send mailbox (handler-case (funcall function) (error () nil))))
+                    (sys:mailbox-send mailbox (handler-case (cons :done (funcall function))
+                                                (error (e) (cons :failed e)))))
                   :name "clairn background")))
     (make-background thread mailbox)))
 
 (defun background-result (handle)
   (unless (background-done handle)
-    (multiple-value-bind (result got) (sys:mailbox-receive (background-mailbox handle) :wait nil)
+    (multiple-value-bind (outcome got) (sys:mailbox-receive (background-mailbox handle) :wait nil)
       (when got
         (sys:join-os-thread (background-thread handle))
         (sys:close-mailbox (background-mailbox handle))
-        (setf (background-done handle) t (background-value handle) result))))
-  (values (background-done handle) (background-value handle)))
+        (setf (background-done handle) t)
+        (if (eq (car outcome) :done)
+            (setf (background-value handle) (cdr outcome))
+            (setf (background-error handle) (cdr outcome))))))
+  (values (background-done handle) (background-value handle) (background-error handle)))
 
 (defun pmap (function list &key (limit 8))
   "Call FUNCTION on each element of LIST, several at a time (they wait for

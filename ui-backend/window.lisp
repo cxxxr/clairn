@@ -18,7 +18,7 @@
   (:import-from :clairn-ui/backend
                 #:clairn-backend #:backend-browser #:backend-flush-requested
                 #:backend-take-title #:backend-ended #:backend-main-interface
-                #:apply-window-options)
+                #:apply-window-options #:application-id)
   (:import-from :clairn.browser
                 #:make-browser #:browser-show-document #:browser-set-app-sheets
                 #:browser-page-event #:browser-settle #:browser-draw #:browser-resize
@@ -260,7 +260,12 @@ closed.  The APPLICATION."
                     width))
          (height (or (and main (integerp (ui:interface-best-height main))
                           (ui:interface-best-height main))
-                     height)))
+                     height))
+         (class-set nil))
+    ;; the class of the window: the program's name for the desktop (not
+    ;; "sbcl"), which its .desktop file names (StartupWMClass)
+    (clairn.platform:set-application-metadata :id (application-id)
+                                              :name (and (plusp (length title)) title))
     (clairn.platform:run-window
      (lambda (event canvas)
        (cond
@@ -285,6 +290,11 @@ closed.  The APPLICATION."
           (if (backend-ended (application-backend application)) :quit t))
          ((eq (first event) :quit) :quit)
          (t
+          ;; (X11: the instance of WM_CLASS too, which SDL makes the name of
+          ;; the executable when it shows the window: once it is shown)
+          (unless class-set
+            (setf class-set t)
+            (clairn.platform:set-window-class (application-id)))
           (let ((changed (if (eq (first event) :close-requested)
                              ;; the close button of the window: the application
                              ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
