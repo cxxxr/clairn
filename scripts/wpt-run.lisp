@@ -12,7 +12,7 @@
   (:use :cl :clairn.util)
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
-                #:substitute-template #:parse-headers-file))
+                #:substitute-template #:parse-headers-file #:handler-response))
 (in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
@@ -90,6 +90,16 @@ substituted."
                             *report-script*)))
                  ((and *generated* (string= path (car *generated*)))
                   (text (cdr *generated*)))
+                 ((string-suffix-p ".py" path)
+                  ;; a Python handler of wptserve, written in Lisp (src/wpt.lisp)
+                  (multiple-value-bind (status response-headers body)
+                      (handler-response path parsed :headers headers)
+                    (if status
+                        (values status (if (< status 300) "OK" "Found") response-headers
+                                (string-to-utf8 body) url)
+                        (values 501 "Not Implemented" type
+                                (string-to-utf8 "the handler is not written in src/wpt.lisp")
+                                url))))
                  (t
                   ;; (wptserve's alias)
                   (let* ((file (concat *root* (if (string= path "resources/WebIDLParser.js")

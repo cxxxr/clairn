@@ -87,8 +87,15 @@ NIL when the scheme of URL does not change, else the new scheme (lower case)."
         (:host
          (let ((new (clairn.url:parse-url (concat (clairn.url:url-scheme url) "://" value "/"))))
            (when new
-             (setf (clairn.url:url-host copy) (clairn.url:url-host new)
-                   (clairn.url:url-port copy) (clairn.url:url-port new)))))
+             (setf (clairn.url:url-host copy) (clairn.url:url-host new))
+             ;; (URL) without a port in VALUE ("a.test", "a.test:"), the
+             ;; port stays as it was
+             (let* ((end (or (position-if (lambda (c) (find c "/?#\\")) value)
+                             (length value)))
+                    (colon (position #\: value :start (or (position #\] value :end end) 0)
+                                               :end end)))
+               (when (and colon (< (1+ colon) end))
+                 (setf (clairn.url:url-port copy) (clairn.url:url-port new)))))))
         (:port
          (let ((n (parse-integer value :junk-allowed t)))
            (setf (clairn.url:url-port copy)

@@ -1,7 +1,9 @@
 ;;;; What web-platform-tests expects of its server (wptserve), for
 ;;;; scripts/wpt-run: the host names and ports of the test origins and the
 ;;;; template substitution of .sub. files ({{host}}, {{ports[http][0]}},
-;;;; {{domains[www1]}}, {{location[host]}}, {{GET[name]}}, {{$id:uuid()}}, ...).
+;;;; {{domains[www1]}}, {{location[host]}}, {{GET[name]}}, {{$id:uuid()}}, ...)
+;;;; and the Python handlers (*.py) of the tests, written again in Lisp
+;;;; (HANDLER-RESPONSE).
 ;;;; The names and ports are wptserve's defaults (tools/serve/serve.py); every
 ;;;; one of the host names reaches the same server.
 
@@ -13,7 +15,7 @@
   (:export #:*browser-host* #:*alternate-host* #:+ports+
            #:wpt-domains #:wpt-host-p #:wpt-port-p
            #:sub-path-p #:substitute-template #:template-error
-           #:parse-headers-file))
+           #:parse-headers-file #:handler-response))
 
 (in-package :clairn/wpt)
 
@@ -268,3 +270,60 @@ fs_path).  Signals TEMPLATE-ERROR when a variable is unknown."
         when (and colon (plusp (length (strip-ascii-whitespace line))))
           collect (cons (strip-ascii-whitespace (subseq line 0 colon))
                         (strip-ascii-whitespace (subseq line (1+ colon))))))
+
+;;; ---- the Python handlers (*.py)
+;;;
+;;; wpt-run does not run Python: the handlers that the tests use are written
+;;; here again, each as a function of the request (the URL and its headers)
+;;; that returns the status, the response headers and the body.  A handler
+;;; that is not here gets 501 from wpt-run.
+
+(defun query-has-p (parameters name)
+  (and (assoc name parameters :test #'string=) t))
+
+(defun send-oac-header (url headers)
+  "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py:
+a page with the Origin-Agent-Cluster header of ?header= (none without it)
+that answers the messages of helpers.mjs; ?redirect-first redirects (302)
+to itself without that parameter first."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (if (query-has-p get "redirect-first")
+        (values 302
+                (list (cons "location"
+                            (with-output-to-string (out)
+                              (write-string "/html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py?" out)
+                              (let ((pieces '()))
+                                (when (query-has-p get "header")
+                                  (push (concat "header=" (cdr (assoc "header" get :test #'string=)))
+                                        pieces))
+                                (when (query-has-p get "send-loaded-message")
+                                  (push "send-loaded-message" pieces))
+                                (format out "~{~A~^&~}" (nreverse pieces))))))
+                "")
+        (values 200
+                (append (and (query-has-p get "header")
+                             (list (cons "origin-agent-cluster"
+                                         (cdr (assoc "header" get :test #'string=)))))
+                        (list (cons "content-type" "text/html")))
+                "
+    <!DOCTYPE html>
+    <meta charset=\"utf-8\">
+    <title>Helper page for origin-keyed agent cluster tests</title>
+
+    <body>
+    <script type=\"module\" src=\"send-header-page-script.mjs\"></script>
+    "))))
+
+(defparameter +handlers+
+  (list (cons "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"
+              #'send-oac-header)))
+
+(defun handler-response (path url &key headers)
+  "The response of the Python handler at PATH (relative to the root of the
+tests, as \"a/b.py\") for a request for URL (a string or a URL) with the
+request HEADERS: (values status headers body), the headers lowercase and the
+body a string.  NIL when the handler is not written here."
+  (let ((entry (assoc path +handlers+ :test #'string=)))
+    (when entry
+      (funcall (cdr entry) (if (stringp url) (parse-url url) url) headers))))

@@ -5,7 +5,7 @@
   (:use :cl :clairn.test :clairn.util)
   (:import-from :clairn/wpt
                 #:substitute-template #:template-error #:wpt-host-p #:wpt-port-p
-                #:sub-path-p #:parse-headers-file)
+                #:sub-path-p #:parse-headers-file #:handler-response)
   (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host))
 
 (in-package :clairn.tests.wpt)
@@ -59,6 +59,24 @@
   (is-equal '(("Content-Type" . "text/plain") ("X-A" . "b: c"))
             (parse-headers-file (format nil "Content-Type: text/plain~C~%X-A: b: c~%~%"
                                         #\Return))))
+
+(deftest wpt-python-handlers
+  (let ((oac "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py")
+        (base "http://www1.web-platform.test:8000/html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"))
+    (multiple-value-bind (status headers body)
+        (handler-response oac (concat base "?header=%3F1&send-loaded-message="))
+      (is (eql 200 status))
+      (is-equal "?1" (cdr (assoc "origin-agent-cluster" headers :test #'string=)))
+      (is-equal "text/html" (cdr (assoc "content-type" headers :test #'string=)))
+      (is (search "send-header-page-script.mjs" body)))
+    (multiple-value-bind (status headers) (handler-response oac base)
+      (is (eql 200 status))
+      (is (null (assoc "origin-agent-cluster" headers :test #'string=))))
+    (multiple-value-bind (status headers)
+        (handler-response oac (concat base "?header=%3F0&redirect-first="))
+      (is (eql 302 status))
+      (is-equal (concat "/" oac "?header=?0") (cdr (assoc "location" headers :test #'string=)))))
+  (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py"))))
 
 (deftest host-resolver-rules
   (let ((*host-resolver-rules*
