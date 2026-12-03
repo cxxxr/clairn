@@ -175,3 +175,18 @@ HTML の Location(と WindowProxy)は exotic なオブジェクトで、`Object.
 Object.preventExtensions(location)        // 通る; 期待: TypeError
 Reflect.setPrototypeOf(location, {})      // true; 期待: false
 ```
+
+## 12. 同じスクリプトを realm ごとに解析しなおさずに済ませたい(窓 1 つに約 7 MB)
+
+`src/script/loader.lisp` は窓(フレームを含む)を作るたびに prelude(`prelude.js`、約 5000 行)を
+`evaluate` する。`run-script` は毎回 `parse-script`、`analyze-program`、`compile-top-level` を通すので、
+構文木、scope と var、コンパイルしたクロージャが realm ごとにでき、realm が生きているあいだ残る。
+測ると(SBCL、小さな文書を開いた窓 11 個、full GC のあと)窓 1 つに約 7 MB を使い、そのうち
+cons が約 2.8 MB(約 18 万個)、simple-vector が約 1.2 MB、function が約 0.5 MB、scope が約 0.5 MB、
+shape が約 0.4 MB、var が約 0.3 MB。iframe を一度に 100 個以上作る WPT
+(`dom/nodes/Document-characterSet-normalization-2.html`)では、それだけで 800 MB ほどになる(#286)。
+
+ほしいもの: 解析とコンパイルの結果を realm によらない形で持ち、別の realm で同じソースを
+実行するときに使い回す方法(例えば `(compile-script source)` が返すものを `(run-compiled x realm)` で
+何度でも実行できる)。インラインキャッシュや大域変数の場所が realm を指しているなら、
+それは realm ごとの表に分けてほしい。

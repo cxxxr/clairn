@@ -196,6 +196,27 @@
     "var h = document.createElement('iframe'); h.onload = () => loads += 10; document.body.appendChild(h); h.contentDocument.body.childNodes.length + h.contentWindow.location.href" "0about:blank"
     "loads" "12"))
 
+(deftest removed-frames-are-let-go
+  ;; the table of the WindowProxies of the frames (in the top-level window)
+  ;; keeps no frame that is removed: it kept the element, and with it the
+  ;; documents and windows of the frame, as long as the page (#286).  A
+  ;; frame put back has a new browsing context and WindowProxy.
+  (let* ((w (make-test-window "<!doctype html><body><iframe id=a></iframe><iframe id=b></iframe></body>"))
+         (a (clairn.dom:get-element-by-id (clairn.script:window-document w) "a")))
+    (flet ((proxies ()
+             (let ((table (gethash :window-proxies (clairn.script::window-data w))))
+               (if table (hash-table-count table) 0))))
+      (is-equal "true,true" (js w "var a = document.getElementById('a'), b = document.getElementById('b'); var pa = a.contentWindow; String(pa === frames[0]) + ',' + String(b.contentWindow === frames[1])"))
+      (is-equal 2 (proxies))
+      (is-equal "null,1" (js w "a.remove(); String(a.contentWindow) + ',' + frames.length"))
+      (is-equal 1 (proxies))
+      ;; (nor does the element keep the window of the frame)
+      (is-equal nil (getf (clairn.dom:node-plist a) :content-window))
+      (is-equal "true,true,2,true,true" (js w "document.body.appendChild(a); [a.contentWindow !== null, a.contentWindow !== pa, frames.length, a.contentWindow === frames[1], a.contentWindow.frameElement === a].join()"))
+      (is-equal 2 (proxies))
+      (is-equal "0" (js w "document.body.textContent = ''; String(frames.length)"))
+      (is-equal 0 (proxies)))))
+
 (deftest frame-browsing-context-names
   ;; window.name of a frame: its name attribute, kept when the frame
   ;; navigates (a safeframe of ads reads its creative from window.name)

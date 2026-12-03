@@ -404,7 +404,19 @@ streams, its promises) still settles."
                    (destroy-window frame)
                    (hand-over-microtasks frame window)
                    (setf frames-removed t
-                         (wdata :frames window) (remove frame (wdata :frames window)))))
+                         (wdata :frames window) (remove frame (wdata :frames window))))
+                 ;; the element no longer has its browsing context: a
+                 ;; script that keeps the element does not keep the
+                 ;; documents and the windows of the frame, and the frame
+                 ;; put back has a new one, which loads its src again
+                 (when frame
+                   (remf (node-plist n) :content-window)
+                   (remf (node-plist n) :frame-started)
+                   (funcall (host-frame-removed (window-host window)) n))
+                 ;; (and its WindowProxy: the table of the top-level window
+                 ;; would keep the frame's documents and windows)
+                 (when (getf (node-plist n) :window-proxy)
+                   (forget-frame-window-proxy n window)))
                (when (media-element-p n)
                  ;; (paused once it is no longer in the document)
                  (media-hook "mediaRemoved" n))
