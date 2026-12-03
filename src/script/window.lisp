@@ -124,11 +124,25 @@ scheduled for its frame tree, at the next 16 ms from its time origin."
 (defun current-url (&optional (window *window*))
   (or (window-url window) (document-url (window-document window))))
 
+(defun origin-url (window)
+  "The URL that the origin of WINDOW comes from: that of its document when
+it is an about: document with the origin of its maker (the initial
+about:blank of a popup stays while its navigation is pending, or ends
+with a 204), else CURRENT-URL."
+  (let* ((document (window-document window))
+         (url (document-url document)))
+    (if (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+             (getf (node-plist document) :creator-origin))
+        url
+        (current-url window))))
+
 (defun window-origin (&optional (window *window*))
   "The serialized origin of WINDOW: that of its URL, or for a frame from
-srcdoc or about:blank, that of the window that made it."
-  (let ((url (current-url window)))
-    (cond ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
+srcdoc or about:blank, that of the window that made it; \"null\" for a
+document sandboxed without allow-same-origin."
+  (let ((url (origin-url window)))
+    (cond ((sandboxed-p :origin window) "null")
+          ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
            (clairn.url:url-origin url))
           ((getf (node-plist (window-document window)) :creator-origin))
           (t "null"))))
@@ -143,9 +157,10 @@ for an opaque origin, the document that has it (EQUAL compares them)."
   (let ((document (window-document window)))
     (or (getf (node-plist document) :origin-key)
         (setf (getf (node-plist document) :origin-key)
-              (let ((url (current-url window))
+              (let ((url (origin-url window))
                     (plist (node-plist document)))
-                (cond ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
+                (cond ((member :origin (getf plist :sandbox-flags)) document)
+                      ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
                        (let ((origin (clairn.url:url-origin url)))
                          (if (string= origin "null") document origin)))
                       ((getf plist :creator-key))
@@ -327,6 +342,10 @@ browsing context does nothing.)"
   (let ((url (resolve-url string (window-document (or *entry-window* *calling-window* *window*)))))
     (unless url
       (dom-throw "SyntaxError" (format nil "'~A' is not a valid URL." string)))
+    ;; (HTML: the script of a sandboxed document may not navigate every window)
+    (when (and *calling-window* (not (eq *calling-window* *window*))
+               (not (allowed-to-navigate-p *calling-window* *window*)))
+      (dom-throw "SecurityError" "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '~A'." string))
     (navigate-to url :replace replace)))
 
 ;; (HTML: Location is exotic; its prototype cannot be changed, and it
@@ -643,6 +662,7 @@ NIL for one that is not given."
   (:get "isSecureContext" :bool (w) t)
   (:get "crossOriginIsolated" :bool (w) nil)
   (:get "origin" :str (w) (window-origin))
+  (:get "originAgentCluster" :bool (w) (origin-keyed-p w))
   ;; (null for a script of another origin than the document of the frame)
   (:get "frameElement" :node (w)
     (let ((parent (wdata :parent-window w)))
@@ -990,7 +1010,10 @@ URLs; what the user does goes through the window all the same."
          (window (%make-window :realm realm :document document :loop loop :host host
                                :url (or url (document-url document))
                                :start-time (now-ms))))
-    (setf (window-js window) (global-object realm))
+    (setf (window-js window) (global-object realm)
+          ;; (also for a document that no parser loads: the initial
+          ;; about:blank of a frame, whose scripts a parent inserts)
+          (module-loader realm) #'load-module)
     (unless scripts (setf (wdata :scripts-off window) t))
     (with-window (window)
       (install-interfaces window)
@@ -1052,9 +1075,10 @@ URLs; what the user does goes through the window all the same."
         while (wdata :parent-window w)
         count t))
 
-(defun make-frame-window (element document)
+(defun make-frame-window (element document &optional headers)
   "A window for DOCUMENT in the iframe ELEMENT of the current window; it
-replaces the window that the frame had."
+replaces the window that the frame had.  HEADERS: those of the response
+of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
   (let* ((parent *window*)
          (old (getf (node-plist element) :content-window))
          (host (or (funcall (host-frame-host (window-host parent)) element document)
@@ -1111,6 +1135,10 @@ replaces the window that the frame had."
     (let ((window (make-window document :host host :loop (window-loop parent)
                                         :url (document-url document) :parent parent))
           (traversal (getf (node-plist element) :frame-traversal)))
+      ;; (its sandboxing flags and agent cluster, before anything asks
+      ;; for its origin)
+      (add-sandbox-flags window (frame-creation-sandbox-flags element parent))
+      (apply-document-policies window headers)
       (setf (wdata :frame-element window) element
             (wdata :ancestor-origins window) (frame-ancestor-origins window parent element))
       ;; the name of the browsing context: the name attribute of the iframe,
@@ -1190,9 +1218,12 @@ none or not one); a frame or an object has none."
 
 (defun snapshot-frame-referrer-policy (element)
   "The navigation of the frame ELEMENT begins: the referrer policy of its
-container goes with it (HTML: beginning navigation)."
+container goes with it (HTML: beginning navigation), and so does its
+sandboxing flag set (FRAME-CREATION-SANDBOX-FLAGS)."
   (setf (getf (node-plist element) :frame-referrer-policy)
-        (or (frame-referrer-policy element) "")))
+        (or (frame-referrer-policy element) "")
+        (getf (node-plist element) :frame-sandbox-flags)
+        (frame-sandbox-attribute-flags element)))
 
 (defun frame-ancestor-origins (window parent element)
   "The ancestor origins of the frame WINDOW, of PARENT and in ELEMENT: a
@@ -1227,6 +1258,7 @@ list of (serialized origin . origin key), from the parent up."
               (getf (node-plist document) :fallback-base) (document-base (window-document *window*))
               (getf (node-plist document) :creator-origin) (window-origin *window*)
               (getf (node-plist document) :creator-key) (window-origin-key *window*)
+              (getf (node-plist document) :creator-document) (origin-domain-document *window*)
               ;; (the initial about:blank: the Navigation API leaves it out)
               (getf (node-plist document) :initial-about-blank) t)
         (let ((window (make-frame-window element document)))
@@ -1263,12 +1295,13 @@ leaves out kAnchorClick; WPT joint-session-history-only-fully-active)."
            :replace)
           (t history))))
 
-(defun load-frame-document (element html url &optional history content-type xml)
+(defun load-frame-document (element html url &optional history content-type xml headers)
   "Parse HTML as the new document of the iframe ELEMENT and run its scripts.
 HISTORY: :push or :replace, the new document goes into the session history
 (as FRAME-NAVIGATION-HISTORY decided when the navigation started).  CONTENT-TYPE: that of the document, when it is
 not text/html (a JSON response, an XML document).  XML: the text is an XML
-document of CONTENT-TYPE, for the XML parser."
+document of CONTENT-TYPE, for the XML parser.  HEADERS: those of the
+response (its Content-Security-Policy sandbox, Origin-Agent-Cluster)."
   (let* ((parent *window*)
          (old (getf (node-plist element) :content-window))
          (old-entry (and old (wdata :frame-entry old)))
@@ -1285,8 +1318,9 @@ document of CONTENT-TYPE, for the XML parser."
                    (setf (getf (node-plist document) :fallback-base)
                          (document-base (window-document parent))
                          (getf (node-plist document) :creator-origin) (window-origin parent)
-                         (getf (node-plist document) :creator-key) (window-origin-key parent))
-                   (make-frame-window element document))))
+                         (getf (node-plist document) :creator-key) (window-origin-key parent)
+                         (getf (node-plist document) :creator-document) (origin-domain-document parent))
+                   (make-frame-window element document headers))))
     (when (and history old-entry)
       ;; (before its scripts run: their pushState comes after)
       (funcall (host-frame-history (window-host parent))
@@ -1399,7 +1433,8 @@ a plist, :method, :body and :content-type of a form submission, :reload
          (setf (document-url document) (clairn.url:parse-url "about:blank")
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
                (getf (node-plist document) :creator-origin) (window-origin parent)
-               (getf (node-plist document) :creator-key) (window-origin-key parent))
+               (getf (node-plist document) :creator-key) (window-origin-key parent)
+               (getf (node-plist document) :creator-document) (origin-domain-document parent))
          (when initial (setf (getf (node-plist document) :initial-about-blank) t))
          (setf (window-ready-state (make-frame-window element document)) "complete"))
        (if initial
@@ -1439,6 +1474,11 @@ a plist, :method, :body and :content-type of a form submission, :reload
                         (/= generation (getf (node-plist element) :frame-generation 0)))
               (with-window (parent)
                 (cond
+                  ;; (HTML: a 204 or 205 response is no document; the
+                  ;; navigation ends, the frame stays as it was)
+                  ((member status '(204 205))
+                   (frame-window element)
+                   (frame-stopped-delaying-load element))
                   ((and status body (in-main-document-p element))
                    (multiple-value-bind (kind html content-type xml)
                        (funcall (host-frame-response (window-host parent))
@@ -1452,7 +1492,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
                                               (with-request-fragment final url-string url))
                                  (error () nil))
                                url)
-                           history content-type xml)))
+                           history content-type xml headers)))
                        ;; as Chrome: a download leaves the frame as it was,
                        ;; without a load event
                        (:download (frame-window element)
@@ -1744,6 +1784,10 @@ the document, then pageshow (persisted); then what waited runs."
             (declare (function thunk))
             (let* ((caller *window*)
                    (value (let ((*calling-window* (if native caller nil))
+                                (*accessing-window* (if (and caller (not native)
+                                                             (not (eq caller window)))
+                                                        caller
+                                                        *accessing-window*))
                                 (*window* window)
                                 (clairn.loop:*loop* (window-loop window)))
                             (funcall thunk))))

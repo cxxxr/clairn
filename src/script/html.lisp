@@ -1027,7 +1027,7 @@ window makes it); else NIL."
     (let ((w (element-frame-window e)))
       (and w (same-origin-windows-p w *window*) (window-document w))))
   ;; ([PutForwards=value]: as classList, setting the list sets the attribute)
-  (:get "sandbox" :any (e) (element-token-list e "sandbox" '("allow-scripts" "allow-same-origin")))
+  (:get "sandbox" :any (e) (element-token-list e "sandbox" (supported-sandbox-tokens)))
   (:set "sandbox" (e (v :str)) (set-attribute e "sandbox" v)))
 (definterface "HTMLFrameElement" (:parent "HTMLElement" :type element)
   (:get "contentWindow" :any (e)

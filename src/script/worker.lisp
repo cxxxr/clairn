@@ -121,6 +121,9 @@ URL: that of its script."
                                        :url parsed :worker t)))
     (setf (window-console-hook window) (and parent (window-console-hook parent))
           (window-ready-state window) "complete")
+    ;; (the worker of a document of an opaque origin is of an opaque origin)
+    (when (and parent (not service) (string= (window-origin parent) "null"))
+      (add-sandbox-flags window (list :origin)))
     (with-window (window)
       (setf (wdata :worker) worker
             (wdata :name) (worker-name worker)

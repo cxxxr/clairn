@@ -12,7 +12,8 @@
   (:use :cl :clairn.util)
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
-                #:substitute-template #:parse-headers-file #:handler-response))
+                #:substitute-template #:parse-headers-file #:handler-response
+                #:pipe-headers #:pipe-status))
 (in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
@@ -168,8 +169,8 @@ substituted."
                           (values status (if (< status 300) "OK" "Found")
                                   (if (assoc "content-length" response-headers
                                              :test #'string=)
-                                      response-headers
-                                      (append response-headers
+                                      (append response-headers (pipe-headers query))
+                                      (append response-headers (pipe-headers query)
                                               (list (cons "content-length"
                                                           (princ-to-string
                                                            (length (or body "")))))))
@@ -205,8 +206,12 @@ substituted."
                                 (error (e)
                                   (values 500 "Internal Server Error" type
                                           (string-to-utf8 (princ-to-string e)) url)))
-                              (values 200 "OK" response-headers
-                                      (clairn.platform:read-file-octets file) url)))
+                              (let ((status (or (pipe-status query) 200)))
+                                (values status (if (< status 300) "OK" "Status") response-headers
+                                        (if (= status 204)
+                                            (make-array 0 :element-type '(unsigned-byte 8))
+                                            (clairn.platform:read-file-octets file))
+                                        url))))
                         (values 404 "Not Found" type (string-to-utf8 "not found") url))))))))
       (t nil))))
 

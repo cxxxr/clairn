@@ -56,6 +56,7 @@
    #:*navigation-controller*
    ;; the top-level browsing contexts (context.lisp)
    #:browsing-context #:make-browsing-context #:browsing-context-p #:attach-context
+   #:apply-document-policies
    #:context-name #:context-opener #:context-closed #:context-by-script
    #:element-target #:link-open-flags
    ;; the host interface

@@ -2269,6 +2269,8 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
           (when context
             (setf *page-context* nil)
             (clairn.script:attach-context window context)))
+        ;; (the sandbox of its Content-Security-Policy, its agent cluster)
+        (clairn.script:apply-document-policies window (clairn.net:response-headers response))
         (when *document-referrer*
           (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
         ;; an engine from the start: scripts may ask for styles while the

@@ -805,3 +805,80 @@ test window for the URL and pushes it on the list in the cons OPENED."
   (js-all "<!doctype html><body><iframe></iframe></body>"
     "out = []; const ac = new frames[0].AbortController(); ac.signal.addEventListener('abort', () => out.push('abort')); const p = new ReadableStream({ pull() { return new Promise(() => {}); } }).pipeTo(new WritableStream(), { signal: ac.signal }); ac.abort(); out.push('after'); p.catch(e => out.push(e.name)); Promise.resolve().then(() => out.push('t1')).then(() => out.push('t2')); frames[0].Promise.resolve().then(() => out.push('f1')); 'x'" "x"
     "out.join()" "abort,after,t1,f1,t2,AbortError"))
+
+(deftest sandboxed-frames-have-opaque-origins
+  ;; (HTML: sandboxing) an iframe sandboxed without allow-same-origin has a
+  ;; new opaque origin; without allow-scripts its scripts do not run, and
+  ;; its noscript is parsed as markup (#298)
+  (js-all "<!doctype html><body><script>var got = []; onmessage = e => got.push(e.data)</script>
+<iframe id=a sandbox=allow-scripts srcdoc=\"<script>parent.postMessage('a ' + self.origin + ' [' + document.domain + '] ' + originAgentCluster, '*')</script><iframe id=i></iframe>\"></iframe>
+<iframe id=b sandbox='allow-scripts allow-same-origin' srcdoc=\"<script>parent.postMessage('b ' + self.origin + ' [' + document.domain + '] ' + originAgentCluster, '*')</script>\"></iframe>
+<iframe id=c sandbox srcdoc=\"<script>parent.ran = 1</script><noscript><p id=n>no</p></noscript>\"></iframe>
+<iframe id=d sandbox=allow-same-origin srcdoc=\"<script>parent.ran = 2</script><p id=p>x</p><noscript><p id=n>no</p></noscript>\"></iframe></body>"
+    "got.sort().join('|')" "a null [] true|b https://example.com [example.com] false"
+    "typeof ran" "undefined"
+    "String(a.contentDocument) + ' ' + String(b.contentDocument === b.contentWindow.document)" "null true"
+    "try { a.contentWindow.document; 'no' } catch (e) { e.name }" "SecurityError"
+    "d.contentDocument.getElementById('p').textContent + ' ' + d.contentDocument.getElementById('n').localName" "x p"
+    "String(c.contentDocument)" "null"
+    "[a.sandbox.supports('allow-popups'), a.sandbox.supports('allow-bogus'), String(a.sandbox)].join()" "true,false,allow-scripts"
+    ;; (a change of the attribute counts from the next navigation)
+    "b.sandbox = 'allow-scripts'; String(b.contentDocument !== null)" "true"))
+
+(deftest sandboxing-directives-are-parsed
+  (let ((flags (clairn.script::parse-sandboxing-directive "  ALLOW-SCRIPTS allow-forms bogus")))
+    (is (member :origin flags))
+    (is (member :navigation flags))
+    (is (member :auxiliary-navigation flags))
+    (is (not (member :scripts flags)))
+    (is (not (member :forms flags))))
+  (let ((flags (clairn.script::csp-sandbox-flags
+                '(("content-type" . "text/html")
+                  ("content-security-policy" . "default-src 'self'; sandbox allow-same-origin")))))
+    (is (member :scripts flags))
+    (is (not (member :origin flags))))
+  (is-equal nil (clairn.script::csp-sandbox-flags
+                 '(("content-security-policy-report-only" . "sandbox")
+                   ("content-security-policy" . "default-src 'self'")))))
+
+(deftest document-domain-is-a-registrable-suffix
+  ;; (HTML) document.domain may be set to the host or a registrable domain
+  ;; suffix of it (#298)
+  (is (clairn.script::registrable-domain-suffix-p "example.com" "www.example.com"))
+  (is (clairn.script::registrable-domain-suffix-p "WWW.example.com" "www.example.com"))
+  (is (not (clairn.script::registrable-domain-suffix-p "com" "www.example.com")))
+  (is (not (clairn.script::registrable-domain-suffix-p "co.jp" "www.example.co.jp")))
+  (is (not (clairn.script::registrable-domain-suffix-p "ample.com" "www.example.com")))
+  (is (not (clairn.script::registrable-domain-suffix-p "0.1" "127.0.0.1")))
+  (is (clairn.script::registrable-domain-suffix-p "127.0.0.1" "127.0.0.1"))
+  (let ((w (make-test-window "<!doctype html><body>" :url "https://www.example.com/")))
+    (is-equal "www.example.com" (js w "document.domain"))
+    (is-equal "SecurityError" (js w "try { document.domain = 'com'; 'no' } catch (e) { e.name }"))
+    (is-equal "SecurityError" (js w "try { document.domain = 'other.org'; 'no' } catch (e) { e.name }"))
+    (is-equal "example.com false" (js w "document.domain = 'example.com'; document.domain + ' ' + originAgentCluster"))
+    (is-equal "SecurityError" (js w "try { document.implementation.createHTMLDocument('').domain = 'example.com'; 'no' } catch (e) { e.name }"))))
+
+(deftest same-origin-domain-follows-document-domain
+  ;; a window of the same origin that set document.domain is of another
+  ;; origin-domain until the other sets it too; a srcdoc or about:blank
+  ;; frame shares the origin of its parent, and with it the domain (#298)
+  (js-all "<!doctype html><body><iframe id=f srcdoc=x></iframe>"
+    "f.contentDocument.body.textContent" "x"
+    "document.domain = 'example.com'; f.contentDocument.domain" "example.com"))
+
+(deftest origin-agent-cluster-is-kept-for-the-group
+  ;; (HTML) Origin-Agent-Cluster: ?1 makes the origin origin-keyed in the
+  ;; browsing context group, for the documents of that origin after it; an
+  ;; origin-keyed document does not set document.domain (#298)
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://www.example.com/")))
+         (w (clairn.script:make-window document)))
+    (clairn.script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
+    (clairn.script:load-document-with-scripts w "<!doctype html><body><iframe id=f></iframe>")
+    (clairn.loop:run-until-idle (clairn.script:window-loop w) :max-ms 2000)
+    (is-equal "true true" (js w "originAgentCluster + ' ' + f.contentWindow.originAgentCluster"))
+    (is-equal "www.example.com" (js w "document.domain = 'example.com'; document.domain")))
+  ;; (not on http:, which is not a secure context)
+  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "http://www.example.com/")))
+         (w (clairn.script:make-window document)))
+    (clairn.script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
+    (is-equal "false" (js w "originAgentCluster"))))

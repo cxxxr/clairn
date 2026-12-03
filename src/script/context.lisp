@@ -18,6 +18,9 @@
   (proxy nil)                   ; its WindowProxy, made when a script first needs it
   (closed nil)                  ; true once the context is closed (or is being closed)
   (by-script nil)               ; opened by a script or a link: scripts may close it
+  (sandbox-flags :unset)        ; its popup sandboxing flag set (ATTACH-CONTEXT)
+  (agent-cluster-keys nil)      ; the historical agent cluster key map of its group
+                                ; (AGENT-CLUSTER-KEYS), made when first needed
   ;; what the browser does (it sets these):
   ;; (url &key name opener background method body content-type referrer) -> a new context
   (open-fn (lambda (url &rest keys) (declare (ignore url keys)) nil))
@@ -50,12 +53,6 @@
   (let ((window (funcall (context-current context))))
     (and window (not (window-closed window)) window)))
 
-(defun same-origin-windows-p (a b)
-  "True when the scripts of the window B may use all of the window A: they
-are of the same origin (WINDOW-ORIGIN-KEY)."
-  (or (eq a b)
-      (equal (window-origin-key a) (window-origin-key b))))
-
 (defun make-window-proxy (current)
   "A WindowProxy: CURRENT gives the window that it stands for now, or NIL."
   (call-helper
@@ -68,16 +65,20 @@ are of the same origin (WINDOW-ORIGIN-KEY)."
    (make-function "" 0
                   (lambda (this args)
                     (declare (ignore this args))
-                    (let ((w (funcall current)))
-                      (and w *window* (same-origin-windows-p w *window*) t))))
+                    ;; (the window that accesses it, which may be another
+                    ;; than that of the realm of the WindowProxy)
+                    (let ((w (funcall current))
+                          (accessor (or *accessing-window* *window*)))
+                      (and w accessor (same-origin-windows-p w accessor) t))))
    (make-function "" 1
                   (lambda (this args)
                     (declare (ignore this))
                     ;; (a WindowProxy for the window that runs is its global
                     ;; object: popup.opener.popup === window)
                     (let* ((value (arg args 0))
-                           (w (and *window* (js-object-p value) (proxy-window value))))
-                      (if (eq w *window*) (window-js w) value))))))
+                           (accessor (or *accessing-window* *window*))
+                           (w (and accessor (js-object-p value) (proxy-window value))))
+                      (if (eq w accessor) (window-js w) value))))))
 
 (defun context-window-proxy (context)
   "The WindowProxy of CONTEXT: one object, whatever document the context shows."
@@ -169,17 +170,26 @@ use only some of it)."
   "WINDOW is shown in the browsing context CONTEXT: its name, its opener.  Called before
 its scripts run."
   (setf (wdata :context window) context)
+  ;; (HTML: the popup sandboxing flag set of a context, from the document
+  ;; that opened it, goes to each of its documents)
+  (when (eq (context-sandbox-flags context) :unset)
+    (setf (context-sandbox-flags context)
+          (let ((opener (context-opener context)))
+            (and opener (not (window-closed opener)) (popup-sandbox-flags opener)))))
+  (add-sandbox-flags window (context-sandbox-flags context))
   (let ((opener (context-opener context)))
     (when opener
       (setf (wdata :opener window) opener)
       ;; the first document of a context that a script opened (about:blank) has
       ;; the origin and the base URL of the opener
-      (let ((url (window-url window))
-            (document (window-document window)))
+      ;; (also when it waits for the response of another URL, or got a 204)
+      (let* ((document (window-document window))
+             (url (or (document-url document) (window-url window))))
         (when (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
                    (not (window-closed opener)))
           (setf (getf (node-plist document) :creator-origin) (window-origin opener)
                 (getf (node-plist document) :creator-key) (window-origin-key opener)
+                (getf (node-plist document) :creator-document) (origin-domain-document opener)
                 (getf (node-plist document) :fallback-base)
                 (document-base (window-document opener)))
           ;; (the origin key cached before: the Navigation API's first
@@ -295,16 +305,20 @@ asked for a new browsing context with a modifier key (:background or
        (apply #'open-in-new-context window url :noopener t :noreferrer noreferrer
               :background (eq user-new-context :background) request))
       ((or (string= lower "") (special-target window lower))
-       (apply #'navigate-window (if (string= lower "") window (special-target window lower))
-              url request))
+       (let ((target (if (string= lower "") window (special-target window lower))))
+         (when (allowed-to-navigate-p window target)
+           (apply #'navigate-window target url request))))
       (t
        (let ((existing (and (string/= lower "_blank") (find-named-window window target))))
          (cond
+           ((and existing (not (allowed-to-navigate-p window existing))) nil)
            (existing
             (let ((context (window-context existing)))
               (when (and context (not (eq (top-window window) existing)))
                 (funcall (context-focus-fn context))))
             (apply #'navigate-window existing url request))
+           ;; (a document sandboxed without allow-popups opens none)
+           ((sandboxed-p :auxiliary-navigation window) nil)
            ;; the popup blocker: a script that the user did not start opens nothing
            ((not (consume-user-activation window)) nil)
            (t
@@ -409,10 +423,13 @@ new browsing context, or null (noopener, the popup blocker, no browser)."
          (existing (or (special-target window lower)
                        (and (string/= lower "_blank") (find-named-window window target)))))
     (cond
+      ((and existing (not (allowed-to-navigate-p window existing))) :null)
       (existing
        (when url (navigate-window existing url))
        (cond (noopener :null)
              (t (window-js-for existing window))))
+      ;; (a document sandboxed without allow-popups opens none)
+      ((sandboxed-p :auxiliary-navigation window) :null)
       ;; the popup blocker
       ((not (consume-user-activation window)) :null)
       (t
