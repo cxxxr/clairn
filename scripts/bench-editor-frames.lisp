@@ -29,8 +29,6 @@
 
 (in-package :clairn-bench/editor)
 
-(defparameter *ui-css-path* (merge-pathnames "src/clysm/ui/ui.css" (user-homedir-pathname)))
-
 (defun file-text (path)
   (with-open-file (in path :element-type '(unsigned-byte 8) :if-does-not-exist nil)
     (if in
@@ -40,6 +38,8 @@
         "")))
 
 (defparameter *here* (directory-namestring (or *load-truename* *default-pathname-defaults*)))
+
+(defparameter *ui-css-path* (merge-pathnames "../stele/ui/ui.css" *here*))
 
 (defun sheets ()
   (list (file-text *ui-css-path*)

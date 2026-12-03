@@ -1,4 +1,4 @@
-;;;; Developing an application of clysm's ui on SBCL (bin/stele run):
+;;;; Developing an application of Stele's framework on SBCL (bin/stele run):
 ;;;; the application's system is loaded with ASDF and its window opened;
 ;;;; its style sheets are read again when they are saved; with --watch its
 ;;;; Lisp files are compiled and loaded again when they are saved, and with
@@ -166,7 +166,7 @@ the application's backend, then render again (REFRESH).  Its values."
 
 (defun refresh-now ()
   (handler-case (stele/window:with-application ((application))
-                  (ui:refresh))
+                  (stele/ui:refresh))
     (error (e) (say "error while rendering again: ~A" e))))
 
 (defvar *refresh-pending* nil)
@@ -209,11 +209,11 @@ state in global variables stays."
   (call-on-ui (lambda ()
                 ;; (the other windows of the system close: the entry point
                 ;; opens them again if it opens them)
-                (dolist (interface (copy-list ui:*interfaces*))
-                  (when (ui:interface-system-window interface)
-                    (ui:quit-interface interface :force t)))
-                (dolist (root (copy-list ui::*roots*))
-                  (ui:unmount root))
+                (dolist (interface (copy-list stele/ui:*interfaces*))
+                  (when (stele/ui:interface-system-window interface)
+                    (stele/ui:quit-interface interface :force t)))
+                (dolist (root (copy-list stele/ui::*roots*))
+                  (stele/ui:unmount root))
                 (start))))
 
 ;;; ---- watching the Lisp files

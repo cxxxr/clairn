@@ -1,5 +1,5 @@
-/* contacts-theme.css — another look for clysm's address book
-   (~/src/clysm/examples/contacts), with CSS only: the custom properties of
+/* contacts-theme.css — another look for the address book
+   (stele/examples/web/contacts), with CSS only: the custom properties of
    ui.css, and a few rules of its own.  Given at run time:
 
      STELE_CSS=stele/examples/contacts-theme.css build/contacts

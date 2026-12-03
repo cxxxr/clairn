@@ -28,29 +28,29 @@
 (defun select-all (application selector)
   (clairn.css:query-selector-all (backend-document (application-backend application)) selector))
 
-(ui:defstate *shared* "one")
+(stele/ui:defstate *shared* "one")
 
-(ui:define-interface shared-view ()
+(stele/ui:define-interface shared-view ()
   ()
   (:panes
-   (text ui:title-pane :text (ui:computed (format nil "[~A]" *shared*)))
-   (change ui:push-button :text "Change"
+   (text stele/ui:title-pane :text (stele/ui:computed (format nil "[~A]" *shared*)))
+   (change stele/ui:push-button :text "Change"
            :callback (lambda (data interface)
                        (declare (ignore data))
-                       (setf *shared* (format nil "~A+~A" *shared* (ui:interface-title interface))))))
+                       (setf *shared* (format nil "~A+~A" *shared* (stele/ui:interface-title interface))))))
   (:default-initargs :title "Main"))
 
 (defun open-two (&rest initargs)
   "A main window and another of the system: the application, the other
 window's application and its interface."
   ;; (what earlier tests left to flush, for backends that are gone)
-  (ui:flush)
+  (stele/ui:flush)
   (setf *shared* "one")
   (let ((application (make-application :width 400 :height 300))
         (second nil))
     (with-application (application)
-      (ui:display (make-instance 'shared-view) :container nil)
-      (setf second (ui:display (apply #'make-instance 'shared-view :title "Second" initargs)
+      (stele/ui:display (make-instance 'shared-view) :container nil)
+      (setf second (stele/ui:display (apply #'make-instance 'shared-view :title "Second" initargs)
                                :window :system)))
     (application-flush application)
     ;; (as the other window's first frame)
@@ -59,7 +59,7 @@ window's application and its interface."
 
 (defun close-all (application)
   (with-application (application)
-    (ui:quit-application)))
+    (stele/ui:quit-application)))
 
 (deftest ui-a-window-of-the-system-is-a-document-of-its-own
   (multiple-value-bind (application other second) (open-two :best-width 320 :best-height 200)
@@ -68,10 +68,10 @@ window's application and its interface."
     (is (not (eq (backend-document (application-backend application))
                  (backend-document (application-backend other)))))
     (is (eq (backend-primary (application-backend other)) (application-backend application)))
-    (is (eq other (backend-application (ui:interface-system-window second))))
+    (is (eq other (backend-application (stele/ui:interface-system-window second))))
     ;; not a window inside the main page
-    (is (null (ui:interface-window second)))
-    (is (not (ui:interface-main second)))
+    (is (null (stele/ui:interface-window second)))
+    (is (not (stele/ui:interface-main second)))
     ;; its size, its title; the main window keeps its main interface
     (is-equal 320 (clairn.browser:browser-width (application-browser other)))
     (is-equal 200 (clairn.browser:browser-height (application-browser other)))
@@ -87,7 +87,7 @@ window's application and its interface."
                (clairn.browser:browser-app-sheets (application-browser other))))
     ;; its viewport is its own
     (with-application (other)
-      (is-equal '(320 200) (multiple-value-list (ui:viewport-size ui:*backend*))))
+      (is-equal '(320 200) (multiple-value-list (stele/ui:viewport-size stele/ui:*backend*))))
     (close-all application)))
 
 (deftest ui-the-state-is-shared-by-the-windows
@@ -124,7 +124,7 @@ window's application and its interface."
 (deftest ui-what-a-window-opens-is-shown-there
   (multiple-value-bind (application other) (open-two)
     (with-application (other)
-      (ui:display-message "in the other window"))
+      (stele/ui:display-message "in the other window"))
     (application-flush other)
     (is (search "in the other window" (body-text other)))
     (is (not (search "in the other window" (body-text application))))
@@ -142,7 +142,7 @@ window's application and its interface."
         ;; its close button asks the interface's confirm function
         (is (not (eq :quit (funcall handler '(:close-requested) canvas))))
         (is-equal 1 asked)
-        (is (member second ui:*interfaces*))
+        (is (member second stele/ui:*interfaces*))
         (is (not (backend-closed (application-backend other))))
         (setf allow t)
         (is (eq :quit (funcall handler '(:close-requested) canvas)))
@@ -150,8 +150,8 @@ window's application and its interface."
         (is-equal 1 destroyed)
         (is (backend-closed (application-backend other)))
         (is (null (application-windows application)))
-        (is (not (member second ui:*interfaces*)))
-        (is (null (ui:interface-system-window second)))
+        (is (not (member second stele/ui:*interfaces*)))
+        (is (null (stele/ui:interface-system-window second)))
         ;; the application goes on
         (is (not (backend-ended (application-backend application))))
         (with-application (application)
@@ -164,7 +164,7 @@ window's application and its interface."
   (multiple-value-bind (application other second) (open-two)
     (declare (ignore second))
     (with-application (application)
-      (is (ui:quit-application)))
+      (is (stele/ui:quit-application)))
     (is (backend-ended (application-backend application)))
     (is (backend-ended (application-backend other)))
     (is (backend-closed (application-backend other)))
@@ -173,5 +173,5 @@ window's application and its interface."
 (deftest ui-the-application-ends-from-any-window
   (multiple-value-bind (application other) (open-two)
     (with-application (other)
-      (ui:quit-application))
+      (stele/ui:quit-application))
     (is (backend-ended (application-backend application)))))

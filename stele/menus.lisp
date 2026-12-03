@@ -60,7 +60,7 @@
 
 ;;; ---- the state
 
-(ui:defmodel menu-state ()
+(stele/ui:defmodel menu-state ()
   ((primary :initarg :primary :reader state-primary)
    ;; true once UI:INSTALL-COMMANDS made the menu bar
    (installed :initform nil :accessor state-installed)
@@ -91,7 +91,7 @@
 
 (defvar *level-count* 0)
 
-(ui:defmodel level ()
+(stele/ui:defmodel level ()
   ((id :initform (incf *level-count*) :reader level-id)
    (state :initarg :state :reader level-state)
    ;; the APPLICATION whose window the menu belongs to
@@ -136,7 +136,7 @@
   (let ((items (cdr (nth (first path) menus))))
     (dolist (index (rest path) items)
       (let ((item (nth index items)))
-        (setf items (and (ui:menu-item-p item) (ui:menu-item-items item)))))))
+        (setf items (and (stele/ui:menu-item-p item) (stele/ui:menu-item-items item)))))))
 
 (defun level-items (level)
   "The items of the menu LEVEL shows now."
@@ -145,14 +145,14 @@
       (slot-value level 'items)))
 
 (defun item-enabled-p (item)
-  (and (ui:menu-item-p item) (ui:menu-item-enabled item)))
+  (and (stele/ui:menu-item-p item) (stele/ui:menu-item-enabled item)))
 
 ;;; ---- labels: mnemonics and keys
 
 (defun mnemonic (label &optional (first-letter t))
   "LABEL without the & of its mnemonic, and the position of the mnemonic:
 the character after &, else (FIRST-LETTER) the first letter, else NIL."
-  (multiple-value-bind (text position) (ui:parse-mnemonic label)
+  (multiple-value-bind (text position) (stele/ui:parse-mnemonic label)
     (values text
             (or position
                 (and first-letter (position-if #'ascii-letter-p text))))))
@@ -186,7 +186,7 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
   (multiple-value-bind (text position) (mnemonic label)
     (if (and underline position)
         (remove "" (list (subseq text 0 position)
-                         (ui:html (:u (string (char text position))))
+                         (stele/ui:html (:u (string (char text position))))
                          (subseq text (1+ position)))
                 :test #'equal)
         text)))
@@ -195,11 +195,11 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
 
 (defun item-node (item index selected checks mnemonics)
   (if (eq item :separator)
-      (ui:html (:li :class "ui-menu-separator" :role "separator"))
-      (let ((enabled (ui:menu-item-enabled item))
-            (submenu (ui:menu-item-items item))
-            (checked (ui:menu-item-checked item)))
-        (ui:html
+      (stele/ui:html (:li :class "ui-menu-separator" :role "separator"))
+      (let ((enabled (stele/ui:menu-item-enabled item))
+            (submenu (stele/ui:menu-item-items item))
+            (checked (stele/ui:menu-item-checked item)))
+        (stele/ui:html
           (:li :class (format nil "ui-menu-item~:[ disabled~;~]~:[~; selected~]~:[~; ui-submenu~]"
                               enabled (eql index selected) submenu)
                :role (if (or submenu (eq checked :none)) "menuitem" "menuitemcheckbox")
@@ -211,10 +211,10 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
               (when checks
                 (:span :class "ui-menu-check"
                   (if (and (not (eq checked :none)) checked) "✓" "")))
-              (label-nodes (ui:menu-item-label item) mnemonics))
+              (label-nodes (stele/ui:menu-item-label item) mnemonics))
             (cond (submenu (:span :class "ui-menu-key ui-menu-arrow" "›"))
-                  ((ui:menu-item-key item)
-                   (:span :class "ui-menu-key" (key-label (ui:menu-item-key item))))))))))
+                  ((stele/ui:menu-item-key item)
+                   (:span :class "ui-menu-key" (key-label (stele/ui:menu-item-key item))))))))))
 
 (defun level-style (level)
   "Where the menu of LEVEL is in the page of its owner's window (CSS px), or NIL in a popup."
@@ -223,14 +223,14 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
       (format nil "position:fixed;left:~Fpx;top:~Fpx"
               (/ (level-x level) zoom) (/ (level-y level) zoom)))))
 
-(ui:defcomponent menu-level-view (level)
+(stele/ui:defcomponent menu-level-view (level)
   "A menu that is open."
   (let* ((items (level-items level))
          (selected (level-selected level))
          (mnemonics (state-mnemonics (level-state level)))
          (checks (some (lambda (item)
-                         (and (ui:menu-item-p item) (not (ui:menu-item-items item))
-                              (not (eq (ui:menu-item-checked item) :none))))
+                         (and (stele/ui:menu-item-p item) (not (stele/ui:menu-item-items item))
+                              (not (eq (stele/ui:menu-item-checked item) :none))))
                        items)))
     (:ul :class "ui-menu ui-native-menu" :role "menu" :style (level-style level)
          :data-level (level-id level)
@@ -238,7 +238,7 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
             for index from 0
             collect (item-node item index selected checks mnemonics)))))
 
-(ui:defcomponent menu-bar-view (state)
+(stele/ui:defcomponent menu-bar-view (state)
   "The menu bar of the main window."
   (let ((open (state-bar state))
         (levels (state-levels state))
@@ -252,18 +252,18 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
                            :role "menuitem" :aria-haspopup "menu" :data-index index
                       (label-nodes (car menu) mnemonics))))))
 
-(ui:defcomponent menu-layer-view (state owner)
+(stele/ui:defcomponent menu-layer-view (state owner)
   "The menus that are open in the page of the window of OWNER (an APPLICATION)."
   (:div :class "ui-native-menu-layer"
     (loop for level in (state-levels state)
           when (and (eq (level-owner level) owner) (null (level-popup level)))
-            collect (ui:keyed level (menu-level-view level)))))
+            collect (stele/ui:keyed level (menu-level-view level)))))
 
 (defun ensure-layer (state owner)
   "Mount the layer of the menus in the page of OWNER's window, once."
   (let ((backend (application-backend owner)))
     (unless (assoc backend (state-layers state))
-      (push (cons backend (ui:mount (menu-layer-view state owner) "body" :backend backend))
+      (push (cons backend (stele/ui:mount (menu-layer-view state owner) "body" :backend backend))
             (state-layers state)))))
 
 ;;; ---- places: px of a window
@@ -409,7 +409,7 @@ window, else in the page of its owner's window."
       (when theme (clairn.dom:set-attribute root "style" theme)))
     (clairn.browser:browser-set-zoom (application-browser popup) zoom)
     (setf (level-popup level) popup
-          (level-node level) (ui:mount (menu-level-view level) nil :backend backend))
+          (level-node level) (stele/ui:mount (menu-level-view level) nil :backend backend))
     (push backend (backend-popups primary))
     (application-flush popup)
     ;; its size: the menu's
@@ -445,7 +445,7 @@ window, else in the page of its owner's window."
     (when popup
       (let ((backend (application-backend popup)))
         (when (level-node level)
-          (ui:unmount (level-node level) :backend backend))
+          (stele/ui:unmount (level-node level) :backend backend))
         (setf (backend-popups (state-primary state))
               (remove backend (backend-popups (state-primary state))))
         (when (stele/backend:backend-os-window backend)
@@ -578,7 +578,7 @@ first item is selected (from the keyboard)."
   "Open the menu of the item INDEX of LEVEL beside it."
   (close-levels-after state level)
   (let ((item (nth index (level-items level))))
-    (when (and (item-enabled-p item) (ui:menu-item-items item))
+    (when (and (item-enabled-p item) (stele/ui:menu-item-items item))
       (setf (level-selected level) index)
       (multiple-value-bind (left top right bottom) (item-box level index)
         (declare (ignore left bottom))
@@ -588,7 +588,7 @@ first item is selected (from the keyboard)."
                                           :owner (level-owner level)
                                           :path (and (level-path level)
                                                      (append (level-path level) (list index)))
-                                          :items (ui:menu-item-items item)
+                                          :items (stele/ui:menu-item-items item)
                                           :asked (cons (- menu-right 3) (- top 7))
                                           :anchor (list menu-left top right top))))
           (when select
@@ -600,12 +600,12 @@ first item is selected (from the keyboard)."
 call its function."
   (let ((item (nth index (level-items level))))
     (when (item-enabled-p item)
-      (if (ui:menu-item-items item)
+      (if (stele/ui:menu-item-items item)
           (open-submenu state level index :select t)
           (let ((owner (level-owner level)))
             (close-menus state)
             (with-application (owner)
-              (ui:with-error-dialog (funcall (ui:menu-item-function item))))
+              (stele/ui:with-error-dialog (funcall (stele/ui:menu-item-function item))))
             ;; (the owner's window draws what changed)
             (let ((window (backend-platform-window (application-backend owner))))
               (when window
@@ -720,18 +720,18 @@ DRAGGED: the button was pressed on the menu bar."
       (case kind
         (:mouse-move
          (when (and index (not (eql index (level-selected level))))
-           (setf (level-selected level) (and (ui:menu-item-p item) index))
-           (if (and (item-enabled-p item) (ui:menu-item-items item))
+           (setf (level-selected level) (and (stele/ui:menu-item-p item) index))
+           (if (and (item-enabled-p item) (stele/ui:menu-item-items item))
                (open-submenu state level index)
                (close-levels-after state level))))
         (:mouse-down
-         (when (and (item-enabled-p item) (ui:menu-item-items item))
+         (when (and (item-enabled-p item) (stele/ui:menu-item-items item))
            (open-submenu state level index)))
         (:mouse-up
          ;; (only on the item the pointer went to: not the release of the
          ;; press that opened the menu)
          (when (and index (or dragged (eql index (level-selected level)))
-                    (item-enabled-p item) (not (ui:menu-item-items item)))
+                    (item-enabled-p item) (not (stele/ui:menu-item-items item)))
            (activate state level index))))
       t)))
 
@@ -828,7 +828,7 @@ DRAGGED: the button was pressed on the menu bar."
               (when selected (activate state level selected)))
              (:right
               (let ((item (and selected (nth selected items))))
-                (cond ((and (item-enabled-p item) (ui:menu-item-items item))
+                (cond ((and (item-enabled-p item) (stele/ui:menu-item-items item))
                        (open-submenu state level selected :select t))
                       (bar (move-bar 1)))))
              (:left
@@ -849,7 +849,7 @@ chosen; of several, the next is selected."
          (matches (loop for item in items
                         for index from 0
                         when (and (item-enabled-p item)
-                                  (eql (mnemonic-char (ui:menu-item-label item)) char))
+                                  (eql (mnemonic-char (stele/ui:menu-item-label item)) char))
                           collect index)))
     (cond ((null matches) nil)
           ((null (rest matches)) (activate state level (first matches)))
@@ -927,14 +927,14 @@ are used in place of these.")
                                              window))))
 
 (defun quit-item (state)
-  (ui:make-menu-item (standard-label state :quit)
-                     (lambda () (ui:quit-application :confirm t))
+  (stele/ui:make-menu-item (standard-label state :quit)
+                     (lambda () (stele/ui:quit-application :confirm t))
                      :key "Ctrl+Q"))
 
 (defun standard-menus (state)
   (let ((main (backend-owner (state-primary state))))
     (flet ((item (key function &optional shortcut)
-             (ui:make-menu-item (standard-label state key) function :key shortcut))
+             (stele/ui:make-menu-item (standard-label state key) function :key shortcut))
            (edit (name &key ctrl shift)
              (lambda () (send-key main name :ctrl ctrl :shift shift))))
       (list (list* (standard-label state :edit)
@@ -957,7 +957,7 @@ are used in place of these.")
 (defun bar-menus (state)
   "The menus of the menu bar: the application's, Quit at the end of the
 first, then Edit and View."
-  (let ((menus (ui:application-menus)))
+  (let ((menus (stele/ui:application-menus)))
     (append (if menus
                 (cons (append (first menus) (list :separator (quit-item state)))
                       (rest menus))
@@ -973,8 +973,8 @@ one was used."
         ((and ctrl (eq name :-)) (zoom-application state :out) t)
         ((and ctrl (eq name :|0|)) (zoom-application state :reset) t)
         ((and ctrl (eq name :q))
-         (let ((ui:*backend* (state-primary state)))
-           (ui:with-error-dialog (ui:quit-application :confirm t)))
+         (let ((stele/ui:*backend* (state-primary state)))
+           (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t)))
          t)
         ((and (not ctrl) (eq name :f11)) (toggle-full-screen state) t)
         (t nil)))
@@ -991,12 +991,12 @@ one was used."
                   (and quit-label (list :quit quit-label))))
     (unless (state-installed state)
       (setf (state-installed state) t)
-      (let ((ui:*backend* primary))
-        (setf (state-bar-node state) (ui:mount (menu-bar-view state) "body" :backend primary))
+      (let ((stele/ui:*backend* primary))
+        (setf (state-bar-node state) (stele/ui:mount (menu-bar-view state) "body" :backend primary))
         (clairn.dom:set-attribute (clairn.dom:document-body (backend-document primary))
                                   "class" "ui-has-menu-bar")
         (setf (state-reaction state)
-              (ui:autorun (lambda () (setf (state-menus state) (bar-menus state))))))
+              (stele/ui:autorun (lambda () (setf (state-menus state) (bar-menus state))))))
       (setf (clairn.browser:browser-embedder (backend-browser primary))
             (clairn.browser:make-embedder
              :key-fn (lambda (browser name ctrl alt shift)
@@ -1004,23 +1004,23 @@ one was used."
                        (standard-key state name ctrl alt shift)))))
     state))
 
-(defmethod ui:install-commands :after ((backend clairn-backend)
+(defmethod stele/ui:install-commands :after ((backend clairn-backend)
                                        &key edit-label view-label quit-label &allow-other-keys)
   (install-menu-bar backend :edit-label edit-label :view-label view-label :quit-label quit-label))
 
-(defmethod ui:end-application :after ((backend clairn-backend))
+(defmethod stele/ui:end-application :after ((backend clairn-backend))
   (let ((state (backend-state backend)))
     (when state
       (close-menus state)
       (when (state-reaction state)
-        (ui:stop (shiftf (state-reaction state) nil))))))
+        (stele/ui:stop (shiftf (state-reaction state) nil))))))
 
-(defmethod ui:native-menus-p ((backend clairn-backend))
+(defmethod stele/ui:native-menus-p ((backend clairn-backend))
   ;; (read as the interfaces are rendered: they are rendered again without
   ;; their menu bars once it is installed)
   (state-installed (ensure-menu-state backend)))
 
-(defmethod ui:display-popup-menu ((backend clairn-backend) items x y)
+(defmethod stele/ui:display-popup-menu ((backend clairn-backend) items x y)
   (let* ((state (ensure-menu-state backend))
          (owner (backend-owner backend))
          (zoom (clairn.browser:browser-zoom (backend-browser backend)))

@@ -34,9 +34,9 @@
     (application-event application (list :mouse-down x y 1))
     (application-event application (list :mouse-up x y 1))))
 
-(ui:defstate *count* 0)
+(stele/ui:defstate *count* 0)
 
-(ui:defcomponent counter ()
+(stele/ui:defcomponent counter ()
   (:div :class "counter"
     (:span :class "value" (princ-to-string *count*))
     (:button :class "plus" :on-click (lambda (event)
@@ -48,7 +48,7 @@
 (deftest ui-markup-becomes-the-document
   (let ((application (make-application :width 400 :height 300)))
     (with-application (application)
-      (ui:mount (ui:html (:div :id "box" :class "a b" :style "width: 50px" :data-x "1"
+      (stele/ui:mount (stele/ui:html (:div :id "box" :class "a b" :style "width: 50px" :data-x "1"
                            (:p "hello") (:input :type "text" :value "v" :disabled t)))
                 nil))
     (application-flush application)
@@ -67,7 +67,7 @@
   (let ((application (make-application :width 400 :height 300)))
     (setf *count* 0)
     (with-application (application)
-      (ui:mount (counter) nil))
+      (stele/ui:mount (counter) nil))
     (application-flush application)
     (is-equal "0" (element-text (select-1 application ".value")))
     (click application (select-1 application ".plus"))
@@ -80,20 +80,20 @@
       (is (numberp (frame-total frame))))
     (is-equal "2" (element-text (select-1 application ".value")))))
 
-(ui:define-interface greeter ()
+(stele/ui:define-interface greeter ()
   ()
   (:panes
-   (field ui:text-input-pane :placeholder "Your name")
-   (greeting ui:title-pane
-             :text (ui:computed (format nil "Hello, ~A" (ui:text-input-pane-text field)))))
-  (:layouts (main ui:column-layout '(field greeting)))
+   (field stele/ui:text-input-pane :placeholder "Your name")
+   (greeting stele/ui:title-pane
+             :text (stele/ui:computed (format nil "Hello, ~A" (stele/ui:text-input-pane-text field)))))
+  (:layouts (main stele/ui:column-layout '(field greeting)))
   (:default-initargs :title "Greeter"))
 
 #+clysm-native
 (deftest ui-panes-take-the-keys-of-the-user
   (let ((application (make-application :width 400 :height 300)))
     (with-application (application)
-      (ui:display (make-instance 'greeter) :container nil))
+      (stele/ui:display (make-instance 'greeter) :container nil))
     (application-flush application)
     (let ((input (select-1 application "input")))
       (is input)

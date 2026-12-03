@@ -301,5 +301,5 @@ windows), with the command EXEC.  True when FILE was written."
                       (handler-case (delete-file temporary) (file-error () nil))))
                   t)
               (error (e)
-                (format *error-output* "~&; ui: cannot add ~A to ~A: ~A~%" path file e)
+                (format *error-output* "~&; stele: cannot add ~A to ~A: ~A~%" path file e)
                 nil))))))))

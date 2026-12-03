@@ -1,12 +1,11 @@
 #!/bin/sh
-# Run a program of clysm's ui drawn by Clairn on SBCL, as scripts/ui-build
+# Run a program of Stele's framework drawn by Clairn on SBCL, as scripts/ui-build
 # makes it natively (the same arguments, without OUT):
 #   scripts/ui-sbcl [--main FORM] TITLE CSS-FILES FILE...
 # --main: the form that runs in place of opening the window (a measurement:
 #   scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css \
 #     stele/examples/editor.lisp stele/examples/bench.lisp)
-# The files are compiled into $TMPDIR/stele-sbcl (or /var/tmp).  CLYSM_UI: the
-# directory of clysm's ui to use (default ~/src/clysm/ui).
+# The files are compiled into $TMPDIR/stele-sbcl (or /var/tmp).
 here=$(cd "$(dirname "$0")" && pwd)
 main=nil
 [ "$1" = "--main" ] && { main=$2; shift 2; }

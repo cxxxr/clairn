@@ -1,6 +1,6 @@
 # __TITLE__
 
-A desktop application written with clysm's GUI framework `ui` and drawn by
+A desktop application written with Stele's GUI framework (`stele/ui`) and drawn by
 Clairn: one executable for Linux (or macOS) that needs no browser and no
 Node.js. During development it runs on SBCL and starts in a few seconds.
 
@@ -13,6 +13,7 @@ Node.js. During development it runs on SBCL and starts in a few seconds.
 | `src/main.lisp` | the state, the commands (menu items and keys), the interface and `main` |
 | `css/app.css` | the look: the theme in `--ui-*` custom properties, and classes of panes |
 | `stele.sexp` | the window: `:title`, `:width`, `:height`; `:app-id`, the class of the window (default: the name of the system, or of the executable) |
+| `asdf.conf` | where Stele (Clairn, with `stele.asd`) is on this machine (not in git; `stele run` and `stele build` write it when it is missing). The `.asd` reads it when ASDF does not know the system `stele`, so SLIME, Lem or a plain SBCL can load the system with `(asdf:load-asd ".../__NAME__.asd")` and `(asdf:load-system "__NAME__")` |
 
 Add a source file to the `src` module of `__NAME__.asd` and a style sheet to
 its `css` module.

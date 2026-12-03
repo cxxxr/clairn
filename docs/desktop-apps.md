@@ -1,15 +1,21 @@
 # Stele: デスクトップアプリケーションを作る
 
-**Stele**(ステレ。石碑)は、clysm の GUI フレームワーク `ui` で書いたプログラムを、Clairn のエンジンで描く
-1 つの実行ファイルにする仕組み(Electron の Chromium と Node.js の代わりに、Clairn と clysm を使う)。
-実行時にブラウザも Electron も Node.js も要らない。開発中は同じプログラムを SBCL の上で動かし、
-保存したコードとスタイルシートを動いているウィンドウに反映する。コマンドは `bin/stele`、
-プロジェクトの設定ファイルは `stele.sexp`、環境変数は `STELE_*`、Lisp のパッケージは `stele/...`、
-データの保存先は `~/.local/share/stele/`(実装は `stele/`、ASDF のシステムは `clairn/stele`)。
+**Stele**(ステレ。石碑)は、Common Lisp でデスクトップアプリケーションを作る仕組み。アプリは Stele の
+GUI フレームワーク(`stele/ui/`、パッケージ `stele/ui`。CAPI と CLIM に倣ったもの。もとは clysm の `ui`)で書き、
+Clairn のエンジンが描く。配るのは 1 つの実行ファイルで(Electron の Chromium と Node.js の代わりに、Clairn と
+clysm のネイティブ版を使う)、実行時にブラウザも Electron も Node.js も要らない。開発中は同じプログラムを SBCL の
+上で動かし、保存したコードとスタイルシートを動いているウィンドウに反映する。clysm が要るのは実行ファイルを作る
+`stele build` だけ。
 
-使い方の説明は clysm のマニュアルの
-[18 章 ネイティブのデスクトップアプリケーション(Clairn)](https://github.com/cxxxr/clysm/blob/main/docs/ui/guide/18-native.md)
-にある(`ui` そのものは同じマニュアルのほかの章)。設計と測った数字は [gui-engine.md](gui-engine.md)。
+| もの | 名前 |
+|---|---|
+| フレームワーク | ASDF のシステム `stele`(`stele.asd`、`stele/ui/`)、パッケージ `stele/ui`。ほかに `stele/editor`(エディタの部品)、ブラウザと Electron のバックエンド `stele/dom`、`stele/desktop` |
+| Clairn が描くバックエンド | システム `clairn/stele`(`stele/*.lisp`)、パッケージ `stele/window`、`stele/backend` など |
+| コマンド、設定、環境変数、データ | `bin/stele`、`stele.sexp`、`STELE_*`、`~/.local/share/stele/` |
+
+使い方の説明は [Stele のマニュアル](stele/README.md)。ネイティブのアプリは
+[18 章 ネイティブのデスクトップアプリケーション](stele/guide/18-native.md)。何もないマシンで使えるようにする手順は
+[stele-setup.md](stele-setup.md)。設計と測った数字は [gui-engine.md](gui-engine.md)。
 
 ## まず見る例
 
@@ -28,23 +34,22 @@ build/album
 
 | コマンド | すること |
 |---|---|
-| `stele new NAME [DIR]` | プロジェクト(`NAME.asd`、`src/`、`css/`、`stele.sexp`)を作る |
+| `stele new NAME [DIR]` | プロジェクト(`NAME.asd`、`src/`、`css/`、`stele.sexp`、`asdf.conf`)を作る。`asdf.conf` はこのマシンの Clairn(`stele.asd`)の場所で(git に入れない。`run` と `build` はなければ作る)、`.asd` は ASDF が `stele` を知らないときにそれを読む。SLIME、Lem、素の SBCL からもシステムを読める |
 | `stele run [--watch] [--swank PORT] [--width W --height H --title T]` | SBCL で動かす。`--watch` は Lisp のファイルを保存したら読み込み直す。スタイルシートはいつも読み込み直す |
 | `stele eval [--port PORT] FORM` | `run --swank` で動いているプログラムで式を評価する(既定のポートは 4005) |
 | `stele build [-o OUT] [-O LEVEL]` | ネイティブの実行ファイルを作る(既定は `build/NAME`。数分と数 GB のメモリがかかる。`-O 1` で C のコンパイルが半分ほど) |
 | `stele package PROGRAM OUT-DIR --name NAME ...` | 配る形(AppDir、`install.sh`、tar.gz、`--appimage`)にする(`scripts/ui-package`) |
 
 `run` と `build` は `-C DIR` で別のディレクトリのプロジェクトを、`--system NAME` で `.asd` が複数あるときのシステムを選べる。
-clysm は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clysm`。`$CLYSM_UI` は clysm の `ui` の別のディレクトリ
-(ブランチの worktree など)で、`run`、`build`、`scripts/ui-sbcl`、`scripts/ui-build`、`scripts/test-native` が使う。
+clysm(`build` だけが使う)は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clysm`。
 
 ## 複数のウィンドウ
 
-`(ui:display interface :window :system)` は、インターフェースを OS の別のウィンドウに出す。大きさは
+`(stele/ui:display interface :window :system)` は、インターフェースを OS の別のウィンドウに出す。大きさは
 `:best-width`、`:best-height`(なければ `:width`、`:height`)、題はインターフェースの題、最小の大きさとアイコンも
 インターフェースのもの。状態はプログラムに 1 つで、片方のウィンドウで変えたものはもう片方にもすぐ出る。
-そのウィンドウで開いたダイアログやメニューはそのウィンドウに出る。閉じるボタンは `ui:quit-interface`
-(`:confirm-destroy-function` が偽を返せば閉じない)、`ui:raise-interface` は前に出す。主のウィンドウを閉じると
+そのウィンドウで開いたダイアログやメニューはそのウィンドウに出る。閉じるボタンは `stele/ui:quit-interface`
+(`:confirm-destroy-function` が偽を返せば閉じない)、`stele/ui:raise-interface` は前に出す。主のウィンドウを閉じると
 (確かめの関数を通って)アプリが終わり、ほかのウィンドウも閉じる。ブラウザと Electron では `:window t`
 (ページの中の窓)と同じになる。
 
@@ -59,11 +64,11 @@ scripts/ui-build build/windows "Windows" stele/examples/windows.css stele/exampl
 
 ## メニュー
 
-`(ui:install-commands ui:*backend*)` で、主のウィンドウの上端にメニューバーが付く(GNOME の GTK のアプリと同じ形)。
+`(stele/ui:install-commands stele/ui:*backend*)` で、主のウィンドウの上端にメニューバーが付く(GNOME の GTK のアプリと同じ形)。
 並ぶのはインターフェースの `:menu-bar`(`:commands` やコマンドの `:menu`)のメニューで、最初のメニューの最後に Quit
 (Ctrl+Q)、続いて標準の Edit(元に戻す、やり直す、切り取り、コピー、貼り付け、削除、すべて選択。ページの中のキーとして
 送る)と View(Ctrl+0、Ctrl++、Ctrl+-、F11)が付く。名前は `install-commands` の `:edit-label`、`:view-label`、`:quit-label`。
-インターフェースは自分のメニューバーをページに描かなくなる(`ui:native-menus-p` が真)。
+インターフェースは自分のメニューバーをページに描かなくなる(`stele/ui:native-menus-p` が真)。
 
 - 開いたメニューは OS のポップアップのウィンドウ(`SDL_CreatePopupWindow`。Wayland の xdg_popup、X11 の
   オーバーライドリダイレクトのウィンドウ)に、Clairn が描く小さな文書として出る。項目、キーの表示(Ctrl+N)、
@@ -71,8 +76,8 @@ scripts/ui-build build/windows "Windows" stele/examples/windows.css stele/exampl
 - マウス: 見出しを押すと開き、開いている間は見出しの上を動かすと切り替わる。押したまま項目まで動かして離しても選べる。
   外を押すと閉じる(その押下はページに渡さない)。キーボード: F10 で最初のメニュー、Alt だけを押して離すと見出しの
   選択、Alt と下線の文字(`&File` の F)でそのメニュー、矢印、Home、End、Enter、Space、Escape、項目の下線の文字。
-- 項目の関数は主のウィンドウのバックエンドで `ui:with-error-dialog` の中で呼ばれる。
-- 右クリックのメニュー(`ui:popup-menu`、`:pane-menu`、プレゼンテーションのメニュー)も同じポップアップに出る。
+- 項目の関数は主のウィンドウのバックエンドで `stele/ui:with-error-dialog` の中で呼ばれる。
+- 右クリックのメニュー(`stele/ui:popup-menu`、`:pane-menu`、プレゼンテーションのメニュー)も同じポップアップに出る。
 - 見た目はアプリの `--ui-*` の CSS 変数に従う(ポップアップの文書に主のウィンドウの計算した値を写す)。
   `.ui-native-menu-bar`、`.ui-native-menu` をアプリのスタイルシートで変えられる。
 - ポップアップを作れないとき(ウィンドウのないテスト、作るのに失敗したとき、`STELE_MENUS=page`)は、
@@ -122,14 +127,14 @@ SDL のウィンドウは IME の変換中の文字(preedit)を自分で描き(S
 
 ## デスクトップとのやりとり
 
-clysm の `ui` のバックエンドの総称関数(`backend-message-box`、`backend-user-data-file`、
+Stele のフレームワークのバックエンドの総称関数(`backend-message-box`、`backend-user-data-file`、
 `backend-add-recent-document`)を `stele/backend.lisp` が OS のもので実装する。
 
 | 関数 | Clairn での動き |
 |---|---|
-| `(ui:message-box message &key detail buttons type cancel)` | SDL3 の `SDL_ShowMessageBox`(Linux では zenity、kdialog、X11 の順)。押されたボタンの番号を返すまで待つ。`type` の `"error"`、`"warning"` は SDL の同じ種類に、ほかは情報。題名はウィンドウの題名。Return は最初のボタン、Escape と閉じるは `cancel`。OS のものがなければページの中のダイアログを出して `cancel` を返す(Clairn のバックエンドは `can-wait-p` が偽) |
-| `(ui:user-data-file name)` | データのディレクトリ(`store-text` と同じ。上の `STELE_DATA`)のファイル `name` のパス。そのディレクトリ(`name` が `a/b.json` なら `a/` も)を作る |
-| `(ui:add-recent-document path)` | `$XDG_DATA_HOME/recently-used.xbel`(なければ `~/.local/share/recently-used.xbel`)に GTK と同じ形で足す(`stele/recent.lisp`)。同じファイルの項目があればその時刻とアプリの回数を更新し、ほかの項目と属性はそのまま残す。XBEL でないファイルには触らない。別のファイルに書いてから置き換える |
+| `(stele/ui:message-box message &key detail buttons type cancel)` | SDL3 の `SDL_ShowMessageBox`(Linux では zenity、kdialog、X11 の順)。押されたボタンの番号を返すまで待つ。`type` の `"error"`、`"warning"` は SDL の同じ種類に、ほかは情報。題名はウィンドウの題名。Return は最初のボタン、Escape と閉じるは `cancel`。OS のものがなければページの中のダイアログを出して `cancel` を返す(Clairn のバックエンドは `can-wait-p` が偽) |
+| `(stele/ui:user-data-file name)` | データのディレクトリ(`store-text` と同じ。上の `STELE_DATA`)のファイル `name` のパス。そのディレクトリ(`name` が `a/b.json` なら `a/` も)を作る |
+| `(stele/ui:add-recent-document path)` | `$XDG_DATA_HOME/recently-used.xbel`(なければ `~/.local/share/recently-used.xbel`)に GTK と同じ形で足す(`stele/recent.lisp`)。同じファイルの項目があればその時刻とアプリの回数を更新し、ほかの項目と属性はそのまま残す。XBEL でないファイルには触らない。別のファイルに書いてから置き換える |
 
 SDL 3.4 は、zenity も kdialog もなく X11 のディスプレイも開けない(Wayland だけの)ときに X11 のメッセージボックスに
 落ちてプログラムを終えてしまうので、その場合は SDL を呼ばずにページの中のダイアログにする

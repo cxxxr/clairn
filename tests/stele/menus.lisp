@@ -19,54 +19,54 @@
 
 (in-package :stele.menus-tests)
 
-(ui:defstate *log* '() "What the items did, the latest first.")
-(ui:defstate *saved* t)
-(ui:defstate *wrap* nil)
+(stele/ui:defstate *log* '() "What the items did, the latest first.")
+(stele/ui:defstate *saved* t)
+(stele/ui:defstate *wrap* nil)
 
 (defun note (thing)
   (push thing *log*))
 
-(ui:define-interface menus-view ()
+(stele/ui:define-interface menus-view ()
   ()
   (:panes
-   (text ui:title-pane :text "body" :stretch t)
-   (button ui:push-button :text "Press" :callback (lambda (&rest arguments)
+   (text stele/ui:title-pane :text "body" :stretch t)
+   (button stele/ui:push-button :text "Press" :callback (lambda (&rest arguments)
                                                     (declare (ignore arguments))
                                                     (note :button))))
   ;; (the button is right of where the menus open)
-  (:layouts (main ui:row-layout '(text button)))
+  (:layouts (main stele/ui:row-layout '(text button)))
   (:menus
    (file-menu "&File"
               (("&New" :key "CmdOrCtrl+N" :callback (lambda (&rest a) (declare (ignore a)) (note :new)))
                recent-menu
                :separator
-               ("&Save" :key "CmdOrCtrl+S" :enabled (ui:computed (not *saved*))
+               ("&Save" :key "CmdOrCtrl+S" :enabled (stele/ui:computed (not *saved*))
                         :callback (lambda (&rest a) (declare (ignore a)) (note :save)))
                ("&Fail" :callback (lambda (&rest a) (declare (ignore a)) (error "the item failed")))))
    (recent-menu "Open &Recent"
                 (("a.txt" :callback (lambda (&rest a) (declare (ignore a)) (note :a)))
                  ("b.txt" :callback (lambda (&rest a) (declare (ignore a)) (note :b)))))
    (view-menu "&Look"
-              (("&Wrap" :checked (ui:binding *wrap*)
+              (("&Wrap" :checked (stele/ui:binding *wrap*)
                         :callback (lambda (&rest a) (declare (ignore a)) (note :wrap))))))
   (:menu-bar file-menu view-menu)
   (:default-initargs :title "Menus"))
 
 (defun open-application (&key (install t) (width 640) (height 400))
   ;; (what earlier tests left to flush, for backends that are gone)
-  (ui:flush)
+  (stele/ui:flush)
   (setf *log* '() *saved* t *wrap* nil)
   (let ((application (make-application :width width :height height)))
     (with-application (application)
-      (ui:display (make-instance 'menus-view))
+      (stele/ui:display (make-instance 'menus-view))
       (when install
-        (ui:install-commands ui:*backend*)))
+        (stele/ui:install-commands stele/ui:*backend*)))
     (application-flush application)
     application))
 
 (defun close-application (application)
   (with-application (application)
-    (ui:quit-application)))
+    (stele/ui:quit-application)))
 
 (defmacro with-menus ((application &rest arguments) &body body)
   "Evaluate BODY with APPLICATION a new application showing MENUS-VIEW;
@@ -135,12 +135,12 @@ then end it (its menus stop following the state)."
 (deftest ui-install-commands-makes-the-menu-bar
   (with-menus (application :install nil)
     ;; without it, the interface has its menu bar in the page
-    (is (not (ui:native-menus-p (application-backend application))))
+    (is (not (stele/ui:native-menus-p (application-backend application))))
     (is-equal 1 (length (select-all application ".ui-interface .ui-menu-bar")))
     (with-application (application)
-      (ui:install-commands ui:*backend* :edit-label "Edit2"))
+      (stele/ui:install-commands stele/ui:*backend* :edit-label "Edit2"))
     (application-flush application)
-    (is (ui:native-menus-p (application-backend application)))
+    (is (stele/ui:native-menus-p (application-backend application)))
     ;; one menu bar, the window's: the application's menus, Edit and View
     (is-equal 0 (length (select-all application ".ui-interface .ui-menu-bar")))
     (is-equal 1 (length (select-all application ".ui-native-menu-bar")))
@@ -381,12 +381,12 @@ then end it (its menus stop following the state)."
 (deftest ui-popup-menus-are-the-menus-of-the-window
   (let* ((application (open-application :width 400 :height 300))
          (chosen '())
-         (items (list (ui:make-menu-item "One" (lambda () (push 1 chosen)))
+         (items (list (stele/ui:make-menu-item "One" (lambda () (push 1 chosen)))
                       :separator
-                      (ui:make-menu-item "Two" (lambda () (push 2 chosen)) :enabled nil)
-                      (ui:make-menu-item "Three" (lambda () (push 3 chosen))))))
+                      (stele/ui:make-menu-item "Two" (lambda () (push 2 chosen)) :enabled nil)
+                      (stele/ui:make-menu-item "Three" (lambda () (push 3 chosen))))))
     (with-application (application)
-      (ui:popup-menu items 30 60))
+      (stele/ui:popup-menu items 30 60))
     (application-flush application)
     ;; not the menu of ui's overlay: the window's
     (is-equal 0 (length (select-all application ".ui-popup-menu")))
@@ -399,7 +399,7 @@ then end it (its menus stop following the state)."
     (is (null (open-menus application)))
     ;; at the edges of the window it opens to the left and above the point
     (with-application (application)
-      (ui:popup-menu items 390 290))
+      (stele/ui:popup-menu items 390 290))
     (application-flush application)
     (let ((level (first (open-menus application))))
       (is (<= (+ (level-x level) (level-width level)) 400))

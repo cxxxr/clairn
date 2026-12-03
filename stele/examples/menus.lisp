@@ -13,7 +13,7 @@
 ;;;; there are no popup windows).
 
 (defpackage :stele/menus-example
-  (:use :cl :ui)
+  (:use :cl :stele/ui)
   (:export #:*notes* #:*current* #:*wrap* #:*dirty* #:*status* #:notes))
 
 (in-package :stele/menus-example)

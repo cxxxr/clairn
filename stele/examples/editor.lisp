@@ -16,14 +16,14 @@
 ;;;;   scripts/ui-build build/editor "Editor" stele/examples/editor.css \
 ;;;;     stele/examples/editor.lisp
 
-(defpackage :stele/editor
-  (:use :cl :ui)
+(defpackage :stele/editor-example
+  (:use :cl :stele/ui)
   (:export #:*lines* #:*folders* #:*palette-open* #:*palette-text* #:*cursor* #:*search*
            #:search-body
            #:folder #:folder-open #:line #:line-text #:insert-character
            #:open-palette #:close-palette #:palette-matches))
 
-(in-package :stele/editor)
+(in-package :stele/editor-example)
 
 ;;; ---- the state
 

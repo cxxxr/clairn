@@ -31,17 +31,17 @@
              (push (list title message buttons type default cancel) calls)
              1)))
     (with-application (application)
-      (ui:set-title ui:*backend* "Notes")
-      (is-equal 1 (ui:message-box "Save the changes?" :detail "They are lost otherwise."
+      (stele/ui:set-title stele/ui:*backend* "Notes")
+      (is-equal 1 (stele/ui:message-box "Save the changes?" :detail "They are lost otherwise."
                                                       :buttons '("Save" "Discard" "Cancel")
                                                       :type "warning"))
       (is-equal (list "Notes" (format nil "Save the changes?~%~%They are lost otherwise.")
                       '("Save" "Discard" "Cancel") :warning 0 2)
                 (first calls))
       ;; the defaults: one button, OK; "info"; no detail
-      (ui:message-box "Saved.")
-      (is-equal (list "Notes" "Saved." (list ui:*ok-label*) :info 0 0) (first calls))
-      (ui:message-box "Disk full" :type "error" :buttons '("Retry" "Cancel") :cancel 1)
+      (stele/ui:message-box "Saved.")
+      (is-equal (list "Notes" "Saved." (list stele/ui:*ok-label*) :info 0 0) (first calls))
+      (stele/ui:message-box "Disk full" :type "error" :buttons '("Retry" "Cancel") :cancel 1)
       (is-equal '(:error 0 1) (subseq (first calls) 3)))))
 
 (deftest ui-message-box-without-the-systems-is-a-dialog-of-the-page
@@ -53,10 +53,10 @@
                                   (values nil "none here")))
         (*error-output* (make-broadcast-stream)))
     (with-application (application)
-      (is-equal 1 (ui:message-box "Quit?" :buttons '("Quit" "Stay")))
-      (is-equal 1 (length ui::*dialogs*))
-      (ui:abort-dialog)
-      (is (null ui::*dialogs*)))))
+      (is-equal 1 (stele/ui:message-box "Quit?" :buttons '("Quit" "Stay")))
+      (is-equal 1 (length stele/ui::*dialogs*))
+      (stele/ui:abort-dialog)
+      (is (null stele/ui::*dialogs*)))))
 
 ;;; ---- the files of the application's data
 
@@ -66,15 +66,15 @@
          (application (make-application :width 300 :height 200)))
     (with-application (application)
       (unwind-protect
-           (let ((path (ui:user-data-file "settings.json")))
+           (let ((path (stele/ui:user-data-file "settings.json")))
              (is-equal (clairn.util:concat directory "settings.json") path)
              ;; the directory is made: the file can be written
-             (ui:write-file path "{\"file\":\"ノート.txt\"}")
-             (is-equal "{\"file\":\"ノート.txt\"}" (ui:read-file path))
-             (let ((nested (ui:user-data-file "cache/list.json")))
+             (stele/ui:write-file path "{\"file\":\"ノート.txt\"}")
+             (is-equal "{\"file\":\"ノート.txt\"}" (stele/ui:read-file path))
+             (let ((nested (stele/ui:user-data-file "cache/list.json")))
                (is-equal (clairn.util:concat directory "cache/list.json") nested)
-               (ui:write-file nested "[]")
-               (is-equal "[]" (ui:read-file nested))))
+               (stele/ui:write-file nested "[]")
+               (is-equal "[]" (stele/ui:read-file nested))))
         (remove-files directory '("settings.json" "cache/list.json"))))))
 
 ;;; ---- the recent documents
@@ -185,18 +185,18 @@
          (*application-id* "notes"))
     (unwind-protect
          (with-application (application)
-           (is (ui:add-recent-document "/home/a/one.txt"))
-           (is (ui:add-recent-document "/home/a/two.txt"))
-           (is (ui:add-recent-document "/home/a/one.txt"))
+           (is (stele/ui:add-recent-document "/home/a/one.txt"))
+           (is (stele/ui:add-recent-document "/home/a/two.txt"))
+           (is (stele/ui:add-recent-document "/home/a/one.txt"))
            (let ((text (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets file))))
              (is-equal 2 (count-of text "<bookmark href="))
              (is (search "count=\"2\"" text))
              (is (search "name=\"notes\"" text)))
            ;; a relative path is not a document
-           (is (null (ui:add-recent-document "one.txt")))
+           (is (null (stele/ui:add-recent-document "one.txt")))
            ;; a file that is not XBEL is not touched
            (clairn.platform:write-file-octets file (clairn.encoding:encode-utf8 "junk"))
-           (is (null (ui:add-recent-document "/home/a/three.txt")))
+           (is (null (stele/ui:add-recent-document "/home/a/three.txt")))
            (is-equal "junk" (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets file))))
       (remove-files directory '("share/recently-used.xbel")))))
 

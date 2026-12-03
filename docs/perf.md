@@ -351,7 +351,7 @@ scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" stele/examples
   stele/examples/editor.lisp stele/examples/bench.lisp && build/editor-bench
 ```
 
-- 1 フレームは「イベントを受ける → アプリのリスナーと `ui:flush`(app)→ style → layout → paint →
+- 1 フレームは「イベントを受ける → アプリのリスナーと `stele/ui:flush`(app)→ style → layout → paint →
   1280x800 のキャンバスに描く(render)」。total はイベントを受けてから描き終えるまで。
   ウィンドウで動かすときは `CLAIRN_FRAME_LOG=FILE` が同じ内訳をフレームごとに書く。
 - 時計はネイティブ版の経過時間(1 ms 単位)。中央値(max は最も遅いフレーム)。

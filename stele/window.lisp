@@ -54,8 +54,8 @@
         (read-sequence octets in)
         (clairn.encoding:decode-utf8 octets)))))
 
-(defparameter *ui-css* (file-text "clysm-ui" "ui.css")
-  "The look of the panes of clysm's ui (ui/ui.css).")
+(defparameter *ui-css* (file-text "stele" "stele/ui/ui.css")
+  "The look of the panes of Stele's framework (stele/ui/ui.css).")
 
 (defparameter *base-css*
   "html, body, #app { margin: 0; height: 100%; }
@@ -205,7 +205,7 @@ window of its program (it has the main window's style sheets then)."
 
 (defmacro with-application ((application) &body body)
   "Evaluate BODY with UI:*BACKEND* the backend of APPLICATION."
-  `(let ((ui:*backend* (application-backend ,application)))
+  `(let ((stele/ui:*backend* (application-backend ,application)))
      ,@body))
 
 (defun application-flush (application)
@@ -215,7 +215,7 @@ when the page changed."
     (let ((backend (application-backend application)))
       (when (backend-flush-requested backend)
         (setf (backend-flush-requested backend) nil)
-        (ui:flush)
+        (stele/ui:flush)
         (refresh-other-windows backend))
       (stele/backend::reveal-pending-selections backend)))
   (browser-settle (application-browser application)))
@@ -333,10 +333,10 @@ and the FRAME."
 
 ;;; ---- the other windows of the system
 
-(defmethod ui:display-system-window ((backend clairn-backend) interface &key x y width height)
+(defmethod stele/ui:display-system-window ((backend clairn-backend) interface &key x y width height)
   (let* ((primary (backend-primary backend))
-         (best-width (ui:interface-best-width interface))
-         (best-height (ui:interface-best-height interface))
+         (best-width (stele/ui:interface-best-width interface))
+         (best-height (stele/ui:interface-best-height interface))
          (width (if (integerp best-width) best-width (or width 480)))
          (height (if (integerp best-height) best-height (or height 320)))
          (application (make-application :width width :height height :primary primary))
@@ -347,7 +347,7 @@ and the FRAME."
     (when (clairn.platform:window-open-p)
       (unless (open-platform-window application :x x :y y)
         ;; (a platform without other windows: a window in the page)
-        (return-from ui:display-system-window nil)))
+        (return-from stele/ui:display-system-window nil)))
     (setf (backend-windows primary) (append (backend-windows primary) (list window-backend)))
     (install-window-commands window-backend)
     window-backend))
@@ -359,7 +359,7 @@ program, at its size.  The window, or NIL."
          (browser (application-browser application))
          (window (clairn.platform:open-window
                   (window-handler application)
-                  :title (or (ui:pane-title (backend-interface backend)) "")
+                  :title (or (stele/ui:pane-title (backend-interface backend)) "")
                   :width (clairn.browser:browser-width browser)
                   :height (clairn.browser:browser-height browser)
                   :x x :y y :confirm-close t)))
@@ -397,7 +397,7 @@ the interface's confirm function and closes it)."
                 t)
                (:close-requested
                 (with-application (application)
-                  (ui:with-error-dialog (ui:quit-interface (backend-interface backend))))
+                  (stele/ui:with-error-dialog (stele/ui:quit-interface (backend-interface backend))))
                 (unless (backend-closed backend)
                   (when (application-flush application)
                     (application-draw application canvas)
@@ -418,17 +418,17 @@ the interface's confirm function and closes it)."
                                    application)
   "Open a window for an application: START, a function of no arguments
 called with UI:*BACKEND* the backend (or NIL), mounts it (into the body:
-\(ui:mount (my-interface) nil) or (ui:display interface)).  APPLICATION:
+\(stele/ui:mount (my-interface) nil) or (stele/ui:display interface)).  APPLICATION:
 the APPLICATION to show, made by MAKE-APPLICATION before (else one of
 WIDTH x HEIGHT with SHEETS).  Handle the events of the window until it is
 closed.  The APPLICATION."
   (let* ((given application)
          ;; the size of the main interface displayed before (INSTALL-APPLICATION)
          (main (and given (backend-main-interface (application-backend given))))
-         (width (or (and main (integerp (ui:interface-best-width main)) (ui:interface-best-width main))
+         (width (or (and main (integerp (stele/ui:interface-best-width main)) (stele/ui:interface-best-width main))
                     width))
-         (height (or (and main (integerp (ui:interface-best-height main))
-                          (ui:interface-best-height main))
+         (height (or (and main (integerp (stele/ui:interface-best-height main))
+                          (stele/ui:interface-best-height main))
                      height))
          (class-set nil))
     ;; the class of the window: the program's name for the desktop (not
@@ -444,7 +444,7 @@ closed.  The APPLICATION."
           (fit-browser application canvas)
           (when start
             (with-application (application)
-              (ui:with-error-dialog (funcall start))))
+              (stele/ui:with-error-dialog (funcall start))))
           (application-flush application)
           (application-draw application canvas)
           (let ((new-title (backend-take-title (application-backend application))))
@@ -465,7 +465,7 @@ closed.  The APPLICATION."
                              ;; the close button of the window: the application
                              ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
                              (with-application (application)
-                               (ui:with-error-dialog (ui:quit-application :confirm t))
+                               (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t))
                                (when (application-flush application)
                                  (application-draw application canvas)
                                  t))
@@ -497,7 +497,7 @@ closed.  The APPLICATION."
   (or *installed-application*
       (let ((application (make-application :width width :height height)))
         (setf *installed-application* application
-              ui:*backend* (application-backend application))
+              stele/ui:*backend* (application-backend application))
         application)))
 
 (defun read-css-file (path)

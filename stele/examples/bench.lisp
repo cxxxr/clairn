@@ -129,9 +129,9 @@ for the next one after it."
     (clairn.browser:browser-draw (application-browser application) canvas)
     (format t "~&first frame: ~,1F ms (~D lines, ~D folders)~%"
             (- (clairn.stages:now-ms) start)
-            (length stele/editor:*lines*) (length stele/editor:*folders*))
+            (length stele/editor-example:*lines*) (length stele/editor-example:*folders*))
     ;; (the native body gets the keys once pressed: editor.lisp)
-    (when stele/editor::*native-body*
+    (when stele/editor-example::*native-body*
       (multiple-value-bind (x y) (center ".body")
         (send (list :mouse-down x y 1))
         (send (list :mouse-up x y 1))))
@@ -139,19 +139,19 @@ for the next one after it."
     (measure ("type in the body")
       (send '(:key :x))
       (send '(:text "x")))
-    (note "focus: ~A, line 1: ~S" (focused) (stele/editor:line-text (svref stele/editor:*lines* 0)))
+    (note "focus: ~A, line 1: ~S" (focused) (stele/editor-example:line-text (svref stele/editor-example:*lines* 0)))
     ;; (typing while a search goes over the lines on another thread: the
     ;; frames are not to wait for it)
     (let ((start (clairn.stages:now-ms)))
-      (stele/editor:search-body "line 9")
+      (stele/editor-example:search-body "line 9")
       (measure ("type while searching")
         (send '(:key :x))
         (send '(:text "x"))
         (send '(:tick)))
-      (note "search after the frames: ~S" stele/editor:*search*)
-      (loop while (eq stele/editor:*search* :running)
+      (note "search after the frames: ~S" stele/editor-example:*search*)
+      (loop while (eq stele/editor-example:*search* :running)
             do (send '(:tick)))
-      (note "search: ~S lines, ~,1F ms in all" stele/editor:*search*
+      (note "search: ~S lines, ~,1F ms in all" stele/editor-example:*search*
             (- (clairn.stages:now-ms) start)))
     ;; (CLAIRN_BENCH_REPEAT: opened that many times, closed between them)
     (measure ("open the palette" :times *repeat*)
@@ -163,7 +163,7 @@ for the next one after it."
           (multiple-value-bind (x y) (center ".body")
             (send (list :mouse-down x y 1))
             (send (list :mouse-up x y 1))))))
-    (note "palette open: ~A, focus: ~A, ~D rows" stele/editor:*palette-open* (focused)
+    (note "palette open: ~A, focus: ~A, ~D rows" stele/editor-example:*palette-open* (focused)
           (length (clairn.css:query-selector-all
                    (clairn.browser:browser-document (application-browser *installed-application*))
                    ".command")))
@@ -191,10 +191,10 @@ for the next one after it."
               (clairn.dom:text-content (first (last rows))))))
     (measure ("type in the palette" :times 4)
       (send (list :text (string (char "save" i)))))
-    (note "palette text: ~S, ~D matches" stele/editor:*palette-text*
-          (length (stele/editor:palette-matches)))
+    (note "palette text: ~S, ~D matches" stele/editor-example:*palette-text*
+          (length (stele/editor-example:palette-matches)))
     (send '(:key :escape))
-    (note "palette open after Escape: ~A, focus: ~A" stele/editor:*palette-open* (focused))
+    (note "palette open after Escape: ~A, focus: ~A" stele/editor-example:*palette-open* (focused))
     (multiple-value-bind (x y) (center ".body")
       (send (list :mouse-move x y))
       (measure ("scroll the body")
@@ -205,9 +205,9 @@ for the next one after it."
         (measure ("select by dragging")
           (send (list :mouse-move (+ x0 (* 23 i)) (+ y0 (* 20 i)))))
         (send (list :mouse-up (+ x0 230) (+ y0 200) 1))
-        (when stele/editor::*native-body*
-          (note "selection: ~S" (stele/editor::body-view-selection
-                                 stele/editor::*body-view*))))
+        (when stele/editor-example::*native-body*
+          (note "selection: ~S" (stele/editor-example::body-view-selection
+                                 stele/editor-example::*body-view*))))
       ;; (a click, a press and its release, at the center of the body and
       ;; 40 px below it in turn: no double click)
       (measure ("click in the body")
@@ -223,4 +223,4 @@ for the next one after it."
                 (describe-node (clairn.browser::node-at (application-browser *installed-application*) x y))))
         (send (list :mouse-down x y 1))
         (send (list :mouse-up x y 1))))
-    (note "open folders: ~D" (count-if #'stele/editor:folder-open stele/editor:*folders*))))
+    (note "open folders: ~D" (count-if #'stele/editor-example:folder-open stele/editor-example:*folders*))))

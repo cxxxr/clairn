@@ -43,7 +43,7 @@ Headless commands (the same for `scripts/clairn-sbcl` and `scripts/clairn-clysm`
 
 ## Desktop applications
 
-**Stele**: programs written with clysm's GUI framework `ui` can be built into one executable drawn by Clairn, with no browser, Electron or Node.js at run time: `bin/stele new`, `run --watch`, `build` and `package`. See [docs/desktop-apps.md](docs/desktop-apps.md) (Japanese) and chapter 18 of clysm's ui guide.
+**Stele**: programs written with Stele's GUI framework (`stele/ui/`, modelled on CAPI and CLIM; it was clysm's `ui`) can be built into one executable drawn by Clairn, with no browser, Electron or Node.js at run time: `bin/stele new`, `run --watch`, `build` and `package`. See [docs/desktop-apps.md](docs/desktop-apps.md) and, for a new machine, [docs/stele-setup.md](docs/stele-setup.md) (Japanese) and [chapter 18 of Stele's manual](docs/stele/guide/18-native.md) (Japanese; the whole manual is [docs/stele/](docs/stele/README.md)).
 
 ## Testing
 

@@ -1,3 +1,3 @@
 (defpackage #:__NAME__
-  (:use #:cl #:ui)
+  (:use #:cl #:stele/ui)
   (:export #:main))

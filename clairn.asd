@@ -357,13 +357,13 @@
   :serial t
   :components ((:file "window")))
 
-;;; Stele, the backend of clysm's GUI framework (docs/gui-engine.md): applications
-;;; written with clysm's ui, drawn by the core.  It needs the system
-;;; clysm-ui (~/src/clysm/ui/clysm-ui.asd): clysm only (WebAssembly and
-;;; native).  Nothing of the core nor of the browser application refers to it.
+;;; Stele's backend for Clairn (docs/gui-engine.md): applications written with
+;;; Stele's GUI framework (the system stele, stele.asd), drawn by the core in
+;;; a native window.  Nothing of the core nor of the browser application
+;;; refers to it.
 
 (defsystem "clairn/stele"
-  :depends-on ("clairn" "clysm-ui")
+  :depends-on ("clairn" "stele")
   :pathname "stele/"
   :serial t
   :components ((:file "recent")

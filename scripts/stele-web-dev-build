@@ -1,0 +1,19 @@
+#!/bin/sh
+# Build the development image of an application written with Stele's
+# framework for the browser or Electron:
+#   scripts/stele-web-dev-build OUT.wasm APP.lisp...
+# The image contains clysm's compiler, the framework (with stele/ui/dev.lisp)
+# and the application.  A page that loads it docks a REPL with clysm's
+# host/web/repl.mjs; what is evaluated there is compiled in the page and
+# changes the running application.  CLYSM is the clysm command (by default
+# ~/src/clysm/bin/clysm); the compiler is taken from its checkout.
+set -e
+here=$(cd "$(dirname "$0")" && pwd)
+ui=$(dirname "$here")/stele/ui
+CLYSM=${CLYSM:-$HOME/src/clysm/bin/clysm}
+clysm_root=$(cd "$(dirname "$CLYSM")/.." && pwd)
+out="$1"; shift
+CLYSM_REDEFINABLE=1 exec sbcl --script "$clysm_root/tools/build-repl.lisp" "$out" \
+  "$clysm_root/lib/web-main.lisp" "$ui/ui.lisp" "$ui/command.lisp" "$ui/present.lisp" \
+  "$ui/pane.lisp" "$ui/dialog.lisp" "$ui/graphics.lisp" "$ui/stream.lisp" "$ui/dom.lisp" \
+  "$ui/desktop.lisp" "$ui/dev.lisp" "$@"

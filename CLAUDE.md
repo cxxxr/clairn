@@ -1,8 +1,9 @@
 # Clairn
 
 Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`。
-コアをネイティブの GUI アプリの画面を描くエンジンとしても使う計画(clysm の `ui` と組み合わせる)は `docs/gui-engine.md`。
+コアをネイティブの GUI アプリの画面を描くエンジンとしても使う計画(GUI フレームワークと組み合わせる)は `docs/gui-engine.md`。
 その仕組みの名前は **Stele**(コマンド `bin/stele`、設定 `stele.sexp`、環境変数 `STELE_*`、パッケージ `stele/...`。使い方は `docs/desktop-apps.md`)。
+GUI フレームワークも Clairn にある(`stele/ui/`、`stele.asd` のシステム `stele`、パッケージ `stele/ui`。マニュアルは `docs/stele/`)。
 
 ## 動かし方
 
@@ -13,8 +14,9 @@ scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
 scripts/native-build && scripts/clairn-native open URL  # clysm のネイティブ版(Node.js なし)でビルドして実行
 scripts/test-native               # テスト(clysm のネイティブ版)
+scripts/test-stele-ui             # Stele の GUI フレームワーク(stele/ui/)のテスト(clysm で実行。docs/stele/reference も検査)
 scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css stele/examples/editor.lisp stele/examples/bench.lisp
-                                  # clysm の ui のプログラムを SBCL で動かす(ネイティブのビルドなしに測る、sb-sprof)
+                                  # Stele のプログラムを SBCL で動かす(ネイティブのビルドなしに測る、sb-sprof)
 ```
 
 この 4 つはどれもアプリ(`clairn/app`)まで読む。`test-sbcl` と `test-clysm` の既定は `clairn/app-tests`(コアのテストも含む)、

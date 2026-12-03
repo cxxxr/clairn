@@ -39,7 +39,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 |---|---|
 | 配布する形 | clysm のネイティブ版の実行ファイル。SDL(ウィンドウ、入力、GPU)、FreeType、HarfBuzz を CFFI で呼ぶ |
 | 開発する形 | clysm の WebAssembly 版。REPL で動いているアプリを変えられる(ネイティブ版には REPL がない) |
-| アプリを書く層 | clysm の GUI フレームワーク `ui`(`~/src/clysm/ui/`、CAPI と CLIM に倣ったもの)。新しく Clairn 用のバックエンドを書く |
+| アプリを書く層 | GUI フレームワーク(CAPI と CLIM に倣ったもの)。はじめは clysm の `ui`(`~/src/clysm/ui/`)で、Clairn 用のバックエンドを新しく書いた。2026-12-04 に Clairn に移した(`stele/ui/`、システム `stele`、パッケージ `stele/ui`。10 節) |
 | 見た目 | アプリの CSS とテーマ(`--ui-*` のカスタムプロパティ)。ユーザーが CSS で上書きできるようにする |
 | JavaScript | GUI では既定で切る。Lisp から DOM を直接操作する。切ったまま動くことを前提にする |
 | 重い中身 | 「ネイティブの要素」(5.6)。CSS のレイアウトで決まった矩形の中に、Lisp が表示リストを直接出す |
@@ -50,7 +50,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ アプリ: ui:define-interface、モデル、コマンド                        │
+│ アプリ: stele/ui:define-interface、モデル、コマンド                        │
 │         ＋ アプリの CSS とテーマ(ユーザーが上書きできる)                │
 │         ＋ ネイティブの要素(<editor>、<design-canvas> …)              │
 ├──────────────────────────────────────────────────────────────┤
@@ -281,7 +281,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
 
 ### 5.10 複数のウィンドウ
 
-`ui:display` に `:window :system` を渡すと、インターフェースを OS の別のウィンドウに出す
+`stele/ui:display` に `:window :system` を渡すと、インターフェースを OS の別のウィンドウに出す
 (`:window t` はページの中の窓のまま。OS のウィンドウのないバックエンド、ブラウザと Electron では `:window t` と同じ)。
 
 - **プラットフォーム**(`src/platform/sbcl-window.lisp`、SBCL とネイティブ版で共用)。`run-window` が主のウィンドウを開いてループを回し、
@@ -301,16 +301,16 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   - `CLAIRN_WINDOW_TEST`: `window N` で以後の手順を N 番目のウィンドウ(1 が主)に送る。`windows` は開いているウィンドウの題を出す。
 - **ui のバックエンド**(`stele/`)。ウィンドウごとに `application`(BROWSER、文書、`clairn-backend`)を持つ。
   ほかのウィンドウのバックエンドは主のウィンドウのバックエンド(primary)を指し、アプリのもの(flush の求め、終わり、
-  クリップボード、エラー、コマンドのキー)は primary にある。`ui:*backend*` は主のウィンドウのもの 1 つのまま。
+  クリップボード、エラー、コマンドのキー)は primary にある。`stele/ui:*backend*` は主のウィンドウのもの 1 つのまま。
   - バックエンドをウィンドウごとにした理由: `ui` はコンポーネントとリスナーごとに作ったときのバックエンドを覚えている
     (`observer-backend`、リスナーの閉包)。それで、描き直しはそのウィンドウの文書にノードを作り、リスナーはそのウィンドウの
     バックエンドで動き、そこから開いたダイアログやメニューはそのウィンドウのオーバーレイに出る(`ui` の `shown-here-p`)。
     `viewport-size`、`set-title`、`overlay-container`、`node-rect` も、バックエンドを見るだけでウィンドウごとに正しくなる。
     1 つのバックエンドで複数の文書を扱うと、総称関数のどれもが「どの文書か」を別に知る必要がある。
-  - 状態(`defstate`、モデル、`autorun`)はプログラムに 1 つ。`ui:flush` はどのウィンドウの観察者も動かすので、
+  - 状態(`defstate`、モデル、`autorun`)はプログラムに 1 つ。`stele/ui:flush` はどのウィンドウの観察者も動かすので、
     あるウィンドウのフレームで flush したら、ほかのウィンドウに `(:refresh)` を送り、そのフレームでページを整えて描く。
-  - ほかのウィンドウの閉じるボタンは `ui:quit-interface`(確かめの関数を通す)、主のウィンドウの閉じるボタンは
-    これまでどおり `ui:quit-application :confirm t`。`quit-application` はほかのウィンドウも閉じる。
+  - ほかのウィンドウの閉じるボタンは `stele/ui:quit-interface`(確かめの関数を通す)、主のウィンドウの閉じるボタンは
+    これまでどおり `stele/ui:quit-application :confirm t`。`quit-application` はほかのウィンドウも閉じる。
     どのウィンドウで `quit-application` しても主のウィンドウが閉じてアプリが終わる。
   - ウィンドウが動いていないとき(テスト)は、ほかのウィンドウは `application` だけになり、`application-event` で操作する
     (`tests/stele/windows.lisp`)。
@@ -319,7 +319,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
 
 ### 5.11 メニュー
 
-`ui:install-commands` がメニューバーを作り、開いたメニューは OS のポップアップのウィンドウに出す(GTK、Linux の Electron と
+`stele/ui:install-commands` がメニューバーを作り、開いたメニューは OS のポップアップのウィンドウに出す(GTK、Linux の Electron と
 同じ形。dbusmenu や macOS の NSMenu は使わない)。`stele/menus.lisp`、テストは `tests/stele/menus.lisp`、
 使い方は [desktop-apps.md](desktop-apps.md) の「メニュー」。
 
@@ -414,7 +414,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 ### 段階 1 の進み具合
 
 - clysm: `ui` は ASDF のシステム `clysm-ui`(`ui/clysm-ui.asd`、`clysm-ui/sexp`、`clysm-ui/dom`、`clysm-ui/desktop`)。
-  アプリが実行をまたいで持つテキストの総称関数 `ui:stored-text`、`ui:store-text` を足し、`examples/todo` は
+  アプリが実行をまたいで持つテキストの総称関数 `stele/ui:stored-text`、`stele/ui:store-text` を足し、`examples/todo` は
   `js:` を使わなくなった(clysm の PR #160、#162)。
 - Clairn のコア(5.2): `browser-show-document`、`browser-set-app-sheets`(`src/browser/document.lisp`)、
   Lisp の関数のリスナー `clairn.script:add-lisp-listener`、スクリプトを動かさないページで DOM のメソッドと
@@ -461,3 +461,17 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 - Lem のフロントエンドの置き場所: 今の `frontends/clysm/` に Clairn 用の起動を足すか、別のフロントエンドにするか。
 - OS のスレッドを入れる時期と、clysm の green thread との関係。
 - GUI で JavaScript を使える道を残すか(プラグイン、HTML のヘルプを表示するなど)。
+
+## 10. フレームワークを Clairn に移した(2026-12-04)
+
+clysm の `ui` を、ブラウザ用と Electron 用のバックエンド、エディタの部品、例、テスト、マニュアルごと Clairn に移し、
+名前を Stele にそろえた。依存は「Clairn → clysm」の一方向になり、clysm はコンパイラだけを持つ。
+
+- フレームワーク: `stele/ui/`、ASDF のシステム `stele`、`stele/sexp`、`stele/dom`、`stele/desktop`、`stele/editor`(`stele.asd`)。
+  パッケージは `UI` から `STELE/UI` に、エディタの部品は `EDITOR` から `STELE/EDITOR` にした。
+- MOP と Gray ストリームは `#+sbcl sb-mop:` / `#-sbcl clysm-mop:` のように書き分けたので、フレームワークは素の SBCL でも読める。
+  `scripts/ui-sbcl.lisp` が SBCL のパッケージに `CLYSM-MOP`、`GRAY` の名前を足していた細工と、`CLYSM_UI` はなくなった。
+- そのため、SBCL で開発する(`stele run`、SLIME)には clysm が要らない。clysm が要るのは `stele build`(ネイティブ版)と、
+  ブラウザと Electron のバックエンドだけ。
+- マニュアルは `docs/stele/`、テストは `tests/stele/ui/`(`scripts/test-stele-ui`)、ブラウザと Electron の例は `stele/examples/web/`。
+

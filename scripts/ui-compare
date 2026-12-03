@@ -19,9 +19,9 @@ mkdir -p "$out"
 files=""
 for f in "$@"; do files="$files $(cd "$(dirname "$f")" && pwd)/$(basename "$f")"; done
 # the page for Chrome
-"$CLYSM" build --system clysm-ui/dom $files -o "$out/app.wasm" 2>&1 | grep -v '^;'
+"$CLYSM" build --asd "$root/stele.asd" --system stele/dom $files -o "$out/app.wasm" 2>&1 | grep -v '^;'
 [ -f "$out/app.wasm" ] || exit 1
-cp "$clysm_root/host/common.mjs" "$clysm_root/host/jsffi.mjs" "$clysm_root/ui/ui.css" "$out/"
+cp "$clysm_root/host/common.mjs" "$clysm_root/host/jsffi.mjs" "$root/stele/ui/ui.css" "$out/"
 sed "s#'../common.mjs'#'./common.mjs'#" "$clysm_root/host/web/clysm.mjs" > "$out/clysm.mjs"
 links=""; n=0
 for c in $css; do n=$((n+1)); cp "$c" "$out/app-$n.css"; links="$links<link rel=\"stylesheet\" href=\"app-$n.css\">"; done

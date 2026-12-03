@@ -1,6 +1,7 @@
 #!/bin/sh
-# Stele: make, run and build desktop applications written with clysm's
-# GUI framework `ui` and drawn by Clairn (docs/desktop-apps.md).
+# Stele: make, run and build desktop applications written with Stele's GUI
+# framework (stele/ui/, the package STELE/UI) and drawn by Clairn
+# (docs/desktop-apps.md).
 #
 #   stele new NAME [DIR]           make a project in DIR (default ./NAME)
 #   stele run [OPTIONS]            run the project on SBCL
@@ -15,9 +16,10 @@
 #   stele package [ARGS]           package the executable (scripts/ui-package)
 #
 # The project is the current directory (or -C DIR) with its only .asd (or
-# --system NAME).  Clairn is the checkout this script is in; clysm is $CLYSM
-# (its directory, or its bin/clysm), else ~/src/clysm.  CLYSM_UI: another
-# directory of clysm's ui.  It may be linked from a directory on PATH.
+# --system NAME).  Clairn is the checkout this script is in (Stele's framework
+# is its stele/ui/, the system stele).  Only build needs clysm: $CLYSM (its
+# directory, or its bin/clysm), else ~/src/clysm.  This script may be linked
+# from a directory on PATH.
 set -e
 self=$0
 while [ -L "$self" ]; do
@@ -35,12 +37,21 @@ export CLAIRN CLYSM_DIR
 die() { echo "stele: $*" >&2; exit 1; }
 usage() { sed -n '2,/^set -e/p' "$self" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-[ -x "$CLYSM_DIR/bin/clysm" ] || [ "${1:-}" = help ] || [ $# = 0 ] ||
-  die "no clysm in $CLYSM_DIR (set CLYSM to its directory)"
-[ -n "${CLYSM_UI:-}" ] || export CLYSM_UI="$CLYSM_DIR/ui"
 
 # the Lisp forms take strings as Lisp string literals
 lisp_string() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+
+# asdf.conf of the project in $1: where Clairn (with stele.asd) is on this
+# machine, for the .asd to read when ASDF does not know the system stele
+# (SLIME, Lem or a plain SBCL).  It is not in git; run and build write it
+# when it is missing.
+write_asdf_conf() {
+  {
+    echo ";; Where Stele (Clairn's stele.asd) is on this machine, written by stele (not"
+    echo ";; in git): the .asd reads it when ASDF does not know the system stele."
+    echo "(:source-registry (:directory $(lisp_string "$CLAIRN/")) :inherit-configuration)"
+  } > "$1/asdf.conf"
+}
 
 cmd=${1:-help}
 [ $# -gt 0 ] && shift
@@ -62,7 +73,8 @@ case $cmd in
     subst css/app.css css/app.css
     subst README.md README.md
     subst gitignore .gitignore
-    echo "made $dir: $name.asd, src/, css/, stele.sexp, README.md"
+    write_asdf_conf "$dir"
+    echo "made $dir: $name.asd, src/, css/, stele.sexp, asdf.conf, README.md"
     echo "  cd $dir && $CLAIRN/bin/stele run --watch"
     ;;
 
@@ -84,6 +96,7 @@ case $cmd in
     case $width$height in *[!0-9nil]*) die "run: --width and --height take numbers" ;; esac
     [ -n "$system" ] && system=$(lisp_string "$system") || system=nil
     dir=$(cd "$dir" && pwd)
+    [ -e "$dir/asdf.conf" ] || write_asdf_conf "$dir"
     exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
       --eval '(setf sb-impl::*default-external-format* :utf-8)' \
       --load "$CLAIRN/scripts/ui-sbcl.lisp" \
@@ -106,7 +119,9 @@ case $cmd in
         *) die "build: unknown option $1" ;;
       esac
     done
+    [ -x "$CLYSM_DIR/bin/clysm" ] || die "build: no clysm in $CLYSM_DIR (set CLYSM to its directory)"
     dir=$(cd "$dir" && pwd)
+    [ -e "$dir/asdf.conf" ] || write_asdf_conf "$dir"
     work=$dir/build/.stele
     mkdir -p "$work"
     settings=$(CLAIRN_UI_DIR=$dir CLAIRN_UI_SYSTEM=$system CLAIRN_UI_OUT=$work \
@@ -125,7 +140,6 @@ case $cmd in
     status=0
     flock /tmp/clairn-native.lock sh -c 'date +%s > "$0"; exec "$@"' "$work/start-time" \
       "$CLYSM_DIR/bin/clysm" build --target native \
-      --load "$CLAIRN/scripts/clysm-ui-registry.lisp" \
       --asd "$CLAIRN/clairn.asd" --system clairn/stele \
       --asd "$ASD" --system "$SYSTEM" \
       "$CLAIRN/stele/install.lisp" "$work/start.lisp" \

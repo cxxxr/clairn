@@ -12,7 +12,7 @@
 ;;;; In a browser (or Electron), :WINDOW :SYSTEM is a window inside the page.
 
 (defpackage :stele/windows-example
-  (:use :cl :ui)
+  (:use :cl :stele/ui)
   (:export #:*name* #:*count* #:main-window #:settings #:open-settings))
 
 (in-package :stele/windows-example)

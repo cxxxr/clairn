@@ -33,8 +33,7 @@ mkdir -p "$(dirname "$out")"
 # the style sheets, before the files of the program (they measure what they mount)
 sheets="$(cd "$(dirname "$out")" && pwd)/.$(basename "$out")-sheets.lisp"
 echo "(stele/window:install-sheets $list)" > "$sheets"
-# (CLYSM_UI: another directory of clysm's ui, as a branch's)
-CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8} exec "$CLYSM" build $target --load "$here/clysm-ui-registry.lisp" \
+CLYSM_NATIVE_JOBS=${CLYSM_NATIVE_JOBS:-8} exec "$CLYSM" build $target \
   --asd "$root/clairn.asd" --system clairn/stele $extra "$root/stele/install.lisp" "$sheets" $files \
   --eval "(stele/window:run-installed-application :title \"$title\" :main ${main:-nil})" \
   -o "$out"

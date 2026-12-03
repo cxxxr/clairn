@@ -39,44 +39,44 @@ the next one its dragover), release."
       (application-event application (list :mouse-move (1+ x2) y2))
       (application-event application (list :mouse-up (1+ x2) y2 1)))))
 
-(ui:defmodel thing ()
+(stele/ui:defmodel thing ()
   ((name :initarg :name :accessor thing-name)
    (place :initarg :place :accessor thing-place)))
 
-(ui:define-presentation-type thing ())
-(ui:define-presentation-type place ())
+(stele/ui:define-presentation-type thing ())
+(stele/ui:define-presentation-type place ())
 
-(defmethod ui:present-object ((thing thing) type)
+(defmethod stele/ui:present-object ((thing thing) type)
   (declare (ignore type))
   (thing-name thing))
 
-(ui:defstate *things* '())
+(stele/ui:defstate *things* '())
 
-(ui:define-command move-thing ((thing 'thing) (place 'place))
+(stele/ui:define-command move-thing ((thing 'thing) (place 'place))
   (setf (thing-place thing) place))
 
-(ui:define-drag-and-drop-translator drop-thing-on-place
+(stele/ui:define-drag-and-drop-translator drop-thing-on-place
     (thing place move-thing :tester (lambda (thing place) (string/= (thing-place thing) place)))
     (object destination)
   (list object destination))
 
 (defun show-places (application)
   (with-application (application)
-    (ui:contain
+    (stele/ui:contain
      (make-instance
-      'ui:application-pane
+      'stele/ui:application-pane
       :display-function
       (lambda (pane)
         (declare (ignore pane))
-        (ui:html
+        (stele/ui:html
           (:div
             (mapcar (lambda (place)
-                      (ui:with-output-as-presentation (place 'place)
+                      (stele/ui:with-output-as-presentation (place 'place)
                         (:section :class place :style "height: 80px"
                           (:h3 place)
                           (mapcar (lambda (thing)
                                     (when (string= (thing-place thing) place)
-                                      (ui:present thing 'thing)))
+                                      (stele/ui:present thing 'thing)))
                                   *things*))))
                     '("desk" "bag")))))))
     (application-flush application)))
@@ -97,18 +97,18 @@ the next one its dragover), release."
       (drag-to application presentation bag)
       (is-equal "bag" (thing-place key))
       ;; (UI:FLUSH: a test before may leave the framework's flush requested)
-      (with-application (application) (ui:flush))
+      (with-application (application) (stele/ui:flush))
       (application-flush application)
       ;; (and the display follows: the key is in the bag)
       (is (select-1 application ".bag .ui-presentation + .ui-presentation")))))
 
-(ui:define-interface drop-box ()
+(stele/ui:define-interface drop-box ()
   ((dropped :initform '() :accessor dropped))
   (:panes
-   (box ui:title-pane :text "Drop files here" :height 100
+   (box stele/ui:title-pane :text "Drop files here" :height 100
                       :drop-callback (lambda (pane paths)
-                                       (setf (dropped (ui:pane-interface pane)) paths)))
-   (other ui:title-pane :text "Not here" :height 100))
+                                       (setf (dropped (stele/ui:pane-interface pane)) paths)))
+   (other stele/ui:title-pane :text "Not here" :height 100))
   (:default-initargs :title "Drop"))
 
 #-(and clysm (not clysm-native))
@@ -119,7 +119,7 @@ the next one its dragover), release."
   ;; document of the application stays)
   (let* ((application (new-application))
          (interface (with-application (application)
-                      (ui:display (make-instance 'drop-box) :container nil)))
+                      (stele/ui:display (make-instance 'drop-box) :container nil)))
          (paths (list (namestring (merge-pathnames "tests/data/files/hello.txt"))
                       (namestring (merge-pathnames "tests/data/files/data.json")))))
     (application-flush application)

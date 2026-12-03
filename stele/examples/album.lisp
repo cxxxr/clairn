@@ -13,7 +13,7 @@
 ;;;;     stele/examples/album.lisp
 
 (defpackage :stele/album-example
-  (:use :cl :ui)
+  (:use :cl :stele/ui)
   (:export #:*photos* #:*selected* #:*large* #:add-photos #:album #:viewer))
 
 (in-package :stele/album-example)

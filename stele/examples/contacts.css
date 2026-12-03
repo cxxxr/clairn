@@ -1,7 +1,7 @@
-/* contacts.css — what clysm's address book (~/src/clysm/examples/contacts)
+/* contacts.css — what the address book (stele/examples/web/contacts)
    has in its page besides ui.css, for its native build:
      scripts/ui-build build/contacts アドレス帳 stele/examples/contacts.css \
-       ~/src/clysm/examples/contacts/contacts.lisp */
+       stele/examples/web/contacts/contacts.lisp */
 :root { --ui-accent: light-dark(#0f766e, #5eead4); --ui-accent-fg: light-dark(#ffffff, #06231f);
         --ui-selected: light-dark(#d5efec, #17403c); }
 .nobody { color: var(--ui-muted); margin: auto; }

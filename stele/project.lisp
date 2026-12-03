@@ -1,10 +1,10 @@
-;;;; A project of an application of clysm's ui (bin/stele): its system
+;;;; A project of an application of Stele's framework (bin/stele): its system
 ;;;; of ASDF and its settings, read the same way to run it on SBCL
 ;;;; (dev.lisp) and to build it natively.
 ;;;;
 ;;;; A project is a directory with NAME.asd, a system that depends on
-;;;; clysm-ui, whose :ENTRY-POINT ("package:function") mounts the
-;;;; application (UI:DISPLAY of its interface) and whose static files of
+;;;; stele, whose :ENTRY-POINT ("package:function") mounts the
+;;;; application (STELE/UI:DISPLAY of its interface) and whose static files of
 ;;;; type "css" are its style sheets, in their order.  An optional file
 ;;;; stele.sexp holds a plist of the window's settings:
 ;;;;   (:title "Notes" :width 1100 :height 720)
