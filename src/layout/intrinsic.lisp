@@ -200,6 +200,10 @@ vertical), else NIL."
   (let ((w (and (box-aspect-ratio box) (ratio-width box nil))))
     (when w
       (return-from compute-intrinsic-widths (values w w))))
+  (when (orthogonal-root-p box)
+    (return-from compute-intrinsic-widths (orthogonal-intrinsic-widths box)))
+  (when (nested-root-p box)
+    (return-from compute-intrinsic-widths (nested-horizontal-intrinsic-widths box)))
   (case (box-kind box)
     ((:replaced :inline-replaced)
      (let ((w (replaced-intrinsic-width box)))
