@@ -3,8 +3,8 @@
 # makes it natively (the same arguments, without OUT):
 #   scripts/ui-sbcl [--main FORM] TITLE CSS-FILES FILE...
 # --main: the form that runs in place of opening the window (a measurement:
-#   scripts/ui-sbcl --main '(stele/bench:run)' '' ui-backend/examples/editor.css \
-#     ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp)
+#   scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css \
+#     stele/examples/editor.lisp stele/examples/bench.lisp)
 # The files are compiled into $TMPDIR/stele-sbcl (or /var/tmp).  CLYSM_UI: the
 # directory of clysm's ui to use (default ~/src/clysm/ui).
 here=$(cd "$(dirname "$0")" && pwd)
@@ -21,7 +21,7 @@ for f in "$@"; do
 done
 exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
   --eval '(setf sb-impl::*default-external-format* :utf-8)' \
-  --load "$here/ui-sbcl.lisp" --load "$(dirname "$here")/ui-backend/install.lisp" \
+  --load "$here/ui-sbcl.lisp" --load "$(dirname "$here")/stele/install.lisp" \
   --eval "(stele/window:install-sheets $list)" \
   --eval "(handler-bind ((warning #'muffle-warning)) (let ((*compile-verbose* nil) (*compile-print* nil)) $loads))" \
   --eval "(stele/window:run-installed-application :title \"$title\" :main $main)"

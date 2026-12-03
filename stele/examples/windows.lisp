@@ -5,9 +5,9 @@
 ;;;; other shows at once: the state is the program's, each window draws it.
 ;;;; The settings' close button asks first while the name is empty.
 ;;;;
-;;;;   scripts/ui-sbcl "Windows" ui-backend/examples/windows.css ui-backend/examples/windows.lisp
-;;;;   scripts/ui-build build/windows "Windows" ui-backend/examples/windows.css \
-;;;;     ui-backend/examples/windows.lisp
+;;;;   scripts/ui-sbcl "Windows" stele/examples/windows.css stele/examples/windows.lisp
+;;;;   scripts/ui-build build/windows "Windows" stele/examples/windows.css \
+;;;;     stele/examples/windows.lisp
 ;;;;
 ;;;; In a browser (or Electron), :WINDOW :SYSTEM is a window inside the page.
 

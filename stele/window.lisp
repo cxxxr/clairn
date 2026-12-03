@@ -483,10 +483,10 @@ closed.  The APPLICATION."
 ;;;
 ;;; A program of clysm's ui written for a page mounts its interface when it
 ;;; is loaded (its toplevel forms), into "#app".  Built natively with this
-;;; backend, the system clairn/ui-backend makes an application when the
+;;; backend, the system clairn/stele makes an application when the
 ;;; program starts, before those forms, and makes its backend UI:*BACKEND*;
 ;;; the last form of the program opens its window:
-;;;   clysm build --target native --system clairn/ui-backend app.lisp \
+;;;   clysm build --target native --system clairn/stele app.lisp \
 ;;;     --eval '(stele/window:run-installed-application :title "App" :css-files ("app.css"))'
 
 (defvar *installed-application* nil

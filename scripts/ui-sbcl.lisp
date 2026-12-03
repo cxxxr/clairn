@@ -17,4 +17,4 @@
     (rename-package "SB-GRAY" "SB-GRAY" (list* "GRAY" (package-nicknames "SB-GRAY")))))
 (handler-bind ((warning #'muffle-warning))
   (let ((*standard-output* (make-broadcast-stream)))
-    (ql:quickload "clairn/ui-backend" :silent t)))
+    (ql:quickload "clairn/stele" :silent t)))

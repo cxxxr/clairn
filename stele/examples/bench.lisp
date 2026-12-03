@@ -5,8 +5,8 @@
 ;;;; page).
 ;;;;
 ;;;;   scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" \
-;;;;     ui-backend/examples/editor.css ui-backend/examples/editor.lisp \
-;;;;     ui-backend/examples/bench.lisp && build/editor-bench
+;;;;     stele/examples/editor.css stele/examples/editor.lisp \
+;;;;     stele/examples/bench.lisp && build/editor-bench
 
 (defpackage :stele/bench
   (:use :cl)

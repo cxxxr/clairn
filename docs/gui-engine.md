@@ -131,14 +131,14 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 
 `ui` の総称関数を、Clairn の DOM の操作として実装する。
 
-- 置き場所: Clairn の `ui-backend/`(システム `clairn/ui-backend`)。`app/` と同じく、コアの外に置き、依存は
-  「ui-backend → コア」の一方向だけにする。`scripts/lint` の依存の検査に加える。
+- 置き場所: Clairn の `stele/`(システム `clairn/stele`)。`app/` と同じく、コアの外に置き、依存は
+  「stele → コア」の一方向だけにする。`scripts/lint` の依存の検査に加える。
   clysm の `ui` に依存するので、clysm(Wasm 版とネイティブ版)でだけ読む。
 - 前もって clysm の `ui` を ASDF のシステムにする(6 節)。
 - `set-property` は `dom-backend` の決まり(`ui/dom.lisp` の先頭の説明)に合わせる。`:class` は `class` 属性、
   `:style` と `-` を含む名前は属性、それ以外は要素の状態(`value`、`checked`、`disabled` など)。
 - 1 つのアプリは 1 つの `browser` を持ち、`embedder` でアプリのウィンドウにつなぐ。ウィンドウのイベントループは
-  Clairn の `app/window.lisp` を参考に、ui-backend の側に書く(ブラウザのアプリとは分ける)。
+  Clairn の `app/window.lisp` を参考に、stele/ の側に書く(ブラウザのアプリとは分ける)。
 
 ### 5.2 コアに足す入口
 
@@ -299,7 +299,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
   - ポップアップ: `open-window` の `:popup :menu`(または `:tooltip`)と `:parent` で、親のウィンドウからの相対の位置
     `:x :y` に `SDL_CreatePopupWindow`(Wayland の xdg_popup)で開く。親と一緒に閉じる。メニューに使う(5.11)。
   - `CLAIRN_WINDOW_TEST`: `window N` で以後の手順を N 番目のウィンドウ(1 が主)に送る。`windows` は開いているウィンドウの題を出す。
-- **ui のバックエンド**(`ui-backend/`)。ウィンドウごとに `application`(BROWSER、文書、`clairn-backend`)を持つ。
+- **ui のバックエンド**(`stele/`)。ウィンドウごとに `application`(BROWSER、文書、`clairn-backend`)を持つ。
   ほかのウィンドウのバックエンドは主のウィンドウのバックエンド(primary)を指し、アプリのもの(flush の求め、終わり、
   クリップボード、エラー、コマンドのキー)は primary にある。`ui:*backend*` は主のウィンドウのもの 1 つのまま。
   - バックエンドをウィンドウごとにした理由: `ui` はコンポーネントとリスナーごとに作ったときのバックエンドを覚えている
@@ -313,14 +313,14 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
     これまでどおり `ui:quit-application :confirm t`。`quit-application` はほかのウィンドウも閉じる。
     どのウィンドウで `quit-application` しても主のウィンドウが閉じてアプリが終わる。
   - ウィンドウが動いていないとき(テスト)は、ほかのウィンドウは `application` だけになり、`application-event` で操作する
-    (`tests/ui-backend/windows.lisp`)。
+    (`tests/stele/windows.lisp`)。
   - `stele/dev:restart-application` は、ほかのウィンドウのインターフェースを閉じてから入口を呼び直す。
-  - 例: `ui-backend/examples/windows.lisp`(設定のウィンドウで名前と数を変えると、主のウィンドウも変わる)。
+  - 例: `stele/examples/windows.lisp`(設定のウィンドウで名前と数を変えると、主のウィンドウも変わる)。
 
 ### 5.11 メニュー
 
 `ui:install-commands` がメニューバーを作り、開いたメニューは OS のポップアップのウィンドウに出す(GTK、Linux の Electron と
-同じ形。dbusmenu や macOS の NSMenu は使わない)。`ui-backend/menus.lisp`、テストは `tests/ui-backend/menus.lisp`、
+同じ形。dbusmenu や macOS の NSMenu は使わない)。`stele/menus.lisp`、テストは `tests/stele/menus.lisp`、
 使い方は [desktop-apps.md](desktop-apps.md) の「メニュー」。
 
 - **メニューバーはページの中の固定の要素**(`.ui-native-menu-bar`、`position: fixed` で上端。`body` に
@@ -352,7 +352,7 @@ AppDir(`AppRun`、`NAME.desktop`、`NAME.png`)であり、そのまま prefix �
 
 | 変更 | 理由 |
 |---|---|
-| `ui` を ASDF のシステムにする(`ui` の本体、`sexp-backend` などを部品に分ける) | Clairn の `ui-backend` が `--system` で依存できるようにする |
+| `ui` を ASDF のシステムにする(`ui` の本体、`sexp-backend` などを部品に分ける) | Clairn の Stele(`stele/`)が `--system` で依存できるようにする |
 | ネイティブ版のビルドに、自分で書いた C のファイルを含められるようにする | GPU の API の値渡しの構造体や、細かい呼び出しを C の小さな中継で済ませる |
 | CFFI での構造体の値渡し | ネイティブ版は関数の型ごとに C を書き出すので、その延長で足せるはず。上の C の中継で足りるなら後回し |
 | OS のスレッド | 裏の処理を本当に並列に動かす。スレッドごとの割り当て領域、全スレッドを止める点(セーフポイント)、GC のスタックの走査をスレッドごとに |
@@ -377,7 +377,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 ### 進み具合
 
 - [x] 設計(この文書)
-- [x] 段階 0(2026-12-02): 題材 `ui-backend/examples/editor.lisp`、窓なしで測る `ui-backend/examples/bench.lisp`、
+- [x] 段階 0(2026-12-02): 題材 `stele/examples/editor.lisp`、窓なしで測る `stele/examples/bench.lisp`、
   ウィンドウでのフレームごとの記録 `CLAIRN_FRAME_LOG`。基準の数字は `docs/perf.md` の 2026-12-02 の項
 - [x] 段階 1(2026-12-02): `examples/todo` と題材の画面がネイティブ版で動く。できたものは下の「段階 1 の進み具合」
 - [x] 段階 2(2026-12-02): スクロールは合成だけ(1 フレーム 1 ms、paint 0)、1 文字打つと変わった行と
@@ -419,16 +419,16 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 - Clairn のコア(5.2): `browser-show-document`、`browser-set-app-sheets`(`src/browser/document.lisp`)、
   Lisp の関数のリスナー `clairn.script:add-lisp-listener`、スクリプトを動かさないページで DOM のメソッドと
   プロパティを使う `dom-call`、`dom-property`、`set-dom-property`。テストは `tests/browser/lisp-document.lisp`。
-- clairn-backend(5.1): `ui-backend/backend.lisp`、ウィンドウとフレーム `ui-backend/window.lisp`。
-  テストは `scripts/test-native clairn/ui-backend-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
+- clairn-backend(5.1): `stele/backend.lisp`、ウィンドウとフレーム `stele/window.lisp`。
+  テストは `scripts/test-native clairn/stele-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
 - ページ向けに書いた `ui` のプログラム(`"#app"` に mount するもの)をそのままネイティブ版にする:
-  `scripts/ui-build OUT TITLE CSS FILE...`(`ui-backend/install.lisp` がプログラムの前に application を作る)。
+  `scripts/ui-build OUT TITLE CSS FILE...`(`stele/install.lisp` がプログラムの前に application を作る)。
   実行をまたぐテキストは `$STELE_DATA`(既定 `~/.local/share/stele/`)のファイル。
 - アプリを作る人のコマンド `bin/stele`(どのディレクトリからも使える。clysm は `$CLYSM`、既定 `~/src/clysm`)。
   プロジェクトは ASDF のシステム 1 つ(`:entry-point` が `display` する関数、CSS は `:static-file`、
   ウィンドウの題と大きさは任意の `stele.sexp`)。
-  - `new NAME [DIR]`: ひな形(`ui-backend/template/`。メニューとコマンド、一覧、テキスト、ステータスバー)。
-  - `run [--watch] [--swank PORT]`: SBCL で動かす(`ui-backend/dev.lisp`)。CSS は保存すると読み直す。
+  - `new NAME [DIR]`: ひな形(`stele/template/`。メニューとコマンド、一覧、テキスト、ステータスバー)。
+  - `run [--watch] [--swank PORT]`: SBCL で動かす(`stele/dev.lisp`)。CSS は保存すると読み直す。
     `--watch` は Lisp のファイルを ASDF で読み直して描き直す。コンパイルの誤りはファイル、フォーム、
     メッセージを出し、ウィンドウは前のコードのまま。`--swank` の評価(`stele eval FORM` も)は
     ウィンドウのスレッドを止めて行い、終わると描き直す。`define-interface` の配置を変えたら

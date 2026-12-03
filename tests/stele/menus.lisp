@@ -1,5 +1,5 @@
 ;;;; Tests of the menus of an application of clysm's ui drawn by Clairn
-;;;; (ui-backend/menus.lisp): the menu bar that UI:INSTALL-COMMANDS makes,
+;;;; (stele/menus.lisp): the menu bar that UI:INSTALL-COMMANDS makes,
 ;;;; its menus opened with the pointer and the keyboard, the items chosen,
 ;;;; disabled and checked as the state says, the menus of UI:POPUP-MENU.
 ;;;; Without a window there are no popup windows: the menus are in the page

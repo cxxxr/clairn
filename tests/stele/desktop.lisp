@@ -1,4 +1,4 @@
-;;;; Tests of what the backend of clysm's ui (ui-backend/) does with the
+;;;; Tests of what the backend of clysm's ui (stele/) does with the
 ;;;; desktop: message boxes (the system's, replaced here by a function that
 ;;;; answers), the files of the application's data, the recent documents
 ;;;; (recently-used.xbel) and the name of the program.  Nothing here lays

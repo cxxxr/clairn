@@ -72,9 +72,9 @@ CLAIRN_BENCH_REPEAT=10 CLAIRN_BENCH_FRAMES=1 [CLAIRN_NATIVE_BODY=1] build/editor
 
 ## 2026-12-02 エディタの題材の本文をクリックする(SBCL)
 
-`ui-backend/examples/bench.lisp` に「click in the body」(本文の中央とその 40 px 下を交互に、
+`stele/examples/bench.lisp` に「click in the body」(本文の中央とその 40 px 下を交互に、
 :mouse-down と :mouse-up。ダブルクリックにならない)を足した。
-`SDL_VIDEO_DRIVER=offscreen scripts/ui-sbcl --main '(stele/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp`。
+`SDL_VIDEO_DRIVER=offscreen scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css stele/examples/editor.lisp stele/examples/bench.lisp`。
 1 回のクリックは 2 フレーム(押す、離す)。フレームの中央値、ms。
 
 | | フレームの中央値 | 最大 | 内訳 |
@@ -265,7 +265,7 @@ scripts/bench-editor-frames 3 check` の不一致は 0。
 
 ## 2026-12-02 エディタの題材のパレットとフォルダのフレーム(SBCL)
 
-`ui-backend/examples/editor.lisp` と `editor.css` と同じ DOM(本文 10,000 行、フォルダ 50、コマンド 2,000)を
+`stele/examples/editor.lisp` と `editor.css` と同じ DOM(本文 10,000 行、フォルダ 50、コマンド 2,000)を
 Lisp で組み立て、SBCL で 1 フレーム(イベントから描き終えるまで)を測った(1280x800、ms)。
 「前」は b15eb08。結果は CLAIRN_VERIFY_PARTIAL と CLAIRN_VERIFY_PAINT で差が出ず、各フレームの後に全要素の
 スタイルと矩形を全体の計算と比べて一致する。
@@ -319,7 +319,7 @@ total は gpu を含む。中央値、ms。
 
 ## 2026-12-02 GUI の題材: 部分のレイアウト、表示項目の使い回し、合成だけのスクロール(ネイティブ版、段階 2)
 
-`docs/gui-engine.md` の段階 2。測り方は下の段階 0 の項と同じ(`ui-backend/examples/bench.lisp`、中央値、ms)。
+`docs/gui-engine.md` の段階 2。測り方は下の段階 0 の項と同じ(`stele/examples/bench.lisp`、中央値、ms)。
 
 | 操作 | total | app | style | layout | paint | render | 段階 0 の total |
 |---|---|---|---|---|---|---|---|
@@ -342,13 +342,13 @@ total は gpu を含む。中央値、ms。
 
 ## 2026-12-02 GUI の題材の基準(ネイティブ版、段階 0)
 
-`docs/gui-engine.md` の段階 0。clysm の `ui` で書いた Zed を模した画面(`ui-backend/examples/editor.lisp`:
+`docs/gui-engine.md` の段階 0。clysm の `ui` で書いた Zed を模した画面(`stele/examples/editor.lisp`:
 5000 項目のツリー、タブ、1 万行の本文、2000 のコマンドを絞り込むパレット)を、clairn-backend で
-ネイティブ版として動かし、ウィンドウなしで操作を送って 1 フレームごとに測る(`ui-backend/examples/bench.lisp`)。
+ネイティブ版として動かし、ウィンドウなしで操作を送って 1 フレームごとに測る(`stele/examples/bench.lisp`)。
 
 ```sh
-scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" ui-backend/examples/editor.css \
-  ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp && build/editor-bench
+scripts/ui-build --main '(stele/bench:run)' build/editor-bench "" stele/examples/editor.css \
+  stele/examples/editor.lisp stele/examples/bench.lisp && build/editor-bench
 ```
 
 - 1 フレームは「イベントを受ける → アプリのリスナーと `ui:flush`(app)→ style → layout → paint →

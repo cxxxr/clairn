@@ -13,7 +13,7 @@
 ;;;; reload fails (a compile error, an error while loading), the error is
 ;;;; printed with its file and the window goes on with the code it had.
 ;;;;
-;;;; Not part of the system clairn/ui-backend (SBCL only, never in a
+;;;; Not part of the system clairn/stele (SBCL only, never in a
 ;;;; native program): bin/stele loads it after scripts/ui-sbcl.lisp.
 
 (defpackage :stele/dev

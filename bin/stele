@@ -52,7 +52,7 @@ case $cmd in
       die "NAME is the name of the system and of its package: lowercase letters, digits and -, as notes or my-app"
     [ -e "$dir/$name.asd" ] && die "$dir/$name.asd exists"
     title=$(printf '%s' "$name" | sed 's/-/ /g' | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')
-    template=$CLAIRN/ui-backend/template
+    template=$CLAIRN/stele/template
     mkdir -p "$dir/src" "$dir/css"
     subst() { sed "s/__NAME__/$name/g; s/__TITLE__/$title/g" "$template/$1" > "$dir/$2"; }
     subst app.asd "$name.asd"
@@ -87,10 +87,10 @@ case $cmd in
     exec sbcl --dynamic-space-size "${CLAIRN_HEAP_MB:-4096}" --noinform --non-interactive --no-userinit \
       --eval '(setf sb-impl::*default-external-format* :utf-8)' \
       --load "$CLAIRN/scripts/ui-sbcl.lisp" \
-      --load "$CLAIRN/ui-backend/install.lisp" \
+      --load "$CLAIRN/stele/install.lisp" \
       --eval "(handler-bind ((warning #'muffle-warning))
-                (load $(lisp_string "$CLAIRN/ui-backend/project.lisp"))
-                (load $(lisp_string "$CLAIRN/ui-backend/dev.lisp")))" \
+                (load $(lisp_string "$CLAIRN/stele/project.lisp"))
+                (load $(lisp_string "$CLAIRN/stele/dev.lisp")))" \
       --eval "(stele/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
     ;;
 
@@ -111,7 +111,7 @@ case $cmd in
     mkdir -p "$work"
     settings=$(CLAIRN_UI_DIR=$dir CLAIRN_UI_SYSTEM=$system CLAIRN_UI_OUT=$work \
       sbcl --noinform --non-interactive --no-userinit --eval '(require :asdf)' \
-        --load "$CLAIRN/ui-backend/project.lisp" --eval '(stele/project::build-main)') || exit 1
+        --load "$CLAIRN/stele/project.lisp" --eval '(stele/project::build-main)') || exit 1
     eval "$settings"
     [ -n "$out" ] || out=$dir/build/$SYSTEM
     case $out in /*) ;; *) out=$(pwd)/$out ;; esac
@@ -126,9 +126,9 @@ case $cmd in
     flock /tmp/clairn-native.lock sh -c 'date +%s > "$0"; exec "$@"' "$work/start-time" \
       "$CLYSM_DIR/bin/clysm" build --target native \
       --load "$CLAIRN/scripts/clysm-ui-registry.lisp" \
-      --asd "$CLAIRN/clairn.asd" --system clairn/ui-backend \
+      --asd "$CLAIRN/clairn.asd" --system clairn/stele \
       --asd "$ASD" --system "$SYSTEM" \
-      "$CLAIRN/ui-backend/install.lisp" "$work/start.lisp" \
+      "$CLAIRN/stele/install.lisp" "$work/start.lisp" \
       -o "$out" > "$log" 2>&1 || status=$?
     end=$(date +%s); start=$(cat "$work/start-time" 2>/dev/null || echo "$end")
     # what concerns the project's own files, and the errors

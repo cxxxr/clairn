@@ -5,9 +5,9 @@
 ;;;; the state, the standard Edit and View menus and Quit; the menu of a
 ;;;; list (a right click) opens the same way.
 ;;;;
-;;;;   scripts/ui-sbcl "Menus" ui-backend/examples/menus.css ui-backend/examples/menus.lisp
-;;;;   scripts/ui-build build/menus "Menus" ui-backend/examples/menus.css \
-;;;;     ui-backend/examples/menus.lisp
+;;;;   scripts/ui-sbcl "Menus" stele/examples/menus.css stele/examples/menus.lisp
+;;;;   scripts/ui-build build/menus "Menus" stele/examples/menus.css \
+;;;;     stele/examples/menus.lisp
 ;;;;
 ;;;; STELE_MENUS=page shows the menus in the window instead (as where
 ;;;; there are no popup windows).

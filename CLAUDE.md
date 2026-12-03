@@ -13,7 +13,7 @@ scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行
 scripts/clysm-build && scripts/clairn-clysm fetch URL   # clysm でビルドして実行
 scripts/native-build && scripts/clairn-native open URL  # clysm のネイティブ版(Node.js なし)でビルドして実行
 scripts/test-native               # テスト(clysm のネイティブ版)
-scripts/ui-sbcl --main '(stele/bench:run)' '' ui-backend/examples/editor.css ui-backend/examples/editor.lisp ui-backend/examples/bench.lisp
+scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css stele/examples/editor.lisp stele/examples/bench.lisp
                                   # clysm の ui のプログラムを SBCL で動かす(ネイティブのビルドなしに測る、sb-sprof)
 ```
 

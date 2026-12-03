@@ -1,4 +1,4 @@
-;;;; Tests of drag and drop in the backend of clysm's ui (ui-backend/): the
+;;;; Tests of drag and drop in the backend of clysm's ui (stele/): the
 ;;;; drag and drop of presentations (define-drag-and-drop-translator, whose
 ;;;; elements are draggable and get dragstart, dragover and drop from the
 ;;;; core) and the files that another application drops on a pane

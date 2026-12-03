@@ -1,8 +1,8 @@
-;;;; Tests of the backend of clysm's ui (ui-backend/): the framework's nodes
+;;;; Tests of the backend of clysm's ui (stele/): the framework's nodes
 ;;;; are the document of a browser, its listeners get the events of the
 ;;;; user, and what they change is drawn in the next frame.  Laying out
 ;;;; needs fonts: the native program only (scripts/test-native
-;;;; clairn/ui-backend-tests).
+;;;; clairn/stele-tests).
 
 (defpackage :stele.tests
   (:use :cl :clairn.test)

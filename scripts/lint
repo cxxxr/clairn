@@ -9,8 +9,9 @@
 #   no file of src/ or of tests/ (but tests/app/) names a package clairn-app/...,
 #   the system clairn/app or the directory app/, and no system of clairn.asd
 #   but clairn/app and clairn/app-tests depends on clairn/app.
-# - the same for the backend of clysm's ui (ui-backend/, docs/gui-engine.md):
-#   the core does not name stele/..., clairn/ui-backend or ui-backend/, and
+# - the same for the backend of clysm's ui (stele/, docs/gui-engine.md):
+#   the core names no package stele/..., nor the system clairn/stele, nor the
+#   directory stele/, and
 #   the browser application (app/) does not either.
 #   scripts/lint [FILE...]
 here=$(cd "$(dirname "$0")" && pwd)
@@ -49,24 +50,24 @@ if [ -n "$hits" ]; then
   status=1
 fi
 # the core and the browser application do not refer to the backend of ui
-hits=$(grep -rn -E 'stele/|clairn/ui-backend|(^|[^A-Za-z0-9_.-])ui-backend/' \
-         --include='*.lisp' --include='*.js' src app tests | grep -v '^tests/ui-backend/')
+hits=$(grep -rn -E 'stele/|clairn/stele' \
+         --include='*.lisp' --include='*.js' src app tests | grep -v '^tests/stele/')
 if [ -n "$hits" ]; then
-  echo "the core or the application refers to ui-backend (docs/gui-engine.md):"
+  echo "the core or the application refers to Stele (docs/gui-engine.md):"
   echo "$hits"
   status=1
 fi
 hits=$(awk '/^\(defsystem /{ name = $2 }
-            name !~ /^"clairn\/ui-backend/ &&
-            /"clairn\/ui-backend"/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
+            name !~ /^"clairn\/stele/ &&
+            /"clairn\/stele"/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
 if [ -n "$hits" ]; then
-  echo "a system of the core depends on ui-backend (docs/gui-engine.md):"
+  echo "a system of the core depends on Stele (docs/gui-engine.md):"
   echo "$hits"
   status=1
 fi
 if command -v mallet >/dev/null 2>&1; then
   # shellcheck disable=SC2086
-  mallet --no-color ${files:-src app ui-backend tests clairn.asd} || status=1
+  mallet --no-color ${files:-src app stele tests clairn.asd} || status=1
 else
   echo "lint: mallet is not on PATH; skipped (github.com/cxxxr/mallet)"
 fi

@@ -1,6 +1,6 @@
 /* contacts.css — what clysm's address book (~/src/clysm/examples/contacts)
    has in its page besides ui.css, for its native build:
-     scripts/ui-build build/contacts アドレス帳 ui-backend/examples/contacts.css \
+     scripts/ui-build build/contacts アドレス帳 stele/examples/contacts.css \
        ~/src/clysm/examples/contacts/contacts.lisp */
 :root { --ui-accent: light-dark(#0f766e, #5eead4); --ui-accent-fg: light-dark(#ffffff, #06231f);
         --ui-selected: light-dark(#d5efec, #17403c); }

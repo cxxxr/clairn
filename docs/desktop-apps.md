@@ -5,7 +5,7 @@
 実行時にブラウザも Electron も Node.js も要らない。開発中は同じプログラムを SBCL の上で動かし、
 保存したコードとスタイルシートを動いているウィンドウに反映する。コマンドは `bin/stele`、
 プロジェクトの設定ファイルは `stele.sexp`、環境変数は `STELE_*`、Lisp のパッケージは `stele/...`、
-データの保存先は `~/.local/share/stele/`(実装は `ui-backend/`、ASDF のシステムは `clairn/ui-backend`)。
+データの保存先は `~/.local/share/stele/`(実装は `stele/`、ASDF のシステムは `clairn/stele`)。
 
 使い方の説明は clysm のマニュアルの
 [18 章 ネイティブのデスクトップアプリケーション(Clairn)](https://github.com/cxxxr/clysm/blob/main/docs/ui/guide/18-native.md)
@@ -13,12 +13,12 @@
 
 ## まず見る例
 
-`ui-backend/examples/album.lisp`(200 行ほど)は、写真をドロップすると並ぶアルバム。ファイルマネージャからのドロップ、
+`stele/examples/album.lisp`(200 行ほど)は、写真をドロップすると並ぶアルバム。ファイルマネージャからのドロップ、
 OS のメニュー、日本語の入力、別の OS ウィンドウ(説明を変えるとそちらもすぐ変わる)、OS のダイアログを 1 つずつ使っている。
 
 ```sh
-scripts/ui-sbcl "アルバム" ui-backend/examples/album.css ui-backend/examples/album.lisp
-scripts/ui-build build/album "アルバム" ui-backend/examples/album.css ui-backend/examples/album.lisp
+scripts/ui-sbcl "アルバム" stele/examples/album.css stele/examples/album.lisp
+scripts/ui-build build/album "アルバム" stele/examples/album.css stele/examples/album.lisp
 build/album
 ```
 
@@ -48,11 +48,11 @@ clysm は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clys
 (確かめの関数を通って)アプリが終わり、ほかのウィンドウも閉じる。ブラウザと Electron では `:window t`
 (ページの中の窓)と同じになる。
 
-例: `ui-backend/examples/windows.lisp`(設定を別のウィンドウで開き、両方で同じ名前と数を変える)。
+例: `stele/examples/windows.lisp`(設定を別のウィンドウで開き、両方で同じ名前と数を変える)。
 
 ```sh
-scripts/ui-sbcl "Windows" ui-backend/examples/windows.css ui-backend/examples/windows.lisp
-scripts/ui-build build/windows "Windows" ui-backend/examples/windows.css ui-backend/examples/windows.lisp
+scripts/ui-sbcl "Windows" stele/examples/windows.css stele/examples/windows.lisp
+scripts/ui-build build/windows "Windows" stele/examples/windows.css stele/examples/windows.lisp
 ```
 
 設計は [gui-engine.md](gui-engine.md) の 5.10。
@@ -78,11 +78,11 @@ scripts/ui-build build/windows "Windows" ui-backend/examples/windows.css ui-back
 - ポップアップを作れないとき(ウィンドウのないテスト、作るのに失敗したとき、`STELE_MENUS=page`)は、
   同じメニューをウィンドウのページの中に重ねて描く。
 
-例: `ui-backend/examples/menus.lisp`(メモの一覧。メニューの中のメニュー、状態に追従する無効とチェック、右クリックのメニュー)。
+例: `stele/examples/menus.lisp`(メモの一覧。メニューの中のメニュー、状態に追従する無効とチェック、右クリックのメニュー)。
 
 ```sh
-scripts/ui-sbcl "Menus" ui-backend/examples/menus.css ui-backend/examples/menus.lisp
-scripts/ui-build build/menus "Menus" ui-backend/examples/menus.css ui-backend/examples/menus.lisp
+scripts/ui-sbcl "Menus" stele/examples/menus.css stele/examples/menus.lisp
+scripts/ui-build build/menus "Menus" stele/examples/menus.css stele/examples/menus.lisp
 ```
 
 設計は [gui-engine.md](gui-engine.md) の 5.11。
@@ -123,13 +123,13 @@ SDL のウィンドウは IME の変換中の文字(preedit)を自分で描き(S
 ## デスクトップとのやりとり
 
 clysm の `ui` のバックエンドの総称関数(`backend-message-box`、`backend-user-data-file`、
-`backend-add-recent-document`)を `ui-backend/backend.lisp` が OS のもので実装する。
+`backend-add-recent-document`)を `stele/backend.lisp` が OS のもので実装する。
 
 | 関数 | Clairn での動き |
 |---|---|
 | `(ui:message-box message &key detail buttons type cancel)` | SDL3 の `SDL_ShowMessageBox`(Linux では zenity、kdialog、X11 の順)。押されたボタンの番号を返すまで待つ。`type` の `"error"`、`"warning"` は SDL の同じ種類に、ほかは情報。題名はウィンドウの題名。Return は最初のボタン、Escape と閉じるは `cancel`。OS のものがなければページの中のダイアログを出して `cancel` を返す(Clairn のバックエンドは `can-wait-p` が偽) |
 | `(ui:user-data-file name)` | データのディレクトリ(`store-text` と同じ。上の `STELE_DATA`)のファイル `name` のパス。そのディレクトリ(`name` が `a/b.json` なら `a/` も)を作る |
-| `(ui:add-recent-document path)` | `$XDG_DATA_HOME/recently-used.xbel`(なければ `~/.local/share/recently-used.xbel`)に GTK と同じ形で足す(`ui-backend/recent.lisp`)。同じファイルの項目があればその時刻とアプリの回数を更新し、ほかの項目と属性はそのまま残す。XBEL でないファイルには触らない。別のファイルに書いてから置き換える |
+| `(ui:add-recent-document path)` | `$XDG_DATA_HOME/recently-used.xbel`(なければ `~/.local/share/recently-used.xbel`)に GTK と同じ形で足す(`stele/recent.lisp`)。同じファイルの項目があればその時刻とアプリの回数を更新し、ほかの項目と属性はそのまま残す。XBEL でないファイルには触らない。別のファイルに書いてから置き換える |
 
 SDL 3.4 は、zenity も kdialog もなく X11 のディスプレイも開けない(Wayland だけの)ときに X11 のメッセージボックスに
 落ちてプログラムを終えてしまうので、その場合は SDL を呼ばずにページの中のダイアログにする
@@ -164,13 +164,13 @@ Electron と同じように、ブラウザのドラッグ&ドロップ(HTML の�
   何も受け取らない場所に落としても、Clairn のブラウザと違ってファイルを開かない(アプリの文書はそのまま)。
 - 確かめ: `CLAIRN_WINDOW_TEST` の手順 `drag-file X Y`、`drop-file X Y PATH...`、`drop-text X Y TEXT`、`drag-leave`
   (`src/platform/sbcl-window.lisp`)、`open` のコマンド `drag-files`、`drop-files`、`drop-text`、`drag-leave`、
-  テストは `tests/ui-backend/drag.lisp`。
+  テストは `tests/stele/drag.lisp`。
 
 ## ファイル
 
 - `bin/stele`: コマンド
-- `ui-backend/`: `ui` のバックエンド(`backend.lisp`)、最近使ったファイル(`recent.lisp`)、ウィンドウとイベントループ(`window.lisp`)、
+- `stele/`: `ui` のバックエンド(`backend.lisp`)、最近使ったファイル(`recent.lisp`)、ウィンドウとイベントループ(`window.lisp`)、
   開発中の読み込み直し(`dev.lisp`)、プロジェクトの読み書き(`project.lisp`)、テンプレート(`template/`)、例(`examples/`)
 - `scripts/ui-sbcl`、`scripts/ui-build`、`scripts/ui-package`、`scripts/ui-compare`
-- テスト: `tests/ui-backend/`(`scripts/test-native clairn/ui-backend-tests`、SBCL では
-  `scripts/ui-sbcl --main '(progn (asdf:load-system "clairn/ui-backend-tests") (clairn.test:run-tests-and-exit))' '' ''`)
+- テスト: `tests/stele/`(`scripts/test-native clairn/stele-tests`、SBCL では
+  `scripts/ui-sbcl --main '(progn (asdf:load-system "clairn/stele-tests") (clairn.test:run-tests-and-exit))' '' ''`)

@@ -1,3 +1,3 @@
-/* ui-backend/examples/windows.lisp: room around the panes of each window */
+/* stele/examples/windows.lisp: room around the panes of each window */
 .ui-interface > .ui-pane { padding: 16px 18px; }
 .ui-title-pane { font-size: 15px; }

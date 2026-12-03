@@ -13,8 +13,8 @@
 ;;;; are shown, scrolls and takes the keys itself; the page has no element
 ;;;; for each line.
 ;;;;
-;;;;   scripts/ui-build build/editor "Editor" ui-backend/examples/editor.css \
-;;;;     ui-backend/examples/editor.lisp
+;;;;   scripts/ui-build build/editor "Editor" stele/examples/editor.css \
+;;;;     stele/examples/editor.lisp
 
 (defpackage :stele/editor
   (:use :cl :ui)

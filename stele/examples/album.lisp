@@ -8,9 +8,9 @@
 ;;;;     説明を変えると、そのウィンドウの題と文字もすぐ変わる
 ;;;;   - アルバムから外す前に OS のダイアログで確かめる(message-box)
 ;;;;
-;;;;   scripts/ui-sbcl "アルバム" ui-backend/examples/album.css ui-backend/examples/album.lisp
-;;;;   scripts/ui-build build/album "アルバム" ui-backend/examples/album.css \
-;;;;     ui-backend/examples/album.lisp
+;;;;   scripts/ui-sbcl "アルバム" stele/examples/album.css stele/examples/album.lisp
+;;;;   scripts/ui-build build/album "アルバム" stele/examples/album.css \
+;;;;     stele/examples/album.lisp
 
 (defpackage :stele/album-example
   (:use :cl :ui)

@@ -1,5 +1,5 @@
 ;;;; Tests of the life of the application's window in the backend of clysm's
-;;;; ui (ui-backend/): the main interface, QUIT-APPLICATION and its confirm
+;;;; ui (stele/): the main interface, QUIT-APPLICATION and its confirm
 ;;;; functions, the files and the dialog that asks for a path.  Nothing here
 ;;;; lays out, so they run without fonts (and on SBCL: scripts/ui-sbcl --main).
 
