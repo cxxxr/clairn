@@ -231,7 +231,13 @@ position changed."
                                       (set-scroll browser y x))
                              (setf (browser-scrolled browser) t)))
               :history-go (lambda (delta)
-                            (setf (browser-pending browser) (list :go delta))
+                            ;; HTML: the traversals are queued and done in
+                            ;; order, each from where the one before went
+                            ;; (BROWSER-GO-QUEUED)
+                            (if (eq (first (browser-pending browser)) :go)
+                                (setf (browser-pending browser)
+                                      (append (browser-pending browser) (list delta)))
+                                (setf (browser-pending browser) (list :go delta)))
                             (clairn.platform:schedule-tick 0))
               ;; a frame of the page got a file to save
               :download (lambda (response suggested)
@@ -532,7 +538,9 @@ else its scripts stop."
            (when (page-window page)
              (clairn.script:freeze-window (page-window page)))
            (pushnew page (browser-cached browser)))
-          (t (forget-page browser page)))))
+          (t (when (page-window page)
+               (clairn.script:unload-window (page-window page)))
+             (forget-page browser page)))))
 
 (defun trim-page-cache (browser)
   "Let go of the pages left that no history entry refers to, and of the
@@ -796,6 +804,7 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
         (clear-resource-cache)
         ;; the old page is left: its scripts stop
         (when (page-window old)
+          (clairn.script:unload-window (page-window old))
           (clairn.script:destroy-window (page-window old)))
         (setf (browser-page browser) nil)
         (let* ((loaded (let ((*load-history-position*
@@ -1060,6 +1069,16 @@ outside the frame.  NIL when it was not pressed in a frame."
                        (and hit (eq (clairn.dom:node-document hit) document) hit)))
                 (clairn.dom:document-element document)))))))
 
+(defun browser-go-queued (browser deltas)
+  "history.go of each of DELTAS, in order.  HTML: a traversal that the
+document which asked for it no longer shows does nothing; as Chrome, once
+one leaves the document, the rest are dropped (WPT traverse_the_history_2;
+fragments of one document all go, the-history-interface/004)."
+  (let ((page (browser-page browser)))
+    (dolist (delta deltas)
+      (unless (eq (browser-page browser) page) (return))
+      (browser-go browser delta))))
+
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the
 page up to date.  True when the window has to be drawn again."
@@ -1071,7 +1090,7 @@ page up to date.  True when the window has to be drawn again."
                (setf changed t)
                (ecase (first pending)
                  (:navigate (apply #'browser-navigate browser (rest pending)))
-                 (:go (browser-go browser (second pending)))
+                 (:go (browser-go-queued browser (rest pending)))
                  ;; window.close()
                  (:close (request-close browser) (return)))))
     (let ((page (browser-page browser)))

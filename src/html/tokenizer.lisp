@@ -20,7 +20,8 @@
                 #:parser-ref1 #:parser-ref2 #:parser-tag-end-p #:parser-tag-name
                 #:parser-tag-attributes #:parser-tag-self-closing #:parser-attr-pending
                 #:parser-doctype-named #:parser-doctype-public #:parser-doctype-system
-                #:parser-doctype-quirks #:parser-open #:parser-context #:preprocess-input)
+                #:parser-doctype-quirks #:parser-open #:parser-context #:preprocess-input
+                #:parser-tail #:parser-pause)
   (:export #:lookup-entity #:st #:tokenizer-state #:*replacement-string* #:run-tokenizer
            #:make-tokenizer))
 (in-package :clairn/html/tokenizer)
@@ -332,6 +333,43 @@ reference here (the \"&\" is then an ordinary character)."
 
 ;;; ---- helpers
 
+;;; With PARSER-TAIL, the input that can be read now may end inside a
+;;; character reference, an end tag or a keyword that more input
+;;; (document.write) completes: these say so, and the tokenizer then waits
+;;; before it (HTML: the tokenizer waits at the insertion point).
+
+(defun char-ref-cut-p (input pos end)
+  "True when the character reference after the \"&\" (at POS - 1) may go
+on past END."
+  (declare (type chars input) (fixnum pos end))
+  (when (and (< pos end) (char= (schar input pos) #\#))
+    (incf pos)
+    (when (and (< pos end) (member (schar input pos) (quote (#\x #\X)))) (incf pos)))
+  (loop (cond ((>= pos end) (return t))
+              ((ascii-alphanumeric-p (schar input pos)) (incf pos))
+              (t (return nil)))))
+
+(defun end-tag-cut-p (input pos end name)
+  "True when the input from POS (at \"<\") ends inside \"</NAME\" and the
+character after it."
+  (declare (type chars input) (fixnum pos end))
+  (and name
+       (let ((n (length name)))
+         (and (<= end (+ pos 2 n))
+              (loop for i from pos below end
+                    for k from -2
+                    always (char= (ascii-downcase-char (schar input i))
+                                  (case k (-2 #\<) (-1 #\/) (t (schar name k)))))))))
+
+(defun input-prefix-cut-p (input pos end prefix ignore-case)
+  "True when the input from POS ends inside PREFIX."
+  (declare (type chars input) (fixnum pos end) (simple-string prefix))
+  (and (< (- end pos) (length prefix))
+       (loop for i from pos below end
+             for k from 0
+             always (let ((c (schar input i)))
+                      (char= (if ignore-case (ascii-downcase-char c) c) (schar prefix k))))))
+
 (defun match-end-tag (input pos end name)
   "INPUT has \"</\" at POS.  When the appropriate end tag (the one named
 NAME, the last start tag) follows, the position after its name."
@@ -372,11 +410,13 @@ not an HTML element."
 
 (defun run-tokenizer (p)
   "Tokenize the input of P from its position to the end, calling the
-handler with each token; the last one is the :EOF token."
+handler with each token; the last one is the :EOF token.  With PARSER-TAIL,
+it stops before the tail, without the :EOF token; and after a tag when the
+handler set PARSER-PAUSE."
   (declare (type parser p))
   (let ((input (parser-input p))
         (pos (parser-pos p))
-        (end (parser-end p))
+        (end (- (parser-end p) (or (parser-tail p) 0)))
         (state (parser-state p))
         (name-buf (parser-name-buf p))
         (value-buf (parser-value-buf p))
@@ -387,12 +427,22 @@ handler with each token; the last one is the :EOF token."
                  `(setf (parser-pos p) pos (parser-state p) state))
                (reload ()
                  `(setf input (parser-input p) pos (parser-pos p)
-                        end (parser-end p) state (parser-state p)))
+                        end (- (parser-end p) (or (parser-tail p) 0))
+                        state (parser-state p)))
+               (suspend ()
+                 ;; the end of what can be read now (PARSER-TAIL): the
+                 ;; tokenizer goes on from here (the token begun is in the
+                 ;; buffers of P) when the input has more
+                 `(progn (sync) (return-from tokenize)))
+               (wait-if (test)
+                 ;; (see CHAR-REF-CUT-P)
+                 `(when (and (parser-tail p) ,test) (suspend)))
                (go-to (name) `(setf state (st ,name)))
                (next-code ()
-                 `(if (< pos end)
-                      (prog1 (char-code (schar input pos)) (incf pos))
-                      -1))
+                 `(cond ((< pos end)
+                         (prog1 (char-code (schar input pos)) (incf pos)))
+                        ((parser-tail p) (suspend))
+                        (t -1)))
                (reconsume-in (name)
                  ;; the code just read is in C
                  `(progn (unless (= c -1) (decf pos)) (setf state (st ,name))))
@@ -407,14 +457,18 @@ handler with each token; the last one is the :EOF token."
                  `(emit-string *replacement-string*))
                (finish-tag (&optional self-closing)
                  `(progn ,@(when self-closing '((setf (parser-tag-self-closing p) t)))
-                         (go-to :data) (sync) (emit-tag p) (reload)))
+                         (go-to :data) (sync) (emit-tag p) (reload)
+                         (when (parser-pause p)
+                           (setf (parser-pause p) nil)
+                           (return-from tokenize))))
                (finish-comment ()
                  `(progn (go-to :data) (sync) (emit-comment p) (reload)))
                (finish-doctype (&optional quirks)
                  `(progn ,@(when quirks '((setf (parser-doctype-quirks p) t)))
                          (go-to :data) (sync) (emit-doctype p) (reload)))
                (eof ()
-                 `(progn (sync) (emit-eof p) (return)))
+                 `(progn (when (parser-tail p) (suspend))
+                         (sync) (emit-eof p) (return-from tokenize)))
                (set-tag-name ()
                  `(setf (parser-tag-name p) (intern-name (sbuf-string name-buf))))
                (set-public-id ()
@@ -431,7 +485,9 @@ handler with each token; the last one is the :EOF token."
                     (incf pos)))
                (text-char-ref ()
                  ;; POS is at the "&"
-                 `(multiple-value-bind (next c1 c2) (consume-char-ref input (1+ pos) end nil)
+                 `(progn
+                   (wait-if (char-ref-cut-p input (1+ pos) end))
+                   (multiple-value-bind (next c1 c2) (consume-char-ref input (1+ pos) end nil)
                     (cond ((null next)
                            (incf pos)
                            (emit-current))
@@ -444,10 +500,14 @@ handler with each token; the last one is the :EOF token."
                            (setf pos next)
                            (let ((s (parser-ref1 p)))
                              (setf (schar s 0) c1)
-                             (emit-text s 0 1))))))
+                             (emit-text s 0 1)))))))
                (attribute-char-ref ()
                  ;; POS is after the "&"
-                 `(multiple-value-bind (next c1 c2) (consume-char-ref input pos end t)
+                 `(multiple-value-bind (next c1 c2)
+                      (progn (when (and (parser-tail p) (char-ref-cut-p input pos end))
+                               (decf pos)
+                               (suspend))
+                             (consume-char-ref input pos end t))
                     (cond ((null next) (sbuf-push value-buf #\&))
                           (t (setf pos next)
                              (sbuf-push value-buf c1)
@@ -478,7 +538,8 @@ handler with each token; the last one is the :EOF token."
                       (#\> (,setter) (finish-doctype t))
                       (:eof (,setter) (finish-doctype t) (eof))
                       (t (sbuf-push value-buf (code-char c)))))))
-      (loop
+      (block tokenize
+       (loop
         (state-case state
           (:data
            (let ((start pos))
@@ -614,7 +675,8 @@ handler with each token; the last one is the :EOF token."
                    (t (let ((ch (schar input pos)))
                         (cond ((char= ch #\&) (text-char-ref))
                               ((char= ch #\<)
-                               (let ((e (match-end-tag input pos end (parser-last-start-tag p))))
+                               (let ((e (progn (wait-if (end-tag-cut-p input pos end (parser-last-start-tag p)))
+                                              (match-end-tag input pos end (parser-last-start-tag p)))))
                                  (cond (e (end-tag-here e))
                                        (t (incf pos) (emit-current)))))
                               (t (incf pos) (emit-replacement))))))))
@@ -626,7 +688,8 @@ handler with each token; the last one is the :EOF token."
                    ((>= pos end) (eof))
                    (t (let ((ch (schar input pos)))
                         (cond ((char= ch #\<)
-                               (let ((e (match-end-tag input pos end (parser-last-start-tag p))))
+                               (let ((e (progn (wait-if (end-tag-cut-p input pos end (parser-last-start-tag p)))
+                                              (match-end-tag input pos end (parser-last-start-tag p)))))
                                  (cond (e (end-tag-here e))
                                        (t (incf pos) (emit-current)))))
                               (t (incf pos) (emit-replacement))))))))
@@ -641,19 +704,23 @@ handler with each token; the last one is the :EOF token."
                            (and (char= ch #\<)
                                 (< (1+ pos) end)
                                 (let ((next (schar input (1+ pos))))
-                                  (or (char= next #\/) (char= next #\!)))))
+                                  (or (char= next #\/) (char= next #\!))))
+                           ;; (a "<" that more input may complete)
+                           (and (char= ch #\<) (= (1+ pos) end) (parser-tail p)))
                    (return)))
                (incf pos))
              (cond ((> pos start) (emit-text input start pos))
                    ((>= pos end) (eof))
                    (t (let ((ch (schar input pos)))
                         (cond ((char= ch (code-char 0)) (incf pos) (emit-replacement))
+                              ((= (1+ pos) end) (suspend))
                               ((char= (schar input (1+ pos)) #\!)
                                (incf pos 2)
                                (go-to :script-data-escape-start)
                                (emit-string *less-than-bang-string*))
                               (t
-                               (let ((e (match-end-tag input pos end (parser-last-start-tag p))))
+                               (let ((e (progn (wait-if (end-tag-cut-p input pos end (parser-last-start-tag p)))
+                                              (match-end-tag input pos end (parser-last-start-tag p)))))
                                  (cond (e (end-tag-here e))
                                        (t (incf pos) (emit-current)))))))))))
 
@@ -714,6 +781,11 @@ handler with each token; the last one is the :EOF token."
            (let ((c (next-code)))
              (declare (fixnum c))
              (cond ((= c 47)
+                    (when (and (parser-tail p)
+                               (end-tag-cut-p input (- pos 2) end (parser-last-start-tag p)))
+                      (decf pos 2)
+                      (go-to :script-data-escaped)
+                      (suspend))
                     (let ((e (match-end-tag input (- pos 2) end (parser-last-start-tag p))))
                       (cond (e (end-tag-here e))
                             (t (decf pos)
@@ -802,6 +874,9 @@ handler with each token; the last one is the :EOF token."
                (t (sbuf-push value-buf (code-char c))))))
 
           (:markup-declaration-open
+           (wait-if (or (input-prefix-cut-p input pos end "--" nil)
+                        (input-prefix-cut-p input pos end "doctype" t)
+                        (input-prefix-cut-p input pos end "[CDATA[" nil)))
            (cond ((input-prefix-p input pos end "--" nil)
                   (incf pos 2)
                   (sbuf-clear value-buf)
@@ -953,6 +1028,8 @@ handler with each token; the last one is the :EOF token."
                (#\> (finish-doctype))
                (:eof (finish-doctype t) (eof))
                (t (decf pos)
+                  (wait-if (or (input-prefix-cut-p input pos end "public" t)
+                               (input-prefix-cut-p input pos end "system" t)))
                   (cond ((input-prefix-p input pos end "public" t)
                          (incf pos 6)
                          (go-to :after-doctype-public-keyword))
@@ -1068,10 +1145,11 @@ handler with each token; the last one is the :EOF token."
                    ((>= pos end) (eof))
                    ((char= (schar input pos) (code-char 0))
                     (incf pos) (sync) (emit-null p) (reload))
-                   ((input-prefix-p input pos end "]]>" nil)
+                   ((progn (wait-if (input-prefix-cut-p input pos end "]]>" nil))
+                           (input-prefix-p input pos end "]]>" nil))
                     (incf pos 3)
                     (go-to :data))
-                   (t (incf pos) (emit-current))))))))
+                   (t (incf pos) (emit-current)))))))))
     p))
 
 (defun make-tokenizer (string handler &key (state :data) last-start-tag)

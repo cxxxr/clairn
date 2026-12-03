@@ -31,10 +31,12 @@
                 #:parser-open #:parser-formatting #:parser-head #:parser-form #:parser-context
                 #:parser-frameset-ok #:parser-foster-parenting #:parser-ignore-lf
                 #:parser-table-text #:parser-text-node #:parser-text-buf #:parser-text-loaded
-                #:preprocess-input #:parser-line-column)
+                #:preprocess-input #:parser-line-column #:parser-tail #:parser-input
+                #:parser-pos #:parser-end #:parser-write-mark)
   (:import-from :clairn/html/tokenizer #:st #:*replacement-string* #:run-tokenizer)
   (:import-from :clairn.stages)
-  (:export #:make-parser #:make-fragment-parser #:run-parser #:parse-html #:parse-html-fragment))
+  (:export #:make-parser #:make-fragment-parser #:run-parser #:parse-html #:parse-html-fragment
+           #:run-parser-partly #:parse-written-input))
 (in-package :clairn/html/tree)
 
 ;;; ---- names
@@ -1930,6 +1932,28 @@ its context (the HTML fragment parsing algorithm)."
   (clairn.stages:with-stage (:parse)
     (run-tokenizer parser)
     (flush-text parser)
+    parser))
+
+(defun run-parser-partly (parser tail)
+  "Parse the input of PARSER up to TAIL characters before its end, without
+the end of the file: the parser that document.open made, before
+document.close (TAIL 0), or the text that document.write inserted.  The
+tokenizer stops early when the script hook sets PARSER-PAUSE.  Returns PARSER."
+  (let ((old (parser-tail parser)))
+    (setf (parser-tail parser) tail)
+    (unwind-protect (progn (run-tokenizer parser) (flush-text parser))
+      (setf (parser-tail parser) old))
+    parser))
+
+(defun parse-written-input (parser)
+  "document.write inserted text into the input of PARSER (INSERT-INPUT)
+while its script hook runs: as HTML, the text is parsed up to the insertion
+point (after it) now, before the script goes on; the writes after it go to
+the insertion point."
+  (let ((tail (- (parser-end parser) (third (parser-write-mark parser)))))
+    (run-parser-partly parser tail)
+    (setf (parser-write-mark parser)
+          (list (parser-input parser) (parser-pos parser) (- (parser-end parser) tail)))
     parser))
 
 (defun parse-html (string &key url scripting encoding script-hook (shadow-roots t))

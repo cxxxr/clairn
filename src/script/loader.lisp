@@ -12,6 +12,12 @@
 
 ;;; ---- what a script element is
 
+(defmacro incf-wdata (key &optional (window '*window*))
+  `(setf (wdata ,key ,window) (1+ (or (wdata ,key ,window) 0))))
+
+(defmacro decf-wdata (key &optional (window '*window*))
+  `(setf (wdata ,key ,window) (1- (or (wdata ,key ,window) 0))))
+
 (defparameter *javascript-types*
   '("text/javascript" "application/javascript" "application/ecmascript" "text/ecmascript"
     "application/x-javascript" "application/x-ecmascript" "text/javascript1.0"
@@ -94,22 +100,23 @@
 
 (defun run-script-element (element source name &optional position)
   (when (wdata :scripts-off) (return-from run-script-element nil))
-  (ecase (script-kind element)
-    (:classic (run-classic-script element source name position))
-    (:module
-     (run-module-script
-      source
-      (if (get-attribute element "src")
-          name
-          ;; an inline module: a name of its own that is a URL, so that its
-          ;; relative imports resolve against the document
-          (let ((url (current-url)))
-            (format nil "~A#inline-module-~D"
-                    (if (or (null url) (stringp url))
-                        (or url "about:blank")
-                        (clairn.url:url-string url :fragment nil))
-                    (incf (gethash :inline-modules (window-data *window*) 0)))))
-      position))))
+  (let ((*entry-window* nil))
+    (ecase (script-kind element)
+      (:classic (run-classic-script element source name position))
+      (:module
+       (run-module-script
+        source
+        (if (get-attribute element "src")
+            name
+            ;; an inline module: a name of its own that is a URL, so that its
+            ;; relative imports resolve against the document
+            (let ((url (current-url)))
+              (format nil "~A#inline-module-~D"
+                      (if (or (null url) (stringp url))
+                          (or url "about:blank")
+                          (clairn.url:url-string url :fragment nil))
+                      (incf (gethash :inline-modules (window-data *window*) 0)))))
+        position)))))
 
 (defun inline-script-name (element)
   "The name of the source of an inline script: the URL of the document, as Chrome."
@@ -126,7 +133,10 @@
   (let* ((url (script-source-url element))
          (text (or text (and url (fetch-script url element)))))
     (cond (text
-           (run-script-element element text url)
+           ;; (HTML: its document.write does not open the document again)
+           (incf-wdata :ignore-destructive-writes)
+           (unwind-protect (run-script-element element text url)
+             (decf-wdata :ignore-destructive-writes))
            (fire-event element "load"))
           (t
            (console-output :error (format nil "Failed to load the script ~A"
@@ -210,8 +220,29 @@
                                     (inline-script-position element)))))
            ((has-attribute element "async") (push element (wdata :async-scripts)))
            ((has-attribute element "defer") (push element (wdata :deferred-scripts)))
+           ((and (plusp (or (wdata :written-depth) 0)) (window-parser *window*))
+            ;; in the text of a document.write that is parsed as the script
+            ;; that wrote it runs: as HTML, the parser stops; the script runs
+            ;; when the one that wrote it ends (RUN-BLOCKING-SCRIPTS)
+            (setf (wdata :blocking-scripts)
+                  (append (wdata :blocking-scripts) (list element))
+                  (clairn.html:parser-pause (window-parser *window*)) t))
            (t (await-script-blocking-sheets)
-              (run-external-script element))))))))
+              (run-external-script element))))))
+    (run-blocking-scripts)))
+
+(defun run-blocking-scripts ()
+  "Run the external scripts that the text of a document.write had while
+the script that wrote it ran (PARSER-SCRIPT), as their parser comes back to
+them: the parser goes on after each."
+  (when (and (wdata :blocking-scripts) (zerop (or (wdata :written-depth) 0)))
+    (loop for element = (pop (wdata :blocking-scripts))
+          while element
+          do (let ((parser (window-parser *window*)))
+               ;; (its writes go where the parser is)
+               (when parser (setf (clairn.html:parser-write-mark parser) nil))
+               (await-script-blocking-sheets)
+               (run-external-script element)))))
 
 (defun await-script-blocking-sheets ()
   "A parser-inserted classic script is about to run: as Chrome, the style
@@ -265,8 +296,11 @@ it; the report of its first error goes in the document)."
                                                       :encoding encoding
                                                       :script-hook (script-hook window))))
             (setf (window-parser window) parser)
+            (incf-wdata :parser-running)
             (unwind-protect (clairn.html:run-parser parser)
-              (setf (window-parser window) nil))))
+              (decf-wdata :parser-running)
+              (setf (window-parser window) nil))
+            (run-blocking-scripts)))
       ;; The parsing ends: interactive, then the deferred and module scripts
       ;; run before DOMContentLoaded.
       (set-ready-state window "interactive")
@@ -416,18 +450,144 @@ the text of a script inside it is not)."
 ;;; ---- document.write, javascript: URLs
 
 (defun document-write (document strings newline)
-  (let* ((window *window*)
-         (parser (window-parser window))
-         (text (with-output-to-string (out)
-                 (dolist (s strings) (write-string (str s) out))
-                 (when newline (write-char #\Newline out)))))
-    (cond ((and parser (eq document (window-document window)))
-           (clairn.html:insert-input parser text))
-          (t
-           ;; after parsing: the text is added to the body
-           (let ((body (document-body document)))
-             (when body
-               (insert-before body (fragment-from-markup body text) nil)))))))
+  "document.write and writeln (HTML: the document write steps)."
+  (let ((window (document-window document))
+        (text (with-output-to-string (out)
+                (dolist (s strings) (write-string (str s) out))
+                (when newline (write-char #\Newline out)))))
+    (if window
+        (with-window (window) (write-to-window window text))
+        ;; (a document without a window, as createHTMLDocument makes: the
+        ;; text is added to the body)
+        (let ((body (document-body document)))
+          (when body
+            (insert-before body (fragment-from-markup body text) nil))))))
+
+(defun write-to-window (window text)
+  "TEXT goes into the input of the parser of the document of WINDOW at the
+insertion point.  Without a parser (the document is parsed) the document is
+opened again (DOCUMENT-OPEN), unless an external script writes (HTML: the
+ignore-destructive-writes counter; as Chrome, the writes of async and
+deferred scripts are dropped)."
+  (let ((parser (window-parser window)))
+    (unless parser
+      (when (or (plusp (or (wdata :ignore-destructive-writes) 0))
+                (wdata :unloading))
+        (return-from write-to-window nil))
+      (document-open (window-document window))
+      (setf parser (window-parser window))
+      (unless parser (return-from write-to-window nil)))
+    (clairn.html:insert-input parser text)
+    (cond
+      ;; (the parser waits for a script that was written: what is written
+      ;; now waits in the input, HTML)
+      ((wdata :blocking-scripts))
+      ((plusp (or (wdata :parser-running) 0))
+       ;; (a script that the parser runs wrote: what it wrote is parsed now,
+       ;; up to the insertion point)
+       (incf-wdata :written-depth)
+       (unwind-protect (clairn.html:parse-written-input parser)
+         (decf-wdata :written-depth)))
+      (t (run-script-created-parser window parser)))))
+
+(defun run-script-created-parser (window parser)
+  "Parse what was written to the parser that document.open made, as far as
+it goes; after document.close, to its end (FINISH-SCRIPT-CREATED-PARSER)."
+  (incf-wdata :parser-running)
+  (unwind-protect (clairn.html:run-parser-partly parser 0)
+    (decf-wdata :parser-running))
+  (run-blocking-scripts)
+  (when (and (wdata :close-requested)
+             (eq parser (window-parser window))
+             (zerop (or (wdata :parser-running) 0)))
+    (finish-script-created-parser window parser)))
+
+(defun finish-script-created-parser (window parser)
+  "document.close: the parser that document.open made reads the end of its
+input; then, as at the end of the parsing of a document, the document is
+interactive, DOMContentLoaded, and complete."
+  (setf (wdata :close-requested) nil)
+  (incf-wdata :parser-running)
+  (unwind-protect (clairn.html:run-parser parser)
+    (decf-wdata :parser-running)
+    (when (eq parser (window-parser window))
+      (setf (window-parser window) nil
+            (wdata :script-created) nil)))
+  (run-blocking-scripts)
+  (let ((document (window-document window)))
+    (set-ready-state window "interactive")
+    (fire-event document "DOMContentLoaded" :bubbles t)
+    (set-ready-state window "complete")))
+
+(defun document-fully-active-p (window document)
+  "HTML: DOCUMENT is the document of WINDOW, and WINDOW and the windows of
+its parents are neither gone (a frame removed) nor left (the page or a
+parent navigated away)."
+  (and (eq (window-document window) document)
+       (loop for w = window then (wdata :parent-window w)
+             while w
+             always (not (or (window-closed w)
+                             (clairn.loop:event-loop-frozen (window-loop w)))))))
+
+(defun document-open (document)
+  "document.open() (HTML: the document open steps): the document loses its
+nodes and its event listeners and those of its window, and gets a parser
+whose input is what document.write gives it, until document.close.
+Returns DOCUMENT."
+  (let ((window (document-window document)))
+    (when (or (null window)
+              ;; the parser of the document runs (a script that it runs,
+              ;; or one that was written)
+              (and (window-parser window)
+                   (plusp (or (wdata :parser-running window) 0)))
+              ;; (the ignore-opens-during-unload counter)
+              (wdata :unloading window)
+              ;; (HTML: the active parser was aborted, by window.stop)
+              (wdata :parser-aborted window))
+      (return-from document-open document))
+    (with-window (window)
+      ;; the event listeners of the nodes, the document and the window
+      (setf (listeners-of document) nil)
+      (do-descendants (node document)
+        (setf (listeners-of node) nil))
+      (setf (listeners-of window) nil)
+      (with-mutation-batch (document)
+        (loop for child = (node-first-child document)
+              while child
+              do (remove-child document child)))
+      ;; the URL is that of the document of the script that opens it (not
+      ;; its fragment), when that is another document
+      (let ((entry (and *calling-window* (window-document *calling-window*))))
+        (when (and entry (not (eq entry document))
+                   (document-fully-active-p window document))
+          (let ((url (document-url entry)))
+            (when (and url (not (stringp url)))
+              (let ((copy (clairn.url:parse-url (clairn.url:url-string url))))
+                (when copy
+                  (setf (clairn.url:url-fragment copy) nil
+                        (window-url window) copy
+                        (document-url document) copy)))))))
+      (setf (document-mode document) :no-quirks
+            (wdata :script-created) t
+            (wdata :close-requested) nil
+            (wdata :blocking-scripts) nil
+            (window-parser window)
+            (clairn.html:make-parser "" :document document :scripting t
+                                        :script-hook (script-hook window)))
+      (set-ready-state window "loading"))
+    document))
+
+(defun document-close (document)
+  "document.close(): the parser that document.open made reads to the end
+of its input (when its parser runs, once it stops)."
+  (let ((window (document-window document)))
+    (when (and window (window-parser window) (wdata :script-created window))
+      (with-window (window)
+        (let ((parser (window-parser window)))
+          (progn
+            (if (plusp (or (wdata :parser-running) 0))
+                (setf (wdata :close-requested) t)
+                (finish-script-created-parser window parser))))))))
 
 (defun run-javascript-url (url)
   "Run the script of the javascript: URL (a string) in the current window

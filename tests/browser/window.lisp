@@ -366,6 +366,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "pop:1 #x1" (browser-js browser "document.title + ' ' + location.hash"))
     (is-equal "3" (browser-js browser "history.length"))))
 
+#-(and clysm (not clysm-native))
+(deftest history-go-calls-are-queued
+  ;; HTML: the history.go calls of one task are done after it, in order,
+  ;; each from where the one before went (WPT the-history-interface/004);
+  ;; it did only the last
+  (let ((browser (open-test-browser
+                  "<script>history.pushState(1, '', '#x1'); history.pushState(2, '', '#x2'); history.pushState(3, '', '#x3')</script>")))
+    (is-equal "#x3" (browser-js browser "history.go(-1); history.go(-2); location.hash"))
+    (clairn.browser:browser-wait browser 100)
+    ;; #x3 -> #x2 -> the first entry
+    (is-equal "null|" (browser-js browser "String(history.state) + '|' + location.hash"))))
+
 #-clysm
 (deftest window-open-with-the-headless-embedder
   ;; without a window, window.open makes a browsing context shown nowhere:
