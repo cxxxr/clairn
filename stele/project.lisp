@@ -46,10 +46,8 @@
         path)))
 
 (defun read-settings (directory)
-  ;; (clairn-ui.sexp: a project made before the command was named stele)
-  (let ((path (find-if #'probe-file (list (merge-pathnames "stele.sexp" directory)
-                                          (merge-pathnames "clairn-ui.sexp" directory)))))
-    (if path
+  (let ((path (merge-pathnames "stele.sexp" directory)))
+    (if (probe-file path)
         (with-open-file (in path :external-format :utf-8)
           (let* ((*read-eval* nil)
                  (settings (read in nil '())))
