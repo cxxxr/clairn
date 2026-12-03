@@ -40,6 +40,9 @@ build/album
 | `stele build [-o OUT] [-O LEVEL]` | ネイティブの実行ファイルを作る(既定は `build/NAME`。数分と数 GB のメモリがかかる。`-O 1` で C のコンパイルが半分ほど) |
 | `stele package PROGRAM OUT-DIR --name NAME ...` | 配る形(AppDir、`install.sh`、tar.gz、`--appimage`)にする(`scripts/ui-package`) |
 
+REPL(SLIME、Lem、素の SBCL)からは、`(asdf:load-system "stele/dev")` のあと `(stele/dev:run "NAME")`
+(システムの名前かプロジェクトのディレクトリ)でウィンドウが別のスレッドで開く(macOS では閉じるまで戻らない)。
+
 `run` と `build` は `-C DIR` で別のディレクトリのプロジェクトを、`--system NAME` で `.asd` が複数あるときのシステムを選べる。
 clysm(`build` だけが使う)は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clysm`。
 

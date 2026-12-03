@@ -102,9 +102,9 @@ case $cmd in
       --load "$CLAIRN/scripts/ui-sbcl.lisp" \
       --load "$CLAIRN/stele/install.lisp" \
       --eval "(handler-bind ((warning #'muffle-warning))
-                (load $(lisp_string "$CLAIRN/stele/project.lisp"))
-                (load $(lisp_string "$CLAIRN/stele/dev.lisp")))" \
-      --eval "(stele/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)"
+                (let ((*standard-output* (make-broadcast-stream))) (asdf:load-system \"stele/dev\")))" \
+      --eval "(unless (stele/dev:run-project $(lisp_string "$dir/") :system $system :watch $watch :swank $swank :width $width :height $height :title $title)
+                (sb-ext:exit :code 1 :abort t))"
     ;;
 
   build)

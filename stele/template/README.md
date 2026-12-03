@@ -26,6 +26,16 @@ stele run --watch         # and reload the Lisp files when they are saved
 stele run --swank 4005    # and a REPL server (SLIME: M-x slime-connect)
 ```
 
+From a REPL (SLIME, Lem, a plain SBCL), the window opens in a thread of its
+own and the REPL stays usable (on macOS `run` returns when it is closed):
+
+```lisp
+(asdf:load-asd #p"/path/to/__NAME__/__NAME__.asd")
+(asdf:load-system "__NAME__")
+(asdf:load-system "stele/dev")      ; Clairn's backend
+(stele/dev:run "__NAME__" :watch t)
+```
+
 - Saving a style sheet of `css/` changes the window at once.
 - With `--watch`, saving a Lisp file compiles and loads it into the running
   application and renders every component again. If it does not compile,

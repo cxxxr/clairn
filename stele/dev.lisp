@@ -13,8 +13,14 @@
 ;;;; reload fails (a compile error, an error while loading), the error is
 ;;;; printed with its file and the window goes on with the code it had.
 ;;;;
-;;;; Not part of the system clairn/stele (SBCL only, never in a
-;;;; native program): bin/stele loads it after scripts/ui-sbcl.lisp.
+;;;; From a REPL (SLIME, Lem, a plain SBCL), RUN opens the window of a
+;;;; project in a thread of its own:
+;;;;   (asdf:load-system "stele/dev")
+;;;;   (stele/dev:run "notes")          ; a system, or the project's directory
+;;;; and in SLIME its evaluations wait for the window as with --swank.
+;;;;
+;;;; The system stele/dev (stele.asd; SBCL only, never in a native program),
+;;;; which bin/stele run loads after scripts/ui-sbcl.lisp.
 
 (defpackage :stele/dev
   (:use :cl)
@@ -22,7 +28,8 @@
                 #:find-project #:project-system #:project-asd #:project-title
                 #:project-width #:project-height #:project-entry #:project-css-files
                 #:project-source-files #:project-app-id)
-  (:export #:run-project #:on-ui #:refresh #:reload #:restart-application #:eval-string))
+  (:export #:run #:run-project #:on-ui #:refresh #:reload #:restart-application
+           #:eval-string))
 
 (in-package :stele/dev)
 
@@ -259,18 +266,27 @@ when it loaded."
 they run while the window waits, and then everything is rendered again.
 Others (completion, documentation) run as ever.")
 
+(defun park-swank-evaluations ()
+  "Have the requests of SLIME that evaluate run while the window waits
+\(once Swank is loaded; again, the same)."
+  (let ((eval-for-emacs (and (find-package "SWANK") (find-symbol "EVAL-FOR-EMACS" "SWANK"))))
+    (when (and eval-for-emacs (fboundp eval-for-emacs))
+      (sb-int:unencapsulate eval-for-emacs 'stele)
+      (sb-int:encapsulate eval-for-emacs 'stele
+                          (lambda (function form &rest args)
+                            (if (and (consp form) (symbolp (first form))
+                                     (member (symbol-name (first form)) *evaluating-requests*
+                                             :test #'string=)
+                                     ;; (only while a window runs)
+                                     *ui-thread*)
+                                (call-with-ui-parked (lambda () (apply function form args)))
+                                (apply function form args)))))))
+
 (defun start-swank (port)
   (handler-bind ((warning #'muffle-warning))
     (let ((*standard-output* (make-broadcast-stream)))
       (funcall (find-symbol "QUICKLOAD" "QL") :swank :silent t)))
-  (let ((eval-for-emacs (find-symbol "EVAL-FOR-EMACS" "SWANK")))
-    (sb-int:encapsulate eval-for-emacs 'stele
-                        (lambda (function form &rest args)
-                          (if (and (consp form) (symbolp (first form))
-                                   (member (symbol-name (first form)) *evaluating-requests*
-                                           :test #'string=))
-                              (call-with-ui-parked (lambda () (apply function form args)))
-                              (apply function form args)))))
+  (park-swank-evaluations)
   (let ((*standard-output* (make-broadcast-stream)))
     (funcall (find-symbol "CREATE-SERVER" "SWANK") :port port :dont-close t))
   (say "Swank on port ~D (M-x slime-connect, or bin/stele eval FORM)" port))
@@ -308,7 +324,8 @@ request of Swank: the window waits meanwhile).  The values of the last, as a str
 
 (defun run-project (directory &key system swank watch width height title)
   "Load the project in DIRECTORY (its system SYSTEM, else its only .asd),
-open its window and handle its events until it is closed."
+open its window in this thread and handle its events until it is closed.
+NIL when the system cannot be loaded (the errors are printed)."
   (setf *project* (find-project directory system))
   ;; (the class of the window: the project's name, not "sbcl")
   (setf stele/backend:*application-id* (project-app-id *project*))
@@ -316,7 +333,7 @@ open its window and handle its events until it is closed."
         (mapcar #'namestring (project-css-files *project*)))
   (stele/window:install-watched-sheets)
   (unless (load-system :initial t)
-    (sb-ext:exit :code 1 :abort t))
+    (return-from run-project nil))
   (setf *ui-thread* sb-thread:*current-thread*)
   (when watch (watch))
   (when swank
@@ -324,6 +341,11 @@ open its window and handle its events until it is closed."
       (error (e) (say "no Swank server: ~A" e))))
   (say "~A runs~:[~;; Lisp files are reloaded when saved~]; style sheets are read again when saved"
        (project-system *project*) watch)
+  (unwind-protect
+       (handle-window title width height)
+    (setf *ui-thread* nil)))
+
+(defun handle-window (title width height)
   (stele/window:run-application
    (lambda ()
      (handler-bind ((error (lambda (e)
@@ -334,3 +356,43 @@ open its window and handle its events until it is closed."
    :title (or title (project-title *project*))
    :width (or width (project-width *project*))
    :height (or height (project-height *project*))))
+
+;;; ---- from a REPL
+
+(defun project-directory-of (project)
+  "The directory and the system of PROJECT: the name of a system that ASDF
+knows (a string or a symbol), or a project's directory."
+  (let ((system (and (or (symbolp project)
+                         (and (stringp project) (not (find #\/ project))))
+                     (asdf:find-system (string-downcase (string project)) nil))))
+    (if system
+        (values (asdf:system-source-directory system) (asdf:component-name system))
+        (values (uiop:ensure-directory-pathname
+                 (uiop:native-namestring (merge-pathnames project)))
+                nil))))
+
+(defun run (project &key system watch width height title (thread #-darwin t #+darwin nil))
+  "Open the window of PROJECT from a REPL: PROJECT is the name of its system
+\(once its .asd is loaded: \"notes\" or :notes) or its directory.  WATCH,
+WIDTH, HEIGHT, TITLE as stele run's options.  With THREAD (by default but
+on macOS, where windows live in the main thread) the window runs in a
+thread of its own and RUN returns it; the REPL stays usable (change the
+application with ON-UI or EVAL-STRING, or from SLIME, whose evaluations
+wait for the window).  Without, RUN returns when the window is closed.
+NIL when the system cannot be loaded."
+  (when (and *ui-thread* (sb-thread:thread-alive-p *ui-thread*))
+    (say "a window already runs (~A); close it first" (project-system *project*))
+    (return-from run nil))
+  (multiple-value-bind (directory found) (project-directory-of project)
+    (park-swank-evaluations)
+    (flet ((open-window ()
+             (run-project directory :system (or system found) :watch watch
+                                    :width width :height height :title title)))
+      (if thread
+          (let ((out *standard-output*) (err *error-output*))
+            (sb-thread:make-thread (lambda ()
+                                     ;; (its messages where RUN was called)
+                                     (let ((*standard-output* out) (*error-output* err))
+                                       (open-window)))
+                                   :name "stele window"))
+          (open-window)))))

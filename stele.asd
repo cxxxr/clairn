@@ -8,6 +8,8 @@
 ;;;;   stele/dom      + the backend for the browser's DOM (clysm: WebAssembly)
 ;;;;   stele/desktop  + the desktop application in Electron (clysm)
 ;;;;   stele/editor   the code editor, a pane of the framework (STELE/EDITOR)
+;;;;   stele/dev      running a project from a REPL on SBCL, with Clairn's
+;;;;                  backend: (stele/dev:run "notes") (stele/dev.lisp)
 ;;;;
 ;;;; Clairn's backend, which draws an application in a native window, is
 ;;;; clairn/stele (clairn.asd).  docs/stele/ is the manual.
@@ -45,3 +47,10 @@
   :serial t
   :components ((:file "buffer") (:file "syntax") (:file "commands") (:file "view")
                (:static-file "editor.css")))
+
+(defsystem "stele/dev"
+  :description "Running a project of Stele from a REPL on SBCL: (stele/dev:run \"notes\")"
+  :depends-on ("clairn/stele")
+  :pathname "stele/"
+  :serial t
+  :components ((:file "project") (:file "dev")))

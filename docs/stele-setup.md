@@ -113,6 +113,13 @@ stele build -O 1               # build/hello。-O 1 は C のコンパイルが�
 (asdf:load-system "hello")
 ```
 
+ウィンドウも REPL から開ける(別のスレッドで開くので、REPL はそのまま使える。macOS では閉じるまで戻らない):
+
+```lisp
+(asdf:load-system "stele/dev")
+(stele/dev:run "hello" :watch t)
+```
+
 clone した直後など `asdf.conf` がないときは、一度 `stele run` か `stele build` を実行すると作られる。
 ウィンドウを開いたまま SLIME から評価するには `stele run --swank 4005` で動かして `M-x slime-connect`。
 
