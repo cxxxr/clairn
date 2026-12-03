@@ -3619,8 +3619,59 @@
       $host.cssRegisterProperty(String(d.name), d.syntax === undefined ? "*" : String(d.syntax), !!d.inherits,
                                 d.initialValue === undefined ? undefined : String(d.initialValue));
     },
-    highlights: new Map(),
   });
+
+  // ---- the CSS Custom Highlight API: Highlight (a set of ranges, live
+  // ranges or OpaqueRanges) and the registry CSS.highlights, with
+  // highlightsFromPoint ($host.rangeHit: the point is in a rectangle of the
+  // range, which is in the document or in one of the shadow roots given).
+  class Highlight extends Set {
+    constructor(...ranges) {
+      super();
+      this._priority = 0;
+      this._type = "highlight";
+      for (const r of ranges) this.add(r);
+    }
+    add(range) {
+      if (!(range instanceof G.AbstractRange))
+        throw new TypeError("Failed to execute 'add' on 'Highlight': parameter 1 is not of type 'AbstractRange'.");
+      return super.add(range);
+    }
+    get priority() { return this._priority; }
+    set priority(v) { this._priority = Number(v) | 0; }
+    get type() { return this._type; }
+    set type(v) {
+      v = String(v);
+      if (v === "highlight" || v === "spelling-error" || v === "grammar-error") this._type = v;
+    }
+  }
+  def("Highlight", Highlight);
+  class HighlightRegistry extends Map {
+    set(name, highlight) {
+      if (!(highlight instanceof Highlight))
+        throw new TypeError("Failed to execute 'set' on 'HighlightRegistry': parameter 2 is not of type 'Highlight'.");
+      return super.set(String(name), highlight);
+    }
+    highlightsFromPoint(x, y, options) {
+      x = Number(x); y = Number(y);
+      if (!Number.isFinite(x) || !Number.isFinite(y))
+        throw new TypeError("Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': The provided double value is non-finite.");
+      const roots = options && options.shadowRoots ? Array.from(options.shadowRoots) : [];
+      const hits = [];
+      let order = 0;
+      for (const highlight of this.values()) {
+        const ranges = [];
+        for (const r of highlight) if ($host.rangeHit(r, x, y, roots)) ranges.push(r);
+        if (ranges.length) hits.push({ highlight, ranges, order });
+        order++;
+      }
+      // the highest priority first; of the same, the one registered last
+      hits.sort((a, b) => (b.highlight.priority - a.highlight.priority) || (b.order - a.order));
+      return hits.map(({ highlight, ranges }) => ({ highlight, ranges }));
+    }
+  }
+  def("HighlightRegistry", HighlightRegistry);
+  G.CSS.highlights = new HighlightRegistry();
 
   // ---- crypto: Crypto, SubtleCrypto and CryptoKey (W3C Web Cryptography).
   // The arithmetic is in Lisp ($host.crypto*, src/script/crypto.lisp); a key

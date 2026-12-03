@@ -1866,6 +1866,17 @@ smooth scroll (a page that no window runs scripts in)."
      :text-rects (lambda (node from to)
                    (clairn.layout:text-node-rects node from to :scroll-x (page-scroll-x page)
                                                                :scroll-y (page-scroll-y page)))
+     :control-text-rects (lambda (element from to)
+                           (let ((raw (clairn.script:control-value element))
+                                 (sx (page-scroll-x page)) (sy (page-scroll-y page)))
+                             (if (= from to)
+                                 (let ((caret (clairn.layout:control-caret-rect
+                                               element raw from :scroll-x sx :scroll-y sy)))
+                                   (and caret (list (list (first caret) (second caret)
+                                                          0d0 (fourth caret)))))
+                                 (mapcar (lambda (r) (subseq r 0 4))
+                                         (clairn.layout:control-selection-rects
+                                          element raw from to :scroll-x sx :scroll-y sy)))))
      :vertical-caret (lambda (element index direction goal-x)
                        (clairn.layout:control-vertical-index
                         element (clairn.script:control-value element) index direction goal-x))

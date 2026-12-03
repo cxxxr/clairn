@@ -39,6 +39,53 @@ is not called for the others: it changes what some tests see).")
 });
 ")
 
+(defvar *no-output* nil
+  "True while a test runs whose results testharness.js should not show in
+the page: the long ones (*LONG*) and those that use testdriver.js (the
+automation of WPT runs them so; some replace the body, and with it the
+table that testharness.js later fills).")
+
+(defparameter *testdriver-vendor*
+  "// (scripts/wpt-run) test_driver.send_keys: the runner takes the request
+// from __wptActions and types the keys as the user.
+(function () {
+  var queue = [];
+  window.__wptActions = queue;
+  window.test_driver_internal.in_automation = true;
+  window.test_driver_internal.send_keys = function (element, keys) {
+    return new Promise(function (resolve, reject) {
+      queue.push({ element: element, keys: String(keys), resolve: resolve, reject: reject });
+    });
+  };
+})();
+"
+  "The testdriver-vendor.js of the run: the actions that it does as the user.")
+
+(defparameter *webdriver-keys*
+  ;; the WebDriver key codes (U+E000...) -> the keys of USER-KEY
+  '((#\U+E003 . :backspace) (#\U+E017 . :delete) (#\U+E004 . :tab)
+    (#\U+E006 . :return) (#\U+E007 . :enter) (#\U+E00C . :escape)
+    (#\U+E010 . :end) (#\U+E011 . :home) (#\U+E012 . :left) (#\U+E013 . :up)
+    (#\U+E014 . :right) (#\U+E015 . :down)))
+
+(defun run-actions (window)
+  "Do the actions that testdriver-vendor.js asked for (send_keys) in WINDOW."
+  (loop
+    (when (clairn.script::window-closed window) (return))
+    (let ((element (clairn.script::unwrap-node
+                    (clairn.script:window-eval
+                     window "(window.__wptActions && window.__wptActions.length) ? window.__wptActions[0].element : null"))))
+      (unless element (return))
+      (let ((keys (clairn.script:window-eval-string window "window.__wptActions[0].keys")))
+        (unless (eq (clairn.script::focused-element window) element)
+          (clairn.script::focus-element window element))
+        (loop for c across keys
+              for key = (cdr (assoc c *webdriver-keys*))
+              do (if key
+                     (clairn.script::user-key window key)
+                     (clairn.script::user-type-text window (string c))))
+        (clairn.script:window-eval window "window.__wptActions.shift().resolve()")))))
+
 (defun content-type (path)
   (cond ((string-suffix-p ".js" path) "text/javascript")
         ((string-suffix-p ".css" path) "text/css")
@@ -85,9 +132,11 @@ substituted."
          (flet ((text (string &optional (headers type))
                   (values 200 "OK" headers (string-to-utf8 string) url)))
            (cond ((string= path "resources/testharnessreport.js")
-                  (text (if *long*
+                  (text (if *no-output*
                             (concat "setup({output: false});" *report-script*)
                             *report-script*)))
+                 ((string= path "resources/testdriver-vendor.js")
+                  (text *testdriver-vendor*))
                  ((and *generated* (string= path (car *generated*)))
                   (text (cdr *generated*)))
                  ((string-suffix-p ".py" path)
@@ -189,7 +238,13 @@ and (status name message) for each subtest; or (:error message)."
                    :embedder (clairn.browser:make-headless-embedder)))
          (window nil))
     ;; (set, not bound: frames load in other threads)
-    (setf clairn.net:*http-transport* #'transport)
+    ;; (testharnessreport.js differs with *NO-OUTPUT*: not from the cache of the session)
+    (let ((cache clairn.browser::*resource-cache*))
+      (loop for key in (loop for k being the hash-keys of cache
+                             when (search "/resources/testharnessreport.js" k) collect k)
+            do (remhash key cache)))
+    (setf clairn.net:*http-transport* #'transport
+          *no-output* (and (or *long* (search "/resources/testdriver.js" html)) t))
     (unwind-protect
          (progn
            (clairn.browser:browser-navigate browser url)
@@ -207,6 +262,7 @@ and (status name message) for each subtest; or (:error message)."
                  (result ""))
              (loop
                (clairn.browser:browser-wait browser 200)
+               (run-actions window)
                (setf result (read-results window))
                (when (or (plusp (length result))
                          (clairn.script::window-closed window)

@@ -75,3 +75,32 @@
     "new DOMParser().parseFromString('<p id=x>hi</p>', 'text/html').getElementById('x').textContent + new XMLSerializer().serializeToString(b)" "hi<b id=\"b\">bold</b>"
     "var xd = new DOMParser().parseFromString('<r xmlns=\"urn:x\"><Item a=\"1\"/></r>', 'application/xml'); xd.documentElement.namespaceURI + ',' + xd.documentElement.firstChild.localName + ',' + xd.contentType" "urn:x,Item,application/xml"
     "var bad = new DOMParser().parseFromString('<r><a></r>', 'text/xml').documentElement.firstChild; bad.localName + ',' + bad.namespaceURI" "parsererror,http://www.w3.org/1999/xhtml"))
+
+(deftest opaque-range-offsets
+  ;; createValueRange: the offsets follow setRangeText and the user's
+  ;; editing as a live range does; value= collapses them; removal and a
+  ;; change of type disconnect them
+  (js-all "<!doctype html><body><input id=i value='Hello world'><textarea id=t>abc</textarea><input id=n type=number></body>"
+    "var i = document.getElementById('i'), r = i.createValueRange(6, 11); [r instanceof AbstractRange, r.startContainer, r.startOffset, r.endOffset, r.collapsed].join()" "true,,6,11,false"
+    "i.setRangeText('Big ', 6, 6); [r.startOffset, r.endOffset, i.value].join()" "6,15,Hello Big world"
+    "i.setRangeText('', 0, 6); [r.startOffset, r.endOffset].join()" "0,9"
+    "var c = i.createValueRange(5, 2); [c.startOffset, c.endOffset].join()" "5,5"
+    "try { i.createValueRange(0, 99) } catch (e) { e.name }" "IndexSizeError"
+    "try { document.getElementById('n').createValueRange(0, 0) } catch (e) { e.name }" "NotSupportedError"
+    "i.value = i.value; [r.startOffset, r.endOffset].join()" "0,9"
+    "i.value = 'other'; [r.startOffset, r.endOffset].join()" "0,0"
+    "var t = document.getElementById('t'), q = t.createValueRange(1, 3); var log = []; t.addEventListener('input', () => log.push(q.startOffset + '-' + q.endOffset)); t.focus(); t.setSelectionRange(0, 0); 'ok'" "ok"
+    "var s = i.createValueRange(1, 3); i.type = 'search'; [s.startOffset, s.endOffset].join()" "0,0"
+    "t.remove(); [q.startOffset, q.endOffset].join()" "0,0"
+    "var h = new Highlight(r, document.createRange()); [h.size, h.priority, h.type, CSS.highlights instanceof HighlightRegistry].join()" "2,0,highlight,true"
+    "CSS.highlights.set('x', h); CSS.highlights.has('x') + ',' + CSS.highlights.highlightsFromPoint(0, 0).length" "true,0"))
+
+(deftest opaque-range-user-editing
+  ;; typing moves the boundaries before the input event is dispatched
+  (let ((w (make-test-window "<!doctype html><body><textarea id=t>abcdef</textarea></body>")))
+    (js w "var t = document.getElementById('t'), q = t.createValueRange(2, 4), log = []; t.addEventListener('beforeinput', () => log.push('b' + q.startOffset + '-' + q.endOffset)); t.addEventListener('input', () => log.push('i' + q.startOffset + '-' + q.endOffset)); t.focus(); t.setSelectionRange(0, 0)")
+    (clairn.script::user-type-text w "XY")
+    (is-equal "b2-4,i3-5,b3-5,i4-6" (js w "log.join()"))
+    (js w "t.setSelectionRange(3, 5)")
+    (clairn.script::user-key w :backspace)
+    (is-equal "3,4" (js w "q.startOffset + ',' + q.endOffset"))))

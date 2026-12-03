@@ -88,6 +88,7 @@ from there are the clause converted."
          (setf (getf (node-plist host) :value)
                (lisp-string (concat (subseq value 0 start) units (subseq value end)))
                (getf (node-plist host) :dirty-value) t)
+         (opaque-ranges-replaced host start (- end start) (length units))
          (setf (composition-start c) start
                (composition-length c) (length units))
          (set-caret host (+ start caret-units))
