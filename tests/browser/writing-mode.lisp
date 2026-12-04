@@ -84,13 +84,15 @@ body { margin: 0; font: 16px/20px sans-serif } div { margin: 0; outline: none }
 #rl { writing-mode: vertical-rl; height: 80px } #lr { writing-mode: vertical-lr; height: 80px }
 </style><div id=rl>あいうえおかきくけこ</div><div id=lr>さしすせそたちつてと</div>
 <div id=en style='writing-mode: vertical-rl; height: 200px'>Latin text here</div>
+<div id=kana style='writing-mode: vertical-lr'><span id=k>さしすせそ</span></div>
 <script>
 function rects(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); return [...r.getClientRects()].map(x => [x.left, x.top, x.width, x.height].map(Math.round).join(',')).join(' ') }
 function bounds(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); const b = r.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(',') }
 function at(x, y) { const c = document.caretPositionFromPoint(x, y), r = document.caretRangeFromPoint(x, y); return c.offsetNode.parentNode.id + c.offset + '/' + r.startContainer.parentNode.id + r.startOffset }
 </script>"
   "Two lines of five characters in vertical-rl (from x 40 to the left) and
-in vertical-lr (from x 0 to the right), and Latin text turned in a column.")
+in vertical-lr (from x 0 to the right), Latin text turned in a column and
+a line of kana as long as it is.")
 
 #-(and clysm (not clysm-native))
 (deftest vertical-text-rects-go-down-the-columns
@@ -103,6 +105,8 @@ in vertical-lr (from x 0 to the right), and Latin text turned in a column.")
     (is-equal "-2,112,24,48 18,80,24,32" (browser-js browser "rects('lr', 2, 7)"))
     ;; (the wide characters are not kerned down a column: し is 16px)
     (is-equal "-2,96,24,16 -2,144,24,16" (browser-js browser "rects('lr', 1, 2) + ' ' + rects('lr', 4, 5)"))
+    ;; (nor in the length of the line)
+    (is-equal "80 80" (browser-js browser "[k.getBoundingClientRect().height, kana.getBoundingClientRect().height].map(h => Math.round(h * 10) / 10).join(' ')"))
     ;; Latin text, turned: as on a horizontal line
     (is-equal "-2,177,24,30" (browser-js browser "rects('en', 2, 7)"))
     (is-equal "18,0,24,0 18,48,24,0 -2,128,24,0 -2,188,24,0"
