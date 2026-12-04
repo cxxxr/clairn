@@ -1222,32 +1222,84 @@ are reversed and mirrored here."
 
 ;;; ---- vertical text
 
-(defparameter *sideways-chars* "「」『』（）〈〉《》【】〔〕［］｛｝ー～…‥－―"
+(defparameter *sideways-chars* "「」『』（）〈〉《》【】〔〕［］｛｝〖〗〘〙ー～〜…‥－―＿｜"
   "The characters drawn sideways in a vertical line though they are wide
-(their vertical forms are turned ones).")
+(Vertical_Orientation Tr), unless the font has vertical forms of them.")
 
 (defparameter *raised-chars* "、。，．"
-  "The characters whose vertical forms are in the upper right of their em.")
+  "The characters whose vertical forms are in the upper right of their em
+(moved there when the font has no vertical forms of them).")
 
-(defun upright-char-p (char orientation)
+(defparameter *vertical-features* '(("vert" . 1) ("vrt2" . 1))
+  "The OpenType features of the glyphs of a vertical line.")
+
+(defparameter *width-variants* '("hwid" "twid" "qwid")
+  "The OpenType features of narrower glyphs (half, third and quarter
+width) that text-combine-upright tries, in this order.")
+
+(defvar *vertical-forms* (make-hash-table :test 'equal)
+  "(font . char) -> whether the font has a vertical form of the char.")
+
+(defun vertical-font (font)
+  "FONT with the vertical forms of its glyphs (as a vertical line is shaped)."
+  (clairn/platform:font-with-features font *vertical-features*))
+
+(defun vertical-form-p (font char)
+  "True when FONT has a vertical form of CHAR (by vert or vrt2)."
+  (let ((key (cons font char)))
+    (multiple-value-bind (value found) (gethash key *vertical-forms*)
+      (if found
+          value
+          (progn
+            (when (> (hash-table-count *vertical-forms*) 4000) (clrhash *vertical-forms*))
+            (setf (gethash key *vertical-forms*)
+                  (clairn/platform:glyphs-differ-p font (vertical-font font) (string char))))))))
+
+(defun upright-char-p (char orientation &optional font)
   "True when CHAR is drawn upright in a vertical line of text-orientation
-ORIENTATION."
+ORIENTATION.  With FONT, the characters that are otherwise turned are
+upright when FONT has vertical forms of them."
   (case orientation
     (:upright t)
     (:sideways nil)
     (t (let ((code (char-code char)))
-         (and (or (clairn/layout/inline::cjk-char-p code)
-                  (<= #x1100 code #x11FF)       ; hangul jamo
-                  (<= #x2460 code #x24FF)       ; enclosed alphanumerics
-                  (<= #x2600 code #x27BF)       ; symbols, dingbats
-                  (<= #x2E80 code #x2EFF))
-              (not (find char *sideways-chars*)))))))
+         (if (find char *sideways-chars*)
+             (and font (vertical-form-p font char))
+             (or (clairn/layout/inline::cjk-char-p code)
+                 (<= #x1100 code #x11FF)       ; hangul jamo
+                 (<= #x2460 code #x24FF)       ; enclosed alphanumerics
+                 (<= #x2600 code #x27BF)       ; symbols, dingbats
+                 (<= #x2E80 code #x2EFF)))))))
+
+(defun paint-combined-text (text start end x top w h font color)
+  "Draw TEXT[START,END) set across the column X, TOP (W wide, H long) in
+1em (text-combine-upright): as Chrome, when it is wider, with the first
+narrower forms of the font that fit, else narrowed."
+  (let* ((s (string-trim " " (subseq text start end)))
+         (size (clairn/platform:font-size font))
+         (gw (clairn/platform:text-width font s)))
+    (when (> gw size)
+      (dolist (feature *width-variants*)
+        (let* ((narrow (clairn/platform:font-with-features font (list (cons feature 1))))
+               (nw (clairn/platform:text-width narrow s)))
+          (when (<= nw size)
+            (setf font narrow gw nw)
+            (return)))))
+    (let* ((scale (if (> gw size) (/ size gw) 1d0))
+           (left (+ x (/ (- w (* gw scale)) 2)))
+           (base (+ top (/ h 2) (* 0.38d0 size))))
+      (if (< scale 1d0)
+          (progn
+            (emit :transform left (- base size) gw (* 2 size) scale 0d0 0d0 1d0 left base)
+            (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base)
+            (emit :untransform))
+          (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base)))))
 
 (defun paint-vertical-text (box frag x y font color baseline-x)
   "Draw the text of FRAG in a vertical line: the column X, Y, its width
 and height those of FRAG, with the baseline at BASELINE-X (the ascent to
-its right).  Wide characters stand upright, centered in the column; the
-others are turned clockwise."
+its right).  Wide characters stand upright, centered in the column, in
+their vertical forms (vert); the others are turned clockwise."
   (let* ((text (or (frag-text frag) (box-text box)))
          (start (if (frag-text frag) 0 (frag-start frag)))
          (end (if (frag-text frag) (length text) (frag-end frag)))
@@ -1257,46 +1309,40 @@ others are turned clockwise."
                            (if (realp v) (float v 0d0) 0d0)))
          (w (frag-width frag))
          (size (clairn/platform:font-size font))
+         (vertical-font nil)
          (top y)
          (i start))
-    (when (and (eq (sref style +text-combine-upright+) :all)
+    (when (and (or (eq (sref style +text-combine-upright+) :all)
+                   (eq (frag-trim frag) :combine))
                (< start end))
-      ;; text-combine-upright: the text set across the column in 1em,
-      ;; narrowed when it is wider
-      (let* ((s (string-trim " " (subseq text start end)))
-             (gw (clairn/platform:text-width font s))
-             (scale (if (> gw size) (/ size gw) 1d0))
-             (left (+ x (/ (- w (* gw scale)) 2)))
-             (base (+ top (/ (frag-height frag) 2) (* 0.38d0 size))))
-        (if (< scale 1d0)
-            (progn
-              (emit :transform left (- base size) gw (* 2 size) scale 0d0 0d0 1d0 left base)
-              (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base)
-              (emit :untransform))
-            (emit :text left (- base (* 0.88d0 size)) gw size s 0 (length s) font color base))
-        (return-from paint-vertical-text)))
+      (paint-combined-text text start end x top w (frag-height frag) font color)
+      (return-from paint-vertical-text))
     (loop while (< i end)
-          do (let* ((upright (upright-char-p (char text i) orientation))
+          do (let* ((upright (upright-char-p (char text i) orientation font))
                     (j (if upright
                            (1+ i)
-                           (or (position-if (lambda (c) (upright-char-p c orientation))
+                           (or (position-if (lambda (c) (upright-char-p c orientation font))
                                             text :start i :end end)
                                end)))
                     (glyph (clairn/platform:text-width font text i j))
                     ;; text-orientation: upright advances each character
                     ;; 1em (as the layout)
                     (length (+ (if (eq orientation :upright) (* size (- j i)) glyph)
-                               (* letter-spacing (- j i)))))
+                               (* letter-spacing (- j i))))
+                    ;; an opening bracket set half-width (text-spacing-trim):
+                    ;; its glyph in the second half of its em
+                    (shift (if (eq (frag-trim frag) :open) (- (frag-height frag) length) 0d0)))
                (if upright
-                   (let ((left (+ x (/ (- w glyph) 2)))
-                          (raised (find (char text i) *raised-chars*))
-                          ;; the em box centered in the advance
-                          (base (+ top (/ length 2) (* 0.38d0 size))))
-                     (when raised
+                   (let ((c (char text i))
+                         (left (+ x (/ (- w glyph) 2)))
+                         ;; the em box centered in the advance
+                         (base (+ top shift (/ length 2) (* 0.38d0 size))))
+                     (when (and (find c *raised-chars*) (not (vertical-form-p font c)))
                        (setf left (+ left (* 0.6d0 size)) base (- base (* 0.6d0 size))))
                      (emit :text left (- base (* 0.88d0 size)) glyph size
-                           text i j font color base))
-                   (progn
+                           text i j (or vertical-font (setf vertical-font (vertical-font font)))
+                           color base))
+                   (let ((top (+ top shift)))
                      ;; drawn on a line from (X, TOP) to the right, turned
                      ;; around that point: what is above it goes to the right
                      (emit :transform x (- top w) length w 0d0 1d0 -1d0 0d0 x top)

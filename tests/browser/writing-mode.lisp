@@ -6,7 +6,9 @@
 (defpackage :clairn-tests/browser/writing-mode
   (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
-                #:window-pixel))
+                #:window-pixel)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform))
 
 (in-package :clairn-tests/browser/writing-mode)
 
@@ -183,3 +185,42 @@ and a scroll container of six.")
     (is-equal "0 600 300 700 200" (browser-js browser "[s.scrollLeft, s.scrollWidth, s.clientWidth, sa.getBoundingClientRect().left, sf.getBoundingClientRect().left].join(' ')"))
     (is-equal "-100 800 -300 0" (browser-js browser "[(s.scrollLeft=-100, s.scrollLeft), sa.getBoundingClientRect().left, (s.scrollLeft=-10000, s.scrollLeft), (s.scrollLeft=50, s.scrollLeft)].join(' ')"))
     (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
+
+(deftest text-combine-upright-sets-short-runs-of-numbers-in-1em
+  ;; text-combine-upright: digits N: in a vertical line a run of at most N
+  ;; ASCII digits is set across the line in 1em (as all would set it);
+  ;; a longer run stays sideways
+  (let ((browser (open-test-browser "<!DOCTYPE html><html lang=ja><meta charset=utf-8>
+<style>body { font: 16px sans-serif; margin: 0 } div { writing-mode: vertical-rl; height: 300px; float: left }</style>
+<div style='text-combine-upright: digits'>令和<span id=a>12</span>年<span id=b>3</span>月<span id=c>2024</span>日</div>
+<div style='text-combine-upright: digits 4'>令和<span id=d>2024</span>日<span id=e>12345</span><span id=f>第1a99号</span></div>")))
+    (is-equal "16 16 36 16 44 73"
+              (browser-js browser "['a','b','c','d','e','f'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().height)).join(' ')"))
+    (is-equal "digits 2|digits 4|none|all"
+              (browser-js browser "(() => { const d = document.createElement('div'); const v = []; for (const s of ['digits', 'digits 4', 'digits 5', 'all']) { d.style.textCombineUpright = ''; d.style.textCombineUpright = s; document.body.append(d); v.push(getComputedStyle(d).textCombineUpright); } return v.join('|'); })()"))))
+
+#-(and clysm (not clysm-native))
+(deftest upright-punctuation-is-set-half-width-next-to-other
+  ;; text-orientation: upright advances each character 1em, but fullwidth
+  ;; punctuation next to other punctuation is set in half of it (as Chrome)
+  (let ((browser (open-test-browser "<!DOCTYPE html><html lang=ja><meta charset=utf-8>
+<style>body { font: 16px sans-serif; margin: 0 } div { writing-mode: vertical-rl; text-orientation: upright; height: 300px }</style>
+<div><span id=a>、。</span><span id=b>縦」、</span></div>")))
+    (is-equal "24 40"
+              (browser-js browser "['a','b'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().height)).join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-lines-use-the-vertical-forms-of-the-font
+  ;; a vertical line draws brackets, the long vowel mark and the comma in
+  ;; the vertical forms of the font (vert) when it has them: the brackets
+  ;; then stand upright instead of being turned
+  (let ((font (clairn/platform:open-font '(:sans-serif) 16 400 nil)))
+    (when (clairn/paint/paint::vertical-form-p font #\「)
+      (is (clairn/paint/paint::upright-char-p #\「 :mixed font))
+      (is (clairn/paint/paint::upright-char-p #\ー :mixed font))
+      (is (clairn/paint/paint::vertical-form-p font #\、))
+      (is (not (clairn/paint/paint::vertical-form-p font #\縦)))
+      (is (not (clairn/paint/paint::upright-char-p #\a :mixed font))))
+    ;; without the font, the brackets are turned
+    (is (not (clairn/paint/paint::upright-char-p #\「 :mixed)))
+    (is (clairn/paint/paint::upright-char-p #\あ :mixed))))

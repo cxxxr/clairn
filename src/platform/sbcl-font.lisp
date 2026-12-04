@@ -8,7 +8,8 @@
                                         #:font-families #:font-line-gap #:font-size
                                         #:font-space-width #:font-stretch-score
                                         #:font-underline-offset #:font-underline-thickness
-                                        #:font-x-height #:getenv #:make-font #:open-font
+                                        #:font-x-height #:getenv #:glyphs-differ-p
+                                        #:make-font #:open-font
                                         #:program-file #:register-web-font #:run-shell-command
                                         #:text-area-width #:text-control-width #:text-extent
                                         #:text-width)
@@ -974,6 +975,12 @@ SHAPED.  FEATURES: OpenType features, a list of (tag . value)."
                                     (push code run))))))
                     (flush))
                   result))))))
+
+(defun glyphs-differ-p (font other string)
+  (and (mismatch (shape-text font string 0 (length string))
+                 (shape-text other string 0 (length string))
+                 :test (lambda (a b) (eql (shaped-glyph a) (shaped-glyph b))))
+       t))
 
 (defun char-width (font char)
   (let ((code (char-code char)))

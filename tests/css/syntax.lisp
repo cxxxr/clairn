@@ -891,6 +891,16 @@
     (is-equal "100px" (cv d "a" "inline-size"))
     (is-equal "5px" (cv d "a" "margin-block-start"))))
 
+(deftest text-combine-upright-takes-a-count-of-numerals
+  ;; digits alone stands for digits 2; the count is 2 to 4 (else the
+  ;; declaration is dropped)
+  (let ((d (styled "<p id=a></p><p id=b></p><p id=c></p><p id=e></p>"
+                   :css "p { text-combine-upright: all } #a { text-combine-upright: digits }
+                         #b { text-combine-upright: digits 4 } #c { text-combine-upright: digits 5 }
+                         #e { text-combine-upright: digits 3 3 }")))
+    (is-equal '("digits 2" "digits 4" "all" "all")
+              (mapcar (lambda (id) (cv d id "text-combine-upright")) '("a" "b" "c" "e")))))
+
 ;;; ---- sharing the matched rules between siblings (CLAIRN/CSS/CASCADE)
 
 (defun styled-with (html css setup)
