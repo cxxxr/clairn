@@ -3,7 +3,18 @@
 ;;;; file, the page's sheets for an inline <svg>), and the gradients that
 ;;;; paint the <text> Clairn draws itself (svg-text.lisp).
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/svg-paint
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*svg-css-engine*)
+  (:import-from :clairn/browser/media #:+svg-identity+ #:svg-attribute-value #:svg-file-css-engine
+                #:svg-length #:svg-property #:svg-root-style #:svg-style-attribute-with-css
+                #:svg-url-target #:svg-use-target)
+  (:import-from :clairn/browser/svg-text #:svg-css-value #:svg-gradient-color #:svg-opacity
+                #:svg-paint #:svg-paint-gradient #:svg-scan-number #:svg-transform)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:export #:svg-gradient-attribute))
+(in-package :clairn/browser/svg-paint)
 
 ;;; ---- properties from style sheets
 

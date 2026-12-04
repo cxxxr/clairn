@@ -7,9 +7,15 @@
 ;;;; with a modifier key), the core calls the closures of the EMBEDDER the
 ;;;; application gave the browser.
 
-(in-package :clairn.browser)
-
-(export '(embedder make-embedder embedder-p browser-embedder browser-view-top save-download))
+(defpackage :clairn/browser/embedder
+  (:use :cl :clairn.util)
+  (:export #:*default-embedder* #:embedder #:embedder-p #:make-embedder #:note-url-changed
+           #:related-contexts #:request-close #:request-download #:request-find #:request-focus
+           #:request-key #:request-link-click #:request-open #:request-zoom)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; window.lisp (which import them from here).
+  (:export #:browser-embedder #:browser-view-top))
+(in-package :clairn/browser/embedder)
 
 (defstruct embedder
   ;; (browser url &rest keys) -> the new browser, or NIL: window.open, a

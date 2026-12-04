@@ -3,7 +3,21 @@
 ;;;; (getBoundingClientRect(), the rectangles of layout-diff).  The boxes
 ;;;; are those of the geometry, without the stroke, as in Chrome.
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/svg-geometry
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:svg-multiply)
+  (:import-from :clairn/browser/scripting #:svg-element-bbox #:svg-root-content-size)
+  (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
+                #:make-svg-text-style #:svg-bbox #:svg-element-transform #:svg-numbers
+                #:svg-property #:svg-transformed-rect #:svg-use-target #:svg-viewport-length
+                #:svg-viewport-matrix)
+  (:import-from :clairn/browser/svg-text #:copy-svg-text-style #:svg-apply-text-length
+                #:svg-child-style #:svg-glyph-owner #:svg-glyphs-box #:svg-layout-glyphs
+                #:svg-measure-glyphs #:svg-text-glyphs #:svg-ts-viewport)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/script/canvas))
+(in-package :clairn/browser/svg-geometry)
 
 ;;; ---- the extent of paths
 

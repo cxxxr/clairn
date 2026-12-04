@@ -18,7 +18,7 @@
 
 (defun badge-image ()
   (let ((octets (clairn.util:string-to-utf8 +badge+)))
-    (clairn.browser::add-svg-file-text (clairn.platform:decode-image octets) octets)))
+    (clairn/browser/svg-text::add-svg-file-text (clairn.platform:decode-image octets) octets)))
 
 (defun dark-columns (image)
   "The columns of IMAGE (#xAARRGGBB) with a dark pixel, and the rows."
@@ -62,13 +62,13 @@
 
 #-(and clysm (not clysm-native))
 (deftest svg-text-attributes
-  (let ((style (clairn.browser::make-svg-text-style)))
-    (is-equal '(0.1d0 0d0 0d0 0.1d0 0d0 0d0) (clairn.browser::svg-transform "scale(.1)"))
-    (is-equal '(1d0 0d0 0d0 1d0 57d0 0d0) (clairn.browser::svg-transform "translate(57)"))
-    (is-equal 11d0 (clairn.browser::svg-length "11" 16d0))
-    (is-equal 32d0 (clairn.browser::svg-length "2em" 16d0))
-    (is-equal '(1d0 2d0 -3d0 4.5d0 1d-3) (clairn.browser::svg-numbers "1,2 -3 4.5 1e-3"))
-    (is-equal :start (clairn.browser::svg-ts-anchor style))))
+  (let ((style (clairn/browser/svg-text::make-svg-text-style)))
+    (is-equal '(0.1d0 0d0 0d0 0.1d0 0d0 0d0) (clairn/browser/svg-text::svg-transform "scale(.1)"))
+    (is-equal '(1d0 0d0 0d0 1d0 57d0 0d0) (clairn/browser/svg-text::svg-transform "translate(57)"))
+    (is-equal 11d0 (clairn/browser/svg-text::svg-length "11" 16d0))
+    (is-equal 32d0 (clairn/browser/svg-text::svg-length "2em" 16d0))
+    (is-equal '(1d0 2d0 -3d0 4.5d0 1d-3) (clairn/browser/svg-text::svg-numbers "1,2 -3 4.5 1e-3"))
+    (is-equal :start (clairn/browser/svg-text::svg-ts-anchor style))))
 
 ;;; ---- inline <svg>: its size and viewport
 
@@ -154,7 +154,7 @@
   ;; viewBox as the root's and drew nothing after it
   (let* ((octets (clairn.util:string-to-utf8
                   "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><svg x=\"25\" y=\"25\" width=\"50\" height=\"50\" viewBox=\"0 0 10 10\"><rect x=\"-5\" y=\"-5\" width=\"20\" height=\"20\" fill=\"blue\"/></svg><rect x=\"40\" y=\"40\" width=\"20\" height=\"20\" fill=\"red\"/></svg>"))
-         (image (clairn.browser::svg-file-viewports-image octets)))
+         (image (clairn/browser/media::svg-file-viewports-image octets)))
     (is image)
     (when image
       (flet ((pixel (x y) (logand (aref (clairn.platform:image-data image) (+ (* y 100) x))
@@ -182,10 +182,10 @@
   "The picture of the SVG file MARKUP, as the loader makes it."
   (let ((octets (clairn.util:string-to-utf8
                  (clairn.util:concat "<svg xmlns=\"http://www.w3.org/2000/svg\" " markup))))
-    (clairn.browser::add-svg-file-text
-     (clairn.browser::add-svg-file-images
-      (or (clairn.browser::svg-file-viewports-image octets)
-          (clairn.platform:decode-image (clairn.browser::expand-svg-file octets)))
+    (clairn/browser/svg-text::add-svg-file-text
+     (clairn/browser/svg-image::add-svg-file-images
+      (or (clairn/browser/media::svg-file-viewports-image octets)
+          (clairn.platform:decode-image (clairn/browser/media::expand-svg-file octets)))
       octets)
      octets)))
 
@@ -221,13 +221,13 @@ ones), with how many there are; NIL when there are none."
                "<!DOCTYPE html><svg><text x='10 40 70' y='20 30' dy='0 0 5' rotate='0 90'>ABCD</text></svg>"))
          (text (clairn.dom:find-element
                 doc (lambda (e) (string= (clairn.dom:element-local-name e) "text"))))
-         (glyphs (clairn.browser::svg-text-glyphs text (clairn.browser::make-svg-text-style))))
-    (clairn.browser::svg-measure-glyphs glyphs)
-    (clairn.browser::svg-layout-glyphs glyphs)
-    (is-equal '(10d0 40d0 70d0) (map 'list #'clairn.browser::svg-glyph-px (subseq glyphs 0 3)))
-    (is-equal '(20d0 30d0 35d0 35d0) (map 'list #'clairn.browser::svg-glyph-py glyphs))
-    (is (> (clairn.browser::svg-glyph-px (aref glyphs 3)) 70d0))
-    (is-equal '(0d0 90d0 90d0 90d0) (map 'list #'clairn.browser::svg-glyph-rotate glyphs)))
+         (glyphs (clairn/browser/svg-text::svg-text-glyphs text (clairn/browser/svg-text::make-svg-text-style))))
+    (clairn/browser/svg-text::svg-measure-glyphs glyphs)
+    (clairn/browser/svg-text::svg-layout-glyphs glyphs)
+    (is-equal '(10d0 40d0 70d0) (map 'list #'clairn/browser/svg-text::svg-glyph-px (subseq glyphs 0 3)))
+    (is-equal '(20d0 30d0 35d0 35d0) (map 'list #'clairn/browser/svg-text::svg-glyph-py glyphs))
+    (is (> (clairn/browser/svg-text::svg-glyph-px (aref glyphs 3)) 70d0))
+    (is-equal '(0d0 90d0 90d0 90d0) (map 'list #'clairn/browser/svg-text::svg-glyph-rotate glyphs)))
   (let ((image (svg-file-image "width='120' height='60'><text x='10 50 90' y='20 35 50' font-size='16'>ABC</text></svg>")))
     (is (region-inked-p image 8 4 30 22))
     (is (region-inked-p image 48 19 70 37))
@@ -359,9 +359,9 @@ ones), with how many there are; NIL when there are none."
 
 (deftest svg-turbulence-stitched-tiles-repeat
   ;; with stitchTiles, the noise is the same a tile's width away
-  (let ((noise (clairn.browser::svg-make-noise 3)))
+  (let ((noise (clairn/browser/svg-filter::svg-make-noise 3)))
     (flet ((at (x y)
-             (clairn.browser::svg-turbulence noise 0 x y 0.07d0 0.07d0 2 nil
+             (clairn/browser/svg-filter::svg-turbulence noise 0 x y 0.07d0 0.07d0 2 nil
                                              '(10d0 10d0 40d0 40d0))))
       (is (< (abs (- (at 12.5d0 17.25d0) (at 52.5d0 17.25d0))) 1d-9))
       (is (< (abs (- (at 12.5d0 17.25d0) (at 12.5d0 57.25d0))) 1d-9))
@@ -417,7 +417,7 @@ ones), with how many there are; NIL when there are none."
   ;; as in Chrome: font-family is inherited from the page, and its
   ;; initial value is the standard font (not serif)
   (is-equal '(:standard)
-            (clairn.browser::svg-ts-families (clairn.browser::make-svg-text-style))))
+            (clairn/browser/svg-text::svg-ts-families (clairn/browser/svg-text::make-svg-text-style))))
 
 #-(and clysm (not clysm-native))
 (defun svg-text-right-edge (family)

@@ -12,9 +12,23 @@
 ;;;; (SETF NATIVE-FOCUSED-ELEMENT).  While a button pressed on it is held,
 ;;;; the moves of the pointer and the release go to it wherever the pointer is.
 
-(in-package :clairn.browser)
-
-(export '(native-element-font native-focused-element))
+(defpackage :clairn/browser/native
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:install-native-hook #:page-boxes #:page-data
+                #:page-document)
+  (:import-from :clairn/browser/scripting #:note-layout-dirty #:page-invalidate #:request-redraw)
+  (:import-from :clairn/browser/embedder #:browser-view-top)
+  (:import-from :clairn/browser/window #:*pointer* #:browser-page #:browser-scroll-x
+                #:browser-scroll-y #:browser-zoom #:click-count #:native-caret-window-rect
+                #:native-element-font #:native-focused-element #:native-page-event #:node-at
+                #:view-rect-in-window)
+  (:import-from :clairn/browser/document #:browser-window-of-page)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/box)
+  (:import-from :clairn/native-element)
+  (:import-from :clairn/script))
+(in-package :clairn/browser/native)
 
 (defun install-native-hook (page)
   "Have what the objects of the native elements of PAGE's document ask for

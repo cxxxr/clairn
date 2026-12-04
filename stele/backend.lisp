@@ -32,6 +32,7 @@
   (:import-from :stele/ui) (:import-from :stele/recent) (:import-from :clairn/util)
   (:import-from :clairn/platform) (:import-from :clairn/encoding) (:import-from :clairn/dom)
   (:import-from :clairn/css) (:import-from :clairn/native-element)
+  (:import-from :clairn/script)
   (:import-from :clairn.browser
                 #:browser #:browser-document #:browser-window-of-page #:browser-width
                 #:browser-height)

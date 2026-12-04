@@ -12,10 +12,22 @@
 ;;;; The style sheets of the application (BROWSER-SET-APP-SHEETS) come before
 ;;;; those of the document: a user's sheet given after them overrides them.
 
-(in-package :clairn.browser)
-
-(export '(browser-show-document browser-set-app-sheets browser-app-sheets
-          browser-document browser-window-of-page make-blank-document))
+(defpackage :clairn/browser/document
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:collect-stylesheets #:make-page #:page-data
+                #:page-document #:page-engine #:page-height #:page-sheets-dirty #:page-url
+                #:page-width #:page-window)
+  (:import-from :clairn/browser/scripting #:attach-scriptless-window #:request-redraw)
+  (:import-from :clairn/browser/window #:*cache-left-page* #:browser-error #:browser-history
+                #:browser-hover #:browser-index #:browser-page #:browser-scroll-x #:browser-scroll-y
+                #:install-page-hooks #:leave-page #:prepare-page #:view-height #:view-width)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/url)
+  (:export #:browser-app-sheets #:browser-document #:browser-set-app-sheets #:browser-show-document
+           #:browser-window-of-page #:make-blank-document))
+(in-package :clairn/browser/document)
 
 (defun make-blank-document (&key (url "about:blank"))
   "A new document in no-quirks mode with an empty head and body."

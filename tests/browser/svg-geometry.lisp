@@ -9,7 +9,7 @@
 
 (defun rounded-extent (data)
   (mapcar (lambda (v) (/ (round (* v 100)) 100))
-          (clairn.browser::svg-path-extent data)))
+          (clairn/browser/svg-geometry::svg-path-extent data)))
 
 (deftest svg-path-extent-of-curves
   ;; the extremes of the curves, not their control points
@@ -17,7 +17,7 @@
   (is-equal '(0 0 10 15/2) (rounded-extent "M0 0 C0 10 10 10 10 0"))
   (is-equal '(10 5 20 10) (rounded-extent "M10 10 A5 5 0 0 1 20 10"))
   (is-equal '(10 10 20 15) (rounded-extent "M10 10 A5 5 0 0 0 20 10"))
-  (is-equal nil (clairn.browser::svg-path-extent "")))
+  (is-equal nil (clairn/browser/svg-geometry::svg-path-extent "")))
 
 #-(and clysm (not clysm-native))
 (defparameter +svg-geometry-page+
@@ -73,14 +73,14 @@
   ;; the box properties of the root <svg> are not given to the rasterizer
   ;; (position: absolute moved the picture out of its image on clysm)
   (is-equal "fill:red; stroke-width:2;"
-            (clairn.browser::svg-root-style
+            (clairn/browser/svg-paint::svg-root-style
              "position:absolute;left:100px;fill:red; stroke-width:2;opacity:.5"))
-  (is-equal nil (clairn.browser::svg-root-style "position:relative;top:3px"))
+  (is-equal nil (clairn/browser/svg-paint::svg-root-style "position:relative;top:3px"))
   (let* ((doc (clairn.html:parse-html
                "<!DOCTYPE html><svg width=100 height=100 style='position:absolute;left:100px;color:blue'><rect width=50 height=50 fill=blue /></svg>"))
          (svg (clairn.dom:find-element
                doc (lambda (e) (string= (clairn.dom:element-local-name e) "svg"))))
-         (markup (clairn.browser::svg-markup svg 100d0 100d0)))
+         (markup (clairn/browser/media::svg-markup svg 100d0 100d0)))
     (is (not (search "position" markup)))
     (is (search "color:blue" markup))))
 
@@ -91,11 +91,11 @@
                "<!DOCTYPE html><svg><linearGradient id=g><stop offset=0 stop-color=white /></linearGradient><mask id=m><rect width=10 height=10 fill='url(#g)' /></mask><mask id=u maskUnits=userSpaceOnUse x=5 y=6 width=20 height=30 maskContentUnits=objectBoundingBox><rect width=1 height=1 /></mask></svg>"))
          (m (clairn.dom:get-element-by-id doc "m"))
          (u (clairn.dom:get-element-by-id doc "u")))
-    (multiple-value-bind (text x y w h) (clairn.browser::svg-css-mask-markup m 100 50)
+    (multiple-value-bind (text x y w h) (clairn/browser/media::svg-css-mask-markup m 100 50)
       (is-equal '(-10d0 -5d0 120d0 60d0) (list x y w h))
       (is (search "viewBox=\"-10.000 -5.000 120.000 60.000\"" text))
       (is (search "<defs><linearGradient id=\"g\">" text)))
-    (multiple-value-bind (text x y w h) (clairn.browser::svg-css-mask-markup u 100 50)
+    (multiple-value-bind (text x y w h) (clairn/browser/media::svg-css-mask-markup u 100 50)
       (is-equal '(5d0 6d0 20d0 30d0) (list x y w h))
       (is (search "matrix(100.000000 0 0 50.000000 0 0)" text))))
   (let ((clairn/css/values::*base-url* (clairn.url:parse-url "https://example.com/a/b.html")))

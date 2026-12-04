@@ -1,7 +1,13 @@
 ;;;; Commands that report what a page shows, for the "readable" checks of
 ;;;; scripts/check-readable.py.
 
-(in-package :clairn)
+(defpackage :clairn/check
+  (:use :cl :clairn.util)
+  (:import-from :clairn/main #:define-command #:load-page*)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout))
+(in-package :clairn/check)
 
 (define-command "shown" (url &optional (width "1280") (height "720"))
   "shown URL [WIDTH HEIGHT]: print what the page shows, one item a line:

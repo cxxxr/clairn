@@ -59,7 +59,7 @@ CLAIRN_GPU=1: the canvas records, and the recording is drawn on a texture
           selector)))
 
 (defun center (selector)
-  (clairn.browser::element-center (application-browser *installed-application*) (element selector)))
+  (clairn/browser/window::element-center (application-browser *installed-application*) (element selector)))
 
 (defun note (format &rest arguments)
   (format t "~&  ; ~?~%" format arguments)
@@ -220,7 +220,7 @@ for the next one after it."
       (multiple-value-bind (x y) (center ".folder:nth-child(1) > .folder-name")
         (when (zerop i)
           (note "click at ~A, ~A: ~A" x y
-                (describe-node (clairn.browser::node-at (application-browser *installed-application*) x y))))
+                (describe-node (clairn/browser/window::node-at (application-browser *installed-application*) x y))))
         (send (list :mouse-down x y 1))
         (send (list :mouse-up x y 1))))
     (note "open folders: ~D" (count-if #'stele/editor-example:folder-open stele/editor-example:*folders*))))

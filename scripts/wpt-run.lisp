@@ -262,7 +262,7 @@ and (status name message) for each subtest; or (:error message)."
          (clairn.script:*console-to-stderr* (and (sb-ext:posix-getenv "WPT_CONSOLE") t))
          ;; (as WPT runs browsers: window.open needs no user activation)
          (clairn.script:*block-popups* nil)
-         (clairn.browser::*script-log* nil)
+         (clairn/browser/scripting::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
          (*long* (search "name=timeout content=long" html))
          (clairn/script/binding::*script-time-limit-ms* (if *long* 48000 8000))
@@ -272,7 +272,7 @@ and (status name message) for each subtest; or (:error message)."
          (window nil))
     ;; (set, not bound: frames load in other threads)
     ;; (testharnessreport.js differs with *NO-OUTPUT*: not from the cache of the session)
-    (let ((cache clairn.browser::*resource-cache*))
+    (let ((cache clairn/browser/loader::*resource-cache*))
       (loop for key in (loop for k being the hash-keys of cache
                              when (search "/resources/testharnessreport.js" k) collect k)
             do (remhash key cache)))
@@ -281,7 +281,7 @@ and (status name message) for each subtest; or (:error message)."
     (unwind-protect
          (progn
            (clairn.browser:browser-navigate browser url)
-           (setf window (clairn.browser::browser-window browser))
+           (setf window (clairn/browser/window::browser-window browser))
            (unless window
              (return-from run-file
                (list :error (format nil "not loaded~@[ (~A)~]"
@@ -313,7 +313,7 @@ and (status name message) for each subtest; or (:error message)."
                                      (list (parse-integer (first parts) :junk-allowed t)
                                            (second parts) (or (third parts) ""))))
                                  (rest lines)))))))
-      (dolist (b (clairn.browser::related-contexts browser))
+      (dolist (b (clairn/browser/embedder::related-contexts browser))
         (clairn.browser:browser-discard b)))))
 
 (defun test-file-p (path)

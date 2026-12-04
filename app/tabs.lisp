@@ -7,7 +7,7 @@
 
 (defpackage :clairn-app/tabs
   (:use :cl :clairn.util)
-  (:import-from :clairn/platform)
+  (:import-from :clairn/platform) (:import-from :clairn/script)
   (:import-from :clairn.browser
                 #:make-browser #:make-embedder #:browser-width #:browser-height
                 #:browser-scripting #:browser-live-animations #:browser-navigate

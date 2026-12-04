@@ -1,10 +1,24 @@
 ;;;; The command line: `clairn COMMAND ARGS...`.
 
-(defpackage :clairn
+(defpackage :clairn/main
+  (:nicknames :clairn)
   (:use :cl :clairn.util)
-  (:export #:main #:run-command #:define-command #:*scripting* #:*call-command*))
-
-(in-package :clairn)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/bench)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/json)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/net)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:main #:run-command #:define-command #:*scripting* #:*call-command*)
+  ;; for src/check.lisp
+  (:export #:load-page*))
+(in-package :clairn/main)
 
 (defvar *commands* (make-hash-table :test 'equal))
 
@@ -195,9 +209,9 @@ the application keeps its profile around it (docs/architecture.md).")
                                                                    :width width :height height)))
                 (clairn.css:style-document engine)
                 (lap "style")
-                (let ((page (clairn.browser::make-page :url final :document document
-                                                       :engine engine :width width
-                                                       :height height)))
+                (let ((page (clairn/browser/loader::make-page :url final :document document
+                                                              :engine engine :width width
+                                                              :height height)))
                   (clairn.browser:load-images page)
                   (lap "images")
                   (clairn.browser:layout-page page)
@@ -218,7 +232,8 @@ key NAME, type TEXT, focus-on SELECTOR) took to show (scripts/bench-pages)"
                (if (string= option "--runs")
                    (setf runs (parse-integer (pop options)))
                    (push option ops))))
-    (clairn.browser::bench-page url :runs runs :scripting *scripting* :ops (reverse ops))))
+    (clairn/browser/bench::bench-page url :runs runs :scripting *scripting*
+                                          :ops (reverse ops))))
 
 (defun run-command (name &rest args)
   (let ((command (gethash name *commands*)))

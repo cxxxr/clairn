@@ -5,7 +5,29 @@
 ;;;; lengthAdjust), the transforms of the ancestors and the viewBox of the
 ;;;; root; the fill is a color or a gradient.
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/svg-text
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*svg-css-engine* #:add-svg-file-text
+                #:draw-svg-text-placement #:svg-multiply)
+  (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
+                #:composite-pixels-clipped #:make-svg-text-style #:svg-apply-filter
+                #:svg-attribute-value #:svg-bbox #:svg-element-transform #:svg-file-css-engine
+                #:svg-file-element #:svg-filter-target #:svg-length #:svg-numbers #:svg-property
+                #:svg-symbol-view-box #:svg-transformed-rect #:svg-viewport-length
+                #:svg-viewport-matrix)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/animation)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
+  (:export #:copy-svg-text-style #:svg-apply-text-length #:svg-child-style #:svg-glyph-owner
+           #:svg-glyphs-box #:svg-layout-glyphs #:svg-measure-glyphs #:svg-opacity #:svg-paint
+           #:svg-scan-number #:svg-text-glyphs #:svg-transform #:svg-ts-matrix #:svg-ts-opacity
+           #:svg-ts-viewport #:svg-ts-visible #:svg-view-box-matrix)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; svg-image.lisp, svg-paint.lisp, svg-filter.lisp (which import them from here).
+  (:export #:svg-alpha-box #:svg-blend #:svg-css-value #:svg-gradient-color #:svg-invert
+           #:svg-paint-gradient))
+(in-package :clairn/browser/svg-text)
 
 ;;; ---- numbers, lengths and transforms
 

@@ -1,7 +1,31 @@
 ;;;; Which image an element shows (srcset, sizes, <picture>) and the SVG
 ;;;; text of an inline <svg> element.
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/media
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*svg-css-engine* #:*svg-root-box* #:*viewport-for-images*
+                #:element-image-source #:expand-svg-file #:svg-css-mask #:svg-element-image
+                #:svg-file-viewports-image #:svg-has-image-p #:svg-markup #:svg-multiply
+                #:svg-octets-search #:svg-scale-clip #:svg-segments-affordable-p
+                #:svg-segments-image)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/html)
+  (:import-from :clairn/platform)
+  (:export #:+svg-hidden-elements+ #:composite-pixels-clipped #:svg-blank-image
+           #:svg-bounding-fraction #:svg-file-element #:svg-resource-markup #:svg-symbol-view-box
+           #:svg-transformed-rect #:svg-use-target #:svg-viewport-length)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; svg-text.lisp, svg-image.lisp, svg-paint.lisp, svg-filter.lisp, svg-geometry.lisp
+  ;; (which import them from here).
+  (:export #:+svg-identity+ #:make-svg-text-style #:svg-apply-filter #:svg-attribute-value
+           #:svg-bbox #:svg-context-paint #:svg-element-transform #:svg-file-css-engine
+           #:svg-filter-target #:svg-image-data-url #:svg-length #:svg-marker-placements
+           #:svg-numbers #:svg-own-opacity #:svg-property #:svg-root-style
+           #:svg-style-attribute-with-css #:svg-url-target #:svg-viewport-matrix
+           #:write-svg-marker-group))
+(in-package :clairn/browser/media)
 
 ;;; ---- srcset and <picture>
 
