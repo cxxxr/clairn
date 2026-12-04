@@ -14,7 +14,8 @@
                 #:processing-instruction #:text)
   (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:construct
                 #:define-accessor #:define-host-class #:define-method #:define-property
-                #:host-class-constructor #:host-class-prototype #:host-object-data #:host-object-p
+                #:host-class-constructor #:host-class-prototype #:host-instance-p #:host-object-data
+                #:host-object-p
                 #:interrupt-hook #:invoke-method #:js-array-to-vector #:js-condition
                 #:js-condition-message #:js-condition-stack #:js-condition-value #:js-number
                 #:js-object-p #:js-string #:lisp-string #:make-host-object #:make-js-array
@@ -28,7 +29,7 @@
   (:import-from :clairn/stages)
   ;; The variables that the methods DEFINTERFACE makes bind (%THIS, %ARGS)
   ;; and the marker of the rest of the arguments in its parameter lists.
-  (:export #:%args #:%this #:&args)
+  (:export #:%args #:%this #:&args #:check-brand)
   (:export #:*accessing-window* #:*calling-window* #:*element-interface-function* #:*entry-window*
            #:*iface-types* #:*ifaces* #:*method-window* #:*reported-exceptions* #:*script-entries*
            #:add-member #:arg #:arm-watchdog #:call-helper #:call-reporting #:console-output
@@ -141,7 +142,8 @@ or its parent); else the current window."
 
 (defstruct iface
   name parent type (members '()) constructor
-  get set has delete own-keys override set-prototype-of prevent-extensions (global t))
+  get set has delete own-keys override get-prototype-of set-prototype-of prevent-extensions
+  (global t))
 
 (defvar *ifaces* (make-hash-table :test 'equal))
 (defvar *iface-types* (make-hash-table :test 'equal)
@@ -168,6 +170,7 @@ or its parent); else the current window."
                  (:delete (setf (iface-delete iface) value))
                  (:own-keys (setf (iface-own-keys iface) value))
                  (:override (setf (iface-override iface) value))
+                 (:get-prototype-of (setf (iface-get-prototype-of iface) value))
                  (:set-prototype-of (setf (iface-set-prototype-of iface) value))
                  (:prevent-extensions (setf (iface-prevent-extensions iface) value))
                  (:hidden (setf (iface-global iface) nil)))))
@@ -257,20 +260,27 @@ and the call came from another window (a frame and its parent)."
              (with-window (,this-var) ,form)))
       form))
 
-(defun this-binding (this-var type)
+(defun check-brand (this data iface)
+  "Throw unless THIS, whose data is DATA (THIS-DATA), is an instance of the
+interface IFACE of the window DATA."
+  (unless (and (window-p data) (host-instance-p this (wclass iface data)))
+    (illegal-invocation)))
+
+(defun this-binding (this-var type &optional brand)
   `(,this-var (let ((d (this-data %this)))
+                ,@(and brand `((check-brand %this d ,brand)))
                 ,@(and type (not (eq type t))
                        `((unless (typep d ',type) (illegal-invocation))))
                 d)))
 
-(defun expand-member (iface type member)
+(defun expand-member (iface type member &optional brand)
   (destructuring-bind (kind name &rest rest) member
     (ecase kind
       (:get
        (destructuring-bind (ret (this) &body body) rest
          `(add-member ,iface :getter ,name
                       (lambda (%this)
-                        (let (,(this-binding this type))
+                        (let (,(this-binding this type brand))
                           (declare (ignorable ,this))
                           ,(in-window-form this type
                                            (convert-ret-form ret `(progn ,@body))))))))
@@ -280,7 +290,7 @@ and the call came from another window (a frame and its parent)."
                (vtype (if (consp value) (second value) :any)))
            `(add-member ,iface :setter ,name
                         (lambda (%this %value)
-                          (let* (,(this-binding this type)
+                          (let* (,(this-binding this type brand)
                                  (,var ,(convert-arg-form vtype '%value)))
                             (declare (ignorable ,this ,var))
                             ,(in-window-form this type `(progn ,@body))
@@ -295,7 +305,7 @@ and the call came from another window (a frame and its parent)."
                                  `((when (< (length %args) ,required)
                                      (js-type-error "~A: ~D argument~:P required, but only ~D present"
                                                  ,name ,required (length %args)))))
-                          (let* (,(this-binding this type) ,@bindings)
+                          (let* (,(this-binding this type brand) ,@bindings)
                             (declare (ignorable ,this ,@(mapcar #'first bindings)))
                             ,(in-window-form this type
                                              (convert-ret-form ret `(progn ,@body)))))
@@ -313,12 +323,14 @@ and the call came from another window (a frame and its parent)."
       (:const
        `(add-member ,iface :const ,name ,(first rest))))))
 
-(defmacro definterface (name (&rest options &key type &allow-other-keys) &body members)
+(defmacro definterface (name (&rest options &key type brand &allow-other-keys) &body members)
   "Define (or extend) the interface NAME.  OPTIONS: :parent NAME, :type
 LISP-TYPE (of the data of its instances; checked on each call),
 :constructor (lambda (new-target args)), the hooks :get :set :has :delete
-:own-keys :override :set-prototype-of and :prevent-extensions of
-DEFINE-HOST-CLASS, :hidden T (no global).
+:own-keys :override :get-prototype-of :set-prototype-of and :prevent-extensions of
+DEFINE-HOST-CLASS, :hidden T (no global), :brand T (with :type window: a
+member called on anything but an instance throws, as on the global object,
+whose data is also the window: the members of Location).
 MEMBERS:
   (:get NAME RET (THIS) BODY...)        RET: :any :str :node :bool :num :void
   (:set NAME (THIS (VALUE TYPE)) BODY...)
@@ -332,8 +344,9 @@ MEMBERS:
        ,@(and type `((eval-when (:compile-toplevel :load-toplevel :execute)
                        (setf (gethash ,name *iface-types*) ',type))))
        (ensure-iface ,name ,@(loop for (k v) on options by #'cddr
-                                   append (list k (if (eq k :type) `',v v))))
-       ,@(mapcar (lambda (m) (expand-member name type m)) members)
+                                   unless (eq k :brand)
+                                     append (list k (if (eq k :type) `',v v))))
+       ,@(mapcar (lambda (m) (expand-member name type m (and brand name))) members)
        ,name)))
 
 (defvar *method-window* nil
@@ -365,6 +378,7 @@ with *METHOD-WINDOW* WINDOW."
                       :get (iface-get iface) :set (iface-set iface)
                       :has (iface-has iface) :delete (iface-delete iface)
                       :own-keys (iface-own-keys iface) :override (iface-override iface)
+                      :get-prototype-of (iface-get-prototype-of iface)
                       :set-prototype-of (iface-set-prototype-of iface)
                       :prevent-extensions (iface-prevent-extensions iface)))
              (proto (host-class-prototype class))

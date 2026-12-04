@@ -126,7 +126,14 @@ NIL when the scheme of URL does not change, else the new scheme (lower case)."
          (let ((new (clairn/url:parse-url
                      (concat (clairn/url:url-scheme url) "://x"
                              (if (and (plusp (length value)) (char= (char value 0) #\/)) "" "/")
-                             value))))
+                             ;; (URL: with a state override, "?" and "#" are
+                             ;; part of the path)
+                             (with-output-to-string (out)
+                               (loop for c across value
+                                     do (case c
+                                          (#\? (write-string "%3F" out))
+                                          (#\# (write-string "%23" out))
+                                          (t (write-char c out)))))))))
            (when new (setf (clairn/url:url-path copy) (clairn/url:url-path new)))))
         (:protocol
          (let ((scheme (protocol-setter-scheme url value)))
