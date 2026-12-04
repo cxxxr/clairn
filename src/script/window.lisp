@@ -15,7 +15,7 @@
                 #:window-realm #:window-start-time #:window-url #:window-version)
   (:import-from :clairn/script/binding #:%args #:%this #:*accessing-window* #:*calling-window*
                 #:*entry-window* #:*ifaces* #:*script-entries* #:add-member #:arg #:arm-watchdog
-                #:call-helper #:call-reporting #:console-output #:definterface #:describe-exception
+                #:call-helper #:call-reporting #:check-brand #:console-output #:definterface #:describe-exception
                 #:dom-throw #:frame-tree-windows #:iface #:iface-members #:install-interfaces #:int
                 #:javascript-running-p #:jbool #:jnum #:js-entry #:js-list #:js-type-error #:jstr
                 #:microtask-checkpoint #:nan-p #:nullish #:num #:parse-params #:proxy-window
@@ -493,9 +493,14 @@ browsing context does nothing.)"
                                   (and (not (wdata :load-event-finished *window*))
                                        (not (user-activation-p (or *entry-window* *window*))))))))
 
-;; (HTML: Location is exotic; its prototype cannot be changed, and it
-;; cannot be made non-extensible)
-(definterface "Location" (:type window
+;; (HTML: Location is exotic; its prototype is null for a script of
+;; another origin-domain (also one that document.domain made so), cannot be
+;; changed, and it cannot be made non-extensible)
+(definterface "Location" (:type window :brand t
+                          :get-prototype-of (lambda (object)
+                                              (unless (same-origin-windows-p
+                                                       (this-data object) *window*)
+                                                :null))
                           :set-prototype-of (lambda (object prototype)
                                               (eq prototype (object-prototype object)))
                           :prevent-extensions (lambda (object)
@@ -528,11 +533,12 @@ browsing context does nothing.)"
                                               (error () nil)))))
                              (cond ((or (null u) (stringp u) (window-closed *window*))
                                     (setf new nil))
-                                   ;; (HTML: setting the hash to the one there is does nothing)
+                                   ;; (HTML: setting the hash to the one there is does nothing;
+                                   ;; no fragment counts as the empty one)
                                    ((eq part :hash)
                                     (when (and new (equal (clairn/url:url-fragment
                                                            (clairn/url:parse-url new))
-                                                          (clairn/url:url-fragment u)))
+                                                          (or (clairn/url:url-fragment u) "")))
                                       (setf new nil)))
                                    ((not (eq part :protocol)))
                                    ((eq (protocol-setter-scheme u value) :failure)
@@ -549,7 +555,8 @@ browsing context does nothing.)"
 
 (defun location-window (this)
   (let ((d (this-data this)))
-    (if (window-p d) d *window*)))
+    (check-brand this d "Location")
+    d))
 
 (definterface "History" (:type window)
   (:get "length" :num (w) (funcall (host-history-length (window-host w))))
@@ -1679,9 +1686,13 @@ a plist, :method, :body and :content-type of a form submission, :reload
                 ((eq history :push) :push)
                 (t :replace)))
     (cond
-      ((or (null url) (string= url-string "about:blank") (string= url-string ""))
+      ((or (null url) (string= url-string "")
+           ;; (HTML: matches about:blank, also with a query or a fragment,
+           ;; which the document keeps: about:blank?foo)
+           (and (string= (clairn/url:url-scheme url) "about")
+                (string= (clairn/url:url-path-string url) "blank")))
        (let ((document (build-html-document nil)))
-         (setf (document-url document) (clairn/url:parse-url "about:blank")
+         (setf (document-url document) (if url (clairn/url:copy-url url) (clairn/url:parse-url "about:blank"))
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
                (getf (node-plist document) :creator-origin) (window-origin parent)
                (getf (node-plist document) :creator-key) (window-origin-key parent)

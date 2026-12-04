@@ -57,8 +57,8 @@
 ;;;;
 ;;;; HOST OBJECTS (the wrappers of DOM nodes and the like).
 ;;;;   (define-host-class realm name &key parent constructor get set has delete
-;;;;                                       own-keys override set-prototype-of
-;;;;                                       prevent-extensions)  -> HOST-CLASS
+;;;;                                       own-keys override get-prototype-of
+;;;;                                       set-prototype-of prevent-extensions)  -> HOST-CLASS
 ;;;;        Makes the constructor function NAME (a global is not defined:
 ;;;;        do (setf (property (global-object realm) name) (host-class-constructor c)))
 ;;;;        and its prototype object, which inherits from the prototype of
@@ -72,6 +72,9 @@
 ;;;;          HAS      (lambda (object key)) -> boolean
 ;;;;          DELETE   (lambda (object key)) -> boolean, or :ABSENT
 ;;;;          OWN-KEYS (lambda (object)) -> list of keys, listed before the others
+;;;;          GET-PROTOTYPE-OF (lambda (object)) -> an object or :NULL, or NIL for
+;;;;                   the ordinary prototype: [[GetPrototypeOf]] (also ends the
+;;;;                   check for cycles of Object.setPrototypeOf, as a Proxy)
 ;;;;          SET-PROTOTYPE-OF (lambda (object prototype)) -> boolean: [[SetPrototypeOf]]
 ;;;;                   (PROTOTYPE an object or :NULL; false makes
 ;;;;                   Object.setPrototypeOf throw)
@@ -139,7 +142,7 @@
                 #:to-object #:to-property-key #:to-string #:truthy)
   (:import-from :clairn/js/function #:apply-vector #:collect-args #:construct-vector
                 #:make-js-error-of #:make-native-constructor #:make-native-function
-                #:throw-type-error)
+                #:throw-stack-overflow #:throw-type-error)
   (:import-from :clairn/js/iteration #:array-to-vector)
   (:import-from :clairn/js/promise #:run-microtasks)
   (:import-from :clairn/js/eval #:run-script)
@@ -357,7 +360,7 @@ SETTER: (lambda (this value)) or NIL."
 
 (defstruct (host-class (:constructor %make-host-class))
   name prototype constructor parent vtable
-  get set has delete own-keys override set-prototype-of prevent-extensions)
+  get set has delete own-keys override get-prototype-of set-prototype-of prevent-extensions)
 
 (defun host-key (key)
   "The key given to the hooks: an integer, or a string for a string key; NIL for a symbol."
@@ -373,6 +376,18 @@ SETTER: (lambda (this value)) or NIL."
     (if (and get k)
         (funcall get object k)
         :absent)))
+
+(defvar *prototype-hops* 0
+  "How many host objects deep a lookup has gone to their prototypes.")
+
+(defmacro via-prototype (form)
+  "FORM, a lookup that a host object passes on to its prototype.  An exotic
+[[GetPrototypeOf]] lets the prototypes make a cycle (Location.prototype
+whose prototype is location): a lookup around it ends as the recursion of
+the spec does, with a stack overflow, not in an endless loop."
+  `(let ((*prototype-hops* (1+ *prototype-hops*)))
+     (when (> *prototype-hops* 1000) (throw-stack-overflow))
+     ,form))
 
 (defun make-host-vtable (class)
   (flet ((hooks-first-p (key)
@@ -408,8 +423,8 @@ SETTER: (lambda (this value)) or NIL."
              (return-from get
                (if (logtest attrs +attr-accessor+) (call-getter value receiver) value))))
          (let ((proto (shape-proto (obj-shape object))))
-           (when (and (js-object-p proto) (js-has-property proto key))
-             (return-from get (js-get proto key receiver))))
+           (when (and (js-object-p proto) (via-prototype (js-has-property proto key)))
+             (return-from get (via-prototype (js-get proto key receiver)))))
          (unless (hooks-first-p key)
            (let ((v (host-lookup object key)))
              (unless (eq v :absent) (return-from get v))))
@@ -451,7 +466,7 @@ SETTER: (lambda (this value)) or NIL."
                    (has (and (funcall has object k) t))
                    (t (not (eq (host-lookup object key) :absent)))))
            (let ((proto (shape-proto (obj-shape object))))
-             (and (js-object-p proto) (js-has-property proto key)))))
+             (and (js-object-p proto) (via-prototype (js-has-property proto key))))))
      :delete
      (lambda (object key)
        (let* ((delete (host-class-delete class))
@@ -460,6 +475,11 @@ SETTER: (lambda (this value)) or NIL."
          (if (eq r :absent)
              (ordinary-delete object key)
              (and r t))))
+     :get-prototype-of
+     (let ((hook (host-class-get-prototype-of class)))
+       (and hook
+            (lambda (object)
+              (or (funcall hook object) (shape-proto (obj-shape object))))))
      ;; (NIL: the ordinary ones)
      :set-prototype-of (host-class-set-prototype-of class)
      :prevent-extensions (host-class-prevent-extensions class)
@@ -481,7 +501,7 @@ SETTER: (lambda (this value)) or NIL."
       (set-on-receiver receiver key value)))
 
 (defun define-host-class (realm name &key parent constructor get set has delete own-keys override
-                                          set-prototype-of prevent-extensions)
+                                          get-prototype-of set-prototype-of prevent-extensions)
   "Define a class of host objects; see the head of this file."
   (let* ((*realm* realm)
          (name (js-string name))
@@ -491,6 +511,7 @@ SETTER: (lambda (this value)) or NIL."
          (class (%make-host-class :name name :prototype proto :parent parent
                                   :get get :set set :has has :delete delete
                                   :own-keys own-keys :override override
+                                  :get-prototype-of get-prototype-of
                                   :set-prototype-of set-prototype-of
                                   :prevent-extensions prevent-extensions))
          (ctor (make-native-constructor
@@ -508,7 +529,7 @@ SETTER: (lambda (this value)) or NIL."
                            (realm-function-prototype realm)))))
     (put proto *symbol-to-string-tag* name +attr-configurable+)
     (setf (host-class-constructor class) ctor)
-    (when (or get set has delete own-keys set-prototype-of prevent-extensions)
+    (when (or get set has delete own-keys get-prototype-of set-prototype-of prevent-extensions)
       (setf (host-class-vtable class) (make-host-vtable class)))
     class))
 

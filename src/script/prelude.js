@@ -6278,5 +6278,24 @@
     };
   }
 
+  // ---- Location: its members are [LegacyUnforgeable], own properties of
+  // the instance that cannot be configured; its prototype keeps none of
+  // them.  HTML adds valueOf (Object.prototype.valueOf) and
+  // Symbol.toPrimitive (undefined), also non-configurable.
+  if (typeof G.Location === "function" && G.location instanceof G.Location) {
+    const P = G.Location.prototype, loc = G.location;
+    for (const k of Reflect.ownKeys(P)) {
+      if (k === "constructor" || k === Symbol.toStringTag) continue;
+      const d = Object.getOwnPropertyDescriptor(P, k);
+      d.enumerable = true;
+      d.configurable = false;
+      if ("value" in d) d.writable = false;
+      Object.defineProperty(loc, k, d);
+      delete P[k];
+    }
+    for (const [k, value] of [["valueOf", Object.prototype.valueOf], [Symbol.toPrimitive, undefined]])
+      Object.defineProperty(loc, k, { value, writable: false, enumerable: false, configurable: false });
+  }
+
   return helpers;
 })

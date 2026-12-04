@@ -384,6 +384,58 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     "try { Object.preventExtensions(location); 'no' } catch (e) { e.constructor.name }"
     "TypeError"))
 
+(deftest location-members-are-unforgeable
+  ;; HTML, WebIDL [LegacyUnforgeable] (WPT location-stringifier,
+  ;; location-valueof, location-prototype-no-toString-valueOf): the members
+  ;; are own properties of the instance that cannot be configured, valueOf
+  ;; and Symbol.toPrimitive too; the prototype has none; the members throw
+  ;; for another this, the window too
+  (js-all "<p>x</p>"
+    "var d = Object.getOwnPropertyDescriptor(location, 'href'); [typeof d.get, d.enumerable, d.configurable].join()"
+    "function,true,false"
+    "var d = Object.getOwnPropertyDescriptor(location, 'toString'); [d.enumerable, d.writable, d.configurable].join()"
+    "true,false,false"
+    "[location.valueOf === Object.prototype.valueOf, location[Symbol.toPrimitive], Object.getOwnPropertyDescriptor(location, 'valueOf').enumerable].join()"
+    "true,,false"
+    "Object.getOwnPropertyNames(Location.prototype).join()"
+    "constructor"
+    "try { Object.defineProperty(location, 'toString', { get() {}, configurable: true }); 'no' } catch (e) { e.name }"
+    "TypeError"
+    "[{}, window, null].map(v => { try { location.toString.call(v); return 'no' } catch (e) { return e.name } }).join()"
+    "TypeError,TypeError,TypeError"
+    "String(location)"
+    "https://example.com/dir/page.html?q=1#frag"))
+
+(deftest location-prototype-cycle
+  ;; HTML (WPT allow_prototype_cycle_through_location): Location's
+  ;; [[GetPrototypeOf]] is exotic, so Location.prototype may get location as
+  ;; its prototype; a lookup around the cycle ends with a stack overflow
+  (js-all "<p>x</p>"
+    "var P = Location.prototype; Object.setPrototypeOf(P, location); [Object.getPrototypeOf(P) === location, Object.getPrototypeOf(location) === P].join()"
+    "true,true"
+    "try { P.nothing; 'no' } catch (e) { e.name }"
+    "RangeError"
+    "Object.setPrototypeOf(P, Object.prototype); String(location.nothing)"
+    "undefined"))
+
+(deftest pathname-setter-keeps-question-mark-and-hash-in-the-path
+  ;; URL (WPT location-pathname-setter-question-mark): with the path start
+  ;; state override, "?" and "#" are part of the path
+  (js-all "<p>x</p>"
+    "var a = document.createElement('a'); a.href = 'https://a.test/x?q#f'; a.pathname = '?'; a.href"
+    "https://a.test/%3F?q#f"
+    "a.pathname = 'b#c'; a.pathname"
+    "/b%23c"))
+
+(deftest location-hash-and-about-blank-query
+  ;; HTML: setting the empty hash where there is none does nothing; a frame
+  ;; of about:blank with a query keeps it (WPT location_search)
+  (js-all "<p>x</p>"
+    "var f = document.createElement('iframe'); f.src = 'about:blank?foo'; document.body.append(f); [f.contentWindow.location.search, f.contentWindow.location.href].join()"
+    "?foo,about:blank?foo"
+    "history.replaceState(null, '', 'page.html'); location.hash = ''; location.href"
+    "https://example.com/dir/page.html"))
+
 (deftest too-many-navigations-are-ignored
   ;; as Chrome (WPT history_*_too_many_calls): after 200 changes of the
   ;; history or navigations in 10 s, the others do nothing
