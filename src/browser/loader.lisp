@@ -1021,6 +1021,9 @@ of a service worker sees)."
                           (clairn.script:service-worker-for-navigation
                            (if (stringp url) url (clairn.url:url-string url)))))
          (clairn.script:*navigation-controller* controller)
+         ;; (the id of the client that the page will be: the
+         ;; resultingClientId of the fetch event)
+         (clairn.script:*navigation-client-id* (and controller (clairn.script:make-client-id)))
          (response (or
                     ;; (the fetch event of the service worker whose scope the
                     ;; URL is under; it controls the page)
@@ -1030,7 +1033,8 @@ of a service worker sees)."
                           :method (or method "GET") :body body
                           :headers (and content-type
                                         (list (cons "Content-Type" content-type)))
-                          :reload reload :history history))
+                          :reload reload :history history
+                          :resulting-client-id clairn.script:*navigation-client-id*))
                     (if (or body (and method (string/= method "GET")))
                         (clairn.net:fetch url :method method :body body :referrer referrer
                                               :initiator referrer

@@ -6,7 +6,7 @@
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
                 #:host-flush-layout #:host-navigate #:host-reveal #:host-row-edge-caret
                 #:host-scroll-position #:host-vertical-caret #:wdata #:window #:window-data
-                #:window-document #:window-focus #:window-host #:window-js)
+                #:window-closed #:window-document #:window-focus #:window-host #:window-js)
   (:import-from :clairn/script/binding #:call-helper #:frame-tree-windows #:jbool #:jnum #:js-entry
                 #:js-list #:jstr #:str #:target #:unwrap #:unwrap-node #:with-window #:wrap)
   (:import-from :clairn/script/events #:*activation-hooks* #:dispatch-event #:event #:event-field
@@ -915,7 +915,13 @@ focused when it can be; otherwise nothing is, and Tab goes on from it."
 (defun focus-if-focusable (element &optional (scroll t))
   "element.focus(): nothing happens when ELEMENT cannot be focused."
   (when (and (focusable-p element) (focus-rendered-p element))
-    (focus-element-1 element :scroll scroll)))
+    (let ((frame (and (member (element-local-name element) '("iframe" "frame") :test #'string=)
+                      (getf (node-plist element) :content-window))))
+      ;; (as Chrome: the focus goes into the frame, whose document has it;
+      ;; the iframe is the activeElement of its own document)
+      (if (and frame (not (window-closed frame)))
+          (user-focus-window frame)
+          (focus-element-1 element :scroll scroll)))))
 
 (defun keyboard-input (window)
   "The user pressed a key: as Chrome, the focused element shows its focus

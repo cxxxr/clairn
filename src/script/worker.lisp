@@ -32,12 +32,17 @@
                 #:exception-text #:int #:js-entry #:js-list #:microtask-checkpoint #:nullish
                 #:report-exception #:str #:with-window #:worker-error-to-parent)
   (:import-from :clairn/script/events #:fire-event)
-  (:import-from :clairn/script/node #:focused-window)
-  (:import-from :clairn/script/element #:queue-task)
-  (:import-from :clairn/script/context #:add-sandbox-flags #:window-origin)
+  (:import-from :clairn/script/node #:focused-window #:window-inside-p)
+  (:import-from :clairn/script/element #:queue-task #:top-window)
+  (:import-from :clairn/script/events #:now-ms)
+  (:import-from :clairn/script/context #:add-sandbox-flags #:connected-frames #:context-closed
+                #:context-focus-fn #:context-window #:frame-current-window
+                #:navigate-window #:open-in-new-context #:top-context #:window-context
+                #:window-origin)
   (:import-from :clairn/script/origin #:current-url)
-  (:import-from :clairn/script/window #:*navigation-controller* #:decode-script #:defnative
-                #:fetch-through-service-worker #:load-module #:make-window
+  (:import-from :clairn/script/window #:*navigation-client-id* #:*navigation-controller*
+                #:decode-script #:defnative #:fetch-through-service-worker #:load-module
+                #:make-client-id #:make-window
                 #:navigation-request-init #:service-worker-client-gone
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
   (:import-from :clairn/script/net #:octets-object)
@@ -812,7 +817,12 @@ https: URL), or NIL."
       (push window *service-worker-clients*))
     (when worker
       (setf (wdata :controller window) worker)
-      (pushnew window (worker-controlled worker)))))
+      (pushnew window (worker-controlled worker)))
+    ;; (the resultingClientId of the fetch event of the navigation; the
+    ;; frames that its document makes have ids of their own)
+    (when (and *navigation-client-id* (not (eq *navigation-controller* :none)))
+      (setf (wdata :client-id window) *navigation-client-id*
+            *navigation-client-id* nil))))
 
 (defun note-service-worker-client (&optional (window *window*))
   "WINDOW (a page, not a worker) uses navigator.serviceWorker: it may become
@@ -820,13 +830,16 @@ a client of a service worker of its origin (clients.claim, matchAll)."
   (unless (or (wdata :worker window) (window-closed window))
     (pushnew window *service-worker-clients*)))
 
+(defun make-client-id ()
+  "A new id of a client of service workers (a UUID)."
+  (format nil "~8,'0x-~4,'0x-4~3,'0x-~4,'0x-~12,'0x"
+          (random #x100000000) (random #x10000) (random #x1000)
+          (logior #x8000 (random #x4000)) (random #x1000000000000)))
+
 (defun window-client-id (&optional (window *window*))
   "The id of WINDOW as a client of service workers."
   (or (wdata :client-id window)
-      (setf (wdata :client-id window)
-            (format nil "~8,'0x-~4,'0x-4~3,'0x-~4,'0x-~12,'0x"
-                    (random #x100000000) (random #x10000) (random #x1000)
-                    (logior #x8000 (random #x4000)) (random #x1000000000000)))))
+      (setf (wdata :client-id window) (make-client-id))))
 
 (defvar *fetch-event-count* 0)
 
@@ -916,7 +929,8 @@ manual."
                                                                       body (mode "cors")
                                                                       (destination "")
                                                                       (worker :controller)
-                                                                      init)
+                                                                      init
+                                                                      (resulting-client-id ""))
   "Fetch URL for WINDOW: through the fetch event of WORKER (:CONTROLLER: the
 controller of WINDOW) when there is one, else with NETWORK (a function
 called away from the main flow that returns the values of a host fetch).
@@ -949,6 +963,7 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
            :url url :method method :headers headers :body body :mode mode
            :destination destination :init init
            :client-id (if (string= mode "navigate") "" (window-client-id window))
+           :resulting-client-id resulting-client-id
            :referrer (let ((url (document-url (window-document window))))
                        (if (or (null url) (stringp url)) "" (clairn.url:url-string url))))
           (from-network)))))
@@ -998,15 +1013,23 @@ history)."
           (and history '(("isHistoryNavigation" . "true")))
           '(("credentials" . "include"))))
 
+(defparameter *document-accept*
+  '(("Accept" . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
+  "The Accept header of a navigation (that of clairn.net for a document),
+which the fetch event sees.")
+
 (defun service-worker-navigation-response (worker url &key (method "GET") headers body
-                                                         reload history)
+                                                         reload history (resulting-client-id ""))
   "The response of the service WORKER to the navigation to URL (a
 clairn.net response), NIL when it leaves it to the network (or does not
 answer in time).  Signals an error when it gives a network error.  RELOAD
 and HISTORY: as for NAVIGATION-REQUEST-INIT."
-  (let ((result (service-worker-response-now worker url :method method :headers headers
+  (let ((result (service-worker-response-now worker url :method method
+                                                        :headers (append headers
+                                                                         *document-accept*)
                                                         :body body :mode "navigate"
                                                         :destination "document"
+                                                        :resulting-client-id resulting-client-id
                                                         :init (navigation-request-init
                                                                :reload reload :history history))))
     (cond ((eq result :fallback) nil)
@@ -1060,7 +1083,8 @@ integrity attribute).  Waits for the response."
                 ((stringp url) url)
                 (t (clairn.url:url-string url))))
         (if (window-parent-window window) "nested" "top-level")
-        (eq (focused-window window) window)
+        ;; (as document.hasFocus())
+        (window-inside-p (focused-window window) window)
         "visible"
         (window-origin window)))
 
@@ -1070,6 +1094,25 @@ frameType, focused, visibilityState]."
   (js-list (list (js-string (first info)) (js-string (second info)) (js-string (third info))
                  (and (fourth info) t) (js-string (fifth info)))))
 
+(defun client-candidates ()
+  "The windows that may be clients: *SERVICE-WORKER-CLIENTS*, and the pages
+and frames of their top-level windows (also frames made before the origin
+had a registration)."
+  (let ((seen (make-hash-table :test 'eq))
+        (queue '()))
+    (dolist (w *service-worker-clients*)
+      (unless (window-closed w)
+        (push (top-window w) queue)
+        (push w queue)))
+    (loop while queue
+          do (let ((w (pop queue)))
+               (unless (or (gethash w seen) (window-closed w))
+                 (setf (gethash w seen) t)
+                 (dolist (frame (connected-frames w))
+                   (push frame queue)))))
+    (loop for w being the hash-keys of seen
+          unless (wdata :worker w) collect w)))
+
 (defun worker-clients-of (worker &optional all)
   "The windows of the origin of the service WORKER, oldest first: those it
 controls, or ALL of them."
@@ -1078,7 +1121,7 @@ controls, or ALL of them."
                      (and (not (window-closed w))
                           (or all (eq (wdata :controller w) worker))
                           (equal (window-origin w) origin)))
-                   (sort (copy-list *service-worker-clients*) #'<
+                   (sort (client-candidates) #'<
                          :key (lambda (w) (or (wdata :client-order w) 0))))))
 
 (defun find-client (worker id)
@@ -1109,6 +1152,114 @@ controls, or ALL of them."
                      (eq (matching-registration (clairn.url:url-string url)) reg))
             (set-window-controller window worker t))))
       t)))
+
+;;; WindowClient.navigate(), focus() and clients.openWindow().  focus()
+;;; and openWindow() need the service worker to be allowed to interact
+;;; with windows (WINDOW-INTERACTION-ALLOWED-P: as Chrome, for a while
+;;; after a notificationclick, which nothing fires yet).  navigate() and
+;;; openWindow() give a token that the worker asks about
+;;; (serviceWorkerNavigated) until the navigable shows another document.
+
+(defvar *window-interaction-ms* 5000)
+
+(defun allow-window-interaction (&optional (window *window*))
+  "The service worker of WINDOW (its global) may focus and open windows for
+a while (a notificationclick)."
+  (setf (wdata :window-interaction-time window) (now-ms)))
+
+(defun window-interaction-allowed-p (&optional (window *window*))
+  (let ((time (wdata :window-interaction-time window)))
+    (and time (< (- (now-ms) time) *window-interaction-ms*))))
+
+(defvar *client-navigations* (make-hash-table)
+  "Token -> (old-window current-fn deadline) of navigate() and openWindow().")
+
+(defvar *client-navigation-count* 0)
+
+(defun watch-client-navigation (old current-fn)
+  (let ((token (incf *client-navigation-count*)))
+    (setf (gethash token *client-navigations*)
+          (list old current-fn (+ (now-ms) *navigation-timeout-ms*)))
+    token))
+
+(defun window-url-string (window)
+  (let ((url (current-url window)))
+    (cond ((null url) "about:blank")
+          ((stringp url) url)
+          (t (clairn.url:url-string url)))))
+
+(defun http-url-p (url-string)
+  (or (string-prefix-p "http:" url-string) (string-prefix-p "https:" url-string)))
+
+(defnative "serviceWorkerClientNavigate" ((id :str) (url :str))
+  ;; -> a token, or the message of the TypeError
+  (let* ((worker (this-service-worker))
+         (window (and worker (find-client worker id))))
+    (cond ((null window) (js-string "The client was not found."))
+          ((not (eq (wdata :controller window) worker))
+           (js-string "This service worker is not the client's active service worker."))
+          ((not (http-url-p url)) (js-string (format nil "Cannot navigate to URL: ~A" url)))
+          (t
+           (let* ((element (wdata :frame-element window))
+                  (context (and (null element) (window-context window)))
+                  (current (cond (element (lambda () (frame-current-window element)))
+                                 (context (lambda () (context-window context)))
+                                 (t (lambda () (and (not (window-closed window)) window))))))
+             (queue-task (lambda ()
+                           (unless (window-closed window)
+                             (navigate-window window url :replace t)))
+                         window)
+             (js-number (watch-client-navigation window current)))))))
+
+(defnative "serviceWorkerOpenWindow" ((url :str))
+  ;; -> a token, the message of the TypeError (a string), or false (not
+  ;; allowed: InvalidAccessError)
+  (let* ((worker (this-service-worker))
+         (opener (and worker (find-if (lambda (w) (top-context w))
+                                      (worker-clients-of worker t)))))
+    (cond ((null worker) (js-string "The service worker is gone."))
+          ((not (http-url-p url)) (js-string (format nil "Cannot open URL: ~A" url)))
+          ((not (window-interaction-allowed-p)) nil)
+          ((null opener) (js-string "No window can be opened."))
+          (t
+           (setf (wdata :window-interaction-time *window*) nil)
+           (let ((context (open-in-new-context opener url :noopener t)))
+             (if context
+                 (js-number (watch-client-navigation nil (lambda () (context-window context))))
+                 (js-string "No window was opened.")))))))
+
+(defnative "serviceWorkerNavigated" ((token :int))
+  ;; -> undefined (not yet), false (it failed), null (another origin) or
+  ;; the client of the new document
+  (let ((entry (gethash token *client-navigations*))
+        (worker (this-service-worker)))
+    (if (null entry)
+        nil
+        (destructuring-bind (old current-fn deadline) entry
+          (let ((new (funcall current-fn)))
+            (cond ((and new (not (eq new old)) (not (window-closed new))
+                        (not (string= (window-url-string new) "about:blank")))
+                   (remhash token *client-navigations*)
+                   (cond ((and worker (equal (window-origin new)
+                                             (registration-origin (worker-registration worker))))
+                          (note-service-worker-client new)
+                          (client-info-js (client-info new)))
+                         (t :null)))
+                  ((or (null worker) (> (now-ms) deadline))
+                   (remhash token *client-navigations*)
+                   nil)
+                  (t :undefined)))))))
+
+(defnative "serviceWorkerClientFocus" ((id :str))
+  ;; -> the client, or false (not allowed: InvalidAccessError)
+  (let* ((worker (this-service-worker))
+         (window (and worker (find-client worker id))))
+    (cond ((or (null window) (not (window-interaction-allowed-p))) nil)
+          (t (setf (wdata :window-interaction-time *window*) nil)
+             (let ((context (top-context window)))
+               (when (and context (not (context-closed context)))
+                 (funcall (context-focus-fn context))))
+             (client-info-js (client-info window))))))
 
 (defnative "serviceWorkerClientPost" ((id :str) data ports)
   ;; post DATA (cloned here) to navigator.serviceWorker of the client ID

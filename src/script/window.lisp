@@ -65,7 +65,8 @@
   (:import-from :clairn/net)
   (:import-from :clairn/platform)
   (:import-from :clairn/url)
-  (:export #:*load-frames* #:*navigation-api-state* #:*navigation-controller* #:*navigation-load*
+  (:export #:*load-frames* #:*navigation-api-state* #:*navigation-client-id*
+           #:*navigation-controller* #:*navigation-load*
            #:*prelude-function* #:defnative #:form-encode #:frame-at-path #:frame-loaded
            #:frame-path #:freeze-window #:make-window #:restore-frame-entries #:scroll-to-fragment
            #:set-current-url #:thaw-window #:traverse-frame #:unload-window #:url-rewritable-p
@@ -73,6 +74,7 @@
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; observers.lisp, loader.lisp, worker.lisp, interaction.lisp, navigation.lisp (which import them from here).
   (:export #:custom-element-registry #:decode-script #:fetch-through-service-worker
+           #:make-client-id
            #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
            #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
            #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
@@ -1076,6 +1078,11 @@ WORKER: the global of a worker, which has no window, frames or opener."
 navigation (the window takes the controller of its parent when it is
 about:blank).")
 
+(defvar *navigation-client-id* nil
+  "While a navigation that a service worker controls makes its window: the
+id that the window takes as a client (the resultingClientId of the fetch
+event), or NIL.")
+
 (defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
                                parent worker (scripts t))
   "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
@@ -1473,7 +1480,10 @@ after the script whatever it gives."
                      (t (frame-stopped-delaying-load element)))))))))))
 
 (defparameter *frame-request-headers*
-  '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate"))
+  '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate")
+    ;; (that of clairn.net for an iframe; the fetch event of a service
+    ;; worker sees it)
+    ("Accept" . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
   "The headers of the request for the document of an iframe.")
 
 (defun with-request-fragment (final url-string url)
@@ -1482,6 +1492,12 @@ URL asked, parsed as URL): as Fetch, the fragment of the URL asked when
 FINAL has none (a reload of page.html#foo stays at #foo)."
   (let ((fragment (clairn.url:url-fragment url)))
     (cond ((null final) url-string)
+          ;; (not redirected: the URL asked, also when the response is
+          ;; that of the same URL with another fragment, from a cache)
+          ((let ((f (position #\# final))
+                 (u (position #\# url-string)))
+             (string= final url-string :end1 f :end2 u))
+           url-string)
           ((and fragment (not (find #\# final))) (concat final "#" fragment))
           (t final))))
 
@@ -1526,8 +1542,9 @@ a plist, :method, :body and :content-type of a form submission, :reload
        (queue-task (lambda () (fire-frame-load element))))
       (t
        (frame-delays-load element)
-       (let ((fetch (host-fetch (window-host parent)))
-             (controller (service-worker-for-navigation url-string))
+       (let* ((fetch (host-fetch (window-host parent)))
+              (controller (service-worker-for-navigation url-string))
+              (client-id (and controller (make-client-id)))
              (method (or (getf request :method) "GET"))
              (body (getf request :body))
              (headers (if (getf request :content-type)
@@ -1563,7 +1580,8 @@ a plist, :method, :body and :content-type of a form submission, :reload
                                 status headers body (or final url-string))
                      (case kind
                        (:document
-                        (let ((*navigation-controller* controller))
+                        (let ((*navigation-controller* controller)
+                              (*navigation-client-id* client-id))
                           (load-frame-document
                            element html
                            (or (handler-case (clairn.url:parse-url
@@ -1581,7 +1599,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
                   (t (unless (object-element-p element) (frame-window element))
                      (fire-frame-load element))))))
           :headers headers :method method :body body :mode "navigate" :destination "iframe"
-          :worker controller
+          :worker controller :resulting-client-id (or client-id "")
           :init (navigation-request-init :reload (getf request :reload)
                                          :history (getf request :traverse))))))))
 
