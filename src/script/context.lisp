@@ -11,7 +11,7 @@
 
 (defpackage :clairn/script/context
   (:use :cl :clairn.util)
-  (:import-from :clairn/script/host #:*window* #:host-history-length #:host-navigate #:wdata
+  (:import-from :clairn/script/host #:*window* #:host-history-length #:wdata
                 #:window #:window-closed #:window-document #:window-host #:window-js #:window-p
                 #:window-url)
   (:import-from :clairn/script/binding #:*accessing-window* #:*calling-window* #:arg #:call-helper
