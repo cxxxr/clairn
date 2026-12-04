@@ -180,7 +180,7 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
   (let ((drawn (draw-pixels browser)))
     (setf (clairn.browser::page-paint-dirty (browser-page browser)) t)
     (browser-settle browser)
-    (let ((clairn.paint::*ink-room* 1d6)
+    (let ((clairn/paint/paint::*ink-room* 1d6)
           (clairn.browser::*reuse-paint* nil))
       (clairn.browser::paint-page (browser-page browser)))
     (equalp drawn (draw-pixels browser))))
@@ -494,7 +494,7 @@ set as a script sets it, has three lines; and the textarea."
     (values browser textarea)))
 
 (defun textarea-line-count (textarea)
-  (length (clairn.layout::box-lines (clairn.dom:element-box textarea))))
+  (length (clairn/layout/box::box-lines (clairn.dom:element-box textarea))))
 
 #-(and clysm (not clysm-native))
 (deftest textarea-keeps-its-line-breaks-in-a-flex-column
@@ -579,14 +579,14 @@ set as a script sets it, has three lines; and the textarea."
         (is (> (partial-count browser) before))
         (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
         (let* ((lines (clairn.dom:element-box (nth-element browser ".lines" 0)))
-               (min (clairn.layout::box-min-content lines))
-               (max (clairn.layout::box-max-content lines)))
+               (min (clairn/layout/box::box-min-content lines))
+               (max (clairn/layout/box::box-max-content lines)))
           (is (laid-out-as-whole-p browser))
           ;; (the widths of the new box, counted from all of its lines)
           (let ((lines (clairn.dom:element-box (nth-element browser ".lines" 0))))
             (when min
-              (is (= min (clairn.layout::min-content-width lines)))
-              (is (= max (clairn.layout::max-content-width lines))))))))))
+              (is (= min (clairn/layout/intrinsic::min-content-width lines)))
+              (is (= max (clairn/layout/intrinsic::max-content-width lines))))))))))
 
 ;;; a folder opened in a tree that scrolls, an item of a grid whose rows do
 ;;; not depend on it: only what follows the folder moves, the grid and its
@@ -620,7 +620,7 @@ set as a script sets it, has three lines; and the textarea."
         (is (eq line (clairn.dom:element-box (nth-element browser ".line" 20))))
         ;; (the height of the tree stays that which its grid gave it: the
         ;; next change ends there)
-        (is (eq :fixed (clairn.layout::height-sizing
+        (is (eq :fixed (clairn/layout/block::height-sizing
                         (clairn.dom:element-box (nth-element browser ".tree" 0)))))
         (is (laid-out-as-whole-p browser))))))
 

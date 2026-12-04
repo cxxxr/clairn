@@ -1,6 +1,46 @@
 ;;;; Reading the result of layout: rectangles of elements, hit testing.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/dump
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*box-styles-generation* #:*layer-piece* #:box
+                #:box-absolute-position #:box-absolute-rect #:box-border-bottom #:box-border-left
+                #:box-border-right #:box-border-top #:box-children #:box-container
+                #:box-content-height #:box-content-width #:box-content-x #:box-content-y
+                #:box-fragments #:box-height #:box-kind #:box-lines #:box-margin-left
+                #:box-margin-right #:box-node #:box-padding-bottom #:box-padding-left
+                #:box-padding-right #:box-padding-top #:box-parent #:box-plist #:box-pseudo
+                #:box-scroll-offset #:box-style #:box-text #:box-width #:box-x #:box-y #:do-boxes
+                #:fixed-containing-block #:frag #:frag-baseline #:frag-box #:frag-end #:frag-font
+                #:frag-height #:frag-kind #:frag-start #:frag-text #:frag-width #:frag-x #:frag-y
+                #:inline-level-p #:line #:line-fragments #:line-height #:line-width #:line-x
+                #:line-y #:sref #:style-font)
+  (:import-from :clairn/layout/sizing #:absolutely-positioned-p #:box-gutter #:pair-kerning #:px
+                #:vertical-rl-style-p)
+  (:import-from :clairn/layout/transform #:box-backface-hidden-p #:box-page-homography
+                #:box-paint-transform #:box-transformed-point #:h3-apply #:h3-inverse)
+  (:import-from :clairn/layout/stacking #:box-clips-p #:box-hit-extent #:box-paint-children
+                #:fragment-layer #:layer-3d-chain #:layer-box #:layer-placement #:layered-box-p
+                #:piece-of-box-p #:point-in-polygon-p #:stacking-context-p #:stacking-layers)
+  (:import-from :clairn/css #:+clip+ #:+float+ #:+overflow-x+ #:+overflow-y+ #:+pointer-events+
+                #:+position+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
+                #:+scroll-margin-right+ #:+scroll-margin-top+ #:+scroll-padding-bottom+
+                #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
+                #:+visibility+ #:origin-x #:origin-y #:pending #:resolve-lp-or-zero
+                #:transformed-style-p)
+  (:import-from :clairn.dom #:element-box #:element-local-name #:element-namespace #:element-p
+                #:element-style #:node-parent #:node-plist #:text-data #:text-p)
+  (:import-from :clairn.platform)
+  (:export #:*char-under-point* #:*frame-hit-test* #:*svg-element-rect* #:box-clip-rect
+           #:box-min-scroll-x #:box-positioned-p #:box-scroll-extent #:box-scroll-limits
+           #:box-scrollable-p #:content-extent #:control-caret-rect #:control-row-edge-index
+           #:control-selection-rects #:control-text-index #:control-vertical-index #:dump-boxes
+           #:editable-caret-rect #:editable-row-edge-place #:editable-vertical-place
+           #:element-layout-rect #:element-rect #:element-rects #:element-scroll-margins
+           #:element-scroll-paddings #:forget-scroll-reach #:hit-test #:inside-fixed-p
+           #:mark-viewport-overflow #:scroll-box-by #:scroll-container-at #:scroll-text-area
+           #:scroll-text-field #:text-node-rects #:text-position-at #:text-selection-rects
+           #:viewport-fixed-p #:viewport-overflow-x))
+(in-package :clairn/layout/dump)
 
 (defun fixed-box-p (box)
   "True when BOX is position: fixed."

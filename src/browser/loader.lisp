@@ -1461,7 +1461,7 @@ element with content-visibility: auto around it is relevant to the user)."
                                 (trace-whole-layout :size))
                             (or (zerop (hash-table-count (clairn.css:engine-containers engine)))
                                 (trace-whole-layout :container-queries))
-                            (let ((clairn.layout::*trace-partial-layout* *trace-partial-layout*))
+                            (let ((clairn/layout/block::*trace-partial-layout* *trace-partial-layout*))
                               (clairn.layout:relayout-parts old engine nodes)))
                        (progn (incf (getf (page-data page) :partial-layouts 0))
                               (if *verify-partial-layout*

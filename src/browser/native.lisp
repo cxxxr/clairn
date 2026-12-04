@@ -30,7 +30,7 @@ done in PAGE."
   ;; are among them)
   (do ((box (clairn.dom:element-box element) (clairn.layout:box-parent box)))
       ((null box))
-    (remf (clairn.layout::box-plist box) :paint-kept))
+    (remf (clairn/layout/box::box-plist box) :paint-kept))
   (ecase kind
     (:paint (page-invalidate page :paint element))
     (:size

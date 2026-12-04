@@ -38,16 +38,62 @@
 ;;;;
 ;;;; RENDER draws a display list on a canvas of the platform.
 
-(defpackage :clairn.paint
-  (:use :cl :clairn.util :clairn.css :clairn.layout)
-  (:export #:paint-document #:render-display-list #:canvas-background
-           #:*image-for-url* #:*svg-image* #:*svg-mask* #:*frame-items* #:*canvas-image* #:*video-image*
-           #:*image-at-scale*
-           #:*progress-phase* #:*painted-indeterminate-progress*
-           #:scroll-layer-box-p #:*reuse-paint*
-           #:display-list-extents #:extents-damage #:paint-box-image))
-
-(in-package :clairn.paint)
+(defpackage :clairn/paint/paint
+  (:use :cl :clairn.util)
+  (:import-from :clairn/paint/gradient-color #:expand-gradient-stops)
+  (:import-from :clairn/layout #:*box-styles-generation* #:*layer-piece* #:box
+                #:box-absolute-position #:box-backface-hidden-p #:box-baseline #:box-border-bottom
+                #:box-border-left #:box-border-right #:box-border-top #:box-children
+                #:box-clip-rect #:box-clips-p #:box-container #:box-content-height
+                #:box-content-width #:box-font #:box-fragments #:box-height #:box-hit-extent
+                #:box-image #:box-kind #:box-lines #:box-node #:box-padding-bottom
+                #:box-padding-left #:box-padding-right #:box-padding-top #:box-page-homography
+                #:box-paint-children #:box-paint-homography #:box-paint-transform #:box-parent
+                #:box-plist #:box-pseudo #:box-scroll-extent #:box-scroll-height
+                #:box-scroll-offset #:box-scroll-width #:box-scrollable-p #:box-style #:box-text
+                #:box-width #:box-x #:box-y #:control-checked-p #:control-input-type
+                #:control-value-string #:flex-or-grid-item-p #:frag #:frag-baseline #:frag-box
+                #:frag-end #:frag-first-p #:frag-font #:frag-height #:frag-kind #:frag-last-p
+                #:frag-level #:frag-start #:frag-text #:frag-trim #:frag-width #:frag-x #:frag-y
+                #:fragment-layer #:h3-apply #:h3-mul #:inline-level-p #:layer-3d-chain #:layer-box
+                #:layer-placement #:layered-box-p #:line #:line-fragments #:line-height
+                #:line-width #:line-x #:line-y #:listbox-rows #:option-chosen-p #:piece-of-box-p
+                #:point-in-polygon-p #:stacking-context-p #:stacking-layers #:style-font
+                #:viewport-fixed-p)
+  (:import-from :clairn/css #:*device-pixel-ratio* #:+-clairn-author-decorated+ #:+accent-color+
+                #:+appearance+ #:+background-color+ #:+background-image+ #:+background-position+
+                #:+background-repeat+ #:+background-size+ #:+black+ #:+border-bottom-color+
+                #:+border-bottom-left-radius+ #:+border-bottom-right-radius+
+                #:+border-bottom-style+ #:+border-collapse+ #:+border-left-color+
+                #:+border-left-style+ #:+border-right-color+ #:+border-right-style+
+                #:+border-top-color+ #:+border-top-left-radius+ #:+border-top-right-radius+
+                #:+border-top-style+ #:+box-shadow+ #:+color+ #:+color-scheme+ #:+direction+
+                #:+empty-cells+ #:+float+ #:+font-size+ #:+letter-spacing+ #:+list-style-type+
+                #:+mask-clip+ #:+mask-composite+ #:+mask-image+ #:+mask-mode+ #:+mask-origin+
+                #:+mask-position+ #:+mask-repeat+ #:+mask-size+ #:+object-fit+ #:+object-position+
+                #:+opacity+ #:+outline-color+ #:+outline-offset+ #:+outline-style+
+                #:+outline-width+ #:+overflow-x+ #:+overflow-y+ #:+position+
+                #:+text-combine-upright+ #:+text-decoration-color+ #:+text-decoration-line+
+                #:+text-decoration-style+ #:+text-orientation+ #:+visibility+ #:+white+
+                #:+writing-mode+ #:calc-p #:color #:color-a #:color-b #:color-equal #:color-g
+                #:color-p #:color-r #:color-scheme-dark-p #:css-url-p #:css-url-resolution
+                #:css-url-string #:dim #:gradient #:gradient-args #:gradient-interpolation
+                #:gradient-kind #:gradient-p #:gradient-repeating #:gradient-stops #:make-color
+                #:make-gradient #:make-pct #:origin-x #:origin-y #:pct-p #:pct-value #:resolve-lp
+                #:used-color #:vertical-writing-mode-p)
+  (:import-from :clairn/bidi #:reversed-run #:rtl-runs #:visual-string)
+  (:import-from :clairn.dom #:do-children #:element-local-name #:element-namespace #:element-p
+                #:get-attribute #:has-attribute #:name-member #:node-parent #:node-plist)
+  (:import-from :clairn.platform)
+  (:import-from :clairn.stages)
+  (:import-from :clairn/native-element)
+  (:import-from :clairn/layout/dump)
+  (:import-from :clairn/layout/inline)
+  (:export #:*canvas-image* #:*frame-items* #:*image-at-scale* #:*image-for-url*
+           #:*painted-indeterminate-progress* #:*progress-phase* #:*reuse-paint* #:*svg-image*
+           #:*svg-mask* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
+           #:paint-box-image #:paint-document #:render-display-list #:scroll-layer-box-p))
+(in-package :clairn/paint/paint)
 
 (defvar *items* nil "The display list being made (an adjustable vector).")
 
@@ -1190,7 +1236,7 @@ ORIENTATION."
     (:upright t)
     (:sideways nil)
     (t (let ((code (char-code char)))
-         (and (or (clairn.layout::cjk-char-p code)
+         (and (or (clairn/layout/inline::cjk-char-p code)
                   (<= #x1100 code #x11FF)       ; hangul jamo
                   (<= #x2460 code #x24FF)       ; enclosed alphanumerics
                   (<= #x2600 code #x27BF)       ; symbols, dingbats
@@ -2077,7 +2123,7 @@ layers, can be seen."
         ;; (many children, as the lines of an editor: those that did not
         ;; change paint what they painted; with an index of their heights,
         ;; only those near what is seen are looked at)
-        (let ((index (and *paint-cull* (clairn.layout::hit-index box))))
+        (let ((index (and *paint-cull* (clairn/layout/dump::hit-index box))))
           (if index
               (let* ((kids (svref index 0)) (tops (svref index 1)) (bottoms (svref index 2))
                      (y0 (- (svref *paint-cull* 1) y *ink-room*))

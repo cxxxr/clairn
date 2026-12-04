@@ -27,7 +27,7 @@ box (with a stack): what SCROLL-CONTAINER-AT must find."
                    (let ((inside (or inline
                                      (and (>= x bx) (< x (+ bx (clairn.layout:box-width box)))
                                           (>= y by) (< y (+ by (clairn.layout:box-height box)))))))
-                     (when (and inside (clairn.layout::box-scrollable-p box)) (push box found))
+                     (when (and inside (clairn/layout/dump::box-scrollable-p box)) (push box found))
                      (when (or inside (not (clairn.layout:box-clips-p box)))
                        (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
                          (dolist (child (reverse (clairn.layout:box-children box)))

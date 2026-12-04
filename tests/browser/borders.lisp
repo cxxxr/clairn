@@ -6,7 +6,7 @@
 (defun three-d (r g b)
   "The dark and the light color of a 3D border of R G B, as (r g b) lists."
   (multiple-value-bind (dark light)
-      (clairn.paint::three-d-colors (clairn.css:make-color r g b))
+      (clairn/paint/paint::three-d-colors (clairn.css:make-color r g b))
     (flet ((rgb (c) (list (clairn.css:color-r c) (clairn.css:color-g c) (clairn.css:color-b c))))
       (list (rgb dark) (rgb light)))))
 
@@ -51,14 +51,14 @@
 (deftest dashes-fit-the-side
   ;; as Chrome: a dash at each end, the gaps stretched or shrunk to fit
   (is-equal '((0d0 . 12d0) (20d0 . 32d0) (40d0 . 52d0))
-            (clairn.paint::dash-intervals 52d0 12d0 6d0))
-  (is-equal '((0d0 . 16d0) (32d0 . 48d0)) (clairn.paint::dash-intervals 48d0 16d0 8d0))
-  (let ((dots (clairn.paint::dash-intervals 50d0 5d0 5d0)))
+            (clairn/paint/paint::dash-intervals 52d0 12d0 6d0))
+  (is-equal '((0d0 . 16d0) (32d0 . 48d0)) (clairn/paint/paint::dash-intervals 48d0 16d0 8d0))
+  (let ((dots (clairn/paint/paint::dash-intervals 50d0 5d0 5d0)))
     (is-equal 6 (length dots))
     (is-equal '(9d0 . 14d0) (second dots))
     (is-equal '(45d0 . 50d0) (car (last dots))))
   ;; too short for two dashes: solid
-  (is-equal nil (clairn.paint::dash-intervals 10d0 6d0 3d0)))
+  (is-equal nil (clairn/paint/paint::dash-intervals 10d0 6d0 3d0)))
 
 #-(and clysm (not clysm-native))
 (deftest dotted-dashed-and-double-borders
@@ -87,9 +87,9 @@
 (deftest closed-dashes-fit-the-path
   ;; round a closed path: as many gaps as dashes, the count whose gaps
   ;; are nearest the wanted one
-  (is-equal '(10 4d0) (multiple-value-list (clairn.paint::closed-dash-gap 100d0 6d0 4d0)))
-  (is-equal 11 (clairn.paint::closed-dash-gap 105d0 6d0 4d0))
-  (is-equal 0 (clairn.paint::closed-dash-gap 10d0 12d0 6d0)))
+  (is-equal '(10 4d0) (multiple-value-list (clairn/paint/paint::closed-dash-gap 100d0 6d0 4d0)))
+  (is-equal 11 (clairn/paint/paint::closed-dash-gap 105d0 6d0 4d0))
+  (is-equal 0 (clairn/paint/paint::closed-dash-gap 10d0 12d0 6d0)))
 
 #-(and clysm (not clysm-native))
 (deftest rounded-dotted-and-dashed-borders

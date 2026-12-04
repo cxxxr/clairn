@@ -15,6 +15,8 @@
 (register-system-packages "clairn/util" '(:clairn.util))
 (register-system-packages "clairn/core" '(:clairn.platform :clairn.dom :clairn.stages))
 (register-system-packages "clairn/css" '(:clairn.css))
+(register-system-packages "clairn/layout" '(:clairn.layout))
+(register-system-packages "clairn/paint" '(:clairn.paint))
 
 (defsystem "clairn/core"
   :description "The platform layer, the DOM and the event loop"
@@ -195,36 +197,9 @@
   :serial t
   :components ((:file "syntax")))
 
-;;; ---- layout
+;;; ---- layout (package-inferred: src/layout.lisp)
 
-(defsystem "clairn/layout"
-  :description "The box tree and layout"
-  :depends-on ("clairn/core" "clairn/css" "clairn/native-element")
-  :pathname "src/layout/"
-  :serial t
-  :components ((:file "box")
-               (:file "tree")
-               (:file "sizing")
-               (:file "transform")
-               (:file "stacking")
-               (:file "dump")
-               (:file "intrinsic")
-               (:file "block")
-               (:file "flex")
-               (:file "grid")
-               (:file "inline")
-               (:file "table")
-               (:file "vertical")
-               (:file "content-visibility")))
-
-;;; ---- paint
-
-(defsystem "clairn/paint"
-  :description "Display lists"
-  :depends-on ("clairn/core" "clairn/css" "clairn/layout" "clairn/native-element")
-  :pathname "src/paint/"
-  :serial t
-  :components ((:file "paint") (:file "gradient-color")))
+;;; ---- paint (package-inferred: src/paint.lisp)
 
 ;;; ---- the 2D context of <canvas> (package-inferred: src/canvas.lisp)
 

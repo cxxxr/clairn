@@ -8,7 +8,37 @@
 ;;;; relative to the table's border box, a row to its row group, a cell to
 ;;;; its row.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/table
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
+                #:box-border-right #:box-border-top #:box-children #:box-content-width
+                #:box-content-x #:box-content-y #:box-height #:box-kind #:box-margin-bottom
+                #:box-margin-left #:box-margin-right #:box-margin-top #:box-node
+                #:box-padding-bottom #:box-padding-left #:box-padding-right #:box-padding-top
+                #:box-parent #:box-plist #:box-pseudo #:box-scroll-height #:box-style #:box-width
+                #:box-x #:box-y #:line-x #:line-y #:sref)
+  (:import-from :clairn/layout/tree #:*quirks* #:out-of-flow-p)
+  (:import-from :clairn/layout/sizing #:border-box-p #:clamp-height #:content-size
+                #:distribute-auto-margins #:element-scrollbar-gutter #:horizontal-edges #:px
+                #:resolve-edges #:specified-height #:vertical-edges)
+  (:import-from :clairn/layout/intrinsic #:*table-intrinsic-widths* #:clamp-width #:edge-sum
+                #:horizontal-padding-border #:max-content-width #:min-content-width
+                #:outer-intrinsic-width)
+  (:import-from :clairn/layout/block #:*layout-table-box* #:clear-edges #:fc-left #:fc-right
+                #:finish-independent-block #:first-line-of #:float-edges #:floats-bottom
+                #:layout-block #:layout-block-contents #:layout-independent #:make-float-context
+                #:next-float-bottom #:place-outside-marker #:shift-cell-contents)
+  (:import-from :clairn/layout/inline #:segment)
+  (:import-from :clairn/css #:+border-bottom-color+ #:+border-bottom-style+ #:+border-bottom-width+
+                #:+border-collapse+ #:+border-left-color+ #:+border-left-style+
+                #:+border-left-width+ #:+border-right-color+ #:+border-right-style+
+                #:+border-right-width+ #:+border-spacing+ #:+border-top-color+ #:+border-top-style+
+                #:+border-top-width+ #:+caption-side+ #:+direction+ #:+display+ #:+height+
+                #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+ #:+padding-left+
+                #:+padding-right+ #:+table-layout+ #:+vertical-align+ #:+width+ #:pct #:pct-p
+                #:pct-value #:used-color)
+  (:import-from :clairn.dom #:element-p #:get-attribute))
+(in-package :clairn/layout/table)
 
 ;;; ---- laying a box out as a block (used by layout modes not written yet)
 

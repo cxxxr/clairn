@@ -1,7 +1,22 @@
 ;;;; Layout: the transforms of boxes (2D and 3D matrices, perspective, the
 ;;;; homographies of the boxes seen through a perspective).
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/transform
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-container #:box-height #:box-kind #:box-node
+                #:box-plist #:box-style #:box-width #:box-x #:box-y #:sref)
+  (:import-from :clairn/layout/sizing #:px)
+  (:import-from :clairn/css #:+backface-visibility+ #:+clip-path+ #:+filter+ #:+isolation+
+                #:+mask-image+ #:+mix-blend-mode+ #:+opacity+ #:+overflow-x+ #:+overflow-y+
+                #:+perspective+ #:+perspective-origin+ #:+rotate+ #:+scale+ #:+transform+
+                #:+transform-origin+ #:+transform-style+ #:+translate+
+                #:individual-transform-functions #:origin-x #:origin-y #:origin-z #:pct-p
+                #:pct-value #:resolve-lp #:transformed-style-p #:value-keyword)
+  (:export #:box-accumulated-3d #:box-backface-hidden-p #:box-in-3d-context-p #:box-page-homography
+           #:box-paint-homography #:box-paint-transform #:box-preserves-3d-p #:box-transform-matrix
+           #:box-transformed-point #:h3-apply #:h3-inverse #:h3-mul #:m4-apply #:raw-none-p
+           #:transform-functions-matrix))
+(in-package :clairn/layout/transform)
 
 (defun m4-identity ()
   (let ((m (make-array 16 :initial-element 0d0)))

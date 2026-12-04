@@ -2,7 +2,40 @@
 ;;;; and what flex and grid containers share: laying out an item at a
 ;;;; given size, with a cache so that nested containers stay cheap.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/flex
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-children #:box-content-width
+                #:box-content-x #:box-content-y #:box-height #:box-kind #:box-lines
+                #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top
+                #:box-node #:box-plist #:box-pseudo #:box-scroll-height #:box-style #:box-width
+                #:box-x #:box-y #:line #:sref)
+  (:import-from :clairn/layout/tree #:html-element-named #:size-contained-p)
+  (:import-from :clairn/layout/sizing #:*imposed-height* #:*orthogonal-inline-size*
+                #:absolutely-positioned-p #:border-box-p #:clamp-height #:content-box-width
+                #:content-size #:horizontal-edges #:layout-unit #:orthogonal-root-p #:ratio-width
+                #:resolve-edges #:specified-height #:vertical-edges)
+  (:import-from :clairn/layout/intrinsic #:*flex-intrinsic-widths* #:*orthogonal-intrinsic-widths*
+                #:clamp-width #:contained-content-size #:horizontal-margins
+                #:horizontal-padding-border #:intrinsic-keyword-width #:layout-replaced-block
+                #:max-content-width #:min-content-width #:outer-intrinsic-width #:replaced-ratio
+                #:width-content-size)
+  (:import-from :clairn/layout/block #:*layout-flex-box* #:*layout-grid-box* #:*layout-item*
+                #:*layout-table-box* #:*measure-item* #:avoid-floats #:box-first-baseline
+                #:finish-independent-block #:ic-auto-height #:ic-cbh #:ic-cbw #:ic-dependent
+                #:ic-height #:ic-measures #:ic-pct-height #:ic-pct-padding #:ic-valid #:ic-width
+                #:item-cache #:layout-block-width #:make-item-cache #:note-positioned
+                #:ratio-final-height #:ratio-height #:scroll-container-p #:shrink-to-fit-width)
+  (:import-from :clairn/css #:+align-content+ #:+align-items+ #:+align-self+ #:+aspect-ratio+
+                #:+column-gap+ #:+direction+ #:+flex-basis+ #:+flex-direction+ #:+flex-grow+
+                #:+flex-shrink+ #:+flex-wrap+ #:+height+ #:+justify-content+ #:+margin-bottom+
+                #:+margin-left+ #:+margin-right+ #:+margin-top+ #:+max-height+ #:+max-width+
+                #:+min-height+ #:+min-width+ #:+order+ #:+overflow-y+ #:+padding-bottom+
+                #:+padding-left+ #:+padding-right+ #:+padding-top+ #:+row-gap+ #:+width+
+                #:aspect-ratio-number #:resolve-lp)
+  (:export #:*layout-orthogonal-item* #:auto-margin-p #:clamp-range #:distribute-space
+           #:do-layout-item #:gap-px #:layout-container-box #:layout-item #:measure-item
+           #:percentish-p #:replaced-box-p #:same-size-p))
+(in-package :clairn/layout/flex)
 
 ;;; ---- the functions of files loaded later that this file calls: those
 ;;; files call the functions here, so they set these variables when loaded

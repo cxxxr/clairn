@@ -12,7 +12,42 @@
 ;;;; (A box of another writing mode inside such a subtree is laid out in the
 ;;;; mode of the subtree.)
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/vertical
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*viewport-height* #:*viewport-width* #:box #:box-baseline
+                #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
+                #:box-children #:box-container #:box-fragments #:box-height #:box-kind #:box-lines
+                #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top
+                #:box-max-content #:box-min-content #:box-node #:box-padding-bottom
+                #:box-padding-left #:box-padding-right #:box-padding-top #:box-parent #:box-plist
+                #:box-pseudo #:box-scroll-height #:box-scroll-width #:box-style #:box-width #:box-x
+                #:box-y #:frag #:frag-baseline #:frag-height #:frag-width #:frag-x #:frag-y #:line
+                #:line-baseline #:line-fragments #:line-height #:line-width #:line-x #:line-y
+                #:sref)
+  (:import-from :clairn/layout/tree #:html-element-named)
+  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:*nested-roots*
+                #:*orthogonal-inline-size* #:horizontal-edges #:resolve-edges #:specified-height
+                #:vertical-rl-style-p #:vertical-style-p)
+  (:import-from :clairn/layout/intrinsic #:*nested-horizontal-intrinsic-widths*
+                #:*orthogonal-intrinsic-widths* #:clamp-width #:width-content-size)
+  (:import-from :clairn/layout/block #:*layout-nested-horizontal* #:*layout-vertical-block*
+                #:*layout-vertical-independent* #:*positioned* #:*vertical-root*
+                #:containing-block-of-positioned #:fc-left #:fc-right #:fit-beside-floats
+                #:ic-valid #:layout-block #:layout-independent #:layout-positioned
+                #:shrink-to-fit-width)
+  (:import-from :clairn/layout/flex #:*layout-orthogonal-item* #:do-layout-item)
+  (:import-from :clairn/css #:+border-bottom-color+ #:+border-bottom-style+ #:+border-bottom-width+
+                #:+border-left-color+ #:+border-left-style+ #:+border-left-width+
+                #:+border-right-color+ #:+border-right-style+ #:+border-right-width+
+                #:+border-top-color+ #:+border-top-style+ #:+border-top-width+ #:+bottom+
+                #:+height+ #:+left+ #:+margin-bottom+ #:+margin-left+ #:+margin-right+
+                #:+margin-top+ #:+max-height+ #:+max-width+ #:+min-height+ #:+min-width+
+                #:+overflow-x+ #:+overflow-y+ #:+padding-bottom+ #:+padding-left+ #:+padding-right+
+                #:+padding-top+ #:+right+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
+                #:+scroll-margin-right+ #:+scroll-margin-top+ #:+scroll-padding-bottom+
+                #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
+                #:+text-combine-upright+ #:+text-orientation+ #:+top+ #:+width+ #:+writing-mode+))
+(in-package :clairn/layout/vertical)
 
 (defparameter *physical-quads*
   (list (list +margin-top+ +margin-right+ +margin-bottom+ +margin-left+)

@@ -276,7 +276,7 @@ the fallback (when a GPU device can be made)."
   ;; the dashes on the curves are polygons, the others rectangles; the
   ;; GPU draws them as the rasterizer (when a device can be made)
   (flet ((draw (canvas)
-           (clairn.paint::render-rounded-dashed-border
+           (clairn/paint/paint::render-rounded-dashed-border
             canvas 10d0 10d0 200d0 70d0 '(6d0 6d0 6d0 6d0) (clairn.css:make-color 200 0 0)
             :dashed '(24d0 24d0 24d0 24d0))))
     (let ((recording (clairn.platform:make-canvas 240 100)))

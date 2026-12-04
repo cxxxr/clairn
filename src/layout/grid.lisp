@@ -1,7 +1,35 @@
 ;;;; Grid layout (CSS Grid Layout Module Level 1): the explicit and
 ;;;; implicit grid, placement, the track sizing algorithm, alignment.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/grid
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
+                #:box-border-right #:box-border-top #:box-children #:box-content-x #:box-content-y
+                #:box-height #:box-kind #:box-lines #:box-margin-bottom #:box-margin-left
+                #:box-margin-right #:box-margin-top #:box-padding-bottom #:box-padding-left
+                #:box-padding-right #:box-padding-top #:box-plist #:box-style #:box-width #:box-x
+                #:box-y #:line #:sref)
+  (:import-from :clairn/layout/sizing #:absolutely-positioned-p #:border-box-p #:clamp-height
+                #:content-box-width #:horizontal-edges #:layout-unit #:resolve-edges
+                #:vertical-edges)
+  (:import-from :clairn/layout/intrinsic #:*grid-intrinsic-widths* #:clamp-width #:edge-sum
+                #:horizontal-margins #:horizontal-padding-border #:intrinsic-keyword-width
+                #:layout-replaced-block #:outer-intrinsic-width #:width-content-size)
+  (:import-from :clairn/layout/block #:*layout-grid-box* #:box-first-baseline #:ic-measures
+                #:ic-valid #:note-positioned #:repeat #:scroll-container-p #:shrink-to-fit-width)
+  (:import-from :clairn/layout/flex #:auto-margin-p #:clamp-range #:distribute-space #:gap-px
+                #:layout-container-box #:layout-item #:measure-item #:percentish-p #:replaced-box-p
+                #:same-size-p)
+  (:import-from :clairn/css #:+align-content+ #:+align-items+ #:+align-self+ #:+aspect-ratio+
+                #:+border-left-width+ #:+border-right-width+ #:+column-gap+ #:+direction+
+                #:+grid-auto-columns+ #:+grid-auto-flow+ #:+grid-auto-rows+ #:+grid-column-end+
+                #:+grid-column-start+ #:+grid-row-end+ #:+grid-row-start+ #:+grid-template-areas+
+                #:+grid-template-columns+ #:+grid-template-rows+ #:+height+ #:+justify-content+
+                #:+justify-items+ #:+justify-self+ #:+margin-bottom+ #:+margin-left+
+                #:+margin-right+ #:+margin-top+ #:+min-height+ #:+min-width+ #:+order+
+                #:+overflow-y+ #:+padding-left+ #:+padding-right+ #:+row-gap+ #:+width+
+                #:aspect-ratio-number #:resolve-lp))
+(in-package :clairn/layout/grid)
 
 (defstruct (grid-track (:conc-name gt-))
   (min :auto)                ; min track sizing function: px, :auto, :min-content, :max-content

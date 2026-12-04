@@ -2,7 +2,33 @@
 ;;;; edges of a box, the clamps of its sizes, aspect ratios, scrollbar gutters)
 ;;;; and the predicates of the writing modes.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/sizing
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-border-bottom #:box-border-left #:box-border-right
+                #:box-border-top #:box-children #:box-kind #:box-margin-bottom #:box-margin-left
+                #:box-margin-right #:box-margin-top #:box-node #:box-padding-bottom
+                #:box-padding-left #:box-padding-right #:box-padding-top #:box-parent #:box-plist
+                #:box-pseudo #:box-style #:font-line-height #:inline-level-p #:sref #:style-font)
+  (:import-from :clairn/layout/tree #:html-element-named #:out-of-flow-p)
+  (:import-from :clairn/css #:+aspect-ratio+ #:+border-bottom-width+ #:+border-left-width+
+                #:+border-right-width+ #:+border-top-width+ #:+box-sizing+ #:+direction+
+                #:+font-size+ #:+height+ #:+justify-items+ #:+justify-self+ #:+margin-bottom+
+                #:+margin-left+ #:+margin-right+ #:+margin-top+ #:+max-height+ #:+min-height+
+                #:+overflow-x+ #:+overflow-y+ #:+padding-bottom+ #:+padding-left+ #:+padding-right+
+                #:+padding-top+ #:+position+ #:+scrollbar-gutter+ #:+scrollbar-width+
+                #:+text-align+ #:+writing-mode+ #:aspect-ratio-number #:resolve-lp
+                #:vertical-writing-mode-p)
+  (:import-from :clairn.dom #:document-p #:element-local-name #:element-namespace #:element-p
+                #:element-style #:node-parent)
+  (:import-from :clairn.platform)
+  (:export #:*imposed-height* #:*in-vertical-layout* #:*nested-roots* #:*orthogonal-inline-size*
+           #:absolutely-positioned-p #:block-justification #:border-box-p #:box-aspect-ratio
+           #:box-gutter #:clamp-height #:content-box-width #:content-size #:distribute-auto-margins
+           #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:height-limits
+           #:horizontal-edges #:layout-unit #:nested-root-p #:orthogonal-root-p #:pair-kerning #:px
+           #:ratio-content-width #:ratio-width #:resolve-edges #:scrollbar-gutter
+           #:specified-height #:vertical-edges #:vertical-rl-style-p #:vertical-style-p))
+(in-package :clairn/layout/sizing)
 
 (declaim (inline layout-unit))
 

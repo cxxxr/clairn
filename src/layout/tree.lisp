@@ -1,6 +1,41 @@
 ;;;; Building the box tree from the styled DOM.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/tree
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:%make-box #:box #:box-children #:box-fragments #:box-image
+                #:box-kind #:box-max-content #:box-min-content #:box-node #:box-parent #:box-plist
+                #:box-pseudo #:box-style #:box-text #:copy-box #:inline-level-p #:sref #:style-font)
+  (:import-from :clairn/css #:+aspect-ratio+ #:+border-bottom-color+ #:+border-bottom-style+
+                #:+border-bottom-width+ #:+border-left-color+ #:+border-left-style+
+                #:+border-left-width+ #:+border-right-color+ #:+border-right-style+
+                #:+border-right-width+ #:+border-top-color+ #:+border-top-style+
+                #:+border-top-width+ #:+box-sizing+ #:+contain-intrinsic-height+
+                #:+contain-intrinsic-width+ #:+container-type+ #:+content+ #:+content-visibility+
+                #:+counter-increment+ #:+counter-reset+ #:+direction+ #:+display+ #:+float+
+                #:+font-size+ #:+height+ #:+list-style-image+ #:+list-style-position+
+                #:+list-style-type+ #:+margin-left+ #:+margin-right+ #:+overflow-x+ #:+overflow-y+
+                #:+padding-bottom+ #:+padding-left+ #:+padding-right+ #:+padding-top+ #:+position+
+                #:+state-focus+ #:+white-space+ #:+width+ #:+writing-mode+ #:container-known-axes
+                #:container-size-type #:css-url-p #:css-url-resolution #:css-url-string
+                #:engine-anonymous-styles #:engine-scripting #:initial-style #:make-color
+                #:pseudo-may-have-content-p #:pseudo-style #:vertical-writing-mode-p)
+  (:import-from :clairn.dom #:child-elements #:children #:do-descendants #:document-element
+                #:document-fragment-host #:document-fragment-p #:element-box #:element-local-name
+                #:element-namespace #:element-p #:element-state #:element-style
+                #:element-template-content #:get-attribute #:has-attribute #:name-member
+                #:node-document #:node-parent #:node-plist #:node-root #:text-content #:text-data
+                #:text-p #:top-layer)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/css/cascade)
+  (:import-from :clairn/native-element)
+  (:export #:*anonymous-styles* #:*counters-used* #:*cv-forced* #:*cv-stacking* #:*engine*
+           #:*focused-field* #:*image-source* #:*list-ordinals* #:*quirks* #:*quote-depth*
+           #:*quotes-used* #:*top-layer* #:anonymous-style #:anonymous-style-cache #:build-box-tree
+           #:build-element #:collapsible-white-space-p #:contained-axes #:control-checked-p
+           #:control-input-type #:control-natural-size #:control-value-string #:cv-auto-elements
+           #:date-input-type #:html-element-named #:listbox-rows #:make-box #:option-chosen-p
+           #:out-of-flow-p #:script-control-value #:size-contained-p #:whitespace-only-p))
+(in-package :clairn/layout/tree)
 
 (defvar *quirks* nil "True when the document being laid out is in quirks mode.")
 

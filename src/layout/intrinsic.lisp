@@ -1,7 +1,34 @@
 ;;;; Intrinsic sizes (min-content and max-content widths) and replaced
 ;;;; elements.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/intrinsic
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*intrinsic-depth* #:box #:box-children #:box-height #:box-image
+                #:box-kind #:box-margin-left #:box-margin-right #:box-max-content #:box-min-content
+                #:box-node #:box-plist #:box-pseudo #:box-style #:box-width #:box-x
+                #:font-line-height #:sref #:style-font)
+  (:import-from :clairn/layout/tree #:contained-axes #:control-natural-size #:html-element-named
+                #:out-of-flow-p #:size-contained-p)
+  (:import-from :clairn/layout/sizing #:border-box-p #:box-aspect-ratio #:clamp-height
+                #:content-box-width #:content-size #:distribute-auto-margins
+                #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:horizontal-edges
+                #:nested-root-p #:orthogonal-root-p #:ratio-width #:resolve-edges #:vertical-edges)
+  (:import-from :clairn/css #:+aspect-ratio+ #:+border-left-width+ #:+border-right-width+
+                #:+contain-intrinsic-height+ #:+contain-intrinsic-width+ #:+container-type+
+                #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+
+                #:+padding-left+ #:+padding-right+ #:+position+ #:+width+ #:aspect-ratio-number
+                #:pct-p #:token-number-p #:tokenize)
+  (:import-from :clairn.dom #:element-namespace #:element-p #:get-attribute #:node-plist)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/native-element)
+  (:export #:*flex-intrinsic-widths* #:*grid-intrinsic-widths* #:*inline-intrinsic-widths*
+           #:*layout-ruby* #:*nested-horizontal-intrinsic-widths* #:*orthogonal-intrinsic-widths*
+           #:*table-intrinsic-widths* #:block-intrinsic-after-child-change #:clamp-width
+           #:contained-content-size #:edge-sum #:ensure-intrinsic #:horizontal-margins
+           #:horizontal-padding-border #:intrinsic-keyword-width #:layout-replaced-block
+           #:max-content-width #:min-content-width #:outer-intrinsic-width #:replaced-ratio
+           #:text-field-width #:width-content-size))
+(in-package :clairn/layout/intrinsic)
 
 ;;; ---- the functions of files loaded later that this file calls: those
 ;;; files call the functions here, so they set these variables when loaded

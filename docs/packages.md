@@ -58,14 +58,34 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
 | media | `clairn/media`(nickname `clairn.media`) | 新しく package-inferred で書いた(WebM と MP4 の demuxer)。`clairn/script` が依存する
 | css | `clairn/css`(nickname `clairn.css`) | 従来のシステム `clairn/css` は消した(`register-system-packages` は残す)。循環を切るため先にコードを動かした(a8ef5c8): `p-position` を `properties` から `values` へ、カスタムプロパティと `var()` を `cascade` から新しい `vars.lisp` へ、要素のスタイルの計算を `cascade` から新しい `style.lisp` へ、スクリプトのアニメーションと一覧とフレームを `animation` から新しい `animation-api.lisp` へ(`registered-properties` は `cascade` に残す)。`clairn.dom:`、`clairn.platform:`、`clairn.stages:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く。ファイルの途中の `(export ...)` は消して `defpackage` の `:export` に移した(古い export の `complex` は `cl:complex` なので落とした)。`defprops` は `+名前+` の定数を自分で export する。部品の外の `clairn.css::`(script、canvas、layout、paint、tests と browser の 1 か所)は定義しているファイルのパッケージで書く |
+| layout | `clairn/layout`(nickname `clairn.layout`) | 従来のシステム `clairn/layout` は消した。ファイルの間の循環を二段で切った(下の「layout の循環の切り方」)。`clairn.css` の名前は `clairn/css` から、bidi は `clairn/bidi` から、`clairn.dom` は今の名前のまま `:import-from` する。`clairn.platform:`、`clairn.stages:`、`clairn.native-element:` は接頭辞のまま。古い export の `text-box-string` はどこにも定義がないので落とした。部品の外の `clairn.layout::`(browser、paint、tests)は定義しているファイルのパッケージで書く |
+| paint | `clairn/paint`(nickname `clairn.paint`) | 従来のシステム `clairn/paint` は消した。`gradient-color.lisp` は `paint.lisp` を使わないので先に読む。layout の名前は入口 `clairn/layout` から `:import-from` し、入口が出さない名前(`cjk-char-p`、`hit-index`)は `clairn/layout/inline::` のように書く。`sref` は今までどおり paint が自分で定義する |
 
-## 次の部品(layout)の注意
+## layout の循環の切り方
 
-- ファイルの間の相互再帰が多い。関数を動かすだけでは循環を切れないので、css と違うやり方が要る
-  (呼ぶ側を引数や総称関数、`defvar` に入れた関数で受け取る、または相互再帰するファイルを一つのパッケージにまとめるなど)。
-  - `block` が `inline`、`intrinsic`、`table`、`flex`、`grid`、`dump`、`stacking` の関数を使う。
-  - `box` が `block` の `fixed-containing-block-p` を使う。`tree` が `block` の `*quirks*`、`intrinsic`、`table` を使う。
-  - `inline` が `intrinsic`、`table`、`flex` を使い、`intrinsic` が `table`、`flex`、`grid` を使う。`flex` が `grid` を、`dump` が `stacking` を使う。
-- 循環の候補は、各ファイルの定義(`defun`、`defvar`、`defstruct` の関数と `:conc-name`、`:include`)を集め、
-  ほかのファイルが使う名前のうち後に読むファイルで定義しているものを拾うと出せる(局所変数の名前の誤検出に注意)。
-- `/tmp` が一杯のとき `scripts/check-layout-tests` は全部 FAIL になる(Chrome が書けない)。`TMPDIR` をほかのボリュームに向けて走らせる。
+`src/layout/` は 1 つのパッケージだったので、ファイルの間の相互再帰が多かった(関数単位の依存のグラフで、7 ファイルにまたがる
+73 個の関数の強連結成分が 1 つと、ほかに後のファイルを使う箇所)。二つのコミットで切ってから、パッケージを分けた。
+
+1. **コードを動かす**(5f361cc)。読む順を box、tree、sizing、transform、stacking、dump、intrinsic、block、flex、grid、inline、table、
+   vertical、content-visibility に決め、先のファイルが後のファイルの関数を使うとき、その関数を使う一番先のファイルへ動かした
+   (動かした関数が使う関数も一緒に)。箱のモデルの補助(辺、高さの制限、縦横比、スクロールバーの溝)と書字方向の述語は新しい
+   `sizing.lisp`、変形(2D と 3D の行列、透視、ホモグラフィ)は新しい `transform.lisp` にまとめた。匿名の表の箱を作る部分
+   (`fix-table-children` など)は table から tree へ動かした。
+2. **フォーマッティングコンテキストの間の相互再帰は `defvar` に入れた関数で切る**(df22144)。ブロックのレイアウトは子の種類ごとに
+   flex、grid、inline、table、vertical を呼び、それらはまたブロックのレイアウトを呼ぶ。内在幅(intrinsic)も同じ。
+   この再帰は仕様の構造そのものなので、動かしても消えない。先のファイル(`intrinsic`、`block`、`flex`)が
+   `(defvar *layout-flex-box* nil)` のように変数を持って `funcall` し、関数を定義するファイルが定義の直後に
+   `(setf *layout-flex-box* #'layout-flex-box)` で入れる(18 個。変数の docstring に定義するファイルを書いた)。
+   - 総称関数にしなかったのは、呼び分けがすでに `box-kind` の `case` で書かれていて、引数の型で分けられないため。
+   - ファイルを一つにまとめなかったのは、block、inline、flex、grid、table、vertical、intrinsic の 7 つ(1 万行を超える)が
+     一つになり、ファイルごとのパッケージにする意味がなくなるため。
+   - 呼ぶ回数は変わらない(関数を直に呼ぶのが、特殊変数の値を `funcall` するのに変わるだけ)。
+   - 変数に入れるだけのファイル(flex、grid、inline、table、vertical)は、ほかのファイルが `:import-from` しないことがあり、
+     そのままでは ASDF が読まない。入口 `src/layout.lisp` が名前のない `(:import-from ...)` で読ませる。
+
+依存の解析は、ファイルのフォームを読んで定義(`defun`、`defvar`、`defstruct` の関数と `:conc-name` など)と使う名前を集める
+小さなスクリプトで出した(局所変数の名前 `part`、`margin`、`repeat`、paint の `gray` は、同じ名前の関数がほかのファイルにあるので
+誤検出になる。分けたあとは別のシンボルになり、意味は変わらない)。各ファイルの `:import-from` と `:export` も同じ集め方で作った。
+`#+sbcl` と `#+clysm` の両方の読み方で集める。
+
+`/tmp` が一杯のとき `scripts/check-layout-tests` は全部 FAIL になる(Chrome が書けない)。`TMPDIR` をほかのボリュームに向けて走らせる。

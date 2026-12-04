@@ -2,7 +2,46 @@
 ;;;; segments (unbreakable units), the segments are put on lines, and each
 ;;;; line is aligned.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/inline
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
+                #:box-border-right #:box-border-top #:box-children #:box-content-x #:box-content-y
+                #:box-font #:box-fragments #:box-height #:box-kind #:box-lines #:box-margin-bottom
+                #:box-margin-left #:box-margin-right #:box-margin-top #:box-node
+                #:box-padding-bottom #:box-padding-left #:box-padding-right #:box-padding-top
+                #:box-parent #:box-plist #:box-pseudo #:box-style #:box-text #:box-width #:box-x
+                #:box-y #:copy-frag #:copy-line #:font-line-height #:frag #:frag-baseline
+                #:frag-box #:frag-end #:frag-first-p #:frag-font #:frag-height #:frag-kind
+                #:frag-last-p #:frag-level #:frag-start #:frag-text #:frag-trim #:frag-width
+                #:frag-x #:frag-y #:inline-level-p #:line #:line-baseline #:line-fragments
+                #:line-height #:line-width #:line-x #:line-y #:make-frag #:make-line #:sref
+                #:style-font)
+  (:import-from :clairn/layout/tree #:*quirks* #:anonymous-style #:control-input-type
+                #:html-element-named #:listbox-rows #:make-box #:out-of-flow-p)
+  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:nested-root-p #:pair-kerning #:px
+                #:resolve-edges #:vertical-style-p)
+  (:import-from :clairn/layout/intrinsic #:*inline-intrinsic-widths* #:*layout-ruby*
+                #:outer-intrinsic-width)
+  (:import-from :clairn/layout/block #:*inline-templates* #:*last-template* #:*layout-inline-content*
+                #:*line-clamp* #:*verify-inline-templates* #:box-first-baseline #:clear-edges
+                #:copy-text-template #:float-edges #:in-flow-block-p #:inline-content-state
+                #:layout-block-level #:layout-float #:layout-independent #:make-text-template
+                #:next-float-bottom #:note-positioned #:place-float #:plain-text-box
+                #:shift-cell-contents #:tt-available #:tt-container-style #:tt-content-width
+                #:tt-content-x #:tt-content-y #:tt-cx #:tt-font #:tt-height #:tt-line #:tt-quirks
+                #:tt-usable)
+  (:import-from :clairn/css #:+-webkit-line-clamp+ #:+direction+ #:+float+ #:+font-size+
+                #:+font-variant-caps+ #:+hyphens+ #:+letter-spacing+ #:+line-break+ #:+line-height+
+                #:+margin-top+ #:+overflow-wrap+ #:+overflow-x+ #:+text-align+ #:+text-autospace+
+                #:+text-box-edge+ #:+text-box-trim+ #:+text-combine-upright+ #:+text-indent+
+                #:+text-orientation+ #:+text-overflow+ #:+text-spacing-trim+ #:+text-transform+
+                #:+text-wrap-mode+ #:+unicode-bidi+ #:+vertical-align+ #:+white-space+
+                #:+word-break+ #:+word-spacing+ #:pct-p #:pct-value)
+  (:import-from :clairn/bidi #:bidi-levels #:bidi-rtl-free-p #:bidi-visual-order)
+  (:import-from :clairn.dom #:element-local-name #:element-p #:name-member #:text-data #:text-p)
+  (:import-from :clairn.platform)
+  (:export #:segment))
+(in-package :clairn/layout/inline)
 
 ;;; A SEGMENT is something that is not broken across lines; a PART is a
 ;;; piece of it: a run of text of one text box, the start or end edge of an

@@ -569,14 +569,14 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
                      (clairn/css/syntax::tokenize
                       (concatenate 'string "radial-gradient(" text ", red, blue)"))))))))
     (is-equal (list 100d0 50d0 (* 100 (sqrt 2d0)) (* 50 (sqrt 2d0)))
-              (clairn.paint::radial-gradient-geometry (args "ellipse") 200d0 100d0))
+              (clairn/paint/paint::radial-gradient-geometry (args "ellipse") 200d0 100d0))
     (is-equal '(0d0 0d0 30d0 30d0)
-              (clairn.paint::radial-gradient-geometry (args "circle 30px at 0 0") 200d0 100d0))
+              (clairn/paint/paint::radial-gradient-geometry (args "circle 30px at 0 0") 200d0 100d0))
     (is-equal '(50d0 50d0 50d0 50d0)
-              (clairn.paint::radial-gradient-geometry (args "circle closest-side at 50px 50%")
+              (clairn/paint/paint::radial-gradient-geometry (args "circle closest-side at 50px 50%")
                                                       200d0 100d0))
     (is-equal '(100d0 50d0 50d0 25d0)
-              (clairn.paint::radial-gradient-geometry (args "25% 25%") 200d0 100d0))))
+              (clairn/paint/paint::radial-gradient-geometry (args "25% 25%") 200d0 100d0))))
 
 #-(and clysm (not clysm-native))
 (deftest radial-and-conic-gradient-backgrounds-are-painted

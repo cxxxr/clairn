@@ -1,6 +1,81 @@
 ;;;; Block layout: widths, heights, margins, floats, block formatting.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/block
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*box-styles-generation* #:*intrinsic-depth* #:*viewport-height*
+                #:*viewport-left* #:*viewport-width* #:box #:box-absolute-position #:box-baseline
+                #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
+                #:box-children #:box-container #:box-content-height #:box-content-width
+                #:box-content-x #:box-content-y #:box-font #:box-fragments #:box-height #:box-kind
+                #:box-lines #:box-margin-bottom #:box-margin-left #:box-margin-right
+                #:box-margin-top #:box-max-content #:box-min-content #:box-node #:box-p
+                #:box-padding-bottom #:box-padding-left #:box-padding-right #:box-padding-top
+                #:box-parent #:box-plist #:box-pseudo #:box-scroll-height #:box-scroll-width
+                #:box-style #:box-text #:box-width #:box-x #:box-y #:cv-contained-p #:do-boxes
+                #:fixed-containing-block #:fixed-containing-block-p #:font-line-height #:frag
+                #:frag-baseline #:frag-box #:frag-end #:frag-first-p #:frag-font #:frag-height
+                #:frag-kind #:frag-last-p #:frag-level #:frag-start #:frag-text #:frag-trim
+                #:frag-width #:frag-x #:frag-y #:inline-level-p #:line #:line-baseline
+                #:line-fragments #:line-height #:line-width #:line-x #:line-y #:make-frag
+                #:make-line #:sref #:style-font)
+  (:import-from :clairn/layout/tree #:*anonymous-styles* #:*counters-used* #:*cv-stacking* #:*engine*
+                #:*focused-field* #:*list-ordinals* #:*quirks* #:*quote-depth* #:*quotes-used*
+                #:*top-layer* #:anonymous-style-cache #:build-box-tree #:build-element
+                #:collapsible-white-space-p #:control-natural-size #:control-value-string
+                #:date-input-type #:html-element-named #:listbox-rows #:make-box #:out-of-flow-p
+                #:script-control-value #:size-contained-p #:whitespace-only-p)
+  (:import-from :clairn/layout/sizing #:*imposed-height* #:*in-vertical-layout* #:block-justification
+                #:border-box-p #:box-aspect-ratio #:box-gutter #:clamp-height
+                #:distribute-auto-margins #:has-inline-content-p #:height-limits #:horizontal-edges
+                #:nested-root-p #:orthogonal-root-p #:px #:ratio-content-width #:ratio-width
+                #:resolve-edges #:scrollbar-gutter #:specified-height #:vertical-edges
+                #:vertical-rl-style-p #:vertical-style-p)
+  (:import-from :clairn/layout/transform #:box-transform-matrix #:transform-functions-matrix)
+  (:import-from :clairn/layout/stacking #:box-hit-extent #:layered-box-p #:stacking-context-p)
+  (:import-from :clairn/layout/dump #:box-scrollable-p #:content-extent #:forget-scroll-reach
+                #:mark-viewport-overflow #:scroll-text-area #:scroll-text-field)
+  (:import-from :clairn/layout/intrinsic #:block-intrinsic-after-child-change #:clamp-width
+                #:contained-content-size #:ensure-intrinsic #:intrinsic-keyword-width
+                #:layout-replaced-block #:max-content-width #:min-content-width #:text-field-width
+                #:width-content-size)
+  (:import-from :clairn/css #:+-clairn-inline-positioned+ #:+-clairn-quirky-margins+
+                #:+-webkit-line-clamp+ #:+border-bottom-width+ #:+border-left-width+
+                #:+border-right-width+ #:+border-top-width+ #:+bottom+ #:+clear+ #:+column-count+
+                #:+content+ #:+direction+ #:+display+ #:+float+ #:+height+ #:+left+
+                #:+margin-bottom+ #:+margin-left+ #:+margin-right+ #:+margin-top+ #:+max-height+
+                #:+min-height+ #:+overflow-x+ #:+overflow-y+ #:+padding-bottom+ #:+padding-left+
+                #:+padding-right+ #:+padding-top+ #:+position+ #:+right+ #:+rotate+ #:+scale+
+                #:+text-indent+ #:+top+ #:+transform+ #:+transform-origin+ #:+translate+ #:+width+
+                #:+writing-mode+ #:animated-pseudo-elements #:paint-only-change-p #:pending
+                #:pseudo-style #:resolve-lp #:transformed-style-p)
+  (:import-from :clairn.dom #:connected-p #:document-mode #:document-p #:element-box
+                #:element-local-name #:element-namespace #:element-p #:element-style
+                #:get-attribute #:name-member #:node-document #:node-first-child
+                #:node-next-sibling #:node-parent #:node-plist #:text-content #:text-data #:text-p
+                #:top-layer)
+  (:import-from :clairn.platform)
+  (:import-from :clairn.stages)
+  (:export #:*inline-templates* #:*last-template* #:*layout-flex-box* #:*layout-grid-box*
+           #:*layout-inline-content* #:*layout-item* #:*layout-nested-horizontal*
+           #:*layout-table-box* #:*layout-vertical-block* #:*layout-vertical-independent*
+           #:*line-clamp* #:*measure-item* #:*positioned* #:*settle-content-visibility*
+           #:*verify-inline-templates* #:*vertical-root* #:apply-relative-positions
+           #:apply-sticky-positions #:avoid-floats #:box-first-baseline
+           #:box-transform-property-values #:clear-edges #:containing-block-of-positioned
+           #:copy-text-template #:fc-left #:fc-right #:finish-independent-block #:first-line-of
+           #:fit-beside-floats #:float-edges #:floats-bottom #:forget-box-elements #:ic-auto-height
+           #:ic-cbh #:ic-cbw #:ic-dependent #:ic-height #:ic-measures #:ic-pct-height
+           #:ic-pct-padding #:ic-valid #:ic-width #:in-flow-block-p #:inline-content-state
+           #:item-cache #:layout-block #:layout-block-contents #:layout-block-level
+           #:layout-block-width #:layout-document #:layout-document-whole #:layout-float
+           #:layout-independent #:layout-positioned #:make-float-context #:make-item-cache
+           #:make-text-template #:next-float-bottom #:note-positioned #:place-float
+           #:place-outside-marker #:plain-text-box #:ratio-final-height #:ratio-height
+           #:relayout-parts #:repeat #:restore-box-elements #:restyle-boxes #:scroll-container-p
+           #:shift-cell-contents #:shrink-to-fit-width #:tt-available #:tt-container-style
+           #:tt-content-width #:tt-content-x #:tt-content-y #:tt-cx #:tt-font #:tt-height #:tt-line
+           #:tt-quirks #:tt-usable #:viewport-min-scroll-x #:with-part-layout-context))
+(in-package :clairn/layout/block)
 
 ;;; ---- the functions of files loaded later that this file calls: those
 ;;; files call the functions here, so they set these variables when loaded
